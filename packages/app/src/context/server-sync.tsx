@@ -10,7 +10,18 @@ import type {
 } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { getFilename } from "@vectordevai/core/util/path"
-import { type Accessor, batch, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
+import {
+  type Accessor,
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  getOwner,
+  on,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js"
 import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
@@ -502,7 +513,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   }
 
   const updateConfigMutation = useMutation(() => ({
-    mutationFn: (config: Config) => serverSDK.client.global.config.update({ config }),
+    // A setting goes back to its default by name: a field left out of a config is left as it is. The client drops a
+    // body with nothing in it, which the engine refuses, so the empty block it belongs to is sent along.
+    mutationFn: (input: Config | { reset: "compaction.max_context" }) =>
+      serverSDK.client.global.config.update(
+        "reset" in input ? { reset: input.reset, config: { compaction: {} } } : { config: input },
+      ),
     onSuccess: (result) => {
       // The update returns the global config as it stands after the save, every global file merged as a fetch would
       // read it, so a switch that saved it reads the new value at once instead of the old one until the reload below
@@ -525,6 +541,17 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       })
     },
   }))
+
+  // The engine can report the folders it reloaded for a save before the save itself has answered.
+  createEffect(
+    on(
+      () => globalStore.reload,
+      (reload) => {
+        if (reload === undefined) queue.resume()
+      },
+      { defer: true },
+    ),
+  )
 
   return {
     data: globalStore,

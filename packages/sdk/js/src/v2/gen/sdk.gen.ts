@@ -168,6 +168,10 @@ import type {
   FileReadResponses,
   FileStatusErrors,
   FileStatusResponses,
+  FileUndoErrors,
+  FileUndoResponses,
+  FileUndoRestoreErrors,
+  FileUndoRestoreResponses,
   FileWriteErrors,
   FileWriteResponses,
   FindFilesErrors,
@@ -503,6 +507,8 @@ import type {
   SessionChildrenResponses,
   SessionCommandErrors,
   SessionCommandResponses,
+  SessionContextErrors,
+  SessionContextResponses,
   SessionCreateErrors,
   SessionCreateResponses,
   SessionDeleteErrors,
@@ -2849,11 +2855,22 @@ export class Config extends HeyApiClient {
    */
   public update<ThrowOnError extends boolean = false>(
     parameters?: {
+      reset?: "compaction.max_context"
       config?: Config3
     },
     options?: Options<never, ThrowOnError>,
   ) {
-    const params = buildClientParams([parameters], [{ args: [{ key: "config", map: "body" }] }])
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "reset" },
+            { key: "config", map: "body" },
+          ],
+        },
+      ],
+    )
     return (options?.client ?? this.client).patch<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError>({
       url: "/global/config",
       ...options,
@@ -3798,6 +3815,97 @@ export class File extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<FileWriteResponses, FileWriteErrors, ThrowOnError>({
       url: "/file/write",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Undo a block of a change
+   *
+   * Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.
+   */
+  public undo<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      file?: string
+      source?: "git" | "branch" | "turn"
+      sessionID?: string
+      messageID?: string
+      block?: {
+        /**
+         * First line of the block in the version the file is compared with
+         */
+        line: number
+        before: string
+        after: string
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "file" },
+            { in: "body", key: "source" },
+            { in: "body", key: "sessionID" },
+            { in: "body", key: "messageID" },
+            { in: "body", key: "block" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<FileUndoResponses, FileUndoErrors, ThrowOnError>({
+      url: "/file/undo",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Put an undone block back
+   *
+   * Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.
+   */
+  public undoRestore<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      id?: string
+      file?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "id" },
+            { in: "body", key: "file" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<FileUndoRestoreResponses, FileUndoRestoreErrors, ThrowOnError>({
+      url: "/file/undo/restore",
       ...options,
       ...params,
       headers: {
@@ -9565,6 +9673,38 @@ export class Session2 extends HeyApiClient {
     )
     return (options?.client ?? this.client).get<SessionTodoResponses, SessionTodoErrors, ThrowOnError>({
       url: "/session/{sessionID}/todo",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get session context
+   *
+   * Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.
+   */
+  public context<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SessionContextResponses, SessionContextErrors, ThrowOnError>({
+      url: "/session/{sessionID}/context",
       ...options,
       ...params,
     })

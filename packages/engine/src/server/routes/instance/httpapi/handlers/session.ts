@@ -22,6 +22,7 @@ import { SessionRunState } from "@/session/run-state"
 import { SessionStatus } from "@/session/status"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { SessionSummary } from "@/session/summary"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { Todo } from "@/session/todo"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { ModelV2 } from "@vectordevai/core/model"
@@ -93,6 +94,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const permissionSvc = yield* Permission.Service
     const statusSvc = yield* SessionStatus.Service
     const todoSvc = yield* Todo.Service
+    const breakdown = yield* SessionContextBreakdown.Service
     const summary = yield* SessionSummary.Service
     const events = yield* EventV2Bridge.Service
     const provider = yield* Provider.Service
@@ -175,6 +177,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const todo = Effect.fn("SessionHttpApi.todo")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* requireSession(ctx.params.sessionID)
       return yield* todoSvc.get(ctx.params.sessionID)
+    })
+
+    const context = Effect.fn("SessionHttpApi.context")(function* (ctx: { params: { sessionID: SessionID } }) {
+      const info = yield* breakdown.get(yield* requireSession(ctx.params.sessionID))
+      return (yield* RequestOwner.owner) ? info : SessionContextBreakdown.forGuest(info)
     })
 
     const diff = Effect.fn("SessionHttpApi.diff")(function* (ctx: {
@@ -367,6 +374,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // A fork copies the history, a guest's messages included, so it keeps the source's guest mark (FreeModelGuests).
       if (yield* guests.marked(ctx.params.sessionID)) yield* guests.mark(forked.id)
       yield* SessionAudienceHttp.admit(forked.id, yield* RequestOwner.owner)
+      yield* breakdown.copy({ from: ctx.params.sessionID, to: forked.id })
       return forked
     })
 
@@ -773,6 +781,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("get", get)
       .handle("children", children)
       .handle("todo", todo)
+      .handle("context", context)
       .handle("diff", diff)
       .handle("messages", messages)
       .handle("message", message)

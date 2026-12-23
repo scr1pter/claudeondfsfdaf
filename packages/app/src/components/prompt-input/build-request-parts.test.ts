@@ -634,6 +634,36 @@ describe("buildRequestParts", () => {
     })
   })
 
+  test("lines asked to be redone carry their diff to the agent and their label to the timeline", () => {
+    const selection = { startLine: 3, startChar: 0, endLine: 4, endChar: 0 }
+    const diff = "@@ -3,1 +3,2 @@\n-old\n+```ts\n+new"
+    const built = buildRequestParts({
+      prompt: [{ type: "text", content: "make it shorter", start: 0, end: 15 }],
+      context: [
+        { key: "ctx:redo", type: "file", path: "src/a.ts", selection, comment: "Redo this part", diff },
+        { key: "ctx:note", type: "file", path: "src/a.ts", selection, comment: "Why this?" },
+      ],
+      images: [],
+      text: "make it shorter",
+      messageID: "msg_redo",
+      sessionID: "ses_redo",
+      sessionDirectory: "/repo",
+    })
+    const [typed, redo, file, note] = built.requestParts
+    expect(typed).toMatchObject({ type: "text", text: "make it shorter" })
+    expect(redo).toMatchObject({
+      type: "text",
+      synthetic: true,
+      metadata: { vectorComment: { path: "src/a.ts", selection, comment: "Redo this part" } },
+    })
+    const said = redo.type === "text" ? redo.text : ""
+    expect(said).toContain("at lines 3 through 4 of src/a.ts. ")
+    // Fenced by more backticks than the code itself has.
+    expect(said).toEndWith(`\n\`\`\`\`diff\n${diff}\n\`\`\`\``)
+    expect(file).toMatchObject({ type: "file", url: "file:///repo/src/a.ts?start=3&end=4" })
+    expect(note).toMatchObject({ type: "text", text: expect.stringContaining("following comment regarding") })
+  })
+
   test("adds instructions after the build without changing the ids already shown", () => {
     const built = buildRequestParts({
       prompt: [{ type: "text", content: "what is this", start: 0, end: 12 }],

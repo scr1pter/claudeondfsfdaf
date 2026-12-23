@@ -94,6 +94,8 @@ export type StreamInput = {
   cacheKey?: string
   // The index in `messages` of a fork's last inherited message, which takes the non-final cache breakpoint.
   boundary?: number
+  // Runs with the request's system blocks and tool definitions as they are about to be sent.
+  prepared?: (request: { readonly system: string[]; readonly tools: Record<string, Tool> }) => Effect.Effect<void>
   // Called with usage the provider reports as it starts a response, before the step finishes. Interrupted streams
   // may report nothing more, so these counters remain a known subtotal with incomplete final usage.
   started?: (usage: UsageInput) => void
@@ -287,6 +289,7 @@ const live: Layer.Layer<
         if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0 || tokens === undefined || tokens > maxTokens)
           return yield* Effect.fail(new SessionAdmission.ReviewFirstRequestBudget())
       }
+      if (input.prepared) yield* input.prepared(prepared)
       if (
         input.model.providerID === "openai" &&
         info &&

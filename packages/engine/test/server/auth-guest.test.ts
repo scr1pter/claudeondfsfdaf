@@ -1257,6 +1257,23 @@ test("guests cannot plant or run the repository's git hooks", async () => {
     expect(await Bun.file(path.join(tmp.path, ".git", "config")).text()).not.toContain("touch")
     expect((await send(guest, "POST", "/file/write", { path: "notes.txt", content: "guest notes" })).status).toBe(200)
 
+    // Undoing a block follows the same rules, and names only a conversation the guest may open.
+    const block = { line: 1, before: "", after: "guest notes" }
+    const undone = (file: string, more?: { sessionID: string }) =>
+      send(guest, "POST", "/file/undo", { file, source: "git", block, ...more })
+    expect(await Promise.all([".git/config", ".GIT/config", "../x"].map(async (x) => (await undone(x)).status))).toEqual(
+      [400, 400, 400],
+    )
+    const restore = { id: crypto.randomUUID(), file: ".git/config" }
+    expect((await send(guest, "POST", "/file/undo/restore", restore)).status).toBe(400)
+    expect((await undone("notes.txt", { sessionID: "ses_of_the_owner" })).status).toBe(403)
+    const undo = await undone("notes.txt")
+    expect(undo.status).toBe(200)
+    expect(await Bun.file(path.join(tmp.path, "notes.txt")).exists()).toBe(false)
+    const { id } = (await undo.json()) as { id: string }
+    expect((await send(guest, "POST", "/file/undo/restore", { id, file: "notes.txt" })).status).toBe(200)
+    expect(await Bun.file(path.join(tmp.path, "notes.txt")).text()).toBe("guest notes")
+
     // A hook the repository already has, such as one a hook manager installed, runs on commit and branch switch.
     await fs.writeFile(path.join(tmp.path, ".git", "hooks", "pre-commit"), hook, { mode: 0o755 })
     await fs.writeFile(path.join(tmp.path, ".git", "hooks", "post-checkout"), hook, { mode: 0o755 })

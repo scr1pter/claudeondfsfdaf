@@ -3031,6 +3031,7 @@ describe("the abort scope", () => {
     codeReviewAfterTask: false,
     connections: false,
     zeroDataRetention: false,
+    sessionContext: false,
   })
   const stopper = (input: {
     scope: "turn" | "all"

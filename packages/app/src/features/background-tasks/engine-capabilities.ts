@@ -28,6 +28,8 @@ export const FLAGS = [
   "connections",
   // Settings › Zero data retention and the GET /zdr the composer and the model picker read.
   "zeroDataRetention",
+  // GET /session/:id/context, which the Context tab and the context gauge read.
+  "sessionContext",
 ] as const
 
 export type EngineFlag = (typeof FLAGS)[number]

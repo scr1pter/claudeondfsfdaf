@@ -5,7 +5,7 @@ import { encodeFilePath } from "@/context/file/path"
 import type { AgentPart, FileAttachmentPart, ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { ComputerMention } from "@/features/computer/mention"
 import { Identifier } from "@/utils/id"
-import { createCommentMetadata, formatCommentNote } from "@/utils/comment-note"
+import { createCommentMetadata, formatCommentNote, formatRedoNote } from "@/utils/comment-note"
 import { marker, modeFor } from "./remember"
 
 type PromptRequestPart = (TextPartInput | FilePartInput | AgentPartInput) & { id: string }
@@ -19,6 +19,7 @@ type ContextFile = {
   commentID?: string
   commentOrigin?: "review" | "file"
   preview?: string
+  diff?: string
 }
 
 type BuildRequestPartsInput = {
@@ -197,7 +198,9 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       {
         id: Identifier.ascending("part"),
         type: "text",
-        text: formatCommentNote({ path: item.path, selection: item.selection, comment }),
+        text: item.diff
+          ? formatRedoNote({ path: item.path, selection: item.selection, diff: item.diff })
+          : formatCommentNote({ path: item.path, selection: item.selection, comment }),
         synthetic: true,
         metadata: createCommentMetadata({
           path: item.path,

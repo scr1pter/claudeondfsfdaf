@@ -128,6 +128,7 @@ export const REMOTE_ROUTES: readonly Route[] = [
   { method: "GET", path: "/session/:sessionID" },
   { method: "GET", path: "/session/:sessionID/children" },
   { method: "GET", path: "/session/:sessionID/todo" },
+  { method: "GET", path: "/session/:sessionID/context" },
   { method: "GET", path: "/session/:sessionID/diff", query: { messageID: isId } },
   { method: "GET", path: "/session/:sessionID/message", query: { limit: isInteger, before: isId } },
   { method: "GET", path: "/session/:sessionID/message/:messageID" },

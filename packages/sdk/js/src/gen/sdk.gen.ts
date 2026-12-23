@@ -219,6 +219,12 @@ import type {
   FileStatusData,
   FileStatusErrors,
   FileStatusResponses,
+  FileUndoData,
+  FileUndoErrors,
+  FileUndoResponses,
+  FileUndoRestoreData,
+  FileUndoRestoreErrors,
+  FileUndoRestoreResponses,
   FileWriteData,
   FileWriteErrors,
   FileWriteResponses,
@@ -663,6 +669,9 @@ import type {
   SessionCommandData,
   SessionCommandErrors,
   SessionCommandResponses,
+  SessionContextData,
+  SessionContextErrors,
+  SessionContextResponses,
   SessionCreateData,
   SessionCreateErrors,
   SessionCreateResponses,
@@ -2485,6 +2494,38 @@ export class File extends HeyApiClient {
   public write<ThrowOnError extends boolean = false>(options?: Options<FileWriteData, ThrowOnError>) {
     return (options?.client ?? this.client).post<FileWriteResponses, FileWriteErrors, ThrowOnError>({
       url: "/file/write",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
+   * Undo a block of a change
+   *
+   * Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.
+   */
+  public undo<ThrowOnError extends boolean = false>(options?: Options<FileUndoData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<FileUndoResponses, FileUndoErrors, ThrowOnError>({
+      url: "/file/undo",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
+   * Put an undone block back
+   *
+   * Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.
+   */
+  public undoRestore<ThrowOnError extends boolean = false>(options?: Options<FileUndoRestoreData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<FileUndoRestoreResponses, FileUndoRestoreErrors, ThrowOnError>({
+      url: "/file/undo/restore",
       ...options,
       headers: {
         "Content-Type": "application/json",
@@ -4785,6 +4826,18 @@ export class Session2 extends HeyApiClient {
   public todo<ThrowOnError extends boolean = false>(options: Options<SessionTodoData, ThrowOnError>) {
     return (options.client ?? this.client).get<SessionTodoResponses, SessionTodoErrors, ThrowOnError>({
       url: "/session/{id}/todo",
+      ...options,
+    })
+  }
+
+  /**
+   * Get session context
+   *
+   * Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.
+   */
+  public context<ThrowOnError extends boolean = false>(options: Options<SessionContextData, ThrowOnError>) {
+    return (options.client ?? this.client).get<SessionContextResponses, SessionContextErrors, ThrowOnError>({
+      url: "/session/{id}/context",
       ...options,
     })
   }

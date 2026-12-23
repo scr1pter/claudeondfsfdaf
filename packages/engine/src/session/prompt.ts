@@ -33,6 +33,7 @@ import { reviewRequestProjection } from "./review-request-size"
 import { type Tool as AITool, tool, jsonSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { SessionContextBreakdown } from "./context-breakdown"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
@@ -87,6 +88,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { eq } from "drizzle-orm"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionReminders } from "./reminders"
+import { UndoNotes } from "./undo-notes"
 import { SessionMemory } from "./memory"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
@@ -408,6 +410,7 @@ const layer = Layer.effect(
     const freeCredentials = yield* FreeModels.CredentialsService
     const processor = yield* SessionProcessor.Service
     const compaction = yield* SessionCompaction.Service
+    const breakdown = yield* SessionContextBreakdown.Service
     const plugin = yield* Plugin.Service
     const commands = yield* Command.Service
     const config = yield* Config.Service
@@ -2472,13 +2475,24 @@ const layer = Layer.effect(
       const recovered = human
         ? yield* SubagentLifecycle.recover(sessions, database, input.sessionID, messageID).pipe(Effect.orDie)
         : []
+      // What the user undid in the Changes view since the last message, which the model otherwise knows nothing of.
+      const undone = human ? UndoNotes.take(input.sessionID) : []
       // Reports recovered after a restart precede the actual human text in the same input; they cannot become
       // a newer synthetic user turn or start model execution on their own. A message refused before it was saved, such
       // as a guest's to a model that may train, gives their claims back.
       const message = yield* createUserMessage(
-        { ...input, messageID, parts: [...recovered, ...input.parts] },
+        {
+          ...input,
+          messageID,
+          parts: [
+            ...recovered,
+            ...input.parts,
+            ...(undone.length > 0 ? [{ type: "text" as const, synthetic: true, text: UndoNotes.render(undone) }] : []),
+          ],
+        },
         options,
       ).pipe(
+        Effect.onError(() => Effect.sync(() => undone.forEach((note) => UndoNotes.add([input.sessionID], note)))),
         Effect.onError(() =>
           SubagentLifecycle.releaseNotifications(
             sessions,
@@ -3677,6 +3691,19 @@ const layer = Layer.effect(
             ...(session.internal === "brain.distill" ? { purpose: "brain" as const } : {}),
             ...(pinnedReview ? { pinnedContext: true as const } : {}),
             answering: () => Deferred.doneUnsafe(answering, Effect.succeed(true)),
+            prepared: (request) =>
+              breakdown.record({
+                sessionID,
+                messageID: handle.message.id,
+                model,
+                request,
+                entries: warm?.system ?? system,
+                history:
+                  stepAgent.name === "autocomplete"
+                    ? history.filter((message) => message.info.role === "user").slice(-1)
+                    : history,
+                dropMedia,
+              }),
             // The digest in the system prompt carries the owner's rules, MEMORY.md and pinned entries too.
             carried: carried && { ...carried, personal: carried.personal + snapshot.personal },
           })
@@ -5772,6 +5799,7 @@ export const node = LayerNode.make({
     FreeModels.credentialsNode,
     SessionProcessor.node,
     SessionCompaction.node,
+    SessionContextBreakdown.node,
     Plugin.node,
     Command.node,
     Config.node,

@@ -12,7 +12,7 @@ import { useSync } from "@/context/sync"
 import { useLanguage } from "@/context/language"
 import { useProviders } from "@/hooks/use-providers"
 import { useSDK } from "@/context/sdk"
-import { getSessionContext } from "@/components/session/session-context-metrics"
+import { useSessionContext } from "@/components/session/use-session-context"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { sessionSpend, sessionTokens } from "@/utils/session-cost"
@@ -71,7 +71,7 @@ export function SessionContextUsage(props: SessionContextUsageProps) {
       }),
   )
 
-  const context = createMemo(() => getSessionContext(messages(), [...providers.all().values()]))
+  const context = useSessionContext().reading
   // The same task totals as the cost beside it: the session's own tokens plus what its subagents and Vector's helpers
   // used for it.
   const children = () =>
@@ -139,7 +139,11 @@ export function SessionContextUsage(props: SessionContextUsageProps) {
   const tooltipValue = () => (
     <div class="flex w-[120px] flex-col gap-2">
       <ContextTooltipRow name={language.t("context.usage.cost")} value={cost()} />
-      <ContextTooltipRow name={language.t("context.usage.usage")} value={`${context()?.usage ?? 0}%`} />
+      {/* Null for a model that lists no window, of which nothing can be a share. */}
+      <ContextTooltipRow
+        name={language.t("context.usage.usage")}
+        value={context()?.usage === null ? "Unavailable" : `${context()?.usage ?? 0}%`}
+      />
       <ContextTooltipRow
         name={language.t("context.usage.tokens")}
         value={context()?.codium ? Billing.LABEL : (context()?.tokens.toLocaleString(language.intl()) ?? "Unavailable")}

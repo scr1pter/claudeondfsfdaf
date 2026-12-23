@@ -1,5 +1,6 @@
 import { PublicShareRemovalError, SessionDeleteResult } from "@vectordevai/schema/public-share"
 import { PublicSession } from "@vectordevai/schema/public-session"
+import { SessionContext } from "@vectordevai/schema/session-context"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Permission } from "@/permission"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -92,6 +93,7 @@ export const SessionPaths = {
   get: `${root}/:sessionID`,
   children: `${root}/:sessionID/children`,
   todo: `${root}/:sessionID/todo`,
+  context: `${root}/:sessionID/context`,
   diff: `${root}/:sessionID/diff`,
   messages: `${root}/:sessionID/message`,
   message: `${root}/:sessionID/message/:messageID`,
@@ -174,6 +176,19 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.todo",
             summary: "Get session todos",
             description: "Retrieve the todo list associated with a specific session, showing tasks and action items.",
+          }),
+        ),
+        HttpApiEndpoint.get("context", SessionPaths.context, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: described(SessionContext.Info, "What the session's context is made of"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.context",
+            summary: "Get session context",
+            description:
+              "Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.",
           }),
         ),
         HttpApiEndpoint.get("diff", SessionPaths.diff, {

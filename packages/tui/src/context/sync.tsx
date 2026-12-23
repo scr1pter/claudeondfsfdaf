@@ -65,6 +65,7 @@ export type Capabilities = {
   workflows: boolean
   backgroundShells: boolean
   connections: boolean
+  sessionContext: boolean
 }
 
 const CAPABILITY_FLAGS = [
@@ -78,6 +79,7 @@ const CAPABILITY_FLAGS = [
   "workflows",
   "backgroundShells",
   "connections",
+  "sessionContext",
 ] as const
 
 export function readCapabilities(value: unknown): Capabilities {
