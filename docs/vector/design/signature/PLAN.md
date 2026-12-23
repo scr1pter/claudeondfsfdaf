@@ -6,7 +6,7 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
 
-**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 61 units before the release; On-call and the iOS Simulator come after it.
+**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 60 units before the release; On-call and the iOS Simulator come after it.
 
 ## 2. See the designs
 
@@ -33,7 +33,7 @@ Builder A's 51 units are about 37 days of work for one agent, so it needs about 
 | Builder | Account | Takes |
 |---|---|---|
 | **A** | Claude (2) | **The whole redesign: every board, copied into the app and working.** All of Settings, the editor, every pane, dialog, menu and button. **It also builds the Plan and Artifacts features completely,** with everything behind them |
-| **Lead** | Claude (1) | What has no board: bringing in `main`, importing sign-ins from Chrome, the browser tests, the frame check, the final check |
+| **Lead** | Claude (1) | What has no board: importing sign-ins from Chrome, the browser tests, the frame check, the final check |
 
 The two Codex accounts are a reserve. They build nothing unless the owner says so.
 
@@ -56,13 +56,12 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
-| **M2A** | Bring `main`, with pull requests #190, #192 and #193, into `redesign` ([how](build/features/new-screens.md)) | no board | started | S |
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 | **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
 | **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 | **U58** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)) | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
 
-The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
+`main` is in (M2A, merged Dec 23, [notes](build/status/m2a.md)). The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
 ### Builder A: every board, plus the Plan and Artifacts features
 
@@ -140,7 +139,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U29B** | Memory in a session | Brain tab=chat, consent | U29A, U34C | S |
 | **U30A** | First run steps | Onboarding step=signin, connect, connect-key, connect-oauth, connect-custom, folder, clone, trust, ready | U14 | M |
 | **U30B** | Launch, error, unreachable, crash | Onboarding step=launch, error, unreachable, crash | U14 | M |
-| **U56** | Screens no board shows: Permissions, Zero data retention, engine stopped, MCP sign-in, notices ([details](build/features/new-screens.md)) | no board: recipe audit; the states come from its document | now for steps 2, 13, 14 and 16; U17 and M2A for the rest | XL |
+| **U56** | Screens no board shows: Permissions, Zero data retention, engine stopped, MCP sign-in, notices ([details](build/features/new-screens.md)) | no board: recipe audit; the states come from its document | now for steps 2, 13, 14 and 16; U17 for the rest | XL |
 
 ### Finish: from Dec 29, led by the lead
 
@@ -223,7 +222,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 ## 9. Also needed before release
 
-- **Pull requests into `main`:** #190, #192 and #193 were merged on Dec 23. The lead is bringing them into `redesign` now (M2A). #191 has seven commits left.
+- **Pull requests into `main`:** #190, #192 and #193 are merged, and `redesign` has them. #191 has seven commits left.
 - **Only the owner can do:** Stripe and the app signing certificates.
 
 ## 10. Where to look things up
