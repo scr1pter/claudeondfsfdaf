@@ -8,7 +8,7 @@ import { makeGlobalNode } from "../effect/app-node"
 import { httpClient } from "../effect/app-node-platform"
 import { FSUtil } from "../fs-util"
 import { Global } from "../global"
-import { outsideRepository } from "../util/outside-repository"
+import { outsideRepository, stillOutside } from "../util/outside-repository"
 import { which } from "../util/which"
 import { WindowsPowerShell } from "../util/windows-powershell"
 import { EgressGuard } from "../local-mode/guard"
@@ -101,8 +101,8 @@ export namespace RipgrepBinary {
       const preparation = yield* Semaphore.make(1)
       const [filepath, invalidate] = yield* Effect.cachedInvalidateWithTTL(
         Effect.gen(function* () {
-          // Searches run outside any sandbox, in the repository Vector serves from here: an rg a command left in a
-          // PATH folder there (node_modules/.bin, an activated .venv/bin) never runs in place of the installed one.
+          // Searches run outside any sandbox: an rg a command left in a PATH folder of a project Vector has open
+          // (node_modules/.bin, an activated .venv/bin) never runs in place of the installed one.
           const system = yield* Effect.sync(() =>
             outsideRepository([process.platform === "win32" ? "rg.exe" : "rg"], process.cwd()),
           )
@@ -148,7 +148,13 @@ export namespace RipgrepBinary {
       return Service.of({
         // Keep preparation cancelable without caching that caller's interruption for later searches.
         // Invalidate before releasing the permit so an older waiter cannot clear a newer preparation.
-        filepath: filepath.pipe(
+        filepath: Effect.gen(function* () {
+          const found = yield* filepath
+          // A folder opened since may hold the one found before, and an agent there may have written it.
+          if (path.dirname(found) === Global.Path.bin || stillOutside(found, process.cwd())) return found
+          yield* invalidate
+          return yield* filepath
+        }).pipe(
           Effect.onInterrupt(() => invalidate),
           preparation.withPermit,
         ),

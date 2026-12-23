@@ -6,6 +6,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { ShipDesk } from "@vectordevai/schema/ship-desk"
 import { cmd } from "./cmd"
 import { UI } from "../ui"
@@ -276,7 +277,10 @@ export function nodeRunner(input: { chrome: string; sandbox: boolean; profile: s
     start: startShell,
     git(args, cwd) {
       return new Promise((resolve) => {
-        const child = spawn("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] })
+        // Never a git a command left in a PATH folder of the checkout, as for the engine's own.
+        const program = UntrustedGit.outside(cwd)
+        if (program === undefined) return resolve({ code: -1, stdout: "" })
+        const child = spawn(program, args, { cwd, stdio: ["ignore", "pipe", "ignore"] })
         const chunks: Buffer[] = []
         child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
         child.once("error", () => resolve({ code: -1, stdout: "" }))
