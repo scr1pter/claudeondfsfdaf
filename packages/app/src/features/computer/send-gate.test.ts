@@ -169,6 +169,22 @@ describe("computer send gate: local readiness", () => {
     ).toMatchObject({ key: "computer.onboarding.windows.captureBlocked", kind: "setup" })
   })
 
+  test("a check for administrator that gave no answer says so and offers setup, unlike a real administrator", async () => {
+    const script = { prefs: { enabled: true, consentedAt: 1 }, state: { backend: "local-windows" as const } }
+    const engine = capable()
+    expect(
+      await ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({
+          ...script,
+          status: { available: false, reason: "helper_missing", problem: "elevation_unchecked" },
+        }).computer,
+        client: engine.client,
+      }),
+    ).toMatchObject({ key: "computer.availability.elevationUnchecked", kind: "setup" })
+    expect(engine.calls).toEqual([])
+  })
+
   test("what setup cannot fix gets its fixed sentence alone", async () => {
     const cases: [Computer.ComputerPlatform | undefined, ComputerSendGate.RefusalKey][] = [
       [undefined, "computer.availability.desktop"],
@@ -181,10 +197,6 @@ describe("computer send gate: local readiness", () => {
       [
         platform({ ...ready, status: { available: false, reason: "unsupported_os" } }).computer,
         "computer.availability.macos",
-      ],
-      [
-        platform({ ...ready, status: { available: false, reason: "helper_missing" } }).computer,
-        "computer.onboarding.helperFailed",
       ],
       [
         platform({
@@ -244,7 +256,7 @@ describe("computer send gate: local readiness", () => {
     }
     const script = { prefs: { enabled: true, consentedAt: 1 }, state: { backend: "local-windows" as const } }
     // The desktop's status has not caught up with what the probe found, so only the permission view reports it.
-    const cases: [FakeComputerScript, ComputerSendGate.RefusalKey, "setup" | "local"][] = [
+    const cases: [FakeComputerScript, ComputerSendGate.RefusalKey, "setup" | "shortcut" | "local"][] = [
       [
         { ...script, permissions: { ...windows, windows: { captureBlocked: false, elevated: true } } },
         "computer.availability.elevated",
@@ -255,13 +267,19 @@ describe("computer send gate: local readiness", () => {
         "computer.onboarding.windows.captureBlocked",
         "setup",
       ],
-      [{ ...script, permissions: { ...windows, helperStart: "failed" } }, "computer.onboarding.helperFailed", "local"],
-      [{ ...ready, permissions: { ...granted, helperStart: "failed" } }, "computer.onboarding.helperFailed", "local"],
+      [{ ...script, permissions: { ...windows, helperStart: "failed" } }, "computer.onboarding.helperFailed", "setup"],
+      [{ ...ready, permissions: { ...granted, helperStart: "failed" } }, "computer.onboarding.helperFailed", "setup"],
       // Never set up as well: the probe's sentence still comes first, as the same status reason's would.
       [
         { prefs: { enabled: false }, permissions: { ...granted, helperStart: "failed" } },
         "computer.onboarding.helperFailed",
-        "local",
+        "setup",
+      ],
+      [{ ...ready, permissions: { ...granted, stopShortcut: "taken" } }, "computer.stopShortcut.taken", "shortcut"],
+      [
+        { prefs: { enabled: false }, permissions: { ...granted, stopShortcut: "taken" } },
+        "computer.stopShortcut.taken",
+        "setup",
       ],
     ]
     for (const [setup, key, kind] of cases) {
@@ -273,10 +291,48 @@ describe("computer send gate: local readiness", () => {
     }
   })
 
+  test("a lost mouse and keyboard check asks for that check alone, unless Hands was never set up or is off", async () => {
+    const permissions: Computer.PermissionsView = {
+      ...granted,
+      rows: [],
+      windows: {
+        captureBlocked: false,
+        elevated: false,
+        inputSetup: { state: "unavailable", mouse: false, keyboard: false },
+      },
+    }
+    const check = (prefs: FakeComputerScript["prefs"]) =>
+      ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({ prefs, state: { backend: "local-windows" }, permissions }).computer,
+        client: capable().client,
+      })
+    const key = "computer.inputSetup.required"
+    expect(await check({ enabled: true, consentedAt: 1 })).toMatchObject({ key, kind: "input" })
+    expect(await check({ enabled: false, consentedAt: 1 })).toMatchObject({ key, kind: "setup" })
+    expect(await check({ enabled: true })).toMatchObject({ key, kind: "setup" })
+  })
+
+  test("a helper that is missing by status alone offers setup too, where it can be tried again", async () => {
+    expect(
+      await ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({ ...ready, status: { available: false, reason: "helper_missing" } }).computer,
+        client: capable().client,
+      }),
+    ).toMatchObject({ key: "computer.onboarding.helperFailed", kind: "setup" })
+  })
+
   test("only what onboarding can fix needs setup", () => {
     expect(ComputerSendGate.needsSetup({ ready: true })).toBe(false)
     expect(ComputerSendGate.needsSetup({ ready: false })).toBe(true)
-    for (const blocked of ["computer.onboarding.checkFailed", "computer.onboarding.windows.captureBlocked"] as const)
+    for (const blocked of [
+      "computer.availability.elevationUnchecked",
+      "computer.onboarding.checkFailed",
+      "computer.onboarding.windows.captureBlocked",
+      "computer.onboarding.helperFailed",
+      "computer.stopShortcut.taken",
+    ] as const)
       expect(ComputerSendGate.needsSetup({ ready: false, blocked })).toBe(true)
     for (const blocked of [
       "computer.availability.company",
@@ -285,7 +341,6 @@ describe("computer send gate: local readiness", () => {
       "computer.availability.macos",
       "computer.availability.desktop",
       "computer.status.linux",
-      "computer.onboarding.helperFailed",
     ] as const)
       expect(ComputerSendGate.needsSetup({ ready: false, blocked })).toBe(false)
   })

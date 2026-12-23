@@ -135,6 +135,7 @@ function fixture(
     waiting: undefined as TypingWait | undefined,
     pauses: [] as { reason: Computer.PauseReason; at: number }[],
     stops: 0,
+    problems: [] as Computer.ComputerState["problem"][],
     continued: [] as TypingWait[],
     forwarded: [] as Computer.HelperEvent[],
     unregistrationThrows: undefined as string | undefined,
@@ -166,8 +167,9 @@ function fixture(
       state.revision++
       publish({ phase: "paused", pause: reason })
     },
-    async stop() {
+    async stop(_reason?: "stopped" | "timeout", problem?: Computer.ComputerState["problem"]) {
       state.stops++
+      state.problems.push(problem)
       state.waiting = undefined
       state.revision++
       publish({ phase: "stopped", holder: undefined })
@@ -347,12 +349,34 @@ describe("shortcut ownership and Esc suspension", () => {
     expect(missing.state.view.escStops).toBe(false)
     expect(missing.state.pauses.at(-1)?.reason).toBe("detection")
   })
+  test("a Stop press carries no problem", () => {
+    const f = fixture()
+    f.start()
+    f.shortcuts.get(Hands.STOP_CHORD.win32)!()
+    expect(f.state.problems).toEqual([undefined])
+  })
+  test("the setup test of a shortcut leaves nothing registered and never touches a run", () => {
+    const f = fixture()
+    expect(f.takeover.testShortcut(Hands.STOP_CHORD.win32)).toBe("ok")
+    expect(f.shortcuts.size).toBe(0)
+    expect(f.takeover.testShortcut("Escape")).toBe("taken")
+    f.start()
+    const held = [...f.shortcuts.keys()]
+    expect(f.takeover.testShortcut(Hands.STOP_CHORD.win32)).toBeUndefined()
+    expect([...f.shortcuts.keys()]).toEqual(held)
+    expect(f.state.view.phase).toBe("working")
+    const other = fixture("win32", { external: Hands.STOP_CHORD.win32 })
+    expect(other.takeover.testShortcut(Hands.STOP_CHORD.win32)).toBe("taken")
+    for (const throws of ["register", "isRegistered"] as const)
+      expect(fixture("win32", { throws }).takeover.testShortcut(Hands.STOP_CHORD.win32)).toBe("taken")
+  })
   for (const failure of ["conflict", "register", "isRegistered"] as const)
     test(`${failure} cannot leave a working run without its stop chord`, () => {
       const f = fixture("win32", failure === "conflict" ? { external: Hands.STOP_CHORD.win32 } : { throws: failure })
       f.start()
       expect(f.state.view.phase).toBe("stopped")
       expect(f.state.stops).toBe(1)
+      expect(f.state.problems).toEqual(["stop_shortcut"])
       expect(f.unavailable).toContain("chord_unavailable")
       expect(f.unregistered).not.toContain(Hands.STOP_CHORD.win32)
     })

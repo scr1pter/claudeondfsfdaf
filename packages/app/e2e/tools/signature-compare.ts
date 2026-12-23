@@ -216,8 +216,9 @@ export function pageVisibleText(input: { root: string; masks: Mask[]; origin: { 
     )
       continue
     blanked.push({ node, value: node.nodeValue })
-    node.nodeValue = ""
   }
+  // Emptied only once every text is measured: an emptied one can collapse its box and move the texts after it.
+  for (const item of blanked) item.node.nodeValue = ""
   const text = root.innerText
   for (const item of blanked) item.node.nodeValue = item.value
   return text

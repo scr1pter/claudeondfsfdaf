@@ -60,6 +60,8 @@ const states: BoardStates = {
         masks: [
           { x: 1012, y: 716, width: 10, height: 5, note: "the title drawn in step 1's picture" },
           { x: 1022, y: 895, width: 10, height: 5, note: "the title drawn in step 6's picture" },
+          // Vector opens its tab in front, so the app does not say "in a background tab" as the board does.
+          { x: 1078, y: 884, width: 410, height: 16, note: "\"Opened in a new tab\", where the board says background" },
         ],
       },
       false: { storage: { [STEPS_KEY]: "closed 220" } },

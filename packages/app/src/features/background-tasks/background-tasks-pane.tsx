@@ -81,7 +81,7 @@ function createConfirm() {
   }
 }
 
-const failureText = (error: unknown) =>
+export const failureText = (error: unknown) =>
   error instanceof Error ? error.message : "The action could not be completed. Partial work has been kept."
 
 function bytes(value: number) {
@@ -111,11 +111,11 @@ function shellStatus(status: string, t: TaskTranslate) {
   return known ? t(`backgroundTasks.shells.status.${known}`) : status
 }
 
-const domKey = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "_")
-const cardDomID = (cardKey: string) => `vector-bg-tasks-card-${domKey(cardKey)}`
-const phaseDomID = (cardKey: string, phaseKey: string) => `${cardDomID(cardKey)}-p-${domKey(phaseKey)}`
+export const domKey = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "_")
+export const cardDomID = (cardKey: string) => `vector-bg-tasks-card-${domKey(cardKey)}`
+export const phaseDomID = (cardKey: string, phaseKey: string) => `${cardDomID(cardKey)}-p-${domKey(phaseKey)}`
 
-function focusLauncher() {
+export function focusLauncher() {
   document.querySelector<HTMLElement>("[data-vector-bg-tasks-launch]")?.focus()
 }
 
@@ -828,13 +828,13 @@ function PhaseView(props: {
   )
 }
 
-function agentTooltip(agent: TaskAgent) {
+export function agentTooltip(agent: TaskAgent) {
   const kind = agent.kind === "specialist" ? `${agent.label} · ${KIND_LABEL.specialist}` : KIND_LABEL.subagent
   const detail = agent.status === "failed" && agent.error ? ` · ${agent.error}` : ""
   return `${agent.title} (${kind})${detail}`
 }
 
-function modelTooltip(agent: TaskAgent) {
+export function modelTooltip(agent: TaskAgent) {
   if (!agent.model) return agent.effort
   const name = agent.model.variant ? `${agent.model.name} · ${agent.model.variant}` : agent.model.name
   return agent.effort && agent.effort !== "default" ? `${name} · ${agent.effort} effort` : name
@@ -948,7 +948,8 @@ function AgentTable(props: { name: string; agents: readonly TaskAgent[]; tasks: 
   )
 }
 
-function AgentDetails(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
+/** Also drawn by the Signature pane (signature/screens/tasks), which restyles it. */
+export function AgentDetails(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
   const [state, setState] = createStore<{
     talk: boolean
     expanded: boolean

@@ -31,6 +31,20 @@ export type SignatureSample = {
     vectorscope?: number
   }
   more?: { runs?: { total: number; running: number }; connected?: boolean }
+  /** The Tasks pane: a review's name and phases by card key, and the cloud computer's answers (see screens/tasks). */
+  tasks?: {
+    cards?: Record<
+      string,
+      { title: string; description: string; phases: { name: string; note?: string; agents: string[] }[] }
+    >
+    /** `links` names the conversation a cloud session came from, by id; `delay` (ms) holds each answer back. */
+    hosted?: {
+      status: Record<string, unknown>
+      jobs: Record<string, unknown>
+      links?: Record<string, string>
+      delay?: number
+    }
+  }
   /** Hosts the tree lists beside the connected one (the Cloud computer's own sessions, another server). */
   tree?: {
     hosts?: {
@@ -47,7 +61,16 @@ export type SignatureSample = {
     }[]
   }
   /** Settings: the version and the kind of build in the navigation's foot, rows shown or left out, and row counts. */
-  settings?: { version?: string; desktop?: boolean; pages?: Record<string, boolean>; counts?: Record<string, number> }
+  settings?: {
+    version?: string
+    desktop?: boolean
+    pages?: Record<string, boolean>
+    counts?: Record<string, number>
+    /** General: show the usage counts switch as the desktop does (U37A). */
+    usageSharing?: boolean
+    /** Draws the rows of Settings › Browser that only the desktop app has. */
+    desktopBrowser?: boolean
+  }
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)

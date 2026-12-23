@@ -154,10 +154,34 @@ const isComputerMention = Schema.is(Computer.MentionMarker)
 
 // Sent only with a message that carries the Hands marker while the tool is offered. Without it a model reads the
 // general preference for other tools and may answer with a shell command. It grants nothing.
-// Tagged as computer policy so that a fork, which has no computer tool, leaves it out (session/fork.ts).
 const COMPUTER_REQUESTED = `<computer_policy>
 The user asked for this to be done on their computer with ${Hands.NAME}: do it with the computer tool, even where another tool could. Start by looking at the screen. This is not permission: every app, risky action and question asks as before, and a denial stands.
 </computer_policy>`
+
+// Added to the request beside the message that carries the Hands marker, never stored: it stays where it is on later
+// turns, so the history already sent does not change, and a request without the tool (a fork's) never carries it.
+function askedForComputer(message: SessionV1.WithParts): SessionV1.WithParts {
+  if (
+    message.info.role !== "user" ||
+    !message.parts.some((part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]))
+  )
+    return message
+  return {
+    ...message,
+    parts: [
+      ...message.parts,
+      {
+        // Derived from the message's own id, so the same history is the same bytes each time.
+        id: PartID.make(`prt_computer_${message.info.id}`),
+        messageID: message.info.id,
+        sessionID: message.info.sessionID,
+        type: "text",
+        synthetic: true,
+        text: COMPUTER_REQUESTED,
+      },
+    ],
+  }
+}
 const MAX_MCP_RESOURCE_BLOB_BYTES = 10 * 1024 * 1024
 // Sessions whose instruction files are kept between requests; an evicted session reads its files again.
 const MAX_INSTRUCTION_SNAPSHOTS = 256
@@ -3478,7 +3502,9 @@ const layer = Layer.effect(
             LLMRequestPrep.resolveTools({ tools, agent: stepAgent, permission: rules, user: lastUser }),
           )
           const history = ComputerScreens.replay(
-            stepAgent.name === "quick" ? msgs.filter((message) => message.info.id >= opened) : msgs,
+            (stepAgent.name === "quick" ? msgs.filter((message) => message.info.id >= opened) : msgs).map((message) =>
+              offered.includes("computer") ? askedForComputer(message) : message,
+            ),
             model,
             { helper: session.parentID !== undefined || session.internal !== undefined },
           )
@@ -3563,7 +3589,6 @@ const layer = Layer.effect(
           const computerRequested = lastUserMsg?.parts.some(
             (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),
           )
-          if (computerRequested && offered.includes("computer")) system.push(COMPUTER_REQUESTED)
           if (computerRequested && !offered.includes("computer")) {
             const reason = computerReason ?? (yield* computer.unavailable()) ?? "disabled"
             system.push(`Explain in one sentence: ${ComputerAvailability.message(reason)}`)
