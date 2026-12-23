@@ -1,6 +1,7 @@
 // Settings pages, one file per page in signature/settings/pages/<id>.page.tsx. The Settings place draws the nav from
 // this list, and Search's Settings group reads the search index ("Settings › page › section").
 import type { Component } from "solid-js"
+import type { FrameContext } from "./context"
 import { collect, type Glyph, type VxsKey } from "./common"
 
 export type SettingsSearchEntry = { section: VxsKey; keywords: string[] }
@@ -14,10 +15,20 @@ export type SettingsPageDefinition = {
   glyph: Glyph
   component: Component
   search: SettingsSearchEntry[]
+  /**
+   * False: no row, no search result, and its address opens General. `settingsEntry(id)` brings the rule of the account,
+   * the computer and the engine (settings/facts.ts); a page adds its own only when it needs more.
+   */
+  visible?(ctx: FrameContext): boolean
 }
 
 export function defineSettingsPage(def: SettingsPageDefinition): SettingsPageDefinition {
   return def
+}
+
+/** The pages this person has now. The navigation, Search and the route all ask this. */
+export function visibleSettingsPages(pages: readonly SettingsPageDefinition[], ctx: FrameContext) {
+  return pages.filter((page) => page.visible?.(ctx) ?? true)
 }
 
 export type SettingsNavGroup = { group: VxsKey; pages: SettingsPageDefinition[] }

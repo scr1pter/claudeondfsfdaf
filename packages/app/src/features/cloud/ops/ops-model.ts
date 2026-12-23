@@ -7,6 +7,8 @@
 // shows a usage share, a plan's price or an amount (P1); Undo and Approve open the pull request or merge it with the
 // person's own GitHub sign-in, because Vector's server never merges (S9).
 
+import type { OpsMergeRequest } from "./ops-requests"
+
 export const OPS_PERKS = ["on-call", "release-guard", "ship-desk"] as const
 export type OpsPerk = (typeof OPS_PERKS)[number]
 
@@ -282,6 +284,18 @@ export function canFix(incident: OpsIncident, parts: readonly OpsPerk[]) {
   )
 }
 
+/** The revert pull request "Undo here" merges, while the incident is open and Vector knows its repository. */
+export function undoTarget(incident: OpsIncident): OpsMergeRequest | undefined {
+  const release = incident.release
+  if (incident.state !== "open" || !release?.repository || release.undo.kind !== "pull-request") return undefined
+  return {
+    repository: release.repository,
+    number: release.undo.number,
+    // At the commit Vector opened: GitHub refuses the merge if someone pushed to the branch since.
+    ...(release.undo.headSha ? { headSha: release.undo.headSha } : {}),
+  }
+}
+
 // ── Releases ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type OpsRelease = {
@@ -473,6 +487,12 @@ export function cardState(card: OpsCard) {
   if (card.state === "merged") return "Merged"
   if (card.state === "closed") return "Closed"
   return card.draft ? "Draft" : "Ready to review"
+}
+
+/** The pull request "Approve and merge" merges, at the commit the card shows. A draft or a closed one has none. */
+export function approveTarget(card: OpsCard): OpsMergeRequest | undefined {
+  if (card.state !== "open" || card.draft) return undefined
+  return { repository: card.approve.repository, number: card.approve.number, headSha: card.approve.headSha }
 }
 
 // ── Monitors and domains ───────────────────────────────────────────────────────────────────────────────────────────
