@@ -2,9 +2,11 @@
 // control by mouse and by keyboard, where the focus goes and comes back to, and the first start against the quick tour.
 // Nothing leaves this machine: reports and questions are answered here, and every other host is refused.
 // Run: bunx playwright test e2e/signature/getting-help.spec.ts (CI only).
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_TITLE } from "../tools/signature-scenarios/base"
 import scenario, { NOTES, routeNotes } from "../tools/signature-scenarios/getting-help"
+import newSession from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
 
 const FLAGS_KEY = "vector.onboarding.v1"
@@ -23,29 +25,38 @@ type Input = {
   notes?: readonly Record<string, unknown>[]
   /** The changelog answers once this has settled. */
   answer?: Promise<unknown>
-  /** No repository was ever opened. */
-  empty?: boolean
+  /** A computer where nothing was ever connected or opened. */
+  first?: boolean
+  /** The engine has zero data retention, and answers GET /zdr this way. */
+  zdr?: (route: Route) => Promise<unknown>
   before?: (page: Page) => Promise<unknown>
 }
 
 async function open(page: Page, input: Input = {}) {
-  const setup = scenario(input.agents === 3 ? { agents: 3 } : {})
+  const setup = input.first ? newSession({ first: true }) : scenario(input.agents === 3 ? { agents: 3 } : {})
   await page.setViewportSize({ width: 1520, height: 900 })
   await page
     .context()
     .route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => route.abort())
   await installScenario(
     page,
-    input.agents === 0 ? { ...setup, mock: { ...setup.mock, sessionStatus: {} } } : setup,
+    {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        ...(input.agents === 0 ? { sessionStatus: {} } : {}),
+        ...(input.zdr ? { capabilities: { zeroDataRetention: true } } : {}),
+      },
+    },
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
+  if (input.zdr) await page.route(/\/zdr(?:\?|$)/, input.zdr)
   if (input.notes) await routeNotes(page, input.notes, () => input.answer ?? Promise.resolve())
   await input.before?.(page)
   await seedSignature(page, {
     on: input.on ?? true,
     storage: {
       ...setup.storage,
-      ...(input.empty ? { "vector.global.dat:server": JSON.stringify({ projects: { local: [] } }) } : {}),
       ...(input.notes ? { [NOTES_KEY]: JSON.stringify({ version: "0.0.1" }) } : {}),
       ...(input.agents === undefined ? {} : { [SAMPLE_KEY]: JSON.stringify({ update: { version: "2.0.1" } }) }),
       [FLAGS_KEY]: JSON.stringify(input.flags ?? { tour: true, providerVerified: true }),
@@ -60,7 +71,7 @@ const verbs = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"]')
 const moreButton = (page: Page) => verbs(page).getByRole("button", { name: "More" })
 const helpButton = (page: Page) => page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true })
 const starting = (page: Page) => page.getByRole("dialog", { name: "Getting started" })
-const help = (page: Page) => page.getByRole("dialog", { name: "Help", exact: true })
+const help = (page: Page) => page.getByRole("complementary", { name: "Help", exact: true })
 const feedback = (page: Page) => page.locator('[data-vxs-dialog="feedback"]')
 const notes = (page: Page) => page.locator('[data-vxs-dialog="release-notes"]')
 const update = (page: Page) => page.locator('[data-vxs-dialog="update"]')
@@ -100,6 +111,20 @@ async function reload(page: Page) {
   await expect(page.locator('[data-vxs-part="sidebar-footer"]')).toBeVisible()
 }
 
+/** Holds the first start's 600 ms until `release`, however fast this machine is. */
+const holdTimers = (page: Page) =>
+  page.addInitScript(() => {
+    const real = window.setTimeout.bind(window)
+    const held: (() => void)[] = []
+    const hold = (run: TimerHandler, delay?: number, ...rest: unknown[]) => {
+      if (delay !== 600 || typeof run !== "function") return real(run, delay, ...rest)
+      held.push(() => run(...rest))
+      return 0
+    }
+    Object.assign(window, { setTimeout: hold, dueNow: () => held.splice(0).forEach((run) => run()) })
+  })
+const release = (page: Page) => page.evaluate(() => (window as unknown as { dueNow(): void }).dueNow())
+
 /** Long enough for something that should not come: a first start waits 600 ms, the notes 500. */
 const wait = (page: Page) => page.waitForTimeout(1_500)
 
@@ -121,9 +146,40 @@ test.describe("Getting started", () => {
     await expect(steps.nth(1)).toContainText("vector is open.")
     await expect(steps.nth(2)).toContainText("To do: Try a safe first task")
     const places = dialog.getByRole("list", { name: "Where things are" }).getByRole("listitem")
-    await expect(places).toHaveCount(11)
+    // Scheduled runs join them with the Automations place.
+    await expect(places).toHaveCount(10)
+    await expect(dialog).not.toContainText("Automations")
     // Places the redesign retired, and words the app does not use.
     await expect(dialog).not.toContainText(/deploy|vector cloud|\bprojects?\b|\bteam\b/i)
+  })
+
+  test("says what the Panels menu shows, and how a message is offered to several agents", async ({ page }) => {
+    await open(page)
+    await openStarting(page)
+    const place = (name: string) =>
+      starting(page).getByRole("list", { name: "Where things are" }).getByRole("listitem").filter({ hasText: name })
+    await expect(place("Browser, artifacts and context")).toContainText("The Panels button next to Terminal")
+    const words = await place("Several agents at once").locator('[data-part="place"]').innerText()
+    await page.keyboard.press("Escape")
+    const panels = page.locator('[data-vxs-tool="panels"]')
+    await panels.click()
+    const menu = page.getByRole("menu")
+    for (const pane of ["Browser", "Artifacts", "Context"])
+      await expect(menu.getByRole("menuitemradio", { name: new RegExp(`^${pane}`) })).toBeVisible()
+    await expect(menu.getByRole("menuitemradio", { name: /^(?:Plan|Sources)/ })).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    // The menu hands the focus back as it goes.
+    await expect(menu).toHaveCount(0)
+    await expect(panels).toBeFocused()
+
+    await prompt(page).click()
+    await page.keyboard.type(`Do this ${/“(.+?)”/.exec(words)?.[1]}:`)
+    for (const task of ["1. Fix login", "2. Add tests"]) {
+      await page.keyboard.press("Shift+Enter")
+      await page.keyboard.type(task)
+    }
+    await page.getByRole("button", { name: "Delegate", exact: true }).click()
+    await expect(page.locator("[data-vector-agent-launcher] textarea").first()).toHaveValue("Fix login\n---\nAdd tests")
   })
 
   test("Close, Escape and the scrim leave it, and the focus goes back to More", async ({ page }) => {
@@ -198,6 +254,48 @@ test.describe("Getting started", () => {
     await expect(starting(page)).toHaveCount(0)
     await expect(page.locator(".vtour, [data-vector-tour]")).toHaveCount(0)
     await expect(tour(page).getByRole("button", { name: "Start" })).toBeFocused()
+    // It counts as the one offer: the tour does not come by itself after the first reply.
+    expect(await flags(page)).not.toHaveProperty("tour-signature")
+    await tour(page).getByRole("button", { name: "Skip" }).click()
+    await expect(tour(page)).toHaveCount(0)
+    expect(await flags(page)).toMatchObject({ "tour-signature": true })
+    await expect(starting(page)).toHaveCount(0)
+  })
+
+  test("the tour from the Help menu leaves the offer after the first reply as it was", async ({ page }) => {
+    await open(page)
+    await fromHelp(page, "Take the tour")
+    await tour(page).getByRole("button", { name: "Skip" }).click()
+    await expect(tour(page)).toHaveCount(0)
+    expect(await flags(page)).not.toHaveProperty("tour-signature")
+  })
+
+  test("a step that finishes hands its focus to the next one, and the last to the dialog", async ({ page }) => {
+    await open(page, {
+      flags: { tour: true },
+      before: (target) =>
+        target.route(/\/provider(?:\?|$)/, (route) =>
+          route.fulfill({ json: { all: [], connected: [], default: {} }, headers: { "access-control-allow-origin": "*" } }),
+        ),
+    })
+    /** What the app does when a turn of any session ends well. */
+    const finish = (flag: string) =>
+      page.evaluate(
+        ([key, name]) => {
+          const saved = JSON.parse(localStorage.getItem(key) ?? "{}")
+          localStorage.setItem(key, JSON.stringify({ ...saved, [name]: true }))
+          window.dispatchEvent(new CustomEvent("vector:onboarding-updated"))
+        },
+        [FLAGS_KEY, flag] as const,
+      )
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Use my own API key" }).focus()
+    await finish("providerVerified")
+    await expect(starting(page).getByRole("button", { name: "Use my own API key" })).toHaveCount(0)
+    await expect(starting(page).getByRole("button", { name: "Try it" })).toBeFocused()
+    await finish("taskCompleted")
+    await expect(starting(page)).toContainText("All first steps are done.")
+    await expect(starting(page)).toBeFocused()
   })
 
   test("Hide takes it out of More for good and says how to get the tour back", async ({ page }) => {
@@ -221,7 +319,12 @@ test.describe("Getting started", () => {
   })
 
   test("without a repository the second step opens one", async ({ page }) => {
-    await open(page, { route: "home", empty: true, flags: { tour: true, providerVerified: true } })
+    await open(page, { route: "home", first: true, flags: { tour: true, providerVerified: true } })
+    // The message box stands in the engine's own folder: neither the card nor the checklist takes that for a repository.
+    await expect(page.locator('[data-vxs-part="setup"]')).toContainText("0 of 3")
+    await moreButton(page).click()
+    await expect(page.getByRole("menuitem", { name: /^Getting started/ })).toContainText("1/3")
+    await page.keyboard.press("Escape")
     await openStarting(page)
     const steps = starting(page).getByRole("list", { name: "First steps" }).getByRole("listitem")
     await expect(steps.nth(1)).toContainText("To do: Open a repository")
@@ -259,11 +362,16 @@ test.describe("Getting started", () => {
 })
 
 test.describe("a first start", () => {
-  test("opens Getting started on Home once, and it stays in More", async ({ page }) => {
-    await open(page, { route: "home", flags: { providerVerified: true } })
+  test("opens Getting started over the new session once, and it stays in More", async ({ page }) => {
+    await open(page, { route: "home", first: true, flags: {} })
+    // Home has gone on to a new session by now, with the "Get set up" card and the message box.
+    await expect(page).toHaveURL(/\/new-session\?draftId=/)
     await expect(starting(page)).toBeFocused()
+    await expect(starting(page)).toContainText("0 of 3 first steps")
+    await expect(page.locator('[data-vxs-part="setup"]')).toContainText("0 of 3")
     await page.keyboard.press("Escape")
     await expect(starting(page)).toHaveCount(0)
+    await expect(prompt(page)).toBeFocused()
     await reload(page)
     await wait(page)
     await expect(starting(page)).toHaveCount(0)
@@ -277,6 +385,28 @@ test.describe("a first start", () => {
       await expect(starting(page)).toHaveCount(0)
     })
 
+  test("closed in one window, it closes in the other", async ({ page }) => {
+    const other = await page.context().newPage()
+    await open(page, { route: "home", flags: {} })
+    await expect(starting(page)).toBeVisible()
+    await open(other, { route: "home", flags: {} })
+    await expect(starting(other)).toBeVisible()
+    await starting(other).getByRole("button", { name: "Close Getting started" }).click()
+    await expect(starting(other)).toHaveCount(0)
+    await expect(starting(page)).toHaveCount(0)
+  })
+
+  test("leaves someone who is writing alone until the next start", async ({ page }) => {
+    await open(page, { route: "home", flags: {}, before: holdTimers })
+    await prompt(page).click()
+    await page.keyboard.type("Fix the login test")
+    await release(page)
+    await wait(page)
+    await expect(starting(page)).toHaveCount(0)
+    await expect(prompt(page)).toHaveText("Fix the login test")
+    expect(await flags(page)).toEqual({})
+  })
+
   test("stays closed over a session", async ({ page }) => {
     await open(page, { flags: {} })
     await wait(page)
@@ -284,25 +414,10 @@ test.describe("a first start", () => {
   })
 
   test("waits for the tour, and comes when that is over", async ({ page }) => {
-    // Holds the 600 ms timers until the tour is up, however fast this machine is.
-    await open(page, {
-      route: "home",
-      flags: { providerVerified: true },
-      before: (target) =>
-        target.addInitScript(() => {
-          const real = window.setTimeout.bind(window)
-          const held: (() => void)[] = []
-          const hold = (run: TimerHandler, delay?: number, ...rest: unknown[]) => {
-            if (delay !== 600 || typeof run !== "function") return real(run, delay, ...rest)
-            held.push(() => run(...rest))
-            return 0
-          }
-          Object.assign(window, { setTimeout: hold, dueNow: () => held.splice(0).forEach((run) => run()) })
-        }),
-    })
+    await open(page, { route: "home", flags: { providerVerified: true }, before: holdTimers })
     await fromHelp(page, "Take the tour")
     await expect(tour(page)).toBeVisible()
-    await page.evaluate(() => (window as unknown as { dueNow(): void }).dueNow())
+    await release(page)
     await wait(page)
     await expect(tour(page)).toBeVisible()
     await expect(starting(page)).toHaveCount(0)
@@ -376,6 +491,243 @@ test.describe("the Help drawer", () => {
     await expect(log).toContainText("Answer 3")
   })
 
+  // Zero data retention: the assistant is a model no agreement covers, so nothing may leave before the engine has said
+  // that it is off.
+  const CORS = { "access-control-allow-origin": "*" }
+  const status = (enabled: boolean): ZdrStatus => ({
+    enabled,
+    web: false,
+    attested: [],
+    forced: false,
+    locked: false,
+    held: [],
+    problems: [],
+    unreadable: [],
+    legacy: [],
+    review: { privacy: "standard", attested: [] },
+    models: [],
+  })
+  const noteQuestions = async (page: Page) => {
+    const asked: { messages: { content: string }[] }[] = []
+    await page.route("**/api/help/chat", (route) => {
+      asked.push(route.request().postDataJSON())
+      return route.fulfill({ json: { reply: `Answer ${asked.length}` } })
+    })
+    return asked
+  }
+  const field = (page: Page) => help(page).getByRole("textbox", { name: "Ask about Vector" })
+
+  test("a question waits until the engine has said that zero data retention is off", async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    const asked = await noteQuestions(page)
+    await open(page, {
+      zdr: async (route) => {
+        await gate.promise
+        await route.fulfill({ json: status(false), headers: CORS })
+      },
+    })
+    await openHelp(page)
+    const read = page.waitForRequest(/\/zdr(?:\?|$)/)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    await read
+    await wait(page)
+    expect(asked).toHaveLength(0)
+    await expect(help(page).getByRole("log")).toContainText("Thinking…")
+    gate.resolve()
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("nothing is sent while zero data retention is on, however fast the question comes", async ({ page }) => {
+    const engine = { enabled: true, slow: Promise.withResolvers<void>() }
+    const asked = await noteQuestions(page)
+    await open(page, {
+      zdr: async (route) => {
+        await engine.slow.promise
+        await route.fulfill({ json: status(engine.enabled), headers: CORS })
+      },
+    })
+    await openHelp(page)
+    await help(page).getByRole("button", { name: "Where is the code editor?" }).click()
+    engine.slow.resolve()
+    await expect(help(page).getByRole("alert")).toContainText("off while zero data retention is on")
+    expect(asked).toHaveLength(0)
+    // The question is back in the box, and not in the conversation that goes with the next one.
+    await expect(field(page)).toHaveValue("Where is the code editor?")
+    await expect(help(page).getByRole("log")).not.toContainText("code editor")
+    await field(page).fill("Where is Settings?")
+    engine.enabled = false
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked.map((item) => item.messages.map((message) => message.content))).toEqual([["Where is Settings?"]])
+  })
+
+  test("zero data retention turned on while a question stands in the box keeps it there", async ({ page }) => {
+    const engine = { enabled: false }
+    const asked = await noteQuestions(page)
+    await open(page, { zdr: (route) => route.fulfill({ json: status(engine.enabled), headers: CORS }) })
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    await page.keyboard.type("And the terminal?")
+    engine.enabled = true
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("alert")).toContainText("off while zero data retention is on")
+    await expect(field(page)).toHaveValue("And the terminal?")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("nothing is sent when the engine does not say whether zero data retention is on", async ({ page }) => {
+    const engine = { fails: true }
+    const asked = await noteQuestions(page)
+    await open(page, {
+      zdr: (route) =>
+        engine.fails
+          ? route.fulfill({ status: 500, json: { name: "UnknownError", data: {} }, headers: CORS })
+          : route.fulfill({ json: status(false), headers: CORS }),
+    })
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    const alert = help(page).getByRole("alert")
+    await expect(alert).toContainText("Your question was not sent. Vector could not check whether zero data retention is on")
+    await expect(field(page)).toHaveValue("Where is Settings?")
+    expect(asked).toHaveLength(0)
+    engine.fails = false
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    await expect(alert).toHaveCount(0)
+    expect(asked).toHaveLength(1)
+  })
+
+  // The flags say whether the engine has zero data retention at all; the app reads them for itself as it starts, so they
+  // change here once it runs.
+  const FLAGS_URL = /\/experimental\/capabilities(?:\?|$)/
+  const flagsAnswer = (page: Page, answer: Parameters<Route["fulfill"]>[0] | "none") =>
+    page.route(FLAGS_URL, (route) =>
+      answer === "none" ? route.abort() : route.fulfill({ contentType: "application/json", headers: CORS, ...answer }),
+    )
+  const enter = async (page: Page) => {
+    const read = page.waitForRequest(FLAGS_URL)
+    await page.keyboard.press("Enter")
+    await read
+  }
+
+  test("nothing is sent when the engine's answer does not say what it has", async ({ page }) => {
+    const asked = await noteQuestions(page)
+    await open(page)
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    const alert = help(page).getByRole("alert")
+    for (const answer of [
+      { status: 200, body: "" },
+      { status: 204 },
+      { json: {} },
+      { json: null },
+      { json: ["zeroDataRetention"] },
+      { json: "ok" },
+      { json: { zeroDataRetention: "no" } },
+      { status: 500, json: { zeroDataRetention: false } },
+      "none" as const,
+    ]) {
+      await flagsAnswer(page, answer)
+      await enter(page)
+      await expect(alert, JSON.stringify(answer)).toContainText("Your question was not sent.")
+      await expect(field(page)).toHaveValue("Where is Settings?")
+      expect(asked, JSON.stringify(answer)).toHaveLength(0)
+    }
+    // Flags without it: an engine from before zero data retention.
+    await flagsAnswer(page, { json: { workflows: true } })
+    await enter(page)
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("a missing flags route is an old engine only when the zero data retention route is missing too", async ({
+    page,
+  }) => {
+    const engine: { answer: Parameters<Route["fulfill"]>[0] } = { answer: { json: status(true) } }
+    const asked = await noteQuestions(page)
+    await open(page, { zdr: (route) => route.fulfill({ headers: CORS, ...engine.answer }) })
+    await flagsAnswer(page, { status: 404, json: { error: "Not found" } })
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await enter(page)
+    const alert = help(page).getByRole("alert")
+    await expect(alert).toContainText("off while zero data retention is on")
+    for (const answer of [{ json: {} }, { status: 500, json: {} }, { json: status(false) }]) {
+      engine.answer = answer
+      await enter(page)
+      await expect(alert, JSON.stringify(answer)).toContainText("Your question was not sent.")
+      await expect(field(page)).toHaveValue("Where is Settings?")
+    }
+    expect(asked).toHaveLength(0)
+    engine.answer = { status: 404, json: { error: "Not found" } }
+    await enter(page)
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("Escape still works beside it: in the Changes panel and in Settings", async ({ page }) => {
+    await open(page)
+    const changes = page.locator('[data-vxs-tool="changes"]')
+    await changes.click()
+    await expect(changes).toHaveAttribute("aria-pressed", "true")
+    await openHelp(page)
+    // Inside the drawer it closes the drawer alone.
+    await page.keyboard.press("Escape")
+    await expect(help(page)).toHaveCount(0)
+    await expect(changes).toHaveAttribute("aria-pressed", "true")
+    await openHelp(page)
+    await prompt(page).click({ position: { x: 20, y: 8 } })
+    await page.keyboard.press("Escape")
+    await expect(changes).toHaveAttribute("aria-pressed", "false")
+    await expect(help(page)).toBeVisible()
+
+    await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Settings" }).click()
+    await expect(page).toHaveURL(/\/place\/settings/)
+    await openHelp(page)
+    await page.keyboard.press("Escape")
+    await expect(help(page)).toHaveCount(0)
+    await expect(page).toHaveURL(/\/place\/settings/)
+    await openHelp(page)
+    await page.locator('[data-vxs="route-header"]').click({ position: { x: 300, y: 10 } })
+    await page.keyboard.press("Escape")
+    await expect(page).not.toHaveURL(/\/place\/settings/)
+  })
+
+  test("the conversation stays where it was while the documentation shows", async ({ page }) => {
+    await page.route("**/api/help/chat", (route) =>
+      route.fulfill({ json: { reply: Array.from({ length: 60 }, (_, line) => `Line ${line}`).join("\n") } }),
+    )
+    await open(page)
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Line 59")
+    const scroll = help(page).getByRole("tabpanel").locator('[data-part="scroll"]')
+    const top = () => scroll.evaluate((node) => Math.round(node.scrollTop))
+    const bottom = await scroll.evaluate((node) => node.scrollHeight - node.clientHeight)
+    expect(bottom).toBeGreaterThan(300)
+    await expect.poll(top).toBe(bottom)
+    await scroll.evaluate((node) => node.scrollTo({ top: 240 }))
+    await expect.poll(top).toBe(240)
+    await help(page).getByRole("tab", { name: "Documentation" }).click()
+    await expect(help(page).getByRole("button", { name: /^New session/ })).toBeVisible()
+    await help(page).getByRole("tab", { name: "Assistant" }).click()
+    await expect(help(page).getByRole("log")).toContainText("Line 59")
+    await expect.poll(top).toBe(240)
+  })
+
+  test("says that questions leave this computer", async ({ page }) => {
+    await open(page)
+    await openHelp(page)
+    await expect(help(page)).toContainText("Sent to Vector’s servers.")
+  })
+
   test("says why a question has no answer", async ({ page }) => {
     await page.route("**/api/help/chat", (route) =>
       route.fulfill({ status: 503, json: { error: { message: "The assistant is resting." } } }),
@@ -412,6 +764,9 @@ test.describe("the Help drawer", () => {
     await entry(/^Terminal/).click()
     await expect(entry(/^Terminal/)).toHaveAttribute("aria-expanded", "false")
     await expect(help(page).getByRole("button", { name: /Deploy|Vector Cloud/ })).toHaveCount(0)
+    await entry(/^Push to GitHub/).click()
+    await expect(help(page)).toContainText("Ask Vector to push, or use the terminal")
+    await expect(entry(/^Scheduled runs/)).toHaveCount(0)
     await help(page).getByRole("button", { name: "Open the docs site" }).click()
     expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
       "https://vectordev.ai/docs",
@@ -482,8 +837,20 @@ test.describe("Send feedback", () => {
     await field.fill("It broke")
     await feedback(page).getByRole("button", { name: "Send report" }).click()
     await expect(feedback(page).getByRole("button", { name: "Sending…" })).toBeDisabled()
+    // What is typed meanwhile goes nowhere, least of all to the agent behind the dialog.
+    const agent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()))
+        agent.push(request.url())
+    })
+    expect(await inside(feedback(page))).toBe(true)
+    await page.keyboard.type("hello")
+    await page.keyboard.press("Enter")
     await page.keyboard.press("Escape")
     await expect(feedback(page)).toBeVisible()
+    expect(await inside(feedback(page))).toBe(true)
+    await expect(prompt(page)).toHaveText("")
+    expect(agent).toEqual([])
     gate.resolve()
     await expect(feedback(page).getByRole("alert")).toHaveText("Support is away.")
     await expect(field).toHaveValue("It broke")
@@ -511,7 +878,9 @@ test.describe("Send feedback", () => {
         }),
     })
     await fromHelp(page, "Send feedback")
-    await expect(feedback(page)).toContainText("Vector adds its version, its platform and, when you are signed in, your account.")
+    await expect(feedback(page)).toContainText(
+      "Vector adds its version, channel, system, processor type and, if signed in, your account.",
+    )
     await expect(feedback(page)).toContainText("Settings › Account shows what becomes of your report.")
     await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("From the desktop")
     await feedback(page).getByRole("button", { name: "Send report" }).click()
@@ -522,29 +891,46 @@ test.describe("Send feedback", () => {
     expect(web).toEqual([])
   })
 
-  test("Cancel, Close and Escape send nothing", async ({ page }) => {
-    const reports: string[] = []
+  test("Cancel, Close, Escape and the dimmed window send nothing and keep the text until it is sent", async ({ page }) => {
+    const reports: unknown[] = []
     await page.route("**/api/support/bug-report", (route) => {
-      reports.push(route.request().url())
-      return route.abort()
+      reports.push(route.request().postDataJSON())
+      return route.fulfill({ json: { delivered: true } })
     })
     await open(page)
+    const field = feedback(page).getByRole("textbox", { name: "Bug report" })
+    await fromHelp(page, "Send feedback")
+    await expect(field).toHaveValue("")
+    await page.keyboard.type("The list jumps")
     for (const leave of [
       () => feedback(page).getByRole("button", { name: "Cancel" }).click(),
       () => feedback(page).getByRole("button", { name: "Close Report a bug" }).click(),
       () => page.keyboard.press("Escape"),
+      () => page.mouse.click(20, 450),
     ]) {
-      await fromHelp(page, "Send feedback")
-      await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("Never mind")
       await leave()
       await expect(feedback(page)).toHaveCount(0)
       await expect(helpButton(page)).toBeFocused()
+      await fromHelp(page, "Send feedback")
+      await expect(field).toHaveValue("The list jumps")
+      await expect(field).toBeFocused()
     }
     expect(reports).toEqual([])
+    await page.keyboard.type(" on start.")
+    await feedback(page).getByRole("button", { name: "Send report" }).click()
+    await expect(feedback(page)).toContainText("Thanks — report sent")
+    await page.keyboard.press("Enter")
+    await expect(feedback(page)).toHaveCount(0)
+    expect(reports).toEqual([{ message: "The list jumps on start." }])
+    await fromHelp(page, "Send feedback")
+    await expect(field).toHaveValue("")
   })
 })
 
 test.describe("release notes", () => {
+  const seenVersion = (page: Page) =>
+    page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").version, NOTES_KEY)
+
   test("open after an update, page by mouse and arrows, and show once", async ({ page }) => {
     await open(page, { notes: NOTES })
     const dialog = notes(page)
@@ -578,16 +964,25 @@ test.describe("release notes", () => {
     await open(page, { notes: NOTES, answer: gate.promise })
     await fromHelp(page, "Send feedback")
     await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("Half a report")
+    const answered = page.waitForResponse("https://vectordev.ai/changelog.json")
     gate.resolve()
-    // The version is marked as seen at the moment the notes open.
-    await expect
-      .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").version, NOTES_KEY))
-      .not.toBe("0.0.1")
+    await answered
+    await wait(page)
     await expect(notes(page)).toHaveCount(0)
+    // Not shown yet, so not read: a window closed now has them again the next time.
+    expect(await seenVersion(page)).toBe("0.0.1")
     await expect(feedback(page).getByRole("textbox", { name: "Bug report" })).toHaveValue("Half a report")
     await feedback(page).getByRole("button", { name: "Cancel" }).click()
     await expect(notes(page)).toBeVisible()
     await expect(notes(page).getByRole("button", { name: "Next" })).toBeFocused()
+    await expect.poll(() => seenVersion(page)).not.toBe("0.0.1")
+  })
+
+  test("a long word stays inside", async ({ page }) => {
+    const word = "x".repeat(200)
+    await open(page, { notes: [{ title: word, description: `See ${word}.` }] })
+    await expect(notes(page)).toContainText(word)
+    expect(await notes(page).locator('[data-part="text"]').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
   })
 
   test("Don’t show these in the future is kept", async ({ page }) => {
@@ -612,8 +1007,24 @@ test.describe("release notes", () => {
 })
 
 test.describe("restart to update", () => {
+  /** A web build has no updater. The app's platform object inherits this one, which installs nothing and counts. */
+  const updater = (page: Page) =>
+    page.addInitScript(() => {
+      const calls = { installs: 0 }
+      const state = { status: "ready", version: "2.0.1" }
+      const install = async () => void calls.installs++
+      Object.assign(window, { updaterCalls: calls })
+      Object.defineProperty(Object.prototype, "updater", {
+        value: { state: () => state, check: async () => state, install },
+        writable: true,
+        configurable: true,
+      })
+    })
+  const installs = (page: Page) =>
+    page.evaluate(() => (window as unknown as { updaterCalls: { installs: number } }).updaterCalls.installs)
+
   test("asks first while agents work; Later keeps them and the focus goes back", async ({ page }) => {
-    await open(page, { agents: 3 })
+    await open(page, { agents: 3, before: updater })
     const button = page.locator("[data-vector-update]")
     await button.click()
     const dialog = page.getByRole("alertdialog", { name: "Restart to update to Vector 2.0.1?" })
@@ -629,15 +1040,21 @@ test.describe("restart to update", () => {
     await button.click()
     await press(page, "Tab")
     await expect(dialog.getByRole("button", { name: "Restart now" })).toBeFocused()
+    expect(await installs(page)).toBe(0)
     await page.keyboard.press("Enter")
     await expect(dialog).toHaveCount(0)
+    await expect.poll(() => installs(page)).toBe(1)
+    await wait(page)
+    expect(await installs(page)).toBe(1)
   })
 
-  test("asks nothing with no agent at work", async ({ page }) => {
-    await open(page, { agents: 0 })
+  test("asks nothing with no agent at work: it restarts at once", async ({ page }) => {
+    await open(page, { agents: 0, before: updater })
     await page.locator("[data-vector-update]").click()
+    await expect.poll(() => installs(page)).toBe(1)
     await wait(page)
     await expect(update(page)).toHaveCount(0)
+    expect(await installs(page)).toBe(1)
   })
 })
 

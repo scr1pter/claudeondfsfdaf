@@ -86,10 +86,11 @@ export const { use: useHighlights, provider: HighlightsProvider } = createSimple
 
           timer = setTimeout(() => {
             timer = undefined
-            markSeen()
-            openDoor("release-notes", { highlights }, () =>
-              dialog.show(() => <DialogReleaseNotes highlights={highlights} />),
-            )
+            // The redesign's notes may wait for what is open first, so they say themselves when they show.
+            openDoor("release-notes", { highlights, onShow: markSeen }, () => {
+              markSeen()
+              dialog.show(() => <DialogReleaseNotes highlights={highlights} />)
+            })
           }, 500)
         })
         .catch(() => undefined)

@@ -41,11 +41,11 @@ export const gettingHelp = {
   "vxs.where.newSession": "New session",
   "vxs.where.newSession.at": "Sidebar › New session, or {{keys}}",
   "vxs.where.agents": "Several agents at once",
-  "vxs.where.agents.at": "List the tasks in one message, then choose Delegate",
+  "vxs.where.agents.at": "Number the tasks, add “in parallel”, choose Delegate",
   "vxs.where.editor": "Code it yourself",
   "vxs.where.editor.at": "The Agent | Editor switch at the top of the sidebar",
   "vxs.where.panels": "Browser, plan and artifacts",
-  "vxs.where.panels.today": "Browser, sources and context",
+  "vxs.where.panels.today": "Browser, artifacts and context",
   "vxs.where.panels.at": "The Panels button next to Terminal",
   "vxs.where.changes": "Review changes",
   "vxs.where.changes.at": "Changes in the header, or {{keys}}",
@@ -55,7 +55,6 @@ export const gettingHelp = {
   "vxs.where.terminal.at": "Terminal in the header, or {{keys}}",
   "vxs.where.automations": "Scheduled runs",
   "vxs.where.automations.at": "Sidebar › Automations",
-  "vxs.where.automations.today": "Home › Automations",
   "vxs.where.tools": "MCP and plugins",
   "vxs.where.tools.at": "Sidebar › More",
   "vxs.where.push": "Push to GitHub",
@@ -83,13 +82,16 @@ export const gettingHelp = {
   "vxs.help.free.signInDetail": "Sign in to Vector to use free models.",
   "vxs.help.free.pending": "Finish signing in in your browser, then return to Vector.",
   "vxs.help.free.failed": "Vector couldn’t start signing in. Try again in Settings › Account.",
-  "vxs.help.intro": "Ask about anything in Vector: where a control lives, how a feature works, or what to do next.",
+  "vxs.help.intro":
+    "Ask about anything in Vector: where a control lives, how a feature works, or what to do next. Sent to Vector’s servers.",
   "vxs.help.suggest.parallel": "How do I run agents in parallel?",
   "vxs.help.suggest.editor": "Where is the code editor?",
   "vxs.help.suggest.provider": "How do I connect a model provider?",
   "vxs.help.conversation": "Conversation",
   "vxs.help.thinking": "Thinking…",
   "vxs.help.noAnswer": "The help assistant returned nothing.",
+  "vxs.help.unread":
+    "Your question was not sent. Vector could not check whether zero data retention is on, and the help assistant is off while it is.",
   "vxs.help.field": "Ask about Vector",
   "vxs.help.placeholder": "Ask about Vector…",
   "vxs.help.ask": "Ask",
@@ -102,6 +104,8 @@ export const gettingHelp = {
     "Write a prompt now, pick a date and time, and let it run later. On desktop, Vector launches the agent for you at the scheduled time, even while you work on something else; where a real scheduler isn’t available, Vector saves the prompt, reminds you, and you choose when to load and run it. Open a repository first: the scheduled agent runs inside it.",
   "vxs.help.doc.browser.body":
     "A real controlled browser beside the chat. You can use it directly, and Vector can inspect and operate that exact same visible page while reading DOM state, console output, runtime failures, and network errors.",
+  "vxs.help.doc.push.body":
+    "Ask in the message box, for example “Commit this and push it”. Vector runs git in your repository, and asks first where your permissions say so. The push uses the git sign-in of the computer the repository is on, the same as when you push from the terminal yourself.",
   "vxs.help.doc.terminal.body":
     "A real shell in your repository’s folder, opened as a panel under the session. Run the dev server, git commands, package installs, anything you’d type into any terminal, without leaving Vector.",
 
@@ -110,7 +114,7 @@ export const gettingHelp = {
   "vxs.feedback.closeTip": "Close  Esc",
   "vxs.feedback.description": "Review the report and remove private details before sending.",
   "vxs.feedback.description.desktop":
-    "Review the report and remove private details before sending. Vector adds its version, its platform and, when you are signed in, your account.",
+    "Review the report and remove private details before sending. Vector adds its version, channel, system, processor type and, if signed in, your account.",
   "vxs.feedback.field": "Bug report",
   "vxs.feedback.placeholder": "What happened? What did you expect instead?",
   "vxs.feedback.follow": "Settings › Account shows what becomes of your report.",

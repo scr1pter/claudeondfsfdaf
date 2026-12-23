@@ -74,6 +74,12 @@ export default function scenario(options: Options = {}): Scenario {
         await page.addInitScript(() => {
           Object.assign(window, { api: { reportBug: async () => ({ delivered: true, tracked: true }) } })
         })
+      // An engine from before zero data retention has no such route, as its missing flags say.
+      await page.route(/\/zdr(?:\?|$)/, (route) =>
+        ["fetch", "xhr"].includes(route.request().resourceType())
+          ? route.fulfill({ status: 404, headers: HEADERS, json: { error: "Not found" } })
+          : route.fallback(),
+      )
       await page.route(/\/provider\/free-models\/consent(?:\?|$)/, (route) => {
         if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
         return json(route, { training: route.request().method() === "GET" })

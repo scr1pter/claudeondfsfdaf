@@ -30,7 +30,8 @@ const samePlace = (a?: Placement, b?: Placement) =>
   a?.arrow?.side === b?.arrow?.side &&
   a?.arrow?.offset === b?.arrow?.offset
 
-type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "replay" }>
+/** `started`: taken from Getting started, which counts as the one offer after a first reply; `replay` never does. */
+type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "started" | "replay" }>
 
 function Walkthrough(props: WalkthroughProps) {
   const ctx = useFrameContext()

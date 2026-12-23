@@ -3464,7 +3464,15 @@ export default function NewLayout(props: ParentProps) {
   const onboardingProviderConnected = () => parallelModelOptions().length > 0
   const onboardingProviderVerified = () => Boolean(onboardingFlags().providerVerified)
   const onboardingProviderDone = () => onboardingProviderVerified() || onboardingProviderConnected()
-  const onboardingProjectDone = () => Boolean(activeProjectPath())
+  const onboardingProjectDone = () => {
+    const draft = signature() && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
+    if (!draft || draft.type !== "draft") return Boolean(activeProjectPath())
+    // The redesign's first run waits in a draft in the engine's own folder, which nobody opened as a repository.
+    const folder = pathKey(draft.directory)
+    return layout.projects
+      .list()
+      .some((project) => [project.worktree, ...(project.sandboxes ?? [])].some((path) => pathKey(path) === folder))
+  }
   const onboardingSteps = () => [
     {
       id: "provider",

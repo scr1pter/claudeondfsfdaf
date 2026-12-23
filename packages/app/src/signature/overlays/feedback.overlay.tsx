@@ -10,11 +10,12 @@ import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog, BoardDialogFooter } from "../screens/dialogs/board-dialog"
 
 const LIMIT = 8_000
+// A report half written is still there the next time: one Escape or a click beside the dialog closes it.
+const [message, setMessage] = createSignal("")
 
 function Feedback(props: OverlayProps) {
   const ctx = useFrameContext()
   const desktop = Boolean(window.api && "reportBug" in window.api)
-  const [message, setMessage] = createSignal("")
   const [sending, setSending] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [sent, setSent] = createSignal<{ tracked: boolean }>()
@@ -24,6 +25,8 @@ function Feedback(props: OverlayProps) {
   const ready = () => Boolean(message().trim()) && message().length <= LIMIT && !sending()
   const send = async () => {
     if (!ready()) return
+    // The button goes off until the answer is there, and the focus must not fall to the message box behind the dialog.
+    field?.focus()
     setSending(true)
     setError(undefined)
     const result = await submitReport({ message: message().trim() })
@@ -33,6 +36,7 @@ function Feedback(props: OverlayProps) {
       field?.focus()
       return
     }
+    setMessage("")
     setSent({ tracked: result.tracked === true })
     done?.focus()
   }
