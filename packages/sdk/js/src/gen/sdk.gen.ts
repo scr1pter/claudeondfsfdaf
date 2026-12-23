@@ -3108,7 +3108,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Add MCP server
    *
-   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.
+   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, only that root session and the subagents that work in its folder can use the server; a subagent in an isolated folder of its own cannot. It is never saved or listed, and ends when it is removed for the session or the engine stops.
    */
   public add<ThrowOnError extends boolean = false>(options?: Options<McpAddData, ThrowOnError>) {
     return (options?.client ?? this.client).post<McpAddResponses, McpAddErrors, ThrowOnError>({
