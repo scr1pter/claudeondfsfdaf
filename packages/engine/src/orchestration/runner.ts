@@ -899,6 +899,8 @@ export const schedule = Effect.fn("WorkflowRunner.schedule")(function* (input: I
             : {
                 ...stored,
                 ...(stopped ? { pendingResult: undefined } : {}),
+                // The report lists every node that has an error, and this one gets another try.
+                error: undefined,
                 key,
                 stage: stage.id,
                 phase: stage.phase,
