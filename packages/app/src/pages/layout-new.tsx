@@ -647,9 +647,12 @@ export default function NewLayout(props: ParentProps) {
   const agentTeamsApi = () =>
     (globalThis.window as unknown as { api?: { agentTeams?: AgentTeamsApi } })?.api?.agentTeams
 
+  // No repository means every repository to the list of agent groups.
+  const repositoryUnknown = () => onPlace() && !activeWorkspaceScope().sourcePath
   const refreshOpenTeams = async () => {
     const api = agentTeamsApi()
     if (!api) return
+    if (repositoryUnknown()) return void setOpenTeams([])
     setOpenTeams(await api.list({ sourcePath: activeWorkspaceScope().sourcePath }).catch(() => []))
   }
 
@@ -659,6 +662,7 @@ export default function NewLayout(props: ParentProps) {
   const refreshTeamConversations = async () => {
     const api = agentTeamsApi()
     if (!api) return
+    if (repositoryUnknown()) return void setTeamConversations([])
     const list = await api.list({ sourcePath: activeWorkspaceScope().sourcePath }).catch(() => [])
     setTeamConversations(list.map((team) => ({ teamId: team.id, teamName: team.name, messages: team.messages ?? [] })))
   }
@@ -1083,8 +1087,27 @@ export default function NewLayout(props: ParentProps) {
   // back to another folder then.
   type CoveredWorkspace = { id: string; search: string; isolatedPath?: string; repository?: string; taskId?: string }
   const [lastWorkspace, setLastWorkspace] = createSignal<CoveredWorkspace>()
+  // Where every workspace read so far lives, by id. It outlasts parallelRecords, which a new scope clears: a scope that
+  // was learned from a record must not be forgotten by the reload it starts, or the two would go on for ever.
+  type WorkspacePlace = Pick<ParallelWorkspaceRecord, "id" | "isolatedPath" | "sourcePath" | "parentSessionId">
+  const [workspacePlaces, setWorkspacePlaces] = createSignal<Record<string, WorkspacePlace>>({})
+  const rememberPlaces = (records: ParallelWorkspaceRecord[]) =>
+    setWorkspacePlaces((places) => ({
+      ...places,
+      ...Object.fromEntries(
+        records.map((record) => [
+          record.id,
+          {
+            id: record.id,
+            isolatedPath: record.isolatedPath,
+            sourcePath: record.sourcePath,
+            parentSessionId: record.parentSessionId,
+          },
+        ]),
+      ),
+    }))
   const withRecord = (last: CoveredWorkspace): CoveredWorkspace => {
-    const record = parallelRecords().find((record) => record.id === last.id)
+    const record = parallelRecords().find((record) => record.id === last.id) ?? workspacePlaces()[last.id]
     if (!record) return last
     return { ...last, isolatedPath: record.isolatedPath, repository: record.sourcePath, taskId: record.parentSessionId }
   }
@@ -1138,7 +1161,9 @@ export default function NewLayout(props: ParentProps) {
       coveredDirectory(),
     ].find((path): path is string => isUsableProjectPath(path))
     if (!directory) return undefined
-    const record = parallelRecords().find((record) => record.isolatedPath === directory)
+    const record =
+      parallelRecords().find((record) => record.isolatedPath === directory) ??
+      Object.values(workspacePlaces()).find((place) => place.isolatedPath === directory)
     if (record) return record.sourcePath
     const project = layout.projects.list().find((project) => project.sandboxes?.includes(directory))
     if (project) return project.worktree
@@ -2035,7 +2060,8 @@ export default function NewLayout(props: ParentProps) {
   const loadBackgroundTasks = async (scope = activeTaskScope()) => {
     const api = backgroundTasksApi()
     if (!api) return
-    const projectPath = scope.projectPath || (await resolveActiveProjectPath())
+    // Over a place the task alone says which they are; the recent project is not its repository.
+    const projectPath = scope.projectPath || (onPlace() ? "" : await resolveActiveProjectPath())
     const records = await api
       .list({ projectPath: projectPath || undefined, taskId: scope.taskId })
       .catch(() => [] as BackgroundTaskRecord[])
@@ -2134,6 +2160,7 @@ export default function NewLayout(props: ParentProps) {
     const allRecords = [...records, ...workers].filter((record) => parallelRecordMatchesScope(record, scope))
     const current = activeWorkspaceScope()
     if (current.sourcePath !== scope.sourcePath || current.parentSessionId !== scope.parentSessionId) return
+    rememberPlaces(allRecords)
     setParallelRecords(allRecords)
     setWorkspacesRead(true)
     for (const record of allRecords) server.projects.close(record.isolatedPath)
@@ -2214,6 +2241,7 @@ export default function NewLayout(props: ParentProps) {
         taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     )
       return
+    rememberPlaces([record])
     setParallelRecords((records) =>
       records.some((item) => item.id === id)
         ? records.map((item) => (item.id === id ? record : item))

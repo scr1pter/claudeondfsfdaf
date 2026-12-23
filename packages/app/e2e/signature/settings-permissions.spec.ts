@@ -50,7 +50,7 @@ const repository = projects[0]!.directory
 const isolated = `${repository}/isolated`
 
 /** A repository with one agent workspace. What its list does can be changed later (`setWorkspaces`). */
-async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail") {
+async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail", parent = WARN_ID) {
   await page.addInitScript(
     ({ workspace, start }) => {
       const read = async () => {
@@ -60,7 +60,11 @@ async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail") {
         return structuredClone(workspace)
       }
       const api = {
-        list: async () => [await read()],
+        list: async () => {
+          const counted = window as { workspaceLists?: number }
+          counted.workspaceLists = (counted.workspaceLists ?? 0) + 1
+          return [await read()]
+        },
         // The workspace's own view reads it by itself too.
         refresh: read,
         stop: async () => structuredClone(workspace),
@@ -77,7 +81,7 @@ async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail") {
         provider: "External agent",
         model: "Runtime default",
         sourcePath: repository,
-        parentSessionId: WARN_ID,
+        parentSessionId: parent,
         isolatedPath: isolated,
         isolation: "git-worktree",
         gitBranch: "vector-parallel/one",
@@ -231,6 +235,25 @@ test("opened before the agent's workspace is known, it waits and never shows ano
   await setWorkspaces(page, "answer")
   await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(isolated)
   await expect.poll(() => [...new Set(server.listed)]).toEqual([isolated])
+})
+
+test("an agent's workspace whose own session is gone settles on its folder, and is not read for ever", async ({
+  page,
+}) => {
+  const server = permissionsServer()
+  await agentWorkspace(page, "hold", "ses_gone")
+  const search = new URLSearchParams({ project: repository, parentSession: "ses_gone" })
+  await open(page, server, { route: `/parallel-workspaces/workspace-one?${search}` })
+  await expect(content(page).getByRole("status")).toHaveText("Loading…")
+  await setWorkspaces(page, "answer")
+  const folder = content(page).locator('[data-vxs-permissions="folder"]')
+  await expect(folder).toHaveText(isolated)
+  const lists = () => page.evaluate(() => (window as { workspaceLists?: number }).workspaceLists ?? 0)
+  await page.waitForTimeout(1000)
+  const settled = await lists()
+  await page.waitForTimeout(2000)
+  expect(await lists()).toBe(settled)
+  await expect(folder).toHaveText(isolated)
 })
 
 test("an agent's workspace that cannot be read says so, without another folder", async ({ page }) => {
