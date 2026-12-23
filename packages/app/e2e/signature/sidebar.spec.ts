@@ -126,21 +126,61 @@ const REST = [
   "Shorten Windows installer progress copy, Done, unread",
 ]
 
-/** The page's connection to the server delivers these events when `send` is called. */
+/** The page's connection to the server delivers these events when they are sent. */
 function live() {
-  const sent: unknown[] = []
+  type Event = { directory: string; payload: { type: string; properties: { info?: { id: string } } } }
+  const sent: Event[] = []
+  const gone = new Set<string>()
+  const send = (type: string, properties: object, project = projects[0]!) =>
+    sent.push({ directory: project.directory, payload: { type, properties } })
   return {
     change: (setup: Scenario): Scenario => ({
       ...setup,
-      mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...sent] },
+      mock: {
+        ...setup.mock,
+        events: () =>
+          [...((setup.mock.events?.() ?? []) as Event[]), ...sent].filter(
+            (event) => !gone.has(event.payload.properties.info?.id ?? ""),
+          ),
+      },
     }),
-    status: (sessionID: string, type: "busy" | "idle") =>
-      sent.push({
-        directory: projects[0]!.directory,
-        payload: { type: "session.status", properties: { sessionID, status: { type } } },
+    status: (sessionID: string, type: "busy" | "idle") => send("session.status", { sessionID, status: { type } }),
+    asks: (sessionID: string, command: string) =>
+      send("permission.asked", {
+        id: `per_${sessionID}`,
+        sessionID,
+        permission: "bash",
+        patterns: [command],
+        always: [],
+        metadata: {},
       }),
+    /** The running session starts a helper, in its own project or in another. */
+    helper: (id: string, title: string, project = projects[0]!) =>
+      send(
+        "session.created",
+        {
+          info: {
+            id,
+            slug: id,
+            projectID: project.id,
+            directory: project.directory,
+            title,
+            version: "dev",
+            parentID: "ses_recheck",
+            time: { created: minutes(20), updated: minutes(1) },
+          },
+        },
+        project,
+      ),
+    /** The server no longer sends this session (the sample repeats the helpers with every connection). */
+    archived: (id: string) => gone.add(id),
   }
 }
+
+const groupedBy = (group: "status" | "recent") => (setup: Scenario) => ({
+  ...setup,
+  storage: { ...setup.storage, "vector.global.dat:shell.tree": JSON.stringify({ view: { group } }) },
+})
 
 test("the tree lists each repository's rows with their status in the name", async ({ page }) => {
   await openTree(page)
@@ -331,6 +371,29 @@ test("a repository whose rows are all in Live says so, and its line goes to them
   await expect(line).toHaveCount(0)
 })
 
+test("grouped by Status, each group's line goes to its own session in Live", async ({ page }) => {
+  await openTree(page, "expanded", groupedBy("status"))
+  const tree = page.locator('[data-vxs-part="sidebar-scroller"]')
+  await expect
+    .poll(() => tree.locator('[data-vxs-part="tree-label"]').allTextContents())
+    .toEqual(["Needs you1", "Running1", "Failed1", "Ready to review9", "Done1"])
+  const lines = tree.getByRole("button", { name: "1 in Live" })
+  await expect(lines).toHaveCount(2)
+  await lines.nth(1).click()
+  await expect(page.locator(LIVE_ROWS).and(page.getByRole("button", { name: RECHECK[0] }))).toBeFocused()
+  await lines.nth(0).click()
+  await expect(page.locator(LIVE_ROWS).and(page.getByRole("button", { name: P8 }))).toBeFocused()
+})
+
+test("a helper that works in another repository is listed there, not under its parent in Live", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  feed.helper("ses_away", "Port the fix to Codium", projects[1])
+  await expect.poll(() => names(page, LISTED_ROWS)).toEqual([SIM, ...REST, "Port the fix to Codium, Done"])
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await expect(page.getByRole("button", { name: "1 in Live" })).toHaveCount(0)
+})
+
 test("Option Up and Down go through Live's rows, then the list", async ({ page }) => {
   await openTree(page)
   await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
@@ -346,6 +409,21 @@ test("Option Up and Down go through Live's rows, then the list", async ({ page }
   // The rows are where they were drawn before: opening one does not move it.
   await page.keyboard.press("Alt+ArrowDown")
   await expect.poll(open).toBe("ses_recheck")
+})
+
+test("Option Down goes on through the rows that Show N more has opened", async ({ page }) => {
+  await openTree(page)
+  await page.getByRole("button", { name: "Show 7 more" }).click()
+  const rows = page.locator(`[data-vxs-part="tree-host"] [data-vxs-part="tree-row"]`)
+  await expect(rows).toHaveCount(11)
+  const keys = await rows.evaluateAll((list) => list.map((item) => item.getAttribute("data-vxs-key")))
+  const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+  // The first is above the open session.
+  expect(keys[1]).toBe(WARN_ID)
+  for (const key of keys.slice(2)) {
+    await page.keyboard.press("Alt+ArrowDown")
+    await expect.poll(open).toBe(key)
+  }
 })
 
 test("a session that stops while the pointer is on the rows moves once the pointer has left", async ({ page }) => {
@@ -366,6 +444,71 @@ test("a session that stops while the pointer is on the rows moves once the point
     .poll(() => names(page, LISTED_ROWS))
     .toEqual([SIM, "Recheck keyboard focus across menu reads, Done", ...RECHECK.slice(1), ...REST])
   await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8])
+})
+
+test("a new helper or a second line in Live moves no row under the pointer", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  const row = page.locator(`[data-vxs-part="tree-host"] [data-vxs-key="${WARN_ID}"]`)
+  await row.hover()
+  const rest = (await row.boundingBox())!
+  feed.helper("ses_swarm3", "Swarm worker 3")
+  feed.asks("ses_recheck", "pnpm lint")
+  // That it needs you shows at once; what for, and the helper, once the pointer has left.
+  await expect
+    .poll(() => names(page, LIVE_ROWS))
+    .toEqual([P8, "Recheck keyboard focus across menu reads, Needs you", ...RECHECK.slice(1)])
+  expect(await row.boundingBox()).toEqual(rest)
+  await page.mouse.move(900, 400)
+  await expect
+    .poll(() => names(page, LIVE_ROWS))
+    .toEqual([
+      "Recheck keyboard focus across menu reads, Needs you: Wants to run pnpm lint",
+      ...RECHECK.slice(1),
+      "Swarm worker 3, Done",
+      P8,
+    ])
+  // A row of 28 px, and 16 more for the second line.
+  await expect.poll(async () => (await row.boundingBox())!.y - rest.y).toBe(44)
+})
+
+/** Archives a session by keyboard, with its row's button or from its menu. */
+async function archive(page: Page, feed: ReturnType<typeof live>, id: string, from: "button" | "menu" = "button") {
+  const row = page.locator(`[data-vxs-key="${id}"]`)
+  await row.locator('[data-component="vxs-tree-row"]').focus()
+  await page.keyboard.press("Tab")
+  await expect(row.getByRole("button", { name: /^Archive / })).toBeFocused()
+  if (from === "menu") {
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
+    await page.keyboard.press("End")
+    await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeFocused()
+  }
+  feed.archived(id)
+  await page.keyboard.press("Enter")
+  await expect(row).toHaveCount(0)
+}
+const focused = (page: Page) =>
+  page.evaluate(() => document.activeElement?.closest("[data-vxs-key]")?.getAttribute("data-vxs-key"))
+
+test("archiving the focused row moves the focus to its parent, or to its repository", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await archive(page, feed, "ses_swarm2")
+  await expect.poll(() => focused(page)).toBe("ses_recheck")
+  await archive(page, feed, "ses_packaging", "menu")
+  await expect.poll(() => focused(page)).toBe(projects[0]!.directory)
+})
+
+test("grouped by Status, where no repository is drawn, the focus goes to the next row", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", (setup) => groupedBy("status")(feed.change(setup)))
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await archive(page, feed, "ses_packaging")
+  await expect.poll(() => focused(page)).toBe("ses_sim")
 })
 
 test("a row's menu stays open while its session stops, and focus follows a row that moves", async ({ page }) => {

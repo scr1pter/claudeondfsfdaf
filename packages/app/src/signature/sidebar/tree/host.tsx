@@ -122,7 +122,7 @@ function Sections(props: { tree: Tree; sessions: TreeSession[] }) {
           </div>
           <Rows tree={props.tree} rows={section().rows} />
           <Show when={!section().rows.length}>
-            <InLive tree={props.tree} sessions={props.sessions} count={section().live} />
+            <InLive tree={props.tree} sessions={section().live} />
           </Show>
         </>
       )}
@@ -138,8 +138,8 @@ function Rows(props: { tree: Tree; rows: TreeRow[] }) {
   )
 }
 
-/** "1 in Live": every row of these sessions is drawn in the Live strip. Goes to the first of them there. */
-function InLive(props: { tree: Tree; sessions: TreeSession[]; count: number }) {
+/** "1 in Live": the rows of these sessions, by id, are drawn in the Live strip. Goes to the first of them there. */
+function InLive(props: { tree: Tree; sessions: string[] }) {
   const ctx = useFrameContext()
   return (
     <div data-vxs-part="tree-more">
@@ -148,14 +148,12 @@ function InLive(props: { tree: Tree; sessions: TreeSession[]; count: number }) {
         data-component="vxs-tree-more"
         title={ctx.t("vxs.tree.fold.liveTip")}
         onClick={(event) => {
-          const row = props.tree.strip
-            .rows()
-            .find((item) => item.session && props.sessions.some((session) => session.id === item.row.id))
+          const rows = [...props.tree.strip.ids()].filter((id) => props.sessions.includes(id))
           const sidebar = event.currentTarget.closest("[data-vxs-sidebar]")
-          if (row && sidebar) focusRow(sidebar, [row.row.id])
+          if (sidebar) focusRow(sidebar, rows)
         }}
       >
-        {ctx.t("vxs.tree.fold.live", { count: props.count })}
+        {ctx.t("vxs.tree.fold.live", { count: props.sessions.length })}
       </button>
     </div>
   )
@@ -163,13 +161,11 @@ function InLive(props: { tree: Tree; sessions: TreeSession[]; count: number }) {
 
 function Group(props: { tree: Tree; group: TreeGroup }) {
   const ctx = useFrameContext()
-  const [all, setAll] = createSignal(false)
   const [armed, setArmed] = createSignal(false)
   const [open, setOpen] = createSignal(false)
   const [button, setButton] = createSignal<HTMLElement>()
-  const list = createMemo(() => props.tree.list(props.group, all()))
+  const list = createMemo(() => props.tree.list(props.group))
   const counts = createMemo(() => projectCounts(props.group.sessions))
-  const more = () => list().more + (all() ? 0 : (props.group.beyond ?? 0))
   const tip = () =>
     [
       props.group.name,
@@ -243,20 +239,15 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
       </Switch>
       <Show when={props.group.label || props.group.expanded}>
         <Rows tree={props.tree} rows={list().rows} />
-        <Show when={list().live && !list().rows.length && !more()}>
-          <InLive tree={props.tree} sessions={props.group.sessions} count={list().live} />
+        <Show when={list().live.length && !list().rows.length && !list().more}>
+          <InLive tree={props.tree} sessions={list().live} />
         </Show>
-        <Show when={more() > 0}>
+        <Show when={list().more}>
           <div data-vxs-part="tree-more">
-            <button
-              type="button"
-              data-component="vxs-tree-more"
-              onClick={() => {
-                setAll(true)
-                void props.tree.loadAll(props.group)
-              }}
-            >
-              {ctx.t(list().rows.length + list().live ? "vxs.tree.fold.more" : "vxs.tree.fold.sessions", { count: more() })}
+            <button type="button" data-component="vxs-tree-more" onClick={() => void props.tree.unfold(props.group)}>
+              {ctx.t(list().rows.length + list().live.length ? "vxs.tree.fold.more" : "vxs.tree.fold.sessions", {
+                count: list().more,
+              })}
             </button>
           </div>
         </Show>

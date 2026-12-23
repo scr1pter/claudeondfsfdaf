@@ -38,8 +38,8 @@ function Expanded() {
   const language = useLanguage()
   const tree = useTree()
   const { hold } = tree.strip
-  let nav!: HTMLElement
-  followFocus(() => nav, tree)
+  let nav: HTMLElement | undefined
+  const follow = followFocus(() => nav, tree)
 
   const release = () => hold({ pressed: false })
   window.addEventListener("pointerup", release, true)
@@ -59,6 +59,7 @@ function Expanded() {
       onPointerDown={() => hold({ pressed: true })}
       onPointerOver={(event) => hold({ over: !!event.target.closest(ROWS) })}
       onPointerLeave={() => hold({ over: false })}
+      onFocusIn={follow}
     >
       <SidebarTop tree={tree} />
       <SidebarTree tree={tree} />

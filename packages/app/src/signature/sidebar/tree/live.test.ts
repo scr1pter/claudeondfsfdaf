@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import { orderLive, summarizeLive, type LiveSource } from "../../data/live-order"
-import { drawLive, LIVE_HELPERS, liveIDs, liveMore, liveRows, navRows, sameDrawn, type LiveDrawn } from "./live"
+import {
+  drawLive,
+  LIVE_HELPERS,
+  liveIDs,
+  liveMore,
+  liveRows,
+  navRows,
+  sameDrawn,
+  type LiveDrawn,
+  type TreeLists,
+} from "./live"
 import { groupRows, listRows, projectCounts, rowLabel, rowTip, type RowInput, type TreeSession } from "./model"
 
 const NOW = Date.parse("2026-12-09T10:00:00.000Z")
@@ -59,10 +69,16 @@ const scope: LiveSource = {
   created: minutes(41),
   updated: minutes(1),
 }
-const draw = (sessions: readonly TreeSession[], rest: LiveSource[] = [scope], over: Partial<RowInput> = {}) => {
+/** `lists`: the sessions as the tree lists them, when that is not in one list. */
+const draw = (
+  sessions: readonly TreeSession[],
+  rest: LiveSource[] = [scope],
+  over: Partial<RowInput> = {},
+  lists: TreeLists = [sessions],
+) => {
   const items = feed(sessions, rest)
-  const drawn = drawLive(summarizeLive(items), sessions, { ...input, ...over })
-  return { items, drawn, rows: liveRows(drawn, items, sessions, { ...input, ...over }) }
+  const drawn = drawLive(summarizeLive(items), lists, { ...input, ...over })
+  return { items, drawn, rows: liveRows(drawn, items, lists, { ...input, ...over, second: drawn.second }) }
 }
 const helpers = (states: Partial<TreeSession>[]) => [
   session("root", 200, 1, { working: true }),
@@ -107,7 +123,7 @@ describe("what Live draws", () => {
       [{ key: "root", session: "root", title: "root", state: "needs", created: 0, updated: 0 }],
       NOW,
     )
-    const [root] = liveRows(drawLive(summarizeLive(items), sessions, input), items, sessions, input)
+    const [root] = liveRows(drawLive(summarizeLive(items), [sessions], input), items, [sessions], input)
     expect(root!.row).toMatchObject({ state: "needs", emphasis: true, live: { review: true } })
     expect(root!.row.line2).toBeUndefined()
     expect(root!.helpers[0]).toMatchObject({ state: "needs", line2: "Wants to run ls" })
@@ -120,7 +136,7 @@ describe("what Live draws", () => {
     expect(liveMore(drawn, items)).toBe(2)
     const list = listRows(running, { ...input, live: liveIDs(rows) })
     expect(list.rows.map((row) => row.id)).toEqual(["f", "e"])
-    expect(list.live).toBe(4)
+    expect(list.live).toEqual(["d", "c", "b", "a"])
   })
 
   test("a helper that has an item of its own is drawn there, not under its parent", () => {
@@ -135,6 +151,22 @@ describe("what Live draws", () => {
     const idle = sessions.map((item) => (item.id === "root" ? { ...item, working: false } : item))
     const live = liveIDs(draw(idle, [own]).rows)
     expect(listRows(idle, { ...input, live }).rows.map((row) => `${row.id}:${row.pos ?? ""}`)).toEqual(["root:", "h1:only"])
+  })
+
+  test("a helper that works in another project stays there; grouped by Status or Recent it is under its parent", () => {
+    const parent = helpers([{ working: true }])
+    const other = [session("away", 5, 1, { parentID: "root", working: true })]
+    const sessions = [...parent, ...other]
+    const { rows } = draw(sessions, [], {}, [parent, other])
+    expect(rows[0]!.helpers.map((row) => row.id)).toEqual(["h0"])
+    const live = liveIDs(rows)
+    expect(listRows(other, { ...input, live })).toMatchObject({ rows: [{ id: "away", level: 0 }], live: [] })
+    // Those list one host's sessions together.
+    const grouped = draw(sessions, []).rows
+    expect(grouped[0]!.helpers.map((row) => row.id)).toEqual(["h0", "away"])
+    expect(groupRows(sessions, { ...input, live: liveIDs(grouped), group: "status" })).toEqual([
+      { key: "running", rows: [], count: 1, live: ["root"] },
+    ])
   })
 
   test("an item whose session the sidebar does not have is drawn from the feed alone", () => {
@@ -189,21 +221,26 @@ describe("a session is drawn once", () => {
 
   test("the project's number, its diamond and Show N more do not change", () => {
     const live = liveIDs(draw(all).rows)
-    expect(listRows(vector, { ...input, live })).toMatchObject({ live: 1, more: listRows(vector, input).more })
+    expect(listRows(vector, { ...input, live })).toMatchObject({ live: ["recheck"], more: listRows(vector, input).more })
     expect(projectCounts(vector)).toEqual({ active: 3, needs: 0, running: 2 })
     // Every row of this one is in Live and nothing is folded away: "1 in Live".
-    expect(listRows(codium, { ...input, live })).toEqual({ rows: [], live: 1, more: 0 })
+    expect(listRows(codium, { ...input, live })).toEqual({ rows: [], live: ["p8"], more: 0 })
   })
 
-  test("grouped by Status or Recent too: a section keeps its count and says how many are in Live", () => {
+  test("an older session Live still draws after it has finished is not counted under Show N more", () => {
+    const live = new Set(["older3"])
+    expect(listRows(vector, { ...input, live })).toMatchObject({ live: ["older3"], more: listRows(vector, input).more - 1 })
+  })
+
+  test("grouped by Status or Recent too: a section keeps its count and says which are in Live", () => {
     const live = liveIDs(draw(all).rows)
     const status = groupRows([...vector, ...codium], { ...input, live, group: "status" })
     expect(status.map((section) => [section.key, section.count, section.live, ...section.rows.map((row) => row.id)])).toEqual([
-      ["needs", 1, 1],
-      ["running", 1, 1],
-      ["failed", 1, 0, "packaging"],
-      ["ready", 1, 0, "warn"],
-      ["done", 7, 0, ...Array.from({ length: 7 }, (_, index) => `older${index}`)],
+      ["needs", 1, ["p8"]],
+      ["running", 1, ["recheck"]],
+      ["failed", 1, [], "packaging"],
+      ["ready", 1, [], "warn"],
+      ["done", 7, [], ...Array.from({ length: 7 }, (_, index) => `older${index}`)],
     ])
     const rows = groupRows([...vector, ...codium], { ...input, live, group: "recent" }).flatMap((section) => section.rows)
     expect(rows.some((row) => live.has(row.id))).toBe(false)
@@ -221,10 +258,11 @@ describe("a session is drawn once", () => {
 
 describe("rows held under the pointer", () => {
   const { drawn, items } = draw(all)
+  const held: RowInput = { ...input, second: drawn.second }
 
   test("a session that has finished since keeps its row and shows its own status", () => {
     const sessions = all.map((item) => (item.id === "recheck" ? { ...item, working: false, files: 2, additions: 9 } : item))
-    const rows = liveRows(drawn, feed(sessions, [scope]), sessions, input)
+    const rows = liveRows(drawn, feed(sessions, [scope]), [sessions], held)
     expect(rows.map((item) => item.key)).toEqual(["p8", "recheck", "scope", "cloud-1"])
     expect(rows[1]!.row).toMatchObject({ state: "ready", diff: { add: "+9" } })
     expect(rows[1]!.row.live).toBeUndefined()
@@ -234,7 +272,7 @@ describe("rows held under the pointer", () => {
 
   test("one that was archived is gone, and a review that ended is no longer running", () => {
     const sessions = all.filter((item) => item.id !== "p8")
-    const rows = liveRows(drawn, feed(sessions), sessions, input)
+    const rows = liveRows(drawn, feed(sessions), [sessions], held)
     expect(rows.map((item) => [item.key, item.row.state])).toEqual([
       ["recheck", "running"],
       ["scope", "done"],
@@ -243,13 +281,56 @@ describe("rows held under the pointer", () => {
     expect(rows[1]!.row).toMatchObject({ title: scope.title, time: "" })
   })
 
-  test("one that now needs you says so at once, on the row it has", () => {
+  test("one that now needs you says so at once, on the row it has; its second line waits", () => {
     const sessions = all.map((item) => (item.id === "repro" ? { ...item, asks: "Wants to run ls" } : item))
     const now = feed(sessions, [scope])
-    const rows = liveRows(drawn, now, sessions, input)
+    const rows = liveRows(drawn, now, [sessions], held)
     expect(rows.map((item) => item.key)).toEqual(["p8", "recheck", "scope", "cloud-1"])
-    expect(rows[3]!.row).toMatchObject({ state: "needs", line2: "Wants to run ls", live: { review: true } })
-    expect(sameDrawn(drawn, drawLive(summarizeLive(now), sessions, input))).toBe(false)
+    expect(rows[3]!.row).toMatchObject({ state: "needs", live: { review: true } })
+    expect(rows[3]!.row.line2).toBeUndefined()
+    const next = drawLive(summarizeLive(now), [sessions], input)
+    expect(sameDrawn(drawn, next)).toBe(false)
+    const after = liveRows(next, now, [sessions], { ...input, second: next.second })
+    expect(after.map((item) => item.row.line2)).toEqual(["Wants to run ls", "Wants to run pnpm install", undefined, undefined])
+  })
+
+  test("a second line that has nothing left to say gives the status, and goes when the rows may move", () => {
+    const sessions = all.map((item) => (item.id === "p8" ? { ...item, asks: undefined, working: true } : item))
+    const now = feed(sessions, [scope])
+    expect(liveRows(drawn, now, [sessions], held)[0]!.row).toMatchObject({ id: "p8", state: "running", line2: "running" })
+    expect(drawLive(summarizeLive(now), [sessions], input).second.has("p8")).toBe(false)
+    // In the list as well: a row there that fails, or has been read, keeps its height too.
+    const list = vector.map((item) =>
+      item.id === "packaging" ? { ...item, failed: undefined } : item.id === "warn" ? { ...item, failed: "Stopped" } : item,
+    )
+    const lines = (row: RowInput) => listRows(list, row).rows.map((row) => [row.id, row.state, row.line2])
+    expect(lines(held).slice(3)).toEqual([["warn", "failed", undefined], ["packaging", "done", "done"]])
+    expect(lines(input).slice(3)).toEqual([["warn", "failed", "Stopped"], ["packaging", "done", undefined]])
+  })
+
+  test("a new helper waits, and so does the +N more line it would bring", () => {
+    const one = helpers([{ working: true }])
+    const { drawn, items } = draw(one, [])
+    const two = [...one, session("h1", 50, 1, { parentID: "root", working: true })]
+    expect(liveRows(drawn, items, [two], input)[0]).toMatchObject({ helpers: [{ id: "h0", pos: "only" }], more: 0 })
+    const next = drawLive(summarizeLive(items), [two], input)
+    expect(sameDrawn(drawn, next)).toBe(false)
+    expect(liveRows(next, items, [two], input)[0]!.helpers.map((row) => row.id)).toEqual(["h0", "h1"])
+
+    const three = helpers([{ working: true }, { working: true }, { working: true }])
+    const full = draw(three, []).drawn
+    const four = [...three, session("h3", 50, 1, { parentID: "root", working: true })]
+    expect(liveRows(full, items, [four], input)[0]).toMatchObject({ helpers: { length: 3 }, more: 0 })
+    expect(sameDrawn(full, drawLive(summarizeLive(items), [four], input))).toBe(false)
+  })
+
+  test("a helper that was archived is gone; one that has been read keeps its row", () => {
+    const old = session("old", 90, 60 * 30, { parentID: "root", unread: true })
+    const before = [...helpers([{ working: true }]), old]
+    const { drawn, items } = draw(before, [])
+    expect(drawn.rows[0]!.helpers).toEqual(["h0", "old"])
+    const after = before.filter((item) => item.id !== "h0").map((item) => (item === old ? { ...item, unread: false } : item))
+    expect(liveRows(drawn, items, [after], input)[0]!.helpers.map((row) => `${row.id}:${row.pos}`)).toEqual(["old:only"])
   })
 
   test("the helpers drawn stay when a hidden one would come first; one more than fits is counted", () => {
@@ -259,18 +340,18 @@ describe("rows held under the pointer", () => {
       ...before.map((item) => (item.id === "h1" ? { ...item, working: false } : item.id === "h3" ? { ...item, working: true } : item)),
       session("h4", 1, 1, { parentID: "root", working: true }),
     ]
-    const [root] = liveRows(drawn, items, after, input)
+    const [root] = liveRows(drawn, items, [after], input)
     expect(root!.helpers.map((row) => `${row.id}:${row.state}`)).toEqual(["h0:running", "h1:done", "h2:running"])
     expect(root!.more).toBe(2)
-    expect(drawLive(summarizeLive(items), after, input).rows[0]!.helpers).toEqual(["h0", "h2", "h3"])
+    expect(drawLive(summarizeLive(items), [after], input).rows[0]!.helpers).toEqual(["h0", "h2", "h3"])
   })
 
   test("+N more counts what is not drawn, and the line neither comes nor goes while it is held", () => {
     expect(liveMore(drawn, items)).toBe(0)
     expect(liveMore(drawn, [...items, { ...items[1]!, key: "new", session: "new" }])).toBe(0)
-    const held: LiveDrawn = { ...drawn, more: 2 }
-    expect(liveMore(held, [...items, { ...items[1]!, key: "new", session: "new" }])).toBe(1)
-    expect(liveMore(held, items)).toBe(2)
+    const six: LiveDrawn = { ...drawn, more: 2 }
+    expect(liveMore(six, [...items, { ...items[1]!, key: "new", session: "new" }])).toBe(1)
+    expect(liveMore(six, items)).toBe(2)
   })
 
   test("a change of status, title or count alone is not a change of rows", () => {

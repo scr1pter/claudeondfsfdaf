@@ -154,6 +154,8 @@ export function useTree() {
 
   // The app holds each repository's recent sessions; "Show N more" reads the rest of its root sessions here.
   const [older, setOlder] = createStore<Record<string, Session[]>>({})
+  // The repositories it was pressed for.
+  const [unfolded, setUnfolded] = createSignal<string[]>([])
 
   const projects = createMemo((): TreeGroup[] => {
     const sync = serverSync()
@@ -263,15 +265,21 @@ export function useTree() {
   })
 
   // What Live draws. Every host's sessions, also of one the Hosts menu leaves out: Live always lists them all.
-  const rowInput = () => ({ now: now(), selected: selected(), view: view(), word })
-  const hosted = createMemo(() => hosts().flatMap((host) => host.groups.flatMap((group) => group.sessions)))
-  const wanted = createMemo(() => drawLive(live.summary(), hosted(), rowInput()))
+  const input = () => ({ now: now(), selected: selected(), view: view(), word })
+  const lists = createMemo(() =>
+    hosts().flatMap((host) => {
+      const groups = host.groups.map((group) => group.sessions)
+      return view().group === "project" ? groups : [groups.flat()]
+    }),
+  )
+  const wanted = createMemo(() => drawLive(live.summary(), lists(), input()))
   const [drawn, setDrawn] = createSignal<LiveDrawn>(untrack(wanted))
+  const rowInput = () => ({ ...input(), second: drawn().second })
   const hold = createHold({ first: untrack(drawn), same: sameDrawn, draw: setDrawn })
   createComputed(() => hold.want(wanted()))
   onCleanup(hold.dispose)
   const liveRow = createMemo(() =>
-    stripOpen() && live.show() ? liveRows(drawn(), live.items(), hosted(), rowInput()) : [],
+    stripOpen() && live.show() ? liveRows(drawn(), live.items(), lists(), rowInput()) : [],
   )
   const inLive = createMemo(() => liveIDs(liveRow()))
 
@@ -350,14 +358,17 @@ export function useTree() {
       rows: liveRow,
       /** N of "+N more"; 0 draws no line. */
       more: () => liveMore(drawn(), live.items()),
-      /** The sessions it draws, helpers included: the tree leaves these out. */
+      /** The sessions it draws, top to bottom, helpers included: the tree leaves these out. */
       ids: inLive,
       /** The pointer's and the row menus' say in when a row may move. */
       hold: hold.set,
     },
-    /** The rows a repository lists; `all` once "Show N more" was pressed. */
-    list: (group: TreeGroup, all = false) =>
-      listRows(group.sessions, { ...rowInput(), live: inLive(), archived: view().archived, all }),
+    /** The rows a repository lists, and N of its "Show N more": 0 once that was pressed. */
+    list: (group: TreeGroup) => {
+      const all = unfolded().includes(group.key)
+      const list = listRows(group.sessions, { ...rowInput(), live: inLive(), archived: view().archived, all })
+      return { ...list, more: all ? 0 : list.more + (group.beyond ?? 0) }
+    },
     /** The same sessions under "Group by" Status or Recent; none while they are grouped by project. */
     sections: (sessions: TreeSession[]) => {
       const { group, archived } = view()
@@ -378,8 +389,9 @@ export function useTree() {
       if (group.expanded) return layout.projects.collapse(group.key)
       layout.projects.expand(group.key)
     },
-    /** "Show N more": read the repository's older sessions too. */
-    loadAll: async (group: TreeGroup) => {
+    /** "Show N more": lists every row, and reads the repository's older sessions too. */
+    unfold: async (group: TreeGroup) => {
+      setUnfolded((list) => [...list, group.key])
       const conn = server.current
       if (!group.project || !group.beyond || !conn) return
       const result = await global

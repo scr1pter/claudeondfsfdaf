@@ -1,7 +1,8 @@
-// Height stability (specs/1-concept.md 4.3): rows move between the Live strip and the list, so without care one could
-// slip under a click. While the pointer is pressed in the sidebar or over its rows, what is drawn stays; a change
-// waits until 400 ms after the pointer has left, and 3 s at most. An open row menu holds for as long as it is open:
-// it belongs to its row and would close with it.
+// Height stability (specs/1-concept.md 4.3): rows move between the Live strip and the list, Live's sessions get helpers,
+// and a row that needs you gets a second line, so without care a row could slip under a click. While the pointer is
+// pressed in the sidebar or over its rows, which rows Live draws and how high each row is stay (live.ts, `LiveDrawn`);
+// a change waits until 400 ms after the pointer has left, and 3 s at most. An open row menu holds for as long as it is
+// open: it belongs to its row and would close with it.
 export const HOLD_LEAVE_MS = 400
 export const HOLD_MAX_MS = 3_000
 

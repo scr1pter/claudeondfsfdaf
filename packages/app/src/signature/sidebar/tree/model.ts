@@ -124,19 +124,27 @@ export type RowInput = {
   word?: (state: RowState) => string
   /** The sessions the Live strip draws (live.ts): they are drawn nowhere else. */
   live?: ReadonlySet<string>
+  /** The sessions whose row has a second line for now (hold.ts): no row grows or shrinks under the pointer. */
+  second?: ReadonlySet<string>
+}
+
+/** A row's second line: what the session waits for, or what failed. */
+export function secondLine(session: TreeSession, state = rowState(session)) {
+  return state === "needs" ? session.asks : state === "failed" ? session.failed : undefined
 }
 
 export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state = rowState(session)): TreeRow {
   const selected = session.id === input.selected
   const unread = state !== "archived" && !selected && session.unread === true
   const changed = (session.additions ?? 0) + (session.deletions ?? 0) > 0
-  const line2 = state === "archived" ? undefined : state === "needs" ? session.asks : state === "failed" ? session.failed : undefined
+  const says = secondLine(session, state)
+  const two = state !== "archived" && (input.view.line === "all" || (input.second?.has(session.id) ?? !!says))
   return {
     id: session.id,
     title: session.title,
     state,
     level,
-    line2: line2 ?? (input.view.line === "all" && state !== "archived" ? (input.word?.(state) ?? state) : undefined),
+    line2: two ? (says ?? input.word?.(state) ?? state) : undefined,
     unread,
     selected,
     emphasis: state !== "archived" && (selected || state === "needs" || state === "failed" || unread),
@@ -201,8 +209,8 @@ export type ListInput = RowInput & {
 
 /**
  * The rows one project lists, in the order they were started (newest first, so a row keeps its place while it works),
- * each parent followed by its children; how many of its root sessions the Live strip draws in their place; and how
- * many are folded away.
+ * each parent followed by its children; which of its root sessions the Live strip draws in their place; and how many
+ * are folded away.
  */
 export function listRows(sessions: readonly TreeSession[], input: ListInput) {
   const roots = rootsOf(sessions).sort(newestFirst)
@@ -227,7 +235,7 @@ export function listRows(sessions: readonly TreeSession[], input: ListInput) {
       ...left.flatMap((root) => [toRow(root, 0, input), ...childRows(childrenOf(sessions, root.id, input), input)]),
       ...(input.archived ? roots.filter((item) => item.archived).map((item) => toRow(item, 0, input)) : []),
     ],
-    live: listed.length - left.length,
+    live: listed.filter((root) => input.live?.has(root.id)).map((root) => root.id),
     more: open.length - listed.length,
   }
 }
@@ -294,8 +302,8 @@ export function recentBucket(updated: number, now: number): RecentBucket {
 }
 
 /**
- * "Group by" Status or Recent: one host's rows in sections, each with its count and how many of those the Live strip
- * draws in their place. Children stay under their parent.
+ * "Group by" Status or Recent: one host's rows in sections, each with its count and which of its sessions the Live
+ * strip draws in their place. Children stay under their parent.
  */
 export function groupRows(sessions: readonly TreeSession[], input: ListInput & { group: "status" | "recent" }) {
   const byID = new Map(sessions.map((item) => [item.id, item]))
@@ -311,8 +319,8 @@ export function groupRows(sessions: readonly TreeSession[], input: ListInput & {
   const order: readonly string[] = input.group === "status" ? STATUS_ORDER : RECENT_ORDER
   return order.flatMap((key) => {
     const rows = sections.get(key) ?? []
-    const live = moved.filter((item) => keyOf(item) === key).length
-    const count = rows.filter((row) => row.level === 0).length + live
+    const live = moved.filter((item) => keyOf(item) === key).map((item) => item.id)
+    const count = rows.filter((row) => row.level === 0).length + live.length
     return count ? [{ key, rows, count, live }] : []
   })
 }
