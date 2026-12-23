@@ -60,8 +60,8 @@ export function AutomationForm(props: {
   loading: boolean
   focusedRepository?: string
   fill?: { suggestion: Suggestion }
-  /** The person wrote a task or a name of their own. */
-  onWritten: () => void
+  /** The person changed the task or the name: whether words of theirs stand there now. */
+  onWritten: (written: boolean) => void
   onCancel: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {
@@ -85,6 +85,8 @@ export function AutomationForm(props: {
     setMoment(text)
     form.setAt(readMoment(text, new Date()) ?? "")
   }
+
+  const wrote = () => props.onWritten(Boolean(form.prompt().trim() || form.title().trim()))
 
   let task: HTMLTextAreaElement | undefined
   let section: HTMLFormElement | undefined
@@ -163,7 +165,7 @@ export function AutomationForm(props: {
         value={form.prompt()}
         onInput={(event) => {
           form.setPrompt(event.currentTarget.value)
-          props.onWritten()
+          wrote()
         }}
       />
 
@@ -180,7 +182,7 @@ export function AutomationForm(props: {
           value={form.title()}
           onInput={(event) => {
             form.setTitle(event.currentTarget.value)
-            props.onWritten()
+            wrote()
           }}
         />
       </div>

@@ -100,9 +100,12 @@ export function useAutomationForm(props: {
     const result = built()
     return result.ok ? cronFor(result.input.recurrence, Intl.DateTimeFormat().resolvedOptions().timeZone) : undefined
   })
-  const scheduleInputKey = createMemo(() =>
-    JSON.stringify({
-      draft: built(),
+  const scheduleInputKey = createMemo(() => {
+    const result = built()
+    return JSON.stringify({
+      // Without the first run: GitHub is sent only the repeating schedule, and with a clock that time moves on by
+      // itself. It must not drop the link to the open pull request, or Create would open a second one.
+      draft: result.ok ? { ...result.input, runAt: undefined } : result.error,
       cwd: directory(),
       cron: cron(),
       epoch: remote.state.authorityEpoch,
@@ -113,8 +116,8 @@ export function useAutomationForm(props: {
       publicRepository: remote.state.status?.publicRepository,
       workflow: remote.state.status?.workflow,
       options: remote.state.status?.options,
-    }),
-  )
+    })
+  })
   createEffect(() => {
     scheduleInputKey()
     setGithub({ error: undefined, url: undefined, operationId: crypto.randomUUID() })

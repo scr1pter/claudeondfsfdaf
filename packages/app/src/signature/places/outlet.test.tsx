@@ -39,6 +39,7 @@ beforeAll(async () => {
   mock.module("@/context/settings", () => ({ useSettings: () => ({ ready, shell: { signature: on } }) }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@vectordevai/ui/signature/icon", () => ({ VxsIcon: () => null }))
+  mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
   mock.module("../frame/stores", () => ({ useShellSidebar: () => ({ mode: () => "expanded" }) }))
   mock.module("../header/live-popover", () => ({ LivePill: () => null }))
   mock.module("../registry/load.glob", () => ({

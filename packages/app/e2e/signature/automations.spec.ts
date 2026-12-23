@@ -175,7 +175,7 @@ test("by keyboard alone: write, choose, create", async ({ page }) => {
   await page.keyboard.press("Tab")
   await expect(button(page, "Each run in vector: Start a new session each run")).toBeFocused()
   await page.keyboard.press("Enter")
-  await expect(page.getByRole("menu")).toBeVisible()
+  await expect(page.getByRole("menuitemradio", { name: "Start a new session each run" })).toBeFocused()
   await page.keyboard.press("ArrowDown")
   await expect(page.getByRole("menuitemradio", { name: "Continue: Warn on review model evidence" })).toBeFocused()
   await page.keyboard.press("Enter")
@@ -212,6 +212,8 @@ test("by keyboard alone: write, choose, create", async ({ page }) => {
     }),
   ])
   await expect(page.locator('[data-vxs-auto="form"]')).toHaveCount(0)
+  await expect(page.locator('[data-automation]:has([data-slot="flash"])')).toHaveCount(1)
+  await expect(page.locator('[data-automation]:has([data-slot="flash"])')).toContainText("Nightly branch review")
   await expect(button(page, "New automation")).toBeFocused()
   await expect(page.getByRole("heading", { level: 4, name: "Nightly branch review" })).toBeVisible()
   // The sidebar's row follows at once: the new one runs before the others.
@@ -297,7 +299,16 @@ test("a suggestion fills the form, and fills it again; Cancel and Escape leave i
   await expect(button(page, "New automation")).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(task(page)).toHaveValue("")
-  // Words of one's own are not thrown away by Escape, only by Cancel.
+  // Escape in the sidebar is the sidebar's.
+  await row(page).focus()
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toBeVisible()
+  // Words of one's own are not thrown away by Escape, only by Cancel. Taken out again, there is nothing to keep.
+  await task(page).fill("Not this")
+  await task(page).fill("")
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toHaveCount(0)
+  await button(page, "New automation").click()
   await task(page).fill("My own words")
   await page.keyboard.press("Escape")
   await expect(task(page)).toHaveValue("My own words")
@@ -422,10 +433,15 @@ test("a form left open names and sends the next run from now, not from when it w
   await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
   await page.getByLabel("Time", { exact: true }).fill("5:10 PM")
   await expect(summary(page)).toHaveText("Every day at 5:10 PM · first run Nov 11, 5:10 PM")
+  // The line at the foot moves on by itself, and what is sent is right at any moment.
+  await page.clock.setFixedTime(Date.parse("2026-11-11T17:30:00.000Z"))
+  await expect(summary(page)).toHaveText("Every day at 5:10 PM · first run Nov 12, 5:10 PM", { timeout: 15_000 })
+  await page.getByLabel("Time", { exact: true }).fill("6:10 PM")
+  await expect(summary(page)).toHaveText("Every day at 6:10 PM · first run Nov 11, 6:10 PM")
   await page.clock.setFixedTime(Date.parse("2026-11-11T18:30:00.000Z"))
   await create(page).click()
-  await expect(page.locator('[data-vxs-auto="pill"]')).toContainText("first run Nov 12, 5:10 PM")
-  expect((await calls(page))[0]).toEqual(["create", expect.objectContaining({ runAt: "2026-11-12T17:10:00.000Z" })])
+  await expect(page.locator('[data-vxs-auto="pill"]')).toContainText("first run Nov 12, 6:10 PM")
+  expect((await calls(page))[0]).toEqual(["create", expect.objectContaining({ runAt: "2026-11-12T18:10:00.000Z" })])
 
   await button(page, "New automation").click()
   await task(page).fill("Check it once")
@@ -498,6 +514,9 @@ test("Close waits for a slow engine and still ends in the session", async ({ pag
     await route.fallback()
   })
   await button(page, "Close automations").click()
+  // Not an empty stage while it waits.
+  await expect(root(page)).toBeHidden()
+  await expect(root(page)).toBeVisible()
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(from)
 })
@@ -585,6 +604,11 @@ test("a schedule in GitHub Actions opens a pull request and creates nothing on t
   )
   await expect(create(page)).toHaveAttribute("aria-disabled", "true")
   await create(page).click({ force: true })
+  // A day later the first run is another one, the schedule is not: the link stays, and there is no second pull request.
+  await page.clock.setFixedTime(Date.parse("2026-11-12T17:00:00.000Z"))
+  await create(page).click({ force: true })
+  await expect(summary(page)).toHaveText("Every day at 9:00 AM · first run Nov 13, 9:00 AM")
+  await expect(page.getByRole("link", { name: "Open schedule update pull request" })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as Fake).githubCalls!.length)).toBe(1)
   expect(await calls(page)).toEqual([])
 })
@@ -598,14 +622,16 @@ for (const width of [228, 383, 460])
     await page.setViewportSize({ width: 800, height: 700 })
     await button(page, "New automation").click()
     await button(repeat(page), "Weekly").click()
+    await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
     expect(
       await root(page).evaluate((element) => {
         const edge = element.getBoundingClientRect()
-        return [...element.querySelectorAll("button, input, textarea, h1, h2, h4, p")]
+        return [...element.querySelectorAll("button, input, textarea, h1, h2, h4, p, [data-slot='name']")]
           .filter((item) => {
             const box = item.getBoundingClientRect()
             // A title squeezed to nothing is as lost as one that is cut off.
             if (item.matches("h1, h2, h4") && box.width < 40) return true
+            if (item.matches("[data-slot='name']") && item.scrollWidth > item.clientWidth) return true
             return box.width > 0 && (box.left < edge.left || box.right > edge.right)
           })
           .map((item) => item.outerHTML.slice(0, 120))

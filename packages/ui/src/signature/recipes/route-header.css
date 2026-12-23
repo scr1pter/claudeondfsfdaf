@@ -73,6 +73,16 @@ html[data-shell="signature"] [data-vxs="route-header"] [data-part="subtitle"] {
   text-overflow: ellipsis;
 }
 
+/* In a very narrow window the title gives way too, and Close stays in reach. */
+@media (max-width: 480px) {
+  html[data-shell="signature"] [data-vxs="route-header"] [data-part="title"] {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
 html[data-shell="signature"] [data-vxs="route-header"] [data-part="right"] {
   flex: none;
   display: flex;

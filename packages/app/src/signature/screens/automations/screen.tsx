@@ -152,7 +152,7 @@ export function AutomationsScreen() {
       ref={root}
       tabIndex={-1}
       data-vxs-auto="root"
-      data-closing={close.closing() ? "" : undefined}
+      data-closing={close.hidden() ? "" : undefined}
       aria-label={ctx.t("vxs.automations.title")}
     >
       <VxsRouteHeader
@@ -206,7 +206,7 @@ export function AutomationsScreen() {
                   loading={sources.loading()}
                   focusedRepository={startIn()}
                   fill={state.fill}
-                  onWritten={() => setState("written", true)}
+                  onWritten={(written) => setState("written", written)}
                   onCancel={closeForm}
                   onCreate={create}
                 />

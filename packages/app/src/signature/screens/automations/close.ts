@@ -7,25 +7,30 @@ import { canBack, historyBack } from "../../sidebar/top/history"
 export function createClose(ctx: FrameContext) {
   const opener = document.activeElement
   const routing = useIsRouting()
-  const [closing, setClosing] = createSignal(false)
-  const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
+  const [hidden, setHidden] = createSignal(false)
+  const leaving: { started: boolean; timer?: ReturnType<typeof setTimeout> } = { started: false }
   onCleanup(() => {
-    clearTimeout(stuck.timer)
-    if (closing()) returnFocus(opener)
+    clearTimeout(leaving.timer)
+    if (leaving.started) returnFocus(opener)
   })
 
   // A step back that goes nowhere ends at Home, or the closed screen would stay. One that is under way is waited for:
-  // the session's own data can take the engine seconds.
+  // the session's own data can take the engine seconds. Until it is there the screen shows again, not an empty stage.
   const arrive = () => {
-    stuck.timer = setTimeout(() => (routing() ? arrive() : ctx.navigate("/")), 500)
+    leaving.timer = setTimeout(() => {
+      if (!routing()) return ctx.navigate("/")
+      setHidden(false)
+      arrive()
+    }, 500)
   }
 
   return {
-    /** From the click until the screen is gone. */
-    closing,
+    /** From the click until the screen is gone, or until the wait is long enough to see. */
+    hidden,
     run() {
-      if (closing()) return
-      setClosing(true)
+      if (leaving.started) return
+      leaving.started = true
+      setHidden(true)
       if (!canBack()) return ctx.navigate("/")
       arrive()
       historyBack(ctx.trigger)
