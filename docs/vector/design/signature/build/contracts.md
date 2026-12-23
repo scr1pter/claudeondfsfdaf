@@ -183,7 +183,7 @@ open: { home newSession(input?) folder run(id) find launcher coordinatedRuns rev
         agentDashboard vectorscope browser mcp plugins help reportBug gettingStarted tour settings(page?) account }
 ```
 
-**Doors** (`frame/doors.ts`). One opener for every place and overlay: a registered place wins, then an overlay, else today's surface. Every opener in the app already asks it, so adding your place or overlay file under one of its ids (`PlaceDoor`, `OverlayDoor`) is all it takes to be opened.
+**Doors** (`frame/doors.ts`). One opener for every place and overlay: a registered place wins, then an overlay, else today's surface. The openers in `pages/layout-new.tsx`, Home, the session commands and the Settings callers already ask it (what still does not is listed in [status/u07b.md](status/u07b.md)), so adding your place or overlay file under one of its ids (`PlaceDoor`, `OverlayDoor`) is all it takes to be opened.
 
 ```tsx
 openDoor("vectorscope", { rest: "pr/2184" }, () => openTodaysPanel()) // a place gets `rest`, an overlay every prop
