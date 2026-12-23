@@ -861,13 +861,16 @@ export function createComputerSession(input: {
   }
 
   /**
-   * The person pressed Resume, or started the mouse and keyboard check with no task running. Only a fresh helper
-   * starts in place of one that cannot recover; a paused task stays paused. False when there was nothing to replace.
+   * The person pressed Resume, or, with no task running, started the mouse and keyboard check or pressed Check again.
+   * Only a fresh helper starts in place of one that cannot recover or that ended with its task; a paused task stays
+   * paused. False when there was nothing to replace.
    */
   async function recover() {
     const run = state.run
     // A replacement that failed to start leaves nothing that is broken, only the paused task that still needs one.
-    if (!state.broken && state.current.problem !== "helper_restart") return false
+    // A helper that ended took its task with it: once that task is gone, nobody is left to press Resume.
+    const ended = !run && state.needsResume
+    if (!state.broken && !ended && state.current.problem !== "helper_restart") return false
     if (run && state.current.phase !== "paused") return false
     if (state.locked) throw new ComputerError("locked", "The computer is locked.")
     if (run) await refreshHelper(run, advance(run))

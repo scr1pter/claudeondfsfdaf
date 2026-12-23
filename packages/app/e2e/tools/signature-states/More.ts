@@ -26,7 +26,10 @@ export const cloudHost = {
       label: true,
       sessions: [{ title: "Upgrade the site’s framework on vectordev.ai", state: "queued", time: "6:00" }],
     },
-    { name: "vector", sessions: [{ id: "cloud-packaging", title: "Reproduce Windows packaging limit", state: "running", ago: 4 }] },
+    {
+      name: "vector",
+      sessions: [{ id: "cloud-packaging", title: "Reproduce Windows packaging limit", state: "running", ago: 4 }],
+    },
   ],
 }
 // The two Live items that are no session of this Mac: a review, and the Cloud computer's own session, which Live draws
@@ -102,7 +105,10 @@ const states: BoardStates = {
       more: {},
       getting: {
         actions: [
-          { do: "click", selector: '[data-vxs-sidebar-menu="more"] [data-vxs="menu-item"]:has-text("Getting started")' },
+          {
+            do: "click",
+            selector: '[data-vxs-sidebar-menu="more"] [data-vxs="menu-item"]:has-text("Getting started")',
+          },
           { do: "wait", selector: '[data-vxs-dialog="getting-started"]' },
         ],
         masks: [
@@ -188,13 +194,16 @@ const states: BoardStates = {
         scenarioOptions: { trusted: false },
         actions: [
           ...openProjectMenu,
-          { do: "wait", selector: '[data-vxs-sidebar-menu="project"] [data-vxs="menu-item"]:nth-of-type(5)' },
+          { do: "wait", selector: '[data-vxs-sidebar-menu="project"] [data-vxs="menu-item"]:nth-of-type(6)' },
         ],
       },
       edit: {
         actions: [
           ...openProjectMenu,
-          { do: "click", selector: '[data-vxs-sidebar-menu="project"] [aria-haspopup="dialog"]' },
+          {
+            do: "click",
+            selector: '[data-vxs-sidebar-menu="project"] [aria-haspopup="dialog"] + [aria-haspopup="dialog"]',
+          },
           { do: "wait", selector: ".vxs-sidebar-dialog" },
         ],
       },
@@ -219,14 +228,16 @@ export const controls = [
     role: "button",
     name: "Restart now",
     state: "menu=update",
-    reason: "The web build has no updater to install with; getting-help.spec.ts puts one in its place and counts one install.",
+    reason:
+      "The web build has no updater to install with; getting-help.spec.ts puts one in its place and counts one install.",
   },
   {
     problem: "dead" as const,
     role: "button",
     name: "Don’t show these in the future",
     state: "menu=notes",
-    reason: "It turns the release notes off in the settings, which nothing on the screen shows; getting-help.spec.ts reads it back.",
+    reason:
+      "It turns the release notes off in the settings, which nothing on the screen shows; getting-help.spec.ts reads it back.",
   },
   ...[
     ["Close release notes", "menu=notes"],
@@ -238,5 +249,13 @@ export const controls = [
     name,
     state,
     reason: "Closing is all it does.",
+  })),
+  ...["menu=hostadd", "menu=project"].map((state) => ({
+    problem: "extra" as const,
+    role: "menuitem",
+    name: "New workspace…",
+    state,
+    reason:
+      "The way to the launcher (audit 1, finding 5): the Workflows and Search boards draw it, this board does not.",
   })),
 ]

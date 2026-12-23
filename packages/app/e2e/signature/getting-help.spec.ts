@@ -35,9 +35,10 @@ type Input = {
 async function open(page: Page, input: Input = {}) {
   const setup = input.first ? newSession({ first: true }) : scenario(input.agents === 3 ? { agents: 3 } : {})
   await page.setViewportSize({ width: 1520, height: 900 })
-  await page
-    .context()
-    .route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => route.abort())
+  await page.context().route(
+    (url) => !["127.0.0.1", "localhost"].includes(url.hostname),
+    (route) => route.abort(),
+  )
   await installScenario(
     page,
     {
@@ -67,12 +68,15 @@ async function open(page: Page, input: Input = {}) {
   })
   await page.goto(setup.paths[input.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page.locator(input.on === false ? "[data-vector-shell]" : '[data-vxs-part="sidebar-footer"]')).toBeVisible()
+  await expect(
+    page.locator(input.on === false ? "[data-vector-shell]" : '[data-vxs-part="sidebar-footer"]'),
+  ).toBeVisible()
 }
 
 const verbs = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"]')
 const moreButton = (page: Page) => verbs(page).getByRole("button", { name: "More" })
-const helpButton = (page: Page) => page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true })
+const helpButton = (page: Page) =>
+  page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true })
 const starting = (page: Page) => page.getByRole("dialog", { name: "Getting started" })
 const help = (page: Page) => page.getByRole("complementary", { name: "Help", exact: true })
 const feedback = (page: Page) => page.locator('[data-vxs-dialog="feedback"]')
@@ -81,7 +85,10 @@ const update = (page: Page) => page.locator('[data-vxs-dialog="update"]')
 const tour = (page: Page) => page.locator('[data-vxs-tour="welcome"]')
 const prompt = (page: Page) => page.locator('[data-vxs-prompt] [data-component="prompt-input"]')
 const press = (page: Page, key: string, times = 1) =>
-  Array.from({ length: times }).reduce<Promise<void>>((last) => last.then(() => page.keyboard.press(key)), Promise.resolve())
+  Array.from({ length: times }).reduce<Promise<void>>(
+    (last) => last.then(() => page.keyboard.press(key)),
+    Promise.resolve(),
+  )
 const flags = (page: Page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), FLAGS_KEY)
 const inside = (surface: Locator) => surface.evaluate((node) => node.contains(document.activeElement))
 const mod = (page: Page) => page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
@@ -141,7 +148,10 @@ test.describe("Getting started", () => {
     const dialog = starting(page)
     await expect(dialog).toHaveAttribute("aria-modal", "true")
     await expect(dialog).toContainText("2 of 3 first steps. Vector checks these off as you do them.")
-    await expect(dialog.getByRole("progressbar", { name: "First steps done" })).toHaveAttribute("aria-valuetext", "2 of 3")
+    await expect(dialog.getByRole("progressbar", { name: "First steps done" })).toHaveAttribute(
+      "aria-valuetext",
+      "2 of 3",
+    )
     const steps = dialog.getByRole("list", { name: "First steps" }).getByRole("listitem")
     await expect(steps).toHaveCount(3)
     await expect(steps.nth(0)).toContainText("Done: Connect a model")
@@ -277,7 +287,10 @@ test.describe("Getting started", () => {
       flags: { tour: true },
       before: (target) =>
         target.route(/\/provider(?:\?|$)/, (route) =>
-          route.fulfill({ json: { all: [], connected: [], default: {} }, headers: { "access-control-allow-origin": "*" } }),
+          route.fulfill({
+            json: { all: [], connected: [], default: {} },
+            headers: { "access-control-allow-origin": "*" },
+          }),
         ),
     })
     /** What the app does when a turn of any session ends well. */
@@ -595,7 +608,9 @@ test.describe("the Help drawer", () => {
     await page.keyboard.type("Where is Settings?")
     await page.keyboard.press("Enter")
     const alert = help(page).getByRole("alert")
-    await expect(alert).toContainText("Your question was not sent. Vector could not check whether zero data retention is on")
+    await expect(alert).toContainText(
+      "Your question was not sent. Vector could not check whether zero data retention is on",
+    )
     await expect(field(page)).toHaveValue("Where is Settings?")
     expect(asked).toHaveLength(0)
     engine.fails = false
@@ -871,7 +886,9 @@ test.describe("Send feedback", () => {
     expect(web).toEqual([])
   })
 
-  test("Cancel, Close, Escape and the dimmed window send nothing and keep the text until it is sent", async ({ page }) => {
+  test("Cancel, Close, Escape and the dimmed window send nothing and keep the text until it is sent", async ({
+    page,
+  }) => {
     const reports: unknown[] = []
     await page.route("**/api/support/bug-report", (route) => {
       reports.push(route.request().postDataJSON())
@@ -962,7 +979,11 @@ test.describe("release notes", () => {
     const word = "x".repeat(200)
     await open(page, { notes: [{ title: word, description: `See ${word}.` }] })
     await expect(notes(page)).toContainText(word)
-    expect(await notes(page).locator('[data-part="text"]').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+    expect(
+      await notes(page)
+        .locator('[data-part="text"]')
+        .evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBe(0)
   })
 
   test("Don’t show these in the future is kept", async ({ page }) => {
