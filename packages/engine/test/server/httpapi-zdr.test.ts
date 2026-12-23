@@ -40,9 +40,9 @@ const owner = { authorization: basic("vector", "owner-secret") }
 const guest = { authorization: basic("guest", "guest-secret") }
 const GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"].map((file) => path.join(Global.Path.config, file))
 const originals = GLOBAL_FILES.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined))
-const confirmedBefore = existsSync(ZdrState.confirmedFile())
-  ? readFileSync(ZdrState.confirmedFile(), "utf8")
-  : undefined
+const confirmedBefore = ZdrState.confirmedFiles().map((file) =>
+  existsSync(file) ? readFileSync(file, "utf8") : undefined,
+)
 const today = new Date().toLocaleDateString("en-CA")
 
 let listener: Awaited<ReturnType<typeof Server.listen>>
@@ -100,8 +100,11 @@ afterAll(async () => {
     if (original === undefined) rmSync(file, { force: true })
     else writeFileSync(file, original)
   })
-  if (confirmedBefore === undefined) rmSync(ZdrState.confirmedFile(), { force: true })
-  else writeFileSync(ZdrState.confirmedFile(), confirmedBefore)
+  ZdrState.confirmedFiles().forEach((file, index) => {
+    const before = confirmedBefore[index]
+    if (before === undefined) rmSync(file, { force: true })
+    else writeFileSync(file, before)
+  })
   ZdrState.refresh()
   await shared[Symbol.asyncDispose]()
   expect(ZdrState.current().enabled).toBe(false)

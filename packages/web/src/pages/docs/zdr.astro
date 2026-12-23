@@ -166,7 +166,11 @@ export const prerender = true
             cannot confirm a change.
           </p>
           <p>
-            Vector keeps a copy of the settings in effect in its state folder, updated whenever a change applies. If
+            Vector keeps two copies of the settings in effect, in its state folder and its data folder, updated whenever
+            a change applies. If one is deleted or changed, Vector keeps the stricter setting, writes the copy again and
+            says so in Settings → Zero data retention and <code>vector zdr status</code>. A program that deletes both
+            copies and the <code>zdr</code> key from your config file while Vector is closed does turn it off, because
+            nothing is left that says it was on. If
             your config file cannot be read or parsed, those settings stay in effect until it can. If you never turned zero data retention on on this
             computer, a config file Vector cannot read leaves it off.
           </p>

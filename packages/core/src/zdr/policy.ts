@@ -149,9 +149,11 @@ export function loosening(confirmed: Info | undefined, file: File): string[] {
   ]
 }
 
-// The stricter of the confirmed state and the file, setting by setting. A file Vector cannot read states the
-// confirmed state, and nothing confirmed is off.
-function stricter(confirmed: Info | undefined, file: File): Info {
+/**
+ * The stricter of the confirmed state and the file, setting by setting. A file Vector cannot read states the confirmed
+ * state, and nothing confirmed is off.
+ */
+export function stricter(confirmed: Info | undefined, file: File): Info {
   const base = confirmed ?? OFF
   const stated = file === UNREADABLE ? base : file
   const listed = new Set(stated.attested.map(entryKey))

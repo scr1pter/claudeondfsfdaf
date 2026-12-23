@@ -35,13 +35,14 @@ test.afterEach(async () => {
 
 // The confirmed copy outlives an engine restart (zdr.spec.ts says why it is removed).
 test.afterAll(async () => {
-  const state = path.join(harness().root, "xdg/state/vector")
-  const files = await readdir(state).catch(() => [])
-  await Promise.all(
-    files
-      .filter((file) => file.startsWith("zdr-confirmed-"))
-      .map((file) => rm(path.join(state, file), { force: true })),
-  )
+  for (const folder of ["xdg/state/vector", "xdg/data/vector"].map((name) => path.join(harness().root, name))) {
+    const files = await readdir(folder).catch(() => [])
+    await Promise.all(
+      files
+        .filter((file) => file.startsWith("zdr-confirmed-"))
+        .map((file) => rm(path.join(folder, file), { force: true })),
+    )
+  }
   await restartEngine()
 })
 

@@ -45,6 +45,10 @@ test("the zero data retention page says what Vector checks, cannot verify and do
   expect(page).toContain(
     "If you never turned zero data retention on on this computer, a config file Vector cannot read leaves it off.",
   )
+  expect(page).toContain(
+    "If one is deleted or changed, Vector keeps the stricter setting, writes the copy again and says so",
+  )
+  expect(page).toContain("because nothing is left that says it was on.")
   expect(page).not.toMatch(/guarantee|compliant|certified/i)
 })
 

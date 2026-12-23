@@ -57,7 +57,8 @@ afterEach(() => {
 describe("ZdrState in a running Vector", () => {
   test("turning it on applies at once and is recorded; a hand edit to off is held", () => {
     turnOn()
-    expect(JSON.parse(fs.readFileSync(ZdrState.confirmedFile(), "utf8"))).toEqual({ zdr: ON })
+    for (const file of ZdrState.confirmedFiles())
+      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ zdr: ON, copies: 2 })
     write({ zdr: { enabled: false } })
     expect(ZdrState.refresh()).toEqual(ON)
     expect(ZdrState.status().held).toEqual(["Turn off zero data retention"])
@@ -109,6 +110,54 @@ describe("ZdrState in a running Vector", () => {
       expect(ZdrState.status().held).toEqual([])
     } finally {
       fs.rmSync(override, { force: true })
+    }
+  })
+
+  test("a confirmed copy deleted or garbled while Vector runs is written again at once, and the status says so", async () => {
+    turnOn()
+    const stop = Config.watchLocal()
+    try {
+      for (const file of ZdrState.confirmedFiles())
+        for (const damage of [() => fs.rmSync(file), () => fs.writeFileSync(file, "not json")]) {
+          const saved = fs.readFileSync(file, "utf8")
+          expect(ZdrState.status().problems).toEqual([])
+          damage()
+          const deadline = Date.now() + 5_000
+          while (ZdrState.status().problems.length === 0 && Date.now() < deadline) await Bun.sleep(20)
+          expect(ZdrState.status().problems).toEqual([expect.stringContaining("wrote that record again")])
+          expect(fs.readFileSync(file, "utf8")).toBe(saved)
+          expect(ZdrState.current()).toEqual(ON)
+          // Until the owner's next own change.
+          expect(ZdrState.confirm()).toEqual({ policy: ON })
+        }
+    } finally {
+      stop()
+    }
+  })
+
+  test("a lost copy is written as this Vector knows it, beside what another one confirmed since", () => {
+    turnOn()
+    const [file, second] = ZdrState.confirmedFiles()
+    const theirs = JSON.stringify({ zdr: OFF, copies: 2 }, null, 2)
+    fs.writeFileSync(second, theirs)
+    fs.rmSync(file)
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ zdr: ON, copies: 2 })
+    expect(fs.readFileSync(second, "utf8")).toBe(theirs)
+  })
+
+  test("a copy that cannot be written leaves the other one, and the status says so", () => {
+    turnOn()
+    const [file, second] = ZdrState.confirmedFiles()
+    fs.rmSync(second)
+    fs.mkdirSync(second)
+    try {
+      expect(ZdrState.refresh()).toEqual(ON)
+      expect(ZdrState.status().problems).toEqual([expect.stringContaining("couldn't write that record again")])
+      expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ zdr: ON, copies: 2 })
+      expect(fs.readdirSync(path.dirname(second)).filter((name) => name.endsWith(".tmp"))).toEqual([])
+    } finally {
+      fs.rmSync(second, { recursive: true, force: true })
     }
   })
 
@@ -229,7 +278,7 @@ describe("a zdr block in the home's .vector folder, which the desktop app and th
     share({ zdr: { enabled: true } })
     expect(ZdrState.refresh()).toEqual(ON)
     expect(ZdrState.status()).toMatchObject({ held: [], problems: [], unreadable: [] })
-    expect(JSON.parse(fs.readFileSync(ZdrState.confirmedFile(), "utf8"))).toEqual({ zdr: ON })
+    expect(JSON.parse(fs.readFileSync(ZdrState.confirmedFile(), "utf8"))).toEqual({ zdr: ON, copies: 2 })
     // Anything the agent runs could take it out.
     share({})
     expect(ZdrState.refresh()).toEqual(ON)
@@ -298,7 +347,8 @@ describe("a zdr block in the home's .vector folder, which the desktop app and th
 })
 
 describe("ZdrState at the start of a Vector", () => {
-  const start = (input: { config?: string; confirmed?: string }) => {
+  // `confirmed` is the copy in the state folder and `second` the one in the data folder.
+  const run = (input: { config?: string; confirmed?: string; second?: string }) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "vector-zdr-start-"))
     const folders = {
       XDG_CONFIG_HOME: path.join(root, "config"),
@@ -308,12 +358,16 @@ describe("ZdrState at the start of a Vector", () => {
     }
     const config = path.join(folders.XDG_CONFIG_HOME, "vector")
     const state = path.join(folders.XDG_STATE_HOME, "vector")
+    const data = path.join(folders.XDG_DATA_HOME, "vector")
     try {
       fs.mkdirSync(config, { recursive: true })
       fs.mkdirSync(state, { recursive: true })
+      fs.mkdirSync(data, { recursive: true })
       if (input.config !== undefined) fs.writeFileSync(path.join(config, "vector.json"), input.config)
       const confirmed = confirmedFileFor(config, state)
+      const second = path.join(data, path.basename(confirmed))
       if (input.confirmed !== undefined) fs.writeFileSync(confirmed, input.confirmed)
+      if (input.second !== undefined) fs.writeFileSync(second, input.second)
       const child = Bun.spawnSync(
         [
           process.execPath,
@@ -324,10 +378,17 @@ describe("ZdrState at the start of a Vector", () => {
       )
       if (child.exitCode !== 0) throw new Error(child.stderr.toString())
       const status = JSON.parse(child.stdout.toString()) as ReturnType<typeof ZdrState.status>
-      return { policy: status.policy, held: status.held, recorded: fs.existsSync(confirmed) }
+      const copies = [confirmed, second].map((file): unknown =>
+        fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined,
+      )
+      return { policy: status.policy, held: status.held, problems: status.problems, copies }
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
     }
+  }
+  const start = (input: { config?: string; confirmed?: string }) => {
+    const result = run(input)
+    return { policy: result.policy, held: result.held, recorded: result.copies[0] !== undefined }
   }
 
   test("with no zdr key and nothing confirmed it is off, and nothing is recorded", () => {
@@ -354,6 +415,39 @@ describe("ZdrState at the start of a Vector", () => {
       policy: ON,
       held: ["Turn off zero data retention"],
       recorded: true,
+    })
+  })
+
+  // ZDR-8: a command outside the shell sandbox deletes, garbles or rewrites one copy and turns it off in the config.
+  test("one copy missing, garbled or changed keeps the stricter setting, and is written again", () => {
+    const config = JSON.stringify({ zdr: { enabled: false } })
+    const saved = JSON.stringify({ zdr: { ...ON, attested: [AGREEMENT] }, copies: 2 })
+    for (const damaged of [undefined, "not json", JSON.stringify({ zdr: OFF, copies: 2 })])
+      for (const input of [
+        { config, confirmed: damaged, second: saved },
+        { config, confirmed: saved, second: damaged },
+      ]) {
+        const result = run(input)
+        expect(result.policy).toEqual(ON)
+        expect(result.held).toEqual(["Turn off zero data retention"])
+        expect(result.problems).toEqual([expect.stringContaining("one was missing or changed")])
+        expect(result.copies).toEqual([
+          { zdr: ON, copies: 2 },
+          { zdr: ON, copies: 2 },
+        ])
+      }
+  }, 60_000)
+
+  test("the one copy an earlier version kept gets its second without a notice", () => {
+    const config = JSON.stringify({ zdr: { enabled: true } })
+    expect(run({ config, confirmed: JSON.stringify({ zdr: ON }) })).toEqual({
+      policy: ON,
+      held: [],
+      problems: [],
+      copies: [
+        { zdr: ON, copies: 2 },
+        { zdr: ON, copies: 2 },
+      ],
     })
   })
 

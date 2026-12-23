@@ -55,16 +55,17 @@ test.beforeAll(async () => {
   })
 })
 
-// Zero data retention keeps its confirmed state in the engine's state folder, which an engine restart keeps: without
-// removing it, every later engine of the run would start with zero data retention on.
+// Zero data retention keeps its confirmed state in the engine's state and data folders, which an engine restart keeps:
+// without removing it, every later engine of the run would start with zero data retention on.
 test.afterAll(async () => {
-  const state = path.join(harness().root, "xdg/state/vector")
-  const files = await readdir(state).catch(() => [])
-  await Promise.all(
-    files
-      .filter((file) => file.startsWith("zdr-confirmed-"))
-      .map((file) => rm(path.join(state, file), { force: true })),
-  )
+  for (const folder of ["xdg/state/vector", "xdg/data/vector"].map((name) => path.join(harness().root, name))) {
+    const files = await readdir(folder).catch(() => [])
+    await Promise.all(
+      files
+        .filter((file) => file.startsWith("zdr-confirmed-"))
+        .map((file) => rm(path.join(folder, file), { force: true })),
+    )
+  }
   await restartEngine()
 })
 

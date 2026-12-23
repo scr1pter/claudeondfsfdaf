@@ -1717,8 +1717,9 @@ function startLocalWatchers() {
   }
   const files = ConfigUserFiles.files()
   const user = [...files.user, ...files.shared]
-  // The copies of the confirmed block too, so one deleted or garbled while Vector runs is written again at once.
-  const copies = localConfirmedFiles()
+  // The copies of the confirmed block too, and zero data retention's, so one deleted or garbled while Vector runs is
+  // written again at once.
+  const copies = [...localConfirmedFiles(), ...ZdrState.confirmedFiles()]
   const targets = [
     ...new Set([
       ...user.map((file) => path.dirname(file)),
