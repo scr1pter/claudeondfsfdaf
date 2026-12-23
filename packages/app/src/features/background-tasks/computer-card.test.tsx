@@ -170,6 +170,7 @@ function mount(options: { desktop?: boolean; rootID?: string } = {}) {
   const engine = new Set<(event: { sessionID: string; state: unknown }) => void>()
   const opened: unknown[] = []
   const reviewed: unknown[] = []
+  const checks: unknown[] = []
   cleanups.push(
     web.render(() => {
       const value = stateModule.createComputerState({
@@ -179,6 +180,7 @@ function mount(options: { desktop?: boolean; rootID?: string } = {}) {
           return () => engine.delete(cb)
         },
         working: () => true,
+        checkInput: () => checks.push("check"),
       })
       return solid.createComponent(stateModule.ComputerStateContext.Provider, {
         value,
@@ -198,6 +200,7 @@ function mount(options: { desktop?: boolean; rootID?: string } = {}) {
     desktop,
     opened,
     reviewed,
+    checks,
     push: (next: Computer.ComputerState) =>
       options.desktop === false
         ? engine.forEach((cb) => cb({ sessionID: next.holder!.sessionID, state: next }))
@@ -418,6 +421,26 @@ describe("Hands Tasks card", () => {
       { method: "command", command: "resume" },
     ])
     expect(contexts.aborts).toEqual([])
+  })
+
+  test("a paused run that needs the mouse and keyboard check offers it in place of Resume, which it never presses", () => {
+    const view = mount()
+    view.push(state({ phase: "paused", pause: "locked", problem: "input_check" }))
+    expect(view.button("Resume")).toBeUndefined()
+    click(view.button("Check mouse and keyboard"))
+    expect(view.checks).toEqual(["check"])
+    expect(view.commands()).toEqual([])
+    view.push(state({ phase: "paused", pause: "locked" }))
+    expect(view.button("Check mouse and keyboard")).toBeUndefined()
+    expect(view.button("Resume")).toBeDefined()
+  })
+
+  test("Resume stays available on Windows when it is what starts a fresh helper", () => {
+    const view = mount()
+    view.push(state({ backend: "local-windows", phase: "paused", pause: "helper", problem: "helper_restart" }))
+    expect((view.button("Resume") as HTMLButtonElement).disabled).toBe(false)
+    view.push(state({ backend: "local-windows", phase: "paused", pause: "helper" }))
+    expect((view.button("Resume") as HTMLButtonElement).disabled).toBe(true)
   })
 
   test("when the desktop rejects Stop, the turn of the holder shown at the click is aborted", async () => {

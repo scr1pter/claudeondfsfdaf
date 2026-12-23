@@ -7,7 +7,10 @@ export type Platform = "macos" | "windows"
 export type Step = "consent" | "permissions" | "try"
 export type CopyKey = Extract<
   keyof typeof dict,
-  `computer.onboarding.${string}` | "computer.availability.elevated" | "computer.status.preview"
+  | `computer.onboarding.${string}`
+  | "computer.availability.elevated"
+  | "computer.status.preview"
+  | "computer.stopShortcut.taken"
 >
 export type StepDescriptor = { id: Step; title: CopyKey; description: CopyKey[] }
 export type BlockedKey = Extract<
@@ -18,10 +21,12 @@ export type BlockedKey = Extract<
   | "computer.settings.managed"
   | "computer.availability.desktop"
   | "computer.availability.elevated"
+  | "computer.availability.elevationUnchecked"
   | "computer.onboarding.windows.captureBlocked"
   | "computer.availability.macos"
   | "computer.onboarding.helperFailed"
   | "computer.inputSetup.required"
+  | "computer.stopShortcut.taken"
 >
 export type View = {
   settings?: Computer.ResolvedComputerSettings
@@ -38,6 +43,8 @@ export type Row = {
   status?: Status
   open?: Permission | "windows-capture"
   reset?: Permission
+  /** Offers the Stop shortcut in Settings. */
+  settings?: true
 }
 
 /** Steps describe the wizard only. Advancing never enables the feature or grants an OS permission. */
@@ -81,6 +88,8 @@ export function rowsFor(
   if (!permissions) return []
   const rows: Row[] = []
   if (permissions.helperStart === "failed") rows.push({ id: "helper", title: "computer.onboarding.helperFailed" })
+  if (permissions.stopShortcut === "taken")
+    rows.push({ id: "stop-shortcut", title: "computer.stopShortcut.taken", settings: true })
   if (permissions.windows !== undefined) {
     if (permissions.windows?.captureBlocked === true)
       rows.push({
@@ -146,6 +155,7 @@ export function blocked(view: Omit<View, "permissions">, supported: boolean): Bl
   if (view.settings.locked.includes("enabled") || view.settings.locked.includes("consentedAt"))
     return "computer.settings.managed"
   if (view.backend !== "local-macos" && view.backend !== "local-windows") return "computer.availability.desktop"
+  if (view.status.problem === "elevation_unchecked") return "computer.availability.elevationUnchecked"
   if (view.status.reason === "elevated") return "computer.availability.elevated"
   if (view.status.reason === "blocked_by_os") return "computer.onboarding.windows.captureBlocked"
   if (view.status.reason === "unsupported_os")
@@ -172,6 +182,7 @@ export function probeBlocked(permissions: Computer.PermissionsView | undefined):
   if (permissions?.helperStart === "failed") return "computer.onboarding.helperFailed"
   if (permissions?.windows && !Computer.inputSetupReady(permissions.windows.inputSetup))
     return "computer.inputSetup.required"
+  if (permissions?.stopShortcut === "taken") return "computer.stopShortcut.taken"
 }
 
 /** Setup is complete apart from enabling: nothing blocks it, consent is recorded and every grant reads granted. */
@@ -180,7 +191,7 @@ export function setupReady(view: View, supported: boolean): boolean {
 }
 
 function ready(permissions: Computer.PermissionsView | undefined): boolean {
-  if (permissions?.helperStart !== "ok") return false
+  if (permissions?.helperStart !== "ok" || permissions.stopShortcut === "taken") return false
   if (permissions.windows !== undefined)
     return (
       Array.isArray(permissions.rows) &&

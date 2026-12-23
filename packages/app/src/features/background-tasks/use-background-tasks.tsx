@@ -7,6 +7,8 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { usePrompt, type Prompt } from "@/context/prompt"
 import { ComputerStateContext, createComputerState } from "@/features/computer/use-computer-state"
+import { openComputerInputCheck } from "@/features/computer/open-setup"
+import { useDialog } from "@vectordevai/ui/context/dialog"
 import { desktopOwns } from "@/pages/layout-computer-notify"
 import { useLanguage } from "@/context/language"
 import { ServerConnection } from "@/context/server"
@@ -72,8 +74,11 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
   // The desktop owns a Hands run only on its own built-in engine, judged from the page's own server, which in the new
   // layout can differ from the globally selected one. Anything else follows the engine's computer.state event.
   const sync = useSync()
+  const dialog = useDialog()
+  const desktop = desktopOwns(platform.computer, serverSDK().scope) ? platform.computer : undefined
   const computer = createComputerState({
-    desktop: desktopOwns(platform.computer, serverSDK().scope) ? platform.computer : undefined,
+    desktop,
+    checkInput: desktop && (() => void openComputerInputCheck(dialog, desktop)),
     listen: (cb) =>
       serverSDK().event.listen((event) => {
         if (event.details.type === "computer.state") cb(event.details.properties)
