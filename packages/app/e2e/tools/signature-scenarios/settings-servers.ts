@@ -12,6 +12,8 @@ import settingsScenario from "./settings"
 export type ServersState =
   /** This computer (default) and build-box, offline, with a saved password. */
   | "board"
+  /** The same at an https address. */
+  | "offline"
   /** build-box answers, to its saved password only. */
   | "online"
   /** build-box answers whatever the password. */
@@ -29,6 +31,8 @@ export type TrustState =
   /** Not trusted, with nothing of its own: the person's language servers and formatters are off in it. */
   | "tools"
   | "trusted"
+  /** Trusted, and taking that back fails. */
+  | "revoke-fails"
   /** Trusted while work runs in it, so nothing is loaded yet. */
   | "trusted-later"
   /** Trust was withdrawn while work runs in it. */
@@ -58,6 +62,8 @@ export type SpendState =
   /** Three runs reported no usage. */
   | "unmeasured"
   | "loading"
+  /** The ledger cannot be read. */
+  | "read-fails"
   /** Saving is refused by the ledger. */
   | "save-fails"
   /** No ledger, as in a web build. */
@@ -93,7 +99,7 @@ export const AGENT_WORKSPACE =
   "/Users/you/.vector/parallel-workspace-runs/6f1c2a40-0b7e-4c55-9a31-2d8f4e7b9c10/workspace"
 
 const buildBox = (options: SettingsServersOptions) =>
-  options.servers === "online" || options.servers === "lenient" ? BUILD_BOX_ONLINE : BUILD_BOX
+  ["online", "lenient", "offline"].includes(options.servers ?? "") ? BUILD_BOX_ONLINE : BUILD_BOX
 
 // `*` does not stand for the Authorization header, which a server with a password is asked with.
 const reply = (route: Route, body: unknown, status = 200) =>
@@ -107,7 +113,7 @@ const reply = (route: Route, body: unknown, status = 200) =>
 const trustStatus = (state: TrustState, workspace = TRUST_WORKSPACE) => {
   const base = { workspace, trusted: false, ignored: true, settings: true, approvable: true }
   if (state === "tools") return { ...base, settings: false }
-  if (state === "trusted") return { ...base, trusted: true, ignored: false }
+  if (state === "trusted" || state === "revoke-fails") return { ...base, trusted: true, ignored: false }
   if (state === "trusted-later") return { ...base, trusted: true }
   if (state === "withdrawn") return { ...base, revoked: true }
   if (state === "none") return { ...base, ignored: false, settings: false }
@@ -117,21 +123,30 @@ const trustStatus = (state: TrustState, workspace = TRUST_WORKSPACE) => {
 }
 
 async function routeTrust(page: Page, state: TrustState) {
-  // Kept here, outside the page, so an approval is still there after a reload.
+  // Kept here, outside the page, so an answer is still there after a reload.
   const approved = new Set<string>()
-  await page.route(/\/config\/trust(?:\?|$)/, async (route) => {
+  const revoked = new Set<string>()
+  await page.route(/\/config\/trust(?:\/revoke)?(?:\?|$)/, async (route) => {
     const request = route.request()
     const directory =
       new URL(request.url()).searchParams.get("directory") ??
       decodeURIComponent(request.headers()["x-vector-directory"] ?? open.directory)
     const workspace = directory === open.directory ? TRUST_WORKSPACE : directory
     if (request.method() === "OPTIONS") return reply(route, {})
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/revoke")) {
+      if (state === "revoke-fails") return reply(route, { error: "The approval could not be withdrawn." }, 500)
+      approved.delete(workspace)
+      revoked.add(workspace)
+      return reply(route, trustStatus("untrusted", workspace))
+    }
     if (request.method() === "POST") {
       if (state === "approve-fails") return reply(route, { error: "The approval could not be saved." }, 500)
       if (state !== "approve-refused") approved.add(workspace)
+      revoked.delete(workspace)
     }
     if (state === "loading") return
     if (state === "error") return reply(route, { error: "Unavailable" }, 500)
+    if (revoked.has(workspace)) return reply(route, trustStatus("untrusted", workspace))
     if (approved.has(workspace)) return reply(route, trustStatus("trusted", workspace))
     // Only the open repository holds anything back, and with two folders only the agent's own.
     if (state === "two-folders")
@@ -278,7 +293,11 @@ function installFakes(input: ReturnType<typeof pageData>) {
 
   if (input.spend === "web") return
   const policy = kept("spend", input.policy)
-  const waits = () => new Promise<never>(() => {})
+  const waits = () =>
+    input.spend === "read-fails"
+      ? Promise.reject(new Error("The spend ledger could not be read."))
+      : new Promise<never>(() => {})
+  const unread = input.spend === "loading" || input.spend === "read-fails"
   const total = (costUsd: number, runs: number, codium: boolean, unmeasuredRuns: number) => ({
     costUsd,
     tokens: 0,
@@ -308,9 +327,9 @@ function installFakes(input: ReturnType<typeof pageData>) {
     ...(unmeasured ? [run("5", "coder-small", "session", new Date(2026, 10, 19, 9, 5), {})] : []),
   ]
   const spendLimits = {
-    limits: async () => (input.spend === "loading" ? waits() : policy.get()),
+    limits: async () => (unread ? waits() : policy.get()),
     status: async () =>
-      input.spend === "loading"
+      unread
         ? waits()
         : {
             at: new Date().toISOString(),
@@ -324,7 +343,7 @@ function installFakes(input: ReturnType<typeof pageData>) {
           },
     recent: async (limit?: number) => {
       calls.push(["spend.recent", limit])
-      if (input.spend === "loading") return waits()
+      if (unread) return waits()
       return empty ? [] : runs
     },
     setLimits: async (next: Record<string, unknown>) => {
@@ -392,6 +411,13 @@ export default function scenario(options: Options = {}): Scenario {
       if (none)
         await page.route(/\/project(?:\?|$)/, (route) =>
           ["fetch", "xhr"].includes(route.request().resourceType()) ? reply(route, []) : route.fallback(),
+        )
+      // The app opens a new session in the engine's own folder, so that one is no repository either.
+      if (none)
+        await page.route(/\/path(?:\?|$)/, (route) =>
+          ["fetch", "xhr"].includes(route.request().resourceType())
+            ? reply(route, { state: "", config: "", worktree: "", directory: "", home: "/Users/you" })
+            : route.fallback(),
         )
       await routeServers(page, options.servers ?? "board")
       await routeTrust(page, trust)

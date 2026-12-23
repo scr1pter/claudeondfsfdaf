@@ -25,8 +25,13 @@ const remote = (page: string, extra: Record<string, unknown> = {}): StatePatch =
 })
 
 /** Servers, Repository trust and Spend limits read fake servers, trust answers and a spend ledger (U40B). */
-const u40b = (page: string): StatePatch => ({ ...settingsPage(page), scenario: "settings-servers" })
-const env = u40b("servers")
+const u40b = (page: string, servers = "single"): StatePatch => ({
+  scenario: "settings-servers",
+  scenarioOptions: { settings: page, servers },
+})
+// The app's content policy reports each check of the board's plain http address, which can stop the shot, so only
+// Edit server, which shows the address, has it.
+const env = u40b("servers", "offline")
 
 const at = (month: number, day: number) => Date.UTC(2026, month - 1, day, 12)
 // The roadmap board's ballot, last quarter's totals and an Ultra account that has not nominated yet.
@@ -153,15 +158,18 @@ const states: BoardStates = {
         ...env,
         actions: [
           { do: "click", selector: `[data-vxs-settings="content"] button:has-text("Add server")` },
-          { do: "wait", selector: `[data-vxs="dialog"]` },
+          { do: "wait", selector: `[data-vxs="dialog"] input:focus` },
+          { do: "click", selector: `[data-vxs="dialog"] h2` },
         ],
       },
       "edit-server": {
-        ...env,
+        ...u40b("servers", "board"),
         actions: [
           { do: "click", selector: `button[aria-label="Options for build-box"]` },
           { do: "click", selector: `[data-vxs="menu-item"]:has-text("Edit")` },
-          { do: "wait", selector: `[data-vxs="dialog"]` },
+          { do: "wait", selector: `[data-vxs="dialog"] input:focus` },
+          // The board draws no focus.
+          { do: "click", selector: `[data-vxs="dialog"] h2` },
         ],
       },
       "github-run": {
