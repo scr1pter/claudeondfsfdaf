@@ -107,6 +107,8 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
   const forwarding = new Set([
     "packages/app/src/components/dialog-custom-provider.tsx",
     "packages/app/src/components/settings-v2/subagents.tsx",
+    // Agents' own save, moved out of subagents.tsx so that the Playbooks page can share it.
+    "packages/app/src/components/settings-v2/use-running-work.ts",
   ])
   const inspect = (file: string) => {
     const source = parse(file)
@@ -118,7 +120,7 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
           const patch = node.arguments[0]
           if (patch && ts.isObjectLiteralExpression(patch)) found.push({ file: relative, keys: keys(patch) })
           else {
-            // The two existing forwarding functions delegate to producers checked below. Any new opaque writer
+            // The existing forwarding functions delegate to producers checked below. Any new opaque writer
             // needs an explicit producer check, rather than silently accepting new engine-only settings.
             expect(forwarding.has(relative)).toBe(true)
             delegated.add(relative)
