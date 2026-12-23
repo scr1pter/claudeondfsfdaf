@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import path from "node:path"
 import nodeFs from "node:fs/promises"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, type Duration, Effect, Exit } from "effect"
 import { systemError } from "effect/PlatformError"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -550,6 +550,43 @@ it.live("does not overwrite active Vector settings or import unrelated and crede
     yield* fs.writeFileString(path.join(dir, "auth.json"), '{"model":"must-not-import"}')
     expect(yield* ConfigImport.run(dir)).toBeUndefined()
     expect(yield* fs.exists(path.join(dir, "vector.jsonc"))).toBe(false)
+  }),
+)
+
+it.live("only a folder that holds settings to import waits for another process that is importing them", () =>
+  Effect.gen(function* () {
+    const root = yield* tmpdirScoped()
+    const fs = yield* FSUtil.Service
+    const flock = yield* EffectFlock.Service
+    const settings = '{"permission":{"bash":"deny"}}'
+    // What an import answers within the limit while another one holds the folder's lock.
+    const wait = (name: string, files: Record<string, string>, limit: Duration.Input) =>
+      Effect.gen(function* () {
+        const directory = path.join(root, name)
+        yield* fs.ensureDir(directory)
+        for (const [file, text] of Object.entries(files)) yield* fs.writeFileString(path.join(directory, file), text)
+        return yield* flock.withLock(
+          ConfigMigration.run(directory).pipe(
+            Effect.map((imported) => imported?.sources ?? "nothing"),
+            Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.succeed("still waiting") }),
+          ),
+          `config-import:${directory}:false`,
+        )
+      })
+    const never = { "package.json": settings, "auth.json": settings, "a.local.json": settings, a: settings }
+    const other = { "tsconfig.json": '{"compilerOptions":{"strict":true}}', "data.json": "[1]", "broken.json": "{" }
+    expect(yield* wait("empty", {}, "4 seconds")).toBe("nothing")
+    expect(yield* wait("project", { ...never, ...other }, "4 seconds")).toBe("nothing")
+    expect(yield* wait("current", { "vector.json": settings, "config.json": settings }, "4 seconds")).toBe("nothing")
+    expect(yield* wait("earlier", { ...never, ...other, "config.json": settings }, "200 millis")).toBe("still waiting")
+    // All of these see the settings before any of them has the lock, and only the first to have it imports them.
+    const imported = yield* Effect.all(
+      Array.from({ length: 4 }, () => ConfigMigration.run(path.join(root, "earlier"))),
+      { concurrency: "unbounded" },
+    )
+    expect(imported.filter((item) => item !== undefined)).toMatchObject([
+      { sources: [path.join(root, "earlier", "config.json")] },
+    ])
   }),
 )
 
