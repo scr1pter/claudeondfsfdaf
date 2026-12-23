@@ -6,6 +6,7 @@ import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vec
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { createUniqueId, onCleanup, Show } from "solid-js"
 import { useMcpSignIn } from "@/components/use-mcp-sign-in"
+import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
@@ -31,13 +32,18 @@ function McpSignIn(props: OverlayProps<McpSignInProps>) {
       props.close()
     },
   })
+  // The app's shortcuts wait, as behind today's dialogs.
+  const command = useCommand()
+  command.keybinds(false)
+  // The engine may have answered late: the button that asked can be gone, and the person be writing somewhere else.
+  const before = document.activeElement
   onCleanup(() => {
-    // However this goes away: Close, Escape, a press outside, a second sign-in in its place, the frame leaving. After
+    // However this goes away: Close, Escape, a press outside, the same server asked again, the frame leaving. After
     // onCode it changes nothing.
     props.onCancel()
-    // The dialog gives the focus back to a trigger only, and this one has none. After onCode the button that asked is
-    // still off while the engine finishes the sign-in, and nothing takes the focus, as when it signs in by itself.
-    const from = props.from
+    command.keybinds(true)
+    // The dialog gives the focus back to a trigger only, and this one has none.
+    const from = props.from?.isConnected ? props.from : before
     setTimeout(() => from instanceof HTMLElement && from.focus({ preventScroll: true }))
   })
 

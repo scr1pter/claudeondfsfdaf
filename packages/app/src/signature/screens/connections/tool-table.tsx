@@ -97,26 +97,23 @@ function Tool(props: TableProps & { row: ToolRow }) {
         data-tool={props.row.id}
         data-selected={open() ? "" : undefined}
         data-h={open() ? undefined : ""}
-        // The whole row opens its details; its button does it for the keyboard, and its other controls do their own work.
-        onClick={(event) => {
-          if (!event.target.closest('[data-cell="act"] :is(button, [data-component="vxs-switch"])'))
-            props.onSelect(props.row.id)
-        }}
       >
         <button
           type="button"
           data-cell="tool"
           aria-expanded={open()}
           aria-controls={open() ? detail : undefined}
+          onClick={() => props.onSelect(props.row.id)}
+          onPointerMove={showTip}
         >
           <span data-part="glyph" aria-hidden="true">
             <ToolMark glyph={props.row.glyph} />
           </span>
           <span data-part="words">
-            <span data-part="name" onPointerEnter={wholeText}>
+            <span data-part="name">
               {props.row.name}
             </span>
-            <span data-part="summary" onPointerEnter={wholeText}>
+            <span data-part="summary">
               {props.row.summary}
             </span>
           </span>
@@ -265,10 +262,19 @@ function Detail(props: TableProps & { row: ToolRow; id: string }) {
   )
 }
 
-/** A name or a line that is cut off is shown whole under the pointer. */
-function wholeText(event: PointerEvent & { currentTarget: HTMLElement }) {
-  const element = event.currentTarget
-  element.title = element.scrollWidth > element.clientWidth ? (element.textContent ?? "") : ""
+/** The row's button lies over its cells, so it has the tooltip of what is under the pointer: its own, or a cut-off text. */
+function showTip(event: PointerEvent & { currentTarget: HTMLElement }) {
+  const button = event.currentTarget
+  const tip = document
+    .elementsFromPoint(event.clientX, event.clientY)
+    .filter((element) => element !== button)
+    .map((element) =>
+      element.matches('[data-part="name"], [data-part="summary"]') && element.scrollWidth > element.clientWidth
+        ? element.textContent
+        : element.getAttribute("title"),
+    )
+    .find(Boolean)
+  if (button.title !== (tip ?? "")) button.title = tip ?? ""
 }
 
 function DetailButtons(props: TableProps & { row: ToolRow }) {

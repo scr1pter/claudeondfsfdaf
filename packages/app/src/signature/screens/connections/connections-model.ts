@@ -180,20 +180,25 @@ export const refusedServer = (server: Pick<McpSource, "status" | "error">) =>
   server.status === "failed" && server.error?.startsWith(REFUSED) ? server.error.slice(REFUSED.length) : undefined
 
 /**
- * Why Vector Local keeps a remote server off. The engine decides by the server's host before it connects, so one on
- * this computer or on the list runs. It does not ask again when Vector Local is switched on or off, so for a server
- * that is not connected the same rule is asked here; one that is connected may have been allowed once.
+ * Why Vector Local keeps a remote server off: the engine's own rule, by the server's host, for every request it makes.
+ * It is asked here because the engine judges a server again only when it starts one, so its status can be from before
+ * Vector Local was switched on or its host was allowed. Without an address what the engine said is all there is.
  */
 export function refusal(
   policy: LocalMode.Policy | undefined,
   server: Pick<McpSource, "status" | "error" | "type" | "url">,
 ) {
   if (!policy?.enabled || server.type === "local") return
-  const said = refusedServer(server)
-  if (said !== undefined) return said
-  if (server.status === "connected" || !server.url || !URL.canParse(server.url)) return
+  if (!server.url || !URL.canParse(server.url)) return refusedServer(server)
   const verdict = LocalPolicy.decide(policy, { purpose: "mcp", source: "mcp-remote", url: server.url })
   return verdict.decision === "allow" ? undefined : verdict.reason
+}
+
+/** A server as Vector Local leaves it now. One it refused before and would let run is off until it is turned on. */
+export function underPolicy(policy: LocalMode.Policy | undefined, server: McpSource): McpSource {
+  const refused = refusal(policy, server)
+  if (refused !== undefined || refusedServer(server) === undefined) return { ...server, refused }
+  return { ...server, status: "disabled", error: undefined }
 }
 
 export function toolRows(input: Sources, t: Translate): ToolRow[] {
@@ -741,14 +746,14 @@ function mcp(server: McpSource, input: Sources, t: Translate, taken: Set<string>
     buttons: [],
     notes: [],
   }
-  const blocked = server.refused === undefined ? undefined : blockedBy(input, "mcp-remote")
-  if (!blocked) return row
+  if (server.refused === undefined) return row
   return {
     ...row,
     state: "off",
     reason: t("vxs.connections.local.source"),
     toggle: undefined,
-    actions: localActions("mcp-remote", name, blocked.allowable, t),
+    // An entry that names other hosts does not cover this one, and Always allow covers them all.
+    actions: localActions("mcp-remote", name, input.local?.["mcp-remote"]?.allowable === true, t),
     notes: [{ title: t("vxs.connections.why.title"), text: t("vxs.connections.why.mcp", { name }) }],
   }
 }

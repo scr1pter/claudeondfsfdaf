@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, onCleanup, Show, Suspense, type JSX } 
 import { OffInLocal } from "@/features/local/off-in-local"
 import type { McpSource, Translate } from "./connections-model"
 import { ChevronDown, Drawing } from "./glyphs"
-import { keepFocus } from "./keep-focus"
+import { holdShortcuts, keepFocus } from "./keep-focus"
 import type { RepositoryTools } from "./tool-sources"
 
 const TONE: Record<McpSource["status"], "ready" | "needs" | "failed" | "quiet"> = {
@@ -31,8 +31,8 @@ type DialogProps = {
   open: boolean
   onClose: () => void
   repository: RepositoryTools
-  /** Why Vector Local keeps a server off; undefined for one that may run. */
-  refused: (server: string) => string | undefined
+  /** The repository's servers as Vector Local leaves them (`underPolicy`). */
+  servers: readonly McpSource[]
   /** Takes the focus once the dialog has left the page. */
   restore: () => HTMLElement | undefined
   t: Translate
@@ -47,8 +47,9 @@ export function McpDialog(props: DialogProps) {
 }
 
 function McpBody(props: DialogProps) {
+  holdShortcuts()
   const servers = props.repository.servers
-  const list = () => props.repository.mcp().filter((server) => !server.plugin)
+  const list = () => props.servers.filter((server) => !server.plugin)
   // Open at once when there is no server yet, so the way to add the first one is in sight, until the person chooses.
   const [chosen, setChosen] = createSignal<boolean>()
   const [startsEmpty, setStartsEmpty] = createSignal<boolean>()
@@ -184,7 +185,7 @@ function McpBody(props: DialogProps) {
                     <div>
                       <div data-part="name">{name}</div>
                       <Show
-                        when={props.refused(name)}
+                        when={server().refused}
                         fallback={
                           <>
                             <Status tone={TONE[server().status]}>{statusWord(server().status, props.t)}</Status>
@@ -212,7 +213,7 @@ function McpBody(props: DialogProps) {
                       t={props.t}
                     />
                     {/* Turning on what Vector Local refuses does nothing: Allow… above the list does. */}
-                    <Show when={props.refused(name) === undefined}>
+                    <Show when={server().refused === undefined}>
                       <VxsSwitch
                         ariaLabel={props.t("vxs.connections.switch", { name })}
                         // A server that waits for a sign-in is on: turning it off stops it, and signing in is its row's

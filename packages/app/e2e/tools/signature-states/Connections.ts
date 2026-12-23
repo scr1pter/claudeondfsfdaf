@@ -170,4 +170,11 @@ export const controls = [
     state: "dialog=plugins",
     reason: "The board gives a plugin that waits for a sign-in no way out; today's dialog has Remove. It shows on hover.",
   },
+  ...["Project board", "Docs search", "Team wiki", "Log search"].map((name) => ({
+    problem: "dead" as const,
+    role: "button",
+    name: `Connect ${name}`,
+    state: "dialog=plugins",
+    reason: "A stand-in card with a neutral name and no server to add. connections.spec.ts connects the catalog's own.",
+  })),
 ]

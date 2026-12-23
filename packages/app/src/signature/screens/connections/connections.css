@@ -564,20 +564,12 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="label"] 
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-row="tool"] [data-cell="run"] {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
-}
-
-/* Over the row's own button, so the pointer finds their tooltips. A press on them still opens the row. */
-html[data-shell="signature"] [data-vxs-connections="table"] [data-row="tool"] :is([data-part="name"], [data-part="summary"]) {
-  position: relative;
-  z-index: 1;
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-cell="run"] [data-part="mark"] {
@@ -610,8 +602,6 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="to"] {
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-part="chip"] {
-  position: relative;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;

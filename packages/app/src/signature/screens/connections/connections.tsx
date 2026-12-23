@@ -16,6 +16,7 @@ import { DialogHostedJobs } from "@/features/cloud/hosted/hosted-composer"
 import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
 import { DialogAllowSource } from "@/features/local/allow-dialog"
 import { offInLocal } from "@/features/local/local-model"
+import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
@@ -49,6 +50,9 @@ import {
   type ConnectedReader,
   type RepositoryTools,
 } from "./tool-sources"
+
+/** A dialog was closed by going on to the list, so its own step is still behind it, also once the screen was left. */
+const steps = { behind: false }
 
 const SEGMENTS = ["all", ...PLACES] as const
 
@@ -131,8 +135,6 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     element?: HTMLElement
     /** Opened from this screen, which is the step before the dialog's in the history. */
     here?: boolean
-    /** A dialog was closed by going on to the list, so its own step is still behind it. */
-    past?: boolean
   } = {}
   createEffect(
     on(
@@ -140,7 +142,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       (id) => {
         if (place.closing()) return
         if (!id) opener.here = false
-        if (!id || !opener.past) return void setOpen(id)
+        if (!id || !steps.behind) return void setOpen(id)
         // Back passes by a dialog that was closed. The history knows a moment later whether this was Back.
         const timer = setTimeout(() => (canForward() ? historyBack(ctx.trigger) : setOpen(id)))
         onCleanup(() => clearTimeout(timer))
@@ -159,10 +161,9 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     if (!open()) return
     setOpen(undefined)
     if (opener.here && canBack()) return historyBack(ctx.trigger)
-    opener.past = true
+    steps.behind = true
     ctx.openPlace("connections")
   }
-  const refused = (server: string) => tools.sources().mcp.find((item) => item.name === server)?.refused
   const restore = () => (opener.element?.isConnected ? opener.element : content())
   /** Today's dialogs over this screen: the focus goes back to the button that opened one. */
   const showDialog = (element: () => JSX.Element) => {
@@ -274,6 +275,15 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       client,
       signal: left.signal,
       current,
+      waits: () => {
+        const data = serverSync().session.data
+        const sessions = Object.values(data.info).flatMap((session) => session ?? [])
+        const id = run.request.requester.sessionID
+        return (
+          !!sessionPermissionRequest(sessions, data.permission, id) ||
+          !!sessionQuestionRequest(sessions, data.question, id)
+        )
+      },
     })
       .catch(fail)
       .finally(() => current() && reader.setState("acting", ""))
@@ -318,9 +328,13 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     if (reader.loading()) return kept()
     if (unread()) return ctx.t("vxs.connections.error")
   })
+  // The review settings go when their list cannot be read again, and Refresh goes when it can: whoever used one of them
+  // is on the page then, and keepFocus would take the nearest button, which starts a review.
+  let again: HTMLButtonElement | undefined
   createEffect(
     on(problem, (text, before) => {
-      if (before && !text && document.activeElement === document.body) content()?.focus({ preventScroll: true })
+      if (!text === !before || document.activeElement !== document.body) return
+      ;(text ? again : content())?.focus({ preventScroll: true })
     }),
   )
   // A quick answer needs no word; a slow one does, or the list would look complete.
@@ -425,6 +439,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
               <div data-vxs-connections="line" role="status">
                 <span data-part="text">{text()}</span>
                 <button
+                  ref={again}
                   type="button"
                   data-ct="button"
                   data-kind="ghost"
@@ -491,7 +506,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
               open={open() === "mcp"}
               onClose={closeDialog}
               repository={repository()}
-              refused={refused}
+              servers={tools.sources().mcp}
               restore={restore}
               t={ctx.t}
             />
@@ -499,7 +514,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
               open={open() === "plugins"}
               onClose={closeDialog}
               repository={repository()}
-              refused={refused}
+              servers={tools.sources().mcp}
               restore={restore}
               t={ctx.t}
             />

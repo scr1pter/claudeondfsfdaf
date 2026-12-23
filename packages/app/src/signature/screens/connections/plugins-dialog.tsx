@@ -5,9 +5,9 @@ import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import type { PluginDef } from "@/components/plugins/catalog"
 import { pluginServerName } from "@/components/plugins/use-plugins"
-import type { Translate } from "./connections-model"
+import type { McpSource, Translate } from "./connections-model"
 import { PluginMark, type PluginMarkKind } from "./glyphs"
-import { keepFocus } from "./keep-focus"
+import { holdShortcuts, keepFocus } from "./keep-focus"
 import { FocusAfter, RemoveButton, Status, statusWord } from "./mcp-dialog"
 import type { RepositoryTools } from "./tool-sources"
 
@@ -15,8 +15,8 @@ type DialogProps = {
   open: boolean
   onClose: () => void
   repository: RepositoryTools
-  /** Why Vector Local keeps a plugin's server off; undefined for one that may run. */
-  refused: (server: string) => string | undefined
+  /** The repository's servers as Vector Local leaves them (`underPolicy`). */
+  servers: readonly McpSource[]
   /** Takes the focus once the dialog has left the page. */
   restore: () => HTMLElement | undefined
   t: Translate
@@ -48,6 +48,7 @@ export function PluginsDialog(props: DialogProps) {
 }
 
 function PluginsBody(props: DialogProps) {
+  holdShortcuts()
   const categories = createMemo(() => [...new Set(props.repository.catalog().map((plugin) => plugin.category))])
   const [removing, setRemoving] = createSignal<string>()
   // A key that was typed and not installed is forgotten with the dialog.
@@ -72,7 +73,7 @@ function PluginsBody(props: DialogProps) {
                     <Card
                       plugin={plugin}
                       repository={props.repository}
-                      refused={props.refused}
+                      servers={props.servers}
                       removing={removing() === plugin.id}
                       onRemoving={(on) => setRemoving(on ? plugin.id : undefined)}
                       t={props.t}
@@ -90,7 +91,7 @@ function PluginsBody(props: DialogProps) {
 }
 
 function Card(props: {
-  refused: DialogProps["refused"]
+  servers: DialogProps["servers"]
   plugin: PluginDef
   repository: RepositoryTools
   removing: boolean
@@ -99,7 +100,9 @@ function Card(props: {
 }) {
   const plugins = props.repository.plugins
   const server = () => pluginServerName(props.plugin)
-  const status = () => (props.plugin.soon ? undefined : plugins.entry(props.plugin)?.status)
+  const source = () => (props.plugin.soon ? undefined : props.servers.find((item) => item.name === server()))
+  const status = () => source()?.status
+  const refused = () => source()?.refused
   const copy = createMemo(() => plugins.copy(props.plugin))
   const token = () => (props.plugin.auth.kind === "token" ? props.plugin.auth : undefined)
   const form = () => plugins.openForm() === props.plugin.id && (!status() || status() === "failed") ? token() : undefined
@@ -107,7 +110,6 @@ function Card(props: {
   const start = () => {
     if (!plugins.add.isPending) plugins.startConnect(props.plugin)
   }
-  const refused = () => (status() ? props.refused(server()) : undefined)
   const asks = () => !refused() && (status() === "needs_auth" || status() === "needs_client_registration")
   const Remove = () => (
     <RemoveButton
@@ -246,7 +248,7 @@ function Card(props: {
           <Remove />
         </div>
       </Show>
-      <Show when={!refused() && plugins.statusError(props.plugin)}>{(text) => <div data-part="reason">{text()}</div>}</Show>
+      <Show when={!refused() && source()?.error}>{(text) => <div data-part="reason">{text()}</div>}</Show>
       <Show when={form()}>
         {(auth) => (
           <form id={formID} onSubmit={(event) => plugins.submitToken(props.plugin, event)}>

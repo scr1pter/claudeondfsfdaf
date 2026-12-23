@@ -8,12 +8,14 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import type { Connect } from "@vectordevai/schema/connect"
-import { createSignal, For, Show } from "solid-js"
+import { createEffect, createSignal, For, Show, untrack } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
 import { actionableFindings, taskReviewFixGuidance, verdictLabel } from "@/features/connect/connect-model"
 import type { Translate } from "./connections-model"
 import { ChevronDown } from "./glyphs"
 import type { ConnectedReader } from "./tool-sources"
 
+type Setting = "before_commit" | "after_run" | "max_rounds" | "max_cost_usd"
 type Option = { id: string; label: string; disabled?: string }
 
 export function ReviewLoops(props: {
@@ -22,14 +24,27 @@ export function ReviewLoops(props: {
   priced: boolean
   t: Translate
 }) {
-  const state = () => props.tools.state
+  const [held, setHeld] = createStore<Partial<Record<Setting, string>>>({})
+  const value = (field: Setting) => held[field] ?? props.tools.state[field]
   // A change is being saved, or the engine is starting again after one: nothing can be changed until it is back.
-  const waiting = () => state().saving || !props.tools.loaded()
-  const pick = (field: "before_commit" | "after_run" | "max_rounds" | "max_cost_usd", value: string) => {
-    if (waiting() || state()[field] === value) return
+  const waiting = () => props.tools.state.saving || !props.tools.loaded()
+  // What was typed, or picked in a menu that was open already, is saved then.
+  const pick = (field: Setting, value: string) => {
+    if (waiting()) return setHeld(field, value)
+    if (props.tools.state[field] === value) return
     props.tools.setState(field, value)
     props.tools.save()
   }
+  createEffect(() => {
+    if (waiting()) return
+    untrack(() => {
+      const later = Object.entries(held).filter(([field, value]) => props.tools.state[field as Setting] !== value)
+      setHeld(reconcile({}))
+      if (!later.length) return
+      props.tools.setState(Object.fromEntries(later))
+      props.tools.save()
+    })
+  })
   return (
     <div data-part="loops">
       <div data-part="heading">{props.t("vxs.connections.loops")}</div>
@@ -37,7 +52,7 @@ export function ReviewLoops(props: {
         t={props.t}
         title={props.t("vxs.connections.loops.before")}
         text={props.t("vxs.connections.loops.before.text")}
-        value={state().before_commit}
+        value={value("before_commit")}
         waiting={waiting()}
         options={[
           { id: "off", label: props.t("vxs.connections.loops.off") },
@@ -50,7 +65,7 @@ export function ReviewLoops(props: {
         t={props.t}
         title={props.t("vxs.connections.loops.after")}
         text={props.t("vxs.connections.loops.after.text")}
-        value={state().after_run}
+        value={value("after_run")}
         waiting={waiting()}
         options={[
           { id: "off", label: props.t("vxs.connections.loops.off") },
@@ -68,12 +83,12 @@ export function ReviewLoops(props: {
         title={props.t("vxs.connections.loops.rounds")}
         // The engine counts the same number in both ways of working after a run.
         text={props.t(
-          state().after_run === "report" ? "vxs.connections.loops.rounds.report" : "vxs.connections.loops.rounds.text",
+          value("after_run") === "report" ? "vxs.connections.loops.rounds.report" : "vxs.connections.loops.rounds.text",
         )}
-        value={state().max_rounds}
+        value={value("max_rounds")}
         waiting={waiting()}
-        disabled={state().after_run === "off"}
-        tip={state().after_run === "off" ? props.t("vxs.connections.loops.rounds.off") : undefined}
+        disabled={value("after_run") === "off"}
+        tip={value("after_run") === "off" ? props.t("vxs.connections.loops.rounds.off") : undefined}
         options={["1", "2", "3"].map((value) => ({ id: value, label: value }))}
         onPick={(value) => pick("max_rounds", value)}
       />
@@ -90,7 +105,7 @@ export function ReviewLoops(props: {
               inputmode="decimal"
               autocomplete="off"
               aria-label={props.t("vxs.connections.loops.cap.label")}
-              value={state().max_cost_usd}
+              value={value("max_cost_usd")}
               readOnly={waiting()}
               onChange={(event) => pick("max_cost_usd", event.currentTarget.value.trim())}
             />
