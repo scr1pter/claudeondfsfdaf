@@ -26,6 +26,7 @@ test("the zero data retention page says what Vector checks, cannot verify and do
     "MCP servers that run on this computer",
     "Web pages and remote MCP servers",
     "Automations, parallel agents and swarms",
+    "Claude Code, Codex and the others in Host locally send your prompt and files to their own providers",
   ])
     expect(page).toContain(uncovered)
   expect(page).toContain(

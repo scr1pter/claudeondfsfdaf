@@ -78,7 +78,8 @@ export const prerender = true
             <li><strong>Subscription sign-ins</strong><span>GitHub Copilot, GitLab Duo and ChatGPT sign-in. Subscriptions don't offer zero data retention.</span></li>
             <li><strong>Providers Vector cannot check yet</strong><span>Perplexity, whose search is built in, and Venice, Vercel v0, Alibaba, SAP AI Core, watsonx and QVAC, plus any provider missing from Vector's reviewed list.</span></li>
             <li><strong>Other runtimes</strong><span>The experimental native runtimes and GitLab workflow models.</span></li>
-            <li><strong>Automations, parallel agents and swarms</strong><span>They use a newer session engine that zero data retention cannot hold yet, so they are refused while it is on and show why in their run status.</span></li>
+            <li><strong>Automations, parallel agents and swarms</strong><span>The ones Vector's own agent runs use a newer session engine that zero data retention cannot hold yet, so they are refused while it is on and show why in their run status.</span></li>
+            <li><strong>Your own coding agents</strong><span>Claude Code, Codex and the others in Host locally send your prompt and files to their own providers, and Vector can't check an agreement for that. While zero data retention is on, or Vector cannot read whether it is, Vector does not start one, continue its chat or open it to sign in, and the launcher shows them as off.</span></li>
           </ul>
 
           <h2 id="web">Web access</h2>
