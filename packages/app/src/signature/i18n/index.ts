@@ -11,6 +11,7 @@ import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { commands } from "./commands"
+import { walkthrough } from "./walkthrough"
 import { settings } from "./settings"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
@@ -43,6 +44,7 @@ export const signature = {
   ...cloud,
   ...automations,
   ...editor,
+  ...walkthrough,
   ...settings,
   ...settingsGeneral,
   ...browser,
