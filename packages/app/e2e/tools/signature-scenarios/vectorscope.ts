@@ -37,7 +37,7 @@ export type VectorscopeOptions = ScenarioOptions & {
 export type Report = {
   summary: string
   /** `path`: another file than the first uncommitted one. */
-  findings: { title: string; severity: "blocking" | "concern" | "nit"; line: number; path?: string }[]
+  findings: { title: string; severity: "blocking" | "concern" | "nit"; line: number; path?: string; body?: string }[]
 }
 
 const open = projects[0]!
@@ -308,9 +308,9 @@ async function answerReviews(page: Page, options: VectorscopeOptions) {
             files: FILES.map((file) => ({ path: file.file, note: "Read." })),
             findings: report.findings.map((finding) => ({
               path: FILES[0]!.file,
+              body: `${finding.title}, in this change.`,
               ...finding,
               category: "bug",
-              body: `${finding.title}, in this change.`,
               confidence: 0.95,
             })),
           }

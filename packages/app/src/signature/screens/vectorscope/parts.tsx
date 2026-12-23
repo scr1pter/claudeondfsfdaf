@@ -14,6 +14,17 @@ export function createClock() {
   return now
 }
 
+/**
+ * A button can be gone, or off, once what it did is over. If that left the keyboard nowhere, it goes on from the first
+ * match of `selector` on the screen.
+ */
+export function refocus(selector: string) {
+  requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    document.querySelector<HTMLElement>(`[data-vxs-vectorscope] ${selector}`)?.focus({ preventScroll: true })
+  })
+}
+
 export function VerdictChip(props: { verdict: Verdict }) {
   const language = useLanguage()
   const key = (tail = "") => `vxs.vectorscope.verdict.${props.verdict}${tail}` as VxsKey

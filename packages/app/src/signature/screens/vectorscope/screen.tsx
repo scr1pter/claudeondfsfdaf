@@ -16,8 +16,8 @@ import { CREATE_FORM } from "./create"
 import { Cross, Lens, Orbit, Plus, SignOut } from "./icons"
 import { VectorscopeList } from "./list"
 import { VectorscopeOverview } from "./overview"
-import { at } from "./parts"
-import { ChangesPage, PullRequestPage } from "./review/pane"
+import { at, refocus } from "./parts"
+import { ChangesPage, KeptPage, PullRequestPage } from "./review/pane"
 import { useVectorscope, type VectorscopeState } from "./state"
 import { VectorscopeStrip } from "./strip"
 
@@ -63,7 +63,8 @@ function Screen(props: { state: VectorscopeState }) {
   // review that waits for an answer says so here as well.
   const busy = () => {
     const loading = state.page() === "detail" && !model.selected() && !model.panel.view
-    return (state.inView() && !model.estimate()) || loading ? undefined : model.busy()
+    if ((state.inView() && !model.estimate()) || loading) return undefined
+    return model.busy() ?? (state.isPosting() ? language.t("vxs.vectorscope.post.posting") : undefined)
   }
   const connect = () => {
     setSignIn({ open: true, started: true })
@@ -138,7 +139,10 @@ function Screen(props: { state: VectorscopeState }) {
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
       event.preventDefault()
       if (model.menuFor()) return void model.setMenuFor(undefined)
-      if (model.confirmingMerge()) return void model.setConfirmingMerge(false)
+      if (model.confirmingMerge()) {
+        model.setConfirmingMerge(false)
+        return refocus('[data-vxs-part="vr-merge"]')
+      }
       if (state.page() === "overview" && model.createOpen()) return void model.setCreateOpen(false)
       state.leave()
     }
@@ -271,13 +275,20 @@ function Screen(props: { state: VectorscopeState }) {
                 <Show
                   when={model.selected()}
                   fallback={
-                    <Show when={state.opening()}>
-                      <p role="status" data-vxs-part="vs-loading">
-                        <span data-vxs-part="vs-orbit" aria-hidden="true">
-                          <Orbit />
-                        </span>
-                        {model.busy() ?? language.t("vxs.vectorscope.pull.loading")}
-                      </p>
+                    <Show
+                      when={!state.opening() && state.kept()}
+                      fallback={
+                        <Show when={state.opening()}>
+                          <p role="status" data-vxs-part="vs-loading">
+                            <span data-vxs-part="vs-orbit" aria-hidden="true">
+                              <Orbit />
+                            </span>
+                            {model.busy() ?? language.t("vxs.vectorscope.pull.loading")}
+                          </p>
+                        </Show>
+                      }
+                    >
+                      {(outcome) => <KeptPage state={state} number={outcome().pr!} />}
                     </Show>
                   }
                 >

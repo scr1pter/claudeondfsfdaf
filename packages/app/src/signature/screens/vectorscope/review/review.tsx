@@ -45,7 +45,7 @@ import {
   Rules,
   Shield,
 } from "../icons"
-import { at, createClock, SendsChip, useTargetWords, VerdictChip } from "../parts"
+import { at, createClock, refocus, SendsChip, useTargetWords, VerdictChip } from "../parts"
 import { runAge, runDuration, runMoment, type VectorscopeRun } from "../runs"
 import type { VectorscopeState } from "../state"
 import { type Evidence, unfinished } from "./compare"
@@ -54,12 +54,14 @@ import { EvidenceMark, FindingCard, FixedTag, severityKey, short, Ticked } from 
 const SEVERITIES = ["blocking", "concern", "nit"] as const
 const EVIDENCE = ["checked", "missing", "stale"] as const
 
+/** `pr` is absent for the uncommitted changes, and for a pull request that GitHub did not give (`state.kept`). */
 export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDetail }) {
   const language = useLanguage()
   const state = () => props.state
   const model = () => props.state.model
   const running = () => model().reviewing() && !model().estimate()
-  const subject = (head: string | undefined) => (props.pr ? short(head) : language.t("vxs.vectorscope.review.changes"))
+  const changes = () => !props.pr && !state().kept()
+  const subject = (head: string | undefined) => (changes() ? language.t("vxs.vectorscope.review.changes") : short(head))
   const status = () => {
     if (model().reviewing())
       return [
@@ -96,6 +98,14 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
   const start = () => {
     if (!blocked()) void state().reviewAgain()
   }
+  // What it read and what it cost, for whoever asks: the line itself has room for the short form.
+  const more = () => {
+    const outcome = model().review()
+    if (!outcome) return undefined
+    return [reviewFooter(outcome), ...(outcome.checkout.mode === "in-place" ? [outcome.label] : [])]
+      .filter(Boolean)
+      .join("\n")
+  }
 
   return (
     <section aria-label={language.t("vxs.vectorscope.review")} data-vxs-part="vr-review">
@@ -104,7 +114,7 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
           <Lens size={14} stroke={1.9} />
         </span>
         <h3>{language.t("vxs.vectorscope.review")}</h3>
-        <span data-vxs-part="vr-status" title={model().review() ? reviewFooter(model().review()!) : undefined}>
+        <span data-vxs-part="vr-status" title={more()}>
           {status()}
         </span>
         <Show
@@ -112,28 +122,30 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
           fallback={
             <>
               <Show when={model().review() && state().subjectRuns().length > 1}>
-                <RunSwitch state={state()} changes={!props.pr} />
+                <RunSwitch state={state()} changes={changes()} />
               </Show>
-              <VxsButton
-                kind={model().review() ? "secondary" : "primary"}
-                size={24}
-                data-vxs-part="vr-again"
-                aria-disabled={blocked() ? "true" : undefined}
-                disabled={Boolean(model().busy())}
-                title={blocked() ?? (model().review() ? language.t("vxs.vectorscope.review.again.tip") : undefined)}
-                onClick={start}
-              >
-                <Show when={model().review()} fallback={<Lens size={12} stroke={2} />}>
-                  <Refresh />
-                </Show>
-                {language.t(
-                  model().review()
-                    ? "vxs.vectorscope.review.again"
-                    : props.pr
-                      ? "vxs.vectorscope.review.start"
-                      : "vxs.vectorscope.changes.review",
-                )}
-              </VxsButton>
+              <Show when={!state().kept()}>
+                <VxsButton
+                  kind={model().review() ? "secondary" : "primary"}
+                  size={24}
+                  data-vxs-part="vr-again"
+                  aria-disabled={blocked() ? "true" : undefined}
+                  disabled={Boolean(model().busy())}
+                  title={blocked() ?? (model().review() ? language.t("vxs.vectorscope.review.again.tip") : undefined)}
+                  onClick={start}
+                >
+                  <Show when={model().review()} fallback={<Lens size={12} stroke={2} />}>
+                    <Refresh />
+                  </Show>
+                  {language.t(
+                    model().review()
+                      ? "vxs.vectorscope.review.again"
+                      : props.pr
+                        ? "vxs.vectorscope.review.start"
+                        : "vxs.vectorscope.changes.review",
+                  )}
+                </VxsButton>
+              </Show>
             </>
           }
         >
@@ -142,7 +154,7 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
             size={24}
             data-vxs-part="vs-stop"
             title={language.t("vxs.vectorscope.review.stop.tip")}
-            disabled={model().reviewRun()?.controller.signal.aborted}
+            aria-disabled={state().stopping() ? "true" : undefined}
             onClick={model().stopReview}
           >
             <span aria-hidden="true" />
@@ -156,7 +168,15 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
           <div data-vxs-part="vr-block">
             <div data-vxs-part="vs-estimate" role="group" aria-label={language.t("vxs.vectorscope.start")}>
               <span role="status">{estimateText(value().value)}</span>
-              <VxsButton kind="primary" size={22} data-vxs-part="vs-start" onClick={() => value().answer(true)}>
+              <VxsButton
+                kind="primary"
+                size={22}
+                data-vxs-part="vs-start"
+                onClick={() => {
+                  value().answer(true)
+                  refocus('[data-vxs-part="vs-stop"]')
+                }}
+              >
                 {language.t("vxs.vectorscope.start")}
               </VxsButton>
               <VxsButton kind="ghost" size={22} data-vxs-part="vs-cancel" onClick={model().stopReview}>
@@ -172,7 +192,7 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
       </Show>
 
       <Show when={!model().reviewing()}>
-        <Notes state={state()} pr={props.pr} />
+        <Notes state={state()} pr={props.pr} changes={changes()} />
       </Show>
 
       <Show when={!model().reviewing() && !model().review()}>
@@ -182,7 +202,7 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
       </Show>
 
       <Show when={!model().reviewing() && model().review()}>
-        {(outcome) => <Results state={state()} outcome={outcome()} pr={props.pr} />}
+        {(outcome) => <Results state={state()} outcome={outcome()} pr={props.pr} changes={changes()} />}
       </Show>
     </section>
   )
@@ -212,7 +232,12 @@ function RunSwitch(props: { state: VectorscopeState; changes: boolean }) {
       .join(" · ")
   return (
     <VxsMenu placement="bottom-end" shift={-3} modal={false}>
-      <VxsMenuTrigger type="button" data-vxs-part="vr-runs" title={title()}>
+      <VxsMenuTrigger
+        type="button"
+        data-vxs-part="vr-runs"
+        title={title()}
+        disabled={Boolean(props.state.model.busy())}
+      >
         {language.t("vxs.vectorscope.review.run", { number: number(props.state.shownRun()), count: runs().length })}
         <span aria-hidden="true">
           <ChevronDown />
@@ -225,7 +250,7 @@ function RunSwitch(props: { state: VectorscopeState; changes: boolean }) {
             value={props.state.shownRun()?.id}
             onChange={(id: string) => {
               const run = runs().find((item) => item.id === id)
-              if (run && run.id !== props.state.shownRun()?.id) props.state.showRun(run)
+              if (run && run.id !== props.state.shownRun()?.id) void props.state.switchRun(run)
             }}
           >
             {/* Newest first. The list is as long as the runs that are kept, so it scrolls. */}
@@ -288,8 +313,12 @@ function Running(props: { state: VectorscopeState }) {
 
 /** What the review reads when that is not the checkout itself: the pull request's files rebuilt from its diff. */
 function Checkout(props: { state: VectorscopeState }) {
+  const info = () => {
+    const outcome = props.state.model.review()
+    return props.state.model.checkout() ?? (outcome && { mode: outcome.checkout.mode, label: outcome.label })
+  }
   return (
-    <Show when={props.state.model.checkout()?.mode === "rebuilt" && props.state.model.checkout()}>
+    <Show when={info()?.mode === "rebuilt" && info()}>
       {(info) => (
         <p data-vxs-part="vr-checkout">
           <Ticked text={`${info().label} ${REBUILT_HINT}`} />
@@ -299,7 +328,7 @@ function Checkout(props: { state: VectorscopeState }) {
   )
 }
 
-function Notes(props: { state: VectorscopeState; pr?: PullRequestDetail }) {
+function Notes(props: { state: VectorscopeState; pr?: PullRequestDetail; changes: boolean }) {
   const language = useLanguage()
   const reviewed = () => props.state.model.review()?.head
   const moved = () => {
@@ -311,11 +340,19 @@ function Notes(props: { state: VectorscopeState; pr?: PullRequestDetail }) {
       <Show when={props.state.earlier()}>
         <div role="note" data-vxs-part="vr-note">
           <span>
-            {props.pr
-              ? language.t("vxs.vectorscope.review.earlier", { head: short(reviewed()) })
-              : language.t("vxs.vectorscope.review.earlier.changes")}
+            {props.changes
+              ? language.t("vxs.vectorscope.review.earlier.changes")
+              : language.t("vxs.vectorscope.review.earlier", { head: short(reviewed()) })}
           </span>
-          <button type="button" data-vxs-part="vs-quiet" onClick={props.state.showLatest}>
+          <button
+            type="button"
+            data-vxs-part="vs-quiet"
+            disabled={Boolean(props.state.model.busy())}
+            onClick={() => {
+              void props.state.showLatest()
+              refocus('[data-vxs-part="vr-runs"]')
+            }}
+          >
             {language.t("vxs.vectorscope.review.latest")}
           </button>
         </div>
@@ -338,7 +375,12 @@ function Notes(props: { state: VectorscopeState; pr?: PullRequestDetail }) {
   )
 }
 
-function Results(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; pr?: PullRequestDetail }) {
+function Results(props: {
+  state: VectorscopeState
+  outcome: ReviewOutcomeLite
+  pr?: PullRequestDetail
+  changes: boolean
+}) {
   const language = useLanguage()
   const state = () => props.state
   const model = () => props.state.model
@@ -359,11 +401,11 @@ function Results(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; p
         <span data-vxs-part="vs-strip-dot" aria-hidden="true">
           ·
         </span>
-        <span>{language.t(props.pr ? "vxs.vectorscope.strip.posts" : "vxs.vectorscope.strip.postsNothing")}</span>
+        <span>{language.t(props.changes ? "vxs.vectorscope.strip.postsNothing" : "vxs.vectorscope.strip.posts")}</span>
       </div>
 
       <Show when={!state().earlier()}>
-        <Since state={state()} outcome={props.outcome} changes={!props.pr} />
+        <Since state={state()} outcome={props.outcome} changes={props.changes} />
       </Show>
 
       <div data-vxs-part="vr-summary">
@@ -398,7 +440,7 @@ function Results(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; p
         </Show>
       </div>
 
-      <Findings state={state()} outcome={props.outcome} changes={!props.pr} />
+      <Findings state={state()} outcome={props.outcome} changes={props.changes} />
 
       <Show when={props.outcome.skipped.length}>
         <p data-vxs-part="vr-skipped">
@@ -407,7 +449,7 @@ function Results(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; p
       </Show>
       <Checkout state={state()} />
 
-      <Show when={!state().earlier()}>
+      <Show when={!state().readOnly()}>
         <Show when={props.pr && state().props.localFix}>
           <div data-vxs-part="vr-fixes">
             <LocalFixSlot
@@ -775,6 +817,7 @@ function Findings(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; 
                 onClick={() => {
                   setEvidence(undefined)
                   model().setSeverityFilter("all")
+                  refocus('[data-vxs-part="vr-filters"] button')
                 }}
               >
                 {language.t("vxs.vectorscope.findings.showAll")}
@@ -832,7 +875,12 @@ function PostBar(props: { state: VectorscopeState; pr: PullRequestDetail }) {
   const language = useLanguage()
   const model = () => props.state.model
   const approve = () => Boolean(model().events()?.approve)
-  const post = (event: ReviewEvent) => void model().postReview(event)
+  const off = () => Boolean(model().busy()) || props.state.isPosting()
+  const post = async (event: ReviewEvent) => {
+    await props.state.post(event)
+    refocus('[data-vxs-part="vr-post"] :is(a, button)')
+  }
+  const pullState = () => props.state.pullState(props.pr)
   const login = () => model().status()?.login
   return (
     <div data-vxs-part="vr-post">
@@ -865,42 +913,46 @@ function PostBar(props: { state: VectorscopeState; pr: PullRequestDetail }) {
           </>
         }
       >
-        <VxsButton
-          kind="primary"
-          data-vxs-part="vr-comment"
-          disabled={Boolean(model().busy())}
-          onClick={() => post("comment")}
+        <Show
+          when={pullState() === "open"}
+          fallback={
+            <span data-vxs-part="vr-post-note">
+              {language.t(pullState() === "merged" ? "vxs.vectorscope.post.merged" : "vxs.vectorscope.post.closed")}
+            </span>
+          }
         >
-          <Comment />
-          {language.t("vxs.vectorscope.post.comment")}
-        </VxsButton>
-        <VxsButton disabled={Boolean(model().busy())} onClick={() => post("request-changes")}>
-          {language.t("vxs.vectorscope.post.changes")}
-        </VxsButton>
-        <VxsButton
-          data-vxs-part="vr-approve"
-          disabled={Boolean(model().busy())}
-          aria-disabled={approve() ? undefined : "true"}
-          title={approve() ? language.t("vxs.vectorscope.post.approve.tip") : model().approvalNote()}
-          onClick={() => {
-            if (approve()) post("approve")
-          }}
-        >
-          <Check size={12} stroke={2.25} />
-          {language.t("vxs.vectorscope.post.approve")}
-        </VxsButton>
-        <span data-vxs-part="vs-gap" />
-        <span data-vxs-part="vr-post-note">
-          <Show when={!approve()}>
-            <span>{model().approvalNote()}</span>
-            <span aria-hidden="true">·</span>
-          </Show>
-          <span>
-            {login()
-              ? language.t("vxs.vectorscope.post.as", { login: at(login()!) })
-              : language.t("vxs.vectorscope.post.asYou")}
+          <VxsButton kind="primary" data-vxs-part="vr-comment" disabled={off()} onClick={() => void post("comment")}>
+            <Comment />
+            {language.t("vxs.vectorscope.post.comment")}
+          </VxsButton>
+          <VxsButton disabled={off()} onClick={() => void post("request-changes")}>
+            {language.t("vxs.vectorscope.post.changes")}
+          </VxsButton>
+          <VxsButton
+            data-vxs-part="vr-approve"
+            disabled={off()}
+            aria-disabled={approve() ? undefined : "true"}
+            title={approve() ? language.t("vxs.vectorscope.post.approve.tip") : model().approvalNote()}
+            onClick={() => {
+              if (approve()) void post("approve")
+            }}
+          >
+            <Check size={12} stroke={2.25} />
+            {language.t("vxs.vectorscope.post.approve")}
+          </VxsButton>
+          <span data-vxs-part="vs-gap" />
+          <span data-vxs-part="vr-post-note">
+            <Show when={!approve()}>
+              <span>{model().approvalNote()}</span>
+              <span aria-hidden="true">·</span>
+            </Show>
+            <span>
+              {login()
+                ? language.t("vxs.vectorscope.post.as", { login: at(login()!) })
+                : language.t("vxs.vectorscope.post.asYou")}
+            </span>
           </span>
-        </span>
+        </Show>
       </Show>
     </div>
   )

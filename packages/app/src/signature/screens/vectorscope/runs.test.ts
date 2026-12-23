@@ -235,6 +235,69 @@ describe("the runs that were kept", () => {
     expect(run!.outcome).toBeUndefined()
   })
 
+  // The screen reads all of these without asking whether they are there.
+  test.each([
+    "head",
+    "baseRef",
+    "label",
+    "checkout",
+    "report",
+    "selection",
+    "skipped",
+    "files",
+    "anchored",
+    "durationMs",
+    "sessions",
+    "specialists",
+    "banners",
+    "notes",
+  ])("a review without its %s is not opened", (field) => {
+    const { [field]: _, ...damaged } = kept.outcome as unknown as Record<string, unknown>
+    const [run] = readRuns({ list: [{ ...kept, outcome: damaged }] }).list
+    expect(run!.outcome).toBeUndefined()
+  })
+
+  test.each(["inline", "outsideDiff", "elsewhere", "nits", "overflow", "risk"])(
+    "a review whose selection lost its %s is not opened",
+    (field) => {
+      const { [field]: _, ...selection } = kept.outcome!.selection as unknown as Record<string, unknown>
+      const [run] = readRuns({ list: [{ ...kept, outcome: { ...kept.outcome, selection } }] }).list
+      expect(run!.outcome).toBeUndefined()
+    },
+  )
+
+  test("a finding, a skipped file or a fix of another shape closes its review", () => {
+    const damaged = [
+      { selection: { ...kept.outcome!.selection, nits: [{ id: "one" }] } },
+      { selection: { ...kept.outcome!.selection, inline: [{ ...finding("one", "nit"), severity: "worst" }] } },
+      { skipped: [{ path: "bun.lock", reason: "a new reason" }] },
+      { fixes: { one: { path: "src/list.ts" } } },
+      { verification: { checked: "1" } },
+      { context: { callers: 1 } },
+      { passes: [{ name: "review" }] },
+    ]
+    const { list } = readRuns({ list: damaged.map((patch) => ({ ...kept, outcome: { ...kept.outcome, ...patch } })) })
+    expect(list.map((run) => run.outcome)).toEqual(damaged.map(() => undefined))
+  })
+
+  test("a line whose parts have another shape is left out", () => {
+    const damaged = [
+      { pr: { number: 7, head: 7 } },
+      { changes: {} },
+      { sends: [{ to: "your-network" }] },
+      { sends: [{ to: "the moon" }] },
+      { counts: { blocking: 1 } },
+      { delta: {} },
+      { durationMs: "2m" },
+      { origin: {} },
+      { done: {} },
+      { done: { dismissed: { one: 1 } } },
+      { code: { one: { from: 1 } } },
+      { note: ["x"] },
+    ]
+    expect(readRuns({ list: damaged.map((patch) => ({ ...kept, ...patch })) }).list).toEqual([])
+  })
+
   test("anything else is an empty list", () => {
     expect([undefined, null, [], {}, { list: {} }, "x"].map(readRuns)).toEqual(Array(6).fill({ list: [] }))
   })

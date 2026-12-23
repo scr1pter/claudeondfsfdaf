@@ -75,7 +75,7 @@ export function VectorscopeList(props: {
             data-focus-ring="inset"
             aria-current={changes() ? "true" : undefined}
             disabled={!state().repository()}
-            onClick={state().openChanges}
+            onClick={() => void state().openChanges()}
           >
             <span data-vxs-part="vs-row-glyph" aria-hidden="true">
               <Lens size={16} />
@@ -172,6 +172,7 @@ export function ChangesSummary(props: { state: VectorscopeState }) {
         )}
       </Match>
       <Match when={model().panel.checking}>{language.t("vxs.vectorscope.changes.checking")}</Match>
+      <Match when={props.state.unread()}>{language.t("vxs.vectorscope.changes.unread")}</Match>
     </Switch>
   )
 }

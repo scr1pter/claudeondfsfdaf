@@ -1,4 +1,16 @@
-import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js"
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch,
+  type JSX,
+} from "solid-js"
 import { createStore } from "solid-js/store"
 import { githubApi, GithubDeviceSignIn } from "@/components/github-connect"
 import { OffInLocal } from "@/features/local/off-in-local"
@@ -965,7 +977,8 @@ export function createPullRequests(props: PullRequestsProps) {
   // to its findings before it was left.
   const showReview = (outcome: ReviewOutcomeLite, done: Partial<ReviewDone> = {}) => {
     if (reviewRun()) return
-    if (outcome.pr !== (panel.view === "changes" ? undefined : selected()?.number)) return
+    // With nothing open (GitHub could not be reached) a pull request's review can still be read.
+    if (outcome.pr !== (panel.view === "changes" ? undefined : (selected()?.number ?? outcome.pr))) return
     batch(() => {
       resetReview()
       setReview(outcome)
@@ -1178,7 +1191,8 @@ export function createPullRequests(props: PullRequestsProps) {
     setBusy("Finishing the review…")
   }
 
-  // Posting is the one step visible to other people, so it only ever happens from these buttons.
+  // Posting is the one step visible to other people, so it only ever happens from these buttons. What came of it is
+  // also returned, for a caller that keeps it with the review when something else is open by then.
   const postReview = async (event: ReviewEvent) => {
     const bridge = api()
     const pr = selected()
@@ -1208,46 +1222,57 @@ export function createPullRequests(props: PullRequestsProps) {
         untrusted: draft.untrusted,
         event,
       })
-      .catch((cause: unknown) => {
-        if (current()) setError(pullRequestErrorMessage(cause))
-        return undefined
+      .catch((cause: unknown): { posted: boolean; inline?: number; failure: string } => {
+        const failure = pullRequestErrorMessage(cause)
+        if (current()) setError(failure)
+        return { posted: false, failure }
       })
-    if (!current()) return
-    setPosted(Boolean(result?.posted))
-    setPostedNote(
-      !result?.posted || result.inline === undefined || !draft.comments.length
-        ? undefined
-        : result.inline
-          ? `with ${result.inline} ${result.inline === 1 ? "comment" : "comments"} on the lines they're about`
-          : "as one summary, because GitHub would not take the line comments",
-    )
+    const done = {
+      posted: Boolean(result.posted),
+      note:
+        !result.posted || result.inline === undefined || !draft.comments.length
+          ? undefined
+          : result.inline
+            ? `with ${result.inline} ${result.inline === 1 ? "comment" : "comments"} on the lines they're about`
+            : "as one summary, because GitHub would not take the line comments",
+      ...("failure" in result ? { failure: result.failure } : {}),
+      shown: current(),
+    }
+    if (!done.shown) return done
+    setPosted(done.posted)
+    setPostedNote(done.note)
     setBusy(undefined)
+    return done
   }
 
+  /** Returns the reason it ends with: a rule that could not be saved leaves the finding dismissed. */
   const dismiss = async (finding: ReviewFindingView, reason: string) => {
     const projectPath = props.projectPath
     setMenuFor(undefined)
     setDismissed((current) => ({ ...current, [finding.id]: reason }))
-    if (reason !== REMEMBER) return
+    if (reason !== REMEMBER) return reason
     const rules = rulesApi()
-    if (!rules || !projectPath) return
+    if (!rules || !projectPath) return reason
     // The rule lands in .vector/RULES.md, which every later review reads as the repository's instructions.
-    await remembered
+    return remembered
       .save(finding.id, rules, {
         description: dismissalRule(finding),
         repositoryPath: projectPath,
         filePatterns: [finding.path],
       })
       .then(
-        () =>
+        () => {
           setDismissed((current) =>
             current[finding.id] === REMEMBER ? { ...current, [finding.id]: REMEMBERED } : current,
-          ),
+          )
+          return REMEMBERED
+        },
         (cause: unknown) => {
           setDismissed((current) =>
             current[finding.id] === REMEMBER ? { ...current, [finding.id]: "Dismissed" } : current,
           )
           setError(`${REMEMBER_COPY.failed}: ${pullRequestErrorMessage(cause)}`)
+          return "Dismissed"
         },
       )
   }
@@ -1275,7 +1300,7 @@ export function createPullRequests(props: PullRequestsProps) {
   // Writes the finding's suggested change into the user's checkout, once the lines still read as they were reviewed.
   // Fixes apply one at a time, so each reads the file the one before it wrote, and each allows for the lines the
   // review's earlier fixes moved or rewrote next to it.
-  let applying = Promise.resolve()
+  let applying: Promise<unknown> = Promise.resolve()
   const applyFix = async (finding: ReviewFindingView) => {
     const fix = finding.apply
     const apply = props.onApplyFix
@@ -1294,9 +1319,10 @@ export function createPullRequests(props: PullRequestsProps) {
           })
         : ("changed" as const)
       setApplied((current) => ({ ...current, [finding.id]: result }))
+      return result
     })
     applying = turn
-    await turn
+    return turn
   }
 
   // Hands the finding to the agent in the task on screen, which works in the checkout that was reviewed.
@@ -1346,12 +1372,13 @@ export function createPullRequests(props: PullRequestsProps) {
     await refresh(projectPath)
   }
 
+  /** Returns whether GitHub merged it. */
   const mergePr = async () => {
     const bridge = api()
     const pr = selected()
     const projectPath = props.projectPath
     const request = { path: projectPath, revision: projectRevision }
-    if (!bridge || !projectPath || !pr || busy() || reviewRun()) return
+    if (!bridge || !projectPath || !pr || busy() || reviewRun()) return false
     const current = () =>
       props.open &&
       pullRequestProjectIsCurrent(request, { path: props.projectPath, revision: projectRevision }) &&
@@ -1371,16 +1398,17 @@ export function createPullRequests(props: PullRequestsProps) {
         if (current()) setError(pullRequestErrorMessage(cause))
         return undefined
       })
-    if (!current()) return
+    if (!current()) return Boolean(result?.merged)
     setConfirmingMerge(false)
     if (!result?.merged) {
       setBusy(undefined)
-      return
+      return false
     }
     setSelected(undefined)
     setReview(undefined)
     setCheckout(undefined)
     await refresh(projectPath)
+    return true
   }
 
   return {

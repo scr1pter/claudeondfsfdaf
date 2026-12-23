@@ -64,7 +64,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-p
   place-items: center;
   color: var(--vxs-ready);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-pill"][data-draft] > span {
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-pill"][data-state="merged"] > span {
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-pill"]:is([data-draft], [data-state="closed"]) > span {
   color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-number"] {
@@ -1018,6 +1021,13 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-m
   display: grid;
   place-items: center;
   color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] > [role="status"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] > [data-state="merged"] > span:first-child {
+  color: var(--vxs-ready);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-card"] h3 {
   font: 500 13px/18px var(--vxs-font-ui);

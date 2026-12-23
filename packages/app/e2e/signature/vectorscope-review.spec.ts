@@ -5,40 +5,26 @@
 // checkout, handing a finding to the agent or a workspace, merging, a review that runs, fails, is stopped or was not
 // kept, and what stays after a reload.
 // Run: bunx playwright test e2e/signature/vectorscope-review.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test } from "@playwright/test"
 import { HEAD } from "../tools/signature-scenarios/vectorscope-review"
-import type { VectorscopeOptions } from "../tools/signature-scenarios/vectorscope"
-import { calls, card, gate, list, open, runs, screen } from "./vectorscope-fixture"
-
-const RENDER = "packages/engine/src/cli/cmd/review.render.ts"
-const review = (page: Page) => page.getByRole("region", { name: "AI review", exact: true })
-const finding = (page: Page, name: string | RegExp) => page.getByRole("article", { name })
-const crash = (page: Page) => finding(page, /^Vectorscope finding, Blocking: The CLI report reads evidence/)
-const tone = (page: Page) => finding(page, /^Vectorscope finding, Concern: Stale evidence prints/)
-const active = (page: Page) => page.locator('[data-vxs-part="vr-finding"]:not([data-dismissed])')
-
-async function openReview(page: Page, options: VectorscopeOptions = {}, size?: { width: number; height: number }) {
-  const opened = await open(page, { review: true, ...options }, size)
-  await list(page)
-    .getByRole("button", { name: /Warn on review/ })
-    .click()
-  await expect(review(page)).toBeVisible()
-  return opened
-}
-
-/** The page is at the Overview again after a reload, and the run is kept. */
-async function reopen(page: Page) {
-  await page.reload()
-  await list(page)
-    .getByRole("button", { name: /Warn on review/ })
-    .click({ timeout: 30_000 })
-  await expect(review(page)).toBeVisible()
-}
-
-async function dismiss(page: Page, card: ReturnType<typeof finding>, why: string) {
-  await card.getByRole("button", { name: "Dismiss" }).click()
-  await page.getByRole("menu", { name: "Dismiss with a reason" }).getByRole("menuitem", { name: why }).click()
-}
+import {
+  active,
+  calls,
+  card,
+  crash,
+  dismiss,
+  finding,
+  gate,
+  list,
+  open,
+  openReview,
+  RENDER,
+  reopen,
+  review,
+  runs,
+  screen,
+  tone,
+} from "./vectorscope-fixture"
 
 test("the filters count what stands, and the code opens at the line", async ({ page }) => {
   await openReview(page)

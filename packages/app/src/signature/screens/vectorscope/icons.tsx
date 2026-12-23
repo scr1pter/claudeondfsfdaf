@@ -218,8 +218,8 @@ export const Workspace = () => (
   </Line>
 )
 
-export const Merge = () => (
-  <Line size={14} box={16} stroke={1.25}>
+export const Merge = (props: { size: number }) => (
+  <Line size={props.size} box={16} stroke={1.25}>
     <circle cx="4.5" cy="3.5" r="1.5" />
     <circle cx="4.5" cy="12.5" r="1.5" />
     <circle cx="11.5" cy="9" r="1.5" />

@@ -72,3 +72,87 @@ export const second = {
     { title: "The added constant is unused", severity: "concern" as const, line: 2 },
   ],
 }
+
+// ---- The page of one review: pull request #2184 with its two runs ----
+
+export const RENDER = "packages/engine/src/cli/cmd/review.render.ts"
+export const review = (page: Page) => page.getByRole("region", { name: "AI review", exact: true })
+export const finding = (page: Page, name: string | RegExp) => page.getByRole("article", { name })
+export const crash = (page: Page) => finding(page, /^Vectorscope finding, Blocking: The CLI report reads evidence/)
+export const tone = (page: Page) => finding(page, /^Vectorscope finding, Concern: Stale evidence prints/)
+export const active = (page: Page) => page.locator('[data-vxs-part="vr-finding"]:not([data-dismissed])')
+
+export async function openReview(
+  page: Page,
+  options: VectorscopeOptions = {},
+  size?: { width: number; height: number },
+) {
+  const opened = await open(page, { review: true, ...options }, size)
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
+  await expect(review(page)).toBeVisible()
+  return opened
+}
+
+/** The page is at the Overview again after a reload, and the run is kept. */
+export async function reopen(page: Page) {
+  await page.reload()
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click({ timeout: 30_000 })
+  await expect(review(page)).toBeVisible()
+}
+
+export async function dismiss(page: Page, card: ReturnType<typeof finding>, why: string) {
+  await card.getByRole("button", { name: "Dismiss" }).click()
+  await page.getByRole("menu", { name: "Dismiss with a reason" }).getByRole("menuitem", { name: why }).click()
+}
+
+type Answer = { value?: unknown; error?: string; wait?: boolean }
+
+/**
+ * Replaces what one call of the desktop app answers with, from now on: "pullRequests.view", for example. An object is
+ * laid over the fake's own answer. With `wait` the answer comes when the test calls `release`.
+ */
+export const answer = (page: Page, name: string, plan: Answer) =>
+  page.evaluate(
+    ([name, plan]) => {
+      const held = window as unknown as {
+        api: Record<string, Record<string, (...input: unknown[]) => Promise<unknown>>>
+        __held?: (() => void)[]
+        __real?: Record<string, (...input: unknown[]) => Promise<unknown>>
+      }
+      const [group, method] = name.split(".") as [string, string]
+      const before = ((held.__real ??= {})[name] ??= held.api[group]![method]!)
+      held.api[group]![method] = async (...input) => {
+        const value = await before(...input)
+        if (plan.wait) await new Promise<void>((resolve) => (held.__held ??= []).push(resolve))
+        if (plan.error) throw new Error(plan.error)
+        if (plan.value === undefined) return value
+        return typeof value === "object" ? { ...value, ...(plan.value as object) } : plan.value
+      }
+    },
+    [name, plan] as const,
+  )
+
+export const release = (page: Page) =>
+  page.evaluate(() => {
+    const held = window as unknown as { __held?: (() => void)[] }
+    held.__held?.splice(0).forEach((resolve) => resolve())
+  })
+
+/** Which button or link the keyboard is on, or the part of the screen it is in. */
+export const focused = (page: Page) =>
+  page.evaluate(() => {
+    const at = document.activeElement
+    if (!at || at === document.body) return "nowhere"
+    return at.getAttribute("aria-label") ?? at.textContent?.trim() ?? at.tagName
+  })
+
+/** What the disk held before this page was opened. */
+export const keep = (page: Page, list: unknown[]) =>
+  page.addInitScript((entry) => localStorage.getItem(entry.key) ?? localStorage.setItem(entry.key, entry.value), {
+    key: RUNS_KEY,
+    value: JSON.stringify({ list }),
+  })

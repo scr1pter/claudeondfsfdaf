@@ -87,6 +87,7 @@ export function FindingCard(props: {
   const finding = () => props.finding
   const changes = () => model().review()?.pr === undefined
   const earlier = () => props.state.earlier()
+  const readOnly = () => props.state.readOnly()
   const compared = () => props.state.comparison()
   const reason = () => model().dismissed()[finding().id]
   const severity = () => language.t(`vxs.vectorscope.finding.${finding().severity}`)
@@ -151,7 +152,7 @@ export function FindingCard(props: {
     return finding().ask ? "on" : "off"
   }
   const dismiss = (why: string) => {
-    void model().dismiss(finding(), why)
+    void props.state.dismiss(finding(), why)
     follow("vr-undo")
   }
 
@@ -177,7 +178,11 @@ export function FindingCard(props: {
               </Show>
               {reason() === REMEMBER ? REMEMBER_COPY.saving : reason()}
             </span>
-            <Show when={!earlier() && props.state.canRestore(finding().id)}>
+            {/* Another window of Vector saved the rule, or this one before it was closed. */}
+            <Show when={!readOnly() && !props.state.canRestore(finding().id)}>
+              <span data-vxs-part="vs-note">{language.t("vxs.vectorscope.finding.rule")}</span>
+            </Show>
+            <Show when={!readOnly() && props.state.canRestore(finding().id)}>
               <VxsButton
                 kind="ghost"
                 size={24}
@@ -289,7 +294,7 @@ export function FindingCard(props: {
           )}
         </Show>
 
-        <Show when={!earlier()}>
+        <Show when={!readOnly()}>
           <Show when={apply() === "changed" || apply() === "failed"}>
             <p data-vxs-part="vr-apply-note" role="status">
               {language.t(
@@ -307,7 +312,7 @@ export function FindingCard(props: {
                     data-status={status()}
                     aria-disabled={status() === "applying" || status() === "applied" ? "true" : undefined}
                     title={language.t("vxs.vectorscope.finding.apply.tip")}
-                    onClick={() => void model().applyFix(finding())}
+                    onClick={() => void props.state.applyFix(finding())}
                   >
                     <Switch fallback={<Wand />}>
                       <Match when={status() === "applying"}>

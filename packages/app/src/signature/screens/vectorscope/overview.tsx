@@ -14,7 +14,7 @@ import { automaticReviews, secretsUrl } from "./automatic"
 import { CreatePullRequest } from "./create"
 import { ChevronRight, Diamond, External, FileIcon, Lens, ModelServer, Orbit, Pull, Refresh, Rules } from "./icons"
 import { AutomaticWords, ChangesSummary, useWaiting } from "./list"
-import { authorOf, createClock, Decision, Diff, SendsChip, useTargetWords, VerdictChip } from "./parts"
+import { authorOf, createClock, Decision, Diff, refocus, SendsChip, useTargetWords, VerdictChip } from "./parts"
 import { RUNS_KEPT, runAge, runDuration, runMoment, type VectorscopeRun } from "./runs"
 import type { VectorscopeState } from "./state"
 
@@ -264,7 +264,7 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
               kind="danger"
               size={24}
               data-vxs-part="vs-stop"
-              disabled={run()?.controller.signal.aborted}
+              aria-disabled={state().stopping() ? "true" : undefined}
               onClick={model().stopReview}
             >
               <span aria-hidden="true" />
@@ -282,7 +282,15 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
         {(value) => (
           <div data-vxs-part="vs-estimate" role="group" aria-label={language.t("vxs.vectorscope.start")}>
             <span role="status">{estimateText(value().value)}</span>
-            <VxsButton kind="primary" size={22} data-vxs-part="vs-start" onClick={() => value().answer(true)}>
+            <VxsButton
+              kind="primary"
+              size={22}
+              data-vxs-part="vs-start"
+              onClick={() => {
+                value().answer(true)
+                refocus('[data-vxs-part="vs-stop"]')
+              }}
+            >
               {language.t("vxs.vectorscope.start")}
             </VxsButton>
             <VxsButton kind="ghost" size={22} data-vxs-part="vs-cancel" onClick={model().stopReview}>

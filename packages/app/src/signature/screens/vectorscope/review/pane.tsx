@@ -12,9 +12,9 @@ import {
   since,
   type PullRequestDetail,
 } from "@/features/pull-requests/pull-requests"
-import { External, FileIcon, Merge, Pull, Refresh } from "../icons"
+import { CheckRing, External, FileIcon, Merge, Pull, Refresh } from "../icons"
 import { ChangesSummary } from "../list"
-import { at, authorOf, Diff } from "../parts"
+import { at, authorOf, Diff, refocus } from "../parts"
 import type { VectorscopeState } from "../state"
 import { ReviewCard } from "./review"
 
@@ -22,7 +22,7 @@ export function PullRequestPage(props: { state: VectorscopeState; pr: PullReques
   const language = useLanguage()
   return (
     <div data-vxs-part="vr-page">
-      <Head pr={props.pr} />
+      <Head state={props.state} pr={props.pr} />
       <ReviewCard state={props.state} pr={props.pr} />
       <Show when={props.pr.body.trim()}>
         {(body) => (
@@ -36,7 +36,9 @@ export function PullRequestPage(props: { state: VectorscopeState; pr: PullReques
       </Show>
       <Files pr={props.pr} />
       <Conversation pr={props.pr} />
-      <MergeCard state={props.state} />
+      <Show when={props.state.pullState(props.pr) === "open"} fallback={<Ended state={props.state} pr={props.pr} />}>
+        <MergeCard state={props.state} />
+      </Show>
     </div>
   )
 }
@@ -70,7 +72,16 @@ export function ChangesPage(props: { state: VectorscopeState }) {
       <Show
         when={model().panel.changes?.files || model().review() || model().reviewing()}
         fallback={
-          <Show when={model().panel.changes}>
+          <Show
+            when={model().panel.changes}
+            fallback={
+              <Show when={props.state.unread()}>
+                <div data-vxs-part="vs-none">
+                  <p>{language.t("vxs.vectorscope.changes.unread")}</p>
+                </div>
+              </Show>
+            }
+          >
             <div data-vxs-part="vs-none">
               <p>{language.t("vxs.vectorscope.changes.none")}</p>
               <p>{language.t("vxs.vectorscope.changes.none.detail")}</p>
@@ -84,18 +95,56 @@ export function ChangesPage(props: { state: VectorscopeState }) {
   )
 }
 
-function Head(props: { pr: PullRequestDetail }) {
+/** A pull request that GitHub did not give. The error above the page says why; here is the review Vector kept of it. */
+export function KeptPage(props: { state: VectorscopeState; number: number }) {
+  const language = useLanguage()
+  return (
+    <div data-vxs-part="vr-page">
+      <div data-vxs-part="vr-head">
+        <div>
+          <h2>{language.t("vxs.vectorscope.runs.pull", { number: props.number })}</h2>
+          <p data-vxs-part="vr-facts">
+            <span>{language.t("vxs.vectorscope.pull.kept")}</span>
+          </p>
+        </div>
+        <VxsButton
+          size={24}
+          data-vxs-part="vr-again"
+          disabled={Boolean(props.state.model.busy())}
+          onClick={() => void props.state.openPullRequest(props.number)}
+        >
+          <Refresh />
+          {language.t("vxs.vectorscope.pull.retry")}
+        </VxsButton>
+      </div>
+      <ReviewCard state={props.state} />
+    </div>
+  )
+}
+
+function Head(props: { state: VectorscopeState; pr: PullRequestDetail }) {
   const language = useLanguage()
   const files = () => props.pr.changedFiles
+  const pullState = () => props.state.pullState(props.pr)
+  const pill = () => {
+    if (pullState() !== "open") return language.t(`vxs.vectorscope.pull.${pullState()}`)
+    return language.t(props.pr.isDraft ? "vxs.vectorscope.pulls.draft" : "vxs.vectorscope.pull.open")
+  }
   return (
     <div data-vxs-part="vr-head">
       <div>
         <div data-vxs-part="vr-line">
-          <span data-vxs-part="vr-pill" data-draft={props.pr.isDraft ? "" : undefined}>
+          <span
+            data-vxs-part="vr-pill"
+            data-draft={props.pr.isDraft && pullState() === "open" ? "" : undefined}
+            data-state={pullState()}
+          >
             <span aria-hidden="true">
-              <Pull size={12} />
+              <Show when={pullState() === "merged"} fallback={<Pull size={12} />}>
+                <Merge size={12} />
+              </Show>
             </span>
-            {language.t(props.pr.isDraft ? "vxs.vectorscope.pulls.draft" : "vxs.vectorscope.pull.open")}
+            {pill()}
           </span>
           <span data-vxs-part="vr-number">#{props.pr.number}</span>
         </div>
@@ -212,6 +261,43 @@ function Conversation(props: { pr: PullRequestDetail }) {
   )
 }
 
+/** Where the merge card was: how the pull request ended. */
+function Ended(props: { state: VectorscopeState; pr: PullRequestDetail }) {
+  const language = useLanguage()
+  const words = () => {
+    const base = props.pr.baseRefName
+    if (props.state.pullState(props.pr) === "closed") return language.t("vxs.vectorscope.merge.closed")
+    const how = props.state.mergedAs(props.pr.number)
+    return language.t(how ? `vxs.vectorscope.merge.done.${how}` : "vxs.vectorscope.merge.done", { base })
+  }
+  return (
+    <section data-vxs-part="vr-merge-card" aria-label={language.t("vxs.vectorscope.merge")}>
+      <div role="status" data-state={props.state.pullState(props.pr)}>
+        <span aria-hidden="true">
+          <Show when={props.state.pullState(props.pr) === "merged"} fallback={<Pull size={12} />}>
+            <CheckRing size={12} />
+          </Show>
+        </span>
+        <span>{words()}</span>
+        <span data-vxs-part="vs-gap" />
+        <a
+          data-component="vxs-button"
+          data-kind="ghost"
+          data-size="24"
+          data-vxs-part="vr-see"
+          href={props.pr.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={language.t("vxs.vectorscope.pull.github.tip", { number: props.pr.number })}
+        >
+          {language.t("vxs.vectorscope.post.see")}
+          <External />
+        </a>
+      </div>
+    </section>
+  )
+}
+
 function MergeCard(props: { state: VectorscopeState }) {
   const language = useLanguage()
   const model = () => props.state.model
@@ -224,11 +310,15 @@ function MergeCard(props: { state: VectorscopeState }) {
       actions?.querySelector<HTMLElement>(`[data-vxs-part="${asking ? "vr-merge-cancel" : "vr-merge"}"]`)?.focus(),
     )
   }
+  const merge = async () => {
+    await props.state.merge()
+    refocus('[data-vxs-part="vr-merge"]')
+  }
   return (
     <section data-vxs-part="vr-merge-card" aria-label={language.t("vxs.vectorscope.merge")}>
       <div>
         <span aria-hidden="true">
-          <Merge />
+          <Merge size={14} />
         </span>
         <h3>{language.t("vxs.vectorscope.merge")}</h3>
       </div>
@@ -262,12 +352,7 @@ function MergeCard(props: { state: VectorscopeState }) {
           <VxsButton kind="ghost" data-vxs-part="vr-merge-cancel" onClick={() => ask(false)}>
             {language.t("vxs.vectorscope.cancel")}
           </VxsButton>
-          <VxsButton
-            kind="danger"
-            data-vxs-part="vr-merge-confirm"
-            disabled={off()}
-            onClick={() => void model().mergePr()}
-          >
+          <VxsButton kind="danger" data-vxs-part="vr-merge-confirm" disabled={off()} onClick={() => void merge()}>
             {language.t(`vxs.vectorscope.merge.confirm.${model().mergeStrategy()}`)}
           </VxsButton>
         </Show>
