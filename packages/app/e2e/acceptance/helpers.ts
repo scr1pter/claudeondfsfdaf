@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
+import { settingsAt } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
 import { lastUserText, type Hit, type Reply } from "./model-server"
@@ -295,32 +296,45 @@ export function newProject(name: string) {
   return createProject(harness().root, name)
 }
 
+// The new design has no Home of its own: "/" is an empty session with the choice of a repository.
+const newHome = (page: Page) => page.locator("[data-vxs-new-session]")
+
 export async function openHome(page: Page) {
   await page.goto("/")
-  await expect(page.locator("[data-vector-home]")).toBeVisible()
+  await expect(page.locator("[data-vector-home]").or(newHome(page))).toBeVisible()
 }
 
-/** Opens a project the way a user does: Home, Add repository, type its `~/` path, pick it. */
+/** Opens a project the way a user does: Home, Add repository (or Open a folder…), type its `~/` path, pick it. */
 export async function openProject(page: Page, directory = harness().project) {
   await openHome(page)
-  await page.getByRole("button", { name: "Add repository" }).click()
+  // The first-run card of the new design offers the folder too.
+  await page
+    .getByRole("button", { name: "Add repository" })
+    .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }))
+    .first()
+    .click()
   const dialog = page.getByRole("dialog", { name: "Open repository" })
   const relative = path.relative(path.join(harness().root, "home"), directory)
   await dialog.getByPlaceholder("Search folders").fill(`~/${relative}`)
   // A folder row reads as its parent path, then its name, then a slash: "~/projects/ acceptance /".
   const row = new RegExp(`^~/${escape(path.dirname(relative))}/\\s*${escape(path.basename(relative))}\\s*/$`)
   await dialog.getByRole("button", { name: row }).click()
-  await expect(page.getByRole("heading", { name: "Give Vector one concrete outcome." })).toBeVisible()
+  await expect(
+    page
+      .getByRole("heading", { name: "Give Vector one concrete outcome." })
+      .or(newHome(page).getByRole("button", { name: `Repository: ${path.basename(relative)}`, exact: true })),
+  ).toBeVisible()
 }
 
 /** From an opened project's Home, a new session's empty composer. */
 export async function newSession(page: Page) {
-  await page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" }).click()
+  if (!(await newHome(page).isVisible()))
+    await page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" }).click()
   await expect(composer(page)).toBeVisible()
 }
 
 export function composer(page: Page) {
-  return page.getByRole("textbox", { name: /^Ask anything/ })
+  return page.getByRole("textbox", { name: /^(Ask anything|Message Vector)/ })
 }
 
 export function transcript(page: Page) {
@@ -353,7 +367,10 @@ export async function waitForReply(page: Page, text: string | RegExp) {
 
 /** Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. */
 export async function waitForIdle(page: Page) {
-  await expect(page.locator("[data-vector-session-status]").first()).toHaveAttribute("data-status", "ready")
+  await expect(page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()).toHaveAttribute(
+    "data-status",
+    "ready",
+  )
 }
 
 /**
@@ -361,7 +378,7 @@ export async function waitForIdle(page: Page) {
  * for the project's folder until it restarts, so a spec that answers it works in a project of its own (`newProject`).
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
   await expect(dock).toBeVisible()
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
   await dock.getByRole("button", { name: label, exact: true }).click()
@@ -400,14 +417,18 @@ export function engineRequests(page: Page) {
   }
 }
 
-/** Opens Settings from the page's Settings button, then `tab` when given; returns the Settings dialog. */
+/** Opens Settings from the page's Settings button, then `tab` when given; returns Settings (utils/app.ts). */
 export async function openSettings(page: Page, tab?: string): Promise<Locator> {
   await page.getByRole("button", { name: "Settings", exact: true }).first().click()
-  const settings = page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })
-  await expect(settings).toBeVisible()
-  if (!tab) return settings
-  await settings.getByRole("tab", { name: tab, exact: true }).click()
-  await expect(settings.getByRole("tabpanel", { name: tab })).toBeVisible()
+  const opened = await settingsAt(page, tab)
+  const dialog = page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })
+  const settings = (await dialog.isVisible()) ? dialog : opened
+  if (tab)
+    await expect(
+      settings
+        .getByRole("tabpanel", { name: tab })
+        .or(settings.getByRole("heading", { level: 1, name: tab, exact: true })),
+    ).toBeVisible()
   return settings
 }
 
