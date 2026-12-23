@@ -45,10 +45,10 @@ Home is retired. Its jobs move into the sidebar, and "/" becomes a calm empty st
 
 ## 3. Layout at a glance
 
-Mac, 1280 x 800, dark theme, flush frame (the default), sidebar expanded to 264 px, with one session open.
+Mac, 1280 x 800, dark theme, flush frame (the default), sidebar expanded to 383 px, with one session open.
 
 ```
-x0                          264                                                    1280
+x0                          383                                                    1280
 +---------------------------+------------------------------------------------------+ y0
 | o o o  [|]  <  >   [◇|▤]  |  Warn on review model evidence v     +318 −32 ⌨ ▤ ↗  |  44 chrome / header
 |  ✎  New session           |------------------------------------------------------|  (header hairline only once scrolled)
@@ -115,7 +115,7 @@ The row is `-webkit-app-region: drag`. Every control inside it is `no-drag`. All
   - Two 26 x 22 segments, inset 2, radius 6. Glyphs are Vector's own `mode-agent` (the chip glyph) and `mode-editor` (file tree).
   - The active segment is filled `--vxs-seg-active` with its icon in `--vxs-text`. The inactive icon is `--vxs-text-3`.
   - Tooltips: "Agent ⌘⇧E" and "Editor ⌘⇧E". The highlight slides between segments in 140 ms.
-- At the minimum width of 236 the switch starts at x 172, leaving a 10 px gap after Forward, which ends at 162. That gap sets the minimum width.
+- At the minimum width of 228 the switch starts at x 164, leaving a 2 px gap after Forward, which ends at 162. That gap sets the minimum width.
 
 **Windows**
 - A 28 x 28 app-menu button at x 8 showing the monochrome Vector chip mark. It opens the existing `WindowsAppMenu`.
@@ -234,7 +234,7 @@ Host order never changes because of activity. The user can drag hosts to reorder
 - At the end of each host group, "View all" opens All sessions / Archived in the stage. That view keeps the Today / Yesterday / Older groups and is virtualised.
 - A session is archived automatically when its pull request merges. The archive can be undone from Archived.
 
-**Session row anatomy** (default density, sidebar width W = 264)
+**Session row anatomy** (default density, sidebar width W = 383)
 - **Pill:** x 8 to W − 8, radius 7. Height 28 on one line, 44 on two lines.
 - **Status slot:** 16 x 16 at x 18, with the glyph centred at x 26 (see 7.10).
 - **Title:** at x 42, 13/18 weight 400.
@@ -706,10 +706,10 @@ Settings › Appearance and View options › Density. Density never changes sile
 | Comfortable | 32 | 50 | 34 | 14/20 | 12/16 |
 
 ### 5.7 Sidebar width
-- **Expanded:** default 264, resizable from 236 to 360.
+- **Expanded:** 383 (owner, 2026-12-22), whatever the text in it. Resizable from 228 to 460.
   - The resize handle is a 6 px hit area centred on the edge line. On hover the line becomes `--vxs-focus` at 60%.
-  - Double-clicking the handle resets the width to 264.
-  - The width is stored per viewer. Migrate `vector.navigation-width.v1`, clamped into 236–360, then save as `vector.sidebar.width.v2`.
+  - Double-clicking the handle resets the width to 383.
+  - The width is stored per viewer. Migrate `vector.navigation-width.v1`, clamped into 228–460, then save as `vector.sidebar.width.v2`.
 - **Collapsed:** 0 by default. The optional slim rail is 52 wide (8.2).
 - **Stage minimum:** the stage never drops below 420. If it would, the sidebar hides.
 
@@ -855,7 +855,7 @@ Turned on in Settings › Appearance › "When the sidebar is hidden: Hide compl
 |---|---|
 | ≥ 1100 | Sidebar and side panel both docked |
 | 900–1099 | Sidebar docked. The side panel opens as an overlay from the right (menu shadow, no scrim) whenever the transcript would fall below 560 |
-| 640–899 | The sidebar follows the collapsed setting (hidden or rail). ⌘B opens it as an **overlay drawer**: 264 wide, solid `--vxs-sidebar`, drawer shadow, `--vxs-scrim`. It closes on Esc, on selecting a row, or on a click on the scrim |
+| 640–899 | The sidebar follows the collapsed setting (hidden or rail). ⌘B opens it as an **overlay drawer**: 383 wide, solid `--vxs-sidebar`, drawer shadow, `--vxs-scrim`. It closes on Esc, on selecting a row, or on a click on the scrim |
 | 560–639 | As above. In addition, the chips wrap to two lines, header actions collapse into `⋯`, and the Live pill shows counts only |
 
 ### 7.4 Phone drawer (phone remote page, viewport < 600)
@@ -1090,7 +1090,7 @@ All per viewer, in localStorage, with every access wrapped in try/catch.
 
 ## 9. Exact mockup content
 
-The mockup shows the target state after the Hands, Codium and VectorScope merges: dark theme, flush frame, Mac, 1280 x 800, default density, sidebar at 264 px. There are no personal names; the account row says "You".
+The mockup shows the target state after the Hands, Codium and VectorScope merges: dark theme, flush frame, Mac, 1280 x 800, default density, sidebar at 383 px. There are no personal names; the account row says "You".
 
 ### 9.1 Sidebar, top to bottom
 1. **Chrome:** traffic lights · sidebar toggle · Back (enabled) · Forward (disabled) · Agent | Editor, with Agent active.
@@ -1254,7 +1254,7 @@ None of these is borrowed: another product's name, logo, icon set, palette (no w
 | Token namespace | Column extended `--vx-*` and redefined `--vx-stage` (45 uses) | **New `--vxs-*` under `html[data-shell="signature"]`** | No leaks into other branches (fit judge) |
 | Automations | Column: a new page | **Existing modal in v1** | Less scope |
 | Unread clearing | Signature: after 1.5 s on screen | **When the session is opened**, or via Mark as read | Usability judge |
-| Sidebar width | 256, 264 or 264; minimum 220 / 228 / 232 | **264 default, 236–360** | 236 is the smallest width at which the chrome row fits without collision |
+| Sidebar width | 256, 264 or 264; minimum 220 / 228 / 232 | **383 default, 228–460** | Owner, 2026-12-22: 383, so titles have room. 228 is the smallest width at which the chrome row fits without collision |
 | Keyboard and AT model | Partial in Signature and Card | **Column's:** role=tree, roving tabindex, F6 cycling, ⌘⇧J, aria-description, polite live region | Usability judge graft |
 | Coordinated runs | Only in More | **One Live item each, with a child count**; setup stays in More | Fit judge gap |
 
