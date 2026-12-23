@@ -1,4 +1,4 @@
-import { type Accessor, createMemo, createResource } from "solid-js"
+import { type Accessor, createContext, createMemo, createResource, type ParentProps, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import { uniqueBy } from "remeda"
 import { createSimpleContext } from "@vectordevai/ui/context"
@@ -21,20 +21,25 @@ function modelKey(model: ModelKey) {
   return `${model.providerID}:${model.modelID}`
 }
 
-export const { use: useModels, provider: ModelsProvider } = createSimpleContext({
+const StoreContext = createContext<ReturnType<typeof createModelsStore>>()
+
+function createModelsStore() {
+  return persisted(
+    Persist.global("model", ["model.v1"]),
+    createStore<Store>({
+      user: [],
+      recent: [],
+      variant: {},
+    }),
+  )
+}
+
+const models = createSimpleContext({
   name: "Models",
   gate: false,
-  init: (props: { directory?: Accessor<string | undefined> } = {}) => {
+  init: (props: { directory?: Accessor<string | undefined> }) => {
     const providers = useProviders(props.directory)
-
-    const [store, setStore, _, ready] = persisted(
-      Persist.global("model", ["model.v1"]),
-      createStore<Store>({
-        user: [],
-        recent: [],
-        variant: {},
-      }),
-    )
+    const [store, setStore, _, ready] = useContext(StoreContext)!
 
     const available = createMemo(() =>
       providers.connected().flatMap((p) =>
@@ -121,3 +126,19 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
     }
   },
 })
+
+export const useModels = models.use
+
+/**
+ * Drafts, sessions and Settings nest a provider of their own, for their server's models. The user's choices are one
+ * list, so all of them share the outermost one's copy: a second copy would neither show the others' changes nor keep
+ * them when it saves.
+ */
+export function ModelsProvider(props: ParentProps<{ directory?: Accessor<string | undefined> }>) {
+  const store = useContext(StoreContext) ?? createModelsStore()
+  return (
+    <StoreContext.Provider value={store}>
+      <models.provider directory={props.directory}>{props.children}</models.provider>
+    </StoreContext.Provider>
+  )
+}

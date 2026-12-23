@@ -119,6 +119,7 @@ export const createDirSyncContext = (
       diff: serverSync.session.diff,
       todo: serverSync.session.todo,
       history: serverSync.session.history,
+      markDeleted: serverSync.session.markDeleted,
       evict(sessionID: string) {
         serverSync.session.evict(sessionID)
       },

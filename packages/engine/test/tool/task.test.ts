@@ -5400,6 +5400,19 @@ describe("subagent limits", () => {
           conversationID: chat.id,
           rootSessionID: chat.id,
         })
+        // The task list says why each one waits, and gives a running one no reason.
+        const manager = yield* TaskManager.Service
+        const listed = yield* manager.list({ sessionID: chat.id })
+        const reasons = ids.map((id) => {
+          const task = listed.tasks.find((item) => item.id === id)
+          return [task?.status, task?.queuedReason]
+        })
+        expect(reasons).toEqual([
+          ["running", undefined],
+          ["running", undefined],
+          ["queued", SLOTS],
+          ["queued", SLOTS],
+        ])
 
         yield* children.release(ids[0])
         yield* pollWithTimeout(

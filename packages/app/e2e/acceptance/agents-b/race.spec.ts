@@ -49,14 +49,6 @@ test.afterAll(() => restartEngine())
 const JUDGE = "Compare these independent implementations"
 
 test("a race runs two labs in separate worktrees and a third lab judges them", async ({ page, model }) => {
-  // bug: the race's judge stage runs on the read-only "review" agent (core race/spec.ts), whose permissions deny every
-  // tool outside grep, glob, list, read, webfetch, websearch and bash (engine agent/agent.ts readonlySpecialist). Its
-  // StructuredOutput call, the only way a stage with an output schema can answer, comes back "Model tried to call
-  // unavailable tool 'invalid'. Available tools: bash, glob, grep, read, webfetch.", the stage is retried, fails again,
-  // and the race ends "Background task failed: Model race" with no winner, though both lanes finished. Repro: run Race
-  // models with three labs; the judge's first reply calls StructuredOutput with { winner: "lane_1", ... }; GET
-  // /session/<judge session>/message shows that tool part in error, and the run's status is "failed".
-  test.fail(true, "bug: the race judge cannot call StructuredOutput, so every race fails without a verdict")
   const project = await newProject("race")
   const hello = token("hello")
   const request = token("race-request")
@@ -124,8 +116,15 @@ test("a race runs two labs in separate worktrees and a third lab judges them", a
   const judgePrompt = lastUserText(judge[0].body)
   expect(judgePrompt).toContain("Report A: added a.txt")
   expect(judgePrompt).toContain("Report B: added b.txt")
-  const folders = await Promise.all(lanes.map((hit: Hit) => engineJSON<{ directory: string }>(`/session/${hit.session}`)))
-  const directories = folders.map((folder) => folder.directory)
+  // A lane's session stays listed under the project; the folder it worked in is the one on its answer.
+  const directories = await Promise.all(
+    lanes.map(async (hit: Hit) => {
+      const messages = await engineJSON<{ info: { role: string; path?: { cwd: string } } }[]>(
+        `/session/${hit.session}/message`,
+      )
+      return messages.find((message) => message.info.role === "assistant")?.info.path?.cwd ?? project
+    }),
+  )
   expect(new Set(directories).size).toBe(2)
   expect(directories).not.toContain(project)
 

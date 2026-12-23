@@ -24,6 +24,7 @@ type Automation = {
   prompt: string
   status: string
   paused?: boolean
+  directory: string
   runAt: string
   recurrence?: { kind: string; time?: string }
   model?: { providerID: string; id: string }
@@ -103,8 +104,10 @@ test("an automation made on Home runs on its schedule, and Pause, Resume and Del
     status: "scheduled",
     recurrence: { kind: "daily", time: "09:00" },
     model: MODEL,
-    targets: [{ directory: project }],
+    directory: project,
   })
+  // A task in one repository with a new session each run is stored without a target list.
+  expect(created.targets).toBeUndefined()
   expect(new Date(created.runAt).getTime()).toBe(first.getTime())
   await dialog.getByRole("button", { name: "Close automations", exact: true }).click()
   await expect(home).toContainText("1 automation on schedule")
@@ -115,9 +118,10 @@ test("an automation made on Home runs on its schedule, and Pause, Resume and Del
   await row.getByRole("button", { name: "Pause", exact: true }).click()
   await expect(row).toContainText("paused")
   await expect(row).toContainText("Paused")
-  expect((await list())[0]).toMatchObject({ paused: true, status: "scheduled" })
+  // The scheduler parks a paused run by storing it canceled; Resume schedules it again.
+  expect((await list())[0]).toMatchObject({ paused: true, status: "canceled" })
   await clock(new Date(first.getTime() + 60_000))
-  expect((await tick())[0]).toMatchObject({ paused: true, status: "scheduled" })
+  expect((await tick())[0]).toMatchObject({ paused: true, status: "canceled" })
   expect((await model.hits()).filter((hit) => lastUserText(hit.body).includes(task))).toHaveLength(0)
 
   // Resumed, the occurrence it missed while paused is dropped, not caught up: the next run is tomorrow's.
@@ -139,8 +143,7 @@ test("an automation made on Home runs on its schedule, and Pause, Resume and Del
   expect(turns[0].body.model).toBe("test-model")
   const sessionID = ran.results?.[0]?.sessionId ?? ran.sessionId ?? ""
   expect((await engineJSON<{ directory: string }>(`/session/${sessionID}`)).directory).toBe(project)
-  // Automations run on the V2 session engine, which keeps the run's transcript under /api/session. (The app's session
-  // view reads the classic route, which lacks it: launcher.spec.ts shows that bug.)
+  // Automations run on the V2 session engine, which keeps the run's transcript under /api/session.
   expect(JSON.stringify(await engineJSON(`/api/session/${sessionID}/message?limit=20`))).toContain(
     "The morning report is written.",
   )
@@ -252,13 +255,6 @@ test("an automation whose model can no longer run fails with the reason instead 
   model,
   desktop,
 }) => {
-  // bug: a V2 session whose model cannot be resolved fails its drain before any assistant message exists. The
-  // scheduler's waitForSessionCompletion (scheduled-agents.ts) only settles on an assistant message, so it polls
-  // /api/session/active and /context every 1.5 s until its six-hour limit: the automation reads "running" all that time,
-  // with no error, and holds its in-flight slot. Repro: create an automation on a model the config no longer lists
-  // (here scripted/retired-model), run it (tray "Run scheduled task now" or its time coming): the engine logs "Failed to
-  // drain Session ... Model unavailable: scripted/retired-model" at once, and results[0] stays "running".
-  test.fail(true, "bug: an automation whose model is unavailable stays running for six hours instead of failing")
   const project = await newProject("automations-retired-model")
   const task = token("retired")
   shareScriptedProvider()
