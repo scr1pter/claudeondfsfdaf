@@ -38,13 +38,6 @@ export const CAPTURED_RESERVATIONS: Readonly<
     inputPrice: 0.25,
     outputPrice: 0.75,
   },
-  "moonshotai/kimi-k3.1-pro": {
-    tag: "moonshotai/mxfp4",
-    contextLength: 1048576,
-    maxOutputTokens: 943718,
-    inputPrice: 2,
-    outputPrice: 10,
-  },
   "google/gemini-4-argon": {
     tag: "google-vertex/global",
     contextLength: 1048576,

@@ -335,7 +335,7 @@ describe("A27 qualified public catalog", () => {
 // reach. Today no staged route is accepted, so neither is ready until A60 accepts the routes.
 describe("A35 Second opinion and review panel readiness", () => {
   const tiers = CODIUM_TIER_MODELS as unknown as ModelPlanModel[]
-  const SOL = "openai/gpt-6.1-sol"
+  const TERRA = "openai/gpt-6.1-terra"
   const ARGON = "google/gemini-4-argon"
   const HAIKU = "anthropic/claude-haiku-5.5"
 
@@ -347,14 +347,14 @@ describe("A35 Second opinion and review panel readiness", () => {
     expect(await secondOpinionServed(fakes.fetcher, { models: tiers })).toBe(false)
     expect(await reviewPanelServed(fakes.fetcher, { models: tiers })).toBe(false)
 
-    // Pro's judges are Sol and Argon: with both switched off, Pro has no judge and Second opinion is not ready.
+    // Pro's judges are Argon and Terra: with both switched off, Pro has no judge and Second opinion is not ready.
     const judgesOff = codiumFakes()
     await judgesOff.fetcher(process.env.KV_REST_API_URL!, {
       method: "POST",
-      body: JSON.stringify(["SADD", codiumKey("models-off"), SOL, ARGON]),
+      body: JSON.stringify(["SADD", codiumKey("models-off"), TERRA, ARGON]),
     })
     expect(await secondOpinionServed(judgesOff.fetcher, { models: tiers, qualify: () => true })).toBe(false)
-    // Plus's panel judge is Haiku: without it Plus has no three-lab panel.
+    // Plus's and Pro's panel judge is Haiku: without it they have no three-lab panel.
     const haikuOff = codiumFakes()
     await haikuOff.fetcher(process.env.KV_REST_API_URL!, {
       method: "POST",
@@ -378,7 +378,9 @@ describe("A35 Second opinion and review panel readiness", () => {
     const unavailable = (async (_input: RequestInfo | URL) => new Response(null, { status: 503 })) as typeof fetch
     expect(
       await listedPerks(unavailable, {
-        services: { "second-opinion": (fetcher) => secondOpinionServed(fetcher, { models: tiers, qualify: () => true }) },
+        services: {
+          "second-opinion": (fetcher) => secondOpinionServed(fetcher, { models: tiers, qualify: () => true }),
+        },
       }),
     ).toEqual(new Set())
   })

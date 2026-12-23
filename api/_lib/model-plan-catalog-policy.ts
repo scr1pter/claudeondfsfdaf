@@ -23,7 +23,7 @@ export type ModelPlanCatalogOptions = {
 }
 
 /**
- * The models the gateway serves now: the catalog (Pro floors and pinned routes applied) less every model or upstream
+ * The models the gateway serves now: the catalog (plan floors and pinned routes applied) less every model or upstream
  * the owner switched off and every route without accepted evidence. With ROUTE_ACCEPTANCES empty that is none, which is
  * exactly what chat answers (503 before any snapshot), so no surface lists a model chat would refuse.
  */
@@ -69,7 +69,7 @@ export function gatewayPlanModels(): readonly ModelPlanModel[] {
 }
 
 /**
- * Only the unchanged captured five-model routing policy is qualified for production today. New variants, pins,
+ * Only the unchanged captured routing policy of the active models is qualified for production today. New variants, pins,
  * effort values or larger windows need provider evidence before this boundary can authorize them. Local HTTP fakes
  * inject their own explicit qualification; no environment flag can qualify a route.
  */

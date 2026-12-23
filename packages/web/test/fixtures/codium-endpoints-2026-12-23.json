@@ -1,0 +1,21 @@
+{
+  "targetDate": "2026-12-23",
+  "capturedAt": "2026-10-23",
+  "snapshot": "codium-endpoints-2026-10-23.json",
+  "snapshotSha256": "3c37e89169bc4ccb0a4792f5bbb65ce97340731fcf1dcf6018ee95d7805889e0",
+  "providerEfforts": [],
+  "unverified": [
+    "The December 23 date identifies the owner contract target (the lists match the pricing page: Terra, Grok and Gemini on every plan; Sol, Astra, Fable, Opus and Sonnet on Max and Ultra; Kimi out), not a new provider capture. Only the unchanged October 23 /models and /endpoints/zdr snapshot is available here; no provider call was made.",
+    "openai/gpt-6.1-terra: no captured raw model or OpenRouter ZDR endpoint record. The azure/eu tag and the 1.50/6 ceilings are the October 27 reading; native context, output limit, regional prices and effort support are unverified. It is one regional route with no failover.",
+    "openai/gpt-6-astra: no captured raw model or OpenRouter ZDR endpoint record. The azure and azure/us tags and the 13.75/55 ceilings are the October 27 reading; limits, prices and the prompt-price threshold are unverified.",
+    "openai/gpt-6.1-sol, including :deep and :deepest: no captured raw model or OpenRouter ZDR endpoint record establishes the exact provider tag, native context, maximum output including reasoning, prompt/completion/cache-read/cache-write/reasoning prices, or xhigh/max effort support on that endpoint. The staged azure tag is the October 27 hypothesis.",
+    "x-ai/grok-4.7: no ZDR route is recorded at all. Name, 500000-token window, 2/6 list price and the doubling at 200000 prompt tokens are from the committed public model catalog (packages/web/public/models/api.json); the provider tag, regional prices and refused options are unverified.",
+    "anthropic/claude-fable-5.1: Anthropic lists Fable as needing 30-day retention and not available under ZDR (packages/core/src/review/privacy.ts, read November 5), so no ZDR route is expected and every request stays refused. Name and 10/50 list price with 12.50 cache writes are from the committed public model catalog; the ceilings add 10% for regional endpoints.",
+    "google/gemini-4-argon:fast: the October 23 snapshot does not contain google-vertex/global/priority. Its exact ZDR tag, limits and higher prices remain uncaptured.",
+    "anthropic/claude-sonnet-5.5: no captured raw model or amazon-bedrock/google-vertex regional ZDR endpoint records verify the proposed provider tags, limits or regional prompt/completion/cache-write ceilings.",
+    "anthropic/claude-opus-5.5: no captured raw model or amazon-bedrock/google-vertex regional ZDR endpoint records verify the proposed provider tags, limits or regional prompt/completion/cache-write ceilings.",
+    "Pinned xhigh/max for Sol Deep and Sol Deepest require separate explicit exact-model/provider effort evidence and approved acceptance. A generic reasoning parameter or model-level effort list is insufficient; providerEfforts intentionally remains empty.",
+    "OpenRouter acceptance of exact provider.only endpoint tags together with zdr:true and allow_fallbacks:false has not been exercised. Captured endpoint metadata alone does not establish request acceptance.",
+    "The 768000-token tier contexts are staged contract limits. Their request body must pass the 4.5 MB gateway limit and 600-second deployment deadline in the approved acceptance environment; otherwise the contract's 512K launch fallback applies. No such deployment acceptance was run."
+  ]
+}

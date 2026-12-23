@@ -39,7 +39,7 @@ export const ModelPlanModel = Schema.Struct({
   providerOnly: Schema.optional(Schema.Array(Schema.String)),
   tierContext: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   manualOnly: Schema.optional(Schema.Boolean),
-  lab: Schema.optional(Schema.Literals(["deepseek", "anthropic", "openai", "moonshot", "google"])),
+  lab: Schema.optional(Schema.Literals(["deepseek", "anthropic", "openai", "moonshot", "google", "xai"])),
   weight: Schema.optional(Schema.Number),
   explicitCache: Schema.optional(Schema.Boolean),
   cacheStyle: Schema.optional(Schema.Literals(["openai"])),
@@ -508,7 +508,6 @@ export const CODIUM_TASK_RANGES: Record<string, readonly [number, number] | unde
   "deepseek/deepseek-v4.1-flash-1017": [50, 500],
   "anthropic/claude-haiku-5.5": [30, 300],
   "openai/gpt-6-luna": [60, 600],
-  "moonshotai/kimi-k3.1-pro": [5, 50],
   "google/gemini-4-argon": [5, 50],
 }
 

@@ -13,18 +13,16 @@ afterEach(() => {
   if (previous !== undefined) process.env.MODEL_PLAN_MODELS_JSON = previous
 })
 
-test("real active models inherit the owner's Pro access policy without activating the fifteen candidates", () => {
+test("real active models are open on every plan without activating the sixteen candidates", () => {
   const active = gatewayPlanModels()
-  expect(active).toHaveLength(5)
+  expect(active).toHaveLength(4)
   expect(active.map((model) => model.id)).toEqual(configuredPlanModels().map((model) => model.id))
   expect(active.every(capturedGatewayModel)).toBe(true)
   expect(active.some(verifiedGatewayModel)).toBe(false)
   expect(active[2]!.contextLength).toBe(128000)
   for (const model of active) {
-    const premium = model.id.startsWith("moonshotai/") || model.id.startsWith("google/")
-    expect(modelAccess(model, "vector-10")).toBe(!premium)
-    expect(modelAccess(model, "vector-50")).toBe(true)
-    expect(model.minPlan).toBe(premium ? "vector-50" : "vector-10")
+    expect(modelAccess(model, "vector-10")).toBe(true)
+    expect(model.minPlan).toBe("vector-10")
   }
 })
 

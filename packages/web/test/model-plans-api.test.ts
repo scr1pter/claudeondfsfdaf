@@ -2093,23 +2093,29 @@ describe("A17 admission and chat", () => {
     expect(Number(await redis(["ZCARD", inflight]))).toBe(0)
   })
 
-  // Owner, 30 Oct: Sol stays staged until its OpenRouter ZDR endpoint is captured and accepted; Terra and Astra are
-  // out. Both use the production catalog and qualification, so an Ultra plan that would include Sol changes nothing.
-  test.each(["openai/gpt-6.1-sol", "openai/gpt-6.1-sol:deep", "openai/gpt-6.1-sol:deepest"])(
-    "staged %s is unavailable to Ultra before the snapshot, a credential, an admission or a fetch",
-    async (id) => {
-      await subscribed(200)
-      const response = await chat({ model: id, messages: [{ role: "user", content: "fixture" }] })
-      expect(response.status).toBe(503)
-      expect(await response.json()).toMatchObject({ error: { code: "MODEL_PLAN_MODEL_UNAVAILABLE" } })
-      expect(stripeCalls()).toEqual([])
-      expect(calls.filter((call) => call.path.startsWith("/api/v1/"))).toEqual([])
-      expect(admissions()).toEqual([])
-      expect(commands.filter((command) => command.some((part) => String(part).includes(":ent:")))).toEqual([])
-    },
-  )
+  // Owner, 23 Dec: the lists match the pricing page, and each model stays staged until its OpenRouter ZDR endpoint is
+  // captured and accepted. Both cases use the production catalog and qualification, on a plan that includes them all.
+  test.each([
+    "openai/gpt-6.1-sol",
+    "openai/gpt-6.1-sol:deep",
+    "openai/gpt-6.1-sol:deepest",
+    "openai/gpt-6.1-terra",
+    "openai/gpt-6-astra",
+    "x-ai/grok-4.7",
+    "anthropic/claude-fable-5.1",
+    "anthropic/claude-opus-5.5",
+  ])("staged %s is unavailable to Ultra before the snapshot, a credential, an admission or a fetch", async (id) => {
+    await subscribed(200)
+    const response = await chat({ model: id, messages: [{ role: "user", content: "fixture" }] })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ error: { code: "MODEL_PLAN_MODEL_UNAVAILABLE" } })
+    expect(stripeCalls()).toEqual([])
+    expect(calls.filter((call) => call.path.startsWith("/api/v1/"))).toEqual([])
+    expect(admissions()).toEqual([])
+    expect(commands.filter((command) => command.some((part) => String(part).includes(":ent:")))).toEqual([])
+  })
 
-  test.each(["openai/gpt-6.1-terra", "openai/gpt-6-astra", "openai/gpt-6-astra:long"])(
+  test.each(["moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro:long", "openai/gpt-6-astra:long"])(
     "removed %s is not a Codium model: 400 with no snapshot, admission or fetch",
     async (id) => {
       await subscribed(200)

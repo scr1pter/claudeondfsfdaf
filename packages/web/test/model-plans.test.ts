@@ -94,7 +94,6 @@ describe("subscription configuration", () => {
       "deepseek/deepseek-v4.1-flash-1017",
       "anthropic/claude-haiku-5.5",
       "openai/gpt-6-luna",
-      "moonshotai/kimi-k3.1-pro",
       "google/gemini-4-argon",
     ])
     expect(publicModelPlans().catalogUpdated).toBe("2026-10-23")
@@ -134,17 +133,14 @@ describe("subscription configuration", () => {
       [30, 300],
       [60, 600],
       [5, 50],
-      [5, 50],
     ])
   })
   test("captured premium models reserve their native window and reply at every captured rate tier", () => {
     delete process.env.MODEL_PLAN_MODELS_JSON
-    for (const id of ["moonshotai/kimi-k3.1-pro", "google/gemini-4-argon"]) {
-      const model = configuredPlanModels().find((model) => model.id === id)!
-      expect(modelPlanRequestCredits(model, "vector-50")).toBe(2.179072)
-      expect(modelPlanRequestCredits(model, "vector-100")).toBe(4.358144)
-      expect(model.description).toContain("Uses credits faster")
-    }
+    const model = configuredPlanModels().find((model) => model.id === "google/gemini-4-argon")!
+    expect(modelPlanRequestCredits(model, "vector-10")).toBe(2.179072)
+    expect(modelPlanRequestCredits(model, "vector-100")).toBe(4.358144)
+    expect(model.description).toContain("Uses credits faster")
   })
   test("markup is configurable and never rounds credits above the purchased allowance", () => {
     names.forEach((name) => delete process.env[name])

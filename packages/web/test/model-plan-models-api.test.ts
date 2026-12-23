@@ -43,7 +43,8 @@ const previous = new Map([...Object.keys(environment), "MODEL_PLAN_MODELS_JSON"]
 const DEEPSEEK = "deepseek/deepseek-v4.1-flash-1017"
 const HAIKU = "anthropic/claude-haiku-5.5"
 const LUNA = "openai/gpt-6-luna"
-const KIMI = "moonshotai/kimi-k3.1-pro"
+const TERRA = "openai/gpt-6.1-terra"
+const GROK = "x-ai/grok-4.7"
 const ARGON = "google/gemini-4-argon"
 const SOL = "openai/gpt-6.1-sol"
 const STAGED_SOL = [SOL, "openai/gpt-6.1-sol:deep", "openai/gpt-6.1-sol:deepest"]
@@ -165,12 +166,12 @@ test("production lists no model until a route is accepted, and reads only the st
   }
 })
 
-test("Plus sees its models, Pro's locked with the plan that unlocks them, and Codium Auto after DeepSeek", async () => {
+test("Plus sees its models, Max's locked with the plan that unlocks them, and Codium Auto after DeepSeek", async () => {
   service({ plan: "vector-10" }, { qualify: everything })
   const { body } = await models()
   expect(body.plan).toBe("vector-10")
   expect(body.limits).toEqual({ inFlight: 3 })
-  expect(ids(body)).toEqual([DEEPSEEK, "vector/codium-auto", HAIKU, LUNA, KIMI, ARGON])
+  expect(ids(body)).toEqual([DEEPSEEK, "vector/codium-auto", HAIKU, LUNA, ARGON])
   expect(body.models[0]).toEqual({
     id: DEEPSEEK,
     name: "DeepSeek V4.1 Flash 1017",
@@ -192,8 +193,8 @@ test("Plus sees its models, Pro's locked with the plan that unlocks them, and Co
     auto: { floor: LUNA, default: DEEPSEEK, ceiling: DEEPSEEK },
   })
   expect(find(body, LUNA)).toMatchObject({ role: "floor" })
-  for (const id of [KIMI, ARGON]) expect(find(body, id)).toMatchObject({ locked: { plan: "vector-50", name: "Pro" } })
-  expect(find(body, KIMI)?.role).toBeUndefined()
+  expect(body.models.filter((model: Entry) => model.locked)).toEqual([])
+  expect(find(body, ARGON)?.role).toBeUndefined()
   // Plus has no Second opinion judges; its review pairs are all its own models.
   expect(body.judges).toBeUndefined()
   expect(body.review).toEqual({ triage: DEEPSEEK, confirm: LUNA, panelJudge: HAIKU })
@@ -208,9 +209,17 @@ test("Plus sees its models, Pro's locked with the plan that unlocks them, and Co
   expect(CodiumAuto.resolve({ catalog: decoded, tier: "thorough", contextTokens: 1 })?.id).toBe(DEEPSEEK)
   expect(CodiumAuto.helper(decoded)?.id).toBe(LUNA)
 
-  // Pro unlocks them.
-  service({ plan: "vector-50" }, { qualify: everything })
-  expect((await models()).body.models.filter((model: Entry) => model.locked)).toEqual([])
+  // Of the whole tier catalog, Plus's own models are open and Max's name the plan that unlocks them.
+  service({ plan: "vector-10" }, { models: tiered(), qualify: everything })
+  const tiers = (await models()).body
+  for (const id of [DEEPSEEK, HAIKU, LUNA, TERRA, GROK, ARGON]) expect(find(tiers, id)?.locked).toBeUndefined()
+  for (const id of [SOL, "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5"])
+    expect(find(tiers, id)).toMatchObject({ locked: { plan: "vector-100", name: "Max" } })
+  expect(find(tiers, GROK)).toMatchObject({ lab: "xai" })
+  service({ plan: "vector-100" }, { models: tiered(), qualify: everything })
+  expect((await models()).body.models.filter((model: Entry) => model.locked).map((model: Entry) => model.id)).toEqual([
+    "openai/gpt-6.1-sol:deepest",
+  ])
 })
 
 test("old clients get only usable models in the four-field shape, Plus's set without a plan, and no Auto", async () => {
@@ -219,49 +228,66 @@ test("old clients get only usable models in the four-field shape, Plus's set wit
     status: 200,
     body: {
       enabled: true,
-      models: configuredPlanModels()
-        .filter((model) => model.id !== KIMI && model.id !== ARGON)
-        .map((model) => ({
-          id: model.id,
-          name: model.name,
-          contextLength: model.contextLength,
-          maxOutputTokens: model.maxOutputTokens,
-        })),
+      models: configuredPlanModels().map((model) => ({
+        id: model.id,
+        name: model.name,
+        contextLength: model.contextLength,
+        maxOutputTokens: model.maxOutputTokens,
+      })),
     },
   })
   // A Pro catalog with manual-only variants: an old client cannot keep those out of helpers and routing.
   service({ plan: "vector-50" }, { models: tiered(), qualify: everything })
   const pro = (await models(undefined, false)).body
-  expect(ids(pro)).toEqual([DEEPSEEK, HAIKU, LUNA, SOL, KIMI, ARGON])
+  expect(ids(pro)).toEqual([DEEPSEEK, HAIKU, LUNA, TERRA, GROK, ARGON])
   expect(pro.models.every((model: object) => Object.keys(model).length === 4)).toBe(true)
 })
 
-test("Auto, judges and review keep only served models: with Sol staged, Pro's ceiling falls back to the default", async () => {
-  service({ plan: "vector-50" }, { models: tiered(), qualify: (model) => !STAGED_SOL.includes(model.id) })
+test("Auto, judges and review keep only served models: with Sol staged, Max's ceiling falls back to the default", async () => {
+  service({ plan: "vector-100" }, { models: tiered(), qualify: (model) => !STAGED_SOL.includes(model.id) })
   const { body } = await models()
   expect(find(body, "vector/codium-auto")?.auto).toEqual({ floor: LUNA, default: DEEPSEEK, ceiling: DEEPSEEK })
   expect(ids(body).some((id) => STAGED_SOL.includes(id))).toBe(false)
-  // Every Pro judge pair names Sol except Luna's: only that one is kept. The review keeps its served members.
-  expect(body.judges).toEqual({ [LUNA]: ARGON })
-  expect(body.review).toEqual({ triage: DEEPSEEK, panelJudge: ARGON })
+  // On Max, Sol judges Anthropic's models: those pairs go and Sonnet's stay. The review keeps its served members.
+  expect(new Set(Object.values(body.judges))).toEqual(new Set(["anthropic/claude-sonnet-5.5"]))
+  expect(Object.keys(body.judges).some((id) => id.startsWith("anthropic/"))).toBe(false)
+  expect(body.review).toEqual({ triage: DEEPSEEK, panelJudge: "anthropic/claude-sonnet-5.5" })
   // Long variants are listed, manual only, and never carry a role.
-  for (const id of ["moonshotai/kimi-k3.1-pro:long", "google/gemini-4-argon:long"])
-    expect(find(body, id)).toMatchObject({ manualOnly: true, contextLength: 256000 })
+  expect(find(body, "google/gemini-4-argon:long")).toMatchObject({ manualOnly: true, contextLength: 512000 })
   expect(body.models.filter((model: Entry) => model.manualOnly && model.role)).toEqual([])
-  // Higher tiers are locked and described at their own plan: DeepSeek Long shows Max's 512K, Opus names Ultra.
-  expect(find(body, "deepseek/deepseek-v4.1-flash-1017:long")).toMatchObject({
+
+  // Pro runs on Gemini, whatever happens to Sol. Higher tiers are locked and described at their own plan: DeepSeek Long
+  // shows Max's 512K.
+  service({ plan: "vector-50" }, { models: tiered(), qualify: (model) => !STAGED_SOL.includes(model.id) })
+  const pro = (await models()).body
+  expect(find(pro, "vector/codium-auto")?.auto?.ceiling).toBe(ARGON)
+  expect(pro.review).toEqual({ triage: DEEPSEEK, confirm: ARGON, panelJudge: HAIKU })
+  expect(pro.judges).toEqual({
+    [DEEPSEEK]: ARGON,
+    [HAIKU]: ARGON,
+    [LUNA]: ARGON,
+    [TERRA]: ARGON,
+    [GROK]: ARGON,
+    [ARGON]: TERRA,
+    "google/gemini-4-argon:long": TERRA,
+  })
+  expect(find(pro, "deepseek/deepseek-v4.1-flash-1017:long")).toMatchObject({
     contextLength: 512000,
     manualOnly: true,
     locked: { plan: "vector-100", name: "Max" },
   })
-  expect(find(body, "anthropic/claude-opus-5.5")).toMatchObject({ locked: { plan: "vector-200", name: "Ultra" } })
+  expect(find(pro, "anthropic/claude-opus-5.5")).toMatchObject({ locked: { plan: "vector-100", name: "Max" } })
 
-  // With Sol served, Pro's ceiling, confirm model and judges are its own again.
-  service({ plan: "vector-50" }, { models: tiered(), qualify: everything })
+  // With Sol served, Max's ceiling, confirm model and judges are its own again.
+  service({ plan: "vector-100" }, { models: tiered(), qualify: everything })
   const full = (await models()).body
-  expect(find(full, "vector/codium-auto")?.auto?.ceiling).toBe(SOL)
-  expect(full.review).toEqual({ triage: DEEPSEEK, confirm: SOL, panelJudge: ARGON })
-  expect(Object.keys(full.judges)).toHaveLength(8)
+  expect(find(full, "vector/codium-auto")?.auto?.ceiling).toBe("openai/gpt-6.1-sol:deep")
+  expect(full.review).toEqual({
+    triage: DEEPSEEK,
+    confirm: "openai/gpt-6.1-sol:deep",
+    panelJudge: "anthropic/claude-sonnet-5.5",
+  })
+  expect(Object.keys(full.judges)).toHaveLength(15)
 
   // Without the default or the floor, Auto is not offered.
   service({ plan: "vector-50" }, { models: tiered(), qualify: (model) => model.id !== DEEPSEEK && model.id !== LUNA })
@@ -290,7 +316,7 @@ test("models-off hides a model and every variant routed to it; the codium switch
   service({ plan: "vector-200", modelsOff: [ARGON] }, { models: tiered(), qualify: everything })
   const { body } = await models()
   expect(ids(body).filter((id) => id.startsWith("google/"))).toEqual([])
-  expect(ids(body)).toContain(KIMI)
+  expect(ids(body)).toContain(GROK)
 
   const off = service({ plan: "vector-200", switchOff: true }, { models: tiered(), qualify: everything })
   expect(await models()).toEqual({ status: 200, body: { enabled: false, models: [] } })
@@ -307,7 +333,7 @@ test("a paused plan keeps its catalog; a plan that ended lists Plus's set with n
   const none = (await models()).body
   expect(none.plan).toBeNull()
   expect(none.limits).toEqual({ inFlight: 3 })
-  expect(find(none, KIMI)).toMatchObject({ locked: { plan: "vector-50" } })
+  expect(ids(none)).toEqual([DEEPSEEK, "vector/codium-auto", HAIKU, LUNA, ARGON])
 })
 
 test("no amount leaves the server: the only numbers are public catalog figures, caps and timestamps (P1)", async () => {

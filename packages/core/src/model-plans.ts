@@ -33,7 +33,7 @@ const Base = Schema.Struct({
   contextLength: Schema.Number,
   maxOutputTokens: Schema.Number,
 })
-export const LABS = ["deepseek", "anthropic", "openai", "moonshot", "google"] as const
+export const LABS = ["deepseek", "anthropic", "openai", "moonshot", "google", "xai"] as const
 const Locked = Schema.Struct({
   plan: Schema.String,
   name: Schema.String,

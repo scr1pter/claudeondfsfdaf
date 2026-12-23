@@ -41,7 +41,6 @@ test.each([
   { index: 1, micro: 1040000 },
   { index: 2, micro: 268644 },
   { index: 3, micro: 2179072 },
-  { index: 4, micro: 2179072 },
 ])("active model $index uses one larger fixed reservation rounded up to $micro micro-dollars", ({ index, micro }) => {
   const model = CODIUM_MODELS[index]!
   expect(capturedReservationMicro(model)).toBe(micro)
@@ -55,12 +54,17 @@ test.each([
 test("historical bounds never fabricate acceptance or a native bound for absent models and fast routes", () => {
   expect(ROUTE_ACCEPTANCES).toEqual([])
   expect(gatewayPlanModels().some(verifiedGatewayModel)).toBe(false)
-  // Sol stays staged until its OpenRouter ZDR endpoint is captured (owner, 30 Oct): no bound is invented for it.
+  // Every model outside the 23 October capture stays staged until its ZDR endpoint is captured: no bound is invented.
   for (const id of [
     "openai/gpt-6.1-sol",
     "openai/gpt-6.1-sol:deep",
     "openai/gpt-6.1-sol:deepest",
-    "moonshotai/kimi-k3.1-pro:fast",
+    "openai/gpt-6.1-terra",
+    "openai/gpt-6-astra",
+    "x-ai/grok-4.7",
+    "anthropic/claude-fable-5.1",
+    "anthropic/claude-opus-5.5",
+    "anthropic/claude-sonnet-5.5",
     "google/gemini-4-argon:fast",
   ])
     expect(capturedReservationMicro(CODIUM_TIER_MODELS.find((model) => model.id === id)!)).toBeUndefined()
