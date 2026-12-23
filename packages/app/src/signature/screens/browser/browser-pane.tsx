@@ -192,8 +192,15 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
     })
     observer.observe(document.body, { childList: true })
     regions()
-    look()
-    onCleanup(() => observer.disconnect())
+    // The page moves as well: into the full view, back, and with the window.
+    const sizes = new ResizeObserver(look)
+    const viewport = browser.viewport()
+    if (viewport) sizes.observe(viewport)
+    sizes.observe(document.documentElement)
+    onCleanup(() => {
+      observer.disconnect()
+      sizes.disconnect()
+    })
   })
   onCleanup(
     onEscape({

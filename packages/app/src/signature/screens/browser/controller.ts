@@ -39,7 +39,7 @@ import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
 import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOver, surface } from "./control-store"
-import { addLink, takeLinks } from "./link-queue"
+import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { createDevServers } from "./use-dev-servers"
 
@@ -316,7 +316,11 @@ export function createBrowserController(input: {
   // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
   // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
   const follow = async (url: string) => {
-    const free = await mine()
+    // An engine that does not answer must not swallow the link, nor the ones behind it.
+    const free = await Promise.race([
+      mine(),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), LINK_WAITS)),
+    ])
     if (!free || disposed) return platform.openLink(url)
     batch(() => {
       setState("covers", "film", false)

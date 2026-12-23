@@ -828,6 +828,14 @@ test("a link clicked in the chat card's own copy opens once in the page under it
   expect(posts(/\/abort$/)).toHaveLength(1)
 })
 
+test("a link clicked while the engine does not answer opens in the default browser, once", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "driving" })
+  await page.route(/\/abort(\?|$)/, () => new Promise(() => {}))
+  await link.click()
+  await expect.poll(() => elsewhere(page), { timeout: 10_000 }).toEqual([LINK])
+  expect(await sent(page, "openTab")).toEqual([])
+})
+
 test("under the default setting, Ctrl sends one link to Vector's browser", async ({ page }) => {
   const { link } = await withLink(page, { browser: "idle" }, "system")
   await link.click({ modifiers: ["Control"] })
@@ -862,6 +870,24 @@ test("the page of the full view gives way to a toast, and Esc still stops the ru
   await browser(page).getByRole("tab").first().focus()
   await page.keyboard.press("Escape")
   await expect.poll(() => posts(/\/abort$/).length).toBe(1)
+})
+
+test("the page gives way to a toast that was there before the page moved under it", async ({ page }) => {
+  await installDoorFixtures(page, { toast: true })
+  await open(page, { browser: "driving" })
+  // Over the chat, beside the page: only the page moving brings the two together.
+  await page.addStyleTag({
+    content:
+      'html [data-vxs="toast-region"][data-vxs] { left: 383px !important; right: auto !important; bottom: 400px !important; width: 392px }',
+  })
+  await showToast(page)
+  await expect(page.locator('[data-vxs="toast"]')).toBeVisible()
+  await page.waitForTimeout(400)
+  expect((await view(page)).shown).toBe(true)
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
 test("a step is not read out; who has the page is", async ({ page }) => {

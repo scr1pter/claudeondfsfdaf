@@ -78,6 +78,8 @@ function Main(props: { contextId: string }) {
         }
         if (now !== "back") return
         setWindows(props.contextId, undefined)
+        // Said too when the chat card over the full view kept crashing: there is no chat but the one beside it.
+        setBrowserView(key, "beside")
         beside()
       },
     ),

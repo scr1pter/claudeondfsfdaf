@@ -123,18 +123,21 @@ function watch(window: BrowserWindow) {
 }
 
 const CARD_RELOADS = 3
+const CARD_CRASHES_WITHIN = 60_000
 
 function addCard(window: BrowserWindow, route: string) {
   const view = new WebContentsView({ webPreferences: SURFACE_PREFERENCES })
   const card = { view, route }
   loadSurface(view.webContents, "chat", route)
   // A crashed page is a blank card over the user's page. It loads again, and one that keeps crashing goes away.
-  const crashes = { count: 0 }
+  const crashes = { at: [] as number[] }
   view.webContents.on("render-process-gone", (_event, details) => {
     if (details.reason === "clean-exit" || cards.get(window) !== card) return
-    crashes.count += 1
-    if (crashes.count > CARD_RELOADS) return dropCard(window)
-    view.webContents.reload()
+    crashes.at = [...crashes.at.filter((at) => Date.now() - at < CARD_CRASHES_WITHIN), Date.now()]
+    if (crashes.at.length <= CARD_RELOADS) return view.webContents.reload()
+    dropCard(window)
+    // As when the browser's own window closes: the page stands beside the chat again, where there is one.
+    window.webContents.send("browser-window", { contextId: route.split("/").at(-1), open: false })
   })
   window.contentView.addChildView(view)
   view.setVisible(!covered.has(window))

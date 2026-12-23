@@ -246,6 +246,8 @@ test("a chat card whose page crashes loads again, and one that keeps crashing go
   card.webContents.emit("render-process-gone", {}, { reason: "oom" })
   expect(card.webContents.reloads).toBe(3)
   expect(from.window.children).toEqual([])
+  // The window is told, so its page goes back beside the chat instead of floating with none.
+  expect(from.window.sent.at(-1)).toEqual({ channel: "browser-window", payload: { contextId: "ses_1", open: false } })
 })
 
 test("the chat card is among the pages that hear what every window hears, while it is there", () => {
@@ -257,4 +259,23 @@ test("the chat card is among the pages that hear what every window hears, while 
   expect(card!.isDestroyed()).toBe(false)
   browser.placeChatCard(from.event, { route: ROUTE })
   expect(browser.getChatCards()).toEqual([])
+})
+
+test("crashes far apart do not add up to a card that keeps crashing", () => {
+  const from = opener()
+  const clock = { now: 0 }
+  const real = Date.now
+  Date.now = () => clock.now
+  try {
+    browser.placeChatCard(from.event, { route: ROUTE, bounds: { x: 0, y: 0, width: 380, height: 540 } })
+    const card = from.window.children[0]!
+    for (const _ of [1, 2, 3, 4, 5]) {
+      clock.now += 10 * 60_000
+      card.webContents.emit("render-process-gone", {}, { reason: "crashed" })
+    }
+    expect(card.webContents.reloads).toBe(5)
+    expect(from.window.children).toContain(card)
+  } finally {
+    Date.now = real
+  }
 })
