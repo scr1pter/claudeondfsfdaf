@@ -1980,6 +1980,19 @@ export default function Page() {
     return true
   }
 
+  // For every message box of this session: the one under the chat, and in the Signature shell the code editor's.
+  const queueing = {
+    shouldQueue: shouldQueueFollowup,
+    queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
+    onQueue: queueFollowup,
+    onAbort: () => {
+      const id = params.id
+      if (!id) return
+      // Stop pauses the session's queue until Resume or a message sent from it (I7).
+      void followups.pause(followupServer(), id, "aborted")
+    },
+  }
+
   const followupDock = createMemo(() => {
     const queue = followupQueue()
     return (queue?.items ?? []).map((item) => ({
@@ -2230,17 +2243,9 @@ export default function Page() {
               comments.clear()
               resumeScroll()
             }}
-            shouldQueue={shouldQueueFollowup}
-            queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
-            onQueue={queueFollowup}
+            {...queueing}
             autoSubmit={handoff()?.session === params.id ? handoff()?.text : undefined}
             onAutoSubmit={() => setHandoff(undefined)}
-            onAbort={() => {
-              const id = params.id
-              if (!id) return
-              // Stop pauses the session's queue until Resume or a message sent from it (I7).
-              void followups.pause(followupServer(), id, "aborted")
-            }}
           />
         }
       />
@@ -2445,6 +2450,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
+            queueing={signature() ? queueing : undefined}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
