@@ -3,8 +3,18 @@ import { createMemo, createResource, createSignal, onCleanup } from "solid-js"
 import { message } from "./allow-dialog"
 import { exportName, logRows, refusal, type LogFilter } from "./local-model"
 
-/** Reads, filters, exports and erases the network log, for both looks of it. The caller asks before `clear`. */
-export function useEgressLog(props: { client: VectorClient; sources?: readonly LocalSource[]; session?: string }) {
+/**
+ * Reads, filters, exports and erases the network log, for both looks of it. The caller asks before `clear`. `keep`
+ * leaves the last rows that were read in place when a later read fails, which `failure` says.
+ */
+export function useEgressLog(props: {
+  client: VectorClient
+  sources?: readonly LocalSource[]
+  session?: string
+  keep?: boolean
+}) {
+  // The engine whose log was opened: Clear must never erase another one's because the app changed engines meanwhile.
+  const client = props.client
   const [filter, setFilter] = createSignal<LogFilter>({ result: "all", session: props.session, text: "" })
   const [version, setVersion] = createSignal(0)
   const [notice, setNotice] = createSignal("")
@@ -12,13 +22,18 @@ export function useEgressLog(props: { client: VectorClient; sources?: readonly L
   const [events] = createResource(
     () => version() + 1,
     () =>
-      props.client.local.egress
+      client.local.egress
         .list({}, { throwOnError: false })
         .then((result) => ({ data: result.data, status: result.response?.status, error: result.error }))
         .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
   )
   const guest = () => events.latest?.status === 401 || events.latest?.status === 403
-  const all = (): readonly EgressEvent[] => events.latest?.data ?? []
+  const kept = createMemo<readonly EgressEvent[]>((last) => events.latest?.data ?? last, [])
+  const all = (): readonly EgressEvent[] => (props.keep ? kept() : (events.latest?.data ?? []))
+  const failure = () => {
+    const latest = events.latest
+    return latest && !latest.data && !guest() ? message(refusal(latest.error)) : undefined
+  }
   const rows = createMemo(() => logRows(all(), { filter: filter(), sources: props.sources }))
   const refresh = () => setVersion((value) => value + 1)
   // Read again every five seconds while the log is open, so a running session's requests appear.
@@ -27,7 +42,7 @@ export function useEgressLog(props: { client: VectorClient; sources?: readonly L
 
   const download = async (format: "csv" | "jsonl") => {
     setError("")
-    const result = await props.client.local.egress
+    const result = await client.local.egress
       .export(
         { format, ...(filter().session ? { session: filter().session } : {}) },
         { throwOnError: false, parseAs: "text" },
@@ -46,7 +61,7 @@ export function useEgressLog(props: { client: VectorClient; sources?: readonly L
   }
 
   const clear = async () => {
-    const result = await props.client.local.egress
+    const result = await client.local.egress
       .clear({}, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
     if (result.data !== true) {
@@ -57,7 +72,7 @@ export function useEgressLog(props: { client: VectorClient; sources?: readonly L
     refresh()
   }
 
-  return { filter, setFilter, events, guest, all, rows, notice, error, refresh, download, clear }
+  return { filter, setFilter, events, guest, all, failure, rows, notice, error, refresh, download, clear }
 }
 
 export function shortID(id: string) {

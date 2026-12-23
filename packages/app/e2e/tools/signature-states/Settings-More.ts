@@ -35,7 +35,16 @@ const setup = (status: "granted" | "denied", actions: StatePatch["actions"] = []
 const local = (options: Record<string, unknown> = {}, actions: StatePatch["actions"] = []): StatePatch => ({
   scenario: "settings-local",
   scenarioOptions: { ...settingsPage("local").scenarioOptions, local: options },
-  actions: [{ do: "wait", selector: `[data-vxs-local] [data-part="reach"] [data-tone="ready"]` }, ...actions],
+  actions: [
+    // The board draws both servers answered. While Vector Local is off, each is asked only on its button.
+    ...(options.off
+      ? (["gpu-box", "This computer"] as const).map(
+          (name) => ({ do: "click", selector: `[data-vxs-local] button[aria-label="Check ${name}"]` }) as const,
+        )
+      : []),
+    { do: "wait", selector: `[data-vxs-local] [data-part="reach"] [data-tone="ready"]` },
+    ...actions,
+  ],
 })
 const step = (value: string) => data("github", { github: value })
 

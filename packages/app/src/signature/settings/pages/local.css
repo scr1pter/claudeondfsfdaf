@@ -55,6 +55,10 @@ html[data-shell="signature"] [data-vxs-local] [data-part="covers"] h3 {
   color: var(--vxs-text);
 }
 
+html[data-shell="signature"] [data-vxs-local] [data-part="covers"] > p {
+  margin: 6px 0 12px;
+}
+
 html[data-shell="signature"] [data-vxs-local] [data-part="covers"] ul {
   display: flex;
   flex-direction: column;

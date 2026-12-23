@@ -1,5 +1,6 @@
 // Set up Vector Local (Settings-More dialog=local-setup): the six steps of features/local/use-local-setup.ts, the same
 // ones today's wizard walks. Nothing is added, checked or turned on before its button is pressed.
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import type { LocalRecommendation, LocalServer, LocalStatus } from "@vectordevai/sdk/v2/client"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
@@ -10,7 +11,6 @@ import type { Loosening } from "@/features/local/allow-dialog"
 import {
   ADMIN,
   CHECK_RESULT,
-  FORWARDING,
   LOCKED,
   NOT_ENCRYPTED,
   ROLES,
@@ -19,6 +19,7 @@ import {
   enginePlace,
   finite,
   modelFacts,
+  serverLabels,
 } from "@/features/local/local-model"
 import type { LocalStatusReader } from "@/features/local/use-local"
 import { STEPS, useLocalSetup } from "@/features/local/use-local-setup"
@@ -75,7 +76,16 @@ export function LocalSetup(props: {
     onClose: () => props.onClose(),
   })
   const state = setup.state
-  const names = () => state.added.map((item) => words.name(item.server.origin, item.server.class))
+  // What is on the list, not what this setup added: a server unticked after Back stays on it.
+  const names = () =>
+    (setup.status()?.policy.endpoints ?? []).map((endpoint) =>
+      LocalPolicy.matchesMany(endpoint.origin)
+        ? endpoint.origin
+        : words.name(
+            endpoint.origin,
+            URL.canParse(endpoint.origin) ? LocalPolicy.hostClass(new URL(endpoint.origin).hostname) : "internet",
+          ),
+    )
   const serverOf = (model: string) =>
     state.added.find((item) => item.models.some((entry) => `${item.provider}/${entry}` === model))?.server
   const modelName = (key: string) => key.slice(key.indexOf("/") + 1)
@@ -91,12 +101,16 @@ export function LocalSetup(props: {
           server: words.name(server.origin, server.class),
         })
   }
-  const next = () => {
-    if (setup.step() > 0) return setup.next()
-    // Back from Models, with the same servers chosen: they are on the list already.
+  // Back from Models, with the same servers chosen: they are on the list already.
+  const settled = () => {
     const added = state.added.map((item) => item.server.origin)
-    if (added.length > 0 && added.length === state.chosen.length && added.every((item) => state.chosen.includes(item)))
-      return setup.next()
+    return (
+      added.length > 0 && added.length === state.chosen.length && added.every((item) => state.chosen.includes(item))
+    )
+  }
+  const next = () => {
+    if (setup.step() > 0 || settled()) return setup.next()
+    setChecked(false)
     void setup.add()
   }
   const last = () => setup.step() === STEPS.length - 1
@@ -176,9 +190,9 @@ export function LocalSetup(props: {
                       <span data-part="text">
                         <span data-part="name">{words.name(server.origin, server.class)}</span>
                         <span data-part="url">{server.origin}</span>
-                        <Show when={server.forwards}>
-                          <span data-part="warning">{curly(FORWARDING)}</span>
-                        </Show>
+                        <For each={serverLabels(server).slice(1)}>
+                          {(label) => <span data-part="warning">{curly(label)}</span>}
+                        </For>
                       </span>
                       <span data-part="aside">
                         {words.place(server.class)} · {words.models(server.models)}
@@ -190,6 +204,13 @@ export function LocalSetup(props: {
             </Show>
             <Show when={!state.finding && state.found.length === 0}>
               <NoServer recommendation={state.recommendation} place={enginePlace(props.reader.remote())} />
+            </Show>
+            <Show when={state.chosen.length > 0 && !settled()}>
+              <p data-part="quiet">
+                {state.chosen.length === 1
+                  ? ctx.t("vxs.settings.local.setup.adds.one")
+                  : ctx.t("vxs.settings.local.setup.adds", { count: state.chosen.length })}
+              </p>
             </Show>
             {/* The board draws a computer whose servers were found. Another address can be read after looking again. */}
             <Show when={!state.finding && (again() || state.found.length === 0)}>
@@ -302,18 +323,16 @@ export function LocalSetup(props: {
               when={state.checks.length > 0}
               fallback={<p data-part="quiet">{ctx.t("vxs.settings.local.more.check.empty")}</p>}
             >
-              <Show when={!checked() || state.checks.some((item) => item.error || item.result?.result === "failed")}>
-                <VxsButton
-                  class="vxs-local-check"
-                  disabled={state.checks.some((item) => item.running)}
-                  onClick={() => {
-                    setChecked(true)
-                    void setup.checkAll()
-                  }}
-                >
-                  {ctx.t("vxs.settings.local.setup.check")}
-                </VxsButton>
-              </Show>
+              <VxsButton
+                class="vxs-local-check"
+                disabled={state.checks.some((item) => item.running)}
+                onClick={() => {
+                  setChecked(true)
+                  void setup.checkAll()
+                }}
+              >
+                {ctx.t("vxs.settings.local.setup.check")}
+              </VxsButton>
               <Show when={checked()}>
                 <div
                   role="list"

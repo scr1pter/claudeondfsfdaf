@@ -29,6 +29,12 @@ async function open(page: Page, local: Local = {}, input: { width?: number; side
   return (route: string) => asked.filter((item) => item.route === route).map((item) => item.body)
 }
 
+const GPU = "http://gpu-box:8000"
+const MAC = "http://localhost:8080"
+const PLAIN = "Not encrypted: prompts to this server travel in plain text on your network."
+const SHARED = "Another user on this computer could run a server on this port."
+const row = (page: Page, origin: string) =>
+  root(page).getByRole("list", { name: "Model servers" }).getByRole("listitem").filter({ hasText: origin })
 const root = (page: Page) => page.locator("[data-vxs-settings='root']")
 const button = (page: Page, name: string) => root(page).getByRole("button", { name, exact: true })
 const pick = async (page: Page, row: RegExp, option: string) => {
@@ -78,7 +84,8 @@ test("a server is added after the question, says it is not encrypted first, and 
   const address = root(page).getByRole("textbox", { name: "Server address" })
   await expect(address).toBeFocused()
   await address.fill("http://lab:9000")
-  await expect(root(page).getByText("Not encrypted: prompts to this server travel in plain text")).toBeVisible()
+  // Once for gpu-box on the list, once for the address in the field.
+  await expect(root(page).getByText(PLAIN)).toHaveCount(2)
   await address.press("Enter")
   await expect(page.getByRole("alertdialog")).toContainText("It lists http://lab:9000 as a model server.")
   await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click()
@@ -89,10 +96,116 @@ test("a server is added after the question, says it is not encrypted first, and 
   expect(asked("local").at(-1)).toMatchObject({ endpoints: { remove: ["http://lab:9000"] } })
 })
 
-test("a server that does not answer says so", async ({ page }) => {
-  await open(page, { down: ["http://gpu-box:8000"] })
-  await expect(root(page).getByText("Not reachable")).toBeVisible()
+test("a server that gives no answer Vector knows says so, and no more", async ({ page }) => {
+  await open(page, { down: [GPU] })
+  await expect(row(page, GPU)).toContainText("No answer Vector recognises")
+  await expect(root(page).getByText("Not reachable")).toHaveCount(0)
   await expect(root(page).getByText("coder-small · Reachable")).toBeVisible()
+})
+
+test("a server that answers as another one than was added is not called reachable", async ({ page }) => {
+  await open(page, { changed: [GPU] })
+  await expect(row(page, GPU)).toContainText("Answers as a different server")
+  await expect(row(page, GPU)).toContainText("Check it before sending prompts. Changed: its version.")
+  await expect(row(page, GPU)).not.toContainText("Reachable")
+  await expect(row(page, GPU).locator('[data-tone="ready"]')).toHaveCount(0)
+  await expect(row(page, MAC)).toContainText("coder-small · Reachable")
+})
+
+test("what is wrong with a server is text on the page: listed, found and in the setup", async ({ page }) => {
+  await open(page, {
+    off: true,
+    policy: { endpoints: [{ origin: GPU, from: "user" }], pins: {} },
+  })
+  await expect(row(page, GPU).getByText(PLAIN)).toBeVisible()
+  await expect(row(page, GPU).getByText("No identity pinned yet. Add it again to pin")).toBeVisible()
+  await button(page, "Add server").click()
+  await button(page, "Find servers on this computer").click()
+  await expect(root(page).getByText(SHARED)).toBeVisible()
+  await button(page, "Set up Vector Local…").click()
+  const setup = page.getByRole("dialog", { name: "Set up Vector Local" })
+  await expect(setup.getByText(PLAIN)).toBeVisible()
+  await expect(setup.getByText(SHARED)).toBeVisible()
+})
+
+test("no server is asked while Vector Local is off, until its button is pressed", async ({ page }) => {
+  const asked = await open(page, { off: true })
+  await expect(root(page).getByText("Not asked yet")).toHaveCount(2)
+  await expect(root(page).getByText("Reachable")).toHaveCount(0)
+  expect(asked("probe")).toEqual([])
+  await button(page, "Check gpu-box").click()
+  await expect(row(page, GPU)).toContainText("3 models · Reachable")
+  await expect(row(page, MAC)).toContainText("Not asked yet")
+  expect(asked("probe")).toEqual([{ url: GPU }])
+})
+
+test("with Web access None, a server on the internet is not asked", async ({ page }) => {
+  const asked = await open(page, {
+    policy: {
+      web: "none",
+      endpoints: [
+        { origin: "https://models.example.com", from: "user" },
+        { origin: MAC, from: "user" },
+      ],
+    },
+  })
+  await expect(row(page, MAC)).toContainText("coder-small · Reachable")
+  await expect(row(page, "https://models.example.com")).toContainText("Not asked: Web access is None")
+  await expect(button(page, "Check models.example.com")).toHaveCount(0)
+  expect(asked("probe")).toEqual([{ url: MAC }])
+})
+
+test("a company's wildcard and range show as written and are never asked", async ({ page }) => {
+  const asked = await open(page, {
+    status: { locked: ["endpoints"] },
+    policy: {
+      lock: true,
+      endpoints: [
+        { origin: "https://*.corp.example.com", from: "managed" },
+        { origin: "10.0.0.0/8", from: "managed" },
+        { origin: MAC, from: "managed" },
+      ],
+    },
+  })
+  await expect(row(page, MAC)).toContainText("coder-small · Reachable")
+  for (const pattern of ["https://*.corp.example.com", "10.0.0.0/8"]) {
+    await expect(row(page, pattern)).toContainText("Servers that match it are on your list")
+    await expect(row(page, pattern)).not.toContainText(/reachable|recognises|asked|identity/i)
+  }
+  await expect(root(page)).not.toContainText("%2A")
+  expect(asked("probe")).toEqual([{ url: MAC }])
+})
+
+test("a found server that is declined or refused keeps the form and what was found", async ({ page }) => {
+  await open(page, { refused: [MAC], policy: { endpoints: [], pins: {} } })
+  await button(page, "Add server").click()
+  await button(page, "Find servers on this computer").click()
+  const add = (origin: string) =>
+    root(page).getByRole("listitem").filter({ hasText: origin }).getByRole("button", { name: "Add", exact: true })
+  await add(GPU).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click()
+  await expect(root(page).getByText("Nothing changed.")).toBeVisible()
+  await expect(root(page).getByRole("textbox", { name: "Server address" })).toBeVisible()
+  await add(MAC).click()
+  await expect(root(page).getByText("Nothing answered at http://localhost:8080.")).toBeVisible()
+  await expect(add(GPU)).toBeVisible()
+  await add(GPU).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click()
+  await expect(row(page, GPU)).toContainText("Reachable")
+  await expect(root(page).getByRole("textbox", { name: "Server address" })).toHaveCount(0)
+})
+
+test("the page says what is still reached with Vector Local on", async ({ page }) => {
+  await open(page)
+  await expect(
+    root(page)
+      .getByText("Web pages and searches you approve still reach those sites unless you set Web access to None.")
+      .first(),
+  ).toBeVisible()
+  await expect(root(page).getByText("make their own connections;").first()).toBeVisible()
+  await button(page, "What Vector Local covers").click()
+  await expect(root(page).getByRole("heading", { name: "What Vector Local covers" })).toBeVisible()
+  await expect(root(page).getByRole("heading", { name: "What Vector Local does not cover" })).toBeVisible()
 })
 
 test("roles save their config key, and the others are under More roles with a check", async ({ page }) => {
@@ -148,7 +261,9 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   expect((await download).suggestedFilename()).toMatch(/^vector-network-log-.*\.csv$/)
   await log.getByRole("button", { name: "Clear" }).click()
   const question = page.getByRole("alertdialog", { name: "Erase the network log?" })
-  await expect(question).toContainText("Vector Local and zero data retention keep one log, so it erases both.")
+  await expect(question).toContainText(
+    "This erases the requests in memory, the counters and the log files on this computer. It cannot be undone.",
+  )
   await page.keyboard.press("Escape")
   await expect(question).toHaveCount(0)
   await expect(log).toBeVisible()
@@ -158,6 +273,34 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   await expect(log.getByText("The network log is erased.")).toBeVisible()
   await expect(log.getByText("Nothing yet. The log records requests while Vector Local is on.")).toBeVisible()
   expect(asked("clear")).toHaveLength(1)
+})
+
+test("the log renews itself without taking the focus, and Escape still closes it", async ({ page }) => {
+  const local: Local = {}
+  const asked = await open(page, local)
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  const web = log.getByRole("button", { name: "Web reads" })
+  await web.click()
+  const read = asked("log").length
+  await expect.poll(() => asked("log").length, { timeout: 12_000 }).toBeGreaterThan(read)
+  await expect(web).toBeFocused()
+  await expect(log.getByText("Sent 18.0 KB · Received 2.0 KB")).toBeVisible()
+  // A read that fails says so, and leaves the rows that were read before.
+  local.unread = true
+  await expect(log.getByRole("alert")).toContainText("The log file is damaged.", { timeout: 12_000 })
+  await expect(web).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(log).toHaveCount(0)
+  await expect(root(page)).toBeVisible()
+})
+
+test("a log that cannot be read is not called empty", async ({ page }) => {
+  await open(page, { unread: true })
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log.getByRole("alert")).toContainText("Vector could not read the network log.")
+  await expect(log.getByText("Nothing yet.")).toHaveCount(0)
 })
 
 test("Run a check runs only when it is pressed", async ({ page }) => {
@@ -177,6 +320,7 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   const next = setup.getByRole("button", { name: "Next" })
   await expect(setup.getByRole("button", { name: "Back" })).toBeDisabled()
   await expect(setup.getByText("Your network · 3 models")).toBeVisible()
+  await expect(setup.getByText("Next adds the 2 chosen servers to your list.")).toBeVisible()
   // Looking for servers put none on the list.
   expect(asked("servers")).toHaveLength(0)
   await next.click()
@@ -212,6 +356,39 @@ test("the setup finished without turning it on saves the roles alone", async ({ 
   await expect(root(page).getByText("Roles saved. Vector Local stays off.")).toBeVisible()
   expect(asked("local")).toHaveLength(0)
   expect(asked("config")).toHaveLength(1)
+})
+
+test("Back in the setup: the check can run again, and the last step lists what is on the list", async ({ page }) => {
+  await open(page, { off: true, policy: { endpoints: [], pins: {} } })
+  await button(page, "Set up Vector Local…").click()
+  const setup = page.getByRole("dialog", { name: "Set up Vector Local" })
+  const next = setup.getByRole("button", { name: "Next" })
+  const back = setup.getByRole("button", { name: "Back" })
+  const check = setup.getByRole("button", { name: "Check models" })
+  for (const _ of Array.from({ length: 3 })) await next.click()
+  await check.click()
+  await expect(setup.getByRole("list", { name: "Check results" }).getByText("Pass").first()).toBeVisible()
+  await expect(check).toBeVisible()
+  for (const _ of Array.from({ length: 3 })) await back.click()
+  await setup.getByRole("checkbox", { name: "Use This computer" }).uncheck({ force: true })
+  await expect(setup.getByText("Next adds the chosen server to your list.")).toBeVisible()
+  await next.click()
+  await expect(setup.getByRole("cell", { name: "coder-large" })).toBeVisible()
+  await expect(setup.getByRole("cell", { name: "coder-small" })).toHaveCount(0)
+  for (const _ of Array.from({ length: 2 })) await next.click()
+  await expect(check).toBeVisible()
+  for (const _ of Array.from({ length: 2 })) await next.click()
+  await expect(setup.getByText("This computer, gpu-box")).toBeVisible()
+})
+
+test("the setup finished with Vector Local on does not say it is off", async ({ page }) => {
+  await open(page)
+  await button(page, "Set up Vector Local…").click()
+  const setup = page.getByRole("dialog", { name: "Set up Vector Local" })
+  for (const _ of Array.from({ length: 5 })) await setup.getByRole("button", { name: "Next" }).click()
+  await setup.getByRole("button", { name: "Finish without turning it on" }).click()
+  await expect(root(page).getByText("Roles saved. Vector Local is still on.")).toBeVisible()
+  await expect(root(page).getByText("stays off")).toHaveCount(0)
 })
 
 test("under a company lock nothing kept can change, and Allow… offers no Always allow", async ({ page }) => {
