@@ -25,6 +25,9 @@ export type Frame = {
   radius: number
 }
 
+/** The least a page can be zoomed to. */
+const MIN_ZOOM = 0.25
+
 export function deviceFrame(input: { device: DeviceId; rotated: boolean; room: Size }): Frame {
   const room = {
     width: Math.max(1, input.room.width - EDGE.across),
@@ -32,8 +35,13 @@ export function deviceFrame(input: { device: DeviceId; rotated: boolean; room: S
   }
   if (input.device === "fit") return { page: room, ...room, scale: 1, radius: 6 }
   const size = SIZES[input.device]
-  const page = input.rotated && canRotate(input.device) ? { width: size.height, height: size.width } : size
-  const scale = Math.min(room.width / page.width, room.height / page.height, 1)
+  const whole = input.rotated && canRotate(input.device) ? { width: size.height, height: size.width } : size
+  const scale = Math.max(MIN_ZOOM, Math.min(room.width / whole.width, room.height / whole.height, 1))
+  // In a panel too narrow for a desktop at the least zoom the page is a smaller one, and the readout says so.
+  const page = {
+    width: Math.min(whole.width, Math.round(room.width / scale)),
+    height: Math.min(whole.height, Math.round(room.height / scale)),
+  }
   return {
     page,
     width: Math.round(page.width * scale),

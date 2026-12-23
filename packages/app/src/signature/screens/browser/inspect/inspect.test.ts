@@ -28,6 +28,16 @@ describe("the device a page is shown as", () => {
     expect(deviceFrame({ device: "desktop", rotated: true, room }).page).toEqual({ width: 1280, height: 800 })
   })
 
+  test("is never zoomed out further than a page can be", () => {
+    expect(deviceFrame({ device: "desktop", rotated: false, room: { width: 240, height: 600 } })).toEqual({
+      page: { width: 832, height: 800 },
+      width: 208,
+      height: 200,
+      scale: 0.25,
+      radius: 6,
+    })
+  })
+
   test("Fit lays the page out at the size it has on screen", () => {
     expect(deviceFrame({ device: "fit", rotated: false, room })).toEqual({
       page: { width: 544, height: 559 },
