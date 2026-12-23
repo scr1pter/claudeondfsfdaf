@@ -165,7 +165,7 @@ export function AutomationsScreen() {
         onClose={close.run}
         windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
-        <Show when={supported && !state.form}>
+        <Show when={supported && !state.form && !close.leaving()}>
           <VxsButton
             ref={opener}
             kind="primary"
@@ -175,12 +175,12 @@ export function AutomationsScreen() {
             onClick={() => openForm()}
           >
             <PlusGlyph />
-            {ctx.t("vxs.automations.new")}
+            <span>{ctx.t("vxs.automations.new")}</span>
           </VxsButton>
         </Show>
       </VxsRouteHeader>
 
-      <div data-vxs-auto="body">
+      <div data-vxs-auto="body" inert={close.leaving()}>
         <div data-vxs-auto="scroll" onScroll={hairline.onScroll}>
           <div data-vxs-auto="column">
             <h2>{ctx.t("vxs.automations.head")}</h2>

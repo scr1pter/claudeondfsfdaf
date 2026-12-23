@@ -64,12 +64,8 @@ html[data-shell="signature"] [data-vxs-auto="root"] [data-vxs-auto="new"][data-c
 }
 
 /* A narrow stage: the subtitle gives way first, then New automation, then the title. Close stays in reach. */
-html[data-shell="signature"] [data-vxs-auto="root"] > [data-vxs="route-header"] > [data-part="subtitle"] {
-  flex-shrink: 10000;
-}
-
 html[data-shell="signature"] [data-vxs-auto="root"] > [data-vxs="route-header"] > [data-part="right"] {
-  flex: 0 100 auto;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -82,6 +78,13 @@ html[data-shell="signature"] [data-vxs-auto="root"] [data-vxs-auto="new"][data-c
 
 html[data-shell="signature"] [data-vxs-auto="new"] svg {
   flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-auto="new"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-width: 720px) {
@@ -864,8 +867,7 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
   color: var(--vxs-text);
 }
 
-/* A stage narrower than the board draws: less margin, and a card's Pause and Delete under its title. */
-/* The session goes under its repository, so the name keeps its room. */
+/* The session goes under its repository, so the name keeps its room, and the foot's two buttons stay side by side. */
 @container (max-width: 480px) {
   html[data-shell="signature"] [data-vxs-auto="form"] [data-slot="repository"] {
     flex-wrap: wrap;
@@ -881,8 +883,13 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
     max-width: calc(100% - 16px);
     margin: 0 0 4px 16px;
   }
+
+  html[data-shell="signature"] [data-vxs-auto="form"] [data-slot="summary"] {
+    flex-basis: 100%;
+  }
 }
 
+/* A stage narrower than the board draws: less margin, and a card's Pause and Delete under its title. */
 @container (max-width: 420px) {
   html[data-shell="signature"] [data-vxs-auto="column"] {
     padding: 24px 16px 32px;

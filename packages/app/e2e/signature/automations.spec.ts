@@ -517,6 +517,13 @@ test("Close waits for a slow engine and still ends in the session", async ({ pag
   // Not an empty stage while it waits.
   await expect(root(page)).toBeHidden()
   await expect(root(page)).toBeVisible()
+  // Nor one to write in: it would be lost.
+  expect(
+    await root(page).evaluate((element) => [
+      element.querySelector('[data-vxs-auto="new"]') === null,
+      element.querySelector('[data-vxs-auto="body"]')!.matches("[inert]"),
+    ]),
+  ).toEqual([true, true])
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(from)
 })
