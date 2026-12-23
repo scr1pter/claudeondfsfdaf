@@ -70,7 +70,7 @@ export function start(command: readonly string[], cwd: string, env: NodeJS.Proce
       ? undefined
       : repository(command, cwd, env)
   const settings = place && settingsOf(place.folder)
-  const refused = policy.enabled ? refusal(subcommand, place, settings) : undefined
+  const refused = policy.enabled ? refusal(subcommand, place?.folder, settings) : undefined
   if (refused !== undefined) return { refused }
   return {
     refused,
@@ -98,23 +98,16 @@ export function submodules(listing: string) {
 }
 
 // No checkout git makes reads its settings from a folder other than its own: only a linked checkout has a `commondir`
-// file, and it names the repository that holds it. A command can write that file, so it is said where one lies. The
-// commands that run git in each submodule are refused where one is a repository of its own, as a submodule git made
-// never is.
-function refusal(
-  subcommand: string | undefined,
-  place: { folder: string; top: string | undefined } | undefined,
-  settings: string | undefined,
-) {
-  if (!place) return undefined
-  const file = path.join(place.folder, "commondir")
-  if (WorkTree.stat(file) && (settings === place.folder || WorkTree.sharedFolder(place.folder) !== settings))
-    return `Vector did not run git here. ${file} makes git read another folder's settings, which no checkout git makes does, so a command may have left it there. Delete that file if you did not write it.`
-  if (subcommand !== "submodule" || !place.top) return undefined
-  const nested = checkouts(place.top).find((module) => WorkTree.stat(path.join(module, ".git"))?.isDirectory())
-  return nested === undefined
-    ? undefined
-    : `Vector did not run git in the submodules here. ${nested} is a repository of its own, with settings Vector did not check.`
+// file, and it names the repository that holds it. A command can write that file, so it is said where one lies.
+// `git submodule` runs git in each submodule with the settings of whatever Git folder that one's `.git` names, and a
+// command may write both, so the engine works in one only without its settings (engine git/index.ts,
+// `withoutSettings`).
+function refusal(subcommand: string | undefined, folder: string | undefined, settings: string | undefined) {
+  if (subcommand === "submodule")
+    return "Vector did not run git submodule here. While Vector Local is on, it runs no git with the settings of a repository inside the repository, because a command may have written them. Run it from your own terminal."
+  if (!folder || !WorkTree.stat(path.join(folder, "commondir"))) return undefined
+  if (settings !== folder && WorkTree.sharedFolder(folder) === settings) return undefined
+  return `Vector did not run git here. ${path.join(folder, "commondir")} makes git read another folder's settings, which no checkout git makes does, so a command may have left it there. Delete that file if you did not write it.`
 }
 
 // The Git folder a command works in, and its work tree: the ones its options or environment name, or the checkout
@@ -173,18 +166,6 @@ function pins(place: { folder: string; top: string | undefined }, settings: stri
     process.platform === "linux" &&
     !/^\s*bare\s*=\s*true\b/im.test(config) &&
     (work === undefined || WorkTree.real(path.resolve(place.folder, work)) === place.top)
-  )
-}
-
-// Every submodule folder .gitmodules names, with the ones inside it, each once by its real path.
-function checkouts(top: string, seen = new Set([top])): string[] {
-  return [...(read(path.join(top, ".gitmodules")) ?? "").matchAll(/^\s*path\s*=\s*"?(.+?)"?\s*$/gm)].flatMap(
-    (match) => {
-      const module = WorkTree.real(path.resolve(top, match[1]!))
-      if (seen.has(module)) return []
-      seen.add(module)
-      return [module, ...checkouts(module, seen)]
-    },
   )
 }
 

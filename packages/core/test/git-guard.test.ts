@@ -323,21 +323,27 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     expect(await UntrustedGit.run(outer, ["ls-files"])).toBe("")
   })
 
-  test("refuses to run git in each submodule where one is a repository of its own", async () => {
+  // Each submodule is worked in without its settings instead (engine worktree.test.ts, "reset()").
+  test("does not run git submodule, which reads the settings of whatever each submodule's .git names", async () => {
     await using tmp = await tmpdir()
     const outer = path.join(tmp.path, "outer")
     const source = path.join(tmp.path, "source")
+    const planted = path.join(outer, "planted")
+    const marker = path.join(tmp.path, "planted-ran")
     await repository(outer)
     await repository(source)
     await $`git -c protocol.file.allow=always submodule --quiet add ${source} lib`.cwd(outer).quiet()
+    await repository(planted)
+    await plant(path.join(planted, ".git"), marker)
+    await fs.writeFile(path.join(outer, "lib", ".git"), `gitdir: ${path.join(planted, ".git")}\n`)
+    await fs.writeFile(path.join(outer, "lib", "f"), "1111\n")
+    const status = ["submodule", "foreach", "--quiet", "--recursive", "git", "status"]
+    expect((await git(outer, ...status)).code).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+    await fs.rm(marker)
     local(true)
-    const reset = ["submodule", "foreach", "--quiet", "--recursive", "git", "reset", "-q", "--hard"]
-    expect((await git(outer, ...reset)).code).toBe(0)
-    await fs.rm(path.join(outer, "lib"), { recursive: true })
-    await repository(path.join(outer, "lib"))
-    expect((await git(outer, ...reset)).error).toContain(`${path.join(outer, "lib")} is a repository of its own`)
-    local(false)
-    expect((await git(outer, ...reset)).code).toBe(0)
+    expect((await git(outer, ...status)).error).toContain("Vector did not run git submodule here.")
+    expect(existsSync(marker)).toBe(false)
   })
 })
 

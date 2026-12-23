@@ -2,9 +2,12 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { AppProcess } from "@vectordevai/core/process"
 import { refusal, gitEnvironment } from "@vectordevai/core/git"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { Global } from "@vectordevai/core/global"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { Effect, Layer, Context, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { lstatSync } from "fs"
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises"
 import path from "path"
 
 // These run against the user's own repository, so leave line-ending and symlink settings to their git config. Forcing
@@ -152,6 +155,54 @@ export const stage = Effect.fn("Git.stage")(function* (
     names.filter((file) => !beyondLink(file) && (!replaced.has(file) || at(path.join(file, ".git")))),
   )
 })
+
+/**
+ * Runs `use` with the environment in which git works in the submodule checked out at `top` without reading its config,
+ * attributes or hooks, which a command may have written (core git-guard.ts): `gitFolder` and `top` by name, and for
+ * everything a checkout shares, a folder of Vector's own that no command in the sandbox may write. That one has empty
+ * settings and links to the submodule's objects and refs.
+ */
+export function withoutSettings<A, E, R>(
+  input: { readonly top: string; readonly gitFolder: string },
+  use: (env: Record<string, string>) => Effect.Effect<A, E, R>,
+) {
+  const attempt = <T>(run: () => Promise<T>) =>
+    Effect.tryPromise({ try: run, catch: (error) => (error instanceof Error ? error : new Error(String(error))) })
+  return Effect.acquireUseRelease(
+    attempt(async () => {
+      await mkdir(Global.Path.state, { recursive: true })
+      return mkdtemp(path.join(Global.Path.state, "submodule-"))
+    }),
+    (folder) =>
+      attempt(async () => {
+        const shared = WorkTree.sharedFolder(input.gitFolder) ?? input.gitFolder
+        for (const name of ["objects", "refs"])
+          await symlink(path.join(shared, name), path.join(folder, name), "junction")
+        for (const name of ["packed-refs", "shallow"])
+          await copyFile(path.join(shared, name), path.join(folder, name)).catch(() => undefined)
+        const config = await readFile(path.join(shared, "config"), "utf8").catch(() => "")
+        // Of the config, git has to know only what the file system can do, how lines end and how objects are named. None
+        // of these names a program or a file.
+        const plain =
+          config.match(
+            /^[ \t]*(?:filemode|symlinks|ignorecase|precomposeunicode|longpaths|autocrlf|eol)[ \t]*=[ \t]*\w+[ \t]*$/gim,
+          ) ?? []
+        const sha256 = /^[ \t]*objectformat[ \t]*=[ \t]*sha256\b/im.test(config)
+        await writeFile(
+          path.join(folder, "config"),
+          [
+            "[core]",
+            `repositoryformatversion = ${sha256 ? 1 : 0}`,
+            ...plain,
+            ...(sha256 ? ["[extensions]", "objectformat = sha256"] : []),
+            "",
+          ].join("\n"),
+        )
+      }).pipe(Effect.andThen(use({ GIT_DIR: input.gitFolder, GIT_COMMON_DIR: folder, GIT_WORK_TREE: input.top }))),
+    // The links go, not what they lead to.
+    (folder) => Effect.promise(() => rm(folder, { recursive: true, force: true }).catch(() => undefined)),
+  )
+}
 
 const layer = Layer.effect(
   Service,

@@ -29,6 +29,7 @@ import { KeyedMutex } from "@vectordevai/core/effect/keyed-mutex"
 import { LockFs } from "@vectordevai/core/util/lock-fs"
 import { Global } from "@vectordevai/core/global"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { GitGuard } from "@vectordevai/core/git-guard"
 import { IsolationCopy } from "@vectordevai/core/isolation/copy"
@@ -1108,32 +1109,27 @@ export const make = Effect.gen(function* () {
   })
   /**
    * Whether a submodule checked out in `directory`, or one inside it, holds work its own commits do not. With Vector
-   * Local on, git status does not look inside one (core git-guard.ts), so this asks there, with every filter its config
-   * names turned off: a file one would rewrite then counts as changed, and the checkout is kept.
+   * Local on, git status does not look inside one (core git-guard.ts), so this asks there, without its settings: a file
+   * a filter of its own would rewrite then counts as changed, and the checkout is kept.
    */
-  const submoduleWork: (directory: string) => Effect.Effect<boolean, Error> = Effect.fnUntraced(function* (directory) {
-    for (const { file } of GitGuard.submodules((yield* command(directory, ["ls-files", "--stage", "-z"])).toString())) {
-      const nested = path.join(directory, file)
-      if (!(yield* io(() => present(path.join(nested, ".git"))))) continue
-      const names = yield* run(nested, [
-        "config",
-        "--name-only",
-        "-z",
-        "--get-regexp",
-        "^filter\\..*\\.(clean|process|required)$",
-      ])
-      const off = nuls(names.stdout).map((name, at) => [`GIT_CONFIG_KEY_${at}`, name])
-      const env = {
-        ...Object.fromEntries(off),
-        ...Object.fromEntries(off.map((_, at) => [`GIT_CONFIG_VALUE_${at}`, ""])),
-        GIT_CONFIG_COUNT: String(off.length),
+  const submoduleWork: (directory: string, env?: { [name: string]: string }) => Effect.Effect<boolean, Error> =
+    Effect.fnUntraced(function* (directory, env) {
+      const listed = yield* command(directory, ["ls-files", "--stage", "-z"], { env })
+      for (const item of GitGuard.submodules(listed.toString())) {
+        const nested = path.join(directory, item.file)
+        if (!(yield* io(() => present(path.join(nested, ".git"))))) continue
+        const gitFolder = WorkTree.gitFolder(nested)
+        if (!gitFolder) return true
+        const work = yield* Git.withoutSettings({ top: nested, gitFolder }, (env) =>
+          Effect.gen(function* () {
+            const status = yield* command(nested, ["status", "--porcelain", "-z", "--untracked-files=all"], { env })
+            return status.length > 0 || (yield* submoduleWork(nested, env))
+          }),
+        )
+        if (work) return true
       }
-      if ((yield* command(nested, ["status", "--porcelain", "-z", "--untracked-files=all"], { env })).length)
-        return true
-      if (yield* submoduleWork(nested)) return true
-    }
-    return false
-  })
+      return false
+    })
   const assertCaptured = Effect.fn("TaskIsolation.assertCaptured")(function* (record: Record) {
     yield* verify(record)
     const omitted = yield* unsupported(record)

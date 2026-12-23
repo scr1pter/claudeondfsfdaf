@@ -1278,8 +1278,9 @@ function linkedWorktreeMetadata(workspaceRoot: string) {
  * holds what stays read-only: the config with every file it includes, the hooks, the checkout's own config where the
  * repository uses one, and the same for each submodule git keeps there. Attributes only choose among the drivers a
  * config defines, as a .gitattributes in the checkout does, so they stay writable. A `commondir` file would make git
- * read another folder's settings: seatbelt keeps one from being made, and where a mount cannot, the engine's git does
- * not run beside one (core git-guard.ts). `make` is for a sandbox that protects only what exists: an empty config or
+ * read another folder's settings: seatbelt keeps one from being made, and where a mount cannot, the engine's git is told
+ * which folder to read (core git-guard.ts). That also keeps it out of a repository a command makes in here, which has
+ * settings of its own that nothing protects. `make` is for a sandbox that protects only what exists: an empty config or
  * hooks folder is made where git would read one a command could make.
  */
 function checkoutSettings(input: {
