@@ -6,11 +6,13 @@ import { expectSessionTitle } from "../utils/waits"
 const directory = "C:/Vector/EditorProviderRegression"
 const sessionID = "ses_editor_provider_regression"
 
-/** Opens the session and turns the sidebar's switch to the Editor. */
+/** Opens the session and turns the sidebar's switch to the Editor. `files` is what the engine has on disk. */
 async function openEditor(page: Page) {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message))
 
+  // The disk: what the editor saves is what it reads back.
+  const files = new Map([["README.md", "# Vector Editor\n"]])
   await mockVectorServer(page, {
     directory,
     project: { id: "project-editor-provider", worktree: directory, vcs: "git", name: "Editor Provider" },
@@ -53,7 +55,13 @@ async function openEditor(page: Page) {
               ignored: false,
             },
           ],
-    fileContent: (path) => ({ type: "text", content: path === "README.md" ? "# Vector Editor\n" : "" }),
+    fileContent: (path) => ({ type: "text", content: files.get(path) ?? "" }),
+  })
+  await page.route(/\/file\/write(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const saved: { path: string; content: string } = route.request().postDataJSON()
+    files.set(saved.path, saved.content)
+    await route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } })
   })
   await page.route("**/lsp/**", (route) =>
     route.fulfill({
@@ -77,7 +85,7 @@ async function openEditor(page: Page) {
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, "Editor provider regression")
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "editor" }).click()
-  return errors
+  return { errors, files }
 }
 
 /** Opens README.md from the files `editor` lists as `row`. */
@@ -87,8 +95,8 @@ async function openReadme(editor: Locator, row: Locator) {
   await expect(editor.locator(".monaco-editor")).toBeVisible()
 }
 
-/** Asks for an inline edit of the open file. */
-async function editInline(page: Page, editor: Locator) {
+/** Asks for an inline edit of the open file, and waits until it is saved. */
+async function editInline(page: Page, editor: Locator, files: Map<string, string>) {
   // Inline edits use a hidden text helper. It must not be able to edit files with apply_patch/bash or strand a
   // permission/question request in a conversation the user cannot open.
   const helper: { created?: Record<string, unknown>; prompted?: Record<string, unknown> } = {}
@@ -114,13 +122,14 @@ async function editInline(page: Page, editor: Locator) {
   expect(helper.created).toMatchObject({ internal: "codespace.edit", parentID: sessionID })
   expect(helper.prompted?.tools).toEqual({ "*": false })
   await expect(editor.locator(".monaco-editor .view-lines")).toContainText("Updated Vector Editor")
+  await expect.poll(() => files.get("README.md")).toBe("# Updated Vector Editor\n")
 }
 
 test.describe("the old design", () => {
   test.use({ design: "old" })
 
   test("Editor opens a project file beside the active Vector Agent", async ({ page }) => {
-    const errors = await openEditor(page)
+    const { errors, files } = await openEditor(page)
     const editor = page.locator("[data-vector-codespace]")
     await expect(editor).toBeVisible()
     await expect(editor.getByRole("button", { name: "Editor", exact: true })).toHaveAttribute("aria-pressed", "true")
@@ -133,7 +142,7 @@ test.describe("the old design", () => {
     )
     expect(await inheritedControls.count()).toBeGreaterThan(0)
     for (const control of await inheritedControls.all()) await expect(control).toBeHidden()
-    await editInline(page, editor)
+    await editInline(page, editor, files)
     expect(errors).toEqual([])
   })
 })
@@ -143,7 +152,7 @@ test.describe("the new design", () => {
   test.use({ design: "new" })
 
   test("Editor opens a repository file beside the session's own conversation", async ({ page }) => {
-    const errors = await openEditor(page)
+    const { errors, files } = await openEditor(page)
     const editor = page.locator("[data-vxs-code-editor]")
     await expect(editor).toBeVisible()
     await expect(
@@ -166,7 +175,7 @@ test.describe("the new design", () => {
       page.getByRole("button", { name: "Mode: Manual", exact: true }),
     ])
       await expect(control).toHaveCount(1)
-    await editInline(page, editor)
+    await editInline(page, editor, files)
     expect(errors).toEqual([])
   })
 })

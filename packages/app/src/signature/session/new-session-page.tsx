@@ -21,6 +21,7 @@ import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
+import type { NewSessionWorktreeMade } from "@/components/prompt-input/submit"
 import { useTabs } from "@/context/tabs"
 import { ONBOARDING_UPDATED_EVENT, readOnboardingFlags } from "@/features/onboarding/onboarding-progress"
 import { displayName } from "@/pages/layout/helpers"
@@ -48,6 +49,9 @@ export function SignatureNewSessionPage(props: {
   /** Where the session starts: "main", "create" or a worktree's folder. */
   worktree: string
   onWorktree: (value: string | undefined) => void
+  /** The first message made its session, or only its worktree (components/prompt-input/submit.ts). */
+  onWorktreeUsed: (draftID: string | undefined) => void
+  onWorktreeMade: NewSessionWorktreeMade
   /** The repository's own folder. */
   root: string
   branch?: string
@@ -256,7 +260,8 @@ export function SignatureNewSessionPage(props: {
           variant="new-session"
           ref={props.ref}
           newSessionWorktree={props.worktree}
-          onNewSessionWorktreeReset={() => props.onWorktree(undefined)}
+          onNewSessionWorktreeReset={props.onWorktreeUsed}
+          onNewSessionWorktreeMade={props.onWorktreeMade}
           onSubmit={() => comments.clear()}
           autoSubmit={props.autoSubmit}
           onAutoSubmit={() => props.onAutoSubmit(undefined)}

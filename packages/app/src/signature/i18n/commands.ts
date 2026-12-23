@@ -37,6 +37,9 @@ export const commands = {
   "vxs.commands.computer.normal": "{{name}} doesn’t work in Quick mode, so this message uses Normal.",
   "vxs.commands.computer.look": "In Plan mode Vector can look at your apps, but not change anything in them.",
   "vxs.commands.cloud.zdr": "Zero data retention is on and the web is off, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.checking": "Checking zero data retention…",
+  "vxs.commands.cloud.unread": "Vector could not read zero data retention, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.again": "Try again",
   "vxs.commands.cloud.cut": "The job got only the start of your message. All of it is still in the message box.",
   "vxs.commands.stays.absent": "/{{command}} isn’t available here.",
 }

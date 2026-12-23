@@ -23,28 +23,32 @@ export function LocalServers() {
     up: {} as Record<string, boolean>,
     stopped: {} as Record<string, boolean>,
   })
-  const [found] = createResource(repository, async (directory) => {
-    const client = sdk().ensureDirSdkContext(directory).client
-    const [manifest, files] = await Promise.all([
-      client.file.read({ path: "package.json" }).then(
-        (result) => result.data,
-        () => undefined,
-      ),
-      client.file.list({ path: "" }).then(
-        (result) => (Array.isArray(result.data) ? result.data : []),
-        () => [],
-      ),
-    ])
-    const text = manifest?.type === "text" ? manifest.content : ""
-    return {
-      directory,
-      servers: devServers(text),
-      manager: packageManager(
-        text,
-        files.map((file) => file.name),
-      ),
-    }
-  })
+  const [found] = createResource(
+    repository,
+    async (directory) => {
+      const client = sdk().ensureDirSdkContext(directory).client
+      const [manifest, files] = await Promise.all([
+        client.file.read({ path: "package.json" }).then(
+          (result) => result.data,
+          () => undefined,
+        ),
+        client.file.list({ path: "" }).then(
+          (result) => (Array.isArray(result.data) ? result.data : []),
+          () => [],
+        ),
+      ])
+      const text = manifest?.type === "text" ? manifest.content : ""
+      return {
+        directory,
+        servers: devServers(text),
+        manager: packageManager(
+          text,
+          files.map((file) => file.name),
+        ),
+      }
+    },
+    { initialValue: undefined },
+  )
   const list = createMemo(() => found.latest?.servers ?? [])
   const key = (server: DevServer) => `${found.latest?.directory}\n${server.script}`
   // The sample draws the board's server as one Vector started, for the board comparison of the web build.

@@ -60,10 +60,7 @@ html[data-shell="signature"] [data-vxs-agents] [data-part="error"] {
 }
 
 /* This board's Open has its chevron 6 px from the edge. */
-html[data-shell="signature"]
-  [data-vxs-agents]
-  [data-vxs-link-row]
-  [data-component="vxs-button"][data-kind="ghost"] {
+html[data-shell="signature"] [data-vxs-agents] [data-vxs-link-row] [data-component="vxs-button"][data-kind="ghost"] {
   height: 24px;
   gap: 4px;
   padding: 0 6px 0 8px;
@@ -122,4 +119,8 @@ html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i[data-status
 html[data-shell="signature"] [data-vxs-agents] [data-part="marks"] i[data-status="failed"] {
   background: var(--vxs-failed);
   box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs-agents] [data-part="before"][data-off] {
+  color: var(--vxs-text-2);
 }

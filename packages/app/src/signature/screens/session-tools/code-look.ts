@@ -3,7 +3,7 @@
 // never sees it.
 import { createMemo } from "solid-js"
 import * as monaco from "monaco-editor"
-import { language } from "monaco-editor/esm/vs/basic-languages/typescript/typescript"
+import { language } from "monaco-editor/esm/vs/basic-languages/typescript/typescript.js"
 import type { MonacoLook } from "@/components/monaco-code-editor"
 import type { DiffMarks } from "./diff-marks"
 

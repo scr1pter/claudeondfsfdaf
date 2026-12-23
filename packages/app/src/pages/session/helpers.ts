@@ -283,3 +283,13 @@ export const createSizing = () => {
 }
 
 export type Sizing = ReturnType<typeof createSizing>
+
+/** A file's path inside the repository; the input itself when it is not in it. Windows drives match in either case. */
+export function repositoryPath(directory: string, input: string) {
+  const plain = (path: string) => path.replace(/\\/g, "/").replace(/^[a-z]:/, (drive) => drive.toUpperCase())
+  const root = plain(directory).replace(/\/+$/, "")
+  const path = plain(input)
+  if (path === root) return ""
+  if (path.startsWith(`${root}/`)) return path.slice(root.length + 1)
+  return input
+}

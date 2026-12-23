@@ -55,9 +55,10 @@ export const settingsSubagents = {
   "vxs.settings.agents.own.range": "A dollar amount above 0.",
   "vxs.settings.agents.workflows": "Workflows",
   "vxs.settings.agents.workflows.text": "A workflow runs many subagents in stages.",
-  "vxs.settings.agents.workflows.open": "Workflows and Vector Playbooks",
-  "vxs.settings.agents.workflows.open.text":
-    "Turn workflows on or off, set their limits and install Playbooks on their own page.",
+  "vxs.settings.agents.workflows.ask": "Wait for my approval",
+  "vxs.settings.agents.workflows.allow": "Start right away",
+  "vxs.settings.agents.workflows.open": "Workflow limits and Vector Playbooks",
+  "vxs.settings.agents.workflows.open.text": "Set what one run may use and install Playbooks on their own page.",
   "vxs.settings.agents.scope.text": "The model for the reviews Vectorscope runs itself, and whether it runs them.",
   "vxs.settings.agents.scope.open": "Vectorscope reviews",
   "vxs.settings.agents.how": "How subagents work",

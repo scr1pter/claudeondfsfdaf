@@ -35,8 +35,8 @@ type Options = ScenarioOptions & {
   engineHands?: { available: boolean; reason?: string; protocol?: number }
   /** A plan with the cloud computer. `refuse` answers Start with a refusal. */
   cloud?: { refuse?: boolean }
-  /** The engine's answer for zero data retention, read again on each request. Left out, the engine has none. */
-  zeroDataRetention?: () => object
+  /** The engine's answer for zero data retention, read again on each request; undefined is a read that failed. Left out, the engine has none. */
+  zeroDataRetention?: () => object | undefined | Promise<object | undefined>
 }
 
 const PROMPT = "Put the five Codium bugs from today’s review into a new note called “Codium bugs” in Notes."
@@ -151,7 +151,10 @@ export default function scenario(options: Options = {}): Scenario {
       if (options.hands) await installFakeComputer(page, options.hands)
       if (options.cloud) await installHosted(page, options.cloud)
       const retention = options.zeroDataRetention
-      if (retention) await page.route(/\/zdr(?:\?|$)/, (route) => json(route, retention()))
+      if (retention) await page.route(/\/zdr(?:\?|$)/, async (route) => {
+        const answer = await retention()
+        return answer ? json(route, answer) : route.abort()
+      })
       await page.route(/\/command(?:\?|$)/, (route) =>
         data(route) ? json(route, [...ENGINE_COMMANDS, ...(options.yours ?? [])]) : route.fallback(),
       )
