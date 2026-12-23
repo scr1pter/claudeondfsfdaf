@@ -1,6 +1,7 @@
 import { Billing } from "@vectordevai/schema/billing"
 import type { Message, SessionContext } from "@vectordevai/sdk/v2/client"
 import { brandProviderName } from "@/utils/provider-brand"
+import { getSessionContext } from "./session-context-metrics"
 
 /** What the engine measured of the session's context (GET /session/:id/context), arranged for the Context tab. */
 
@@ -65,6 +66,25 @@ export function withKnownWindow(info: SessionContext, providers: readonly Provid
 /** The share of the window in use, in whole percent; null when the window is not known. */
 export function contextUsage(info: SessionContext) {
   return info.window ? Math.round((info.tokens / info.window) * 100) : null
+}
+
+/**
+ * The gauge's reading: the engine's measurement, or the messages where there is none. The engine measures its own
+ * session loop only; an agent the desktop app launched answers through another one, which leaves just its messages.
+ */
+export function contextReading(input: {
+  info: SessionContext | undefined
+  messages: Message[]
+  /** The message an undo goes back to: it and what follows are still loaded, but no longer sent. */
+  undone: string | undefined
+  providers: Provider[]
+}) {
+  if (input.info?.last) return measuredContext(input.info, input.providers)
+  const undone = input.undone
+  return getSessionContext(
+    undone ? input.messages.filter((message) => message.id < undone) : input.messages,
+    input.providers,
+  )
 }
 
 /**

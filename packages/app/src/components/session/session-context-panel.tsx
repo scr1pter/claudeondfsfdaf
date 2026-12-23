@@ -22,6 +22,8 @@ export type SessionContextPanelProps = {
   info: SessionContext | undefined
   supported: boolean
   failed: boolean
+  /** The session has requests, but none that Vector measured. */
+  unmeasured: boolean
   onRetry: () => void
   model: string | undefined
   /** A subagent's session: what it was told came from another agent, not from you. */
@@ -69,8 +71,12 @@ export function SessionContextPanel(props: SessionContextPanelProps) {
           </div>
         </Match>
         <Match when={props.info?.state === "empty"}>
-          <p class="vector-context-panel-empty">{language.t("context.parts.empty")}</p>
-          <p class="vector-context-panel-note">{language.t("context.parts.emptyNote")}</p>
+          <p class="vector-context-panel-empty">
+            {language.t(props.unmeasured ? "context.parts.noBreakdown" : "context.parts.empty")}
+          </p>
+          <p class="vector-context-panel-note">
+            {language.t(props.unmeasured ? "context.parts.noBreakdownNote" : "context.parts.emptyNote")}
+          </p>
         </Match>
         <Match when={measured()}>{(info) => <Measured {...props} info={info()} />}</Match>
       </Switch>

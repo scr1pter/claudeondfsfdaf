@@ -593,6 +593,8 @@ export const dict = {
   "context.parts.empty": "Nothing to show yet.",
   "context.parts.emptyNote":
     "After the first reply, this shows what fills the context: the system prompt, rules files, tools, MCP servers and the conversation.",
+  "context.parts.noBreakdown": "No breakdown for this session.",
+  "context.parts.noBreakdownNote": "Vector did not measure this agent's requests. The total is below.",
   "context.parts.loading": "Reading the context",
   "context.parts.failed": "Could not read the context.",
   "context.parts.retry": "Try again",

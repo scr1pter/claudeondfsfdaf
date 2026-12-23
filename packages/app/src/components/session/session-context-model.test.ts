@@ -3,6 +3,7 @@ import type { AssistantMessage, SessionContext } from "@vectordevai/sdk/v2/clien
 import {
   compactChoices,
   contextFormat,
+  contextReading,
   contextRevision,
   contextRows,
   contextUsage,
@@ -83,6 +84,31 @@ describe("largeServers", () => {
     )
     expect(largeServers(info({ groups: [{ key: "system", tokens: 40_000 }] }))).toEqual([])
     expect(largeServers(info({ state: "empty", tokens: 0, window: undefined, groups: [] }))).toEqual([])
+  })
+})
+
+describe("contextReading", () => {
+  const providers = [{ id: "acme", name: "Acme", models: { one: { name: "One", limit: { context: 100_000 } } } }]
+  const messages = [assistant("msg_1", 10_000), assistant("msg_2", 20_000)]
+  const empty = info({ state: "empty", tokens: 0, groups: [], window: undefined, free: undefined })
+  const read = (over: Partial<Parameters<typeof contextReading>[0]>) =>
+    contextReading({ info: undefined, messages, undone: undefined, providers, ...over })
+
+  test("is the measurement where there is one", () => {
+    const last = { messageID: "msg_1", providerID: "acme", modelID: "one", agent: "build", time: 1 }
+    expect(read({ info: info({ last }) })).toMatchObject({ tokens: 40_000, usage: 40 })
+    expect(read({ info: info({ last }), messages: [] })).toMatchObject({ tokens: 40_000, usage: 40 })
+  })
+
+  test("is the messages' while there is none, and for a session the engine did not measure", () => {
+    expect(read({})).toMatchObject({ tokens: 20_010, usage: 20 })
+    expect(read({ info: empty })).toMatchObject({ tokens: 20_010, usage: 20 })
+    expect(read({ info: empty, messages: [] })).toBeUndefined()
+  })
+
+  test("leaves out what an undo took back, which is still loaded", () => {
+    expect(read({ info: empty, undone: "msg_2" })).toMatchObject({ tokens: 10_010 })
+    expect(read({ info: empty, undone: "msg_1" })).toBeUndefined()
   })
 })
 

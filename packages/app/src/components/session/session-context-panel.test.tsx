@@ -88,6 +88,7 @@ function render(over: Partial<SessionContextPanelProps> = {}) {
     info,
     supported: true,
     failed: false,
+    unmeasured: false,
     onRetry: () => calls.push("retry"),
     model: "One",
     subagent: false,
@@ -157,6 +158,9 @@ describe("SessionContextPanel", () => {
       codium: false,
     }
     expect(render({ info: empty }).text()).toContain("Nothing to show yet.")
+    const unmeasured = render({ info: empty, unmeasured: true })
+    expect(unmeasured.text()).toContain("No breakdown for this session.")
+    expect(unmeasured.text()).not.toContain("Nothing to show yet.")
     expect(render({ info: undefined }).host.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe(
       "Reading the context",
     )
