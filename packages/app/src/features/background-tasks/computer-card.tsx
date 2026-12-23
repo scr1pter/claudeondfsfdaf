@@ -186,6 +186,13 @@ function HolderView(props: ComputerCardProps & { card: HolderCard }) {
             {t("computer.action.resume")}
           </button>
         </Show>
+        <Show when={props.card.checkInput && computerState?.checkInput}>
+          {(check) => (
+            <button type="button" class="vector-bg-tasks-computer-button" onClick={() => check()()}>
+              {t("computer.action.checkInput")}
+            </button>
+          )}
+        </Show>
         <Show when={props.card.stop}>
           <button type="button" class="vector-bg-tasks-computer-button" data-variant="stop" onClick={stop}>
             {t("computer.action.stop")}

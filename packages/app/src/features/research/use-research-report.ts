@@ -1,0 +1,128 @@
+import { createMemo, createResource, createSignal } from "solid-js"
+import type { ToolProps } from "@vectordevai/session-ui/message-part"
+import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
+import { showToast } from "@/utils/toast"
+import { downloadResearch, type ReportFormat } from "./report-download"
+import { keepFormatChanges, ownerOnly, reportPath } from "./research-model"
+import { gone } from "./use-research-run"
+
+/** The run behind a research_report row and what its card can do with it. Both looks of the card use it. */
+export function useResearchReport(props: ToolProps) {
+  const sdk = useSDK()
+  const sync = useSync()
+  const [version, setVersion] = createSignal(0)
+  const [busy, setBusy] = createSignal(false)
+  const runID = () => (typeof props.metadata.runID === "string" ? props.metadata.runID : undefined)
+  // Only the newest version of a run's report draws the card; calling research_report again saved a new one.
+  const latest = createMemo(() => {
+    const id = runID()
+    if (!id || !props.sessionID) return true
+    const versions = (sync().data.message?.[props.sessionID] ?? []).flatMap((message) =>
+      (sync().data.part?.[message.id] ?? []).flatMap((part) =>
+        part.type === "tool" &&
+        part.tool === "research_report" &&
+        part.state.status === "completed" &&
+        part.state.metadata?.runID === id &&
+        typeof part.state.metadata?.version === "number"
+          ? [part.state.metadata.version as number]
+          : [],
+      ),
+    )
+    return versions.length === 0 || (props.metadata.version ?? 0) >= Math.max(...versions)
+  })
+  const [detail] = createResource(
+    () => {
+      const id = runID()
+      if (!id || props.status !== "completed" || props.metadata.refused || !latest()) return false
+      return { runID: id, version: version(), client: sdk().client }
+    },
+    (input) => input.client.memory.research.get({ runID: input.runID }, { throwOnError: false }),
+  )
+  const data = () => detail.latest?.data
+  const guest = () => ownerOnly(detail.latest?.response?.status)
+  const act = async (run: () => Promise<unknown>, done: string) => {
+    if (busy()) return
+    setBusy(true)
+    const ok = await run().then(
+      () => true,
+      (error: unknown) => {
+        showToast({
+          title: "That did not work",
+          description: error instanceof Error ? error.message : String(error),
+          variant: "error",
+        })
+        return false
+      },
+    )
+    setBusy(false)
+    if (!ok) return
+    showToast({ title: done })
+    setVersion((value) => value + 1)
+  }
+
+  const exported = async (id: string, format: "markdown" | "json") => {
+    const result = await sdk().client.memory.research.export({ runID: id, format })
+    const body = result.data as unknown
+    return typeof body === "string" ? body : JSON.stringify(body, null, 2)
+  }
+
+  const download = (format: ReportFormat) =>
+    act(async () => {
+      const id = runID()
+      if (!id) return
+      const run = data()?.run
+      await downloadResearch(sdk().client, {
+        runID: id,
+        question: run?.question ?? "research",
+        created: run?.created_at ?? Date.now(),
+        format,
+      })
+    }, "Exported the research")
+
+  const keep = () => {
+    const id = runID()
+    if (!id) return
+    void act(() => sdk().client.memory.research.keep({ runID: id }), "Kept the research in your brain")
+  }
+
+  const save = () => {
+    const run = data()?.run
+    if (!run) return
+    const path = reportPath(run.question, run.created_at)
+    void act(async () => {
+      const content = await exported(run.id, "markdown")
+      await sdk().client.file.write({ directory: sdk().directory, path, content })
+    }, `Saved to ${path}`)
+  }
+
+  const keepFormat = () =>
+    void act(async () => {
+      const client = sdk().client
+      const listed = await client.memory.list({ scope: "personal", filter: "active" })
+      const changes = keepFormatChanges(listed.data?.entries ?? [], data()?.run.plan?.format)
+      if (changes.create) await client.memory.create({ kind: "preference", scope: "personal", text: changes.create })
+      if (changes.update) await client.memory.update({ memoryID: changes.update.id, text: changes.update.text })
+      await Promise.all(changes.supersede.map((change) => client.memory.update(change)))
+    }, "Vector will keep this format for research")
+
+  const forget = () => {
+    const id = runID()
+    if (!id) return Promise.resolve()
+    return act(() => sdk().client.memory.research.forget({ runID: id }), "Forgot this research")
+  }
+
+  return {
+    runID,
+    data,
+    guest,
+    busy,
+    /** The report was saved once, and its run is no longer in the store. */
+    forgotten: () => !detail.loading && gone(detail.latest?.error),
+    download: (format: ReportFormat) => void download(format),
+    keep,
+    save,
+    keepFormat,
+    forget,
+  }
+}

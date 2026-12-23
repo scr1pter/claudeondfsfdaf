@@ -198,7 +198,7 @@ test("flag on: the / list opens above the stack, follows the arrow keys and Esca
   await expect(rows.first()).toHaveAttribute("aria-selected", "true")
   // The editor keeps the focus the whole time.
   await expect(editor).toBeFocused()
-  // As wide as the column and 8 px above everything in it, the work line included.
+  // As wide as the column and above everything in it, the work line included: 7 px, as the Commands board draws it.
   const place = await list.evaluate((el) => {
     const column = el.closest('[data-component="session-composer-region"]')!.getBoundingClientRect()
     const work = document.querySelector('[data-vxs-composer="work"]')!.getBoundingClientRect()
@@ -210,7 +210,7 @@ test("flag on: the / list opens above the stack, follows the arrow keys and Esca
       row: el.querySelector('[role="option"]')!.getBoundingClientRect().height,
     }
   })
-  expect(place).toEqual({ left: 0, width: 0, gap: 8, row: 28 })
+  expect(place).toEqual({ left: 0, width: 0, gap: 7, row: 28 })
   await page.keyboard.press("Escape")
   await expect(list).toHaveCount(0)
   await expect(editor).toHaveAttribute("aria-expanded", "false")
