@@ -166,6 +166,9 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
     .toMatch(/^(complete|needs review)$/)
   const [workspace] = await stand.call<Workspace[]>("/parallel/list", { args: [] })
   expect(JSON.stringify(await engineJSON(`/api/session/${workspace.agentSessionId}/message?limit=20`))).toContain(answer)
+  // The agent can finish before the page has opened its session. A reload then comes back to the session it was launched
+  // from.
+  await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
   await page.reload()
   await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
   await expect(page.getByText(answer)).toBeVisible()
