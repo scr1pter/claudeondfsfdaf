@@ -3,10 +3,11 @@
 // Needs a development server (the board's sample data).
 // Run: bunx playwright test e2e/signature/settings-u37.spec.ts
 import { expect, test, type Page } from "@playwright/test"
+import accountScenario from "../tools/signature-scenarios/account"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/settings-general"
 import { settingsSample } from "../tools/signature-scenarios/settings"
-import { signatureStorage } from "./flag"
+import { seedSignature, signatureStorage } from "./flag"
 
 type Json = Record<string, unknown>
 
@@ -371,4 +372,81 @@ test("Browser: the repository's dev server is listed, and only one Vector starte
   await stop.focus()
   await page.keyboard.press("Enter")
   await expect(stop).toHaveCount(0)
+})
+
+/** Settings › Account with the organizations this account belongs to; what the app asks to switch to is kept. */
+async function account(
+  page: Page,
+  orgs: { orgID: string; orgName: string; accountID: string; active: boolean }[],
+  fails = false,
+) {
+  const switched: Json[] = []
+  const setup = accountScenario({ settings: "account" })
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { storage: setup.storage })
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "*",
+    "access-control-allow-headers": "*",
+  }
+  const answer = (body: unknown) => ({
+    status: 200,
+    headers,
+    contentType: "application/json",
+    body: JSON.stringify(body),
+  })
+  await page.route(/\/experimental\/console\/orgs(?:\?|$)/, (route) => route.fulfill(answer({ enabled: true, orgs })))
+  await page.route(/\/experimental\/console\/switch(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fulfill(answer(true))
+    const body = route.request().postDataJSON() as { orgID: string | null }
+    switched.push(body)
+    if (fails) return route.fulfill({ ...answer({}), status: 500 })
+    orgs.forEach((org) => (org.active = org.orgID === body.orgID))
+    return route.fulfill(answer(true))
+  })
+  const show = async () => {
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page.locator("[data-vxs-sidebar]").waitFor()
+    await page.keyboard.press("F9")
+    await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible()
+  }
+  await page.goto(setup.paths.session)
+  await show()
+  return { switched, show }
+}
+
+test("an account in no organization sees no Organization part", async ({ page }) => {
+  await account(page, [])
+  await expect(page.getByRole("heading", { name: "Delete account" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Organization" })).toHaveCount(0)
+  await expect(page.getByText("Settings from")).toHaveCount(0)
+})
+
+test("an account in an organization chooses whose settings it uses", async ({ page }) => {
+  const { switched, show } = await account(page, [
+    { orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true },
+    { orgID: "org_2", orgName: "Globex", accountID: "acc_1", active: false },
+  ])
+  const select = page.getByRole("button", { name: /^Settings from/ })
+  await expect(select).toContainText("Acme")
+  await select.click()
+  await page.getByRole("menuitemradio", { name: "Personal" }).click()
+  await expect(select).toContainText("Personal")
+  await select.press("Enter")
+  await page.getByRole("menuitemradio", { name: "Globex" }).press("Enter")
+  await expect(select).toContainText("Globex")
+  expect(switched.map((body) => body.orgID)).toEqual([null, "org_2"])
+  await page.reload()
+  await show()
+  await expect(page.getByRole("button", { name: /^Settings from/ })).toContainText("Globex")
+})
+
+test("a switch the server does not confirm says so and keeps what was active", async ({ page }) => {
+  await account(page, [{ orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true }], true)
+  const select = page.getByRole("button", { name: /^Settings from/ })
+  await select.click()
+  await page.getByRole("menuitemradio", { name: "Personal" }).click()
+  await expect(page.getByRole("alert").filter({ hasText: "Vector could not confirm the switch." })).toBeVisible()
+  await expect(select).toContainText("Acme")
 })

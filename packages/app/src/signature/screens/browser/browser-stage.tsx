@@ -3,6 +3,8 @@
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
+import { openSources } from "@/features/research/report-card"
+import { OPEN_SOURCES, type OpenSources } from "@/features/research/research-model"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { handleNotificationClick } from "@/utils/notification-click"
 import { useSignature } from "../../flag"
@@ -30,7 +32,10 @@ function listen() {
     if (event.href) return handleNotificationClick(event.href)
     setReviews(event.contextId)
   })
-  void api.list().then((list) => list.forEach((id) => setWindows(id, "open")), () => undefined)
+  void api.list().then(
+    (list) => list.forEach((id) => setWindows(id, "open")),
+    () => undefined,
+  )
 }
 
 export function BrowserStage() {
@@ -73,6 +78,8 @@ function Main(props: { contextId: string }) {
         }
         if (now !== "back") return
         setWindows(props.contextId, undefined)
+        // Said too when the chat card over the full view kept crashing: there is no chat but the one beside it.
+        setBrowserView(key, "beside")
         beside()
       },
     ),
@@ -82,6 +89,16 @@ function Main(props: { contextId: string }) {
     setReviews(undefined)
     focusAsk()
   })
+  onCleanup(
+    onCopyAsks(key, (act) => {
+      // Only the window the card floats in: a second main window may show this session too.
+      if (act.do !== "pane" || !browserRuns(key)) return
+      if (act.sources) return openSources(act.sources)
+      layout.view().reviewPanel.open()
+      void layout.tabs().open(act.pane)
+      layout.tabs().setActive(act.pane)
+    }),
+  )
   // Another pane, or a closed panel, ends the full view: the page comes back beside the chat.
   createEffect(() => {
     if (!browserRuns(key)) return
@@ -113,6 +130,10 @@ function ChatCard(props: { contextId: string }) {
     if (layout.view().reviewPanel.opened()) layout.view().reviewPanel.close()
     if (layout.view().terminal.opened()) layout.view().terminal.close()
   })
+  const sources = (event: Event) =>
+    askCopies(key, { do: "pane", pane: "sources", sources: (event as CustomEvent<OpenSources>).detail })
+  window.addEventListener(OPEN_SOURCES, sources)
+  onCleanup(() => window.removeEventListener(OPEN_SOURCES, sources))
   const ctx: PanelContext = { ...frame, session: { id: props.contextId, directory: sdk().directory } }
   const browser = createBrowserController({ ctx, contextId: props.contextId, sessionKey: key, watching: true })
   onCleanup(onCopyAsks(key, (act) => (act.do === "review" ? focusAsk() : undefined)))

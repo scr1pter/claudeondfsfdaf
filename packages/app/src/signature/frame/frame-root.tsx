@@ -8,6 +8,7 @@ import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
+import { surface } from "../screens/browser/control-store"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
@@ -59,16 +60,16 @@ export function SignatureFrame() {
   const language = useLanguage()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
-  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${sidebar.column()}px`))
+  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`))
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
   return (
     <>
       <SignatureSidebar />
-      <HiddenSidebarChrome />
+      {surface() ? null : <HiddenSidebarChrome />}
       <SignatureOverlays />
       <SignatureFeeds />
-      <SessionTabs />
+      {surface() ? null : <SessionTabs />}
       <VxsToastRegion label={language.t("vxs.frame.toasts")} />
     </>
   )

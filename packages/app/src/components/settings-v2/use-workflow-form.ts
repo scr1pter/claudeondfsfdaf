@@ -41,16 +41,26 @@ export function useWorkflowForm(props: {
     setSaving(true)
     await props.save(patch).finally(() => setSaving(false))
   }
+  // One after the other, each built from what the one before it saved: "Before a run" picked while workflows are being
+  // turned off would otherwise turn them on again, because both are `permission.workflow`.
+  let last = Promise.resolve()
+  const queue = (build: () => Config | undefined) => {
+    last = last.then(() => {
+      const patch = build()
+      if (patch) return apply(patch)
+    })
+  }
   const toggle = (next: boolean) => {
     if (next === settings().enabled) return
-    props.confirm(
-      `Turn workflows ${next ? "on" : "off"}?`,
-      () => void apply(workflowSwitchPatch(props.config, next, settings().mode)),
+    props.confirm(`Turn workflows ${next ? "on" : "off"}?`, () =>
+      queue(() => workflowSwitchPatch(props.config, next, settings().mode)),
     )
   }
   const pickMode = (mode: WorkflowMode) => {
     if (mode === settings().mode) return
-    props.confirm("Change when workflows ask?", () => void apply(workflowModePatch(props.config, mode)))
+    props.confirm("Change when workflows ask?", () =>
+      queue(() => (settings().enabled ? workflowModePatch(props.config, mode) : undefined)),
+    )
   }
   const save = () => {
     const result = workflowCeilingsPatch(settings().ceilings, draft)

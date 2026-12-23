@@ -12,6 +12,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
+import { AFTER_CLOSE, handFocus } from "../../frame/hand-focus"
 import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
@@ -180,20 +181,36 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       ]
         .filter((node) => !node.querySelector('[role="tooltip"]'))
         .map((node) => node.getBoundingClientRect())
-        .some((box) => box.width > 0 && box.right > page.left && box.left < page.right && box.bottom > page.top && box.top < page.bottom)
+        .some((box) => lies(box, page))
       browser.cover("other", over)
+      browser.cover("toast", [...document.querySelectorAll(TOASTS)].some((node) => lies(node.getBoundingClientRect(), page)))
     }
-    // A popover is placed a moment after it is added.
+    // Toasts come and go inside a region that stays. It may be drawn after this panel, so it is looked for each time.
+    const regions = () =>
+      document
+        .querySelectorAll(TOAST_REGIONS)
+        .forEach((region) => observer.observe(region, { childList: true, subtree: true }))
+    // A popover or a toast is placed a moment after it is added.
     const observer = new MutationObserver(() => {
+      regions()
       requestAnimationFrame(look)
       setTimeout(look, 120)
     })
     observer.observe(document.body, { childList: true })
-    onCleanup(() => observer.disconnect())
+    regions()
+    // The page moves as well: into the full view, back, and with the window.
+    const sizes = new ResizeObserver(look)
+    const viewport = browser.viewport()
+    if (viewport) sizes.observe(viewport)
+    sizes.observe(document.documentElement)
+    onCleanup(() => {
+      observer.disconnect()
+      sizes.disconnect()
+    })
   })
   onCleanup(
     onEscape({
-      active: () => browser.phase() === "driving" && !browser.covered() && !dialog.active,
+      active: () => browser.phase() === "driving" && !browser.menuOver() && !dialog.active,
       stop: browser.stop,
     }),
   )
@@ -409,7 +426,7 @@ function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(
               <CollapseGlyph />
             </Show>
           </Tool>
-          <Tool label={t("vxs.browser.close")} onClick={props.onClose}>
+          <Tool label={t("vxs.browser.close")} onClick={() => handFocus(props.onClose, AFTER_CLOSE)}>
             <CrossGlyph />
           </Tool>
         </Show>
@@ -657,6 +674,11 @@ function Address(props: { browser: BrowserController }) {
   )
 }
 
+const TOAST_REGIONS = '[data-vxs="toast-region"], [data-component="toast-v2-region"], [data-component="toast-region"]'
+const TOASTS = '[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]'
+const lies = (box: DOMRect, page: DOMRect) =>
+  box.width > 0 && box.right > page.left && box.left < page.right && box.bottom > page.top && box.top < page.bottom
+
 const stopTitle = (browser: BrowserController) =>
   browser.t(browser.phase() === "driving" ? "vxs.browser.stop.key" : "vxs.browser.stop")
 
@@ -741,7 +763,7 @@ function RunControls(props: { browser: BrowserController }) {
   return (
     <div role="group" aria-label={t("vxs.browser.who")} title={props.browser.who()} data-vxs-part="browser-run">
       <span role="status" data-slot="said">
-        {props.browser.who()}
+        {props.browser.said()}
       </span>
       <Switch>
         <Match when={phase() === "waiting"}>

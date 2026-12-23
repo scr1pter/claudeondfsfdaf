@@ -172,6 +172,21 @@ test("Close ends at a page even when a step back stays on the same Settings page
   await expect(page).not.toHaveURL(/\/place\//)
 })
 
+test("Close goes back to the session however slowly the engine answers", async ({ page }) => {
+  await open(page)
+  const visited: string[] = []
+  page.on("framenavigated", (frame) => frame === page.mainFrame() && visited.push(new URL(frame.url()).pathname))
+  await page.route(/^http:\/\/127\.0\.0\.1:4096\//, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await route.fallback()
+  })
+  await root(page).getByRole("button", { name: "Close settings" }).click()
+  await expect(root(page)).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  await expect(page).toHaveURL(/\/session\//)
+  expect(visited).not.toContain("/")
+})
+
 test("opened with nothing focused, the page takes the focus", async ({ page }) => {
   await open(page)
   await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
@@ -189,6 +204,34 @@ test("Close gives the focus back: to what opened Settings, or to the message box
   await root(page).getByRole("button", { name: "Close settings" }).click()
   await expect(root(page)).toHaveCount(0)
   await expect(opener).toBeFocused()
+})
+
+// Account's sections wait for the desktop app's answer, which can take longer than any fixed wait.
+const late = (page: Page) =>
+  page.locator('[data-vxs-settings="content"]').evaluate((node) => {
+    const section = document.createElement("div")
+    section.dataset.section = "late"
+    section.style.cssText = "margin-top: 2000px; height: 2000px"
+    section.innerHTML = '<h2 tabindex="-1">Late</h2>'
+    node.append(section)
+  })
+const scrolled = (page: Page) => page.locator('[data-vxs-settings="content"]').evaluate((node) => node.scrollTop)
+
+test("a linked section that comes late is still shown", async ({ page }) => {
+  await open(page, { settings: "shortcuts/late" })
+  await page.waitForTimeout(5500)
+  await late(page)
+  await expect(page.getByRole("heading", { name: "Late" })).toBeFocused()
+  expect(await scrolled(page)).toBeGreaterThan(1000)
+})
+
+test("a linked section that comes after the person moved on does not move the page", async ({ page }) => {
+  await open(page, { settings: "shortcuts/late" })
+  await search(page).click()
+  await late(page)
+  await page.waitForTimeout(300)
+  await expect(search(page)).toBeFocused()
+  expect(await scrolled(page)).toBe(0)
 })
 
 test("the frame does not overflow sideways at the sidebar's narrowest and widest", async ({ page }) => {

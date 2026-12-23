@@ -8,7 +8,7 @@ import { List } from "@vectordevai/ui/list"
 import { useMutation } from "@tanstack/solid-query"
 import { showToast } from "@/utils/toast"
 import { useNavigate } from "@solidjs/router"
-import { createEffect, createMemo, createResource, onCleanup, Show } from "solid-js"
+import { batch, createEffect, createMemo, createResource, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ServerHealthIndicator, ServerRow } from "@/components/server/server-row"
 import { ServerFormActions, ServerFormFields } from "@/components/server/server-form"
@@ -254,7 +254,12 @@ export function useServerManagementController(options: { onSelect?: () => void; 
         return
       }
       if (normalized === input.original.http.url) {
-        server.add(conn)
+        const active = server.key
+        // add() makes the server the current one, which an edit does not ask for.
+        batch(() => {
+          server.add(conn)
+          server.setActive(active)
+        })
       } else {
         replaceServer(input.original, conn)
       }

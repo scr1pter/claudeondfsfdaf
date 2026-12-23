@@ -111,3 +111,14 @@ test("a repository's Clear notifications clears its own server's marks", async (
   await expect(page.getByRole("button", { name: /Failed: Checks failed|, unread$/ })).toHaveCount(0)
   expect(await page.evaluate((key) => localStorage.getItem(key), BOX_MARKS)).toContain('"viewed":false')
 })
+
+test("Mark all read reads this computer's marks, not the other server's", async ({ page }) => {
+  await open(page)
+  await go(page, box, "ses_box")
+  await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+  await page.locator('[data-vxs-part="tree-host-head"]').first().hover()
+  await page.locator('[data-component="vxs-tree-view"]').first().click()
+  await page.getByRole("menuitem", { name: "Mark all read" }).click()
+  await expect(page.getByRole("button", { name: /Failed: Checks failed|, unread$/ })).toHaveCount(0)
+  expect(await page.evaluate((key) => localStorage.getItem(key), BOX_MARKS)).toContain('"viewed":false')
+})

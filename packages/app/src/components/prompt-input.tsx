@@ -82,6 +82,7 @@ import {
   showZdrRefusal,
   type FollowupDraft,
   type ForegroundHold,
+  type NewSessionWorktreeMade,
 } from "./prompt-input/submit"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { isLive } from "@/features/background-tasks/subagent-model"
@@ -176,6 +177,8 @@ export type PromptInputSubmission = {
   abort: (scope?: StopScope) => Promise<void> | void
   /** `alternate`: Alt+Enter flips Steer and Queue for this one message. */
   handleSubmit: (event: Event, options?: { alternate?: boolean }) => Promise<void> | void
+  /** The first message of a new session is on its way: Send is busy and takes no other. */
+  sending?: () => boolean
 }
 
 export type PromptInputControls = {
@@ -255,7 +258,8 @@ export interface PromptInputProps {
   controls: PromptInputControls
   ref?: (el: HTMLDivElement) => void
   newSessionWorktree?: string
-  onNewSessionWorktreeReset?: () => void
+  onNewSessionWorktreeReset?: (draftID: string | undefined) => void
+  onNewSessionWorktreeMade?: NewSessionWorktreeMade
   /** Whether a message sent now queues instead of steering; `alternate` is Alt+Enter, which flips the mode. */
   shouldQueue?: (alternate: boolean) => boolean
   queueWhileBlocked?: () => boolean
@@ -1994,6 +1998,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       setPopover: (popover) => setStore("popover", popover),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
+      onNewSessionWorktreeMade: props.onNewSessionWorktreeMade,
       shouldQueue: props.shouldQueue,
       queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
       onQueue: (draft) => {
@@ -2069,6 +2074,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     })
   const { abort } = submission
+  const sending = () => submission.sending?.() === true
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
     if (!needs) return submission.handleSubmit(event, options)
@@ -2570,7 +2576,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
             send={{
               kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
-              disabled: (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              disabled: sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              busy: sending(),
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
             }}
@@ -2933,7 +2940,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => void openZdrSettings()}
+                      onOpen={() => openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -2995,7 +3002,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={(!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    aria-busy={sending() || undefined}
                     tabIndex={store.mode === "normal" ? undefined : -1}
                     icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                     variant="primary"
@@ -3204,7 +3212,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={(!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      aria-busy={sending() || undefined}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                       variant="primary"
@@ -3363,7 +3372,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => void openZdrSettings()}
+                          onOpen={() => openZdrSettings()}
                         />
                       </Show>
                     </Show>
@@ -3380,7 +3389,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             message={message()}
             ready={readyNow(zdr.status(), selectedKey())}
             onUse={useZdrModel}
-            onSettings={() => void openZdrSettings()}
+            onSettings={() => openZdrSettings()}
           />
         )}
       </Show>
