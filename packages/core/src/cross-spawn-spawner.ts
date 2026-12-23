@@ -241,7 +241,7 @@ export function captureOutput(proc: Pick<NodeChildProcess.ChildProcess, "stdout"
 // command line is the shell tool's, which the sandbox wraps.
 function program(command: ChildProcess.StandardCommand, opts: NodeChildProcess.SpawnOptions) {
   if (command.command !== "git" || opts.shell || ProcessIsolation.required())
-    return { file: command.command, args: command.args }
+    return { file: command.command, args: command.args, env: opts.env }
   const cwd = typeof opts.cwd === "string" ? opts.cwd : process.cwd()
   // As cross-spawn looks a name up: on the child's PATH, or this process's where the child has none.
   const search = opts.env?.PATH ?? opts.env?.Path ?? process.env.PATH ?? process.env.Path
@@ -251,9 +251,9 @@ function program(command: ChildProcess.StandardCommand, opts: NodeChildProcess.S
       code: "ENOENT",
       syscall: "spawn git",
     })
-  const refused = GitGuard.refusal(command.args, cwd)
-  if (refused !== undefined) throw new GitGuard.Refused(refused)
-  return { file: git, args: GitGuard.args(command.args) }
+  const guarded = GitGuard.start(command.args, cwd, opts.env ?? process.env)
+  if (guarded.refused !== undefined) throw new GitGuard.Refused(guarded.refused)
+  return { file: git, args: guarded.args, env: guarded.env }
 }
 
 export const make = Effect.gen(function* () {
@@ -459,9 +459,13 @@ export const make = Effect.gen(function* () {
         const selected = ProcessIsolation.launch(started.file, started.args, {
           cwd: typeof opts.cwd === "string" ? opts.cwd : undefined,
           shell: opts.shell,
-          env: opts.env,
+          env: started.env,
         })
-        return { ...selected, options: { shell: selected.shell }, cancellation: "process-group" as const }
+        return {
+          ...selected,
+          options: { shell: selected.shell, env: started.env },
+          cancellation: "process-group" as const,
+        }
       },
       catch: (error) => toPlatformError("spawn", toError(error), command),
     })

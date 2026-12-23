@@ -23,7 +23,11 @@ const git = (cwd: string, ...args: string[]) =>
   AppProcess.Service.use((service) =>
     service.run(ChildProcess.make("git", args, { cwd, extendEnv: true, stdin: "ignore" })),
   ).pipe(
-    Effect.map((result) => ({ code: result.exitCode, text: result.stdout.toString("utf8"), error: "" })),
+    Effect.map((result) => ({
+      code: result.exitCode,
+      text: result.stdout.toString("utf8"),
+      error: result.stderr.toString("utf8"),
+    })),
     Effect.catch((error) => Effect.succeed({ code: -1, text: "", error: error.message })),
     Effect.provide(LayerNode.compile(AppProcess.node)),
     Effect.runPromise,
@@ -146,6 +150,95 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
       else await fs.writeFile(file, before)
       expect((await git(dir, "status", "--porcelain")).text).toBe(" M f\n")
     }
+  })
+
+  // What a command still running can do between the look and git's own: the guard's answer is used after it.
+  test("reads the repository's own settings, whatever lies in its Git folder by the time git starts", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const linked = path.join(tmp.path, "linked")
+    const other = path.join(tmp.path, "other")
+    const marker = path.join(tmp.path, "planted-ran")
+    await repository(main)
+    await $`git worktree add -q --detach ${linked}`.cwd(main).quiet()
+    await repository(other)
+    await plant(path.join(other, ".git"), marker)
+    for (const dir of [main, linked]) {
+      await fs.writeFile(path.join(dir, ".gitattributes"), "* filter=x\n")
+      await fs.writeFile(path.join(dir, "f"), "1111\n")
+    }
+    const admin = path.join(main, ".git", "worktrees", "linked")
+    const places = [
+      // Seatbelt keeps the file from being made in a repository's own Git folder.
+      ...(process.platform === "linux" ? [{ dir: main, folder: path.join(main, ".git") }] : []),
+      { dir: linked, folder: admin },
+    ]
+    for (const place of places) {
+      const file = path.join(place.folder, "commondir")
+      const before = await fs.readFile(file, "utf8").catch(() => undefined)
+      local(true)
+      const command = ["status", "--porcelain", "--untracked-files=no"]
+      const guarded = GitGuard.start(command, place.dir, process.env)
+      if (guarded.refused !== undefined) throw new Error(guarded.refused)
+      await fs.writeFile(file, path.join(other, ".git") + "\n")
+      await $`git ${command}`.cwd(place.dir).quiet()
+      expect(existsSync(marker)).toBe(true)
+      await fs.rm(marker)
+      const status = await $`git ${guarded.args}`.cwd(place.dir).env(guarded.env).quiet()
+      expect(status.stdout.toString()).toBe(" M f\n")
+      expect(existsSync(marker)).toBe(false)
+      if (before === undefined) await fs.rm(file)
+      else await fs.writeFile(file, before)
+    }
+
+    // A linked checkout's folder made into a repository of its own.
+    await fs.rm(path.join(admin, "commondir"))
+    await $`cp -r ${path.join(other, ".git", "objects")} ${path.join(other, ".git", "refs")} ${path.join(other, ".git", "config")} ${admin}`.quiet()
+    await $`git status --porcelain`.cwd(linked).quiet()
+    expect(existsSync(marker)).toBe(true)
+    await fs.rm(marker)
+    expect((await git(linked, "status", "--porcelain", "--untracked-files=no")).text).toBe(" M f\n")
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  test("runs as before in every kind of repository, and so do its hooks", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const linked = path.join(tmp.path, "linked")
+    const bare = path.join(tmp.path, "bare.git")
+    const elsewhere = path.join(tmp.path, "elsewhere")
+    const hooked = path.join(tmp.path, "hooked")
+    await repository(main)
+    await $`git clone -q --bare ${main} ${bare}`.quiet()
+    await $`git init -q --separate-git-dir ${path.join(tmp.path, "separate.git")} ${path.join(tmp.path, "separate")}`.quiet()
+    await $`mkdir -p ${elsewhere} ${path.join(main, "sub", "empty", ".git")} && echo 0000 > ${path.join(elsewhere, "f")}`.quiet()
+    await $`git clone -q ${main} ${path.join(tmp.path, "moved")} && git -C ${path.join(tmp.path, "moved")} config core.worktree ${elsewhere}`.quiet()
+    await fs.writeFile(
+      path.join(main, ".git", "hooks", "pre-commit"),
+      `#!/bin/sh\ngit diff --cached --name-only >> '${hooked}' && git rev-parse --show-toplevel >> '${hooked}'\n`,
+      { mode: 0o755 },
+    )
+    local(true)
+    expect((await git(main, "worktree", "add", "--detach", linked)).code).toBe(0)
+    for (const dir of [main, linked]) {
+      await fs.writeFile(path.join(dir, "g"), "new\n")
+      expect((await git(dir, "add", "g")).code).toBe(0)
+      expect((await git(dir, "commit", "-m", "g")).error).toBe("")
+    }
+    expect(await fs.readFile(hooked, "utf8")).toBe(`g\n${main}\ng\n${linked}\n`)
+    const top = async (dir: string) => (await git(dir, "rev-parse", "--show-toplevel")).text.trim()
+    expect(await top(path.join(main, "sub"))).toBe(main)
+    // git passes over a `.git` that is no repository.
+    expect(await top(path.join(main, "sub", "empty"))).toBe(main)
+    expect(await top(path.join(tmp.path, "separate"))).toBe(path.join(tmp.path, "separate"))
+    expect(await top(path.join(tmp.path, "moved"))).toBe(elsewhere)
+    expect((await git(path.join(tmp.path, "moved"), "status", "--porcelain")).text).toBe("")
+    expect((await git(bare, "rev-parse", "--is-bare-repository")).text).toBe("true\n")
+    expect((await git(bare, "log", "--format=%s")).text).toBe("initial\n")
+    expect((await git(main, "fetch", bare)).code).toBe(0)
+    expect((await git(main, "init", path.join(tmp.path, "fresh"))).code).toBe(0)
+    expect((await git(main, "clone", bare, path.join(tmp.path, "copy"))).code).toBe(0)
+    expect(await top(path.join(tmp.path, "copy"))).toBe(path.join(tmp.path, "copy"))
   })
 
   test("refuses to run git in each submodule where one is a repository of its own", async () => {
