@@ -2212,16 +2212,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
-            where={
-              props.where ?? (
-                <SignatureWhere
-                  newSession={newSession()}
-                  computer={cloudComputer}
-                  prompt={delegationPromptText}
-                  onDone={restoreFocus}
-                />
-              )
-            }
+            where={props.where ?? <SignatureWhere computer={cloudComputer} prompt={delegationPromptText} />}
           />
         </Match>
         <Match when={props.controls.newLayoutDesigns}>

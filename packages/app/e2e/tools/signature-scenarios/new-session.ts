@@ -1,11 +1,11 @@
 // New session's data (U14). Chat view=new: the sidebar sample with the open repository on `main`, which is what the
 // board's branch chip and tree draw on this screen. Onboarding step=welcome: `first`, a computer with no project and
-// no model yet. The states no board draws have an option each: an engine that stopped answering, a project with a very
-// long name, and a repository that is not under version control.
+// no model yet. The states no board draws have an option each: an engine that stopped answering, and a project with a
+// very long name.
 
 import type { Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { projects, type Scenario, type ScenarioOptions } from "./base"
+import { NOW, projects, type Scenario, type ScenarioOptions } from "./base"
 import sidebarScenario from "./sidebar"
 import { SIM_ID } from "./simulator"
 
@@ -15,6 +15,10 @@ export const LONG = "the-quarterly-reporting-pipeline-and-everything-that-hangs-
 export type NewSessionOptions = ScenarioOptions & {
   /** Nothing connected and no project: the first run. */
   first?: boolean
+  /** The first run with a model connected and a project open: the third step is next. */
+  setup?: boolean
+  /** Projects are known, but the draft is in the home folder, so none is chosen. */
+  home?: boolean
   /** The engine answers nothing about its health. */
   offline?: boolean
   /** The open project has a very long name, and five more follow it. */
@@ -36,7 +40,7 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
   const inner = sidebarScenario({ ...options, header: true, without: [SIM_ID] })
   const open = projects[0]!
   const long = `${HOME}/${LONG}`
-  const directory = options.first ? HOME : options.long ? long : open.directory
+  const directory = options.first || options.home ? HOME : options.long ? long : open.directory
   const list = options.first
     ? []
     : options.long
@@ -64,6 +68,7 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         projects: { local: list.map((worktree, index) => ({ worktree, expanded: index < 2 })) },
         lastProject: list[0] ? { local: list[0] } : {},
       }),
+      ...(options.setup ? { "vector.onboarding.v1": JSON.stringify({}) } : {}),
       ...(options.first
         ? {
             // A first run: no checklist answer, no model picked before, no plan.
@@ -98,6 +103,25 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
           ? json(route, { state: asked, config: asked, worktree: asked, directory: asked, home: HOME })
           : route.fallback()
       })
+      if (options.long) {
+        const record = (worktree: string, id: string) => ({
+          id,
+          worktree,
+          vcs: "git",
+          time: { created: NOW, updated: NOW },
+          sandboxes: [],
+        })
+        const others = [record(long, "proj_long"), record(`${HOME}/notes`, "proj_notes")]
+        await page.route(/\/project\/current(?:\?|$)/, (route) => {
+          const item = others.find((project) => project.worktree === folder(route))
+          return data(route) && item ? json(route, item) : route.fallback()
+        })
+        await page.route(/\/project(?:\?|$)/, (route) =>
+          data(route)
+            ? json(route, [...projects.map((item) => record(item.directory, item.id)), ...others])
+            : route.fallback(),
+        )
+      }
       if (options.first) {
         await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))

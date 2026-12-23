@@ -365,7 +365,10 @@ html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="detail"] {
   overflow-wrap: anywhere;
 }
 
-html[data-shell="signature"] [data-vxs-part="setup"] li[data-state="locked"] :is([data-slot="title"], [data-slot="detail"]) {
+html[data-shell="signature"]
+  [data-vxs-part="setup"]
+  li[data-state="locked"]
+  :is([data-slot="title"], [data-slot="detail"]) {
   color: var(--vxs-text-3);
 }
 

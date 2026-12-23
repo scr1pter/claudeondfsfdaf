@@ -145,11 +145,9 @@ export function SignatureNewSessionPage(props: {
           waiting.draft = search.draftId
         },
       }
-    if (need === "server")
-      return { tip: language.t("vxs.new.offline.title"), open: () => offline()?.onReconnect() }
+    if (need === "server") return { tip: language.t("vxs.new.offline.title"), open: () => offline()?.onReconnect() }
     if (need === "model" && noModels()) return { tip: language.t("vxs.new.need.connect"), open: () => void connect() }
-    if (need === "model")
-      return { tip: language.t("vxs.new.need.model"), open: () => command.trigger("model.choose") }
+    if (need === "model") return { tip: language.t("vxs.new.need.model"), open: () => command.trigger("model.choose") }
     return undefined
   })
 
@@ -176,10 +174,7 @@ export function SignatureNewSessionPage(props: {
   const tryTask = () => {
     const text = language.t("vxs.new.setup.task.prompt")
     if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open: true }))
-      return void tabs.newDraft(
-        { server: ServerConnection.key(serverSDK().server), directory: sdk().directory },
-        text,
-      )
+      return void tabs.newDraft({ server: ServerConnection.key(serverSDK().server), directory: sdk().directory }, text)
     prompt.set(handoffPrompt({ text, send: false }), text.length)
     props.onDone()
   }

@@ -40,6 +40,5 @@ export const newSession = {
   "vxs.new.setup.task.title": "Try a safe first task",
   "vxs.new.setup.task.detail": "Vector reads the project and explains it without changing files.",
   "vxs.new.setup.task.action": "Try it",
-  "vxs.new.setup.task.prompt":
-    "Look through this repository and explain how it is organised. Don’t change any files.",
+  "vxs.new.setup.task.prompt": "Look through this repository and explain how it is organised. Don’t change any files.",
 }

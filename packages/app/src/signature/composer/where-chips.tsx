@@ -17,7 +17,7 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
-import { createPromptProjectController, type PromptProjectController } from "@/components/prompt-project-selector"
+import type { PromptProjectController } from "@/components/prompt-project-selector"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
@@ -28,7 +28,6 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { DialogRunOnCloudComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
-import { createPromptProjectControls } from "@/pages/session/composer/session-composer-controls"
 import { ChipMenuRadioItem } from "./chip-menu"
 import { useChipRow } from "./chip-row"
 
@@ -205,6 +204,20 @@ export function ProjectChip() {
   )
 }
 
+/** The arrow keys walk the picker from the search field down its rows and round again; Enter picks the row in focus. */
+function moveInPicker(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+  const stops = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(
+      '[data-slot="search"], [data-component="vxs-picker-row"]:not(:disabled)',
+    ),
+  ]
+  const at = stops.findIndex((stop) => stop === document.activeElement)
+  const step = event.key === "ArrowDown" ? 1 : -1
+  event.preventDefault()
+  stops[at === -1 && step === -1 ? stops.length - 1 : (at + step + stops.length) % stops.length]?.focus()
+}
+
 /** A new session's project: the chip opens the picker, with search, every known project and the two ways to add one. */
 export function ProjectPickerChip(props: {
   controller: PromptProjectController
@@ -261,6 +274,7 @@ export function ProjectPickerChip(props: {
         data-vxs-chips="projects"
         data-empty={empty() ? "" : undefined}
         aria-label={language.t("vxs.composer.project.choose")}
+        onKeyDown={moveInPicker}
       >
         <Show when={!empty()}>
           <input
@@ -507,7 +521,11 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
         />
         <For each={rows.places()}>
           {(folder) => (
-            <Row checked={rows.place() === folder} label={getFilename(folder)} pick={() => props.start.onChange(folder)} />
+            <Row
+              checked={rows.place() === folder}
+              label={getFilename(folder)}
+              pick={() => props.start.onChange(folder)}
+            />
           )}
         </For>
         <Row
@@ -520,42 +538,12 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
   )
 }
 
-/** The where group PromptInput shows by default: host and project, plus the branch on a new session. */
-export function SignatureWhere(props: {
-  newSession: boolean
-  computer: HostedComputer
-  prompt: () => string
-  onDone: () => void
-}) {
-  return (
-    <Show
-      when={props.newSession}
-      fallback={
-        <>
-          <HostChip computer={props.computer} prompt={props.prompt} />
-          <ProjectChip />
-        </>
-      }
-    >
-      <NewSessionWhere onDone={props.onDone} />
-    </Show>
-  )
-}
-
-function NewSessionWhere(props: { onDone: () => void }) {
-  const sdk = useSDK()
-  const sync = useSync()
-  const serverSync = useServerSync()
-  const controller = createPromptProjectController({
-    controls: createPromptProjectControls(),
-    onDone: () => props.onDone(),
-  })
-  const branch = createMemo(() => serverSync().child(sync().project?.worktree ?? sdk().directory)[0].vcs?.branch)
+/** The where group a session's composer shows by itself. A new session passes its own chips (new-session-page.tsx). */
+export function SignatureWhere(props: { computer: HostedComputer; prompt: () => string }) {
   return (
     <>
-      <HostChip />
-      <ProjectPickerChip controller={controller} />
-      <Show when={controller.selected() ? branch() : undefined}>{(name) => <BranchChip branch={name()} />}</Show>
+      <HostChip computer={props.computer} prompt={props.prompt} />
+      <ProjectChip />
     </>
   )
 }
