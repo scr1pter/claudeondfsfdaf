@@ -12,3 +12,5 @@
 @import "./composer/docks.css";
 @import "./composer/docks-session.css";
 @import "./composer/spend-stop.css";
+@import "./settings/settings.css";
+@import "./screens/browser/browser.css";
