@@ -257,7 +257,7 @@ html[data-shell="signature"] [data-vxs-code-editor] {
 html[data-shell="signature"] [data-vxs-part="editor-sidebar"] {
   position: relative;
   flex: none;
-  max-width: 34%;
+  max-width: 40%;
   min-width: 0;
   height: 100%;
   display: flex;

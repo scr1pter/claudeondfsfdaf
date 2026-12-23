@@ -319,6 +319,11 @@ async function terminals(page: Page) {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith("/connect-token")) return json(route, { ticket: "gate" })
     const id = path.split("/")[2]
+    if (!id && route.request().method() === "POST") {
+      const made = { ...listed[0]!, id: `pty_new${listed.length}`, title: "Terminal 2" }
+      listed.push(made)
+      return json(route, made)
+    }
     return json(route, id ? listed.find((item) => item.id === id) : listed)
   })
   await page.routeWebSocket(/\/pty\/[^/]+\/connect/, (socket) => {

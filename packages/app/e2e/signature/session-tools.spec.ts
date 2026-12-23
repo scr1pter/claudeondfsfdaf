@@ -60,6 +60,8 @@ test("the header's switches: Vector Tab, follow, Explorer, agent column, and the
   await tab.focus()
   await page.keyboard.press("Space")
   await expect(tab).toHaveAttribute("aria-checked", "false")
+  await tab.click()
+  await expect(tab).toHaveAttribute("aria-checked", "true")
 
   await header(page).getByRole("button", { name: "Stop following the agent" }).click()
   await expect(header(page).getByText("Following Vector")).toHaveCount(0)
@@ -109,6 +111,9 @@ test("the Explorer works by keyboard, and the file tabs open, move and close", a
   await expect(second).toBeFocused()
   await page.keyboard.press("Delete")
   await expect(second).toHaveCount(0)
+  await row(page, `${FEATURE}/pull-requests.tsx`).click()
+  await second.click({ button: "middle" })
+  await expect(second).toHaveCount(0)
   await files(page).getByRole("button", { name: "Close ai-review.ts" }).click()
   await expect(files(page)).toHaveCount(0)
   await expect(editor(page).getByText("Open a file to begin")).toBeVisible()
@@ -149,7 +154,13 @@ test("Problems lists what is wrong in the open file, jumps to it and can ignore 
 test("an agent's copy: the note on the shared file, watching it, and the way back to your version", async ({ page }) => {
   await openEditor(page)
   await page.locator('[data-vxs-part="editor-live-row"]').getByRole("button", { name: /Swarm worker 2/ }).click()
-  await expect(editor(page).getByText("Agent's copy, read-only")).toBeVisible()
+  const copy = editor(page).getByText("Agent's copy, read-only")
+  await expect(copy).toBeVisible()
+  await editor(page).getByRole("button", { name: "Stop watching Swarm worker 2" }).click()
+  await expect(copy).toHaveCount(0)
+  await expect(files(page).getByRole("tab", { name: "ai-review.ts" })).toHaveAttribute("aria-selected", "true")
+  await page.locator('[data-vxs-part="editor-live-row"]').getByRole("button", { name: /Swarm worker 2/ }).click()
+  await expect(copy).toBeVisible()
   await editor(page).getByRole("button", { name: "Open your version" }).click()
   await expect(files(page).getByRole("tab", { name: "menu.tsx" })).toHaveAttribute("aria-selected", "true")
   await expect(
@@ -173,7 +184,7 @@ test("typing marks the file unsaved; Edit with Vector opens on its shortcut and 
   await expect(field).toHaveCount(0)
 })
 
-test("both column edges resize with the arrow keys", async ({ page }) => {
+test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {
   await openEditor(page)
   const explorer = editor(page).getByRole("complementary", { name: "Code editor sidebar" })
   const before = await explorer.evaluate((node) => (node as HTMLElement).offsetWidth)
@@ -184,6 +195,20 @@ test("both column edges resize with the arrow keys", async ({ page }) => {
   await page.getByRole("separator", { name: "Resize the agent column" }).focus()
   await page.keyboard.press("ArrowLeft")
   await expect.poll(() => column.evaluate((node) => (node as HTMLElement).offsetWidth)).toBeGreaterThan(338)
+
+  const drag = async (name: string, by: number) => {
+    const edge = (await page.getByRole("separator", { name }).boundingBox())!
+    await page.mouse.move(edge.x + edge.width / 2, 400)
+    await page.mouse.down()
+    await page.mouse.move(edge.x + edge.width / 2 + by, 400, { steps: 4 })
+    await page.mouse.up()
+  }
+  const widths = () =>
+    Promise.all([explorer, column].map((item) => item.evaluate((node) => (node as HTMLElement).offsetWidth)))
+  const [left, right] = await widths()
+  await drag("Resize the Explorer", 40)
+  await drag("Resize the agent column", -40)
+  await expect.poll(widths).toEqual([left! + 40, right! + 40])
 })
 
 test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", async ({ page }) => {
@@ -221,6 +246,14 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await terminalTabs(page).nth(2).click({ button: "right" })
   await page.getByRole("menuitem", { name: "Close" }).click()
   await expect(terminalTabs(page)).toHaveCount(2)
+  await terminals(page).getByRole("button", { name: "New terminal" }).click()
+  await expect(terminalTabs(page)).toHaveCount(3)
+  await expect(terminalTabs(page).nth(2)).toHaveAttribute("aria-selected", "true")
+  await terminalTabs(page).nth(2).focus()
+  await page.keyboard.press("Delete")
+  await expect(terminalTabs(page)).toHaveCount(2)
+  await terminals(page).getByRole("button", { name: "Close web" }).click()
+  await expect(terminalTabs(page)).toHaveCount(1)
   await terminals(page).getByRole("button", { name: "Hide terminal" }).click()
   await expect(terminals(page)).toHaveAttribute("aria-hidden", "true")
 })
