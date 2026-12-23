@@ -645,7 +645,7 @@ html[data-shell="signature"] .vxs-tasks-agents [data-col="tokens"] {
   width: 54px;
 }
 html[data-shell="signature"] .vxs-tasks-agents [data-col="time"] {
-  width: 48px;
+  width: 40px;
 }
 html[data-shell="signature"] .vxs-tasks-agents :is(th, td) {
   padding: 4px 0 4px 6px;
@@ -672,8 +672,6 @@ html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-agent {
   align-items: flex-start;
   gap: 5px;
   max-width: 100%;
-  min-height: 24px;
-  margin-bottom: -10px;
   color: var(--vxs-text);
 }
 html[data-shell="signature"] .vxs-tasks-agent > :last-child {
@@ -694,6 +692,26 @@ html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-more {
 }
 html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-more:hover {
   color: var(--vxs-text);
+}
+
+/* The row is 22 px tall; the name can be pressed over 24. */
+html[data-shell="signature"] .vxs-tasks-agents tbody td:first-child {
+  overflow: visible;
+}
+html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-agent {
+  position: relative;
+}
+html[data-shell="signature"] .vxs-tasks-agent::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+html[data-shell="signature"] .vxs-tasks-agents td[data-details] {
+  padding: 0;
+}
+html[data-shell="signature"] .vxs-tasks-agents td[data-quiet] .vector-bg-tasks-activity,
+html[data-shell="signature"] .vxs-tasks-agents td[data-asked] .vector-bg-tasks-waiting {
+  display: none;
 }
 
 /* Today's agent details inside the table: links are 28 px tall, underlined, never pills. */

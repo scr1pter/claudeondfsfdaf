@@ -302,6 +302,9 @@ export function Answer(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
           {t("backgroundTasks.waiting.answer")}
         </VxsButton>
       </div>
+      <Show when={!question() && waiting()?.summary}>
+        {(summary) => <p class="vxs-tasks-desc">{summary()}</p>}
+      </Show>
       <Show when={state.open && question()}>
         {(asked) => (
           <div class="vxs-tasks-question" role="group" aria-label={asked().text}>
@@ -380,10 +383,16 @@ function PhaseBlock(props: {
 /** Keeps the shown agents' sessions loaded while their rows are on screen. */
 function HeldTable(props: { name: string; agents: readonly TaskAgent[]; tasks: BackgroundTasks }) {
   props.tasks.hold(() => props.agents)
-  return <AgentTable {...props} />
+  return <AgentTable {...props} asked />
 }
 
-function AgentTable(props: { name: string; agents: readonly TaskAgent[]; tasks: BackgroundTasks }) {
+function AgentTable(props: {
+  name: string
+  agents: readonly TaskAgent[]
+  tasks: BackgroundTasks
+  /** The questions of these agents already have their row above the table. */
+  asked?: boolean
+}) {
   const language = useLanguage()
   const [all, setAll] = createSignal(false)
   const rows = () => (all() ? props.agents : props.agents.slice(0, MAX_ROWS))
@@ -424,7 +433,7 @@ function AgentTable(props: { name: string; agents: readonly TaskAgent[]; tasks: 
                       <span>{agent.title}</span>
                     </button>
                   </td>
-                  <td title={modelTooltip(agent)}>{modelEffortLabel(agent, language.t) ?? "—"}</td>
+                  <td title={modelTooltip(agent)}>{modelEffortLabel(agent, language.t)?.replace(/^Codium (?=\S)/, "") ?? "—"}</td>
                   <td>
                     {CodiumUsage.withCodium(
                       agent.tokens || !agent.codiumSteps ? formatTokens(agent.tokens) : undefined,
@@ -436,7 +445,13 @@ function AgentTable(props: { name: string; agents: readonly TaskAgent[]; tasks: 
                   </td>
                 </tr>
                 <tr>
-                  <td colSpan={4}>
+                  {/* The line of today's details that repeats the row (its state, its question) is left out. */}
+                  <td
+                    colSpan={4}
+                    data-details=""
+                    data-quiet={agent.currentStep ? undefined : ""}
+                    data-asked={props.asked ? "" : undefined}
+                  >
                     <AgentDetails agent={agent} tasks={props.tasks} />
                   </td>
                 </tr>
