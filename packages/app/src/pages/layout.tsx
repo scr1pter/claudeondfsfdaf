@@ -318,18 +318,8 @@ export default function LegacyLayout(props: ParentProps) {
 
   onMount(() => {
     const stop = serverSDK().event.listen((event) => {
-      if (event.details.type === "worktree.ready") {
+      if (event.details.type === "worktree.ready" || event.details.type === "worktree.failed")
         setBusy(event.name, false)
-        WorktreeState.ready(serverSDK().scope, event.name)
-      }
-      if (event.details.type === "worktree.failed") {
-        setBusy(event.name, false)
-        WorktreeState.failed(
-          serverSDK().scope,
-          event.name,
-          event.details.properties.message ?? language.t("common.requestFailed"),
-        )
-      }
     })
     onCleanup(stop)
   })

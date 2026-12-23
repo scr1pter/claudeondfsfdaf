@@ -12,8 +12,9 @@ import { engineJSON, engineSend, git, openSessionID, toast } from "./support"
 
 type Worktree = { name: string; branch?: string; directory: string }
 
+// The menu's button carries the choice as its name. The sidebar has a "New workspace" button too, which opens no menu.
 function workspaceMenu(page: Page, label: string) {
-  return page.getByRole("button", { name: label, exact: true })
+  return page.getByRole("button", { name: label, exact: true }).and(page.locator("[aria-haspopup]"))
 }
 
 async function sessionDirectory(page: Page) {
@@ -96,8 +97,8 @@ test("a workspace can be reset or deleted from the app", async ({ page }) => {
   const project = await newProject("workspace-controls")
   const created = await engineSend<Worktree>("POST", "/experimental/worktree", { name: "controls" }, project)
   await expect.poll(() => existsSync(path.join(created.directory, "README.md"))).toBe(true)
-  await openProject(page, project)
   await writeFile(path.join(created.directory, "scratch.txt"), "left over\n")
+  await openProject(page, project)
   await newSession(page)
 
   // A right click on a workspace in the menu shows Reset and Delete under it.
