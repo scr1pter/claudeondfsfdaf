@@ -148,6 +148,8 @@ Each test gets a fresh browser profile, but one engine and its folders serve the
 - Every engine start begins with the global config folder (`XDG_CONFIG_HOME`) as the run's first engine left it. A
   setting saved through Settings writes that folder, so the first test of the next spec file finds it changed and gets
   the default engine back (the runner prints a line when it restarts it). Within a spec file the setting lasts.
+- A restart clears the locks the stopped engine left in any of these folders. The next engine would wait a minute for
+  one to turn stale, and the first page load needs two of them.
 - `answerPermission(page, "always")` makes the engine allow that request in that project's folder until it restarts. A
   spec that answers it works in a project of its own (`newProject`), so no later test on the shared project goes
   without the prompt.
