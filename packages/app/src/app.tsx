@@ -591,6 +591,7 @@ function NewAppLayout(props: ParentProps) {
       <ServerScopedProviders>
         <NewLayout>{props.children}</NewLayout>
         <LaunchReadyProbe />
+        <ComputerSetupRequests />
       </ServerScopedProviders>
     </SelectedServerProviders>
   )
@@ -632,24 +633,33 @@ function ComputerMotionMirror() {
 }
 
 // A banner button or a notification opens its fix in Vector's own window; a run it belongs to waits for the person.
+// It stands with the layout: a dialog lives under whoever opens it, and the pages of Settings need the router, the
+// commands and the server's contexts.
+// Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
+const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
 function ComputerSetupRequests() {
   const computer = usePlatform().computer
   if (!computer?.supported) return null
   const dialog = useDialog()
   const language = useLanguage()
-  const openShortcut = () => void openComputerShortcut(dialog)
+  const openShortcut = () => openComputerShortcut(dialog)
+  setupNotice.open = openShortcut
   onCleanup(
-    listenForSetup(computer, {
-      checkInput: () => void openComputerInputCheck(dialog, computer),
-      openShortcut,
-      shortcutTaken: () =>
-        showToast({
-          title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
-          description: language.t("computer.stopShortcut.taken"),
-          persistent: true,
-          actions: [{ label: language.t("computer.action.changeShortcut"), onClick: openShortcut }],
-        }),
-    }),
+    listenForSetup(
+      computer,
+      {
+        checkInput: () => void openComputerInputCheck(dialog, computer),
+        openShortcut,
+        shortcutTaken: () =>
+          showToast({
+            title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
+            description: language.t("computer.stopShortcut.taken"),
+            persistent: true,
+            actions: [{ label: language.t("computer.action.changeShortcut"), onClick: () => setupNotice.open?.() }],
+          }),
+      },
+      setupNotice,
+    ),
   )
   return null
 }
@@ -877,7 +887,6 @@ export function AppInterface(props: {
           <SignatureStores />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
-          <ComputerSetupRequests />
           <ConnectionGate disableHealthCheck={props.disableHealthCheck}>
             <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
               <Dynamic
