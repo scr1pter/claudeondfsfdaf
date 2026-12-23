@@ -162,3 +162,47 @@ test("receipt growth cannot replace the ledger with a file beyond its read ceili
     expect(await storage.read()).toEqual(state)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
+
+test("a sign-out or another account erases the last account's jobs and receipts, and a same-account refresh keeps them", async () => {
+  let stored: RunnerLedger | undefined
+  const now = Date.now()
+  const ledger = createLedger({ read: async () => stored, write: async (state) => { stored = structuredClone(state) }, now: () => now })
+  const alice = "0a1b2c3d-0000-4000-8000-00000000000a"
+  const bob = "0a1b2c3d-0000-4000-8000-00000000000b"
+  const seed = async () => {
+    const jid = createJobId(now)
+    const lease = randomId()
+    await ledger.reserve(jid, { atOnce: 2, perDay: 20 })
+    await ledger.update({ jid, lease, startedAt: now })
+    await ledger.remember({ jid, lease, outcome: "changes", summary: "Fixed the private retry handler." })
+    await ledger.release(jid)
+    return jid
+  }
+  const offer = randomId()
+  await ledger.useOnce(offer, now + 60_000)
+  // A ledger from before accounts were recorded belongs to whoever signs in: it is stamped, not erased.
+  const first = await seed()
+  expect(await ledger.own(alice)).toBe(false)
+  expect((await ledger.inspect()).account).toBe(alice)
+  expect((await ledger.inspect()).pending.map((item) => item.jid)).toEqual([first])
+  // The same account again (a token refresh) keeps everything.
+  expect(await ledger.own(alice)).toBe(false)
+  expect((await ledger.inspect()).pending).toHaveLength(1)
+  // A sign-out drops the reservations, receipts and their times; the day's count and the offer ids stay.
+  expect(await ledger.own(undefined)).toBe(true)
+  const signedOut = await ledger.inspect()
+  expect(signedOut).toMatchObject({ jobs: [], pending: [], publicationObservedAt: {}, count: 1 })
+  expect(signedOut.account).toBeUndefined()
+  expect(signedOut.offers[offer]).toBe(now + 60_000)
+  expect(JSON.stringify(stored)).not.toContain("private retry handler")
+  expect(await ledger.own(undefined)).toBe(false)
+  // Another account's sign-in erases what the last one left and records the new owner.
+  await ledger.own(alice)
+  await seed()
+  expect(await ledger.own(bob)).toBe(true)
+  expect(await ledger.inspect()).toMatchObject({ account: bob, jobs: [], pending: [] })
+  expect(JSON.stringify(stored)).not.toContain("private retry handler")
+  await expect(ledger.own("not-an-account")).rejects.toThrow("invalid")
+  stored = { ...stored!, account: "../alice" }
+  await expect(ledger.inspect()).rejects.toThrow("invalid")
+})

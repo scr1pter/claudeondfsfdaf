@@ -15,7 +15,7 @@ import { useToast } from "../ui/toast"
 import { useConnected } from "./use-connected"
 import { useBindings } from "../keymap"
 import { useClipboard } from "../context/clipboard"
-import { isHiddenProvider } from "../util/model"
+import { isHiddenProvider, offInLocal } from "../util/model"
 import {
   COPILOT_SIGN_IN,
   providerAllowed,
@@ -301,7 +301,23 @@ export function createDialogProviderOptions(input?: {
 
 export function DialogProvider() {
   const options = createDialogProviderOptions()
-  return <DialogSelect title="Connect a provider" options={options()} />
+  const sync = useSync()
+  const { theme } = useTheme()
+  // A provider Vector Local keeps off stays off however it is connected, so say which and why under the list.
+  const off = createMemo(() => offInLocal(sync.data.provider_next.unavailable))
+  return (
+    <DialogSelect
+      title="Connect a provider"
+      options={options()}
+      footer={
+        off().length > 0 ? (
+          <box paddingBottom={1}>
+            <text fg={theme.textMuted}>{off().join("\n")}</text>
+          </box>
+        ) : undefined
+      }
+    />
+  )
 }
 
 interface AutoMethodProps {

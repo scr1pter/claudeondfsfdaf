@@ -200,6 +200,9 @@ export function isOwnerOnlyRoute(method: string, route: string) {
   // Vector Local is the owner's: its settings, the model servers they listed, the services they allowed and the
   // network log of every session. Reading the log would show a guest where the owner's other sessions went.
   if (route === "/local" || route.startsWith("/local/")) return true
+  // Zero data retention is the owner's: their agreements, which can name their cloud accounts, and the switch that
+  // decides where every session's model calls may go.
+  if (route === "/zdr" || route.startsWith("/zdr/")) return true
   // The held prompt files are paths in the owner's home, and approving them loads what an agent may have written there.
   if (route === "/config/prompt-trust" || route.startsWith("/config/prompt-trust/")) return true
   // Connected tools expose repository findings and can start work: every method requires the owner.

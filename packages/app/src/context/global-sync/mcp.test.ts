@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createVectorClient, type McpRemoteConfig, type McpStatus } from "@vectordevai/sdk/v2/client"
-import { addMcp, toggleMcp } from "./mcp"
+import { addMcp, redirectCode, signInMcp, toggleMcp } from "./mcp"
 
 describe("toggleMcp", () => {
   test("runs the status action before refreshing the owning query", async () => {
@@ -122,5 +122,114 @@ describe("addMcp", () => {
     const view = run({ other: { status: "connected" } }, { status: "connected" })
     expect(await view.result).toEqual({ status: "connected" })
     expect(view.calls).toEqual(["add", "connect", "refresh"])
+  })
+})
+
+describe("signInMcp", () => {
+  // Sign-in for a server on an engine on another computer, through the real SDK client: the page opens on this
+  // computer, and the code from the address the person pastes back goes to the engine's callback.
+  const run = (
+    start: { authorizationUrl: string; oauthState: string },
+    callback: McpStatus = { status: "connected" },
+  ) => {
+    const calls: string[] = []
+    const bodies: unknown[] = []
+    const engine = createVectorClient({
+      baseUrl: "http://engine.test",
+      throwOnError: true,
+      fetch: Object.assign(
+        async (source: RequestInfo | URL, init?: RequestInit) => {
+          const request = source instanceof Request ? source : new Request(source, init)
+          const route = `${request.method} ${new URL(request.url).pathname}`
+          if (route === "POST /mcp/x/auth") {
+            calls.push("start")
+            return Response.json(start)
+          }
+          if (route === "POST /mcp/x/auth/callback") {
+            calls.push("callback")
+            bodies.push(await request.json())
+            return Response.json(callback)
+          }
+          if (route === "POST /mcp/x/connect") {
+            calls.push("connect")
+            return Response.json(true)
+          }
+          throw new Error(`Unexpected request: ${route}`)
+        },
+        { preconnect() {} },
+      ),
+    })
+    return {
+      calls,
+      bodies,
+      signIn: (answer: string | undefined) =>
+        signInMcp({
+          mcp: engine.mcp,
+          name: "x",
+          open: (url) => calls.push(`open ${url}`),
+          ask: async (url, state) => {
+            calls.push(`ask ${url} ${state}`)
+            return answer
+          },
+          refresh: async () => {
+            calls.push("refresh")
+          },
+        }),
+    }
+  }
+  const started = { authorizationUrl: "https://auth.example.com/authorize?state=s1", oauthState: "s1" }
+
+  test("opens the sign-in page here and sends the pasted code to the engine", async () => {
+    const view = run(started)
+    await view.signIn("abc")
+    expect(view.calls).toEqual([
+      "start",
+      `open ${started.authorizationUrl}`,
+      `ask ${started.authorizationUrl} s1`,
+      "callback",
+      "refresh",
+    ])
+    expect(view.bodies).toEqual([{ code: "abc" }])
+  })
+
+  test("sends nothing to the engine when the person cancels", async () => {
+    const view = run(started)
+    await view.signIn(undefined)
+    expect(view.calls).toEqual(["start", `open ${started.authorizationUrl}`, `ask ${started.authorizationUrl} s1`])
+  })
+
+  test("connects without a page when the engine's saved sign-in still works", async () => {
+    const view = run({ authorizationUrl: "", oauthState: "s1" })
+    await view.signIn("abc")
+    expect(view.calls).toEqual(["start", "connect", "refresh"])
+  })
+
+  test("reports the engine's reason when the code does not sign in", async () => {
+    const view = run(started, { status: "failed", error: "invalid_grant" })
+    await expect(view.signIn("abc")).rejects.toThrow("invalid_grant")
+    expect(view.calls).toEqual([
+      "start",
+      `open ${started.authorizationUrl}`,
+      `ask ${started.authorizationUrl} s1`,
+      "callback",
+      "refresh",
+    ])
+  })
+})
+
+describe("redirectCode", () => {
+  test("reads the code from the address the sign-in ended on", () => {
+    expect(redirectCode(" http://127.0.0.1:19876/mcp/oauth/callback?code=abc&state=s1 ", "s1")).toEqual({ code: "abc" })
+  })
+
+  test("says why there is no code", () => {
+    expect(redirectCode("abc", "s1")).toEqual({ problem: "invalid" })
+    expect(redirectCode("http://127.0.0.1:19876/mcp/oauth/callback?error=access_denied&state=s1", "s1")).toEqual({
+      problem: "declined",
+    })
+    expect(redirectCode("http://127.0.0.1:19876/mcp/oauth/callback?state=s1", "s1")).toEqual({ problem: "missing" })
+    expect(redirectCode("http://127.0.0.1:19876/mcp/oauth/callback?code=abc&state=s2", "s1")).toEqual({
+      problem: "state",
+    })
   })
 })

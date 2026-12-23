@@ -566,12 +566,13 @@ function RolesCard(props: { status: LocalStatus; reader: ReturnType<typeof useLo
   const dictationAsks = () =>
     props.status.policy.enabled && desktop.latest !== undefined && desktop.latest.sources["dictation-model"] !== "allow"
 
+  // The first choice clears the role, so it follows the session's model (or Vector's pick for titles) again.
   const save = async (role: Role, model: string) => {
     const client = props.reader.client()
-    if (!client || !model) return
+    if (!client) return
     setError("")
     const saved = await client.global.config
-      .update({ config: rolesPatch({ [role]: model }) }, { throwOnError: false })
+      .update({ config: rolesPatch({ [role]: model || null }) }, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
     if (saved.error) return setError(`Vector could not save the role: ${refusalMessage(saved.error)}`)
     setVersion((value) => value + 1)
@@ -662,7 +663,7 @@ function RolesCard(props: { status: LocalStatus; reader: ReturnType<typeof useLo
                     disabled={roleLocked(role.id, props.status.policy)}
                     onChange={(event) => void save(role.id, event.currentTarget.value)}
                   >
-                    <option value="" disabled={roles()[role.id] !== undefined}>
+                    <option value="">
                       {role.id === "small" ? "Picked by Vector from the allowed models" : "Same as the session's model"}
                     </option>
                     <Show when={roles()[role.id] && !models().some((model) => model.key === roles()[role.id])}>
