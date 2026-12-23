@@ -6,7 +6,7 @@ import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
 import { GUEST, VIEW_ONLY, chipText, type BrowserChip } from "./research-model"
-import { useLanes, useRunGroups } from "./research-rows"
+import { atWork, useLanes, useRunGroups, useSettled } from "./research-rows"
 import {
   reportHead,
   runMeta,
@@ -46,13 +46,15 @@ export function SignatureSources(props: ResearchSourcesProps) {
   createEffect(() => {
     if (lead() !== props.sessionID) void sync().session.sync(lead())
   })
-  const live = () => lanes().filter((lane) => lane.state === "reading" || lane.state === "searching" || lane.state === "queued")
+  const live = () => lanes().filter(atWork)
+  const settled = useSettled(() => !sync().data.session_working(lead()) && live().length === 0)
   const status = () =>
     runStatus({
       saved: run()?.status,
       group: group(),
       working: sync().data.session_working(lead()),
       live: live().length,
+      settled: settled(),
     })
   const working = () => status() === "running"
   // Reconciled by source, so a row keeps its place and the keyboard while the run saves more of them.

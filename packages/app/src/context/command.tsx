@@ -247,7 +247,8 @@ function isEditableTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
   if (target.closest("[contenteditable='true']")) return true
-  if (target.closest("input, textarea, select")) return true
+  // The code editor types through an edit context: its field is a plain element with the role alone.
+  if (target.closest('input, textarea, select, [role="textbox"]')) return true
   return false
 }
 

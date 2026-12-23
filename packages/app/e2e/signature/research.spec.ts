@@ -47,8 +47,12 @@ async function open(page: Page, options: ResearchOptions, size = { width: 1520, 
       body: "true",
     })
   })
-  const layout = chat ? { "vector.global.dat:layout": JSON.stringify({ session: { width: chat } }) } : {}
-  await seedSignature(page, { storage: { ...setup.storage, ...layout } })
+  await seedSignature(page, {
+    storage: {
+      ...setup.storage,
+      ...(chat && { "vector.global.dat:layout": JSON.stringify({ session: { width: chat } }) }),
+    },
+  })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return sent
@@ -59,6 +63,14 @@ const plan = (page: Page) => page.getByRole("region", { name: "Research plan" })
 const sources = (page: Page) => page.locator('[data-vxs-research="sources"]')
 const card = (page: Page) => page.locator('[data-vxs-research="report-card"]')
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
+/** What waits in the open session's queue, oldest first. */
+const queued = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([key]) => key.includes("queue:"))
+      .flatMap(([, value]) => (JSON.parse(value) as { items: { prompt: { content?: string }[] }[] }).items)
+      .map((item) => item.prompt.map((part) => part.content ?? "").join("")),
+  )
 const reply = (text: string) => [
   { path: `POST /question/${PLAN_REQUEST}/reply`, body: { answers: [[text]] } },
 ]
@@ -165,6 +177,22 @@ test.describe("the plan", () => {
     await expect.poll(() => sent).toEqual(reply("Look at refunds too"))
   })
 
+  test("a reply too long for the plan is kept whole, and the card says why it cannot go", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await plan(page).getByRole("button", { name: "Reply to the plan" }).click()
+    const field = plan(page).getByRole("textbox", { name: "Reply to the plan" })
+    await field.fill("a".repeat(2_001))
+    await expect(field).toHaveValue("a".repeat(2_001))
+    await expect(plan(page).getByRole("status")).toContainText("over 2,000 characters")
+    await expect(plan(page).getByRole("button", { name: "Send reply" })).toBeDisabled()
+    await field.press("Enter")
+    await expect(field).toHaveValue("a".repeat(2_001))
+    expect(sent).toEqual([])
+    await field.fill("a".repeat(2_000))
+    await field.press("Enter")
+    await expect.poll(() => sent).toEqual(reply("a".repeat(2_000)))
+  })
+
   test("a message typed in the box is the plan's reply", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await expect(plan(page)).toBeVisible()
@@ -200,6 +228,58 @@ test.describe("the plan", () => {
     // An abort would come right behind the reply.
     await page.waitForTimeout(500)
     expect(sent).toEqual(reply("Cancel"))
+  })
+
+  test("a message longer than the engine reads from a reply waits in the queue whole", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    const long = "Cover renewals as well. ".repeat(100).trim()
+    await box(page).fill(long)
+    await page.keyboard.press("Enter")
+    await expect.poll(() => queued(page)).toEqual([long])
+    await expect(plan(page)).toBeVisible()
+    expect(sent).toEqual([])
+  })
+
+  test("a shell command waits in the queue while the plan waits", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await box(page).click()
+    await page.keyboard.type("!")
+    await page.keyboard.type("ls")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => queued(page)).toEqual(["ls"])
+    expect(sent).toEqual([])
+  })
+
+  test("a reply that fails goes to the queue, and with the queue full back into the box behind newer words", async ({
+    page,
+  }) => {
+    await open(page, { phase: "plan" })
+    await expect(plan(page)).toBeVisible()
+    const held: { release?: () => void } = {}
+    const failures = { hold: false }
+    await page.route(/\/question\/[^/]+\/reply/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      if (failures.hold) await new Promise<void>((resolve) => (held.release = resolve))
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({ name: "UnknownError", data: {} }),
+      })
+    })
+    for (const count of Array.from({ length: 20 }, (_, index) => index + 1)) {
+      await box(page).fill(`Message ${count}`)
+      await page.keyboard.press("Enter")
+      await expect.poll(async () => (await queued(page)).length).toBe(count)
+    }
+    failures.hold = true
+    await box(page).fill("The twenty-first")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => !!held.release).toBe(true)
+    await box(page).fill("Newer words")
+    held.release?.()
+    await expect(box(page)).toHaveText("Newer words The twenty-first")
+    expect(await queued(page)).toHaveLength(20)
   })
 
   test("a closed plan says nothing was searched", async ({ page }) => {
@@ -324,6 +404,24 @@ test.describe("the run", () => {
     await expect(rows.filter({ hasText: "Judge" })).toContainText("Checks the notes when the researchers finish")
     await openSources(page)
     await expect(sources(page).getByRole("heading", { name: "Research run · 1 researcher" })).toBeVisible()
+  })
+
+  test("a lead whose background researchers are at work, or have just come back, has not stopped", async ({ page }) => {
+    await open(page, { phase: "running", background: "working" })
+    const judge = page.locator('[data-vxs-research="row"]').filter({ hasText: "Judge" })
+    await expect(judge).toContainText("Checks the notes when the researchers finish")
+    await openSources(page)
+    await expect(sources(page).getByRole("heading", { name: "Research run · 3 researchers" })).toBeVisible()
+  })
+
+  test("between the last researcher and the lead's next turn the run is still going", async ({ page }) => {
+    await open(page, { phase: "running", background: "back" })
+    await openSources(page)
+    await expect(sources(page).getByRole("heading", { name: "Research run · the lead goes on alone" })).toBeVisible()
+    await expect(sources(page).getByText("stopped", { exact: false })).toHaveCount(0)
+    await expect(page.locator('[data-vxs-research="row"]').filter({ hasText: "Judge" })).toBeVisible()
+    // Nothing woke the lead: the run did end early, and then the pane says so.
+    await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible({ timeout: 20_000 })
   })
 
   test("a run that broke says so and does not look alive", async ({ page }) => {
@@ -554,7 +652,7 @@ test.describe("the report", () => {
     await sources(page).getByRole("button", { name: /^Codium plans/ }).click()
     // Outside the desktop app the page opens in a tab. The address is answered here, so no test reaches a real site.
     await page.context().route("https://vectordev.ai/**", (route) =>
-      route.fulfill({ status: 200, contentType: "text/html", body: "<title>Codium plans</title>" }),
+      route.fulfill({ status: 200, contentType: "text/html", body: `<title>Codium plans</title><link rel="icon" href="data:,">` }),
     )
     const popup = page.waitForEvent("popup")
     await sources(page).getByRole("button", { name: "Open in browser" }).click()

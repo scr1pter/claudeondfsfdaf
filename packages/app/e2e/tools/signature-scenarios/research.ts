@@ -23,6 +23,8 @@ export type ResearchOptions = ScenarioOptions & {
   broken?: boolean
   /** What works after the turn above: a fourth researcher, or the judge that reads a finished report. */
   after?: "researcher" | "judge"
+  /** The lead ended its turn with its researchers in the background: still at work, or all back. */
+  background?: "working" | "back"
   /** `research_report` was called with no run to save it to. */
   unsaved?: boolean
   /** Holds events the test sends while the page is open; each is taken once. */
@@ -208,11 +210,13 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
     lead(id, "task", {
       status: ended ? "completed" : "running",
       input: { subagent_type: agent, description, prompt: description },
-      metadata: { sessionId, status: ended ? "completed" : "running" },
+      metadata: { sessionId, status: ended ? "completed" : "running", ...(options.background ? { background: true } : {}) },
       time: { start: at("11:14"), ...(ended ? { end: at("11:22") } : {}) },
     })
   const finished = phase === "report"
-  const ended = options.stopped
+  const ended = options.background
+    ? { time: { created: at("11:14"), completed: at("11:15") } }
+    : options.stopped
     ? { error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
     : options.broken
       ? { error: { name: "APIError", data: { message: "The provider answered 500", isRetryable: false } } }
@@ -229,7 +233,7 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
       parts: [
         text(RESEARCH_ID, ANSWER, "prt_faq_1text", "I’ll research what people ask first, then draft the FAQ from the report. Here’s the plan. Change anything before I start."),
         planPart,
-        ...(phase === "plan" ? [] : SUBS.map((sub, index) => task(`prt_faq_3task${index}`, "researcher", researcherID(index + 1), sub, finished || !working))),
+        ...(phase === "plan" ? [] : SUBS.map((sub, index) => task(`prt_faq_3task${index}`, "researcher", researcherID(index + 1), sub, finished || !working || options.background === "back"))),
         ...(finished && options.judge !== false ? [task("prt_faq_4judge", "research-judge", "ses_judge", "Check the notes", true)] : []),
         ...(finished
           ? [
@@ -370,8 +374,8 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
       sessions,
       sessionStatus: {
         ...status,
-        ...(working || options.after || (phase === "plan" && options.answer !== "cancel") ? { [RESEARCH_ID]: { type: "busy" } } : {}),
-        ...(working ? Object.fromEntries(children.map((item) => [item.id, { type: "busy" }])) : {}),
+        ...((working && !options.background) || options.after || (phase === "plan" && options.answer !== "cancel") ? { [RESEARCH_ID]: { type: "busy" } } : {}),
+        ...(working && options.background !== "back" ? Object.fromEntries(children.map((item) => [item.id, { type: "busy" }])) : {}),
         ...(options.after === "researcher" ? { [researcherID(4)]: { type: "busy" } } : {}),
       },
       pageMessages: (id, limit, before) => {

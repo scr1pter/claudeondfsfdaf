@@ -51,7 +51,13 @@ export function usePlanQuestion(sessionID: () => string | undefined) {
   }
 }
 
-/** A draft as the plan's reply: its words, unless it carries a file, a comment, another agent or a command. */
+/** The most of a reply the engine reads (engine/src/tool/research-plan.ts). */
+export const REPLY_LIMIT = 2_000
+
+/**
+ * A draft as the plan's reply: its words, unless it carries a file, a comment, another agent or a command, or is longer
+ * than the engine reads. Such a message waits in the queue whole.
+ */
 export function replyText(draft: Pick<FollowupDraft, "prompt" | "context" | "shell">) {
   if (draft.shell || draft.context.length > 0) return undefined
   if (draft.prompt.some((part) => part.type !== "text")) return undefined
@@ -59,5 +65,5 @@ export function replyText(draft: Pick<FollowupDraft, "prompt" | "context" | "she
     .map((part) => ("content" in part ? part.content : ""))
     .join("")
     .trim()
-  return text && !text.startsWith("/") ? text : undefined
+  return text && text.length <= REPLY_LIMIT && !text.startsWith("/") ? text : undefined
 }

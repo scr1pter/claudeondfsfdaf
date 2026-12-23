@@ -21,6 +21,7 @@ import {
   site,
   type Draft,
 } from "./research-model"
+import { REPLY_LIMIT } from "./use-plan-question"
 import { PreviewPill } from "./signature-parts"
 
 /**
@@ -38,6 +39,8 @@ export function SignaturePlanCard(props: PlanCardProps) {
   const [replying, setReplying] = createSignal(false)
   const [reply, setReply] = createSignal("")
   const problem = createMemo(() => planProblem(draft))
+  // The engine would cut a longer reply short. The message box can take it: there it waits in the queue whole.
+  const tooLong = () => replying() && reply().trim().length > REPLY_LIMIT
   const answer = useMutation(() => ({
     mutationFn: (text: string) =>
       sdk().client.question.reply({ requestID: props.request.id, answers: [[text]] }, { throwOnError: true }),
@@ -75,7 +78,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
   }
   const send = () => {
     const text = reply().trim()
-    if (answer.isPending || !text) return
+    if (answer.isPending || !text || tooLong()) return
     answer.mutate(text)
   }
   const add = () => {
@@ -202,7 +205,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
                 send()
               }}
             />
-            <VxsButton disabled={answer.isPending || !reply().trim()} onClick={send}>
+            <VxsButton disabled={answer.isPending || !reply().trim() || tooLong()} onClick={send}>
               {language.t("vxs.research.plan.reply.send")}
             </VxsButton>
           </div>
@@ -211,7 +214,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
       </div>
       <footer data-slot="actions">
         <span data-slot="quiet" role="status">
-          {problem() ?? estimate()}
+          {tooLong() ? language.t("vxs.research.plan.reply.long") : (problem() ?? estimate())}
         </span>
         <VxsButton
           kind="ghost"

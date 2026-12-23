@@ -132,7 +132,11 @@ export function runGroups(
         // A call that only moves its parts along changes nothing. The same question planned again goes on in its run.
         if (known && metadata.answer === "status") return all
         const plan = planOf(metadata)
-        if (known) return [...all.filter((group) => group !== known), { ...known, plan: plan ?? known.plan, ending }]
+        if (known)
+          return [
+            ...all.filter((group) => group !== known),
+            { ...known, plan: plan ?? known.plan, reported: false, end: undefined, ending },
+          ]
         return [
           ...all,
           { runID, planID: part.id, plan, tasks: [], reported: false, ending, start: part.state.time.end },
@@ -170,11 +174,13 @@ export function runStatus(input: {
   readonly working: boolean
   /** Researchers at work. */
   readonly live: number
+  /** Nothing has worked on it for a while (`useSettled`), so the lead is not about to go on with what came back. */
+  readonly settled: boolean
 }): Research.RunStatus | undefined {
   if (input.live > 0 && (input.saved === "running" || input.saved === "done")) return "running"
   if (input.saved !== "running" || input.working || !input.group) return input.saved
   if (input.group.reported) return "done"
-  return input.group.ending ?? "failed"
+  return input.group.ending ?? (input.settled ? "failed" : "running")
 }
 
 /** One lane for each researcher, numbered in the order they were started. */

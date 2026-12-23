@@ -1677,10 +1677,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
       onQueue: (draft) => {
         if (!plan.waiting() || !replyText(draft)) return props.onQueue?.(draft)
-        // Someone who may not answer the plan still has their message: it waits in the queue.
+        // Someone who may not answer the plan still has their message: it waits in the queue, and when that is full it
+        // goes back into this session's box, after anything typed there since.
+        const target = prompt.capture()
         void plan.send(draft).then((sent) => {
-          if (sent || props.onQueue?.(draft) !== false || prompt.dirty()) return
-          prompt.set(draft.prompt, promptLength(draft.prompt))
+          if (sent || props.onQueue?.(draft) !== false) return
+          const text = replyText(draft)
+          const next = target.dirty() && text ? appendPromptText(target.current(), text) : undefined
+          target.set(next?.prompt ?? draft.prompt, next?.cursor ?? promptLength(draft.prompt))
         })
       },
       plan,
