@@ -400,9 +400,8 @@ test("a word the cut goes through is left out whole, so half a token never passe
     page,
     `<p id="long" title="${"title ".repeat(30)}${token}">${"word ".repeat(197)}${token} end</p>`,
   )
-  await picker.at(20, 10)
+  expect((await picker.at(...(await centre(page, "#long"))))?.label).toBe("p#long")
   const read = await picker.read()
-  expect(read.label).toBe("p#long")
   expect(read.text).toMatch(/word …$/)
   expect(named(read.attributes, "title")).toMatch(/title …$/)
   expect(JSON.stringify(read)).not.toContain("ghp_")
