@@ -26,18 +26,31 @@ type Seed = {
   sidebar?: number
   settings?: Record<string, unknown>
   turns?: ReturnType<typeof codiumTurns>
-  /** What the engine answers about zero data retention, each time it is asked. */
-  retention?: () => Partial<ZdrStatus>
+  /** What the engine answers about zero data retention, each time it is asked. Undefined: the read fails. */
+  retention?: () => Partial<ZdrStatus> | undefined
 }
 
 /** Codium turns in another chat, which the page hears of on its connection to the server as each one ends. */
 function codiumTurns() {
   const sent: object[] = []
+  const questions: object[] = []
   const send = (type: string, properties: object) =>
     sent.push({ directory: projects[0]!.directory, payload: { type, properties } })
   return {
     sent,
     send,
+    questions,
+    /** The agent asks in this chat, so its question takes the message box's place. */
+    ask: () => {
+      const options = [{ label: "Docs", description: "" }]
+      const asked = {
+        id: "que_1",
+        sessionID: SIM_ID,
+        questions: [{ question: "Which site?", header: "Site", options }],
+      }
+      questions.push(asked)
+      send("question.asked", asked)
+    },
     end: () => {
       const id = `msg_turn_${sent.length}`
       const created = NOW + sent.length
@@ -52,7 +65,7 @@ function codiumTurns() {
 async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
   const inner = scenario(options)
   const events = () => [...(inner.mock.events?.() ?? []), ...(seed.turns?.sent ?? [])]
-  const live = seed.turns ? { events, eventRetry: 200 } : {}
+  const live = seed.turns ? { events, eventRetry: 200, questions: () => seed.turns?.questions ?? [] } : {}
   const retention = seed.retention
   const capabilities = retention ? { capabilities: { zeroDataRetention: true } } : {}
   const setup = { ...inner, mock: { ...inner.mock, ...live, ...capabilities } }
@@ -69,8 +82,10 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
     },
   })
   if (retention)
-    await page.route(/\/zdr(?:\?|$)/, (route) =>
-      route.fulfill({
+    await page.route(/\/zdr(?:\?|$)/, (route) => {
+      const answer = retention()
+      if (!answer) return route.abort()
+      return route.fulfill({
         headers: { "access-control-allow-origin": "*" },
         json: {
           attested: [],
@@ -82,10 +97,10 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
           legacy: [],
           models: [],
           review: { privacy: "standard", attested: [] },
-          ...retention(),
+          ...answer,
         },
-      }),
-    )
+      })
+    })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -397,8 +412,7 @@ for (const late of [
       .fill("It builds")
     const held: (() => void)[] = []
     if (late.gone) {
-      const questions = [{ question: "Which site?", header: "Site", options: [{ label: "Docs", description: "" }] }]
-      turns.send("question.asked", { id: "que_1", sessionID: SIM_ID, questions })
+      turns.ask()
       await expect(composer(page)).toHaveCount(0)
     }
     if (!late.gone) {
@@ -422,6 +436,77 @@ for (const late of [
     await expect(form(page).getByRole("button", { name: "Queue it" })).toBeEnabled()
     expect(await calls(page, "queue")).toHaveLength(0)
   })
+
+for (const gone of [false, true])
+  test(`a zero data retention that cannot be read keeps the job here${gone ? ", also with a question in the message box's place" : ""}`, async ({
+    page,
+  }) => {
+    const turns = codiumTurns()
+    const engine = { fails: false }
+    await open(page, {}, { turns, retention: () => (engine.fails ? undefined : { enabled: false, web: false }) })
+    await openForm(page)
+    await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+    await form(page)
+      .getByLabel(/Success criteria/)
+      .fill("It builds")
+    if (gone) {
+      turns.ask()
+      await expect(composer(page)).toHaveCount(0)
+    }
+    const failed = page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
+    engine.fails = true
+    turns.send("server.instance.disposed", { directory: projects[0]!.directory })
+    await failed
+    await form(page).getByRole("button", { name: "Queue it" }).click()
+    await expect(toast(page)).toContainText("could not read zero data retention")
+    await expect(form(page).getByRole("button", { name: "Queue it" })).toBeEnabled()
+    expect(await calls(page, "queue")).toHaveLength(0)
+    engine.fails = false
+    await toast(page).getByRole("button", { name: "Try again" }).click()
+    await expect(form(page)).toHaveCount(0)
+    expect(await calls(page, "queue")).toHaveLength(1)
+  })
+
+test("zero data retention switched on with a question in the message box's place keeps a job for now here", async ({
+  page,
+}) => {
+  const turns = codiumTurns()
+  const retention = { enabled: false, web: false }
+  await open(page, {}, { turns, retention: () => retention })
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
+  await page.getByRole("dialog").getByRole("textbox").first().fill("Fix the site")
+  turns.ask()
+  await expect(composer(page)).toHaveCount(0)
+  const start = page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+  await expect(start).toBeEnabled()
+  const asked = page.waitForResponse(
+    async (response) => /\/zdr(\?|$)/.test(response.url()) && (await response.json()).enabled,
+  )
+  retention.enabled = true
+  turns.send("server.instance.disposed", { directory: projects[0]!.directory })
+  await asked
+  await start.click()
+  await expect(toast(page)).toContainText("nothing goes to your cloud computer")
+  await expect(start).toBeEnabled()
+  expect(await calls(page, "start")).toHaveLength(0)
+})
+
+test("a question in the message box's place leaves the form able to queue its job", async ({ page }) => {
+  const turns = codiumTurns()
+  await open(page, {}, { turns })
+  await openForm(page)
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("It builds")
+  turns.ask()
+  await expect(composer(page)).toHaveCount(0)
+  await form(page).getByRole("button", { name: "Queue it" }).click()
+  await expect(form(page)).toHaveCount(0)
+  await expect(composer(page)).toHaveCount(0)
+  expect(await calls(page, "queue")).toHaveLength(1)
+})
 
 test("the form and the jobs close when the page goes elsewhere", async ({ page }) => {
   await open(page)
