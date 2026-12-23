@@ -225,7 +225,6 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
     "Rename",
     "Pin",
     "Mark as unread",
-    "Move to Cloud computer…",
     "Copy session link",
     "Archive",
   ])
@@ -331,7 +330,6 @@ test("the open session is highlighted in Live, and its menu opens from there", a
     "Rename",
     "Pin",
     "Mark as unread",
-    "Move to Cloud computer…",
     "Copy session link",
     "Archive",
   ])

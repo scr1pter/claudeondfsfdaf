@@ -25,4 +25,12 @@ export const commands = {
   "vxs.commands.open.words": "Search files, commands, and sessions",
   "vxs.commands.model.words": "Select a different model",
   "vxs.commands.init.words": "Set up AGENTS.md for this project",
+  // ⌘K names, and what a typed command that sends nothing says.
+  "vxs.commands.palette": "Composer",
+  "vxs.commands.computer.title": "Let Vector use your computer",
+  "vxs.commands.cloud.title": "Run on your cloud computer",
+  "vxs.commands.plan.title": "Plan first",
+  "vxs.commands.vectorscope.title": "Review with Vectorscope",
+  "vxs.commands.stays.text": "/{{command}} doesn’t take extra words.",
+  "vxs.commands.stays.absent": "/{{command}} isn’t available here.",
 }

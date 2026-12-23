@@ -2,7 +2,9 @@
 // name. Fakes only (e2e/tools/signature-scenarios/commands.ts).
 // Run: bunx playwright test e2e/signature/commands.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario from "../tools/signature-scenarios/commands"
+import { Computer } from "@vectordevai/schema/computer"
+import { Hands } from "@vectordevai/schema/hands"
+import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
@@ -111,4 +113,193 @@ test("with the switch off, today's flat list is unchanged", async ({ page }) => 
   await expect(page.getByText("Use a computer", { exact: true })).toHaveCount(0)
   // Today's order: the engine's commands first, in the engine's own words.
   await expect(list.first()).toContainText("guided AGENTS.md setup")
+})
+
+const pill = (page: Page) => editor(page).locator('[data-type="computer"]')
+const box = (page: Page) => page.locator('[data-component="session-composer"]')
+const ENGINE_READY = { available: true, protocol: Computer.PROTOCOL }
+/** Set up, consented and on: what a send needs. */
+const READY: Options["hands"] = {
+  status: { available: true },
+  prefs: { enabled: true, consentedAt: 1 },
+  permissions: {
+    rows: [
+      { id: "screen", status: "granted", pane: "screen" },
+      { id: "accessibility", status: "granted", pane: "accessibility" },
+    ],
+    canReset: false,
+    adhoc: false,
+    helperStart: "ok",
+    vectorHoldsGrant: { screen: false, accessibility: false },
+  },
+}
+
+/** Counts what the app sends to the model or runs in the engine from now on. */
+function watchSends(page: Page) {
+  const bodies: { parts?: { text?: string; metadata?: Record<string, unknown> }[]; agent?: string }[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/(prompt_async|command|shell|summarize)(\?|$)/.test(request.url()))
+      bodies.push(request.postDataJSON())
+  })
+  return bodies
+}
+const words = (body: { parts?: { text?: string }[] } | undefined) => body?.parts?.[0]?.text
+
+test("/computer: off, the pill and the words stay, setup opens and nothing is sent", async ({ page }) => {
+  await open(page, { hands: {}, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  await type(page, "/comp")
+  await expect(row(page, "computer")).toContainText("Off — set it up")
+  await page.keyboard.press("Enter")
+  await expect(pill(page)).toHaveCount(1)
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: "Not now" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(pill(page)).toHaveCount(1)
+
+  await editor(page).press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await type(page, "/computer open Notes and add a line")
+  await page.keyboard.press("Enter")
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: "Not now" }).click()
+  await expect(pill(page)).toHaveCount(1)
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes and add a line`)
+  expect(sends).toEqual([])
+})
+
+test("/computer with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
+  page,
+}) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  await type(page, "/computer")
+  await expect(row(page, "computer")).not.toContainText("Off")
+  await page.keyboard.press("Enter")
+  await expect(pill(page)).toHaveCount(1)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  expect(sends).toEqual([])
+  // The caret stands after the pill.
+  await page.keyboard.type("open Notes")
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
+
+  await editor(page).press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await type(page, "/computer open Xcode")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe(`@${Hands.MENTION} open Xcode`)
+  await expect(editor(page)).toHaveText("")
+})
+
+test("an engine that has no Hands says so at the right, and picking the row adds nothing", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: { available: false, reason: "policy" } })
+  await type(page, "/computer")
+  await expect(row(page, "computer")).toContainText(`Your company turned off ${Hands.NAME}.`)
+  await expect(row(page, "computer")).toHaveAttribute("aria-disabled", "true")
+  await page.keyboard.press("Enter")
+  await expect(pill(page)).toHaveCount(0)
+  await expect(editor(page)).toHaveText("/computer")
+})
+
+test("/plan with words sends them in Plan mode; alone it only turns the mode on", async ({ page }) => {
+  await open(page)
+  const sends = watchSends(page)
+  const mode = page.locator('[data-component="vxs-chip-row"] [data-action="prompt-mode"]')
+  await type(page, "/plan")
+  await page.keyboard.press("Enter")
+  await expect(mode).toHaveAccessibleName("Mode: Plan")
+  await expect(editor(page)).toHaveText("")
+  expect(sends).toEqual([])
+  await type(page, "/plan add dark mode")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe("add dark mode")
+  expect(sends[0]?.agent).toBe("plan")
+  await expect(mode).toHaveAccessibleName("Mode: Plan")
+})
+
+test("/browser with words opens the pane, then sends them", async ({ page }) => {
+  await open(page)
+  const sends = watchSends(page)
+  await type(page, "/browser check the login page")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe("check the login page")
+  await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
+})
+
+test("a command that takes no words, or is not here, sends nothing and keeps the draft", async ({ page }) => {
+  await open(page)
+  const sends = watchSends(page)
+  for (const [typed, says] of [
+    ["/compact now", "/compact doesn’t take extra words."],
+    ["/simulator run it", "/simulator isn’t available here."],
+    ["/cloud run it", "/cloud isn’t available here."],
+  ]) {
+    await type(page, typed)
+    await page.keyboard.press("Enter")
+    await expect(page.getByText(says)).toBeVisible()
+    await expect(editor(page)).toHaveText(typed)
+    await editor(page).press("ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+  }
+  expect(sends).toEqual([])
+  // A path is not a command.
+  await type(page, "/usr/bin is on my path")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe("/usr/bin is on my path")
+})
+
+test("/cloud fills the job box, and the draft goes only once the job has started", async ({ page }) => {
+  await open(page, { cloud: {} })
+  const sends = watchSends(page)
+  await type(page, "/cloud run the slow tests")
+  await page.keyboard.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("textbox", { name: "What should Vector do?" })).toHaveValue("run the slow tests")
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(editor(page)).toHaveText("/cloud run the slow tests")
+  await box(page).getByRole("button", { name: "Send" }).click()
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor(page)).toHaveText("")
+  expect((await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)).toEqual([
+    "run the slow tests",
+  ])
+  expect(sends).toEqual([])
+})
+
+test("a refused cloud job keeps the box and the draft", async ({ page }) => {
+  await open(page, { cloud: { refuse: true } })
+  await type(page, "/cloud run the slow tests")
+  await page.keyboard.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect(dialog.locator(".hosted-error")).toBeVisible()
+  await expect(editor(page)).toHaveText("/cloud run the slow tests")
+})
+
+test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
+  await open(page)
+  await expect(page.locator('[data-pane="preview"]')).toHaveCount(0)
+  await page.evaluate(() =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "™", code: "Digit2", metaKey: true, altKey: true, bubbles: true }),
+    ),
+  )
+  await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
+})
+
+test("with the switch off, a typed command is sent as it was", async ({ page }) => {
+  await open(page, {}, { on: false })
+  const sends = watchSends(page)
+  await type(page, "/compact now")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe("/compact now")
 })

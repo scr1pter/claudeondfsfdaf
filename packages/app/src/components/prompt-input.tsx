@@ -113,7 +113,18 @@ import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
-import { rankSlash, slashRows, type SlashRow } from "@/signature/commands/slash-model"
+import {
+  isVectors,
+  rankSlash,
+  releadPrompt,
+  slashRows,
+  slashSend,
+  type SlashNote,
+  type SlashRow,
+} from "@/signature/commands/slash-model"
+import { registerComposerActions } from "@/signature/commands/composer-actions"
+import { OFF_STATE, offInLocal } from "@/features/local/local-model"
+import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { showToast } from "@/utils/toast"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
@@ -1067,6 +1078,39 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
     return option ? [option] : []
   })
+  // The engine that would get the message can refuse Hands while this computer is ready (another computer's engine, for
+  // example). Asked when the "/" list opens, as readiness is; no answer yet shows no state.
+  const [engineRefusal, setEngineRefusal] = createSignal<{ client: unknown; key?: ComputerSendGate.RefusalKey }>()
+  const readSlashNotes = () => {
+    if (!mentionLookup || !signature()) return
+    const client = sdk().client
+    void mentionLookup.refresh().then(async (readiness) => {
+      if (!readiness.ready) return
+      const key = await ComputerSendGate.engine(client)
+      if (!computerDisposed) setEngineRefusal({ client, key })
+    })
+  }
+  const slashNotes = createMemo((): Record<string, SlashNote | undefined> => {
+    const local = localMode.status()
+    const blocked = (key: ComputerSendGate.RefusalKey | "computer.availability.guest") => ({
+      text: language.t(key, { name: Hands.NAME, mention: Hands.MENTION }),
+      blocked: true,
+    })
+    const hands = () => {
+      if (localMode.guest()) return blocked("computer.availability.guest")
+      const readiness = computerRows.readiness
+      if (!readiness) return undefined
+      if (ComputerSendGate.needsSetup(readiness)) return { text: language.t("computer.mention.off"), blocked: false }
+      if (readiness.blocked) return blocked(readiness.blocked)
+      const refusal = engineRefusal()
+      return refusal?.key && refusal.client === sdk().client ? blocked(refusal.key) : undefined
+    }
+    const cloud =
+      local?.policy.enabled === true
+        ? offInLocal(local).find((item) => item.source.id === "cloud-computer" && ["off", "never"].includes(item.state))
+        : undefined
+    return { computer: hands(), cloud: cloud && { text: OFF_STATE[cloud.state], blocked: true } }
+  })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
     ? () =>
@@ -1232,14 +1276,127 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           entries: slashCatalogue,
           options: command.options.filter((option) => !option.disabled),
           engine: sync().data.command,
-          notes: {},
+          notes: slashNotes(),
           t: (key) => language.t(key),
         })
       : [],
   )
 
+  // Replaces the draft from a command: the pill, or what was typed after the command.
+  const setDraft = (parts: Prompt) => {
+    closePopover()
+    resetHistoryNavigation()
+    renderEditor(parts)
+    prompt.set(parts, promptLength(parts))
+  }
+
+  /** `started` runs once the job has started or is queued; closing the box, or a refusal, never does. */
+  const openCloud = (text: string, started?: () => void) => {
+    const note = slashNotes().cloud
+    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    dialog.show(() => <DialogRunOnCloudComputer computer={cloudComputer} prompt={text} onStarted={started} />)
+  }
+
+  /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
+  const insertHands = (draft: Prompt, send?: () => void) => {
+    const note = slashNotes().computer
+    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    setDraft(draft)
+    restoreFocus()
+    const own = prompt.current()
+    void mentionLookup?.refresh().then((readiness) => {
+      if (computerDisposed) return
+      if (ComputerSendGate.needsSetup(readiness)) return setupComputer?.()
+      // Edited, or another session's draft, since: that is not the message that was sent.
+      if (prompt.current() === own) send?.()
+    })
+  }
+
+  /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
+  const runSlash = (row: SlashRow, text: string, send?: () => void) => {
+    if (row.blocked) return void showToast({ title: row.note, variant: "error" })
+    const rest = releadPrompt(prompt.current(), { strip: true })
+    if (row.id === "vxs.computer") return insertHands(releadPrompt(rest, { lead: "hands" }), send)
+    if (row.id === "vxs.cloud") {
+      const target = prompt.capture()
+      const own = target.current()
+      if (!text) setDraft(rest)
+      return openCloud(text, () => {
+        // Only the draft that became the job goes. Its attachments were not part of it.
+        if (!text || target.current() !== own) return
+        target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
+      })
+    }
+    setDraft(rest)
+    if (row.id !== "vxs.plan") command.trigger(row.id, "slash")
+    if (row.id === "vxs.plan") {
+      access.set("plan")
+      restoreFocus()
+    }
+    send?.()
+  }
+
+  // Signature: a typed "/command" does what picking its row does, and never reaches the model as plain words.
+  const submitDraft = (event: Event, options?: { alternate?: boolean }) => {
+    if (!signature()) return handleSubmit(event, options)
+    const sent = slashSend({
+      text: delegationPromptText(),
+      mode: store.mode,
+      rows: slashMenu(),
+      // Until the engine has listed its commands, nobody can say that one is missing.
+      entries: sync().data.command.length ? slashCatalogue : slashCatalogue.filter((entry) => "app" in entry.source),
+    })
+    if (sent.kind === "pass") return handleSubmit(event, options)
+    event.preventDefault()
+    closePopover()
+    if (sent.kind === "run")
+      return runSlash(sent.row, sent.text, sent.text ? () => void handleSubmit(event, options) : undefined)
+    showToast({
+      title: language.t(sent.why === "text" ? "vxs.commands.stays.text" : "vxs.commands.stays.absent", {
+        command: sent.trigger,
+      }),
+      variant: "error",
+    })
+  }
+
+  // The commands in ⌘K that need this composer (signature/commands/composer.command.ts).
+  createEffect(() => {
+    if (!signature() || props.submission) return
+    const normal = () => store.mode === "normal" || setMode("normal")
+    onCleanup(
+      registerComposerActions({
+        insertHands: () => {
+          normal()
+          insertHands(releadPrompt(prompt.current(), { lead: "hands" }))
+        },
+        setPlan: () => {
+          normal()
+          access.set("plan")
+          restoreFocus()
+        },
+        openCloud: (text) => openCloud(text ?? delegationPromptText()),
+        insertCommand: (trigger) => {
+          normal()
+          setDraft(releadPrompt(prompt.current(), { lead: `/${trigger} ` }))
+          restoreFocus()
+        },
+        shown: (id) => {
+          if (id === "computer") return computer !== undefined
+          if (id === "cloud") return cloudComputer.shown() && !localMode.guest()
+          // From the engine's list, not the menu: the menu is built from the commands that ask this.
+          return sync().data.command.some((item) => item.name === id && isVectors(item))
+        },
+      }),
+    )
+  })
+
   const handleSlashSelect = (cmd: SlashCommand | undefined) => {
     if (!cmd) return
+    const row = signature() ? slashMenu().find((item) => item.id === cmd.id) : undefined
+    if (row && row.text !== "engine") {
+      closePopover()
+      return runSlash(row, "")
+    }
     closePopover()
     const images = imageAttachments()
 
@@ -1378,6 +1535,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         atOnInput(atMatch[1])
         setStore("popover", "at")
       } else if (slashMatch) {
+        if (store.popover !== "slash") readSlashNotes()
         slashOnInput(slashMatch[1])
         setStore("popover", "slash")
       } else {
@@ -1894,7 +2052,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return
       }
       // Alt+Enter (Option+Enter) queues a message that would steer, or steers one that would queue.
-      void handleSubmit(event, { alternate: event.altKey })
+      void submitDraft(event, { alternate: event.altKey })
     }
   }
 
@@ -2063,7 +2221,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             class={props.class}
             dragging={store.draggingType !== null}
             terminal={store.mode === "shell"}
-            onSubmit={handleSubmit}
+            onSubmit={submitDraft}
             overlay={
               <SignatureDropOverlay
                 type={store.draggingType}

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import type { CommandOption } from "@/context/command"
+import type { Prompt } from "@/context/prompt"
+import { Hands } from "@vectordevai/schema/hands"
 import { signature } from "../i18n"
 import { ENGINE_DESCRIPTIONS, paletteGlyph, slashCatalogue } from "./slash-catalogue"
-import { rankSlash, slashRows, slashSend, type SlashRow } from "./slash-model"
+import { rankSlash, releadPrompt, slashRows, slashSend, type SlashRow } from "./slash-model"
 
 const option = (id: string, slash?: string, description?: string): CommandOption => ({
   id,
@@ -206,4 +208,44 @@ test("the palette draws a command's own glyph", () => {
   expect(paletteGlyph("panels.open.preview")).toBe("window")
   expect(paletteGlyph("session.compact")).toBeUndefined()
   expect(paletteGlyph("nothing")).toBeUndefined()
+})
+
+describe("releadPrompt", () => {
+  const text = (content: string, start = 0) => ({ type: "text" as const, content, start, end: start + content.length })
+  const image = { type: "image" as const, id: "i", filename: "a.png", mime: "image/png", dataUrl: "data:" }
+  const pill = `@${Hands.MENTION}`
+  const words = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
+  /** Every part says where it really stands. */
+  const placed = (prompt: Prompt) =>
+    prompt.every((part) => part.type === "image" || words(prompt).slice(part.start, part.end) === part.content)
+
+  test("/computer turns into a pill before the words", () => {
+    const stripped = releadPrompt([text("/computer open Xcode\nand run"), image], { strip: true })
+    const draft = releadPrompt(stripped, { lead: "hands" })
+    expect(draft.map((part) => part.type)).toEqual(["computer", "text", "image"])
+    expect(words(draft)).toBe(`${pill} open Xcode\nand run`)
+    expect(placed(draft)).toBe(true)
+  })
+
+  test("a second pill is never added", () => {
+    const once = releadPrompt([text("open Notes")], { lead: "hands" })
+    expect(releadPrompt(once, { lead: "hands" })).toEqual(once)
+  })
+
+  test("mentions after the command keep their place in the words", () => {
+    const file = { type: "file" as const, path: "a.ts", content: "@a.ts", start: 6, end: 11 }
+    const draft = releadPrompt([text("/plan "), file, text(" better", 11)], { strip: true })
+    expect(draft.map((part) => part.type)).toEqual(["file", "text"])
+    expect(words(draft)).toBe("@a.ts better")
+    expect(placed(draft)).toBe(true)
+  })
+
+  test("a command alone leaves an empty draft and its attachments", () => {
+    expect(releadPrompt([text("/plan"), image], { strip: true })).toEqual([text(""), image])
+  })
+
+  test("a command goes before what is written", () => {
+    const draft = releadPrompt([text("staged only")], { lead: "/vectorscope " })
+    expect(draft).toEqual([text("/vectorscope staged only")])
+  })
 })

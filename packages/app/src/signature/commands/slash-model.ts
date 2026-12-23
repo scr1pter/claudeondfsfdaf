@@ -2,6 +2,7 @@
 // (build/features/commands.md 4). Pure: the composer passes in the enabled commands and the engine's list.
 import type { SlashCommand } from "@/components/prompt-input/slash-popover"
 import type { CommandOption } from "@/context/command"
+import type { Prompt } from "@/context/prompt"
 import { Hands } from "@vectordevai/schema/hands"
 import type { VxsKey } from "../i18n"
 import {
@@ -33,7 +34,7 @@ type EngineCommand = { name: string; description?: string; source?: "command" | 
 const GROUPS: readonly SlashGroupID[] = ["computer", "plan", "yours", "session"]
 
 /** Vector's own `/init`, `/review` or `/vectorscope`, not a user's command that took the name. */
-const vectors = (command: EngineCommand) => ENGINE_DESCRIPTIONS[command.name] === command.description
+export const isVectors = (command: EngineCommand) => ENGINE_DESCRIPTIONS[command.name] === command.description
 
 /** Words from a user's command, a skill or an MCP server: plain text, one line, 200 characters at most. */
 const plain = (words: string | undefined) => words?.replace(/[\s\p{C}]+/gu, " ").trim().slice(0, 200) || undefined
@@ -63,7 +64,7 @@ export function slashRows(input: {
       text: entry.text,
     }
     if ("engine" in entry.source) {
-      if (!command || !vectors(command)) return []
+      if (!command || !isVectors(command)) return []
       return [{ ...shared, id: `custom.${command.name}`, title: command.name, type: "custom", source: command.source }]
     }
     // The engine's name wins, as it does when the message is sent.
@@ -173,4 +174,36 @@ export function slashSend(input: {
   if (row.text === "engine") return { kind: "pass" }
   if (row.text === "stays" && text) return { kind: "stays", trigger, why: "text" }
   return { kind: "run", row, text }
+}
+
+/**
+ * The draft with a new start: the typed "/command" taken off (`strip`) and `lead` put before what is left. Mentions and
+ * attachments stay, and every part's place is counted again.
+ */
+export function releadPrompt(prompt: Prompt, input: { strip?: boolean; lead?: "hands" | `/${string} ` }): Prompt {
+  const rest = prompt.flatMap((part, index): Prompt => {
+    if (part.type !== "text" || index > 0 || !input.strip) return [part]
+    return [{ ...part, content: part.content.replace(/^\s*\/\S+\s*/, "") }]
+  })
+  // One pill is enough: a draft that already names Hands keeps its own.
+  const hands = input.lead === "hands" && !rest.some((part) => part.type === "computer" && !part.app)
+  const text = rest.map((part) => ("content" in part ? part.content : "")).join("")
+  const lead: Prompt = hands
+    ? [
+        { type: "computer", content: `@${Hands.MENTION}`, start: 0, end: 0 },
+        { type: "text", content: /^\s/.test(text) ? "" : " ", start: 0, end: 0 },
+      ]
+    : input.lead && input.lead !== "hands"
+      ? [{ type: "text", content: input.lead, start: 0, end: 0 }]
+      : []
+  const images = rest.filter((part) => part.type === "image")
+  const joined = [...lead, ...rest].reduce<Exclude<Prompt[number], { type: "image" }>[]>((parts, part) => {
+    if (part.type === "image" || (part.type === "text" && !part.content)) return parts
+    const last = parts.at(-1)
+    const start = last?.end ?? 0
+    if (last?.type === "text" && part.type === "text")
+      return [...parts.slice(0, -1), { ...last, content: last.content + part.content, end: start + part.content.length }]
+    return [...parts, { ...part, start, end: start + part.content.length }]
+  }, [])
+  return [...(joined.length ? joined : [{ type: "text" as const, content: "", start: 0, end: 0 }]), ...images]
 }

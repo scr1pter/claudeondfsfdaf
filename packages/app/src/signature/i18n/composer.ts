@@ -7,7 +7,7 @@ export const composer = {
   "vxs.composer.host.menu": "Host",
   "vxs.composer.host.heading": "Run on",
   "vxs.composer.host.ready": "Ready",
-  "vxs.composer.host.move": "Move to Cloud computer…",
+  "vxs.composer.host.move": "Run a job on Cloud computer…",
   "vxs.composer.project.choose": "Choose a project",
   "vxs.composer.project.title": "Project · {{path}}",
   "vxs.composer.project.aria": "Project: {{name}}",

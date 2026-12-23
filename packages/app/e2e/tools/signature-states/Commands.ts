@@ -21,6 +21,8 @@ const states: BoardStates = {
   base: {
     route: "session",
     scenario: "commands",
+    // Hands is not set up on this Mac yet, and the plan has a cloud computer.
+    scenarioOptions: { hands: {}, engineHands: { available: true }, cloud: {} },
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
   },
   tweaks: {

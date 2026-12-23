@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import { SIGNATURE_MIRROR_KEY } from "@/signature/flag"
 import {
   altGraphHeld,
   commandKeymap,
@@ -111,5 +112,50 @@ describe("command keybind helpers", () => {
     // Firefox on macOS reports Option as AltGraph; Ctrl+Option+B still runs its binding there.
     expect(altGraphHeld(option, true)).toBe(false)
     expect(altGraphHeld(keydown({ key: "b", ctrlKey: true, altKey: true }), false)).toBe(false)
+  })
+})
+
+describe("shortcuts by the place of the key, in the Signature shell", () => {
+  afterEach(() => localStorage.removeItem(SIGNATURE_MIRROR_KEY))
+  const browser: CommandOption = { id: "panels.open.preview", title: "Browser", keybind: "meta+alt+2" }
+  const run = (option: CommandOption, init: KeyboardEventInit) =>
+    keydownCommand(keydown(init), { palette: new Set(), keymap: commandKeymap([option]) })
+  // Option turns the character on a Mac: a synthetic event that said key "2" would hide the fault.
+  const pressed = { key: "™", code: "Digit2", metaKey: true, altKey: true }
+
+  test("Option with a digit runs its command, and today's shell does not change", () => {
+    expect(run(browser, pressed)).toBeUndefined()
+    expect(matchKeybind(parseKeybind("meta+alt+2"), keydown(pressed))).toBe(false)
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    expect(run(browser, pressed)).toBe(browser)
+    expect(matchKeybind(parseKeybind("meta+alt+2"), keydown(pressed))).toBe(true)
+    expect(run(browser, { ...pressed, code: "Digit3" })).toBeUndefined()
+    expect(run(browser, { ...pressed, altKey: false })).toBeUndefined()
+  })
+
+  test("Shift with a digit, and Option with a letter or bracket, run too", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    const bound = (keybind: string): CommandOption => ({ id: keybind, title: keybind, keybind })
+    expect(run(bound("ctrl+shift+2"), { key: "@", code: "Digit2", ctrlKey: true, shiftKey: true })).toBeDefined()
+    expect(run(bound("meta+alt+b"), { key: "∫", code: "KeyB", metaKey: true, altKey: true })).toBeDefined()
+    expect(run(bound("meta+alt+["), { key: "“", code: "BracketLeft", metaKey: true, altKey: true })).toBeDefined()
+    expect(run(bound("meta+alt+]"), { key: "‘", code: "BracketRight", metaKey: true, altKey: true })).toBeDefined()
+  })
+
+  test("a letter the layout did type stands, wherever its key is", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    // Dvorak: the key marked N types B.
+    const dvorak = { key: "b", code: "KeyN", ctrlKey: true, altKey: true }
+    const bound = (keybind: string): CommandOption => ({ id: keybind, title: keybind, keybind })
+    expect(run(bound("ctrl+alt+n"), dvorak)).toBeUndefined()
+    expect(run(bound("ctrl+alt+b"), dvorak)).toBeDefined()
+  })
+
+  test("the character comes before the place", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    const at: CommandOption = { id: "at", title: "at", keybind: "ctrl+shift+@" }
+    const two: CommandOption = { id: "two", title: "two", keybind: "ctrl+shift+2" }
+    const event = keydown({ key: "@", code: "Digit2", ctrlKey: true, shiftKey: true })
+    expect(keydownCommand(event, { palette: new Set(), keymap: commandKeymap([two, at]) })).toBe(at)
   })
 })

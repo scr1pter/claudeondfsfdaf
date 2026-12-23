@@ -6,6 +6,7 @@ import { makeEventListener } from "@solid-primitives/event-listener"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { dict as en } from "@/i18n/en"
+import { readSignatureMirror } from "@/signature/flag"
 import { Persist, persisted } from "@/utils/persist"
 
 const IS_MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
@@ -53,8 +54,25 @@ function signature(key: string, ctrl: boolean, meta: boolean, shift: boolean, al
   return `${key}:${mask}`
 }
 
-function signatureFromEvent(event: KeyboardEvent) {
-  return signature(normalizeKey(event.key), event.ctrlKey, event.metaKey, event.shiftKey, event.altKey)
+/**
+ * What a keydown may be bound as: the character it types, then the key itself. Option changes the character on a Mac
+ * (⌥⌘2 arrives as "™") and Shift does everywhere ("@"), so with them held a digit, a letter or a bracket is also known
+ * by its place on the keyboard. A letter or digit that did arrive is the user's own layout and stands. Only the
+ * Signature shell looks at the place, so today's shortcuts do not change.
+ */
+function eventKeys(event: KeyboardEvent) {
+  const typed = normalizeKey(event.key)
+  if (!(event.altKey || event.shiftKey) || /^[a-z0-9]$/.test(typed) || !readSignatureMirror()) return [typed]
+  const digit = event.code?.match(/^Digit(\d)$/)?.[1]
+  if (digit) return [typed, digit]
+  if (event.code === "BracketLeft") return [typed, "["]
+  if (event.code === "BracketRight") return [typed, "]"]
+  const letter = event.altKey ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined
+  return letter ? [typed, letter.toLowerCase()] : [typed]
+}
+
+function signaturesFromEvent(event: KeyboardEvent) {
+  return eventKeys(event).map((key) => signature(key, event.ctrlKey, event.metaKey, event.shiftKey, event.altKey))
 }
 
 function isAllowedEditableKeybind(id: string | undefined) {
@@ -164,10 +182,10 @@ export function altGraphHeld(event: KeyboardEvent, mac = IS_MAC) {
 
 export function matchKeybind(keybinds: Keybind[], event: KeyboardEvent): boolean {
   if (altGraphHeld(event)) return false
-  const eventKey = normalizeKey(event.key)
+  const keys = eventKeys(event)
 
   for (const kb of keybinds) {
-    const keyMatch = kb.key === eventKey
+    const keyMatch = keys.includes(kb.key)
     const ctrlMatch = kb.ctrl === (event.ctrlKey || false)
     const metaMatch = kb.meta === (event.metaKey || false)
     const shiftMatch = kb.shift === (event.shiftKey || false)
@@ -279,7 +297,8 @@ export function keydownCommand(
   input: { palette: ReadonlySet<string>; keymap: ReadonlyMap<string, CommandOption> },
 ): "palette" | CommandOption | undefined {
   if (altGraphHeld(event)) return
-  const sig = signatureFromEvent(event)
+  const typed = signaturesFromEvent(event)
+  const sig = typed.find((item) => input.palette.has(item) || input.keymap.has(item)) ?? typed[0]
   const isPalette = input.palette.has(sig)
   const option = input.keymap.get(sig)
   const modified = event.ctrlKey || event.metaKey || event.altKey
