@@ -1913,6 +1913,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
   const [modelStartNudge, setModelStartNudge] = createSignal(0)
 
+  /** False when the queue did not take the message, so its words stay. The queue says why itself; without one, this does. */
+  const enqueue = (draft: FollowupDraft) => {
+    if (props.onQueue) return props.onQueue(draft) !== false
+    showToast({ title: language.t("vxs.commands.queue.none.title"), description: language.t("vxs.commands.queue.none") })
+    return false
+  }
+
   const submission =
     props.submission ??
     createPromptSubmit({
@@ -1938,14 +1945,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
       onQueue: (draft) => {
         if (!plan.waiting() || !replyText(draft)) {
-          if (props.onQueue?.(draft) === false) return false
+          if (!enqueue(draft)) return false
           return tellHands()
         }
         // Someone who may not answer the plan still has their message: it waits in the queue, and when that is full it
         // goes back into this session's box, after anything typed there since.
         const target = prompt.capture()
         void plan.send(draft).then((sent) => {
-          if (sent || props.onQueue?.(draft) !== false) return
+          if (sent || enqueue(draft)) return
           const text = replyText(draft)
           const next = target.dirty() && text ? appendPromptText(target.current(), text) : undefined
           target.set(next?.prompt ?? draft.prompt, next?.cursor ?? promptLength(draft.prompt))
