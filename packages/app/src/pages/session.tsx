@@ -2059,6 +2059,20 @@ export default function Page() {
     void followups.remove(followupServer(), sessionID, id)
   }
 
+  const followupView = () => {
+    const sessionID = params.id
+    if (!sessionID || isChildSession()) return undefined
+    const paused = followupQueue()?.paused
+    return {
+      items: followupDock(),
+      sending: followups.sending(followupServer(), sessionID),
+      paused: paused ? pausedText(paused.reason, language.t) : undefined,
+      onSend: sendFollowup,
+      onDelete: removeFollowup,
+      onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
+    }
+  }
+
   const halt = (sessionID: string) =>
     busy(sessionID)
       ? sdk()
@@ -2236,19 +2250,7 @@ export default function Page() {
         collapsed: () => view().todoCollapsed.get(),
         onToggle: () => view().todoCollapsed.set(!view().todoCollapsed.get()),
       },
-      followup: () => {
-        const sessionID = params.id
-        if (!sessionID || isChildSession()) return undefined
-        const paused = followupQueue()?.paused
-        return {
-          items: followupDock(),
-          sending: followups.sending(followupServer(), sessionID),
-          paused: paused ? pausedText(paused.reason, language.t) : undefined,
-          onSend: sendFollowup,
-          onDelete: removeFollowup,
-          onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
-        }
-      },
+      followup: followupView,
       revert: () =>
         rolled().length > 0
           ? {
@@ -2499,7 +2501,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
-            queueing={signature() ? queueing : undefined}
+            queueing={signature() ? { input: queueing, dock: followupView } : undefined}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>

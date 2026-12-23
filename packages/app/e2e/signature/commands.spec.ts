@@ -172,6 +172,85 @@ test("/computer: off, the pill and the words stay, setup opens and nothing is se
   expect(sends).toEqual([])
 })
 
+const WINDOWS: Options["hands"] = {
+  ...READY,
+  state: { backend: "local-windows" },
+  status: { available: false, reason: "permissions" },
+  inputSetup: { state: "needs-calibration", mouse: false, keyboard: false },
+  permissions: {
+    ...(READY!.permissions as Computer.PermissionsView),
+    rows: [],
+    windows: {
+      captureBlocked: false,
+      elevated: false,
+      inputSetup: { state: "needs-calibration", mouse: false, keyboard: false },
+    },
+  },
+}
+const TAKEN: Options["hands"] = {
+  ...READY,
+  status: { available: false, reason: "permissions" },
+  permissions: { ...(READY!.permissions as Computer.PermissionsView), stopShortcut: "taken" },
+}
+/** The "@" list looks for files too; none are found. */
+const noFiles = (page: Page) =>
+  page.route(/\/find\/file/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: "[]",
+    }),
+  )
+/** The three ways to Hands from the box: the row or its words behind "/", and the "@" row. */
+const WAYS = [
+  { name: "the / row", text: "/computeragent", words: "", row: '[role="option"]:has-text("/computeragent")' },
+  { name: "/computeragent with words", text: "/computeragent open Notes", words: " open Notes", row: "" },
+  { name: "the @ row", text: `@${Hands.MENTION}`, words: "", row: '[data-computer-row="feature"]' },
+]
+
+for (const way of WAYS) {
+  test(`${way.name}: a lost mouse and keyboard check opens that check alone`, async ({ page }) => {
+    await open(page, { hands: WINDOWS, engineHands: ENGINE_READY })
+    await noFiles(page)
+    const sends = watchSends(page)
+    await type(page, way.text)
+    if (way.row) await page.locator(way.row).click()
+    if (!way.row) await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog")).toContainText("Move your mouse, then tap Shift.")
+    await expect(editor(page)).toHaveText(`@${Hands.MENTION}${way.words}`)
+    expect(sends).toEqual([])
+  })
+
+  test(`${way.name}: a taken Stop shortcut opens its setting alone`, async ({ page }) => {
+    await open(page, { hands: TAKEN, engineHands: ENGINE_READY })
+    await noFiles(page)
+    const sends = watchSends(page)
+    await type(page, way.text)
+    if (way.row) await page.locator(way.row).click()
+    if (!way.row) await page.keyboard.press("Enter")
+    const dialog = page.getByRole("dialog")
+    await expect(dialog.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
+    await expect(dialog.getByText("Another app may be using the Stop shortcut. Choose another.").first()).toBeVisible()
+    await expect(dialog.getByRole("button", { name: "Not now" })).toHaveCount(0)
+    await expect(editor(page)).toHaveText(`@${Hands.MENTION}${way.words}`)
+    expect(sends).toEqual([])
+  })
+}
+
+test("someone new gets the whole setup at once, without waiting for the permission check", async ({ page }) => {
+  await open(page, { hands: {}, engineHands: ENGINE_READY })
+  await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)
+  // A permission check that never answers.
+  await page.evaluate(() => {
+    ;(window as ComputerTestWindow).__vectorE2E!.computerControl!.permissions = () => new Promise(() => {})
+  })
+  await type(page, "/computeragent")
+  await expect(row(page, "computeragent")).toBeVisible()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Not now" })).toBeVisible({ timeout: 3_000 })
+})
+
 test("/computer with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
   page,
 }) => {

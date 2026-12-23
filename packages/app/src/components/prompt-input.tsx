@@ -1195,8 +1195,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       })
       // A pill is a hint, never permission. When onboarding can make Hands ready, it opens and the draft stays; what it
       // cannot fix keeps the row's sentence, and the send gate refuses with it.
-      void mentionLookup?.refresh().then((readiness) => {
-        if (ComputerSendGate.needsSetup(readiness) && !computerDisposed) setupComputer?.()
+      const target = prompt.capture()
+      void mentionLookup?.refresh().then(async (readiness) => {
+        if (!ComputerSendGate.needsSetup(readiness)) return
+        const step = await ComputerSendGate.setupTarget(computer, readiness)
+        if (!computerDisposed && prompt.capture() === target) setupComputer?.(step)
       })
       return
     }
@@ -1389,10 +1392,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const own = prompt.current()
     // A send checks the system's permissions too; picking the row never probes them.
     const check = send ? ComputerSendGate.readiness(computer, { permissions: true }) : mentionLookup?.refresh()
-    void check?.then((readiness) => {
+    void check?.then(async (readiness) => {
       // Another session is open now: neither setup nor the message belongs to it.
       if (computerDisposed || prompt.capture() !== target) return
-      if (ComputerSendGate.needsSetup(readiness)) return setupComputer?.()
+      if (ComputerSendGate.needsSetup(readiness)) {
+        const step = send ? (readiness.only ?? "setup") : await ComputerSendGate.setupTarget(computer, readiness)
+        if (computerDisposed || prompt.capture() !== target) return
+        return setupComputer?.(step)
+      }
       // Edited since: that is not the message that was sent.
       if (prompt.current() === own) send?.()
     })
