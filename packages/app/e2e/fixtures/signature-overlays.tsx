@@ -164,6 +164,13 @@ function QuestionDemo() {
   return (
     <>
       <button type="button" data-testid="ask" onClick={() => setOpen(true)}>Ask</button>
+      <VxsMenu>
+        <VxsMenuTrigger data-testid="ask-menu">Before each run</VxsMenuTrigger>
+        <VxsMenuContent label="Before each run" width={200}>
+          <VxsMenuItem onSelect={() => queueMicrotask(() => setOpen(true))}>At once</VxsMenuItem>
+          <VxsMenuItem onSelect={() => setTimeout(() => setOpen(true), 20)}>After a check</VxsMenuItem>
+        </VxsMenuContent>
+      </VxsMenu>
       <output data-testid="answer">{answer()}</output>
       <VxsDialog
         alert

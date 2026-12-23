@@ -639,3 +639,28 @@ for (const on of [true, false])
     await buttons.and(page.getByRole("button", { name: "Dismiss" })).click()
     await expect(buttons).toHaveCount(0)
   })
+
+for (const row of ["At once", "After a check"])
+  test(`a question asked from a menu with Enter waits for its answer and keeps the focus (${row})`, async ({
+    page,
+  }) => {
+    await page.goto(fixture("question"))
+    const trigger = page.getByTestId("ask-menu")
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    const item = page.getByRole("menuitem", { name: row })
+    await expect(item).toBeVisible()
+    await item.focus()
+    await page.keyboard.press("Enter")
+    const cancel = page.getByRole("alertdialog").getByRole("button", { name: "Cancel" })
+    await expect(cancel).toBeFocused()
+    // The menu has left by now and handed the focus to its trigger, which is behind the question.
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await page.waitForTimeout(300)
+    await expect(cancel).toBeFocused()
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-testid=ask]")!.focus())
+    await expect(cancel).toBeFocused()
+    await expect(page.getByTestId("answer")).toHaveText("none")
+    await page.keyboard.press("Escape")
+    await expect(trigger).toBeFocused()
+  })
