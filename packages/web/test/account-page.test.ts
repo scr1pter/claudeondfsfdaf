@@ -102,7 +102,20 @@ test("the CLI section offers to sign out every terminal and app, and says a GitH
     "<code>vector logout</code> signs out the terminal you run it in and stops its token, so a copy of that token saved as a <code>VECTOR_CLI_TOKEN</code> secret stops working too.",
   )
   // Nothing is signed out until the second click confirms it.
-  expect(html).not.toContain(">Sign out everywhere</button>")
+  expect(html).not.toContain(">Sign out terminals and apps</button>")
+})
+
+test("signing out terminals and apps claims only what it does: the phone app and the website stay signed in", async () => {
+  const html = page({ user: { id: "usr_preview", email: "someone@example.com" } })
+  expect(html).toContain("The Vector phone app and this website stay signed in.")
+  const source = (
+    await Bun.file(path.join(import.meta.dir, "../src/components/marketing/account/CliLaunchPanel.tsx")).text()
+  ).replace(/\s+/g, " ")
+  expect(source).toMatch(/onClick=\{signOutTerminals\}> Sign out terminals and apps <\/button>/)
+  expect(source).toContain(
+    "Every CLI token made before now is stopped. Terminals and the desktop app have to sign in again; the phone app and this website stay signed in.",
+  )
+  expect(source).not.toMatch(/sign out everywhere|every terminal and app is signed out/i)
 })
 
 test("an email link that no longer works is told apart from a sign-in that was stopped, by its code alone", async () => {
