@@ -254,6 +254,12 @@ describe("views", () => {
     expect(buttons({ phase: "paused", pause: "away" })).toEqual(["Keep going", "Stop"])
     expect(buttons({ phase: "paused", pause: "input" })).toEqual(["Resume", "Stop"])
     expect(buttons({ phase: "paused" })).toEqual(["Resume", "Stop"])
+    // Windows: the check takes Resume's place until it has passed. A fresh helper is what Resume itself starts.
+    expect(buttons({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual([
+      "Check mouse and keyboard",
+      "Stop",
+    ])
+    expect(buttons({ phase: "paused", pause: "helper", problem: "helper_restart" })).toEqual(["Resume", "Stop"])
     expect(buttons({ phase: "handoff" })).toEqual(["Stop"])
     expect(buttons({ phase: "asking" })).toEqual(["Stop"])
     expect(buttons({ phase: "done" })).toEqual([])
@@ -264,6 +270,10 @@ describe("views", () => {
     const actions = (patch: Partial<Computer.ComputerState>) =>
       ComputerOverlayPage.bannerView(state(patch))!.buttons.map((button) => button.action)
     expect(actions({ phase: "paused", pause: "away" })).toEqual(["resume", "stop"])
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "stop_shortcut" }))!.line).toBe(
+      "Stopped — another app may be using the Stop shortcut",
+    )
+    expect(actions({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual(["check-input", "stop"])
     expect(actions({ phase: "asking", ask: ask("check_in") })).toEqual(["keep-going", "stop"])
     expect(actions({ phase: "paused", pause: "pointer", ask: ask("pointer") })).toEqual([
       "hand-over",

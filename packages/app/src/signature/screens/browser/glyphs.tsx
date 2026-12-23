@@ -46,8 +46,31 @@ export const MoreGlyph = () => (
     <circle cx="18" cy="12" r="1.5" />
   </svg>
 )
-export const ExpandGlyph = () => (
+/** Out of the panel, into a window of its own. */
+export const WindowGlyph = () => (
   <Line>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <rect x="12" y="11.5" width="5.5" height="4.5" rx="1" fill="currentColor" stroke="none" />
+  </Line>
+)
+export const CollapseGlyph = () => (
+  <Line>
+    <path d="M19.5 10H14V4.5M4.5 14H10v5.5M14 10l6-6M10 14l-6 6" />
+  </Line>
+)
+export const MinusGlyph = () => (
+  <Line size={14}>
+    <path d="M6 12h12" />
+  </Line>
+)
+export const DoneGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+    <circle cx="6" cy="6" r="4.75" />
+    <path d="M3.9 6.1l1.4 1.4 2.8-2.9" stroke-linecap="round" stroke-linejoin="round" />
+  </svg>
+)
+export const ExpandGlyph = (props: { size?: number }) => (
+  <Line size={props.size}>
     <path d="M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6" />
   </Line>
 )
