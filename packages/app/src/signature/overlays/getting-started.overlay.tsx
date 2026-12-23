@@ -15,7 +15,7 @@ import { panels } from "../registry/load.glob"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog } from "../screens/dialogs/board-dialog"
 import { markFirstStartSeen } from "../screens/getting-started/first-start"
-import { SPOTS, spotPlace, spotTitle } from "../screens/getting-started/where"
+import { SPOTS, spotPlace, spotThere, spotTitle } from "../screens/getting-started/where"
 import { useAccountRow } from "../sidebar/footer/account"
 
 function GettingStarted(props: OverlayProps) {
@@ -57,7 +57,6 @@ function GettingStarted(props: OverlayProps) {
     return ctx.t("vxs.gettingStarted.provider.done")
   }
 
-  const panes = () => ["plan", "artifacts"].every((id) => panels.get(id))
   /** The open one; a first run's message box stands in a folder that is none. */
   const repository = () =>
     (steps().find((step) => step.id === "project")?.done ? ctx.bridge.repository() : undefined) ??
@@ -200,10 +199,10 @@ function GettingStarted(props: OverlayProps) {
         </div>
         <h3>{ctx.t("vxs.gettingStarted.where")}</h3>
         <div role="list" aria-label={ctx.t("vxs.gettingStarted.where")}>
-          <For each={SPOTS}>
+          <For each={SPOTS.filter(spotThere)}>
             {(spot) => (
               <div role="listitem" data-part="where">
-                <span data-part="what">{spotTitle(ctx, spot, panes())}</span>
+                <span data-part="what">{spotTitle(ctx, spot, panels.get("plan") !== undefined)}</span>
                 <span data-part="place">{spotPlace(ctx, spot)}</span>
               </div>
             )}

@@ -146,9 +146,40 @@ test.describe("Getting started", () => {
     await expect(steps.nth(1)).toContainText("vector is open.")
     await expect(steps.nth(2)).toContainText("To do: Try a safe first task")
     const places = dialog.getByRole("list", { name: "Where things are" }).getByRole("listitem")
-    await expect(places).toHaveCount(11)
+    // Scheduled runs join them with the Automations place.
+    await expect(places).toHaveCount(10)
+    await expect(dialog).not.toContainText("Automations")
     // Places the redesign retired, and words the app does not use.
     await expect(dialog).not.toContainText(/deploy|vector cloud|\bprojects?\b|\bteam\b/i)
+  })
+
+  test("says what the Panels menu shows, and how a message is offered to several agents", async ({ page }) => {
+    await open(page)
+    await openStarting(page)
+    const place = (name: string) =>
+      starting(page).getByRole("list", { name: "Where things are" }).getByRole("listitem").filter({ hasText: name })
+    await expect(place("Browser, artifacts and context")).toContainText("The Panels button next to Terminal")
+    const words = await place("Several agents at once").locator('[data-part="place"]').innerText()
+    await page.keyboard.press("Escape")
+    const panels = page.locator('[data-vxs-tool="panels"]')
+    await panels.click()
+    const menu = page.getByRole("menu")
+    for (const pane of ["Browser", "Artifacts", "Context"])
+      await expect(menu.getByRole("menuitemradio", { name: new RegExp(`^${pane}`) })).toBeVisible()
+    await expect(menu.getByRole("menuitemradio", { name: /^(?:Plan|Sources)/ })).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    // The menu hands the focus back as it goes.
+    await expect(menu).toHaveCount(0)
+    await expect(panels).toBeFocused()
+
+    await prompt(page).click()
+    await page.keyboard.type(`Do this ${/“(.+?)”/.exec(words)?.[1]}:`)
+    for (const task of ["1. Fix login", "2. Add tests"]) {
+      await page.keyboard.press("Shift+Enter")
+      await page.keyboard.type(task)
+    }
+    await page.getByRole("button", { name: "Delegate", exact: true }).click()
+    await expect(page.locator("[data-vector-agent-launcher] textarea").first()).toHaveValue("Fix login\n---\nAdd tests")
   })
 
   test("Close, Escape and the scrim leave it, and the focus goes back to More", async ({ page }) => {
@@ -680,6 +711,9 @@ test.describe("the Help drawer", () => {
     await entry(/^Terminal/).click()
     await expect(entry(/^Terminal/)).toHaveAttribute("aria-expanded", "false")
     await expect(help(page).getByRole("button", { name: /Deploy|Vector Cloud/ })).toHaveCount(0)
+    await entry(/^Push to GitHub/).click()
+    await expect(help(page)).toContainText("Ask Vector to push, or use the terminal")
+    await expect(entry(/^Scheduled runs/)).toHaveCount(0)
     await help(page).getByRole("button", { name: "Open the docs site" }).click()
     expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
       "https://vectordev.ai/docs",
