@@ -517,7 +517,9 @@ html[data-shell="signature"] [data-vxs-settings="note"][data-kind="danger"] {
 }
 
 /* The board's Restore and Cancel are 24 px tall with radius 7. */
-html[data-shell="signature"] [data-vxs-settings="note"][data-kind="danger"] [data-component="vxs-button"][data-size="24"] {
+html[data-shell="signature"]
+  [data-vxs-settings="note"][data-kind="danger"]
+  [data-component="vxs-button"][data-size="24"] {
   border-radius: 7px;
 }
 
@@ -585,7 +587,9 @@ html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] {
   width: 40px;
 }
 
-html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] :is([data-part="search"], [data-part="group"], [data-part="foot"], [data-slot="meta"]) {
+html[data-shell="signature"]
+  [data-vxs-settings="nav"][data-rail]
+  :is([data-part="search"], [data-part="group"], [data-part="foot"], [data-slot="meta"]) {
   display: none;
 }
 
@@ -640,7 +644,9 @@ html[data-shell="signature"] [data-vxs-settings="nav"][data-rail] [data-componen
   }
 
   html[data-shell="signature"]
-    [data-vxs-settings="row"]:has(> [data-part="control"] > :is([data-vxs-settings="select"], [data-vxs-settings="segmented"])) {
+    [data-vxs-settings="row"]:has(
+      > [data-part="control"] > :is([data-vxs-settings="select"], [data-vxs-settings="segmented"])
+    ) {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }

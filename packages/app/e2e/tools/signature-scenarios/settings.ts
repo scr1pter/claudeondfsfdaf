@@ -82,13 +82,16 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
-      await page.addInitScript((target) => {
-        window.addEventListener("keydown", (event) => {
-          if (event.key !== "F9") return
-          history.pushState(null, "", target)
-          window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
-        })
-      }, `/place/settings/${options.settings ?? "general"}`)
+      await page.addInitScript(
+        (target) => {
+          window.addEventListener("keydown", (event) => {
+            if (event.key !== "F9") return
+            history.pushState(null, "", target)
+            window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+          })
+        },
+        `/place/settings/${options.settings ?? "general"}`,
+      )
     },
   }
 }
