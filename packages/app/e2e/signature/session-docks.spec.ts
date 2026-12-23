@@ -97,17 +97,24 @@ async function open(page: Page, options: Options, input: { on?: boolean; width?:
   }
 }
 
-/** Presses every way to answer an ask as soon as the next one is on screen. Says afterwards whether it did. */
+/**
+ * Presses every way to answer an ask as soon as the next one is on screen, and once more 300 ms later (the timer runs
+ * in the page beside the ask's own, so it is never late). Says afterwards how many buttons it pressed.
+ */
 async function pressAtOnce(page: Page, text: string) {
   await page.evaluate((text) => {
     const target = window as unknown as { pressed?: number }
     target.pressed = 0
-    const press = () => {
+    const find = () => {
       const dock = Array.from(document.querySelectorAll<HTMLElement>("[data-vxs-ask]")).find((item) =>
         item.textContent?.includes(text),
       )
       if (!dock) return
       observer.disconnect()
+      press(dock)
+      setTimeout(() => press(dock), 300)
+    }
+    const press = (dock: HTMLElement) => {
       const buttons = Array.from(
         dock.querySelectorAll<HTMLElement>(
           '[data-slot="question-footer"] button, [data-slot="actions"] button, [data-slot="permission-footer-actions"] button',
@@ -126,11 +133,11 @@ async function pressAtOnce(page: Page, text: string) {
         button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
         button.click()
       }
-      target.pressed = buttons.length
+      target.pressed! += buttons.length
     }
-    const observer = new MutationObserver(press)
+    const observer = new MutationObserver(find)
     observer.observe(document.body, { childList: true, subtree: true, characterData: true })
-    press()
+    find()
   }, text)
   return () => page.evaluate(() => (window as unknown as { pressed?: number }).pressed)
 }
@@ -240,7 +247,7 @@ test("a question that has just come up takes no answer, and someone who is typin
   const pressed = await pressAtOnce(page, "1 of 2 questions")
   app.question("que_second")
   await expect(dock).toBeVisible()
-  await expect.poll(pressed).toBe(2)
+  await expect.poll(pressed).toBe(4)
   await armed(page, "1 of 2")
   await expect(dock).toContainText("1 of 2 questions")
   expect(app.answers()).toEqual([])
@@ -263,11 +270,13 @@ for (const item of [
     await page.keyboard.press("Escape")
     await expect(dock).toBeVisible()
     // A key held down answers nothing: only its first press is one, and that was for something else.
-    await once.focus()
-    await once.evaluate((el) => {
-      for (const key of ["Enter", " "])
-        el.dispatchEvent(new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }))
-    })
+    for (const key of ["Enter", "Space"]) {
+      await app.editor.focus()
+      await page.keyboard.down(key)
+      await once.focus()
+      await page.keyboard.down(key)
+      await page.keyboard.up(key)
+    }
     // What is typed at the ask is for the message box.
     await page.keyboard.type("also check the labels")
     await expect(app.editor).toBeFocused()
@@ -318,7 +327,7 @@ test("a second ask waits behind the first, and the click that answered the first
   await expect.poll(() => app.answers().length).toBe(1)
   app.answered("per_tool")
   await expect(dock).toContainText("https://example.com/other")
-  await expect.poll(pressed).toBe(3)
+  await expect.poll(pressed).toBe(6)
   await armed(page, "https://example.com/other")
   expect(app.answers()).toEqual([
     { path: `/session/${WARN_ID}/permissions/per_tool`, body: { response: "once" } },
@@ -331,6 +340,30 @@ test("a second ask waits behind the first, and the click that answered the first
   })
 })
 
+test("a Space that went down too early answers nothing when it comes up later", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  // The key goes down in the page the moment the ask is there. The browser clicks when it comes up.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const button = document.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button:last-child')
+      if (!button) return
+      observer.disconnect()
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }))
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  app.ask("per_live", fetchAsk)
+  await armed(page, "https://example.com/docs")
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await dock.getByRole("button", { name: "Allow once" }).evaluate((el) => (el as HTMLElement).click())
+  // The next press is a new one, and the only answer.
+  await dock.getByRole("button", { name: "Deny" }).focus()
+  await page.keyboard.press("Space")
+  await expect.poll(app.answers).toEqual([
+    { path: `/session/${WARN_ID}/permissions/per_live`, body: { response: "reject" } },
+  ])
+})
+
 test("a command ask that takes a tool ask's place starts to wait again", async ({ page }) => {
   const app = await open(page, { ...busy, ask: fetchAsk })
   await armed(page, "https://example.com/docs")
@@ -338,21 +371,24 @@ test("a command ask that takes a tool ask's place starts to wait again", async (
   app.ask("per_command", commandAsk)
   // Answered somewhere else, in another window for example.
   app.answered("per_tool")
-  await expect.poll(pressed).toBe(3)
+  await expect.poll(pressed).toBe(6)
   await armed(page, "model-evidence")
   expect(app.answers()).toEqual([])
 })
 
-test("someone answering a question keeps the focus when an ask arrives", async ({ page }) => {
-  const app = await open(page, { ...busy, question: true })
-  const dock = page.getByRole("region", { name: "Question from Vector" })
-  const second = dock.getByRole("radio").nth(1)
-  await second.click()
-  app.ask("per_live", fetchAsk)
-  await expect(page.getByRole("region", { name: "Permission required" })).toBeVisible()
-  await expect(second).toBeFocused()
-  expect(app.answers()).toEqual([])
-})
+for (const item of [
+  { name: "a tool ask", ask: fetchAsk },
+  { name: "a command ask", ask: commandAsk },
+])
+  test(`someone answering a question keeps the focus when ${item.name} arrives`, async ({ page }) => {
+    const app = await open(page, { ...busy, question: true })
+    const second = page.getByRole("region", { name: "Question from Vector" }).getByRole("radio").nth(1)
+    await second.click()
+    app.ask("per_live", item.ask)
+    await armed(page, item.ask.patterns[0]!)
+    await expect(second).toBeFocused()
+    expect(app.answers()).toEqual([])
+  })
 
 test("an ask to use the computer: Enter does what the focused button says", async ({ page }) => {
   const app = await open(page, {

@@ -351,6 +351,12 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-ic
   height: 16px;
   color: var(--vxs-needs);
 }
+/* The old shell's icon, with the line of this one's. */
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-icon"] path {
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-header-title"] {
   font: 500 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
@@ -405,6 +411,22 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-fo
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* The plan of a workflow (features/background-tasks/workflow-dialog.tsx), in the dock's own sizes and colours. */
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] {
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] * {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] > :first-child {
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] [data-slot="workflow-plan-ceilings"] {
+  color: var(--vxs-text-3);
 }
 
 /* The ask's buttons are the old shell's, drawn as the recipes draw theirs (ui/signature/recipes/button.css). */
