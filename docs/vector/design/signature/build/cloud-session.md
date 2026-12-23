@@ -21,7 +21,7 @@ The owner said on December 23: "ur now in charge of the entire redesign", "take 
 3. Chrome is at `/usr/bin/google-chrome`. Install no browsers.
 4. `gh pr` is refused; use REST: `gh api -X POST repos/scr1pter/claudeondfsfdaf/pulls -f title=... -f head=<branch> -f base=redesign -F draft=true -f body=...`. Checks: `commits/<sha>/check-runs`. Ready: `gh api -X PUT repos/scr1pter/claudeondfsfdaf/pulls/<n>/ccr/ready_for_review`.
 5. The pre-push hook typechecks everything: `export TURBO_ENV_MODE=loose TURBO_CONCURRENCY=1 GOMEMLIMIT=5GiB` first (without `loose` turbo drops the limit and the engine's check is killed for memory), never `--no-verify`. At most two heavy jobs at once. A push is done only when `git ls-remote origin <branch>` shows your commit.
-6. `git config user.name "Vector"; git config user.email "bot@vectordev.ai"`.
+6. Commits show as "Verified" on GitHub, with Vector as the author: `git config author.name Vector; git config author.email bot@vectordev.ai; git config committer.name Claude; git config committer.email noreply@anthropic.com`. Never rewrite pushed commits for it.
 7. A file kept on a GitHub storage host may be blocked. Never wait on a permission prompt for it: read the job log instead, or report it.
 
 ## How you work
