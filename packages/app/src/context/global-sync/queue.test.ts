@@ -25,6 +25,29 @@ describe("createRefreshQueue", () => {
     queue.dispose()
   })
 
+  test("runs what was pushed during a pause once it ends", async () => {
+    const calls: string[] = []
+    const state = { paused: true }
+    const queue = createRefreshQueue({
+      paused: () => state.paused,
+      key: directoryKey,
+      bootstrap: async () => {},
+      bootstrapInstance: (directory) => {
+        calls.push(directory)
+      },
+    })
+
+    queue.push("/repo")
+    await tick()
+    expect(calls).toEqual([])
+
+    state.paused = false
+    queue.resume()
+    await tick()
+    expect(calls).toEqual(["/repo"])
+    queue.dispose()
+  })
+
   test("passes the original directory to bootstrapInstance", async () => {
     const calls: string[] = []
     const queue = createRefreshQueue({

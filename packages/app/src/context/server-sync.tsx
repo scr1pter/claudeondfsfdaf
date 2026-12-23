@@ -10,7 +10,18 @@ import type {
 } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { getFilename } from "@vectordevai/core/util/path"
-import { type Accessor, batch, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
+import {
+  type Accessor,
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  getOwner,
+  on,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js"
 import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
@@ -530,6 +541,17 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       })
     },
   }))
+
+  // The engine can report the folders it reloaded for a save before the save itself has answered.
+  createEffect(
+    on(
+      () => globalStore.reload,
+      (reload) => {
+        if (reload === undefined) queue.resume()
+      },
+      { defer: true },
+    ),
+  )
 
   return {
     data: globalStore,

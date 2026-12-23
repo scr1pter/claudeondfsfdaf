@@ -72,9 +72,15 @@ export function createRefreshQueue(input: QueueInput) {
     }
   }
 
+  // Nothing is scheduled while paused, so whoever ends the pause has to run what was pushed during it.
+  const resume = () => {
+    if (root || queued.size) schedule()
+  }
+
   return {
     push,
     refresh,
+    resume,
     clear(directory: string) {
       queued.delete(key(directory))
     },
