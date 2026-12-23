@@ -375,7 +375,7 @@ test("flag on: a pane's command opens it, runs onCommand, and from the palette h
   await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
   const run = async () => {
     await page.keyboard.press(`${await mod(page)}+KeyK`)
-    await page.getByRole("dialog").getByRole("textbox").fill("Toggle More")
+    await page.getByRole("dialog").getByRole("combobox").fill("Toggle More")
     await page.getByRole("dialog").getByText("Toggle More").first().click()
   }
   await run()

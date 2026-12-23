@@ -7,8 +7,9 @@ import type { Computer } from "@vectordevai/schema/computer"
 export function listenForSetup(
   computer: Pick<Computer.ComputerPlatform, "onState" | "onSetupRequest">,
   input: { checkInput(): void; openShortcut(): void; shortcutTaken(): void },
+  /** What was said already. Kept by the caller when it listens again for the same run. */
+  said = { shortcut: false },
 ) {
-  const said = { shortcut: false }
   const stopState = computer.onState((state) => {
     const taken = state.problem === "stop_shortcut"
     if (taken && !said.shortcut) input.shortcutTaken()

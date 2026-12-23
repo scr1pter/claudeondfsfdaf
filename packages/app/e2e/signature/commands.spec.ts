@@ -6,17 +6,21 @@ import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature, SETTINGS_KEY } from "./flag"
 
 type Options = NonNullable<Parameters<typeof scenario>[0]>
 
-async function open(page: Page, options: Options = {}, seed: { on?: boolean } = {}) {
-  const setup = scenario(options)
+async function open(
+  page: Page,
+  options: Options = {},
+  seed: { on?: boolean; change?: (setup: Scenario) => Scenario } = {},
+) {
+  const setup = seed.change?.(scenario(options)) ?? scenario(options)
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { ...seed, storage: setup.storage })
+  await seedSignature(page, { on: seed.on, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -503,6 +507,10 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
     await editor(page).press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
   }
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toHaveCount(3)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
   answer.web = true
   await page.reload()
@@ -511,6 +519,93 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
   await page.keyboard.press("Enter")
   await expect(page.getByRole("dialog")).toBeVisible()
 })
+
+test("with the switch off, zero data retention keeps the cloud computer's button closed too", async ({ page }) => {
+  const status = { enabled: true, web: false, attested: [], forced: false, locked: false, held: [], problems: [] }
+  const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
+  const answer = { web: false }
+  await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) }, { on: false })
+  await page.locator('[data-action="prompt-hosted"]').click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  answer.web = true
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator('[data-action="prompt-hosted"]').click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
+const RETENTION_OFF = {
+  ...{ enabled: false, web: false, attested: [], forced: false, locked: false, held: [], problems: [] },
+  ...{ unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] },
+}
+
+for (const on of [true, false]) {
+  const design = on ? "in the new design" : "with the switch off"
+  const ask = async (page: Page) => {
+    if (!on) return page.locator('[data-action="prompt-hosted"]').click()
+    await type(page, "/cloud")
+    await page.keyboard.press("Enter")
+  }
+  const start = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+
+  test(`${design}, the cloud computer waits until zero data retention is read`, async ({ page }) => {
+    const read = Promise.withResolvers<void>()
+    await open(page, { cloud: {}, zeroDataRetention: () => read.promise.then(() => RETENTION_OFF) }, { on })
+    await ask(page)
+    await expect(page.getByText("Checking zero data retention…")).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    read.resolve()
+    await expect(start(page)).toBeVisible()
+    await expect(page.getByText("Checking zero data retention…")).toHaveCount(0)
+  })
+
+  test(`${design}, a zero data retention that cannot be read keeps the cloud computer closed`, async ({ page }) => {
+    const engine = { fails: true }
+    await open(page, { cloud: {}, zeroDataRetention: () => (engine.fails ? undefined : RETENTION_OFF) }, { on })
+    await ask(page)
+    await expect(page.getByText(/could not read zero data retention/)).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    engine.fails = false
+    await page.getByRole("button", { name: "Try again" }).click()
+    await expect(start(page)).toBeVisible()
+  })
+
+  test(`${design}, Start sends nothing once zero data retention cannot be read`, async ({ page }) => {
+    const engine = { fails: false, reloaded: false }
+    await open(
+      page,
+      { cloud: {}, zeroDataRetention: () => (engine.fails ? undefined : RETENTION_OFF) },
+      {
+        on,
+        change: (setup) => ({
+          ...setup,
+          mock: {
+            ...setup.mock,
+            eventRetry: 200,
+            events: () => (engine.reloaded ? [{ payload: { type: "global.disposed", properties: {} } }] : []),
+          },
+        }),
+      },
+    )
+    await ask(page)
+    await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+    const failed = page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
+    engine.fails = true
+    engine.reloaded = true
+    await failed
+    await start(page).click()
+    await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
+    expect((await hostedCalls(page)).filter((call) => call.kind === "start")).toEqual([])
+    engine.reloaded = false
+    engine.fails = false
+    await page.getByRole("button", { name: "Try again" }).last().click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect((await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)).toEqual([
+      "run the slow tests",
+    ])
+  })
+}
 
 test("a draft longer than a cloud job can hold stays after Start", async ({ page }) => {
   await open(page, { cloud: {} })
@@ -623,6 +718,27 @@ test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a fre
   await page.keyboard.press("Control+Shift+Digit7")
   await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible()
   await expect(sidebar).toHaveCount(0)
+})
+
+test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page }) => {
+  await open(page)
+  const catalog = () =>
+    page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
+  await expect.poll(catalog).toContain("Agent or Editor")
+  await seedSignature(page, { on: false })
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const settings = page.locator(".settings-v2-workspace")
+  await expect(async () => {
+    await page.keyboard.press("Meta+Comma")
+    await expect(settings).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
+  await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
+  // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.
+  await expect(page.locator('[data-keybind-id="tab.new"]')).toHaveCount(1)
 })
 
 test("with the switch off, a typed command is sent as it was", async ({ page }) => {

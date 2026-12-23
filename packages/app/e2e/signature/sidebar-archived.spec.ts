@@ -70,7 +70,6 @@ test("an archived row offers Unarchive on hover and in its menu, never Archive",
     "Open in new window",
     "Rename",
     "Pin",
-    "Move to Cloud computer…",
     "Copy session link",
     "Unarchive session",
   ])
@@ -84,7 +83,9 @@ test("Unarchive in the menu puts an old session back in the list, where it stays
   const server = archiveServer()
   await open(page, server)
   await (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive session" }).click()
-  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${RELEASE.title}, Done`)
+  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${RELEASE.title}, Done`,
+  )
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN.slice(1))
   expect(server.writes).toEqual([`unarchive ${RELEASE.id}`])
   expect(server.sessions.get(RELEASE.id)!.time.archived).toBeUndefined()
@@ -107,7 +108,9 @@ test("the hover button works by keyboard, and the focus stays with the row", asy
   await page.keyboard.press("Tab")
   await expect(button(page, LOGS.id, `Unarchive ${LOGS.title}`)).toBeFocused()
   await page.keyboard.press("Enter")
-  await expect(row(page, LOGS.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${LOGS.title}, Done`)
+  await expect(row(page, LOGS.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${LOGS.title}, Done`,
+  )
   await expect(row(page, LOGS.id).locator('[data-component="vxs-tree-row"]')).toBeFocused()
   expect(server.writes).toEqual([`unarchive ${LOGS.id}`])
 })
@@ -118,7 +121,9 @@ test("a double click on Unarchive does not archive it again, nor touch another r
   await row(page, SITE.id).waitFor({ state: "detached" })
   await row(page, RELEASE.id).hover()
   await button(page, RELEASE.id, `Unarchive ${RELEASE.title}`).dblclick()
-  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${RELEASE.title}, Done`)
+  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${RELEASE.title}, Done`,
+  )
   await page.waitForTimeout(500)
   expect(server.writes).toEqual([`unarchive ${RELEASE.id}`])
 })
@@ -156,7 +161,7 @@ test("the open session's Unarchive command says when it failed, and works after"
     // The sample runs as on a Mac.
     await page.keyboard.press("Meta+K")
     const palette = page.getByRole("dialog")
-    await palette.getByRole("textbox").fill("Unarchive session")
+    await palette.getByRole("combobox").fill("Unarchive session")
     await palette.getByText("Unarchive session", { exact: true }).click()
   }
   await run()
@@ -189,7 +194,9 @@ test("two windows: what one archives or unarchives, the other shows", async ({ p
   expect(server.writes).toEqual([`unarchive ${RELEASE.id}`, "archive ses_installer"])
 })
 
-test("an open menu keeps its action when another window acts first: Unarchive never becomes Archive", async ({ page }) => {
+test("an open menu keeps its action when another window acts first: Unarchive never becomes Archive", async ({
+  page,
+}) => {
   const server = archiveServer()
   await open(page, server)
   const item = (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive session" })
@@ -248,7 +255,10 @@ test("the row that slides under the pointer is not archived by a click in the sa
   await expect.poll(() => archivedNames(page)).toHaveLength(3)
   // Another row's button is there now.
   await page.waitForTimeout(1300)
-  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label"), spot)
+  const under = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label"),
+    spot,
+  )
   expect(under).toMatch(/^Archive /)
   await page.mouse.click(...spot)
   await page.waitForTimeout(300)
@@ -300,11 +310,9 @@ test("an open archived session that updates does not inflate Show N more", async
 
 test("the open archived session's menu in the header offers Unarchive", async ({ page }) => {
   const server = archiveServer()
-  // Archived before the window opened: the event itself would empty its transcript.
-  server.state.quiet = true
-  server.archive(WARN_ID)
-  server.state.quiet = false
   await open(page, server)
+  // Another window archives it while it is open here.
+  server.archive(WARN_ID)
   await expect.poll(() => archivedNames(page)).toEqual([`${WARN}, Archived`, ...SHOWN])
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()
   await page.getByRole("menuitem", { name: "Unarchive session" }).click()
@@ -312,6 +320,98 @@ test("the open archived session's menu in the header offers Unarchive", async ({
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()
   await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeVisible()
+})
+
+const dock = (page: Page, kind: "permission" | "question") =>
+  kind === "permission"
+    ? page.getByRole("button", { name: "Allow once" })
+    : page.locator('[data-component="dock-prompt"][data-kind="question"]')
+
+test("the open session keeps its chat, its approval and Stop while it is archived and works on", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const answer = page.getByText("Findings now carry an evidence state").first()
+  await expect(answer).toBeVisible()
+  server.tell("session.status", { sessionID: WARN_ID, status: { type: "busy" } })
+  const stop = page.getByRole("button", { name: "Stop", exact: true })
+  await expect(stop).toBeVisible()
+  // Another window archives it, then its agent works on.
+  server.archive(WARN_ID)
+  await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+  server.update(WARN_ID)
+  await page.waitForTimeout(600)
+  await expect(answer).toBeVisible()
+  await expect(stop).toBeVisible()
+  const ask = {
+    id: "per_warn",
+    sessionID: WARN_ID,
+    permission: "bash",
+    patterns: ["pnpm lint"],
+    always: [],
+    metadata: {},
+  }
+  server.tell("permission.asked", ask)
+  await expect(dock(page, "permission")).toBeVisible()
+  server.update(WARN_ID)
+  await page.waitForTimeout(600)
+  await expect(dock(page, "permission")).toBeVisible()
+  server.unarchive(WARN_ID)
+  await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
+  await expect(dock(page, "permission")).toBeVisible()
+  await expect(answer).toBeVisible()
+})
+
+test("a helper's open question is there again after Archive and Unarchive", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const parent = page.locator('[data-vxs-key="ses_recheck"]')
+  await parent.locator('[data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  server.tell("question.asked", {
+    id: "que_swarm2",
+    sessionID: "ses_swarm2",
+    questions: [
+      { question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] },
+    ],
+  })
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  await expect.poll(() => server.writes).toEqual(["archive ses_recheck"])
+  await expect(page).not.toHaveURL(/ses_recheck/)
+  await expect(dock(page, "question")).toHaveCount(0)
+  await row(page, "ses_recheck").hover()
+  await button(page, "ses_recheck", "Unarchive Recheck keyboard focus across menu reads").click()
+  await expect.poll(() => server.writes).toEqual(["archive ses_recheck", "unarchive ses_recheck"])
+  await parent.locator('[data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+})
+
+test("a helper's open question is found after a reload, also when its session was archived meanwhile", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  await open(page, server)
+  await page.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  server.tell("question.asked", {
+    id: "que_swarm2",
+    sessionID: "ses_swarm2",
+    questions: [
+      { question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] },
+    ],
+  })
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  await page.reload()
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  server.archive("ses_recheck")
+  await page.waitForTimeout(500)
+  await page.reload()
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  server.unarchive("ses_recheck")
+  await page.waitForTimeout(500)
+  await expect(dock(page, "question")).toContainText("Which menu first?")
 })
 
 test("a session archived again before Unarchive's answer arrives stays archived", async ({ page }) => {
@@ -338,8 +438,12 @@ test("an archived list that is older than an event does not undo it", async ({ p
   server.archive("ses_installer")
   await expect(row(page, RELEASE.id)).toHaveCount(1)
   server.release()
-  await expect.poll(() => archivedNames(page)).toEqual(["Shorten Windows installer progress copy, Archived", `${LOGS.title}, Archived`])
-  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${RELEASE.title}, Done`)
+  await expect
+    .poll(() => archivedNames(page))
+    .toEqual(["Shorten Windows installer progress copy, Archived", `${LOGS.title}, Archived`])
+  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${RELEASE.title}, Done`,
+  )
 })
 
 test("what happened while the connection was down shows after it comes back", async ({ page }) => {
@@ -362,6 +466,27 @@ test("renaming an archived session keeps its repository's older sessions on offe
   await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveText("Show 7 more")
 })
 
+test("a session that is archived, comes back and is archived again does not leave a false Show more", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  await open(page, server)
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(more).toHaveText("Show 7 more")
+  for (const id of ["ses_installer", WARN_ID]) {
+    server.archive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+    server.unarchive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length)
+    server.archive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+    await page.waitForTimeout(300)
+    await expect(more).toHaveText("Show 7 more")
+    server.unarchive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length)
+  }
+})
+
 test("a failed read is said when the switch is pressed", async ({ page }) => {
   const server = archiveServer()
   server.state.failList = true
@@ -380,7 +505,9 @@ test("a folder that never answers hides no other, and is not complained about", 
   await expect(page.getByText("Could not read the archived sessions. Try again.")).toHaveCount(0)
 })
 
-test("a new connection reads an unfolded repository again; a failed read offers Show N more once more", async ({ page }) => {
+test("a new connection reads an unfolded repository again; a failed read offers Show N more once more", async ({
+  page,
+}) => {
   const server = archiveServer()
   await open(page, server, {})
   server.state.failList = true
@@ -399,9 +526,7 @@ test("a new connection reads an unfolded repository again; a failed read offers 
 
 test("grouped by Status, archived sessions have a section of their own", async ({ page }) => {
   await open(page, archiveServer(), { archived: true, group: "status" })
-  await expect
-    .poll(() => archivedNames(page))
-    .toEqual([...SHOWN, `${SITE.title}, Archived`])
+  await expect.poll(() => archivedNames(page)).toEqual([...SHOWN, `${SITE.title}, Archived`])
   await expect(page.locator('[data-vxs-part="tree-label"]').last()).toHaveText("Archived3")
 })
 

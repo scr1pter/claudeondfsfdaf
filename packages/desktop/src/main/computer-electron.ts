@@ -11,6 +11,7 @@ import {
   shell,
   systemPreferences,
 } from "electron"
+import { getChatCards } from "./browser-window"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { CHANNEL } from "./constants"
 import { decodeComputerHelperPins } from "../shared/computer-helper-pins"
@@ -86,7 +87,7 @@ export function electronComputerDeps(input: {
         .filter((window) => !window.isDestroyed() && !isComputerOverlay(window))
         .map((window) => nativeId(window, process.platform)),
     }),
-    windows: () => BrowserWindow.getAllWindows(),
+    windows: () => [...BrowserWindow.getAllWindows(), ...getChatCards()],
     trustedUrl: isTrustedRendererUrl,
     notification: (message, onClick) => {
       if (!Notification.isSupported()) return

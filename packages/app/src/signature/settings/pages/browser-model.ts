@@ -8,7 +8,7 @@ export type SiteAccess = "use" | "read" | "blocked"
 export type NewSites = "ask" | "allow" | "read" | "block"
 
 type Action = "ask" | "allow" | "deny"
-type Permission = "browser" | "browser_external" | "browser_interact"
+type Permission = "browser" | "browser_external" | "browser_interact" | "browser:read"
 /** The config's `permission`, in the file's order. */
 export type BrowserRules = Record<string, unknown>
 
@@ -85,7 +85,19 @@ export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
   return {
     browser_external: patch("browser_external", NEW_SITES[choice][0]),
     browser_interact: patch("browser_interact", NEW_SITES[choice][1]),
+    ...(choice === "read" || rules["browser:read"] !== undefined ? { "browser:read": readRules(rules, choice) } : {}),
   }
+}
+
+// "Read only" refuses acting on a site, which covers reading it too; `browser:read` is what lets the engine read it
+// anyway (tool/browser.ts). Written only by that choice, so a config without it stays as strict as it was. The choice
+// is for sites not in the list: a listed site that nothing lets be read keeps it that way.
+function readRules(rules: BrowserRules, choice: NewSites): Record<string, Action> {
+  if (choice !== "read") return { "*": "deny" }
+  const listed = sites(rules).filter(
+    (site) => action({ "browser:read": rules["browser:read"] }, "browser:read", site.key) !== "allow",
+  )
+  return { "*": "allow", ...Object.fromEntries(listed.map((site) => [site.key, "deny" as const])) }
 }
 
 const isLocal = (url: URL) =>
@@ -128,7 +140,13 @@ export function sites(rules: BrowserRules): Site[] {
                 : acts === "deny"
                   ? "read"
                   : undefined
-        return { key, host: url?.host || key, local: !!url && isLocal(url), access, asks: opens === "ask" && acts === "ask" }
+        return {
+          key,
+          host: url?.host || key,
+          local: !!url && isLocal(url),
+          access,
+          asks: opens === "ask" && acts === "ask",
+        }
       })
       .filter((site) => !site.asks || newSites(rules) !== "ask")
       .map(({ asks: _, ...site }) => site)
@@ -152,8 +170,14 @@ const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
 export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess | "removed") {
   const patch = (permission: Permission, value: Action): Record<string, Action> =>
     rules[permission] === undefined ? { "*": action(rules, permission, "*"), [key]: value } : { [key]: value }
+  const read: Action = access === "read" ? "allow" : "deny"
   return {
     browser_external: patch("browser_external", SITE[access][0]),
     browser_interact: patch("browser_interact", SITE[access][1]),
+    ...(access === "read" || rules["browser:read"] !== undefined
+      ? {
+          "browser:read": rules["browser:read"] === undefined ? { "*": "deny" as const, [key]: read } : { [key]: read },
+        }
+      : {}),
   }
 }

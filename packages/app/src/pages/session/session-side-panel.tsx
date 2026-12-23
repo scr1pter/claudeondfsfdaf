@@ -127,6 +127,7 @@ import {
   registerSessionPanels,
   shouldShowFileTree,
   type Sizing,
+  repositoryPath,
 } from "@/pages/session/helpers"
 import { setSessionHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -143,6 +144,7 @@ import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
+import { AFTER_CLOSE, handFocus } from "@/signature/frame/hand-focus"
 import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
 import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
@@ -1903,7 +1905,6 @@ export function CodespaceWorkbench(props: {
   const [openFiles, setOpenFiles] = createSignal<string[]>([])
   const [drafts, setDrafts] = createStore<Record<string, string>>({})
   const [draftBases, setDraftBases] = createStore<Record<string, string>>({})
-  const [externalConflicts, setExternalConflicts] = createStore<Record<string, boolean>>({})
   const [inlineEditOpen, setInlineEditOpen] = createSignal(false)
   const [inlineEditInput, setInlineEditInput] = createSignal("")
   const [inlineEditRunning, setInlineEditRunning] = createSignal(false)
@@ -1944,6 +1945,8 @@ export function CodespaceWorkbench(props: {
     if (!path) return ""
     return drafts[path] ?? contents()
   })
+  /** An image, or text in another encoding: shown as it was read, and never saved. */
+  const notText = () => state()?.content !== undefined && state()?.content?.type !== "text"
   const dirty = createMemo(() => {
     const path = selectedPath()
     if (!path) return false
@@ -2348,7 +2351,7 @@ export function CodespaceWorkbench(props: {
   const closeFile = (path: string) => {
     const remaining = openFiles().filter((item) => item !== path)
     setOpenFiles(remaining)
-    void saver?.save(path)
+    void saver.save(path)
     if (selectedPath() !== path) return
     const next = remaining.at(-1)
     emptied = signature() && !next
@@ -2356,7 +2359,6 @@ export function CodespaceWorkbench(props: {
     if (next) void file.load(next)
   }
 
-  // Signature saves through a queue per file (file-saver.ts); the effects and saveDraft below are today's editor's.
   const diskFile = (path: string) => () => {
     const client = sdk().client
     const scope = sdk().scope
@@ -2374,158 +2376,56 @@ export function CodespaceWorkbench(props: {
       saved: () => {
         notifyWorkspaceFileSaved({ directory, path })
         if (sdk().directory !== directory) return
-        void file.load(path, { force: true })
-        void file.tree.refresh("")
+        return Promise.all([file.load(path, { force: true }), file.tree.refresh("")])
       },
     }
   }
-  const saver =
-    untrack(signature) && !props.externalAgent
-      ? createFileSaver({
-          delay: 650,
-          changed: (path, state) => {
-            setDrafts(path, state.draft!)
-            setDraftBases(path, state.base)
-          },
-          outdated: (path) => void file.load(path, { force: true }),
-          conflicted: (path) =>
-            showToast({
-              title: "Workspace file changed",
-              description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
-            }),
-          failed: (path, error) =>
-            showToast({
-              variant: "error",
-              title: "Could not save edit",
-              description: `${fileBasename(path)}: ${error instanceof Error && error.message ? error.message : "Vector could not write this file."}`,
-            }),
-          busy: setSaving,
-        })
-      : undefined
-  if (saver) {
-    createEffect(() => {
-      for (const path of openFiles()) {
-        const read = file.get(path)
-        if (read?.loaded) saver.shown(path, read.content?.content ?? "", diskFile(path))
-      }
-    })
-    // The file may have changed while its tab was in the back.
-    createEffect(on(selectedPath, (path) => path && void saver.check(path)))
-    createEffect(
-      on(
-        () => sdk().directory,
-        () => {
-          void saver.close()
-          setDrafts(reconcile({}))
-          setDraftBases(reconcile({}))
-        },
-        { defer: true },
-      ),
-    )
-    onCleanup(() => void saver.close())
-  }
-
+  const saver = createFileSaver({
+    delay: 650,
+    changed: (path, state) => {
+      setDrafts(path, state.draft!)
+      setDraftBases(path, state.base)
+    },
+    outdated: (path) => void file.load(path, { force: true }),
+    conflicted: (path) =>
+      showToast({
+        title: "Workspace file changed",
+        description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
+      }),
+    failed: (path, error) =>
+      showToast({
+        variant: "error",
+        title: "Could not save edit",
+        description: `${fileBasename(path)}: ${error instanceof Error && error.message ? error.message : "Vector could not write this file."}`,
+      }),
+    busy: setSaving,
+  })
+  createEffect(() => {
+    for (const path of openFiles()) {
+      const read = file.get(path)
+      if (read?.loaded && read.content?.type === "text") saver.shown(path, read.content.content, diskFile(path))
+    }
+  })
+  // The file may have changed while its tab was in the back.
+  createEffect(on(selectedPath, (path) => path && void saver.check(path)))
   createEffect(
     on(
-      () => [selectedPath(), contents(), Boolean(state()?.loaded)] as const,
-      ([path, nextContent, loaded]) => {
-        if (saver || !path || !loaded) return
-        const currentDraft = drafts[path]
-        const previousBase = draftBases[path]
-        if (currentDraft === undefined || previousBase === undefined || currentDraft === previousBase) {
-          setDrafts(path, nextContent)
-          setDraftBases(path, nextContent)
-          setExternalConflicts(path, false)
-          return
-        }
-        if (nextContent === previousBase || externalConflicts[path]) return
-        setExternalConflicts(path, true)
-        showToast({
-          title: "Workspace file changed",
-          description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
-        })
+      () => sdk().directory,
+      () => {
+        void saver.close()
+        setDrafts(reconcile({}))
+        setDraftBases(reconcile({}))
       },
+      { defer: true },
     ),
   )
-
-  const updateDraft = (path: string, nextContent: string) => {
-    if (saver) return saver.typed(path, nextContent)
-    if (externalConflicts[path]) {
-      setDraftBases(path, file.get(path)?.content?.content ?? "")
-      setExternalConflicts(path, false)
-    }
-    setDrafts(path, nextContent)
-  }
+  onCleanup(() => void saver.close())
 
   createEffect(() => {
     if (selectedPath() || emptied) return
     const first = props.modified()[0]
     if (!first) return
     openFile(first)
-  })
-
-  const saveDraft = async (options?: {
-    path?: string
-    content?: string
-    base?: string
-    loaded?: boolean
-    silent?: boolean
-  }) => {
-    const path = options?.path ?? selectedPath()
-    if (!path) return
-    const nextContent = options?.content ?? draft()
-    const baseContent = options?.base ?? contents()
-    if (nextContent === baseContent) {
-      if (!options?.silent) showToast({ title: "Already saved", description: "There are no local edits to apply." })
-      return
-    }
-
-    setSaving(true)
-    try {
-      await sdk().client.file.write({ directory: sdk().directory, path, content: nextContent })
-      notifyWorkspaceFileSaved({ directory: sdk().directory, path })
-      if (selectedPath() === path) await file.load(path, { force: true })
-      await file.tree.refresh("")
-      setDrafts(path, nextContent)
-      setDraftBases(path, nextContent)
-      setExternalConflicts(path, false)
-      if (!options?.silent)
-        showToast({ title: "Saved to workspace", description: `${path} was updated from Codespace.` })
-    } catch (error) {
-      showToast({
-        variant: "error",
-        title: "Could not save edit",
-        description:
-          error instanceof Error && error.message ? error.message : "Vector could not apply this file patch.",
-      })
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  let autosaveTimer: ReturnType<typeof setTimeout> | undefined
-  createEffect(
-    on(
-      () =>
-        [
-          selectedPath(),
-          draft(),
-          contents(),
-          Boolean(state()?.loaded),
-          Boolean(externalConflicts[selectedPath() ?? ""]),
-        ] as const,
-      ([path, nextContent, baseContent, loaded, hasExternalConflict]) => {
-        if (saver || !path || !loaded || hasExternalConflict || nextContent === baseContent) return
-        if (autosaveTimer) clearTimeout(autosaveTimer)
-        autosaveTimer = setTimeout(() => {
-          void saveDraft({ path, content: nextContent, base: baseContent, loaded, silent: true })
-        }, 650)
-      },
-      { defer: true },
-    ),
-  )
-  onCleanup(() => {
-    if (autosaveTimer) clearTimeout(autosaveTimer)
   })
 
   // Models often wrap output in ``` fences even when told not to; strip them.
@@ -2679,6 +2579,10 @@ export function CodespaceWorkbench(props: {
     const path = selectedPath()
     const trimmed = instruction.trim()
     if (!path || !trimmed || inlineEditRunning()) return
+    if (notText()) {
+      showToast({ title: "Not a text file", description: `${fileBasename(path)} can be looked at here, not edited.` })
+      return
+    }
     if (!selectedModelPayload()) {
       showToast({
         variant: "error",
@@ -2717,14 +2621,13 @@ export function CodespaceWorkbench(props: {
         showToast({ title: "No changes", description: "Vector did not change the file." })
         return
       }
-      if (saver && (drafts[path] ?? file.get(path)?.content?.content) !== current)
+      if ((drafts[path] ?? file.get(path)?.content?.content) !== current)
         throw new Error(`${fileBasename(path)} changed while Vector was editing it. Nothing was replaced; try again.`)
-      if (saver && !saver.has(path))
+      if (!saver.has(path))
         throw new Error(`The editor closed before Vector had edited ${fileBasename(path)}. Nothing was replaced.`)
-      updateDraft(path, next)
+      saver.typed(path, next)
       // Not saved: the draft has the edit, and what went wrong has been said.
-      if (saver && !(await saver.save(path))) return
-      if (!saver) await saveDraft({ path, content: next, silent: true })
+      if (!(await saver.save(path))) return
       showToast({ title: "Applied", description: `Vector edited ${fileBasename(path)}.` })
       setInlineEditOpen(false)
       setInlineEditInput("")
@@ -2740,37 +2643,14 @@ export function CodespaceWorkbench(props: {
     }
   }
 
-  const readWorkspaceText = (path: string) =>
-    sdk()
-      .client.file.read({ directory: sdk().directory, path })
-      .then((result) => (result.data?.type === "text" ? result.data.content : undefined))
-      .catch(() => undefined)
-
   const refreshWorkspaceFiles = async (paths: string[]) => {
     const files = [...new Set(paths)]
     await file.tree.refresh("").catch(() => undefined)
-    await Promise.all(
-      files.map(async (path) => {
-        if (saver) return Promise.all([file.load(path, { force: true }), saver.check(path)])
-        const content = await readWorkspaceText(path)
-        await file.load(path, { force: true }).catch(() => undefined)
-        if (content !== undefined) {
-          setDrafts(path, content)
-          setDraftBases(path, content)
-          setExternalConflicts(path, false)
-        }
-      }),
-    )
+    await Promise.all(files.map((path) => Promise.all([file.load(path, { force: true }), saver.check(path)])))
     return files
   }
 
-  const workspacePath = (input: string) => {
-    const root = sdk().directory.replace(/\\/g, "/").replace(/\/+$/, "")
-    const normalized = input.replace(/\\/g, "/")
-    if (normalized === root) return ""
-    if (normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1)
-    return input
-  }
+  const workspacePath = (input: string) => repositoryPath(sdk().directory, input)
 
   const workspaceAbsolutePath = (input: string) => {
     if (/^(?:[A-Za-z]:[\\/]|\/)/.test(input)) return input
@@ -2829,13 +2709,11 @@ export function CodespaceWorkbench(props: {
       if (result.data?.type !== "text") throw new Error(`Vector cannot open ${workspacePath(path)} as text.`)
       return result.data.content
     },
-    writeFile: async (path, content) => {
-      await sdk().client.file.write({
-        directory: sdk().directory,
-        path: workspacePath(path),
-        content,
-      })
-    },
+    stopped: (message) => showToast({ title: "Nothing was changed", description: message }),
+    // Only an unsaved draft is written before the language server is asked: it reads the disk.
+    syncFile: () => saver.saveAll(),
+    unsaved: (path) => saver.unsaved(workspacePath(path), diskFile(workspacePath(path))),
+    writeFile: (path, content) => saver.put(workspacePath(path), content, diskFile(workspacePath(path))),
     filesChanged: async (paths) => {
       await refreshWorkspaceFiles(paths.map(workspacePath))
     },
@@ -2882,13 +2760,16 @@ export function CodespaceWorkbench(props: {
       get draft() {
         return draft()
       },
+      get readOnly() {
+        return notText()
+      },
       get patch() {
         return props.diffs().find((item) => item.file === selectedPath())?.patch
       },
       unsaved: (path) => drafts[path] !== undefined && drafts[path] !== draftBases[path],
       open: openFile,
       close: closeFile,
-      update: updateDraft,
+      update: saver.typed,
       absolute: workspaceAbsolutePath,
       get kinds() {
         return props.kinds()
@@ -2967,17 +2848,7 @@ export function CodespaceWorkbench(props: {
       },
       stopWatching: stopWatchingWorkspace,
       complete: aiComplete,
-      languageService: {
-        ...languageService,
-        // Only an unsaved draft is written before the language server is asked: it reads the disk.
-        syncFile: async () => {
-          await saver?.saveAll()
-        },
-        unsaved: (path) => saver?.unsaved(workspacePath(path), diskFile(workspacePath(path))) ?? false,
-        writeFile: async (path, content) => {
-          await saver?.put(workspacePath(path), content, diskFile(workspacePath(path)))
-        },
-      },
+      languageService,
       inline: {
         get open() {
           return inlineEditOpen()
@@ -3501,11 +3372,12 @@ export function CodespaceWorkbench(props: {
                               <MonacoCodeEditor
                                 path={workspaceAbsolutePath(path())}
                                 value={draft()}
+                                readOnly={notText()}
                                 attributions={follow.attributionsFor(path())}
                                 reveal={editorReveal()}
                                 cursors={follow.cursorsFor(path())}
                                 typing={followAgent() ? follow.typingFor(path()) : undefined}
-                                onChange={(next) => updateDraft(path(), next)}
+                                onChange={(next) => saver.typed(path(), next)}
                                 inlineComplete={props.externalAgent ? undefined : aiComplete}
                                 languageService={languageService}
                                 onInlineEdit={
@@ -4814,6 +4686,7 @@ export function SessionSidePanel(props: {
     const reader = document.querySelector('#review-panel [data-component="session-review-v2"][data-view="file"]')
     if (reader && (target === document.body || (target instanceof Node && reader.contains(target)))) return
     event.preventDefault()
+    if (signature()) return handFocus(closePanel, AFTER_CLOSE)
     closePanel()
   }
 

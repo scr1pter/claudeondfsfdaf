@@ -28,5 +28,6 @@ export const settingsShortcuts = {
   "vxs.settings.shortcuts.command.effort": "Cycle thinking effort",
   "vxs.settings.shortcuts.command.mcp": "Toggle MCPs",
   "vxs.settings.shortcuts.command.terminal": "Terminal",
+  "vxs.settings.shortcuts.another": "another command",
   "vxs.settings.shortcuts.command.prompt": "Prompt",
 }

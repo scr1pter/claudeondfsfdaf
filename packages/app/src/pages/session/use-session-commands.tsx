@@ -1,6 +1,7 @@
 import { createMediaQuery } from "@solid-primitives/media"
 import { createEffect } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
+import { onCleanup } from "solid-js"
 import { useCommand, type CommandOption } from "@/context/command"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { previewSelectedLines } from "@vectordevai/session-ui/pierre/selection-bridge"
@@ -23,6 +24,7 @@ import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
 import { openDoor } from "@/signature/frame/doors"
+import { registerSessionFiles } from "@/signature/screens/palette/session-files"
 import { requireServerKey } from "@/utils/session-route"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
@@ -166,11 +168,39 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     return permission.isAutoAcceptingDirectory(sdk().directory)
   }
   const openFile = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-file"),
-      (x) => dialog.show(() => <x.DialogSelectFile onOpenFile={showAllFiles} />),
-    )
+    openDoor("palette", {}, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-file"),
+        (x) => dialog.show(() => <x.DialogSelectFile onOpenFile={showAllFiles} />),
+      )
+    })
   }
+  // The Signature palette stands in the frame, outside this session: its files come from here.
+  onCleanup(
+    registerSessionFiles({
+      recent: () => {
+        const active = tabState.activeFileTab()
+        const open = tabState.openedTabs().filter((tab) => tab !== active)
+        return [...(active ? [active] : []), ...open].flatMap((tab) => file.pathFromTab(tab) ?? [])
+      },
+      root: async () => {
+        if (!file.tree.state("")?.loaded) await file.tree.list("")
+        return file.tree
+          .children("")
+          .filter((node) => node.type === "file")
+          .map((node) => node.path)
+      },
+      search: (query) => file.searchFiles(query),
+      open: (path) => {
+        const tab = file.tab(path)
+        void tabs().open(tab)
+        void file.load(path)
+        if (!view().reviewPanel.opened()) view().reviewPanel.open()
+        layout.fileTree.setTab("all")
+        tabs().setActive(tab)
+      },
+    }),
+  )
 
   const closeTab = () => {
     const tab = closableTab()
