@@ -1,0 +1,112 @@
+import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { createRequire } from "node:module"
+
+// The real outlet and the real router on happy-dom, compiled with the installed Solid preset (as memory-backup.test.tsx
+// does). Only the settings, the words and the file registry (import.meta.glob, which Bun does not have) are replaced.
+const compiler = createRequire(createRequire(import.meta.url).resolve("vite-plugin-solid"))
+const babel = compiler("@babel/core") as {
+  transformSync(source: string, options: object): { code?: string | null } | null
+}
+const browserSolid = "solid-js/dist/solid.js"
+const solid: typeof import("solid-js") = await import(browserSolid)
+mock.module("solid-js", () => solid)
+const browserWeb = "solid-js/web/dist/web.js"
+const web: typeof import("solid-js/web") = await import(browserWeb)
+mock.module("solid-js/web", () => web)
+
+const [ready, setReady] = solid.createSignal(false)
+const [on, setOn] = solid.createSignal(true)
+const cleanups: (() => void)[] = []
+const loaded: { router?: typeof import("@solidjs/router"); PlaceOutlet?: typeof import("./outlet").PlaceOutlet } = {}
+
+beforeAll(async () => {
+  Bun.plugin({
+    name: "place outlet Solid DOM fixture",
+    setup(build) {
+      build.onLoad({ filter: /[\\/](?:places[\\/]outlet|recipes[\\/]route-header)\.tsx$/ }, async (args) => ({
+        contents:
+          babel.transformSync(await Bun.file(args.path).text(), {
+            filename: args.path,
+            babelrc: false,
+            configFile: false,
+            parserOpts: { plugins: ["typescript", "jsx"] },
+            presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
+          })?.code ?? "",
+        loader: "ts",
+      }))
+    },
+  })
+  mock.module("@/context/settings", () => ({ useSettings: () => ({ ready, shell: { signature: on } }) }))
+  mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  mock.module("@vectordevai/ui/signature/icon", () => ({ VxsIcon: () => null }))
+  mock.module("../registry/load.glob", () => ({
+    places: new Map([
+      ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],
+    ]),
+  }))
+  loaded.router = await import("@solidjs/router")
+  loaded.PlaceOutlet = (await import("./outlet")).PlaceOutlet
+})
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  document.body.replaceChildren()
+  setReady(false)
+  setOn(true)
+})
+afterAll(() => {
+  Bun.plugin.clearAll()
+  mock.restore()
+})
+
+/** The app opened at an address, as a reload or a link does it. */
+function open(address: string) {
+  const router = loaded.router!
+  const history = router.createMemoryHistory()
+  history.set({ value: address })
+  const root = document.createElement("div")
+  document.body.append(root)
+  cleanups.push(
+    web.render(
+      () =>
+        solid.createComponent(router.MemoryRouter, {
+          history,
+          get children() {
+            return [
+              solid.createComponent(router.Route, { path: "/", component: () => "home" }),
+              solid.createComponent(router.Route, { path: "/place/:id/*rest", component: loaded.PlaceOutlet }),
+            ]
+          },
+        }),
+      root,
+    ),
+  )
+  return { path: () => history.get(), text: () => root.textContent }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+test("a place opened by its address waits for the settings and then shows", async () => {
+  const app = open("/place/example/one/two")
+  await settle()
+  expect([app.path(), app.text()]).toEqual(["/place/example/one/two", ""])
+  setReady(true)
+  await settle()
+  expect([app.path(), app.text()]).toEqual(["/place/example/one/two", "example one/two"])
+})
+
+test("an unknown place goes Home, but not before the settings have loaded", async () => {
+  const app = open("/place/nowhere")
+  await settle()
+  expect(app.path()).toBe("/place/nowhere")
+  setReady(true)
+  await settle()
+  expect([app.path(), app.text()]).toEqual(["/", "home"])
+})
+
+test("with the switch off a place goes Home", async () => {
+  setOn(false)
+  const app = open("/place/example")
+  setReady(true)
+  await settle()
+  expect([app.path(), app.text()]).toEqual(["/", "home"])
+})
