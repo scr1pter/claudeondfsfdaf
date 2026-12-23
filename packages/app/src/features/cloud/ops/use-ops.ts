@@ -1,7 +1,8 @@
-import { createMemo, createResource, createSignal, onCleanup, type Accessor } from "solid-js"
+import { createMemo, createResource, createSignal, onCleanup, type Accessor, type ResourceFetcherInfo } from "solid-js"
 import { usePlatform } from "@/context/platform"
 import { PHONE_ORIGIN, phonePath } from "@/phone/config"
 import { onCodiumChange } from "@/vector-account"
+import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import {
   decodeCardAnswer,
   decodeCards,
@@ -26,7 +27,12 @@ export const PHONE_ALERTS_URL = `${PHONE_ORIGIN}${phonePath("notifications")}`
 
 export type OpsCall = (request: OpsRequest) => Promise<Record<string, unknown>>
 export type OpsAct = (request: OpsRequest, message: string, after: () => unknown) => Promise<void>
-export type OpsMerge = (target: OpsMergeRequest, after: () => unknown) => Promise<void>
+/** `refused` takes the words of a merge that was not made; without it they become the page's `problem`. */
+export type OpsMerge = (
+  target: OpsMergeRequest,
+  after: () => unknown,
+  refused?: (message: string) => void,
+) => Promise<void>
 
 type Answer =
   | { ok: true; body: Record<string, unknown> }
@@ -35,11 +41,17 @@ type Answer =
 export const opsFailure = (error: unknown) =>
   opsErrorText(error as { status?: number; code?: string; message?: string })
 
+const readable = (plan: ModelPlanStatus.Status | undefined) => Boolean(plan && !(plan.signedIn && plan.error))
+
 export function useOps() {
   const platform = usePlatform()
   const [plan, { refetch: refetchPlan }] = createResource(
     () => Boolean(platform.vectorAccount?.codium),
-    () => platform.vectorAccount?.codium?.().catch(() => undefined),
+    async (_, last: ResourceFetcherInfo<ModelPlanStatus.Status | undefined>) => {
+      const next = await platform.vectorAccount?.codium?.().catch(() => undefined)
+      // A plan that cannot be read again stays as it was. Signed out is an answer, and empties the page.
+      return !readable(next) && last.value?.signedIn && readable(last.value) ? last.value : next
+    },
   )
   onCleanup(onCodiumChange(() => void refetchPlan()))
   const parts = createMemo<OpsPerk[]>(() => opsParts(plan.latest))
@@ -75,7 +87,7 @@ export function useOps() {
       setBusy(false)
     }
   }
-  const merge: OpsMerge = async (target, after) => {
+  const merge: OpsMerge = async (target, after, refused = setProblem) => {
     const ops = platform.ops
     if (!ops || busy()) return
     setBusy(true)
@@ -83,7 +95,7 @@ export function useOps() {
     setNotice(undefined)
     const answer = await ops.merge(target).catch(() => ({ ok: false as const, message: "GitHub did not merge it." }))
     setBusy(false)
-    if (!answer.ok) return void setProblem(answer.message)
+    if (!answer.ok) return void refused(answer.message)
     setNotice(answer.message)
     after()
   }
@@ -135,9 +147,11 @@ export function useCards(call: OpsCall) {
 export function useCard(call: OpsCall, id: Accessor<string>) {
   const platform = usePlatform()
   const [card, { refetch }] = createResource(async () => decodeCardAnswer(await call({ kind: "card", id: id() })))
-  const [shots] = createResource(card, async (current: OpsCard | undefined) => {
+  // Reading a card that failed throws, and one still on its way suspends the page.
+  const read = () => (card.state === "ready" ? card.latest : undefined)
+  const [shots] = createResource(read, async (current: OpsCard) => {
     const ops = platform.ops
-    if (!current || !ops) return new Map<number, string>()
+    if (!ops) return new Map<number, string>()
     const entries = await Promise.all(
       current.images.map(async (image) => {
         const answer = await ops.image({ card: current.id, n: image.n }).catch(() => undefined)
