@@ -224,6 +224,8 @@ const Control = Schema.Union([
     dx: optional(Schema.Finite),
     dy: optional(Schema.Finite),
   }),
+  /** The passed check is lost, as the Windows helper reports it after a lock, an administrator prompt or a new mouse. */
+  Schema.Struct({ type: Schema.Literal("input_setup_lost") }),
   /** The process can no longer vouch for its input: it refuses input for good and says that it needs a restart. */
   Schema.Struct({ type: Schema.Literal("broken") }),
   Schema.Struct({ type: Schema.Literal("display_change") }),
@@ -2000,6 +2002,12 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
           keyboard: value.keyboard,
         }
         record("synthetic_input_setup", { mouse: value.mouse, keyboard: value.keyboard, healthy: value.healthy })
+        return true
+      }
+      if (value.type === "input_setup_lost") {
+        if (platform !== "windows") return false
+        inputSetup = { state: "unavailable", mouse: false, keyboard: false }
+        record("input_setup_lost", {})
         return true
       }
       if (value.type === "user_input" && value.tagged) return true

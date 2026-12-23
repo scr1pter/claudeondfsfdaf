@@ -121,6 +121,20 @@ export function electronComputerDeps(input: {
         `/${base64Encode(target.directory)}/session/${encodeURIComponent(target.sessionID)}`,
       )
     },
+    setup: (request) => {
+      const win = getMainWindow() ?? restoreMainWindows()[0]
+      if (!win) return false
+      if (process.platform === "darwin") app.focus({ steal: true })
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      const send = () => {
+        if (!win.isDestroyed()) win.webContents.send("computer-setup-request", request)
+      }
+      if (win.webContents.isLoading()) win.webContents.once("did-finish-load", send)
+      else send()
+      return true
+    },
     front: () => {
       const win = getMainWindow()
       if (!win) return

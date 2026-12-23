@@ -26,17 +26,23 @@ export type Readiness = {
   ready: boolean
   /** The fixed sentence for what stops Hands; absent when only setup or enabling is missing. */
   blocked?: ComputerOnboarding.BlockedKey
+  /** Windows, set up and on: only the mouse and keyboard check has to be done again. */
+  inputOnly?: true
   policy?: Computer.ComputerPolicy
 }
 
+/** What a refusal opens: the whole setup, or only the mouse and keyboard check. */
+export type SetupTarget = "setup" | "input"
+
 /**
- * A computer-marked message the destination cannot carry. `setup` refusals can be fixed in onboarding; `engine`
+ * A computer-marked message the destination cannot carry. `setup` refusals can be fixed in onboarding, and `input`
+ * ones by the mouse and keyboard check alone; `engine`
  * refusals come from the engine that would receive the message; `local` ones need no more than their sentence.
  */
 export class Refusal extends Error {
   constructor(
     readonly key: RefusalKey,
-    readonly kind: "setup" | "engine" | "local",
+    readonly kind: SetupTarget | "engine" | "local",
   ) {
     super(resolveTemplate(dict[key], { name: Hands.NAME, mention: Hands.MENTION }))
     this.name = "ComputerSendGateRefusal"
@@ -108,8 +114,18 @@ export async function readiness(
   const blocked = options.permissions
     ? (ComputerOnboarding.setupBlocked(view, true) ?? ComputerOnboarding.probeBlocked(permissions))
     : ComputerOnboarding.blocked(view, true)
-  if (blocked) return { ready: false, blocked, policy: settings.policy }
   const enabled = settings.prefs.enabled === true
+  if (blocked)
+    return {
+      ready: false,
+      blocked,
+      ...(blocked === "computer.inputSetup.required" &&
+      enabled &&
+      ComputerOnboarding.consented(settings.prefs.consentedAt)
+        ? { inputOnly: true as const }
+        : {}),
+      policy: settings.policy,
+    }
   return {
     ready: options.permissions
       ? enabled && ComputerOnboarding.canFinish(permissions, settings.prefs.consentedAt)
@@ -144,7 +160,10 @@ export async function check(input: {
   if (!marked(input.prompt)) return
   const local = await readiness(input.computer, { permissions: true })
   if (!local.ready)
-    return new Refusal(local.blocked ?? "computer.mention.setupFirst", needsSetup(local) ? "setup" : "local")
+    return new Refusal(
+      local.blocked ?? "computer.mention.setupFirst",
+      local.inputOnly ? "input" : needsSetup(local) ? "setup" : "local",
+    )
   const key = await engine(input.client)
   if (key) return new Refusal(key, "engine")
 }

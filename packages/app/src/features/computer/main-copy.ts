@@ -8,6 +8,7 @@ export * as ComputerMainCopy from "./main-copy"
 export const labels = {
   takeOver: "Take over",
   resume: "Resume",
+  checkInput: "Check mouse and keyboard",
   stop: "Stop",
   allow: "Allow",
   allowOnce: "Allow once",

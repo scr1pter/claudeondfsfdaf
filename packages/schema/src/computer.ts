@@ -2042,6 +2042,8 @@ export const OverlayAction = Schema.Literals([
   "stop",
   "takeover",
   "resume",
+  /** Opens the mouse and keyboard check in Vector's window. It never resumes the run. */
+  "check-input",
   "allow",
   "deny",
   "continue",
@@ -2089,6 +2091,10 @@ export const IPC_CHANNELS = Object.freeze([
 export const OVERLAY_CHANNELS = Object.freeze(["computer-overlay-act", "computer-overlay-hover"] as const)
 
 /** `window.api.computer`, exposed as `platform.computer`. */
+/** What main asks Vector's own window to open, from a banner button or a notification. */
+export const SetupRequest = Schema.Literals(["check-input"]).annotate({ identifier: "Computer.SetupRequest" })
+export type SetupRequest = typeof SetupRequest.Type
+
 export interface ComputerPlatform {
   /** False on the Linux desktop. */
   supported: boolean
@@ -2109,6 +2115,7 @@ export interface ComputerPlatform {
   recheck(): Promise<PermissionsView>
   /** Optional only for older fake platforms. Windows callers must treat absence as unavailable. */
   inputSetup?(action: InputSetupAction): Promise<InputSetupStatus>
+  onSetupRequest?(cb: (request: SetupRequest) => void): () => void
   openPane(id: "screen" | "accessibility" | "windows-capture"): Promise<void>
   reset(id: "screen" | "accessibility"): Promise<PermissionsView>
   apps(
@@ -2186,6 +2193,7 @@ export const PLATFORM_KEYS = keysOf<ComputerPlatform>()([
   "permissions",
   "recheck",
   "inputSetup",
+  "onSetupRequest",
   "openPane",
   "reset",
   "apps",

@@ -150,6 +150,8 @@ export function createComputerSession(input: {
     candidate?: Entry
     locked: boolean
     needsResume: boolean
+    /** The running helper said that it cannot recover. */
+    broken: boolean
     /** True only while Resume retires a helper that cannot recover. */
     replacing: boolean
     helperEpoch: number
@@ -164,6 +166,7 @@ export function createComputerSession(input: {
     pumping: false,
     locked: false,
     needsResume: false,
+    broken: false,
     replacing: false,
     helperEpoch: 0,
   }
@@ -289,6 +292,7 @@ export function createComputerSession(input: {
             return
           }
           state.needsResume = false
+          state.broken = false
           resolve()
         },
         () => {
@@ -855,12 +859,27 @@ export function createComputerSession(input: {
     show(run)
   }
 
-  /** The person pressed Resume, but something else has to pass first: only the fresh helper starts, still paused. */
+  /**
+   * The person pressed Resume, or started the mouse and keyboard check with no task running. Only a fresh helper
+   * starts in place of one that cannot recover; a paused task stays paused. False when there was nothing to replace.
+   */
   async function recover() {
     const run = state.run
-    if (!run || state.current.phase !== "paused" || state.current.problem !== "helper_restart") return
+    if (!state.broken || (run && state.current.phase !== "paused")) return false
     if (state.locked) throw new ComputerError("locked", "The computer is locked.")
-    await refreshHelper(run, advance(run))
+    if (run) await refreshHelper(run, advance(run))
+    else await recoverHelper()
+    return true
+  }
+
+  /** Windows: whether the mouse and keyboard check has to pass before Resume. It only says so, and stays paused. */
+  function inputCheck(required: boolean) {
+    const run = state.run
+    if (!run || state.current.phase !== "paused" || state.broken) return
+    const problem = required ? "input_check" : undefined
+    if (state.current.problem === problem) return
+    state.current = { ...state.current, problem }
+    show(run)
   }
 
   async function resume() {
@@ -972,6 +991,7 @@ export function createComputerSession(input: {
   })
   const unbroken = input.helper.onBroken?.(() => {
     state.needsResume = true
+    state.broken = true
     const run = state.run
     if (!run) return
     run.inputAlive = false
@@ -1150,6 +1170,7 @@ export function createComputerSession(input: {
     pause,
     resume,
     recover,
+    inputCheck,
     stop,
     stopSession(sessionID: string) {
       for (const entry of [...queue.values()])
@@ -1309,7 +1330,10 @@ export function createComputerSession(input: {
     },
     helperEvent(event: Computer.HelperEvent) {
       if (event.event === "locked") state.locked = event.locked
-      if (event.event === "exit") state.helperEpoch++
+      if (event.event === "exit") {
+        state.helperEpoch++
+        state.broken = false
+      }
       const run = state.run
       if (event.event === "exit" && state.replacing) {
         state.needsResume = true

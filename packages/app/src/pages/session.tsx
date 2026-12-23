@@ -1868,7 +1868,11 @@ export default function Page() {
     // A queued computer mention refused at dispatch stays queued; [Set up] opens onboarding without touching it.
     if (err instanceof ComputerSendGate.Refusal) {
       const computer = platform.computer
-      showComputerRefusal(err, language.t, computer ? () => void openComputerSetup(dialog, computer) : undefined)
+      showComputerRefusal(
+        err,
+        language.t,
+        computer ? (target) => void openComputerSetup(dialog, computer, { target }) : undefined,
+      )
       return
     }
     showToast({
@@ -2413,10 +2417,7 @@ export default function Page() {
           />
 
           <BackgroundTasksPane />
-          <BrowserActivity
-            sessionID={params.id}
-            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
-          />
+          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 
         <Show when={!terminalInColumn()}>

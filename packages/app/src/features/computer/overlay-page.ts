@@ -237,6 +237,8 @@ function keyHint(state: Computer.ComputerState) {
 function controls(state: Computer.ComputerState): BannerButton[] {
   if (state.phase === "paused") {
     if (state.pause === "pointer") return []
+    // Resume comes back by itself once the check has passed; the person still presses it.
+    if (state.problem === "input_check") return [{ action: "check-input", label: labels.checkInput, primary: true }]
     return [{ action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, primary: true }]
   }
   if ((state.phase === "working" || state.phase === "waiting") && state.mode === "foreground")

@@ -6,7 +6,7 @@ import "@vectordevai/ui/signature/styles"
 import "@/signature/styles.css"
 import * as Sentry from "@sentry/solid"
 import { I18nProvider } from "@vectordevai/ui/context"
-import { DialogProvider } from "@vectordevai/ui/context/dialog"
+import { DialogProvider, useDialog } from "@vectordevai/ui/context/dialog"
 import { FileComponentProvider } from "@vectordevai/ui/context/file"
 import { MarkedProvider } from "@vectordevai/ui/context/marked"
 import { File } from "@vectordevai/session-ui/file"
@@ -65,6 +65,7 @@ import { LaunchAttach, LaunchReadyProbe, LaunchSettingsMirror } from "@/features
 import { LaunchYield, yieldLaunchScreen } from "@/features/launch/launch-yield"
 import { EngineStoppedGate } from "@/components/engine-stopped"
 import { createComputerMotionMirror } from "@/features/computer/motion-mirror"
+import { openComputerInputCheck } from "@/features/computer/open-setup"
 import { useCheckServerHealth } from "./utils/server-health"
 import { afterFirstRun } from "./utils/desktop-local"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
@@ -624,6 +625,19 @@ function ComputerMotionMirror() {
   return null
 }
 
+// A banner button of a paused run opens its fix in Vector's own window; the run waits there for the person.
+function ComputerSetupRequests() {
+  const computer = usePlatform().computer
+  if (!computer?.supported || !computer.onSetupRequest) return null
+  const dialog = useDialog()
+  onCleanup(
+    computer.onSetupRequest((request) => {
+      if (request === "check-input") void openComputerInputCheck(dialog, computer)
+    }),
+  )
+  return null
+}
+
 // Vector has one look: its own theme in dark. The preload paints it before the first frame (it puts back a theme or
 // colour scheme saved by an earlier version); this keeps it if anything picks another one while the app runs.
 function VectorThemeSync() {
@@ -847,6 +861,7 @@ export function AppInterface(props: {
           <SignatureStores />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
+          <ComputerSetupRequests />
           <ConnectionGate disableHealthCheck={props.disableHealthCheck}>
             <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
               <Dynamic

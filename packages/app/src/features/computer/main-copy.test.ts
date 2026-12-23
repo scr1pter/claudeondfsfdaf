@@ -312,6 +312,7 @@ describe("desktop main copy", () => {
     expect(ComputerMainCopy.labels).toEqual({
       takeOver: "Take over",
       resume: "Resume",
+      checkInput: "Check mouse and keyboard",
       stop: "Stop",
       allow: "Allow",
       allowOnce: "Allow once",

@@ -41,6 +41,7 @@ export type ComputerAvailability = { available: true } | { available: false; rea
 
 const ENGINE_MS = 5_000
 const LEASES_MAX = 64
+const INPUT_WATCH_MS = 1_000
 const POWER_EVENTS = [
   "lock-screen",
   "unlock-screen",
@@ -556,6 +557,8 @@ export type ComputerStartupDeps = {
   focused(): boolean
   open(target: ComputerNotifyTarget): void
   front(): void
+  /** Brings Vector's own window forward and asks it to open this. False when there is no window to ask. */
+  setup?(request: Computer.SetupRequest): boolean
   trayChanged(): void
   overlayPreload?: string
   /** Tests replace the screenshot retention timers; the prune request uses the global fetch. */
@@ -856,7 +859,34 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       // The tray reads live state when it is next opened.
     }
   }
+  // While a Windows run is paused, main keeps reading whether the check still holds, so the banner and the run card
+  // offer it by name. It is lost after a lock, sleep, an administrator prompt or a new mouse. Reading never resumes.
+  const inputWatch: { timer?: ReturnType<typeof setInterval>; reading: boolean } = { reading: false }
+  function watchInput(state: Computer.ComputerState) {
+    if (platform !== "win32") return
+    if (connection.closed || !state.holder || state.phase !== "paused") {
+      clearInterval(inputWatch.timer)
+      inputWatch.timer = undefined
+      return
+    }
+    if (inputWatch.timer !== undefined) return
+    inputWatch.timer = setInterval(() => void readInput(), INPUT_WATCH_MS)
+    inputWatch.timer.unref?.()
+    void readInput()
+  }
+  async function readInput() {
+    if (inputWatch.reading) return
+    inputWatch.reading = true
+    await permissions.inputSetup("status").then(
+      (setup) => {
+        if (!connection.closed) controller.inputCheck(!Computer.inputSetupReady(setup))
+      },
+      () => {},
+    )
+    inputWatch.reading = false
+  }
   const unsubscribe = controller.subscribe((state) => {
+    watchInput(state)
     notify.state(state)
     mirror.state(state)
     retention.observe(state)
@@ -869,13 +899,16 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
   })
   async function trustedControl(action: Computer.OverlayAction, requestID?: string) {
     // A fresh Windows helper has verified no mouse and keyboard yet, so it starts first and the check below decides.
-    if (action === "resume" && platform === "win32") await controller.recover()
+    const replaced = action === "resume" && platform === "win32" && (await controller.recover())
     if (
       (action === "resume" || action === "hand-over" || action === "not-now") &&
       platform === "win32" &&
       !windowsInputReady(await permissions.list())
-    )
+    ) {
+      controller.inputCheck(true)
+      if (replaced) return false
       throw new ComputerError("unavailable", `Calibrate input detection before resuming ${Hands.NAME}.`)
+    }
     return executor.control(action, requestID)
   }
   const detachOverlayControls = setComputerOverlayControls({
@@ -885,6 +918,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     hover: (on) => overlay.hover(on),
     async act(action, requestID) {
       if (action === "stop" || action === "takeover" || action === "resume") return trustedControl(action)
+      if (action === "check-input")
+        return controller.state().problem === "input_check" && deps.setup?.("check-input") === true
       if (action === "hand-over" || action === "not-now") return trustedControl(action, requestID)
       const ask = controller.state().ask
       const reply = bannerReply(action, requestID, ask)
@@ -1154,8 +1189,11 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       if (platform !== "win32")
         throw new ComputerError("unsupported_action", "Input calibration is only available on Windows.")
       if (action !== "status") await controller.pause("button")
+      // With no task there is no Resume to press, and nothing uncertain to repeat: the check itself starts afresh.
+      if (action === "start" && !controller.state().holder) await controller.recover()
       const setup = await permissions.inputSetup(action)
       alive()
+      controller.inputCheck(!Computer.inputSetupReady(setup))
       return setup
     },
     openPane: (id) => {
@@ -1329,6 +1367,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       if (connection.closing) return connection.closing
       connection.closed = true
       clearInterval(policyTimer)
+      clearInterval(inputWatch.timer)
       connection.drain?.close()
       notify.close()
       retention.stop()

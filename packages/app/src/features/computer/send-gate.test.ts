@@ -289,6 +289,28 @@ describe("computer send gate: local readiness", () => {
     }
   })
 
+  test("a lost mouse and keyboard check asks for that check alone, unless Hands was never set up or is off", async () => {
+    const permissions: Computer.PermissionsView = {
+      ...granted,
+      rows: [],
+      windows: {
+        captureBlocked: false,
+        elevated: false,
+        inputSetup: { state: "unavailable", mouse: false, keyboard: false },
+      },
+    }
+    const check = (prefs: FakeComputerScript["prefs"]) =>
+      ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({ prefs, state: { backend: "local-windows" }, permissions }).computer,
+        client: capable().client,
+      })
+    const key = "computer.inputSetup.required"
+    expect(await check({ enabled: true, consentedAt: 1 })).toMatchObject({ key, kind: "input" })
+    expect(await check({ enabled: false, consentedAt: 1 })).toMatchObject({ key, kind: "setup" })
+    expect(await check({ enabled: true })).toMatchObject({ key, kind: "setup" })
+  })
+
   test("only what onboarding can fix needs setup", () => {
     expect(ComputerSendGate.needsSetup({ ready: true })).toBe(false)
     expect(ComputerSendGate.needsSetup({ ready: false })).toBe(true)

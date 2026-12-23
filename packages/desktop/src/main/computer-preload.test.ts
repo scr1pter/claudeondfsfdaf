@@ -104,3 +104,12 @@ test("a screenshot deletion arrives on its own channel, outside window.api.compu
   expect(listeners.get(ComputerScreenshotHistory.CHANNEL)?.size).toBe(0)
   expect(Object.keys(state.api!.computer)).not.toContain("onComputerScreenshotsRemoved")
 })
+
+test("a setup request arrives on its own channel, and unsubscribing stops it", () => {
+  const seen: unknown[] = []
+  const stop = state.api!.computer.onSetupRequest!((value) => seen.push(value))
+  for (const listener of listeners.get("computer-setup-request") ?? []) listener({ sender: "ignored" }, "check-input")
+  stop()
+  for (const listener of listeners.get("computer-setup-request") ?? []) listener({}, "check-input")
+  expect(seen).toEqual(["check-input"])
+})

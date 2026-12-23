@@ -35,6 +35,20 @@ mock.module("electron", () => ({
 mock.module("./logging", () => ({ getLogger: () => ({ log() {}, warn() {}, error() {} }) }))
 mock.module("./store", () => ({ getStore: () => ({ get() {}, set() {}, delete() {} }) }))
 
+const overlayIpc = await import("./computer-overlay-ipc")
+const { setComputerOverlayControls } = overlayIpc
+const actions = new Set<(action: Computer.OverlayAction) => Promise<boolean>>()
+mock.module("./computer-overlay-ipc", () => ({
+  ...overlayIpc,
+  setComputerOverlayControls(controls: Parameters<typeof setComputerOverlayControls>[0]) {
+    actions.clear()
+    if (controls) actions.add(controls.act)
+    return setComputerOverlayControls(controls)
+  },
+}))
+/** What a trusted banner click reaches; computer-overlay-ipc's own checks have their tests in ipc-security. */
+const overlay = async (action: Computer.OverlayAction) => (await Promise.all([...actions].map((act) => act(action))))[0]
+
 const {
   bannerReply,
   canonicalComputerPath,
@@ -51,7 +65,6 @@ const { ComputerError } = await import("./computer-bridge")
 const { ComputerHelper, HelperUnavailableError } = await import("./computer-helper")
 const { defaultPolicy } = await import("./computer-policy")
 const { createComputerSettings } = await import("./computer-settings")
-const { setComputerOverlayControls } = await import("./computer-overlay-ipc")
 const { spawnLocalServer } = await import("./server")
 type Deps = Parameters<typeof startComputer>[0]
 type Runtime = Awaited<ReturnType<typeof startComputer>>
@@ -491,6 +504,11 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect(f.requests.some((item) => item.op === "session.begin")).toBe(false)
   })
 
+  async function settled(done: () => boolean) {
+    for (let i = 0; i < 300 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(done()).toBe(true)
+  }
+
   /** A verified Windows run that holds the computer, as an engine with an open event stream would have it. */
   async function holding(
     overrides: Parameters<typeof fixture>[0],
@@ -532,6 +550,42 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     }
   }
 
+  test("a lost mouse and keyboard check is offered by name, opens in Vector and never resumes by itself", async () => {
+    const asked: Computer.SetupRequest[] = []
+    await holding({ setup: (request) => asked.push(request) > 0 }, async (f) => {
+      await f.runtime.service.command("takeover")
+      await settled(() => f.requests.some((item) => item.op === "input.setup" && item.action === "status"))
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused" })
+      expect(f.runtime.service.state().problem).toBeUndefined()
+      // Lost, as after a lock, sleep, an administrator prompt or a new mouse: main notices without a window asking.
+      f.fake.control({ type: "input_setup_lost" })
+      await settled(() => f.runtime.service.state().problem === "input_check")
+      await expect(f.runtime.service.command("resume")).rejects.toThrow("Calibrate")
+      expect(asked).toEqual([])
+      expect(await overlay("check-input")).toBe(true)
+      expect(asked).toEqual(["check-input"])
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+      await f.runtime.service.inputSetup!("start")
+      expect(f.runtime.service.state().problem).toBe("input_check")
+      f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+      await settled(() => f.runtime.service.state().problem === undefined)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", holder: { sessionID: "ses_setup" } })
+      expect(f.requests.filter((item) => item.op === "session.begin")).toHaveLength(0)
+      expect(await overlay("check-input")).toBe(false)
+    })
+  })
+
+  test("with no task, starting the check replaces a helper that cannot recover", async () => {
+    const f = setup()
+    const runtime = await f.start()
+    await runtime.service.inputSetup!("status")
+    f.fake.control({ type: "broken" })
+    await expect(runtime.service.inputSetup!("status")).rejects.toThrow()
+    expect(f.fakes).toHaveLength(1)
+    expect(await runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+    expect(f.fakes).toHaveLength(2)
+  })
+
   test("Resume replaces a helper that cannot recover, and never carries the old check over", async () => {
     await holding({}, async (f) => {
       const old = f.fake
@@ -545,7 +599,7 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       expect(f.fakes).toHaveLength(2)
       // The fresh process has no mouse and keyboard check yet, so the run stays paused for the person.
       expect(f.runtime.service.state()).toMatchObject({ phase: "paused", holder: { sessionID: "ses_setup" } })
-      expect(f.runtime.service.state().problem).not.toBe("helper_restart")
+      expect(f.runtime.service.state().problem).toBe("input_check")
       expect(f.requests.filter((item) => item.op === "session.begin")).toHaveLength(0)
       await f.runtime.service.inputSetup!("start")
       f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
