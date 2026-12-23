@@ -1,6 +1,7 @@
 // The header data the Chat board draws on top of the base sample (U10): the checkout's branch, six changed files, the
-// session's token count (the context ring reads 38%), one background task while the agent works, and the board's four
-// Live items. base.ts stays as it is and already gives the Codium provider and model; this file wraps it.
+// session's token count (the context ring reads 38%) and one background task while the agent works. base.ts stays as it
+// is and already gives the Codium provider and model; this file wraps it. The board's Live items that are no sessions
+// (a Vectorscope review, a cloud run) come from the dev sample the states seed (`live` in signature-states/Chat.ts).
 
 import type { Route } from "@playwright/test"
 import baseScenario, { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
@@ -13,15 +14,6 @@ const CHANGED = [
   "packages/app/src/vectorscope/evidence.test.ts",
   "packages/app/src/i18n/en.ts",
   "packages/core/src/vectorscope/finding.ts",
-]
-/** The board's Live items that are not sessions of the sample (a Vectorscope review, a cloud run): shown as sessions. */
-const LIVE_EXTRA = [
-  // The board's row reads "Vectorscope review · PR #2184". The stores drop every session with that title (a review's
-  // own sessions are internal), and the Live source that knows reviews is the sidebar's (data/live-items.ts), so the
-  // header's stand-in is given an ordinary session to count as the fourth item. Session ids sort by when a session
-  // was made, and the lists keep that order: these two come after the sample's ses_recheck, as on the board.
-  { id: "ses_review_scope", title: "Review PR #2184 with Vectorscope", ago: 1 },
-  { id: "ses_run_cloud", title: "Reproduce Windows packaging limit", ago: 4 },
 ]
 
 const json = (route: Route, body: unknown) =>
@@ -38,30 +30,18 @@ const data = (route: Route) =>
 export function withHeader(scenario: Scenario, options: ScenarioOptions = {}): Scenario {
   const open = projects[0]!
   const busy = options.status === "busy"
-  const extra = LIVE_EXTRA.map((item) => ({
-    id: item.id,
-    slug: item.id.replace("ses_", ""),
-    projectID: open.id,
-    directory: open.directory,
-    title: item.title,
-    version: "dev",
-    time: { created: minutes(item.ago + 30), updated: minutes(item.ago) },
-  }))
-  const sessions = [
-    ...scenario.mock.sessions.map((row) =>
-      row.id === WARN_ID
-        ? {
-            ...row,
-            codiumSteps: 1,
-            unpricedSteps: 1,
-            tokensOwnOnly: true,
-            subagentTokensOwnOnly: true,
-            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-          }
-        : row,
-    ),
-    ...extra,
-  ]
+  const sessions = scenario.mock.sessions.map((row) =>
+    row.id === WARN_ID
+      ? {
+          ...row,
+          codiumSteps: 1,
+          unpricedSteps: 1,
+          tokensOwnOnly: true,
+          subagentTokensOwnOnly: true,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        }
+      : row,
+  )
   const messages = scenario.mock.pageMessages
   const diff = CHANGED.map((file) => ({ file, patch: "", additions: 53, deletions: 5, status: "modified" }))
   return {
@@ -69,10 +49,6 @@ export function withHeader(scenario: Scenario, options: ScenarioOptions = {}): S
     mock: {
       ...scenario.mock,
       sessions,
-      sessionStatus: {
-        ...(scenario.mock.sessionStatus as Record<string, unknown>),
-        ...Object.fromEntries(extra.map((item) => [item.id, { type: "busy" }])),
-      },
       // 76,000 of the model's 200,000 tokens: the ring reads 38%.
       pageMessages: (id, limit, before) => {
         const page = messages(id, limit, before) as { items: { info: Record<string, unknown>; parts: unknown[] }[] }
