@@ -172,6 +172,21 @@ test("Close ends at a page even when a step back stays on the same Settings page
   await expect(page).not.toHaveURL(/\/place\//)
 })
 
+test("Close goes back to the session however slowly the engine answers", async ({ page }) => {
+  await open(page)
+  const visited: string[] = []
+  page.on("framenavigated", (frame) => frame === page.mainFrame() && visited.push(new URL(frame.url()).pathname))
+  await page.route(/^http:\/\/127\.0\.0\.1:4096\//, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await route.fallback()
+  })
+  await root(page).getByRole("button", { name: "Close settings" }).click()
+  await expect(root(page)).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  await expect(page).toHaveURL(/\/session\//)
+  expect(visited).not.toContain("/")
+})
+
 test("opened with nothing focused, the page takes the focus", async ({ page }) => {
   await open(page)
   await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()

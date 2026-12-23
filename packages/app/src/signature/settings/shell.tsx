@@ -63,13 +63,14 @@ export function SettingsShell(props: { rest: string }) {
   // waited for.
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
   const home = () => ctx.navigate("/")
+  const arrive = () => {
+    if (!routing()) return home()
+    stuck.timer = setTimeout(arrive, 100)
+  }
   const step = () => {
     clearTimeout(stuck.timer)
     if (!canBack()) return home()
-    const check = () => {
-      stuck.timer = setTimeout(() => (routing() ? check() : home()), 500)
-    }
-    check()
+    stuck.timer = setTimeout(arrive, 500)
     historyBack(ctx.trigger)
   }
   const close = () => {
