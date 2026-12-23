@@ -55,8 +55,6 @@ import {
 } from "./agent-teams"
 import type { TeamCollaborationGraph, TeamTopology } from "./agent-team-model"
 import {
-  automaticReviewStatus,
-  autoReviewWorkflow,
   createPullRequest,
   listPullRequests,
   mergePullRequest,
@@ -64,7 +62,6 @@ import {
   pullRequestChecks,
   pullRequestDiff,
   putPullRequestMerge,
-  setUpAutomaticReviews,
   submitPullRequestReview,
   viewPullRequest,
 } from "./github-pr"
@@ -78,6 +75,11 @@ import {
 } from "./windows"
 import { assertTrustedRenderer } from "./ipc-security"
 import {
+  getBackgroundModePreference,
+  parseBackgroundModePreference,
+  setBackgroundModePreference,
+} from "./background-mode"
+import {
   openPathApplicationCommand,
   openPathArguments,
   openPathCommand,
@@ -90,7 +92,7 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { runBrowserAgent } from "./browser-agent"
+import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
@@ -183,6 +185,7 @@ import {
 import {
   createParallelWorkspace,
   discardParallelWorkspace,
+  engineZeroDataRetention,
   followUpParallelWorkspace,
   listParallelWorkspaces,
   mainWorkingTreeDiff,
@@ -244,8 +247,6 @@ type Deps = {
   deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null> | string | null
   setDefaultServerUrl: (url: string | null) => Promise<void> | void
-  getDisplayBackend: () => Promise<string | null>
-  setDisplayBackend: (backend: string | null) => Promise<void> | void
   parseMarkdown: (markdown: string) => Promise<string> | string
   checkAppExists: (appName: string) => Promise<boolean> | boolean
   resolveAppPath: (appName: string) => Promise<string | null>
@@ -256,6 +257,8 @@ type Deps = {
   recordFatalRendererError: (error: FatalRendererError) => Promise<void> | void
   getUsageSharing: () => boolean
   setUsageSharing: (enabled: boolean) => void
+  backgroundModeChanged: () => void
+  hasTray: () => boolean
 }
 
 // A research browser's key: its run and its agent's session, as the bridge validated them.
@@ -401,8 +404,6 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("get-default-server-url", () => deps.getDefaultServerUrl())
   handle("set-default-server-url", (_event: IpcMainInvokeEvent, url: string | null) => deps.setDefaultServerUrl(url))
-  handle("get-display-backend", () => deps.getDisplayBackend())
-  handle("set-display-backend", (_event: IpcMainInvokeEvent, backend: string | null) => deps.setDisplayBackend(backend))
   handle("parse-markdown", (_event: IpcMainInvokeEvent, markdown: string) => deps.parseMarkdown(markdown))
   handle("check-app-exists", (_event: IpcMainInvokeEvent, value: unknown) => {
     const application = requireOpenPathApplication(value)
@@ -606,20 +607,15 @@ export function registerIpcHandlers(deps: Deps) {
   )
   handle("pr-review", (_event, input: Parameters<typeof submitPullRequestReview>[0]) => submitPullRequestReview(input))
   handle("pr-merge", (_event, input: Parameters<typeof mergePullRequest>[0]) => mergePullRequest(input))
-  // The workflow pins the CLI version this desktop build requires, as development builds of the CLI do.
-  handle("pr-auto-review-status", (_event, cwd: string) => automaticReviewStatus(cwd))
-  handle("pr-auto-review-preview", (_event, input: { model: string; keys: string[] }) =>
-    autoReviewWorkflow(input, import.meta.env.VECTOR_REQUIRED_CLI_VERSION),
-  )
-  handle("pr-auto-review-setup", (_event, input: { cwd: string; model: string; keys: string[] }) =>
-    setUpAutomaticReviews(input, import.meta.env.VECTOR_REQUIRED_CLI_VERSION),
-  )
   handle("updater-unsubscribe", (event) => updaterSubscriptions.delete(event.sender.id))
   handle("updater-check", () => deps.updater.check())
   handle("updater-install", () => deps.updater.install())
   handle("set-background-color", (_event: IpcMainInvokeEvent, color: string) => deps.setBackgroundColor(color))
   handle("browser-agent-command", (event: IpcMainInvokeEvent, input: BrowserAgentInput) =>
     runBrowserAgent(event, input),
+  )
+  handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>
+    readBrowserAgentLogs(contextId, tabId),
   )
   handle("agent-task-prepare", (_event: IpcMainInvokeEvent, root: string, task: string) => prepareAgentTask(root, task))
   handle(
@@ -832,9 +828,10 @@ export function registerIpcHandlers(deps: Deps) {
   handle("external-agents-models", (_event, id: string, options?: { refresh?: boolean }) =>
     listAgentModels(id, { refresh: options?.refresh === true }),
   )
-  handle("external-agents-commands", (_event, id: string) => agentCommands(id))
+  const zeroDataRetention = async () => engineZeroDataRetention(await deps.awaitInitialization())
+  handle("external-agents-commands", (_event, id: string) => agentCommands(id, { zeroDataRetention }))
   handle("external-agents-launch-terminal", (_event, input: TerminalAgentInput) =>
-    launchAgentTerminal(input, { chatRunning: runningChatAgents }),
+    launchAgentTerminal(input, { chatRunning: runningChatAgents, zeroDataRetention }),
   )
   handle("external-agents-open-editor", (_event: IpcMainInvokeEvent, input: OpenInEditorInput) => openInEditor(input))
   handle("external-agents-prepare-workspace", (_event: IpcMainInvokeEvent, projectPath: string) =>
@@ -1172,6 +1169,15 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("get-usage-sharing", () => deps.getUsageSharing())
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
+  // Without a tray, Vector does what it did before background mode whatever the choice (window-all-closed in index.ts),
+  // so there is no choice to offer.
+  handle("get-background-mode", () => (deps.hasTray() ? getBackgroundModePreference() : undefined))
+  handle("set-background-mode", async (_event: IpcMainInvokeEvent, value: unknown) => {
+    const preference = parseBackgroundModePreference(value)
+    if (!preference) throw new Error("Vector rejected an unknown background mode.")
+    await setBackgroundModePreference(preference)
+    deps.backgroundModeChanged()
+  })
   handle("get-pinch-zoom-enabled", () => getPinchZoomEnabled())
   handle("set-pinch-zoom-enabled", (_event: IpcMainInvokeEvent, enabled: boolean) => {
     setPinchZoomEnabled(enabled)

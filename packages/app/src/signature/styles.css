@@ -11,3 +11,5 @@
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
 @import "./screens/session-dialogs/session-dialogs.css";
+@import "./settings/settings.css";
+@import "./screens/browser/browser.css";

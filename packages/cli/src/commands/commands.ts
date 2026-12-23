@@ -26,7 +26,7 @@ export const Commands = Spec.make(typeof VECTOR_CLI_NAME === "string" ? VECTOR_C
       description: "Debugging and troubleshooting tools",
       commands: [Spec.make("agents", { description: "List all agents" })],
     }),
-    Spec.make("migrate", { description: "Migrate v1 data to v2" }),
+    Spec.make("migrate", { description: "Show what v2 does with v1 data (changes nothing)" }),
     Spec.make("service", {
       description: "Manage the background server",
       commands: [

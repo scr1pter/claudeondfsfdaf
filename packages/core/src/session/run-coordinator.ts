@@ -13,6 +13,8 @@ export interface Coordinator<Key, E> {
   readonly wake: (key: Key) => Effect.Effect<void>
   /** Stops active execution and waits for its cleanup. */
   readonly interrupt: (key: Key) => Effect.Effect<void>
+  /** Waits until no execution for the key is active, through every successor, however each ends. Never starts one. */
+  readonly idle: (key: Key) => Effect.Effect<void>
 }
 
 type Entry<E> = {
@@ -117,5 +119,13 @@ export const make = <Key, E>(options: {
         return Fiber.interrupt(entry.owner)
       })
 
-    return { active: Effect.sync(() => new Set(active.keys())), run, runExclusive, wake, interrupt }
+    // A successor is in `active` before its predecessor's `done` settles, so awaiting each entry in turn misses none.
+    const idle = (key: Key): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const entry = active.get(key)
+        if (entry === undefined) return Effect.void
+        return Deferred.await(entry.done).pipe(Effect.exit, Effect.andThen(idle(key)))
+      })
+
+    return { active: Effect.sync(() => new Set(active.keys())), run, runExclusive, wake, interrupt, idle }
   })

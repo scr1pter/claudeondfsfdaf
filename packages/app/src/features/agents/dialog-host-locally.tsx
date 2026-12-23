@@ -285,7 +285,7 @@ function AgentDetail(props: { context: HostLocallyProps; row: () => HostRow; onB
 
   const [model, setModel] = createSignal(launchRuntimeModel(props.context.picks(agent().id)))
   const [custom, setCustom] = createSignal("")
-  const [state, setState] = createStore({ busy: false, error: "", copied: "" })
+  const [state, setState] = createStore({ busy: false, asking: false, error: "", copied: "" })
   const [setup, setSetup] = createStore<SetupRun>({})
   const live = () => (listed()?.source === "live" ? listed()!.models : undefined)
   const rowsFor = () => agentModels(agent().id as ExternalAgent.Id, { current: model(), live: live() })
@@ -312,6 +312,7 @@ function AgentDetail(props: { context: HostLocallyProps; row: () => HostRow; onB
   // A setup command runs in this window's own terminal, on the engine of the open repository, in the empty folder
   // desktop picked. Leaving the window stops a command still running, so nothing keeps going out of sight.
   let owned: { id: string; remove: () => void; stop: () => void } | undefined
+  let left = false
   const runHere = async (command: TerminalCommand, onExit?: (exitCode: number) => void) => {
     const sdk = serverSDK().ensureDirSdkContext(props.context.directory())
     setSetup({ pty: undefined, title: command.title, exitCode: undefined, error: undefined })
@@ -342,6 +343,7 @@ function AgentDetail(props: { context: HostLocallyProps; row: () => HostRow; onB
     return id
   }
   onCleanup(() => {
+    left = true
     owned?.stop()
     owned?.remove()
   })
@@ -351,6 +353,22 @@ function AgentDetail(props: { context: HostLocallyProps; row: () => HostRow; onB
   // Detection that finds the agent newly installed changes `installed`, which asks desktop for its sign-in again.
   const runSetup = (launch: ExternalAgent.TerminalLaunch) =>
     void runThenDetect({ terminal: { run: runHere }, launch, detect: props.context.detect })
+
+  // Signing in opens the agent itself, often on its own screen, which takes prompts. So desktop is asked for the command
+  // again at the press: it answers for zero data retention and Vector Local as they are now, not as they were when this
+  // view opened.
+  const runSignIn = async () => {
+    const current = agent()
+    setState({ asking: true, error: "" })
+    const answer = (await api?.commands?.(current.id).catch(() => undefined))?.signIn
+    if (left) return
+    setState("asking", false)
+    if (answer?.launch) return runSetup(answer.launch)
+    setState(
+      "error",
+      answer?.refused ?? `Vector couldn't get ${current.name}'s sign-in command. Check this computer again.`,
+    )
+  }
 
   const copy = (text: string) => {
     void navigator.clipboard?.writeText(text)
@@ -569,9 +587,9 @@ function AgentDetail(props: { context: HostLocallyProps; row: () => HostRow; onB
                   <div class="flex gap-2">
                     <ButtonV2
                       variant="ghost"
-                      disabled={!canRun()}
+                      disabled={state.asking || !canRun()}
                       title={runBlocked()}
-                      onClick={() => runSetup(command().launch)}
+                      onClick={() => void runSignIn()}
                     >
                       Run sign-in in terminal
                     </ButtonV2>
@@ -769,9 +787,9 @@ function AgentDetail(props: { context: HostLocallyProps; row: () => HostRow; onB
                 </ButtonV2>
                 <ButtonV2
                   variant="contrast"
-                  disabled={!canRun()}
+                  disabled={state.asking || !canRun()}
                   title={runBlocked()}
-                  onClick={() => runSetup(command().launch)}
+                  onClick={() => void runSignIn()}
                 >
                   Sign in
                 </ButtonV2>

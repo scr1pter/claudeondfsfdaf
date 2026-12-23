@@ -21,6 +21,8 @@ export type CommandDefinition = {
   when?(ctx: FrameContext): boolean
   /** The Signature keybind beats a legacy command bound to the same keys while the shell is on (B12, D14). */
   override?: boolean
+  /** With `override`: the id of today's command it stands in for, when the ids differ. That one's recorded shortcut counts. */
+  replaces?: string
   run(ctx: FrameContext, source?: CommandSource): void
 }
 
