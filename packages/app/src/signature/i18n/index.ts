@@ -13,6 +13,7 @@ import { settingsPlaybooks } from "./settings-playbooks"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { workflowReview } from "./workflow-review"
+import { workflowRuns } from "./workflow-runs"
 
 export const signature = {
   ...frame,
@@ -29,6 +30,7 @@ export const signature = {
   ...tasks,
   ...hands,
   ...workflowReview,
+  ...workflowRuns,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

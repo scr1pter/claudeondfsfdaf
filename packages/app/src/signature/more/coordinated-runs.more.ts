@@ -1,13 +1,16 @@
 // More › Coordinated runs: shown only once a coordinated run exists (today's rule). The meta is "N running" while any
-// run is going, otherwise the total. Opens today's drawer until the Workflows screen unit takes this file over.
+// run is going, otherwise the total. A discarded run is gone, so it is not counted. Opens the drawer
+// (overlays/coordinated-runs.overlay.tsx) through its door.
 import { sidebarFacts } from "../data/sidebar-facts"
 import { defineMoreRow } from "../registry/more"
 import type { FrameContext } from "../registry/context"
+import { runWorking, shownRuns } from "../screens/workflows/runs/model"
 import type { MoreRowDetail } from "../sidebar/menus/more-details"
 
 const runs = (ctx: FrameContext) => {
-  const live = ctx.bridge.coordinatedRuns()
-  return live.total > 0 ? live : (sidebarFacts().runs ?? live)
+  const shown = shownRuns(ctx.bridge.swarmRuns())
+  if (shown.length) return { total: shown.length, running: shown.filter(runWorking).length }
+  return sidebarFacts().runs ?? { total: 0, running: 0 }
 }
 
 function meta(ctx: FrameContext) {
