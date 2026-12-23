@@ -503,12 +503,7 @@ function runClone(runId: string, run: CloneRun, git: string, command: CloneComma
   return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     // No --recurse-submodules: submodules can point at any host, and the token header is scoped to github.com anyway.
     // POSIX children get their own process group so a cancel also stops git-remote-https and index-pack.
-    const launch = gitCommand(
-      ["clone", "--progress", "--", command.url, command.target],
-      command.cwd,
-      command.env,
-      git,
-    )
+    const launch = gitCommand(["clone", "--progress", "--", command.url, command.target], command.cwd, command.env, git)
     if (launch.refused !== undefined) return reject(new GitGuard.Refused(launch.refused))
     const child = spawn(git, launch.args, {
       cwd: command.cwd,
