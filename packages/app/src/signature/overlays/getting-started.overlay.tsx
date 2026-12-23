@@ -58,7 +58,10 @@ function GettingStarted(props: OverlayProps) {
   }
 
   const panes = () => ["plan", "artifacts"].every((id) => panels.get(id))
-  const repository = () => ctx.bridge.repository() ?? ctx.bridge.lastRepository()
+  /** The open one; a first run's message box stands in a folder that is none. */
+  const repository = () =>
+    (steps().find((step) => step.id === "project")?.done ? ctx.bridge.repository() : undefined) ??
+    ctx.bridge.lastRepository()
   /** A new session in the repository, its message box holding the first task; an unsent message is never replaced. */
   const tryIt = (directory: string) =>
     leave(() => tabs.newDraft({ server: server.key, directory }, ctx.t("vxs.gettingStarted.task.prompt")))

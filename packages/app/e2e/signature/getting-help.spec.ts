@@ -5,6 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario, WARN_TITLE } from "../tools/signature-scenarios/base"
 import scenario, { NOTES, routeNotes } from "../tools/signature-scenarios/getting-help"
+import newSession from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
 
 const FLAGS_KEY = "vector.onboarding.v1"
@@ -23,13 +24,13 @@ type Input = {
   notes?: readonly Record<string, unknown>[]
   /** The changelog answers once this has settled. */
   answer?: Promise<unknown>
-  /** No repository was ever opened. */
-  empty?: boolean
+  /** A computer where nothing was ever connected or opened. */
+  first?: boolean
   before?: (page: Page) => Promise<unknown>
 }
 
 async function open(page: Page, input: Input = {}) {
-  const setup = scenario(input.agents === 3 ? { agents: 3 } : {})
+  const setup = input.first ? newSession({ first: true }) : scenario(input.agents === 3 ? { agents: 3 } : {})
   await page.setViewportSize({ width: 1520, height: 900 })
   await page
     .context()
@@ -45,7 +46,6 @@ async function open(page: Page, input: Input = {}) {
     on: input.on ?? true,
     storage: {
       ...setup.storage,
-      ...(input.empty ? { "vector.global.dat:server": JSON.stringify({ projects: { local: [] } }) } : {}),
       ...(input.notes ? { [NOTES_KEY]: JSON.stringify({ version: "0.0.1" }) } : {}),
       ...(input.agents === undefined ? {} : { [SAMPLE_KEY]: JSON.stringify({ update: { version: "2.0.1" } }) }),
       [FLAGS_KEY]: JSON.stringify(input.flags ?? { tour: true, providerVerified: true }),
@@ -99,6 +99,20 @@ async function reload(page: Page) {
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator('[data-vxs-part="sidebar-footer"]')).toBeVisible()
 }
+
+/** Holds the first start's 600 ms until `release`, however fast this machine is. */
+const holdTimers = (page: Page) =>
+  page.addInitScript(() => {
+    const real = window.setTimeout.bind(window)
+    const held: (() => void)[] = []
+    const hold = (run: TimerHandler, delay?: number, ...rest: unknown[]) => {
+      if (delay !== 600 || typeof run !== "function") return real(run, delay, ...rest)
+      held.push(() => run(...rest))
+      return 0
+    }
+    Object.assign(window, { setTimeout: hold, dueNow: () => held.splice(0).forEach((run) => run()) })
+  })
+const release = (page: Page) => page.evaluate(() => (window as unknown as { dueNow(): void }).dueNow())
 
 /** Long enough for something that should not come: a first start waits 600 ms, the notes 500. */
 const wait = (page: Page) => page.waitForTimeout(1_500)
@@ -221,7 +235,12 @@ test.describe("Getting started", () => {
   })
 
   test("without a repository the second step opens one", async ({ page }) => {
-    await open(page, { route: "home", empty: true, flags: { tour: true, providerVerified: true } })
+    await open(page, { route: "home", first: true, flags: { tour: true, providerVerified: true } })
+    // The message box stands in the engine's own folder: neither the card nor the checklist takes that for a repository.
+    await expect(page.locator('[data-vxs-part="setup"]')).toContainText("0 of 3")
+    await moreButton(page).click()
+    await expect(page.getByRole("menuitem", { name: /^Getting started/ })).toContainText("1/3")
+    await page.keyboard.press("Escape")
     await openStarting(page)
     const steps = starting(page).getByRole("list", { name: "First steps" }).getByRole("listitem")
     await expect(steps.nth(1)).toContainText("To do: Open a repository")
@@ -259,11 +278,16 @@ test.describe("Getting started", () => {
 })
 
 test.describe("a first start", () => {
-  test("opens Getting started on Home once, and it stays in More", async ({ page }) => {
-    await open(page, { route: "home", flags: { providerVerified: true } })
+  test("opens Getting started over the new session once, and it stays in More", async ({ page }) => {
+    await open(page, { route: "home", first: true, flags: {} })
+    // Home has gone on to a new session by now, with the "Get set up" card and the message box.
+    await expect(page).toHaveURL(/\/new-session\?draftId=/)
     await expect(starting(page)).toBeFocused()
+    await expect(starting(page)).toContainText("0 of 3 first steps")
+    await expect(page.locator('[data-vxs-part="setup"]')).toContainText("0 of 3")
     await page.keyboard.press("Escape")
     await expect(starting(page)).toHaveCount(0)
+    await expect(prompt(page)).toBeFocused()
     await reload(page)
     await wait(page)
     await expect(starting(page)).toHaveCount(0)
@@ -277,6 +301,17 @@ test.describe("a first start", () => {
       await expect(starting(page)).toHaveCount(0)
     })
 
+  test("leaves someone who is writing alone until the next start", async ({ page }) => {
+    await open(page, { route: "home", flags: {}, before: holdTimers })
+    await prompt(page).click()
+    await page.keyboard.type("Fix the login test")
+    await release(page)
+    await wait(page)
+    await expect(starting(page)).toHaveCount(0)
+    await expect(prompt(page)).toHaveText("Fix the login test")
+    expect(await flags(page)).toEqual({})
+  })
+
   test("stays closed over a session", async ({ page }) => {
     await open(page, { flags: {} })
     await wait(page)
@@ -284,25 +319,10 @@ test.describe("a first start", () => {
   })
 
   test("waits for the tour, and comes when that is over", async ({ page }) => {
-    // Holds the 600 ms timers until the tour is up, however fast this machine is.
-    await open(page, {
-      route: "home",
-      flags: { providerVerified: true },
-      before: (target) =>
-        target.addInitScript(() => {
-          const real = window.setTimeout.bind(window)
-          const held: (() => void)[] = []
-          const hold = (run: TimerHandler, delay?: number, ...rest: unknown[]) => {
-            if (delay !== 600 || typeof run !== "function") return real(run, delay, ...rest)
-            held.push(() => run(...rest))
-            return 0
-          }
-          Object.assign(window, { setTimeout: hold, dueNow: () => held.splice(0).forEach((run) => run()) })
-        }),
-    })
+    await open(page, { route: "home", flags: { providerVerified: true }, before: holdTimers })
     await fromHelp(page, "Take the tour")
     await expect(tour(page)).toBeVisible()
-    await page.evaluate(() => (window as unknown as { dueNow(): void }).dueNow())
+    await release(page)
     await wait(page)
     await expect(tour(page)).toBeVisible()
     await expect(starting(page)).toHaveCount(0)
