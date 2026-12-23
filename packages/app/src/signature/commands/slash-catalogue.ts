@@ -49,6 +49,9 @@ export const ENGINE_DESCRIPTIONS: Readonly<Record<string, string>> = {
 /** Commands today's app offers after "/" that the new shell leaves out. */
 export const slashLeftOut: ReadonlySet<string> = new Set(["agent", "workspace"])
 
+/** Commands only a shortcut has a use for: "/" is typed where "Focus input" goes. */
+export const slashKeyboardOnly: ReadonlySet<string> = new Set(["input.focus"])
+
 export const slashCatalogue: readonly SlashEntry[] = [
   {
     trigger: "computeragent",

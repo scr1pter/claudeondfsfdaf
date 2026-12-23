@@ -7,6 +7,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { VxsKey } from "../i18n"
 import {
   ENGINE_DESCRIPTIONS,
+  slashKeyboardOnly,
   slashLeftOut,
   type IconName,
   type SlashEntry,
@@ -125,6 +126,7 @@ export function slashRows(input: {
 
   // Everything else ⌘K lists, by its title: found only by typing (rankSlash), and never a second time.
   const listedIDs = new Set([
+    ...slashKeyboardOnly,
     ...[...own, ...others].map((row) => row.id),
     ...input.entries.flatMap((entry) => (entry.twin && claimed.has(entry.trigger) ? [entry.twin] : [])),
   ])

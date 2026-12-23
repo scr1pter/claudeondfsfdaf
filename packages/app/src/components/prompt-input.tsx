@@ -1344,9 +1344,29 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     send?.()
   }
 
+  // Quick answers with an agent that has no Hands, so there a message with its pill goes out in Normal.
+  const quickHands = () =>
+    signature() &&
+    speed.value() === "quick" &&
+    !planMode.enabled() &&
+    store.mode !== "shell" &&
+    ComputerSendGate.marked(prompt.current())
+  // What the message being sent has to say about Hands, told once it really goes.
+  let handsSays: string | undefined
+  const tellHands = () => {
+    if (handsSays) showToast({ title: handsSays })
+    handsSays = undefined
+  }
+  const sendDraft = (event: Event, options?: { alternate?: boolean }) => {
+    const looking = signature() && planMode.enabled() && ComputerSendGate.marked(prompt.current())
+    const key = quickHands() ? "vxs.commands.computer.normal" : looking ? "vxs.commands.computer.look" : undefined
+    handsSays = key && language.t(key, { name: Hands.NAME })
+    return handleSubmit(event, options)
+  }
+
   // Signature: a typed "/command" does what picking its row does, and never reaches the model as plain words.
   const submitDraft = (event: Event, options?: { alternate?: boolean }) => {
-    if (!signature()) return handleSubmit(event, options)
+    if (!signature()) return sendDraft(event, options)
     const sent = slashSend({
       text: delegationPromptText(),
       mode: store.mode,
@@ -1354,11 +1374,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       // Until the engine has listed its commands, nobody can say that one is missing.
       entries: sync().data.command.length ? slashCatalogue : slashCatalogue.filter((entry) => "app" in entry.source),
     })
-    if (sent.kind === "pass") return handleSubmit(event, options)
+    if (sent.kind === "pass") return sendDraft(event, options)
     event.preventDefault()
     closePopover()
     if (sent.kind === "run")
-      return runSlash(sent.row, sent.text, sent.text ? () => void handleSubmit(event, options) : undefined)
+      return runSlash(sent.row, sent.text, sent.text ? () => void sendDraft(event, options) : undefined)
+    if (sent.why === "absent" && sent.trigger === "computeragent")
+      return void showToast({ title: language.t("computer.availability.desktop", { name: Hands.NAME }) })
     showToast({
       title: language.t(sent.why === "text" ? "vxs.commands.stays.text" : "vxs.commands.stays.absent", {
         command: sent.trigger,
@@ -1832,13 +1854,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
       shouldQueue: props.shouldQueue,
       queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking(),
-      onQueue: props.onQueue,
+      onQueue: props.onQueue
+        ? (draft) => {
+            if (props.onQueue?.(draft) === false) return false
+            tellHands()
+          }
+        : undefined,
       onAbort: props.onAbort,
-      onSubmit: props.onSubmit,
+      onSubmit: () => {
+        tellHands()
+        props.onSubmit?.()
+      },
       stopScope: settings.general.stopScope,
       helpers,
       foreground,
-      executionMode: speed.value,
+      executionMode: () => (quickHands() ? "normal" : speed.value()),
       researchDepth,
       researchScope,
       llmJudge: settings.general.llmJudge,

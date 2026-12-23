@@ -179,6 +179,7 @@ describe("More commands", () => {
       { id: "secret", title: "Hidden theme", hidden: true },
       { id: "suggested.theme.cycle", title: "Next theme" },
       { id: "theme.again", title: "Next theme" },
+      { id: "input.focus", title: "Focus input" },
       { id: "vxs.vectorscope", title: "Review with Vectorscope" },
     ],
   })
@@ -194,6 +195,8 @@ describe("More commands", () => {
     expect(found("clipboard").map((row) => row.id)).toEqual(["copy.link"])
     // /vectorscope is that command already.
     expect(found("vectorscope")).toEqual([])
+    // Only its shortcut makes sense.
+    expect(found("focus")).toEqual([])
   })
 
   test("they come after the catalogue's rows, even with a closer match", () => {
@@ -211,6 +214,16 @@ describe("More commands", () => {
 })
 
 describe("slashSend", () => {
+  test("where Hands cannot run, both names say the same", () => {
+    const list = rows().filter((row) => row.id !== "vxs.computer")
+    for (const name of ["computer", "computeragent"])
+      expect(send(`/${name} open Notes`, "normal", list)).toEqual({
+        kind: "stays",
+        why: "absent",
+        trigger: "computeragent",
+      })
+  })
+
   const send = (text: string, mode: "normal" | "shell" = "normal", list = rows()) =>
     slashSend({ text, mode, rows: list, entries: slashCatalogue })
 

@@ -32,6 +32,8 @@ export const commands = {
   "vxs.commands.plan.title": "Plan first",
   "vxs.commands.vectorscope.title": "Review with Vectorscope",
   "vxs.commands.stays.text": "/{{command}} doesn’t take extra words.",
+  "vxs.commands.computer.normal": "{{name}} doesn’t work in Quick mode, so this message uses Normal.",
+  "vxs.commands.computer.look": "In Plan mode Vector can look at your apps, but not change anything in them.",
   "vxs.commands.cloud.cut": "The job got only the start of your message. All of it is still in the message box.",
   "vxs.commands.stays.absent": "/{{command}} isn’t available here.",
 }

@@ -195,6 +195,41 @@ test("/computer with words sends them behind one pill once Hands is ready; alone
   await expect(editor(page)).toHaveText("")
 })
 
+test("in Quick mode the message with the pill goes out in Normal and says so; the next one is Quick again", async ({
+  page,
+}) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  const speed = page.locator('[data-action="prompt-execution-mode"]')
+  await speed.click()
+  await page.getByRole("menuitemradio", { name: /^Quick/ }).click()
+  await expect(speed).toHaveAttribute("data-mode", "quick")
+  await type(page, "/computeragent open Notes")
+  await page.keyboard.press("Enter")
+  await expect(page.getByText(`${Hands.NAME} doesn’t work in Quick mode, so this message uses Normal.`)).toBeVisible()
+  await expect.poll(() => sends.length).toBe(1)
+  expect(words(sends[0])).toBe(`@${Hands.MENTION} open Notes`)
+  expect(sends[0]?.agent).not.toBe("quick")
+  await expect(speed).toHaveAttribute("data-mode", "quick")
+  await expect(editor(page)).toHaveText("")
+  await type(page, "what is a monad")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sends.length).toBe(2)
+  expect(sends[1]?.agent).toBe("quick")
+})
+
+test("in Plan mode the message goes and says that Vector can only look", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  await type(page, "/plan")
+  await page.keyboard.press("Enter")
+  await type(page, "/computer open Notes")
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("In Plan mode Vector can look at your apps, but not change anything in them.")).toBeVisible()
+  await expect.poll(() => sends.length).toBe(1)
+  expect(sends[0]?.agent).toBe("plan")
+})
+
 test("an engine that has no Hands says so at the right, and picking the row adds nothing", async ({ page }) => {
   await open(page, { hands: READY, engineHands: { available: false, reason: "policy" } })
   await type(page, "/computer")
@@ -287,7 +322,7 @@ test("a command that takes no words, or is not here, sends nothing and keeps the
   const sends = watchSends(page)
   for (const [typed, says] of [
     ["/compact now", "/compact doesn’t take extra words."],
-    ["/computer run it", "/computeragent isn’t available here."],
+    ["/computer run it", `${Hands.NAME} works in the Vector desktop app on macOS and Windows`],
     ["/cloud run it", "/cloud isn’t available here."],
   ]) {
     await type(page, typed)
