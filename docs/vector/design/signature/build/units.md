@@ -69,6 +69,7 @@ Paths are relative to `packages/app/src/signature`; `pages/`, `components/`, `fe
 | **U51** | the files of the units it fixes | Split again by board if two helpers are free. |
 | **U52** | the files of the units it fixes | Split again by board if two helpers are free. |
 | **U53B** | `packages/app/e2e/**` specs named in the old plan U53 | Rewrite the old specs that assume the old shell, with the flag on. Step 2, sorting today's failures with the switch off, can start now. Never run the whole suite on the owner's Mac. |
+| **U58** | `desktop/src/main/cookie-import/*`, `desktop/electron-builder.config.ts` (one fuse), own lines in `ipc.ts`, `preload/{index,types}.ts`, `screens/browser/import-signins.tsx` | Turn on cookie encryption first. Values never leave the main process. Fakes only: never open a real browser profile. |
 | **U54** | reads the whole diff; fixes go to the owners | Flag-off guarantee, copy rules, window and simulator safety. Can review merged lanes from Dec 27. |
 | **U55** | `context/settings.tsx`, `app.tsx`, `pages/layout-new.tsx`, `i18n/en.ts`, the deploy console files (O3) | Merge `main` first (M4): pull requests #191, #192 and #193 change nine files the redesign also changes, so get them finished early and do not leave this merge for the last day. Delete the deploy console in its own commit. Never the cloud computer, workspaces or agents (`features/cloud/{hosted,ops}`). |
 
@@ -110,7 +111,7 @@ U22A, U24A, U24B, U34C, U43A and U44 add or change files in `composer/`, so comp
 | `features/cloud/hosted/*` | U49, U43A, U32 |
 | `features/computer/*` (small exports) | U39A, U43B |
 | `features/memory/*` | U29A, U29B |
-| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B, U45 |
+| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B, U45, U58 |
 | `signature-states/SessionTools.ts` | U34A creates; U34B, U34C, U35 add |
 | `signature-states/Settings-*.ts` | U17 creates; each page unit adds |
 | `signature-states/Workflows.ts` | U26B creates; U26A, U26C add |
