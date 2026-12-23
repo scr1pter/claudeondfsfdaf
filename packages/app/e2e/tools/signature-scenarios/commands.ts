@@ -97,6 +97,8 @@ async function installHosted(page: Page, options: { refuse?: boolean }) {
           codium: async () => ({
             signedIn: true,
             listed: ["computer"],
+            // What every board's ring shows.
+            plan: { left: 0.64, renewsAt: Date.parse("2027-12-01T12:00:00.000Z") },
             entitlements: { hosted: { computers: 1, hours: 20, jobMin: 240, diskDays: 7, sizes: ["standard"] } },
           }),
         },
