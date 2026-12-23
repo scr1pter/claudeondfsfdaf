@@ -1284,6 +1284,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       input.onNewSessionWorktreeReset?.()
     }
 
+    const upgraded = (routed.image || routed.task) && routed.model.id !== currentModel.id ? model : undefined
     let session = input.info()
     if (!session && isNewSession) {
       const created = await client.session
@@ -1314,7 +1315,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         seed(sessionDirectory, created)
         session = created
         if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
-        local.session.promote(sessionDirectory, session.id)
+        local.session.promote(sessionDirectory, session.id, upgraded)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         if (draftID) tabs.promoteDraft(draftID, { server: tabs.draft(draftID).server, sessionId: session.id })
         else navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
@@ -1332,9 +1333,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // A toast disappears; the composer chip is what the user reads before every
     // subsequent prompt. Leaving it on the model they picked while sending to a
     // different one meant they could not tell what they were being billed for.
-    if ((routed.image || routed.task) && routed.model.id !== currentModel.id) {
-      local.model.set({ providerID: routed.model.provider.id, modelID: routed.model.id }, { recent: true })
-    }
+    // A new session was promoted with the model: the route is still the draft's
+    // here, so this alone would leave the session on the model they picked.
+    if (upgraded) local.model.set(upgraded, { recent: true })
     if (routed.image) {
       showToast({
         title: "Vector selected an image-capable model",
