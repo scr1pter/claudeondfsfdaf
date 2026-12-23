@@ -60,6 +60,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   shared?: boolean
   /** A server from before a share could end at a message: it answers with the whole session. */
   wholeOnly?: boolean
+  /** The conversation used the computer, so its screenshots can be shared too. */
+  screenshots?: boolean
   /** Links an earlier release shared: deleting asks to save them first. */
   oldLinks?: string[]
   /** The Vector Hands run the Watch dialog shows, held by the "Recheck keyboard focus" conversation. */
@@ -549,7 +551,14 @@ export default function scenario(options: Options = {}): Scenario {
       await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) => {
         if (!data(route)) return route.fallback()
         const until = new URL(route.request().url()).searchParams.get("untilMessageID")
-        return json(route, until && !options.wholeOnly ? archiveUntil(until) : archive)
+        const copy = until && !options.wholeOnly ? archiveUntil(until) : archive
+        const step = { type: "tool", name: "computer", callID: "call_1", status: "completed", input: "{}", output: "" }
+        return json(route, {
+          ...copy,
+          messages: copy.messages.map((message, index) =>
+            options.screenshots && index === 1 ? { ...message, parts: [...message.parts, step] } : message,
+          ),
+        })
       })
       const session = inner.mock.sessions.find((row) => row.id === WARN_ID)
       await page.route(new RegExp(`/session/${WARN_ID}/share(?:\\?|$)`), (route) => {

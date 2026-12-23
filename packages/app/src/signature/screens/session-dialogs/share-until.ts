@@ -4,6 +4,9 @@ import type { Message, Part, UserMessage } from "@vectordevai/sdk/v2/client"
 // What the engine writes for the person when they run a command line (packages/engine/src/session/prompt.ts).
 const SHELL = "The following tool was executed by the user"
 
+type Place = { id: string; created: number }
+const place = (message: Message): Place => ({ id: message.id, created: message.time.created })
+
 export function shareEnds(input: {
   data: { message: Record<string, Message[] | undefined>; part: Record<string, Part[] | undefined> }
   sessionID: string
@@ -40,30 +43,31 @@ export function shareEnds(input: {
     return text ? [{ id: message.id, text, created: message.time.created }] : []
   })
   const named = new Set(questions.map((question) => question.id))
-  // Written by the engine to go on with the same answer: an automatic summary, and its word to continue. A summary the
-  // person asked for is theirs. Any other message without a name is not known to be the engine's, so an answer stops
-  // before it.
+  // Written by the engine to go on with the same answer: an automatic summary and its word to continue, a judge's
+  // verdict, a background agent's report. A summary the person asked for is theirs. Any other message without a name is
+  // not known to be the engine's, so an answer stops before it.
   const automatic = (message: Message) =>
     !named.has(message.id) &&
     parts(message.id).length > 0 &&
     parts(message.id).every(
       (part) => (part.type === "compaction" && part.auto) || (part.type === "text" && !!part.synthetic && !shell(part)),
     )
-  const own = kept.filter((message) => message.role === "user" && !automatic(message))
+  // Read out of the store once: the search below goes through them for every answer.
+  const own = kept.flatMap((message) => (message.role === "user" && !automatic(message) ? [place(message)] : []))
   // The sender's clock makes the id of the person's messages, the engine's clock their time. A question can reach the
   // engine late with an old id: from a second device, or because its picture was still being sent.
-  const later = (a: Message, b: Message) =>
-    a.time.created - b.time.created || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1)
+  const later = (a: Place, b: Place) => a.created - b.created || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1)
   /**
    * The person's message that an answer with this parent belongs to: the newest before it by id, if nothing else of the
-   * person's reached the engine after that one. Else the answer may be to either, and belongs to none.
+   * person's reached the engine after that one, unless the answer was begun without it. Else the answer may be to
+   * either, and belongs to none.
    */
-  const owner = (message: Message, parentID: string) => {
+  const owner = (message: Place, parentID: string) => {
     const before = own.filter((other) => later(other, message) <= 0)
     const asked = before.findLast((other) => other.id <= parentID)
     if (!asked) return
     // The engine answers the newest id, so one with a newer id than the parent had not reached it yet.
-    const unseen = (other: Message) => asked.id === parentID && other.id > parentID
+    const unseen = (other: Place) => asked.id === parentID && other.id > parentID
     return before.some((other) => later(other, asked) > 0 && !unseen(other)) ? undefined : asked.id
   }
   return {
@@ -72,13 +76,14 @@ export function shareEnds(input: {
     /** The question being read: a message of the engine's own belongs to the one before it. */
     reading: (id: string | undefined) => {
       const message = kept.find((item) => item.id === id)
-      const at = (message && owner(message, message.id)) ?? id
+      const at = (message && owner(place(message), message.id)) ?? id
       return questions.findLast((question) => !at || question.id <= at) ?? questions[0]
     },
     /** The last message of the answer, also of the part that goes on after an automatic summary. */
     end: (id: string) =>
       kept
+        .flatMap((message) => (message.role === "assistant" ? [{ ...place(message), parentID: message.parentID }] : []))
         .toSorted(later)
-        .findLast((message) => message.role === "assistant" && owner(message, message.parentID) === id)?.id ?? id,
+        .findLast((answer) => owner(answer, answer.parentID) === id)?.id ?? id,
   }
 }

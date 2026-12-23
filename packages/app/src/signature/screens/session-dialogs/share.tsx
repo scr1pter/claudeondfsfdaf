@@ -83,13 +83,21 @@ export function ShareDialog(props: { sessionID: string }) {
   const again = () => {
     if (!share.state.until) return share.refresh()
     const message = chosen()
-    if (message) endAt(message.id)
+    if (message) return endAt(message.id)
+    // An undo took back every message it could end at, so what was reviewed is not to be published either.
+    setReviewing(false)
   }
-  // An undo may take back the end that was chosen. A copy under review stays the one that is read.
-  createEffect(on(undone, () => share.state.until && !reviewing() && again(), { defer: true }))
+  /** The reviewed copy is the one the screenshot choice asks for. */
+  const current = () => share.state.screenshots === share.state.previewScreenshots
+  // The answer may have grown, or an undo taken back the end that was chosen.
+  const follow = () => {
+    const message = share.state.until && chosen()
+    if (message && (ends().end(message.id) !== share.state.until || !current())) endAt(message.id)
+  }
+  // A copy under review stays the one that is read.
+  createEffect(on([undone, reviewing], () => !reviewing() && follow(), { defer: true }))
   const review = () => {
-    const message = chosen()
-    if (share.state.until && message && ends().end(message.id) !== share.state.until) endAt(message.id)
+    follow()
     setReviewing(true)
   }
   const until = (at: number) =>
@@ -416,6 +424,7 @@ export function ShareDialog(props: { sessionID: string }) {
                   share.state.loading ||
                   !share.state.acknowledged ||
                   !share.state.previewHash ||
+                  !current() ||
                   share.state.tooLarge
                 }
                 onClick={() => void publish()}
