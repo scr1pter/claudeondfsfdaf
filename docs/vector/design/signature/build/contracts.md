@@ -189,7 +189,7 @@ const openPlace = (id: string, fallback?: () => void) => (places.get(id) ? ctx.o
 | Use | From | Gives |
 |---|---|---|
 | `useSignature()` | `flag.ts` | `() => boolean`. The only way to read the flag |
-| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 264 |
+| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 383 (264 until the lead changes it) |
 | `useShellPinned()` | `frame/stores.tsx` | `keys() isPinned(server, session) pin() unpin() move()` |
 | `useShellAppearance()` | `frame/stores.tsx` | `translucent() setTranslucent(boolean)` |
 | `provideNavOrder(kind, list)`, `liveRequests()` | `frame/nav-order.ts` | previous and next session; the ⌘⇧L request |
@@ -274,12 +274,12 @@ export const example = {
 }
 ```
 
-Add one import and one spread line at the end of the lists in `i18n/index.ts`. Read it with `ctx.t("vxs.example.count", { count: 3 })` or `useLanguage().t(...)`. Areas so far: `frame sidebar tree header composer panels`. Use the board's words exactly, except where a rule in START-HERE.md forbids them.
+Add one import and one spread line at the end of the lists in `i18n/index.ts`. Read it with `ctx.t("vxs.example.count", { count: 3 })` or `useLanguage().t(...)`. Areas so far: `frame sidebar tree header composer panels`. Use the board's words exactly, except where a rule in HOW-TO.md forbids them.
 
 ## 7. Hosts in the session view
 
 - **Header:** nothing to do. Your pane appears by itself.
-- **Docks above the composer:** `packages/app/src/pages/session/composer/session-composer-region.tsx`; Signature docks carry `data-vxs-dock=""` and live in `composer/`. Several units add a dock: see the order in lanes.md section 4.
+- **Docks above the composer:** `packages/app/src/pages/session/composer/session-composer-region.tsx`; Signature docks carry `data-vxs-dock=""` and live in `composer/`. Several units add a dock: see the order in units.md.
 - **Cards and tool rows in the transcript:** register once from `packages/app/src/pages/session/session-registrations.ts`, one line of your own.
 - **Useful hooks:** `[data-vxs-place]`, `[data-vxs-tool="changes"]`, `[data-vxs-part="panel-strip"]`, `[data-vxs-panels-menu]`, `[data-vxs-composer]`, `#review-panel`, `#terminal-panel`. Keep every existing `data-` hook and `id`.
 
