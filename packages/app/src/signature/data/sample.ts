@@ -3,6 +3,7 @@
 // verb counts). The gate tools seed them through localStorage (e2e/tools/signature-states). A production build never
 // reads them: there `signatureSample()` is always empty.
 import { Option, Schema } from "effect"
+import type { SidebarFacts } from "./sidebar-facts"
 
 export const SAMPLE_KEY = "vector.signature.sample.v1"
 /** The per-tweak key the board states write, for example `{ "founding": true }`. */
@@ -26,10 +27,24 @@ export type SignatureSample = {
   live?: SampleLiveItem[]
   verbs?: {
     automations?: string
-    oncall?: { needs: number; working: number; until?: string }
+    oncall?: SidebarFacts["oncall"]
     vectorscope?: number
   }
   more?: { runs?: { total: number; running: number }; connected?: boolean }
+  /** The Tasks pane: a review's name and phases by card key, and the cloud computer's answers (see screens/tasks). */
+  tasks?: {
+    cards?: Record<
+      string,
+      { title: string; description: string; phases: { name: string; note?: string; agents: string[] }[] }
+    >
+    /** `links` names the conversation a cloud session came from, by id; `delay` (ms) holds each answer back. */
+    hosted?: {
+      status: Record<string, unknown>
+      jobs: Record<string, unknown>
+      links?: Record<string, string>
+      delay?: number
+    }
+  }
   /** Hosts the tree lists beside the connected one (the Cloud computer's own sessions, another server). */
   tree?: {
     hosts?: {
@@ -45,6 +60,10 @@ export type SignatureSample = {
       }[]
     }[]
   }
+  /** The Agent Dashboard's cloud computer sessions; `age` is minutes since one started, `progress` 0 to 100. */
+  agents?: { cloud?: { title: string; activity: string; progress: number; age: number }[] }
+  /** Settings: the version and the kind of build in the navigation's foot, rows shown or left out, and row counts. */
+  settings?: { version?: string; desktop?: boolean; pages?: Record<string, boolean>; counts?: Record<string, number> }
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)

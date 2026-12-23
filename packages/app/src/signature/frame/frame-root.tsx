@@ -1,13 +1,18 @@
-// The Signature frame's own parts inside NewLayout (build plan 1.3, seam 3): the sidebar, the overlays and the
-// commands. NewLayout renders <SignatureFrame/> in place of WorkspaceNavigation (and of the spotlight tour) while the
+// The Signature frame's own parts inside NewLayout (build plan 1.3, seam 3): the sidebar, the overlays, the
+// feeds, the toasts and the commands. NewLayout renders <SignatureFrame/> in place of WorkspaceNavigation (and of the spotlight tour) while the
 // flag is on, and keeps every controller duty itself.
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
 import { createEffect, createMemo, onCleanup } from "solid-js"
-import { commandKeymap, keydownCommand, useCommand, type CommandOption } from "@/context/command"
+import { keydownCommand, useCommand } from "@/context/command"
+import { useLanguage } from "@/context/language"
+import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { SignatureSidebar } from "../sidebar/sidebar"
+import { SignatureFeeds } from "./feeds"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
+import { overrideKeymap } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
 
@@ -16,19 +21,20 @@ export function useSignatureCommands() {
   const command = useCommand()
   const dialog = useDialog()
   const ctx = useFrameContext()
+  const settings = useSettings()
   command.register("vector-signature", () => commands.options(ctx))
 
   const overrides = createMemo(() =>
-    commandKeymap(
-      commands.overrides().map(
-        (def): CommandOption => ({
-          id: def.id,
-          title: def.id,
-          keybind: def.keybind,
-          disabled: def.when ? !def.when(ctx) : false,
-          onSelect: (source) => def.run(ctx, source),
-        }),
-      ),
+    overrideKeymap(
+      commands.overrides().map((def) => ({
+        id: def.id,
+        title: def.id,
+        keybind: def.keybind,
+        replaces: def.replaces,
+        disabled: def.when ? !def.when(ctx) : false,
+        onSelect: (source) => def.run(ctx, source),
+      })),
+      settings.current.keybinds,
     ),
   )
   // Capture phase on window runs before CommandProvider's document listener, so a legacy command bound to the same keys
@@ -48,6 +54,7 @@ export function useSignatureCommands() {
 export function SignatureFrame() {
   useSignatureCommands()
   const sidebar = useShellSidebar()
+  const language = useLanguage()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
   createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${sidebar.column()}px`))
@@ -58,6 +65,8 @@ export function SignatureFrame() {
       <SignatureSidebar />
       <HiddenSidebarChrome />
       <SignatureOverlays />
+      <SignatureFeeds />
+      <VxsToastRegion label={language.t("vxs.frame.toasts")} />
     </>
   )
 }

@@ -1615,6 +1615,7 @@ const firstRequestBody = Effect.fn("test.firstRequestBody")(function* (input: {
   computerMention?: boolean
   freeModel?: NonNullable<ProviderSvc.Model["freeModel"]>
   captureComputer?: boolean
+  followUp?: string
 }) {
   const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), ...input.config }))
   const prompt = yield* SessionPrompt.Service
@@ -1644,6 +1645,7 @@ const firstRequestBody = Effect.fn("test.firstRequestBody")(function* (input: {
       synthetic: true,
       metadata: { [Computer.MENTION_KEY]: { kind: "feature" } },
     })
+  if (input.followUp) yield* user(chat.id, input.followUp, input.agent, "thorough")
   if (input.guest) {
     const guests = yield* FreeModelGuests.Service
     const target = input.guest === "child" ? yield* sessions.create({ parentID: chat.id }) : chat
@@ -1657,6 +1659,7 @@ const firstRequestBody = Effect.fn("test.firstRequestBody")(function* (input: {
     return JSON.stringify({
       tools: Object.keys(request.tools).map((name) => ({ name })),
       system: request.system,
+      messages: request.messages,
     })
   }
 
@@ -1732,6 +1735,73 @@ computerPrompts.instance(
           captureComputer: true,
         })
         expect(body).toContain('"name":"computer"')
+      }),
+    ),
+  30_000,
+)
+
+const asked = "The user asked for this to be done on their computer"
+
+computerPrompts.instance(
+  "a computer mention tells the model the person asked, to look at the screen first, and that nothing is allowed yet",
+  () =>
+    withComputer(
+      Effect.gen(function* () {
+        const body = yield* firstRequestBody({ computerMention: true, captureComputer: true })
+        expect(body).toContain(asked)
+        // Beside the message, not in the system block, which stays as it was for the whole conversation.
+        const sent = JSON.parse(body) as { system: string[]; messages: unknown[] }
+        expect(JSON.stringify(sent.system)).not.toContain(asked)
+        expect(JSON.stringify(sent.messages)).toContain(asked)
+        expect(body).toContain("Start by looking at the screen")
+        expect(body).toContain("This is not permission")
+        expect(body).toContain("asks as before")
+      }),
+    ),
+  30_000,
+)
+
+computerPrompts.instance(
+  "the computer instruction stays on the message that asked, so the history sent before does not change",
+  () =>
+    withComputer(
+      Effect.gen(function* () {
+        const body = yield* firstRequestBody({
+          computerMention: true,
+          followUp: "and what did you see?",
+          captureComputer: true,
+        })
+        const sent = JSON.parse(body) as { system: string[]; messages: unknown[] }
+        const messages = sent.messages.map((message) => JSON.stringify(message))
+        expect(messages.filter((message) => message.includes(asked))).toHaveLength(1)
+        expect(messages.findIndex((message) => message.includes(asked))).toBeLessThan(
+          messages.findIndex((message) => message.includes("and what did you see?")),
+        )
+        expect(JSON.stringify(sent.system)).not.toContain(asked)
+      }),
+    ),
+  30_000,
+)
+
+computerPrompts.instance(
+  "a message without the computer mention gets no computer instruction",
+  () =>
+    withComputer(
+      Effect.gen(function* () {
+        const body = yield* firstRequestBody({ captureComputer: true })
+        expect(body).not.toContain(asked)
+      }),
+    ),
+  30_000,
+)
+
+computerPrompts.instance(
+  "a computer mention that cannot be served never says to use the computer",
+  () =>
+    withComputer(
+      Effect.gen(function* () {
+        const body = yield* firstRequestBody({ guest: true, computerMention: true, captureComputer: true })
+        expect(body).not.toContain(asked)
       }),
     ),
   30_000,

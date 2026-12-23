@@ -64,6 +64,7 @@ function fixture() {
     block: record("block") as never,
     unblock: record("unblock") as never,
     deleteScreenshots: record("deleteScreenshots", { removed: 0 }) as never,
+    appearance: record("appearance") as never,
   }
   setComputerService(service)
   registerComputerIpc(
@@ -105,6 +106,7 @@ const ARGS: Record<string, unknown[]> = {
   "computer-remove-always": ["app:macos:com.apple.calculator"],
   "computer-block": [{ key: "app:macos:com.apple.iwork.numbers", name: "Numbers" }],
   "computer-unblock": ["app:macos:com.apple.iwork.numbers"],
+  "computer-appearance": ["signature"],
 }
 const INVOKED = Computer.IPC_CHANNELS.filter((channel) => channel !== "computer-state-changed")
 
@@ -147,6 +149,7 @@ describe("computer renderer IPC", () => {
       "block",
       "unblock",
       "deleteScreenshots",
+      "appearance",
     ])
   })
 
@@ -167,6 +170,9 @@ describe("computer renderer IPC", () => {
       ["computer-apps", ["x".repeat(257)]],
       ["computer-block", [{ key: "app:macos:a", name: "A", teamId: "X" }]],
       ["computer-unblock", [42]],
+      ["computer-appearance", []],
+      ["computer-appearance", ["hidden"]],
+      ["computer-appearance", [{ skin: "signature" }]],
     ] as const)
       await expect(call(channel, ...args)).rejects.toThrow()
     expect(f.calls).toEqual([])

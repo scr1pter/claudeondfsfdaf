@@ -1,32 +1,10 @@
-import { createResource, createSignal, For, Show } from "solid-js"
+import { For, Show } from "solid-js"
 import { Button } from "@vectordevai/ui/button"
-import { useServerSDK } from "@/context/server-sdk"
-import { useLanguage } from "@/context/language"
-import { formatServerError } from "@/utils/server-errors"
+import { usePlaybooks } from "./use-playbooks"
 
 /** Mounted only inside the owner's Workflows settings. Installing never starts the workflow. */
 export function SettingsPlaybooks() {
-  const sdk = useServerSDK()
-  const language = useLanguage()
-  const [problem, setProblem] = createSignal<string>()
-  const [busy, setBusy] = createSignal<string>()
-  const [entries, { refetch }] = createResource(() => sdk().client, async (client) => {
-    setProblem(undefined)
-    return client.experimental.playbooks.list(undefined, { throwOnError: true }).then((answer) => answer.data)
-      .catch((error) => { setProblem(formatServerError(error, language.t)); return undefined })
-  })
-  type Entry = NonNullable<ReturnType<typeof entries>>[number]
-  const install = async (entry: Entry) => {
-    if (busy()) return
-    setBusy(entry.name)
-    setProblem(undefined)
-    try {
-      await sdk().client.experimental.playbooks.install({ name: entry.name, version: entry.version,
-        sha256: entry.sha256, replace: entry.installed }, { throwOnError: true })
-      await refetch()
-    } catch (error) { setProblem(formatServerError(error, language.t)) }
-    finally { setBusy(undefined) }
-  }
+  const { entries, refetch, problem, busy, install } = usePlaybooks()
   return <div class="flex flex-col gap-3" data-component="settings-playbooks">
     <div class="settings-v2-row-modern">
       <div class="settings-v2-row-copy">

@@ -8,6 +8,7 @@ import { Billing } from "@vectordevai/schema/billing"
 import { usageShare } from "@/components/settings-v2/codium-usage-model"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
+import { openDoor } from "../frame/doors"
 import { onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
 
 // The ring's circumference at r 5.5, as the board rounds it.
@@ -56,10 +57,11 @@ export function RingChip(props: {
   const share = () => `${props.ring.left}%`
   const date = (month: "short" | "long") =>
     new Date(props.ring.renewsAt).toLocaleDateString(undefined, { month, day: "numeric" })
-  const openUsage = async () => {
-    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-    void dialog.show(() => <DialogSettings section="usage" />)
-  }
+  const openUsage = () =>
+    openDoor("settings", { rest: "usage" }, async () => {
+      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+      void dialog.show(() => <DialogSettings section="usage" />)
+    })
   return (
     <VxsTooltip label={language.t("vxs.composer.ring.title", { share: share(), date: date("short") })} placement="top">
       <button
@@ -70,7 +72,7 @@ export function RingChip(props: {
         data-action="prompt-codium-ring"
         data-level={props.ring.left < 5 ? "out" : props.ring.left < 20 ? "low" : undefined}
         aria-label={language.t("vxs.composer.ring.aria", { share: share(), date: date("long") })}
-        onClick={() => void openUsage()}
+        onClick={openUsage}
       >
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
           <circle data-part="track" cx="7" cy="7" r="5.5" fill="none" stroke-width="2" />

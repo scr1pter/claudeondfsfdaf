@@ -52,6 +52,8 @@ export interface FakeComputer extends Computer.ComputerPlatform {
   emitInputSetup(status: Computer.InputSetupStatus): void
   /** A detached snapshot; callers cannot edit the recorded calls. Read methods are not logged. */
   readonly calls: readonly FakeComputerCall[]
+  /** Every look the app asked the overlays to take. Not a call: it changes nothing a person can do. */
+  readonly looks: readonly Computer.Appearance[]
   /** Answers the apps() calls held by `holdApps`; later calls answer at once. */
   releaseApps(): void
   /**
@@ -65,6 +67,7 @@ export interface FakeComputer extends Computer.ComputerPlatform {
 export function createFakeComputer(script: FakeComputerScript = {}): FakeComputer {
   const seed = structuredClone(script)
   const supported = seed.supported ?? true
+  const looks: Computer.Appearance[] = []
   const windows = seed.state?.backend === "local-windows"
   const settings: Computer.ResolvedComputerSettings = {
     prefs: {
@@ -296,6 +299,8 @@ export function createFakeComputer(script: FakeComputerScript = {}): FakeCompute
       current.removed = 0
       return { removed }
     },
+    looks,
+    appearance: async (skin) => void looks.push(skin),
   }
 }
 

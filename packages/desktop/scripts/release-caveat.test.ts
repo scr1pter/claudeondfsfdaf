@@ -43,7 +43,7 @@ describe("unversioned Hands preview notes", () => {
     RELEASE_PRERELEASE: "false",
     VECTOR_CHANNEL: "prod",
     GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_REF: "refs/heads/hands",
+    GITHUB_REF: "refs/heads/main",
     GITHUB_REPOSITORY: "fixture/repo",
     EVENT_REPOSITORY: "fixture/repo",
   }
@@ -60,6 +60,8 @@ describe("unversioned Hands preview notes", () => {
     const selected = releaseCaveatEntry(document, "v1.99.112", { entry: draft, environment })
     expect(selected).toBe(draft)
     expect(requiresReaskCaveat(true, selected)).toBe(false)
+    const redesign = { ...environment, GITHUB_REF: "refs/heads/redesign" }
+    expect(releaseCaveatEntry(document, "v1.99.112", { entry: draft, environment: redesign })).toBe(draft)
     for (const changed of [
       { RELEASE_DRY_RUN: "false" },
       { RELEASE_DRY_RUN: "" },
@@ -69,7 +71,9 @@ describe("unversioned Hands preview notes", () => {
       { VECTOR_CHANNEL: "beta" },
       { VECTOR_CHANNEL: "dev" },
       { GITHUB_EVENT_NAME: "push" },
-      { GITHUB_REF: "refs/heads/main" },
+      { GITHUB_REF: "refs/heads/hands" },
+      { GITHUB_REF: "refs/heads/main-preview" },
+      { GITHUB_REF: "refs/heads/redesign-u60c" },
       { GITHUB_REF: "refs/tags/v1.99.112" },
       { EVENT_REPOSITORY: "fork/repo" },
       { GITHUB_REPOSITORY: "" },
