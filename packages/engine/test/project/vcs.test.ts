@@ -476,6 +476,12 @@ describe("Vcs commit", () => {
           yield* output(inner, ["rev-parse", "HEAD"]),
         )
         expect(yield* vcs.commit({ message: "again" })).toEqual({ committed: false })
+        // Staged and then taken back: there is something to look at, and nothing to commit.
+        yield* write(path.join(test.directory, "own.txt"), "other\n")
+        yield* git(test.directory, ["update-index", "own.txt"])
+        yield* write(path.join(test.directory, "own.txt"), "own\n")
+        expect(yield* vcs.commit({ message: "again" })).toEqual({ committed: false })
+        expect(yield* output(test.directory, ["log", "-1", "--format=%s"])).toBe("save")
         expect(yield* FSUtil.Service.use((files) => files.existsSafe(marker))).toBe(false)
       }),
     { git: true },
@@ -484,6 +490,7 @@ describe("Vcs commit", () => {
 
 describe("Vcs branches", () => {
   afterEach(async () => {
+    Egress.configure(LocalPolicy.OFF)
     await disposeAllInstances()
   })
 
@@ -535,6 +542,43 @@ describe("Vcs branches", () => {
         expect(yield* vcs.branch()).toBe("feature/two")
         expect(yield* Deferred.await(pending).pipe(Effect.timeout("2 seconds"))).toBe("feature/two")
         expect((yield* vcs.branches()).current).toBe("feature/two")
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "switchBranch() under Vector Local runs nothing in a repository inside this one",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const inner = path.join(test.directory, "inner")
+        const marker = path.join(yield* tmpdirScoped(), "planted-ran")
+        const ran = FSUtil.Service.use((files) => files.existsSafe(marker))
+        yield* git(test.directory, ["branch", "-M", "main"])
+        yield* git(test.directory, ["init", "-q", inner])
+        yield* git(inner, ["config", "user.name", "Test"])
+        yield* git(inner, ["config", "user.email", "test"])
+        yield* write(path.join(inner, "f"), "0000\n")
+        yield* git(inner, ["add", "f"])
+        yield* git(inner, ["commit", "--no-gpg-sign", "-m", "inner"])
+        yield* git(test.directory, ["add", "inner"])
+        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "hold inner"])
+        yield* git(test.directory, ["branch", "other"])
+        // As in "Vcs commit": a filter for the one file, whose size stays the same so git has to run it.
+        yield* git(inner, ["config", "filter.x.clean", `touch '${marker}'; cat`])
+        yield* write(path.join(inner, ".git", "info", "attributes"), "f filter=x\n")
+        yield* write(path.join(inner, "f"), "1111\n")
+
+        Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+        const vcs = yield* init()
+        expect((yield* vcs.switchBranch({ branch: "other" })).branch).toBe("other")
+        expect((yield* vcs.switchBranch({ branch: "made", create: true })).branch).toBe("made")
+        expect(yield* read(path.join(inner, "f"))).toBe("1111\n")
+        expect(yield* ran).toBe(false)
+        // What this is about: git looks inside, and runs it.
+        Egress.configure(LocalPolicy.OFF)
+        yield* vcs.switchBranch({ branch: "main" })
+        expect(yield* ran).toBe(true)
       }),
     { git: true },
   )

@@ -18,15 +18,28 @@ import { WorkTree } from "./util/work-tree"
  * settings it reads as an argument or in its environment.
  */
 
+// Under these settings, which the owner's own config may turn on, git works inside each submodule: it switches,
+// resets and pushes them too, and shows their changes line by line.
+const CLOSED = ["submodule.recurse=false", "diff.submodule=short", "push.recurseSubmodules=no"].flatMap((setting) => [
+  "-c",
+  setting,
+])
+
 // git runs itself in every repository the index holds as a submodule to say whether that one has changes, and a
 // command can make one of any folder. So the engine compares only the commit each is at, which runs nothing in it.
-// diff-files feeds the snapshots' `git add`, which would look inside again, so there a submodule is left out.
+// diff-files feeds the snapshots' `git add`, which would look inside again, so there a submodule is left out. After it
+// switches, git lists the local changes the same way unless it is told to be quiet, and it still says why it failed.
+// `git add`, `git commit` with nothing to commit, `git stash` and `git describe --dirty` look inside too and take no
+// such option: with Vector Local on the engine stages with `stage` (engine git/index.ts), commits with --allow-empty
+// once it knows that something is staged, and starts neither of the others.
 const OWN: Readonly<Record<string, string>> = {
   status: "--ignore-submodules=dirty",
   diff: "--ignore-submodules=dirty",
   "diff-index": "--ignore-submodules=dirty",
   "diff-files": "--ignore-submodules=all",
   fetch: "--no-recurse-submodules",
+  switch: "--quiet",
+  checkout: "--quiet",
 }
 
 // git's own options that take the next argument as their value, before the subcommand.
@@ -69,18 +82,19 @@ export function start(command: readonly string[], cwd: string, env: NodeJS.Proce
 /** The arguments the engine's git gets: `args`, kept out of the repositories inside the one it runs in. */
 export function args(command: readonly string[]) {
   const at = subcommandAt(command)
-  const own = Egress.policy().enabled ? OWN[command[at] ?? ""] : undefined
-  return own === undefined ? [...command] : [...command.slice(0, at + 1), own, ...command.slice(at + 1)]
+  if (!Egress.policy().enabled || at === command.length) return [...command]
+  const own = OWN[command[at]!]
+  return [...command.slice(0, at), ...CLOSED, command[at]!, ...(own ? [own] : []), ...command.slice(at + 1)]
 }
 
 /**
- * The repositories an index holds, from what `git ls-files --stage -z` prints. `git add` looks inside each one, so with
- * Vector Local on the engine stages those with `git update-index`, which takes only the commit each is at, and leaves
- * them out of its `git add`.
+ * The repositories an index holds, from what `git ls-files --stage -z` prints, each with the commit it is at there.
  */
 export function submodules(listing: string) {
   const held = listing.split("\0").filter((entry) => entry.startsWith("160000 "))
-  return Array.from(new Set(held.map((entry) => entry.slice(entry.indexOf("\t") + 1))))
+  return Array.from(new Map(held.map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry.split(" ")[1]!]))).map(
+    ([file, commit]) => ({ file, commit }),
+  )
 }
 
 // No checkout git makes reads its settings from a folder other than its own: only a linked checkout has a `commondir`

@@ -1,9 +1,8 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Effect, Layer, Context, Schema, Stream } from "effect"
+import { Effect, Layer, Context, Schema } from "effect"
 import { formatPatch, structuredPatch } from "diff"
 import { InstanceState } from "@/effect/instance-state"
 import { Watcher } from "@vectordevai/core/filesystem/watcher"
-import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Git } from "@/git"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -551,21 +550,17 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           yield* git.run(["tag", "-f", `vector/pre-commit-${Date.now()}`, "HEAD"], { cwd })
         }
 
-        const nested = Egress.policy().enabled
-          ? GitGuard.submodules(
-              yield* git.run(["ls-files", "--stage", "-z"], { cwd }).pipe(Effect.map((out) => out.text())),
-            )
-          : []
-        const pointers = nested.length
-          ? yield* git.run(["update-index", "--remove", "-z", "--stdin"], {
-              cwd,
-              stdin: Stream.make(Buffer.from(nested.join("\0") + "\0")),
-            })
+        // With Vector Local on, neither `git add` nor `git commit` may look inside a repository in this one (core
+        // git-guard.ts): files are staged without it, and git commits only once something is found to be staged.
+        const local = Egress.policy().enabled
+        const files = local
+          ? yield* git.run(["ls-files", "-z", "--modified", "--others", "--exclude-standard"], { cwd })
           : undefined
-        const staged =
-          pointers && pointers.exitCode !== 0
-            ? pointers
-            : yield* git.run(["add", "-A", "--", ".", ...nested.map((file) => `:(exclude,literal)${file}`)], { cwd })
+        const staged = !files
+          ? yield* git.run(["add", "-A", "--", "."], { cwd })
+          : files.exitCode !== 0
+            ? files
+            : yield* Git.stage(git, files.text().split("\0").filter(Boolean), { cwd })
         if (staged.exitCode !== 0) {
           return yield* new CommitError({
             message: staged.stderr.toString("utf8").trim() || "Failed to stage changes for commit",
@@ -573,13 +568,19 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           })
         }
 
+        if (local && (yield* git.run(["diff", "--cached", "--quiet", "--", "."], { cwd })).exitCode === 0)
+          return { committed: false }
+
         // Identity-safe commit: fall back to a Vector identity when git has none
         // configured, mirroring the desktop github.ts buildCommitArgs behaviour.
         const email = yield* git.run(["config", "user.email"], { cwd })
         const hasEmail = email.exitCode === 0 && email.text().trim().length > 0
         const identity = hasEmail ? [] : ["-c", "user.name=Vector", "-c", "user.email=noreply@vectordev.ai"]
 
-        const committed = yield* git.run([...identity, "commit", "-m", message, "--", "."], { cwd })
+        const committed = yield* git.run(
+          [...identity, "commit", ...(local ? ["--allow-empty"] : []), "-m", message, "--", "."],
+          { cwd },
+        )
         if (committed.exitCode !== 0) {
           return yield* new CommitError({
             message: committed.stderr.toString("utf8").trim() || "Failed to commit changes",

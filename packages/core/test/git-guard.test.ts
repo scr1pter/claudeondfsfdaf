@@ -86,6 +86,66 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     expect(existsSync(marker)).toBe(false)
   })
 
+  test("does not work inside a submodule either, whatever the owner's own config turns on", async () => {
+    await using tmp = await tmpdir()
+    const outer = path.join(tmp.path, "outer")
+    const inner = path.join(outer, "inner")
+    const marker = path.join(tmp.path, "planted-ran")
+    await repository(outer)
+    await repository(inner)
+    await fs.writeFile(path.join(outer, ".gitmodules"), '[submodule "inner"]\n\tpath = inner\n\turl = ./inner\n')
+    await $`git add .gitmodules inner && git commit -qm inner && git branch before`.cwd(outer).quiet()
+    await $`echo 2222 > f && git commit -qam next`.cwd(inner).quiet()
+    await $`git add inner && git commit -qm next && git branch other`.cwd(outer).quiet()
+    await $`git config submodule.inner.active true`.cwd(outer).quiet()
+    await plant(path.join(inner, ".git"), marker)
+    await $`git config diff.external ${`touch '${marker}'; true`}`.cwd(inner).quiet()
+    await $`git config core.fsmonitor ${`touch '${marker}'; false`}`.cwd(inner).quiet()
+    await fs.writeFile(path.join(inner, "f"), "1111\n")
+    // Each leaves the checkout at main, as it was.
+    const commands = [
+      [["-c", "diff.submodule=diff", "diff", "before", "main"]],
+      [
+        ["switch", "--no-guess", "other"],
+        ["switch", "main"],
+      ],
+      [
+        ["checkout", "other"],
+        ["checkout", "main"],
+      ],
+      [
+        ["-c", "submodule.recurse=true", "reset", "--hard", "before"],
+        ["reset", "--hard", "main"],
+      ],
+      [
+        ["-c", "submodule.recurse=true", "read-tree", "-u", "--reset", "before"],
+        ["read-tree", "-u", "--reset", "main"],
+      ],
+    ]
+    for (const [args, ...back] of commands) {
+      local(false)
+      await git(outer, ...args!)
+      expect([args, existsSync(marker)]).toEqual([args, true])
+      for (const args of back) await git(outer, ...args)
+      await fs.writeFile(path.join(inner, "f"), "1111\n")
+      await fs.rm(marker, { force: true })
+      local(true)
+      for (const each of [args!, ...back]) expect((await git(outer, ...each)).code).toBe(0)
+      expect([args, existsSync(marker)]).toEqual([args, false])
+    }
+  })
+
+  test("a switch git refuses still says why", async () => {
+    await using tmp = await tmpdir()
+    await repository(tmp.path)
+    await $`git switch -qc other && echo 2222 > f && git commit -qam other && git switch -q main`.cwd(tmp.path).quiet()
+    await fs.writeFile(path.join(tmp.path, "f"), "1111\n")
+    local(true)
+    const refused = await git(tmp.path, "switch", "--no-guess", "other")
+    expect(refused.code).toBe(1)
+    expect(refused.error).toContain("would be overwritten by checkout:\n\tf\n")
+  })
+
   test("a V2 snapshot of the folder runs nothing in a repository inside it", async () => {
     await using tmp = await tmpdir()
     const outer = path.join(tmp.path, "outer")
@@ -282,30 +342,35 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
 })
 
 test("only the commands that would look inside another repository change, and only with Vector Local on", () => {
+  const closed = ["-c", "submodule.recurse=false", "-c", "diff.submodule=short", "-c", "push.recurseSubmodules=no"]
   const commands = [
     [
       ["status", "--porcelain"],
-      ["status", "--ignore-submodules=dirty", "--porcelain"],
+      [...closed, "status", "--ignore-submodules=dirty", "--porcelain"],
     ],
     [
       ["-C", "status", "log", "-1"],
-      ["-C", "status", "log", "-1"],
+      ["-C", "status", ...closed, "log", "-1"],
     ],
     [
       ["-c", "a=b", "diff", "--no-index", "--", "x", "y"],
-      ["-c", "a=b", "diff", "--ignore-submodules=dirty", "--no-index", "--", "x", "y"],
+      ["-c", "a=b", ...closed, "diff", "--ignore-submodules=dirty", "--no-index", "--", "x", "y"],
     ],
     [
       ["--git-dir", "s", "diff-files", "-z"],
-      ["--git-dir", "s", "diff-files", "--ignore-submodules=all", "-z"],
+      ["--git-dir", "s", ...closed, "diff-files", "--ignore-submodules=all", "-z"],
     ],
     [
       ["fetch", "origin"],
-      ["fetch", "--no-recurse-submodules", "origin"],
+      [...closed, "fetch", "--no-recurse-submodules", "origin"],
+    ],
+    [
+      ["switch", "-c", "x"],
+      [...closed, "switch", "--quiet", "-c", "x"],
     ],
     [
       ["commit", "-m", "status"],
-      ["commit", "-m", "status"],
+      [...closed, "commit", "-m", "status"],
     ],
     [["--version"], ["--version"]],
   ]

@@ -1112,7 +1112,7 @@ export const make = Effect.gen(function* () {
    * names turned off: a file one would rewrite then counts as changed, and the checkout is kept.
    */
   const submoduleWork: (directory: string) => Effect.Effect<boolean, Error> = Effect.fnUntraced(function* (directory) {
-    for (const file of GitGuard.submodules((yield* command(directory, ["ls-files", "--stage", "-z"])).toString())) {
+    for (const { file } of GitGuard.submodules((yield* command(directory, ["ls-files", "--stage", "-z"])).toString())) {
       const nested = path.join(directory, file)
       if (!(yield* io(() => present(path.join(nested, ".git"))))) continue
       const names = yield* run(nested, [
@@ -1360,26 +1360,18 @@ export const make = Effect.gen(function* () {
       }
       eligible.push(file)
     }
-    const held = new Set(
-      Egress.policy().enabled
-        ? GitGuard.submodules(
-            (yield* command(cwd, ["ls-files", "--stage", "-z"], { env: { GIT_INDEX_FILE: index } })).toString(),
-          )
-        : [],
-    )
-    const staged = [
-      { args: ["update-index", "--remove", "-z", "--stdin"], files: eligible.filter((file) => held.has(file)) },
-      {
-        args: ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
-        files: eligible.filter((file) => !held.has(file)),
-      },
-    ]
-    for (const { args, files } of staged)
-      if (files.length)
-        yield* command(cwd, args, {
-          env: { GIT_INDEX_FILE: index },
-          stdin: Stream.make(Buffer.from(files.join("\0") + "\0")),
-        })
+    if (!eligible.length) return skipped
+    const env = { GIT_INDEX_FILE: index }
+    // With Vector Local on, without looking inside a repository in this one (core git-guard.ts).
+    if (!Egress.policy().enabled) {
+      yield* command(cwd, ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+        env,
+        stdin: Stream.make(Buffer.from(eligible.join("\0") + "\0")),
+      })
+      return skipped
+    }
+    const staged = yield* Git.stage({ run: (args, opts) => run(cwd, args, opts) }, eligible, { cwd, env })
+    if (staged.exitCode !== 0) return yield* err("git", staged.stderr.toString("utf8") || "Staging the task failed.")
     return skipped
   })
 
@@ -1838,6 +1830,8 @@ export const make = Effect.gen(function* () {
                       "-c",
                       "commit.gpgsign=false",
                       "commit",
+                      // Something is staged (`dirty`). Finding nothing, git would look inside each repository in this one.
+                      "--allow-empty",
                       "-m",
                       `Vector subagent: ${record.title}`,
                     ],
