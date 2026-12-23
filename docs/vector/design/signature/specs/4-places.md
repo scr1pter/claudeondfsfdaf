@@ -445,7 +445,7 @@ All interactive, `$preview` 1600 x 1000.
 
 ### 6.6 Commands.dc.html
 
-- **Shows**: a new vector session "Put the Codium bugs in a note" (selected; a new row at the top of the vector project, so BLEND 8.2's other rows stay as they are), full-stage chat (composer 720). Chat: user "Put the five Codium bugs from today's review into a new note called “Codium bugs” in Notes."; Vector "I'll open Notes, make a note called “Codium bugs” and add the five bugs as a list." The sample is an ordinary app on Hands' allowlist; Vector itself (any channel, Vector Dev included) is on Hands' never-list, so no board shows Hands using Vector.
+- **Shows**: a new vector session "Put the Codium bugs in a note" (selected; a new row at the top of the vector project, or in Live while it runs, so BLEND 8.2's other rows stay as they are), full-stage chat (composer 720). Chat: user "Put the five Codium bugs from today's review into a new note called “Codium bugs” in Notes."; Vector "I'll open Notes, make a note called “Codium bugs” and add the five bugs as a list." The sample is an ordinary app on Hands' allowlist; Vector itself (any channel, Vector Dev included) is on Hands' never-list, so no board shows Hands using Vector.
 - **Props**: `state` enum menu | palette | firstrun | running | cloud (default menu); `mode` enum screen | alongside (default screen; running only).
 - **menu**: the editor holds "/"; the "/" menu with 3.1's groups, `/computer` active; host glyph chip "This Mac".
 - **palette**: ⌘K (SCREENS 5 board recipe) with query "use", Commands group: Let Vector use your computer · Run on your cloud computer · Toggle iOS Simulator ⌥⌘5 · Toggle Browser ⌥⌘2; Sessions group: "Put the Codium bugs in a note".
