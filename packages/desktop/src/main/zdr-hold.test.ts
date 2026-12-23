@@ -28,8 +28,8 @@ async function hold(answers: Record<string, Answer>, session?: string) {
 const conversation = (metadata?: Record<string, unknown>) => ({ body: { id: "ses_1", metadata } })
 
 test("only the engine's own off lets words go", async () => {
-  expect(await hold({ "/zdr": { body: { enabled: false } } })).toBeUndefined()
-  expect(await hold({ "/zdr": { body: { enabled: true } } })).toBe("on")
+  expect(await hold({ "/global/zdr": { body: { enabled: false } } })).toBeUndefined()
+  expect(await hold({ "/global/zdr": { body: { enabled: true } } })).toBe("on")
   for (const answer of [
     { status: 500 },
     { status: 401, body: { enabled: false } },
@@ -37,14 +37,14 @@ test("only the engine's own off lets words go", async () => {
     { body: [] },
     { body: { enabled: "false" } },
   ])
-    expect(await hold({ "/zdr": answer })).toBe("unknown")
+    expect(await hold({ "/global/zdr": answer })).toBe("unknown")
   expect(await hold({})).toBe("unknown")
   expect(await zdrHold(() => Promise.reject(new Error("The engine did not start.")))).toBe("unknown")
   expect(await zdrHold(async () => ({ url: "http://127.0.0.1:1", username: null, password: null }))).toBe("unknown")
 })
 
 test("a conversation that started under it stays held after it is off", async () => {
-  const off = { "/zdr": { body: { enabled: false } } }
+  const off = { "/global/zdr": { body: { enabled: false } } }
   const started = conversation({ "vector.zdr": { at: 1 } })
   expect(await hold({ ...off, "/session/ses_1": started }, "ses_1")).toBe("started")
   expect(await hold({ "/session/ses_1": started }, "ses_1")).toBe("started")

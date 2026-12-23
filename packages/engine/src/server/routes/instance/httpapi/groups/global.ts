@@ -63,10 +63,15 @@ const GlobalUpgradeResult = Schema.Union([
   }),
 ])
 
+const GlobalZdr = Schema.Struct({
+  enabled: Schema.Boolean,
+}).annotate({ identifier: "GlobalZdr" })
+
 export const GlobalPaths = {
   health: "/global/health",
   event: "/global/event",
   config: "/global/config",
+  zdr: "/global/zdr",
   dispose: "/global/dispose",
   upgrade: "/global/upgrade",
 } as const
@@ -111,6 +116,16 @@ export const GlobalApi = HttpApi.make("global").add(
           summary: "Update global configuration",
           description:
             "Update global Vector configuration settings and preferences. Under a company lock, a change to a key the company keeps fails with ConfigLocked; the parts of Vector Local the company leaves to you still change.",
+        }),
+      ),
+      HttpApiEndpoint.get("zdr", GlobalPaths.zdr, {
+        success: described(GlobalZdr, "Whether zero data retention is on for this computer"),
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.zdr",
+          summary: "Get whether zero data retention is on",
+          description:
+            "Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.",
         }),
       ),
       HttpApiEndpoint.post("dispose", GlobalPaths.dispose, {

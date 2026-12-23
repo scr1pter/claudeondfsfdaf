@@ -614,6 +614,53 @@
         ]
       }
     },
+    "/global/zdr": {
+      "get": {
+        "tags": ["global"],
+        "operationId": "global.zdr",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Whether zero data retention is on for this computer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalZdr"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.",
+        "summary": "Get whether zero data retention is on",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.global.zdr({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/global/dispose": {
       "post": {
         "tags": ["global"],
@@ -41048,6 +41095,16 @@
           }
         },
         "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "GlobalZdr": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["enabled"],
         "additionalProperties": false
       },
       "ConsoleState": {

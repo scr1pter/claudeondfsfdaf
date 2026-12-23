@@ -180,6 +180,7 @@ describe("the zero data retention API", () => {
     expect((await send("GET", "/session", undefined, guest)).status).toBe(200)
     const routes: readonly (readonly [string, string, unknown?])[] = [
       ["GET", "/zdr"],
+      ["GET", "/global/zdr"],
       ["PUT", "/zdr", { enabled: true }],
       ["POST", "/zdr/attestations", { attestations: [ANTHROPIC], confirm: true }],
       ["DELETE", "/zdr/attestations/anthropic"],
@@ -231,6 +232,25 @@ describe("the zero data retention API", () => {
     expect(await read()).toEqual({ enabled: true, web: false })
     expect((await send("PUT", "/zdr", { enabled: false, confirm: true })).status).toBe(200)
     expect(await read()).toEqual({ enabled: false, web: false })
+  })
+
+  test("GET /global/zdr says whether it is on without loading a project, and says nothing else", async () => {
+    // A project whose config does not load answers no route that reads it.
+    await using broken = await tmpdir({ git: true, trusted: true })
+    writeFileSync(path.join(broken.path, "vector.json"), "{ not json")
+    const read = async (route: string) => {
+      const url = new URL(route, listener.url)
+      url.searchParams.set("directory", broken.path)
+      return fetch(url, { headers: owner, keepalive: false })
+    }
+    expect((await read("/zdr")).ok).toBe(false)
+    expect(await answer(await read("/global/zdr"))).toEqual([200, { enabled: false }])
+    // On as soon as the owner's file says so.
+    edit({ enabled: true })
+    expect(await answer(await read("/global/zdr"))).toEqual([200, { enabled: true }])
+    // A change that would turn it off waits for the owner, so it is still on.
+    edit({ enabled: false })
+    expect(await answer(await read("/global/zdr"))).toEqual([200, { enabled: true }])
   })
 
   test("while it is off, GET says what turning it on would keep, and why each other model is refused", async () => {

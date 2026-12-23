@@ -1655,7 +1655,7 @@ test("a job's reply goes to the service only when the engine says zero data rete
     for (const item of cases) {
       const held = holdingEngine()
       const env = computer(on(folders.project), {
-        engine: { "GET /zdr": item.zdr, "GET /session/ses_everywhere1": answer({ id: "ses_everywhere1", ...item.session }) },
+        engine: { "GET /global/zdr": item.zdr, "GET /session/ses_everywhere1": answer({ id: "ses_everywhere1", ...item.session }) },
         safeWorktree: WORKTREE,
         runnerEngine: (directory) => ({
           ...held.engine(directory),
@@ -1677,7 +1677,7 @@ test("a job's reply goes to the service only when the engine says zero data rete
           name: item.name,
           summary: item.reply ? "Fixed retry handling." : expect.stringMatching(/^Zero data retention keeps this job's reply/),
         })
-        const zdr = env.config.calls.find((call) => call.path === "/zdr")
+        const zdr = env.config.calls.find((call) => call.path === "/global/zdr")
         expect(zdr?.headers.get("authorization")).toBe(`Basic ${btoa("vector:owner-secret")}`)
       } finally {
         env.stop()

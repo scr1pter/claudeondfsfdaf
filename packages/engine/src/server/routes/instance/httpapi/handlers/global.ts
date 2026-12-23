@@ -174,6 +174,10 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       return yield* configGet()
     })
 
+    const zdr = Effect.fn("GlobalHttpApi.zdr")(function* () {
+      return { enabled: ZdrState.current().enabled }
+    })
+
     const dispose = Effect.fn("GlobalHttpApi.dispose")(function* () {
       yield* disposeAllInstancesAndEmitGlobalDisposed()
       return true
@@ -245,6 +249,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)
+      .handle("zdr", zdr)
       .handle("dispose", dispose)
       .handleRaw("upgrade", upgradeRaw)
   }),

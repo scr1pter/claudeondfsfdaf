@@ -2811,6 +2811,10 @@ export type ConfigLocked = {
   }
 }
 
+export type GlobalZdr = {
+  enabled: boolean
+}
+
 export type ConsoleState = {
   consoleManagedProviders: Array<string>
   activeOrgName?: string
@@ -12696,6 +12700,35 @@ export type GlobalConfigUpdateResponses = {
 }
 
 export type GlobalConfigUpdateResponse = GlobalConfigUpdateResponses[keyof GlobalConfigUpdateResponses]
+
+export type GlobalZdrData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/zdr"
+}
+
+export type GlobalZdrErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type GlobalZdrError = GlobalZdrErrors[keyof GlobalZdrErrors]
+
+export type GlobalZdrResponses = {
+  /**
+   * Whether zero data retention is on for this computer
+   */
+  200: GlobalZdr
+}
+
+export type GlobalZdrResponse = GlobalZdrResponses[keyof GlobalZdrResponses]
 
 export type GlobalDisposeData = {
   body?: never

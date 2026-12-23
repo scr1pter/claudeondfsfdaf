@@ -191,6 +191,8 @@ import type {
   GlobalHealthResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
+  GlobalZdrErrors,
+  GlobalZdrResponses,
   InstanceDisposeErrors,
   InstanceDisposeResponses,
   LocalCheckErrors,
@@ -2888,6 +2890,18 @@ export class Global extends HeyApiClient {
   public event<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
     return (options?.client ?? this.client).sse.get<GlobalEventResponses, GlobalEventErrors, ThrowOnError>({
       url: "/global/event",
+      ...options,
+    })
+  }
+
+  /**
+   * Get whether zero data retention is on
+   *
+   * Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.
+   */
+  public zdr<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).get<GlobalZdrResponses, GlobalZdrErrors, ThrowOnError>({
+      url: "/global/zdr",
       ...options,
     })
   }

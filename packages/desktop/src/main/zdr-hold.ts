@@ -4,7 +4,8 @@ import type { ServerReadyData } from "../preload/types"
 
 // Zero data retention for what the main process itself sends to vectordev.ai with a person's words in it: a prompt for
 // the cloud computer, a question for the help assistant, the reply of a Vector everywhere job. The app's own engine
-// holds the setting, so it is asked each time, over its owner-only routes, and only its plain "off" lets anything go.
+// holds the setting, so it is asked each time, over its owner-only routes, and only its plain "off" lets anything go. It
+// is asked for that alone (GET /global/zdr): GET /zdr also loads a project and decides every model.
 
 const TIMEOUT_MS = 10_000
 
@@ -19,7 +20,7 @@ export async function zdrHold(
   fetcher: typeof fetch = fetch,
 ): Promise<ZdrCopy.Hold | undefined> {
   const [status, conversation] = await Promise.all([
-    read(engine, "/zdr", fetcher),
+    read(engine, "/global/zdr", fetcher),
     session === undefined ? undefined : read(engine, `/session/${encodeURIComponent(session)}`, fetcher),
   ])
   if (status?.body?.enabled === true) return "on"
