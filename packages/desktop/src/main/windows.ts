@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
+import { loggedAddress } from "./security-redaction"
 import { getStore, removeStoreFile } from "./store"
 import { PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
 import { createUnresponsiveSampler } from "./unresponsive"
@@ -229,7 +230,7 @@ export function createMainWindow(id: string = randomUUID()) {
   win.webContents.on("will-navigate", (event, url) => {
     if (isTrustedRendererUrl(url)) return
     event.preventDefault()
-    writeLog("window", "blocked renderer navigation", { url }, "warn")
+    writeLog("window", "blocked renderer navigation", { url: loggedAddress(url) }, "warn")
   })
 
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
@@ -350,7 +351,7 @@ function wireWindowRecovery(win: BrowserWindow, name: string) {
     if (win.isDestroyed()) return "<destroyed>"
     const contents = win.webContents
     if (contents.isDestroyed()) return "<destroyed>"
-    return contents.getURL()
+    return loggedAddress(contents.getURL())
   }
 
   const handle = async (button: string | undefined, wait: boolean) => {
@@ -409,7 +410,7 @@ function wireWindowRecovery(win: BrowserWindow, name: string) {
         event,
         errorCode,
         errorDescription,
-        validatedURL,
+        validatedURL: loggedAddress(validatedURL),
         currentURL: currentURL(),
         isMainFrame,
       },
