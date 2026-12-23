@@ -2,35 +2,62 @@
 // ⇧⌘W, Open repository by ⌘O, the More row without any coordinated run, and Review & merge in the agent's own session.
 // Run: bunx playwright test e2e/signature/agent-doors.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
+import { installScenario, projects, WARN_ID } from "../tools/signature-scenarios/base"
 import treeScenario from "../tools/signature-scenarios/sidebar"
-import scenario, { type FakeRuns } from "../tools/signature-scenarios/workflow-runs"
+import scenario, { READY_AGENT, type FakeRuns } from "../tools/signature-scenarios/workflow-runs"
 import { seedSignature } from "./flag"
 
-async function open(page: Page, input: { session?: string; workspaces?: boolean; tree?: boolean } = {}) {
+async function open(
+  page: Page,
+  input: { agent?: boolean; external?: boolean; workspaces?: "none" | "merged"; tree?: boolean } = {},
+) {
   const runs = scenario({ runs: "none" })
   // Every repository in the sidebar, or only the open one.
   const tree = input.tree ? treeScenario() : undefined
-  const setup = { ...runs, storage: { ...runs.storage, ...tree?.storage } }
+  // The first agent's own session, as the desktop makes it: in the agent's copy, with its task in the metadata.
+  const rows = runs.mock.sessions as { id: string }[]
+  const agent = {
+    ...rows.find((row) => row.id === WARN_ID),
+    id: AGENT_ID,
+    title: "Swarm worker 2",
+    directory: `${projects[0]!.directory}-agents/ws_swarm2`,
+    metadata: {
+      vector: {
+        kind: "parallel-agent",
+        workspaceId: "ws_swarm2",
+        sourcePath: projects[0]!.directory,
+        parentSessionId: WARN_ID,
+      },
+    },
+  }
+  const mock = input.agent ? { ...runs.mock, sessions: [...rows, agent] } : runs.mock
+  const setup = { ...runs, mock, storage: { ...runs.storage, ...tree?.storage } }
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await tree?.setup?.(page, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  // The fake desktop's first agent gets the open session, or there is no agent at all.
-  await page.addInitScript((options) => {
-    const api = (window as unknown as { api: { parallelWorkspaces: { list(): Promise<object[]> } } }).api
-    const list = api.parallelWorkspaces.list
-    api.parallelWorkspaces.list = async () => {
-      if (options.workspaces === false) return []
-      return (await list()).map((record, index) =>
-        index === 0 && options.session ? { ...record, agentSessionId: options.session } : record,
-      )
-    }
-  }, input)
+  await page.addInitScript(
+    (options) => {
+      type Spaces = { list(): Promise<{ id: string }[]>; refresh(id: string): Promise<{ id: string }> }
+      const api = (window as unknown as { api: { parallelWorkspaces: Spaces } }).api.parallelWorkspaces
+      const list = api.list
+      const refresh = api.refresh
+      const changed = (record: { id: string }) => ({
+        ...record,
+        ...(options.workspaces === "merged" ? { mergeState: "merged", status: "complete" } : {}),
+        ...(record.id === "ws_swarm2" && options.agent ? { agentSessionId: options.agentID } : {}),
+        ...(record.id === "ws_swarm2" && options.external ? { runtime: options.runtime } : {}),
+      })
+      api.list = async () => (options.workspaces === "none" ? [] : (await list()).map(changed))
+      api.refresh = async (id) => changed(await refresh(id))
+    },
+    { ...input, agentID: AGENT_ID, runtime: READY_AGENT.id },
+  )
   await seedSignature(page, { on: true, storage: setup.storage })
-  await page.goto(setup.paths.session)
+  await page.goto(input.agent ? setup.paths.session.replace(WARN_ID, AGENT_ID) : setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
+const AGENT_ID = "ses_agent_swarm2"
 const launcher = (page: Page) => page.getByRole("dialog", { name: "New isolated agent" })
 const more = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]')
 
@@ -38,7 +65,10 @@ test("the host's + menu opens the agent launcher", async ({ page }) => {
   await open(page)
   const host = page.locator('[data-vxs-part="tree-host"]').first()
   await host.hover()
-  await host.getByRole("button", { name: /^New session on/ }).first().click()
+  await host
+    .getByRole("button", { name: /^New session on/ })
+    .first()
+    .click()
   await page.getByRole("menuitem", { name: /^New workspace…/ }).click()
   await expect(launcher(page)).toBeVisible()
 })
@@ -102,19 +132,26 @@ test("a finished agent without any run has the More row and its review", async (
   await expect(row).toContainText("2 agents")
   await row.click()
   const drawer = page.getByRole("dialog", { name: "Coordinated runs" })
-  await drawer.getByRole("button", { name: /^Review/ }).first().click()
+  await drawer
+    .getByRole("button", { name: /^Review/ })
+    .first()
+    .click()
   await expect(page.locator('[data-vxs-review="sheet"]')).toBeVisible()
 })
 
-test("without an agent or a run the More row stays away", async ({ page }) => {
-  await open(page, { workspaces: false })
-  await more(page).click()
-  await expect(page.getByRole("menuitem").first()).toBeVisible()
-  await expect(page.locator("[data-vector-nav-coordinated-runs]")).toHaveCount(0)
-})
+for (const workspaces of ["none", "merged"] as const) {
+  test(`with ${workspaces === "none" ? "no agent" : "only merged agents"} and no run the More row stays away`, async ({
+    page,
+  }) => {
+    await open(page, { workspaces })
+    await more(page).click()
+    await expect(page.getByRole("menuitem").first()).toBeVisible()
+    await expect(page.locator("[data-vector-nav-coordinated-runs]")).toHaveCount(0)
+  })
+}
 
-test("the agent's own session has Review & merge, by keyboard; another session has not", async ({ page }) => {
-  await open(page, { session: WARN_ID })
+test("the agent's own session has Review & merge, by keyboard", async ({ page }) => {
+  await open(page, { agent: true })
   await page.getByRole("button", { name: "More options" }).focus()
   await page.keyboard.press("Enter")
   const review = page.getByRole("menuitem", { name: "Review & merge…" })
@@ -128,4 +165,48 @@ test("a session that is no agent's has no Review & merge", async ({ page }) => {
   await page.getByRole("button", { name: "More options" }).click()
   await expect(page.getByRole("menuitem", { name: "Share publicly…" })).toBeVisible()
   await expect(page.getByRole("menuitem", { name: "Review & merge…" })).toHaveCount(0)
+})
+
+test("from an agent's own session New workspace… opens its repository first", async ({ page }) => {
+  await open(page, { agent: true })
+  const row = page.locator('[data-vxs-part="tree-project"]').first()
+  await row.hover()
+  await row.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "New workspace…" }).click()
+  await expect(launcher(page)).toBeVisible()
+  await expect(page).toHaveURL(/draftId=/)
+})
+
+test("⇧⌘W in an installed agent's view opens the launcher over its task", async ({ page }) => {
+  await open(page, { external: true })
+  // The agent's view, opened from the drawer as a person does.
+  await more(page).click()
+  await page.locator("[data-vector-nav-coordinated-runs]").click()
+  await page
+    .getByRole("dialog", { name: "Coordinated runs" })
+    .getByRole("button", { name: /^Review/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/parallel-workspaces\/ws_swarm2/)
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await expect(launcher(page)).toBeVisible()
+})
+
+test("⌘O on the new-session page keeps the draft and its text", async ({ page }) => {
+  await open(page)
+  await page.goto("/")
+  await expect(page).toHaveURL(/draftId=/)
+  const draft = new URL(page.url()).searchParams.get("draftId")
+  const box = page.getByRole("main").getByRole("textbox").first()
+  await box.click()
+  await page.keyboard.type("Keep this")
+  await page.keyboard.press("ControlOrMeta+O")
+  // The page's own picker, which moves this draft; the shell's ("Open a folder…") would start another one.
+  const picker = page.getByRole("dialog", { name: "Open repository" })
+  await expect(picker).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(page.getByText("Keep this")).toBeVisible()
+  expect(new URL(page.url()).searchParams.get("draftId")).toBe(draft)
 })

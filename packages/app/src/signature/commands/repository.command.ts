@@ -5,12 +5,12 @@ import { defineCommand } from "../registry/commands"
 const general = "vxs.frame.group.general" as const
 
 export default [
+  // No override: the new-session page has its own, which moves the open draft to the folder and keeps its text.
   defineCommand({
     id: "project.open",
     title: "vxs.frame.command.repositoryOpen",
     group: general,
     keybind: "mod+o",
-    override: true,
     run: (ctx) => ctx.bridge.open.folder(),
   }),
   defineCommand({

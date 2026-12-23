@@ -5,7 +5,7 @@
 import { sidebarFacts } from "../data/sidebar-facts"
 import { defineMoreRow } from "../registry/more"
 import type { FrameContext } from "../registry/context"
-import { runWorking, shownRuns } from "../screens/workflows/runs/model"
+import { openWorkspaces, runWorking, shownRuns } from "../screens/workflows/runs/model"
 import type { MoreRowDetail } from "../sidebar/menus/more-details"
 
 const runs = (ctx: FrameContext) => {
@@ -14,13 +14,15 @@ const runs = (ctx: FrameContext) => {
   return sidebarFacts().runs ?? { total: 0, running: 0 }
 }
 
+/** The agents the drawer lists: a merged or discarded one is not there. */
+const agents = (ctx: FrameContext) => openWorkspaces(ctx.bridge.workspaceItems(), ctx.bridge.parallelRecords()).length
+
 function meta(ctx: FrameContext) {
   const current = runs(ctx)
-  const agents = ctx.bridge.parallelRecords().length
   if (!current.total)
-    return agents === 1
+    return agents(ctx) === 1
       ? ctx.t("vxs.sidebar.more.coordinatedRuns.agent")
-      : ctx.t("vxs.sidebar.more.coordinatedRuns.agents", { count: agents })
+      : ctx.t("vxs.sidebar.more.coordinatedRuns.agents", { count: agents(ctx) })
   if (current.running > 0) return ctx.t("vxs.sidebar.more.coordinatedRuns.running", { count: current.running })
   return String(current.total)
 }
@@ -36,6 +38,6 @@ export default defineMoreRow({
   label: "vxs.sidebar.more.coordinatedRuns",
   glyph: "runs",
   order: 20,
-  visible: (ctx) => runs(ctx).total > 0 || ctx.bridge.parallelRecords().length > 0,
+  visible: (ctx) => runs(ctx).total > 0 || agents(ctx) > 0,
   open: (ctx) => ctx.bridge.open.coordinatedRuns(),
 })

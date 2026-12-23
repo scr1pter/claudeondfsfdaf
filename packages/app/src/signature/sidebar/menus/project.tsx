@@ -1,6 +1,6 @@
 // A repository row's hover actions and its menu (FRAME 3.7, 3.10; More 246-249 and 396-403): New session, then "More"
-// with New session, New workspace (the agent launcher), Edit repository, Trust this repository (only while Vector ignores the repository's own settings),
-// Clear notifications and Close repository. The actions are the ones Home's repository cards run (pages/home.tsx).
+// with New session, New workspace (the agent launcher), Edit repository, Trust this repository (only while Vector ignores
+// the repository's own settings), Clear notifications and Close repository. The actions are the ones Home's repository cards run (pages/home.tsx).
 import {
   VxsMenu,
   VxsMenuContent,
@@ -8,7 +8,8 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createEffect, createMemo, createResource, createRoot, createSignal, on, Show } from "solid-js"
+import { useLocation } from "@solidjs/router"
+import { createEffect, createMemo, createResource, createRoot, createSignal, Show } from "solid-js"
 import { useProjectTrustDialog } from "@/components/project-trust-prompt"
 import { useGlobal } from "@/context/global"
 import { useLayout, type LocalProject } from "@/context/layout"
@@ -29,6 +30,7 @@ export function ProjectActions(props: {
   onOpenChange: (open: boolean) => void
 }) {
   const ctx = useFrameContext()
+  const location = useLocation()
   const layout = useLayout()
   const server = useServer()
   const global = useGlobal()
@@ -45,30 +47,29 @@ export function ProjectActions(props: {
     const projects = global.ensureServerCtx(conn).projects
     projects.open(props.project.worktree)
     projects.touch(props.project.worktree)
-    tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
+    return tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
   }
 
-  // The launcher works in the repository that is open. From another repository's row that one is opened first, and the
-  // launcher waits for it, so an agent never starts in the wrong repository. The row takes these actions away when the
-  // pointer leaves it, so the wait has a root of its own; it ends with the first repository that opens.
+  // The launcher works in the repository of the open session or draft. From another repository's row a draft is opened
+  // there first, and the launcher waits for that draft, so an agent never starts in the wrong repository; going anywhere
+  // else ends the wait. The row takes these actions away when the pointer leaves it, so the wait has a root of its own.
   const newWorkspace = () => {
-    if (ctx.bridge.repository() === props.project.worktree) return ctx.bridge.open.launcher()
     const wanted = props.project.worktree
+    if (ctx.bridge.repository() === wanted && ctx.bridge.sessionDirectory() === wanted)
+      return ctx.bridge.open.launcher()
+    const from = location.pathname + location.search
+    const draftID = newSession()
+    if (!draftID) return
     createRoot((dispose) =>
-      createEffect(
-        on(
-          ctx.bridge.repository,
-          (repository) => {
-            if (!repository) return
-            dispose()
-            // After this update: the layout closes an open launcher while it changes repository.
-            if (repository === wanted) setTimeout(() => ctx.bridge.open.launcher())
-          },
-          { defer: true },
-        ),
-      ),
+      createEffect(() => {
+        const at = location.pathname + location.search
+        if (at === from) return
+        dispose()
+        // After this update: the layout closes an open launcher while the page changes.
+        if (new URLSearchParams(location.search).get("draftId") === draftID)
+          setTimeout(() => ctx.bridge.open.launcher())
+      }),
     )
-    newSession()
   }
 
   // The trust status is read when the menu opens, so a closed menu costs nothing.

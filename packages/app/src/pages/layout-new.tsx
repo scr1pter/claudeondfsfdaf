@@ -1049,17 +1049,38 @@ export default function NewLayout(props: ParentProps) {
     if (!sessionID) return ""
     return serverSync().session.get(sessionID)?.directory ?? ""
   }
+  // An isolated agent's own session, opened by a link without its scope (the Signature sidebar's rows): the desktop
+  // wrote the task and the repository it works for into the session.
+  const routeAgentScope = () => {
+    if (!signature() || new URLSearchParams(location.search).has("parentSession")) return
+    const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
+    const scope = sessionID ? serverSync().session.get(sessionID)?.metadata?.vector : undefined
+    if (!scope || typeof scope !== "object" || !("kind" in scope) || scope.kind !== "parallel-agent") return
+    if (!("sourcePath" in scope) || !("parentSessionId" in scope)) return
+    if (typeof scope.sourcePath !== "string" || typeof scope.parentSessionId !== "string") return
+    return { project: scope.sourcePath, parentSession: scope.parentSessionId }
+  }
+  // Its task may not be loaded yet, and the scope counts only once it is.
+  createEffect(() => {
+    const parent = routeAgentScope()?.parentSession
+    if (!parent || serverSync().session.get(parent)) return
+    void serverSync()
+      .session.lineage.resolve(parent)
+      .catch(() => undefined)
+  })
   const routeContextSessionID = () => {
-    const id = sessionIDFromRouteValue(new URLSearchParams(location.search).get("parentSession"))
+    const id = sessionIDFromRouteValue(
+      new URLSearchParams(location.search).get("parentSession") ?? routeAgentScope()?.parentSession,
+    )
     if (!id || !serverSync().session.get(id)) return ""
     return id
   }
   const routeContextProjectPath = () => {
-    const path = new URLSearchParams(location.search).get("project") ?? ""
+    const path = new URLSearchParams(location.search).get("project") ?? routeAgentScope()?.project ?? ""
     const sessionID = routeContextSessionID()
     return validatedRouteProjectPath(
       path,
-      new URLSearchParams(location.search).has("parentSession"),
+      new URLSearchParams(location.search).has("parentSession") || routeAgentScope() !== undefined,
       sessionID ? serverSync().session.get(sessionID)?.directory : undefined,
       layout.projects.list().map((project) => project.worktree),
     )
@@ -2071,6 +2092,7 @@ export default function NewLayout(props: ParentProps) {
     void loadParallelWorkspaces(scope)
   })
 
+  let launcherAfterNavigation = false
   const openParallelWorkspaces = () => {
     const target = fullscreenReturnPath()
     const targetIsTask = /\/session\/[^/?#]+/.test(target)
@@ -2094,11 +2116,14 @@ export default function NewLayout(props: ParentProps) {
     setParallelOpen(false)
     setParallelLaunchMode("agent")
     setParallelCompareRuntimes(false)
-    surfaces.launcher.show()
+    const leaves = !taskConversationRoute() && !onPlace() && targetIsTask
+    // A change of page closes the launcher, so from an agent's own view it opens once the task is there.
+    launcherAfterNavigation = signature() && leaves
+    if (!launcherAfterNavigation) surfaces.launcher.show()
     surfaces.runs.hide()
     surfaces.review.hide()
     const scope = activeWorkspaceScope()
-    if (!taskConversationRoute() && !onPlace() && targetIsTask) navigate(target)
+    if (leaves) navigate(target)
     void loadParallelWorkspaces(scope)
   }
 
@@ -3709,6 +3734,10 @@ export default function NewLayout(props: ParentProps) {
     setBrowserAgentOpen(false)
     setParallelOpen(false)
     surfaces.launcher.hide()
+    if (launcherAfterNavigation) {
+      launcherAfterNavigation = false
+      if (taskRoute()) setTimeout(() => surfaces.launcher.show())
+    }
     if (taskRoute()) return
     setToolsOpen(false)
     setSidePanelOpen(false)
