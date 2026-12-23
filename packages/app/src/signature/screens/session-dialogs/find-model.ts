@@ -1,7 +1,26 @@
 // Finding text in the transcript: which ranges match, and which one is next. No Solid here, so it runs in a unit test.
 
 /** Tags that run on inside a line: text on both sides of them reads as one piece. */
-const INLINE = new Set(["A", "ABBR", "B", "BDI", "CODE", "DEL", "EM", "I", "INS", "KBD", "MARK", "S", "SMALL", "SPAN", "STRONG", "SUB", "SUP", "U"])
+const INLINE = new Set([
+  "A",
+  "ABBR",
+  "B",
+  "BDI",
+  "CODE",
+  "DEL",
+  "EM",
+  "I",
+  "INS",
+  "KBD",
+  "MARK",
+  "S",
+  "SMALL",
+  "SPAN",
+  "STRONG",
+  "SUB",
+  "SUP",
+  "U",
+])
 
 const block = (node: Node) => {
   const climb = (element: Element | null): Element | null =>

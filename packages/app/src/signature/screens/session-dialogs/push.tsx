@@ -1,11 +1,12 @@
 // The push dialog's parts (SessionTools board, overlay=push and push-new), the same for GitHub and GitLab: the account,
 // the destination, the commit message with the memory check, the result and the sign-in with a one-time code. The two
 // dialogs (github-push.tsx, gitlab-push.tsx) hand in today's logic as a `PushSource`.
+import { useDialogContext } from "@kobalte/core/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
@@ -55,12 +56,16 @@ type CommitMessage = { commitMessage: () => string; setCommitMessage: (value: st
 
 /**
  * Asks before a commit message that repeats what Vector knows about the owner goes out, as the Editor's own commit
- * does. `go` runs at once when the message is clean, or when the owner says to commit it as it is.
+ * does. `go` runs at once when the message is clean, or when the owner says to commit it as it is. A dialog that was
+ * closed meanwhile sends nothing, also while it still fades out.
  */
 export function createCommitCheck(input: { projectPath: string; message: () => string; go: () => Promise<void> }) {
   const server = useServerSDK()
+  const dialog = useDialogContext()
   const [warned, setWarned] = createSignal<{ message: string; warning: ReturnType<typeof commitWarning> }>()
   const [checking, setChecking] = createSignal(false)
+  const closed = new AbortController()
+  onCleanup(() => closed.abort())
   const submit = async () => {
     if (checking()) return
     const message = input.message().trim()
@@ -70,6 +75,7 @@ export function createCommitCheck(input: { projectPath: string; message: () => s
     setChecking(true)
     const client = server().ensureDirSdkContext(input.projectPath).client
     const answer = await checkCommitMessage(message, (payload) => client.memory.posting.check(payload))
+    if (closed.signal.aborted || !dialog.isOpen()) return
     setChecking(false)
     // The message was edited while the check ran: what was checked is not what would go out.
     if (message !== input.message().trim()) return
@@ -125,7 +131,9 @@ export function PushResultCard(props: { result: PushResult | undefined }) {
           <div data-part="push-result-line">
             <VxsIcon name={result().ok ? "check-ring" : "x-ring"} size={14} />
             <span role={result().ok ? "status" : "alert"}>
-              {result().ok ? language.t("vxs.dialogs.push.done") : result().error || language.t("vxs.dialogs.push.failed")}
+              {result().ok
+                ? language.t("vxs.dialogs.push.done")
+                : result().error || language.t("vxs.dialogs.push.failed")}
             </span>
           </div>
           <Show when={result().log}>
@@ -174,7 +182,12 @@ export function CommitMessageField(props: CommitMessage & { disabled: boolean })
 
 /** Name, private or public, and a description for a repository Vector creates. */
 export function NewRepositoryFields(
-  props: NewRepository & { host: PushHost; disabled: boolean; note?: JSX.Element; nameRef?: (el: HTMLInputElement) => void },
+  props: NewRepository & {
+    host: PushHost
+    disabled: boolean
+    note?: JSX.Element
+    nameRef?: (el: HTMLInputElement) => void
+  },
 ) {
   const language = useLanguage()
   const id = createUniqueId()
@@ -201,7 +214,6 @@ export function NewRepositoryFields(
         </span>
         <VxsSwitch
           aria-labelledby={`${id}-private`}
-          ariaLabel={language.t(pushKey(props.host, "private"))}
           checked={props.isPrivate()}
           disabled={props.disabled}
           onChange={props.setPrivate}
@@ -248,7 +260,8 @@ export function PushForm(props: { source: PushSource }) {
   const check = createCommitCheck({ projectPath: source.projectPath, message: source.commitMessage, go: source.push })
   const [group, setGroup] = createSignal<HTMLDivElement>()
   const busy = () => source.pushing() || check.checking()
-  const none = () => !source.creating() && !source.repos()?.some((repo) => repo.id === source.selected())
+  // One answer for every row: a long list is not searched again for each of them.
+  const none = createMemo(() => !source.creating() && !source.repos()?.some((repo) => repo.id === source.selected()))
   const word = (name: HostWord<VxsKey>) => language.t(pushKey(source.host, name))
 
   return (
@@ -264,7 +277,9 @@ export function PushForm(props: { source: PushSource }) {
           <span data-part="dot" data-tone="ready" aria-hidden="true" />
           <span data-part="account-name">
             {language.t("vxs.dialogs.push.connectedAs")}{" "}
-            <strong>{source.account().login ? `@${source.account().login}` : source.host === "github" ? "GitHub" : "GitLab"}</strong>
+            <strong>
+              {source.account().login ? `@${source.account().login}` : source.host === "github" ? "GitHub" : "GitLab"}
+            </strong>
           </span>
           <VxsButton
             kind="ghost"

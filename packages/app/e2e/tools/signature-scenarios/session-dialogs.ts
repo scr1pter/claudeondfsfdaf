@@ -18,12 +18,48 @@ export type Github = {
   fails?: string
 }
 
+/** The desktop app's GitLab bridge, signed in. A push lands in `__sessionDialogs.pushed`. */
+async function gitlab(page: Page) {
+  await page.addInitScript(
+    (repos) => {
+      const target = window as unknown as {
+        api?: Record<string, unknown>
+        __sessionDialogs?: { pushed: unknown[]; opened: unknown[] }
+      }
+      const seen = (target.__sessionDialogs ??= { pushed: [], opened: [] })
+      target.api = {
+        ...target.api,
+        gitlab: {
+          repos: { list: async () => repos },
+          pushOauth: async (value: unknown) => {
+            seen.pushed.push(value)
+            return { ok: true, url: "https://gitlab.com/you/vector", log: "$ git push" }
+          },
+          auth: { status: async () => ({ configured: true, authenticated: true, login: "you" }) },
+        },
+      }
+    },
+    REPOS.map((repo, index) => ({
+      id: index + 1,
+      name: repo.name,
+      pathWithNamespace: repo.fullName,
+      private: repo.private,
+      lastActivityAt: repo.pushedAt,
+      webUrl: `https://gitlab.com/${repo.fullName}`,
+      httpUrl: `https://gitlab.com/${repo.fullName}.git`,
+    })),
+  )
+}
+
 type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   github?: Github
+  gitlab?: boolean
   /** Sentences of a commit message that repeat what Vector knows about the owner; `fails` cannot check. */
   repeats?: string[] | "fails"
   /** A public copy that already exists. */
   shared?: boolean
+  /** A server from before a share could end at a message: it answers with the whole session. */
+  wholeOnly?: boolean
   /** Links an earlier release shared: deleting asks to save them first. */
   oldLinks?: string[]
   /** The Vector Hands run the Watch dialog shows, held by the "Recheck keyboard focus" conversation. */
@@ -34,6 +70,10 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   plugins?: string[]
   /** What the engine says about a plugin that did not start. */
   pluginError?: string
+  /** Filled in by the scenario: the agent of the open conversation writes this, as one more answer that grows. */
+  live?: { say?: (text: string) => void }
+  /** The last message runs over many screens, with this word on its first and its last line only. */
+  long?: string
 }
 
 const open = projects[0]!
@@ -56,9 +96,12 @@ const ANSWERS = [
   "A finding with no timestamp now counts as missing evidence.",
 ]
 
+const tall = (first: string, word: string) =>
+  [`${first} ${word}`, ...Array.from({ length: 160 }, (_, index) => `Line ${index + 1}`), word].join("\n")
+
 type Item = { info: Record<string, unknown>; parts: Record<string, unknown>[] }
 
-function transcript(items: Item[]): Item[] {
+function transcript(items: Item[], long?: string): Item[] {
   const [user, reply] = items
   if (!user || !reply) return items
   return ASKED.flatMap((asked, index) => {
@@ -75,7 +118,9 @@ function transcript(items: Item[]): Item[] {
     return [
       {
         info: { ...user.info, id: userID, time: { created: time } },
-        parts: asked.text ? [text(`t${index}_user`, userID, asked.text)] : user.parts,
+        parts: asked.text
+          ? [text(`t${index}_user`, userID, long && index === ASKED.length - 1 ? tall(asked.text, long) : asked.text)]
+          : user.parts,
       },
       {
         info: { ...reply.info, id: replyID, parentID: userID, time: { created: time + 500, completed: time + 60_000 } },
@@ -85,17 +130,42 @@ function transcript(items: Item[]): Item[] {
   })
 }
 
-/** What the server would publish: 14 messages. */
+/** What the server would publish: 14 messages, the transcript's own six among them. */
+const OWN: Record<number, string> = {
+  0: "msg_1000_user",
+  7: "msg_1001_assistant",
+  8: "msg_1010_user",
+  9: "msg_1011_assistant",
+  12: "msg_1020_user",
+  13: "msg_1021_assistant",
+}
 export const archive = {
   version: 1,
   engine: "v1",
   title: "Warn on review model evidence",
   messages: Array.from({ length: 14 }, (_, index) => ({
-    id: `msg_${index}`,
-    role: index % 2 ? "assistant" : "user",
-    createdAt: at("11:42") + index * 60_000,
+    id: OWN[index] ?? `msg_${index}`,
+    role: index === 0 || index === 8 || index === 12 ? "user" : "assistant",
+    createdAt: at(index < 8 ? "11:42" : index < 12 ? "11:58" : "12:06"),
     parts: [{ type: "text", text: `Message ${index + 1}` }],
   })),
+}
+
+/** The engine's answer for a share that ends at a message: everything up to it, then the notice. */
+function archiveUntil(id: string) {
+  const index = archive.messages.findIndex((message) => message.id === id)
+  return {
+    ...archive,
+    messages: [
+      ...archive.messages.slice(0, index + 1),
+      {
+        id: "share-end",
+        role: "notice",
+        createdAt: at("12:06"),
+        parts: [{ type: "text", text: "This shared session ends here." }],
+      },
+    ],
+  }
 }
 
 const hours = (count: number) => new Date(NOW - count * 3_600_000).toISOString()
@@ -132,8 +202,22 @@ const HANDS_START = NOW - 108_000
 /** The run's calls, with where each clicked in the 94 x 58 picture. */
 const CALLS = [
   { after: 2, action: "open_app", focus: false, intent: "Brought its window to the front" },
-  { after: 9, action: "click", target: "Settings", focus: false, point: { x: 12, y: 48 }, intent: "Gear at the bottom of the sidebar" },
-  { after: 15, action: "click", target: "Default models", focus: false, point: { x: 14, y: 20 }, intent: "Settings navigation" },
+  {
+    after: 9,
+    action: "click",
+    target: "Settings",
+    focus: false,
+    point: { x: 12, y: 48 },
+    intent: "Gear at the bottom of the sidebar",
+  },
+  {
+    after: 15,
+    action: "click",
+    target: "Default models",
+    focus: false,
+    point: { x: 14, y: 20 },
+    intent: "Settings navigation",
+  },
   { after: 41, action: "key", focus: true, intent: "Focus moved down the model rows" },
 ] as const
 
@@ -141,7 +225,12 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
   const userID = "msg_2000_user"
   const replyID = "msg_2001_assistant"
   const model = { providerID: "vector-plan", modelID: "vector/codium-auto" }
-  const part = (id: string, rest: Record<string, unknown>) => ({ id: `prt_h_${id}`, sessionID, messageID: replyID, ...rest })
+  const part = (id: string, rest: Record<string, unknown>) => ({
+    id: `prt_h_${id}`,
+    sessionID,
+    messageID: replyID,
+    ...rest,
+  })
   const file = (id: string, focus: boolean) => ({
     id: `prt_h_${id}_image`,
     sessionID,
@@ -154,7 +243,9 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
   return [
     {
       info: { id: userID, sessionID, role: "user", time: { created: HANDS_START - 1_000 }, agent: "build", model },
-      parts: [{ id: "prt_h_user", sessionID, messageID: userID, type: "text", text: "Recheck keyboard focus in Settings." }],
+      parts: [
+        { id: "prt_h_user", sessionID, messageID: userID, type: "text", text: "Recheck keyboard focus in Settings." },
+      ],
     },
     {
       info: {
@@ -178,7 +269,10 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
             tool: "computer",
             state: {
               status: "completed",
-              input: { action: call.action },
+              input:
+                call.action === "key"
+                  ? { actions: Array.from({ length: 4 }, () => ({ action: "key", keys: "Tab" })) }
+                  : { action: call.action },
               output: "",
               title: "Computer",
               metadata: {
@@ -187,7 +281,7 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
                 intent: call.intent,
                 ...("target" in call ? { target: { name: call.target } } : {}),
                 ...("point" in call ? { point: call.point, frame: { width: 94, height: 58 } } : {}),
-                ...(call.action === "key" ? { keys: "Tab" } : {}),
+                ...(call.action === "key" ? { executed: 4 } : {}),
               },
               time: { start: HANDS_START + call.after * 1000, end: HANDS_START + call.after * 1000 + 500 },
               attachments: [file(`call${index}`, call.focus)],
@@ -242,7 +336,11 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({
     status,
     contentType: "application/json",
-    headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" },
+    headers: {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "*",
+      "access-control-allow-methods": "*",
+    },
     body: JSON.stringify(body),
   })
 const data = (route: Route) => ["fetch", "xhr"].includes(route.request().resourceType())
@@ -257,7 +355,11 @@ async function github(page: Page, options: Github) {
         __sessionDialogs?: { pushed: unknown[]; opened: unknown[] }
       }
       const seen = (target.__sessionDialogs ??= { pushed: [], opened: [] })
-      const auth = { configured: input.state !== "cli", authenticated: input.state === "repos" || input.state === "empty", login: "you" }
+      const auth = {
+        configured: input.state !== "cli",
+        authenticated: input.state === "repos" || input.state === "empty",
+        login: "you",
+      }
       const push = async (value: { repo?: { owner: string; name: string }; createNew?: { name: string } }) => {
         seen.pushed.push(value)
         if (input.fails) return { ok: false, error: input.fails, log: "$ git push\nremote: denied" }
@@ -277,7 +379,11 @@ async function github(page: Page, options: Github) {
           repos: { list: async () => input.repos, create: async () => input.repos[0] },
           auth: {
             status: async () => ({ ...auth }),
-            start: async () => ({ userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresIn: 900 }),
+            start: async () => ({
+              userCode: "WDJB-MJHT",
+              verificationUri: "https://github.com/login/device",
+              expiresIn: 900,
+            }),
             openVerification: async () => void seen.opened.push("github.com/login/device"),
             complete: () =>
               new Promise((done) => {
@@ -297,8 +403,8 @@ export default function scenario(options: Options = {}): Scenario {
   const inner = sidebarScenario({ ...options, header: true })
   const holder = options.own ? WARN_ID : RECHECK_ID
   const messages = inner.mock.pageMessages
-  // An engine event, said once: a reconnecting stream does not repeat it.
-  const events = options.pluginError
+  // Engine events, each said once: a reconnecting stream does not repeat them.
+  const events: unknown[] = options.pluginError
     ? [
         {
           directory: open.directory,
@@ -310,8 +416,31 @@ export default function scenario(options: Options = {}): Scenario {
         },
       ]
     : []
+  let last: Item | undefined
+  if (options.live)
+    options.live.say = (text) => {
+      const id = "msg_1099_assistant"
+      const event = (type: string, properties: Record<string, unknown>) => ({
+        directory: open.directory,
+        payload: { id: `evt_live_${type}_${text.length}`, type, properties: { sessionID: WARN_ID, ...properties } },
+      })
+      events.push(
+        event("message.updated", { info: { ...last?.info, id, time: { created: NOW } } }),
+        event("message.part.updated", {
+          time: NOW,
+          part: { id: "prt_1099", sessionID: WARN_ID, messageID: id, type: "text", text },
+        }),
+      )
+    }
   let share = options.shared
-    ? { id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3", url: SHARE_URL, expiresAt: NOW + 7 * 86_400_000, updatedAt: NOW, revision: 1, updates: false }
+    ? {
+        id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3",
+        url: SHARE_URL,
+        expiresAt: NOW + 7 * 86_400_000,
+        updatedAt: NOW,
+        revision: 1,
+        updates: false,
+      }
     : undefined
   return {
     ...inner,
@@ -322,12 +451,15 @@ export default function scenario(options: Options = {}): Scenario {
           ? { ...(inner.mock.sessionStatus as object), [holder]: { type: "busy" } }
           : inner.mock.sessionStatus,
       mcpStatus: options.mcp ?? { filesystem: { status: "connected" }, docs: { status: "needs_auth" } },
-      ...(options.pluginError ? { events: () => events.splice(0) } : {}),
+      ...(options.pluginError || options.live ? { events: () => events.splice(0) } : {}),
       ...(options.plugins ? { directoryConfig: { plugin: options.plugins } } : {}),
       pageMessages: (id, limit, before) => {
         if (options.hands && id === holder) return { items: hands(holder, options.hands) }
         const page = messages(id, limit, before) as { items: Item[] }
-        return id === WARN_ID ? { ...page, items: transcript(page.items) } : page
+        if (id !== WARN_ID) return page
+        const items = transcript(page.items, options.long)
+        last = items.at(-1)
+        return { ...page, items }
       },
     },
     storage: {
@@ -347,6 +479,7 @@ export default function scenario(options: Options = {}): Scenario {
         target.__sessionDialogs ??= { pushed: [], opened: [] }
       })
       if (options.github) await github(page, options.github)
+      if (options.gitlab) await gitlab(page)
       // The second server does not answer, and no request leaves for it.
       await page.route("https://build-box.example/**", (route) => route.abort())
       if (options.hands)
@@ -359,12 +492,17 @@ export default function scenario(options: Options = {}): Scenario {
         )
       await page.route(/\/lsp(?:\?|$)/, (route) =>
         reads(route)
-          ? json(route, ["typescript", "json"].map((id) => ({ id, name: id, root: open.directory, status: "connected" })))
+          ? json(
+              route,
+              ["typescript", "json"].map((id) => ({ id, name: id, root: open.directory, status: "connected" })),
+            )
           : route.fallback(),
       )
-      await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) =>
-        data(route) ? json(route, archive) : route.fallback(),
-      )
+      await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) => {
+        if (!data(route)) return route.fallback()
+        const until = new URL(route.request().url()).searchParams.get("untilMessageID")
+        return json(route, until && !options.wholeOnly ? archiveUntil(until) : archive)
+      })
       const session = inner.mock.sessions.find((row) => row.id === WARN_ID)
       await page.route(new RegExp(`/session/${WARN_ID}/share(?:\\?|$)`), (route) => {
         if (!data(route)) return route.fallback()

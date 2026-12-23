@@ -1,3 +1,5 @@
+import { createMediaQuery } from "@solid-primitives/media"
+import { createEffect } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { useCommand, type CommandOption } from "@/context/command"
 import { useDialog } from "@vectordevai/ui/context/dialog"
@@ -211,6 +213,15 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       description: "The synced editor is open. Pick a file in Codespace to inspect or review code.",
     })
   }
+
+  // Each session remembers whether its Editor is open. In the redesign the sidebar's Agent and Editor switch says what
+  // the session on screen shows, also when it was reached by Back or a reload.
+  const wide = createMediaQuery("(min-width: 768px)")
+  createEffect(() => {
+    if (!settings.shell.signature()) return
+    sessionKey()
+    announceWorkspaceMode(wide() && view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
+  })
 
   const closeCodespace = () => {
     view().reviewPanel.close()

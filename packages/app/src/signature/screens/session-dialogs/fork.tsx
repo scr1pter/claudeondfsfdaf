@@ -1,5 +1,6 @@
 // Fork from a message (SessionTools board, overlay=fork): the user's messages, oldest first, the newest one chosen.
 // Forking itself is today's (components/session/fork-session.ts).
+import { useDialogContext } from "@kobalte/core/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
 import fuzzysort from "fuzzysort"
@@ -11,6 +12,7 @@ import { CloseButton, LabelledField, moveRadio, radioStop, SessionDialog } from 
 
 export function ForkDialog() {
   const language = useLanguage()
+  const dialog = useDialogContext()
   const session = createForkSession()
   const id = createUniqueId()
   const [query, setQuery] = createSignal("")
@@ -30,12 +32,16 @@ export function ForkDialog() {
   const fork = async () => {
     if (busy() || !chosen()) return
     setBusy(true)
-    await session.fork(chosen(), () =>
-      showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.dialogs.fork.done") }),
+    await session.fork(
+      chosen(),
+      () => showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.dialogs.fork.done") }),
+      dialog.close,
     )
     setBusy(false)
   }
-  onMount(() => queueMicrotask(() => list?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" })))
+  onMount(() =>
+    queueMicrotask(() => list?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" })),
+  )
 
   return (
     <SessionDialog
@@ -69,23 +75,24 @@ export function ForkDialog() {
         data-part="fork-list"
         onKeyDown={(event) => moveRadio(event, list)}
       >
+        {/* By id: the session makes new message objects while it works, and a row that keeps its id keeps the focus. */}
         <For
-          each={shown()}
+          each={shown().map((message) => message.id)}
           fallback={<div data-part="fork-empty">{language.t("vxs.dialogs.fork.empty")}</div>}
         >
-          {(message, index) => (
+          {(id, index) => (
             <button
               type="button"
               role="radio"
               data-component="vxs-dialog-row"
-              aria-checked={message === chosen()}
-              tabIndex={radioStop(message === chosen(), !chosen(), index())}
-              onClick={() => setPicked(message.id)}
+              aria-checked={id === chosen()?.id}
+              tabIndex={radioStop(id === chosen()?.id, !chosen(), index())}
+              onClick={() => setPicked(id)}
               onDblClick={() => void fork()}
             >
-              <span data-part="text">{message.text}</span>
+              <span data-part="text">{shown()[index()]?.text}</span>
               <span data-part="time">
-                {new Date(message.created).toLocaleTimeString(language.intl(), {
+                {new Date(shown()[index()]?.created ?? 0).toLocaleTimeString(language.intl(), {
                   hour: "2-digit",
                   minute: "2-digit",
                   hourCycle: "h23",

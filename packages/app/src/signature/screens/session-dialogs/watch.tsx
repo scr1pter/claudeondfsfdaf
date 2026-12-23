@@ -1,8 +1,16 @@
 // Watch (SessionTools board, overlay=watch): the Vector Hands run, live. The holder's card with its controls, then every
 // step of the run with its screenshot and click marker. State, controls and labels are today's (computer-holder.ts,
 // computer-card-model.ts, session-ui's computer-labels.ts): each step's words are Vector-built, and the model's own
-// only ever stand under a step as "The agent: …".
-import { computerRing, agentNote, computerRun, computerRunTitle, computerShot, computerStepStatus, computerSteps } from "@vectordevai/session-ui/computer-labels"
+// only ever stand under a step, quieter, with "The agent: …" as their tooltip and their name for a screen reader.
+import {
+  computerRing,
+  agentNote,
+  computerRun,
+  computerRunTitle,
+  computerShot,
+  computerStepStatus,
+  computerSteps,
+} from "@vectordevai/session-ui/computer-labels"
 import { isComputerTool } from "@vectordevai/session-ui/message-part-group"
 import { Hands } from "@vectordevai/schema/hands"
 import type { FilePart, Part, PermissionRequest, ToolPart } from "@vectordevai/sdk/v2"
@@ -13,11 +21,11 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody } from "@vectordevai/ui/signature/recipes/dialog"
 import { useParams } from "@solidjs/router"
-import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
+import { createMemo, For, Index, Match, mergeProps, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { cardModel, type HolderCard, type QueuedCard } from "@/features/background-tasks/computer-card-model"
-import { createAppAsk, createHolder } from "@/features/background-tasks/computer-holder"
+import { createAppAsk, createClock, createHolder } from "@/features/background-tasks/computer-holder"
 import type { ComputerWatchProps } from "@/features/background-tasks/computer-watch"
 import { formatDuration } from "@/features/background-tasks/subagent-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
@@ -34,10 +42,10 @@ export function WatchDialog(props: ComputerWatchProps) {
   const computer = useComputerState()
   const card = createMemo(() => cardModel(computer?.state(), props.rootID))
   const title = () => language.t("computer.tasks.title", { name: Hands.NAME })
-  // What the holder does right now, in Vector's own words; a call that runs has no result to name yet.
-  const step = () => {
+  // The run under way. Its count and its time are the desktop's, so the heading of the steps says what the card says.
+  const live = () => {
     const current = card()
-    return current?.kind === "holder" && current.phase === "working" ? current.step : undefined
+    return current?.kind === "holder" && current.stop ? current : undefined
   }
   return (
     <SessionDialog name="watch" width={720} maxHeight="86%" title={title()}>
@@ -51,7 +59,7 @@ export function WatchDialog(props: ComputerWatchProps) {
           </Match>
         </Switch>
         <Show when={props.run?.()}>
-          {(parts) => <Steps parts={parts()} startedAt={computer?.state()?.holder?.startedAt} step={step()} />}
+          {(parts) => <Steps parts={parts()} startedAt={computer?.state()?.holder?.startedAt} live={live()} />}
         </Show>
       </VxsDialogBody>
     </SessionDialog>
@@ -71,7 +79,7 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
   const sync = useSync()
   const params = useParams<{ id?: string }>()
   const computer = useComputerState()
-  const holder = createHolder(props)
+  const holder = createHolder(mergeProps(props, { anyFolder: true }))
   // The open conversation or one of its subagents: then there is no other task to open.
   const elsewhere = () => {
     const open = params.id && sync().session.get(params.id)
@@ -86,7 +94,9 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
     })
   const ended = () => {
     const run = computerRun((props.run?.() ?? []).filter((part): part is ToolPart => isComputerTool(part)))
-    return [holder.t(props.card.status), ...(run.ms === undefined ? [] : [formatDuration(run.ms)]), actions()].join(" · ")
+    return [holder.t(props.card.status), ...(run.ms === undefined ? [] : [formatDuration(run.ms)]), actions()].join(
+      " · ",
+    )
   }
   const tag = () => language.t(props.card.phase === "paused" ? "vxs.dialogs.watch.you" : "vxs.dialogs.watch.live")
 
@@ -211,11 +221,7 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
       <Show when={props.card.stop}>
         <div data-part="hands-actions">
           <Show when={holder.desktop && props.card.takeOver}>
-            <VxsButton
-              size={24}
-              title={holder.t("vxs.dialogs.watch.takeOverTitle")}
-              onClick={holder.takeOver}
-            >
+            <VxsButton size={24} title={holder.t("vxs.dialogs.watch.takeOverTitle")} onClick={holder.takeOver}>
               {holder.t("computer.action.takeOver")}
             </VxsButton>
           </Show>
@@ -320,9 +326,16 @@ function Queued(props: ComputerWatchProps & { card: QueuedCard }) {
   )
 }
 
-type Row = { part: ToolPart; label: string; state: ReturnType<typeof computerSteps>[number]["state"]; first: boolean }
+type Row = {
+  part: ToolPart
+  /** The step in today's words, for the tooltip and the picture. */
+  label: string
+  text: string
+  state: ReturnType<typeof computerSteps>[number]["state"]
+  first: boolean
+}
 
-function Steps(props: { parts: Part[]; startedAt?: number; step?: string }) {
+function Steps(props: { parts: Part[]; startedAt?: number; live?: HolderCard }) {
   const language = useLanguage()
   const ui = useI18n()
   const dialog = useDialog()
@@ -330,7 +343,9 @@ function Steps(props: { parts: Part[]; startedAt?: number; step?: string }) {
   const tools = createMemo(() => props.parts.filter((part): part is ToolPart => isComputerTool(part)))
   // The run's clock starts with the run, or with its first step when the desktop no longer says.
   const start = createMemo(() => {
-    const first = Math.min(...tools().flatMap((part) => (part.state.status === "pending" ? [] : [part.state.time.start])))
+    const first = Math.min(
+      ...tools().flatMap((part) => (part.state.status === "pending" ? [] : [part.state.time.start])),
+    )
     return props.startedAt !== undefined && props.startedAt <= first ? props.startedAt : first
   })
   const time = (part: ToolPart) => {
@@ -359,21 +374,63 @@ function Steps(props: { parts: Part[]; startedAt?: number; step?: string }) {
         </Show>
       </ImagePreview>
     ))
-  const rows = (part: Part): Row[] =>
-    isComputerTool(part)
-      ? computerSteps((part as ToolPart).state, t).map((step, index) => ({
+  const now = createClock(() => !!props.live)
+  const heading = () => {
+    if (!props.live) return computerRunTitle(tools(), t)
+    const count = props.live.actions
+    return [
+      Hands.NAME,
+      computerRun(tools()).apps.join(", "),
+      t(count === 1 ? "ui.tool.computer.actions.one" : "ui.tool.computer.actions.other", { count }),
+      formatDuration(now() - props.live.startedAt),
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  }
+  // The heading names the app, so a run in one app does not repeat it at every step.
+  const place = createMemo(() => {
+    const apps = computerRun(tools()).apps
+    return apps.length === 1 ? language.t("vxs.dialogs.watch.inApp", { app: apps[0]! }) : undefined
+  })
+  const short = (label: string) => {
+    const end = place()
+    return end && label.endsWith(end) ? label.slice(0, -end.length) : label
+  }
+  const rows = (part: Part): Row[] => {
+    if (!isComputerTool(part)) return []
+    const steps = computerSteps((part as ToolPart).state, t).map((step) => ({
+      ...step,
+      // A call that runs has no result to name yet; the desktop says what it does right now.
+      label: (step.state === "running" && props.live?.phase === "working" && props.live.step) || step.label,
+    }))
+    // One call that does the same thing several times, such as four Tabs, is one line.
+    const same = (index: number) => {
+      const before = steps[index - 1]
+      return before?.label === steps[index]!.label && before.state === steps[index]!.state
+    }
+    return steps.flatMap((step, index) => {
+      if (same(index)) return []
+      const next = steps.findIndex((_, at) => at > index && !same(at))
+      const count = (next === -1 ? steps.length : next) - index
+      const said = (label: string) =>
+        count > 1 ? language.t("vxs.dialogs.watch.times", { step: label, count }) : label
+      return [
+        {
           part: part as ToolPart,
-          label: (step.state === "running" && props.step) || step.label,
+          label: said(step.label),
+          text: said(short(step.label)),
           state: step.state,
           first: index === 0,
-        }))
-      : []
+        },
+      ]
+    })
+  }
 
   return (
     <section data-part="steps" aria-label={language.t("vxs.dialogs.watch.steps")}>
       <div data-part="steps-head">
         <VxsIcon name="hands" size={14} />
-        <span>{computerRunTitle(tools(), t)}</span>
+        <span>{heading()}</span>
       </div>
       <Show when={note()}>
         {(part) => <p data-part="steps-note">{t("ui.tool.computer.agent", { text: noteText(part()) })}</p>}
@@ -396,15 +453,20 @@ function Steps(props: { parts: Part[]; startedAt?: number; step?: string }) {
                     <RunGlyph state={row().state} />
                     <div data-part="step-text">
                       <div data-part="step-label" title={row().label}>
-                        {row().label}
+                        {row().text}
                         <Show when={computerStepStatus(row().state, t)}>
                           {(status) => <span data-part="step-status"> · {status()}</span>}
                         </Show>
                       </div>
                       <Show when={row().first && intent(row().part)}>
                         {(text) => (
-                          <div data-part="step-sub" title={text()}>
-                            {t("ui.tool.computer.agent", { text: text() })}
+                          <div
+                            data-part="step-sub"
+                            title={t("ui.tool.computer.agent", { text: text() })}
+                            aria-label={t("ui.tool.computer.agent", { text: text() })}
+                            role="note"
+                          >
+                            {text()}
                           </div>
                         )}
                       </Show>

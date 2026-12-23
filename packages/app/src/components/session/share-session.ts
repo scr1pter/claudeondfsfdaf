@@ -16,6 +16,10 @@ export function createShareSession(props: { sessionID: string }) {
     previewHash?: string
     // The screenshot choice the reviewed preview and its hash were captured with; publish sends this one.
     previewScreenshots: boolean
+    // The message the reviewed preview ends at; publish sends this one too.
+    previewUntil?: string
+    // The message to end at, or the whole session.
+    until?: string
     tooLarge: boolean
     screenshots: boolean
     info?: PublicSession.Info
@@ -56,11 +60,16 @@ export function createShareSession(props: { sessionID: string }) {
     // review, its hash and the screenshot choice sent with them always belong to one preview.
     const current = ++generation
     const screenshots = state.screenshots
+    const until = state.until
     const latest = () => alive && current === generation
     setState({ loading: true, acknowledged: false, previewHash: undefined, tooLarge: false, error: "" })
     void Promise.allSettled([
       client.session.sharePreview(
-        { sessionID: props.sessionID, ...(screenshots ? { includeScreenshots: "true" as const } : {}) },
+        {
+          sessionID: props.sessionID,
+          ...(screenshots ? { includeScreenshots: "true" as const } : {}),
+          ...(until ? { untilMessageID: until } : {}),
+        },
         { throwOnError: true },
       ),
       client.session.get({ sessionID: props.sessionID }, { throwOnError: true }),
@@ -69,8 +78,18 @@ export function createShareSession(props: { sessionID: string }) {
         if (!latest()) return
         const info = session.status === "fulfilled" ? session.value.data?.share : undefined
         setState({ info: Schema.is(PublicSession.Info)(info) ? info : undefined })
+        // A share that follows the conversation holds all of it, so a preview that ends early is not its content.
+        if (until && state.info?.updates) {
+          setState({ until: undefined, preview: undefined, previewUntil: undefined })
+          return refresh()
+        }
         if (preview.status === "fulfilled") {
           const archive = Schema.decodeUnknownSync(PublicSession.Archive)(preview.value.data)
+          // An engine that does not know the end answers with the whole session. That must never pass for a shorter one.
+          if (until && (archive.messages.at(-1)?.id !== PublicSession.END_ID || archive.messages.at(-2)?.id !== until))
+            throw new Error(
+              "This server cannot end a share at a message yet. Update Vector there, or share the whole session.",
+            )
           if (typeof crypto === "undefined" || !crypto.subtle)
             throw new Error("Use the Vector desktop app or a secure connection to verify and publish this preview.")
           const body = new TextEncoder().encode(JSON.stringify(preview.value.data))
@@ -81,6 +100,7 @@ export function createShareSession(props: { sessionID: string }) {
             preview: archive,
             previewHash: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
             previewScreenshots: screenshots,
+            previewUntil: until,
             // The engine also refuses a larger archive; without screenshots its own message stays accurate.
             tooLarge: screenshots && body.byteLength > PublicSession.MAX_BYTES && textBytes <= PublicSession.MAX_BYTES,
           })
@@ -109,11 +129,13 @@ export function createShareSession(props: { sessionID: string }) {
         {
           sessionID: props.sessionID,
           publicSessionPublish: {
-            consent: { version: 1, public: true, updates: state.updates },
+            // A copy that ends at a message is a one-time copy: future updates would go past its end.
+            consent: { version: 1, public: true, updates: state.updates && !state.previewUntil },
             expiresAt: Date.now() + state.days * 86_400_000,
-            remember: state.updates && state.remember,
+            remember: state.updates && state.remember && !state.previewUntil,
             previewHash: state.previewHash,
             includeScreenshots: state.previewScreenshots,
+            ...(state.previewUntil ? { untilMessageID: state.previewUntil } : {}),
           },
         },
         { throwOnError: true },

@@ -1,10 +1,9 @@
 // Settings › Agents › Workflows with Vector Playbooks (U39B, the Settings-More board). The Workflows settings, the
 // Playbooks list and the way into Connected tools. State and saves come from the same controllers as today's Agents
 // page (components/settings-v2); this file only draws them. `WorkflowSections` is for the Agents page to reuse.
-import { Dialog } from "@kobalte/core/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { VxsDialog, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
+import { VxsDialog, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import type { Config } from "@vectordevai/sdk/v2/client"
 import { createResource, createSignal, createUniqueId, For, Show } from "solid-js"
 import { stopWorkDescription, nothingRunning, type RunningWork } from "@/components/settings-v2/subagent-switches"
@@ -67,26 +66,16 @@ export function WorkflowSections() {
         {(question) => (
           <VxsDialog
             open
+            alert
             width={440}
             class="vxs-stop-work"
             onOpenChange={(open: boolean) => {
               if (!open) setAsk(undefined)
             }}
           >
-            <div
-              data-vxs="dialog-header"
-              // The dialog recipe has no alert variant; a question that must be answered is an alert dialog.
-              ref={(element) =>
-                queueMicrotask(() => element.closest('[role="dialog"]')?.setAttribute("role", "alertdialog"))
-              }
-            >
-              <div data-part="titles">
-                <Dialog.Title data-part="title">{question().title}</Dialog.Title>
-                <Dialog.Description data-part="description">{stopWorkDescription(question().work)}</Dialog.Description>
-              </div>
-            </div>
+            <VxsDialogHeader title={question().title} description={stopWorkDescription(question().work)} />
             <VxsDialogFooter>
-              <VxsButton kind="ghost" onClick={() => setAsk(undefined)}>
+              <VxsButton kind="ghost" data-vxs-safe onClick={() => setAsk(undefined)}>
                 {language.t("vxs.settings.playbooks.cancel")}
               </VxsButton>
               <VxsButton

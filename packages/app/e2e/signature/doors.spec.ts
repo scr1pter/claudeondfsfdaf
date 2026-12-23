@@ -156,82 +156,102 @@ test("flag on: a place opened over a draft keeps acting on the draft's repositor
   expect(decodeURIComponent(sent)).toBe(directory)
 })
 
-test("flag on: agents launched from a place over a draft stay with the session it becomes", async ({ page }) => {
-  // The desktop's agent workspaces: what was asked for, and the records it made.
-  await page.addInitScript(() => {
-    const created: Record<string, unknown>[] = []
-    const find = async (id: string) => created.find((record) => record.id === id)
-    Object.assign(window, {
-      created,
-      api: {
-        parallelWorkspaces: {
-          list: async (scope?: { parentSessionId?: string }) =>
-            created.filter((record) => record.parentSessionId === scope?.parentSessionId),
-          create: async (input: Record<string, unknown>) => {
-            const now = new Date().toISOString()
-            const record = {
-              ...input,
-              id: `ws${created.length}`,
-              isolatedPath: `/tmp/isolated${created.length}`,
-              status: "running",
-              mergeState: "none",
-              changedFiles: [],
-              changedFilesCount: 0,
-              activity: [],
-              lastAction: "",
-              createdAt: now,
-              updatedAt: now,
-            }
-            created.push(record)
-            return record
+for (const deleted of [false, true])
+  test(`flag on: agents launched from a place over a draft stay with the session it becomes${deleted ? ", until it is deleted" : ""}`, async ({
+    page,
+  }) => {
+    // The desktop's agent workspaces: what was asked for, and the records it made.
+    await page.addInitScript(() => {
+      const created: Record<string, unknown>[] = []
+      const find = async (id: string) => created.find((record) => record.id === id)
+      Object.assign(window, {
+        created,
+        api: {
+          parallelWorkspaces: {
+            list: async (scope?: { parentSessionId?: string }) =>
+              created.filter((record) => record.parentSessionId === scope?.parentSessionId),
+            create: async (input: Record<string, unknown>) => {
+              const now = new Date().toISOString()
+              const record = {
+                ...input,
+                id: `ws${created.length}`,
+                isolatedPath: `/tmp/isolated${created.length}`,
+                status: "running",
+                mergeState: "none",
+                changedFiles: [],
+                changedFilesCount: 0,
+                activity: [],
+                lastAction: "",
+                createdAt: now,
+                updatedAt: now,
+              }
+              created.push(record)
+              return record
+            },
+            run: find,
+            refresh: find,
           },
-          run: find,
-          refresh: find,
         },
-      },
+      })
     })
-  })
-  await open(page, { places: ["vectorscope"] })
-  const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
-  await page.route(/\/session(\?.*)?$/, (route) => {
-    if (route.request().method() !== "POST") return route.fallback()
-    return route.fulfill({
-      json: {
-        id: "ses_launched",
-        title: "New",
-        directory,
-        projectID: "p",
-        version: "1",
-        time: { created: 1, updated: 1 },
-      },
+    await open(page, { places: ["vectorscope"] })
+    const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
+    await page.route(/\/session(\?.*)?$/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      return route.fulfill({
+        json: {
+          id: "ses_launched",
+          title: "New",
+          directory,
+          projectID: "p",
+          version: "1",
+          time: { created: 1, updated: 1 },
+        },
+      })
     })
-  })
-  await page.goto(`/${base64Encode(directory)}/session`)
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page).toHaveURL(/draftId=/)
-  await verb(page, "Vectorscope").click()
-  await expect(door(page, "place:vectorscope")).toBeVisible()
-  const made = () =>
-    page.evaluate(() =>
-      (window as unknown as { created: { sourcePath: string; parentSessionId: string }[] }).created.map((record) => [
-        record.sourcePath,
-        record.parentSessionId,
-      ]),
-    )
-  for (const count of [1, 2]) {
-    await page.evaluate(() =>
-      window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
-    )
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: /^Launch/ })
-      .last()
-      .click()
-    await expect.poll(made).toEqual(Array.from({ length: count }, () => [directory, "ses_launched"]))
-    await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
+    await page.goto(`/${base64Encode(directory)}/session`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page).toHaveURL(/draftId=/)
+    await verb(page, "Vectorscope").click()
     await expect(door(page, "place:vectorscope")).toBeVisible()
-  }
-})
+    const made = () =>
+      page.evaluate(() =>
+        (window as unknown as { created: { sourcePath: string; parentSessionId: string }[] }).created.map((record) => [
+          record.sourcePath,
+          record.parentSessionId,
+        ]),
+      )
+    for (const count of [1, 2]) {
+      await page.evaluate(() =>
+        window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
+      )
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: /^Launch/ })
+        .last()
+        .click()
+      await expect.poll(made).toEqual(Array.from({ length: count }, () => [directory, "ses_launched"]))
+      await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
+      await expect(door(page, "place:vectorscope")).toBeVisible()
+    }
+    if (!deleted) {
+      // The browser's Back is the session the draft became, and Forward the place again.
+      await page.goBack()
+      await expect(page).toHaveURL(/\/session\/ses_launched/)
+      await page.goForward()
+      await expect(door(page, "place:vectorscope")).toBeVisible()
+      return
+    }
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new CustomEvent("vector:session-tabs-removed", { detail: { directory: "", sessionIDs: ["ses_launched"] } }),
+      ),
+    )
+    // Its session is gone, so Back leads Home, as for any draft that is no longer there.
+    await page.goBack()
+    await expect(page).not.toHaveURL(/draftId=|place\/vectorscope/)
+    await expect(page).not.toHaveURL(/ses_launched/)
+  })
 
 test("flag on: the /mcp command reaches the same place as the More menu", async ({ page }) => {
   await open(page, { places: ["connections"] })
@@ -359,4 +379,52 @@ test("flag on: a pane's command opens it, runs onCommand, and from the palette h
   await expect(page.locator("html")).toHaveAttribute("data-pane-command", "palette")
   await run()
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+})
+
+test("flag on: Escape answers the update question over a full-screen page and stays on that page", async ({ page }) => {
+  await page.route(/\/session\/status(\?.*)?$/, (route) => route.fulfill({ json: { ses_busy: { type: "busy" } } }))
+  await open(page, { update: "9.9.9" })
+  await page.evaluate(() => {
+    history.pushState({}, "", "/cloud")
+    dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await expect(page).toHaveURL(/\/cloud$/)
+  // The stand-in arrives after the sidebar's first drawing, and only an updater would announce it: draw it again.
+  await page.getByRole("button", { name: "Hide sidebar" }).click()
+  await page.getByRole("button", { name: "Show sidebar" }).click()
+  await page.locator("[data-vector-update]").click()
+  const question = page.getByRole("alertdialog", { name: "Restart to update to Vector 9.9.9?" })
+  await expect(question.getByRole("button", { name: "Later" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(question).toHaveCount(0)
+  await expect(page).toHaveURL(/\/cloud$/)
+})
+
+test("flag on: the Agent and Editor switch says what the session on screen shows", async ({ page }) => {
+  await open(page, {})
+  const mode = page.locator('[data-vxs-part="mode-switch"]')
+  const editor = page.locator("[data-vector-codespace]")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Recheck keyboard focus/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  await mode.getByRole("button", { name: "Editor" }).click()
+  await expect(editor).toBeVisible()
+  await expect(mode).toHaveAttribute("data-mode", "editor")
+
+  // The Editor covers the sidebar, so the way to another session is the browser's Back.
+  await page.goBack()
+  await expect(page).not.toHaveURL(/ses_recheck/)
+  await expect(editor).toHaveCount(0)
+  await expect(mode).toHaveAttribute("data-mode", "agent")
+
+  // In the session it was opened in, the Editor is still open.
+  await page.goForward()
+  await expect(editor).toBeVisible()
+  await expect(mode).toHaveAttribute("data-mode", "editor")
+  await editor.getByRole("button", { name: "Back to Vector Agent" }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(mode).toHaveAttribute("data-mode", "agent")
 })

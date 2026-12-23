@@ -8,7 +8,7 @@ import { usePrompt } from "@/context/prompt"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { showToast } from "@/utils/toast"
 import { extractPromptFromParts } from "@/utils/prompt"
-import type { TextPart as SDKTextPart } from "@vectordevai/sdk/v2/client"
+import type { Message, Part, TextPart as SDKTextPart } from "@vectordevai/sdk/v2/client"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { useLanguage } from "@/context/language"
 
@@ -23,6 +23,30 @@ function formatTime(date: Date): string {
   return date.toLocaleTimeString(undefined, { timeStyle: "short" })
 }
 
+/** What the user wrote in a session, newest first. Fork lists it, and Share for the message a copy ends at. */
+export function userMessages(
+  data: { message: Record<string, Message[] | undefined>; part: Record<string, Part[] | undefined> },
+  sessionID: string,
+): ForkableMessage[] {
+  return (data.message[sessionID] ?? [])
+    .flatMap((message) => {
+      if (message.role !== "user") return []
+      const text = data.part[message.id]?.find(
+        (part): part is SDKTextPart => part.type === "text" && !part.synthetic && !part.ignored,
+      )?.text
+      if (text === undefined) return []
+      return [
+        {
+          id: message.id,
+          text: text.replace(/\n/g, " ").slice(0, 200),
+          time: formatTime(new Date(message.time.created)),
+          created: message.time.created,
+        },
+      ]
+    })
+    .reverse()
+}
+
 export function createForkSession() {
   const params = useParams()
   const navigate = useNavigate()
@@ -32,33 +56,10 @@ export function createForkSession() {
   const dialog = useDialog()
   const language = useLanguage()
 
-  const messages = createMemo((): ForkableMessage[] => {
-    const sessionID = params.id
-    if (!sessionID) return []
-
-    const msgs = sync().data.message[sessionID] ?? []
-    const result: ForkableMessage[] = []
-
-    for (const message of msgs) {
-      if (message.role !== "user") continue
-
-      const parts = sync().data.part[message.id] ?? []
-      const textPart = parts.find((x): x is SDKTextPart => x.type === "text" && !x.synthetic && !x.ignored)
-      if (!textPart) continue
-
-      result.push({
-        id: message.id,
-        text: textPart.text.replace(/\n/g, " ").slice(0, 200),
-        time: formatTime(new Date(message.time.created)),
-        created: message.time.created,
-      })
-    }
-
-    return result.reverse()
-  })
+  const messages = createMemo(() => (params.id ? userMessages(sync().data, params.id) : []))
 
   /** Forks before this message and opens the new session with its text in the message box. */
-  const fork = (item: ForkableMessage | undefined, done?: () => void) => {
+  const fork = (item: ForkableMessage | undefined, done?: () => void, close = () => dialog.close()) => {
     if (!item) return
 
     const sessionID = params.id
@@ -78,7 +79,7 @@ export function createForkSession() {
           showToast({ title: language.t("common.requestFailed") })
           return
         }
-        dialog.close()
+        close()
         prompt.set(restored, undefined, { dir, id: forked.data.id })
         navigate(`/${dir}/session/${forked.data.id}`)
         done?.()
