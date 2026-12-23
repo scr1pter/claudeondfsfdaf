@@ -19,7 +19,7 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   paged?: boolean
   /** The model is one the person connected themselves, with a price; `unlimited` lists no context size. */
   own?: "limited" | "unlimited"
-  /** The conversation was compacted this many minutes ago and nothing was sent since. */
+  /** The conversation was compacted this many minutes ago and nothing was sent since; with `status: "busy"` it still is. */
   compacted?: number
   /** Auto-compact is turned off in the configuration. */
   manual?: boolean
@@ -150,7 +150,7 @@ function conversation(options: Options) {
       summary: true,
       mode: "compaction",
       agent: "compaction",
-      time: { created: at - 8_000, completed: at },
+      time: { created: at - 8_000, ...(options.status === "busy" ? {} : { completed: at }) },
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     }),
   ]

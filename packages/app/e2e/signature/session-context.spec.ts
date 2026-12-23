@@ -127,6 +127,19 @@ test("a session that was just compacted says so, keeps the last measured size an
   await expect(fact(page, "Messages")).toHaveText("16")
 })
 
+test("while the conversation is being compacted the button says so and does not start a second one", async ({
+  page,
+}) => {
+  await openPane(page, { options: { compacted: 0, status: "busy" } })
+  const sent = await countSummaries(page)
+  await expect(compact(page)).toHaveText("Compacting")
+  await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
+  await compact(page).click({ force: true })
+  await page.waitForTimeout(500)
+  expect(sent).toHaveLength(0)
+  await expect(pane(page).getByText(/^Compacted/)).toHaveCount(0)
+})
+
 test("Auto-compact turned off is not promised", async ({ page }) => {
   await openPane(page, { options: { manual: true } })
   await expect(pane(page).getByText("Auto-compact is off.")).toBeVisible()
