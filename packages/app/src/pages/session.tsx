@@ -666,7 +666,18 @@ export default function Page() {
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
   const timeline = createTimelineModel({ sessionID: () => params.id, revertMessageID })
   const historyLoading = timeline.history.loading
-  const historyMore = timeline.history.more
+  // The visit whose older messages could not be read. Nothing asks for them again until the connection returns, the
+  // person scrolls, or the session is opened again: whatever waits for them would ask without end.
+  const [historyFailed, setHistoryFailed] = createSignal<string>()
+  const historyMore = () => historyFailed() !== sessionOwnership.key() && timeline.history.more()
+  createEffect(
+    on(
+      () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
+      (healthy, before) => {
+        if (healthy && before === false) setHistoryFailed(undefined)
+      },
+    ),
+  )
   const lastUserMessage = timeline.lastUserMessage
   const messages = timeline.messages
   const messagesReady = timeline.ready
@@ -1017,6 +1028,8 @@ export default function Page() {
     const nested = el?.closest("[data-scrollable]")
     if (nested && nested !== root) return
 
+    // Once per gesture, not for each of its events.
+    if (!hasScrollGesture()) setHistoryFailed(undefined)
     setUi("scrollGesture", Date.now())
   }
 
@@ -1780,17 +1793,16 @@ export default function Page() {
   let historyContinuationFrame: number | undefined
   const loadOlder = async () => {
     const owner = sessionOwnership.capture()
-    if (historyLoading() || historyRequests.has(owner.key)) return
+    if (historyFailed() === owner.key || historyLoading() || historyRequests.has(owner.key)) return
     historyRequests.add(owner.key)
     const before = timeline.messages().length
-    try {
-      await timeline.history.loadOlder({
+    await timeline.history
+      .loadOlder({
         before: () => owner.run(captureHistoryAnchor),
         after: (done) => owner.run(() => restoreHistoryAnchor(done)),
       })
-    } finally {
-      historyRequests.delete(owner.key)
-    }
+      .catch(() => setHistoryFailed(owner.key))
+      .finally(() => historyRequests.delete(owner.key))
     if (!owner.current() || timeline.messages().length <= before) return
     if (!autoScroll.userScrolled() || !scroller || scroller.scrollTop >= 200 || !historyMore()) return
     if (historyContinuationFrame !== undefined) cancelAnimationFrame(historyContinuationFrame)
@@ -2097,7 +2109,12 @@ export default function Page() {
     visibleUserMessages,
     historyMore,
     historyLoading,
-    loadMore: (sessionID) => sync().session.history.loadMore(sessionID),
+    loadMore: async (sessionID) => {
+      const owner = sessionOwnership.capture()
+      await sync()
+        .session.history.loadMore(sessionID)
+        .catch(() => setHistoryFailed(owner.key))
+    },
     currentMessageId: () => store.messageId,
     pendingMessage: () => ui.pendingMessage,
     setPendingMessage: (value) => setUi("pendingMessage", value),
