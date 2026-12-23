@@ -5,6 +5,9 @@ import { createEffect, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
+import { useLanguage } from "@/context/language"
+import { useSignature } from "@/signature/flag"
+import { showCodiumToast } from "@/signature/screens/codium/toast"
 import { codiumChanged, newestRead, onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
 import { CodiumBillingStatus, createCodiumBilling, useCodiumPurchase } from "./codium-purchase"
 import {
@@ -21,7 +24,7 @@ import { sendUsageAlert } from "./codium-usage-alert"
 import "./settings-v2/settings-account.css"
 
 // Reopening Settings does not repeat a notification for this account and billing period (`sendUsageAlert`).
-const usageAlerts = { periods: new Set<string>(), phone: new Set<string>() }
+const usageAlerts = { periods: new Set<string>(), phone: new Set<string>(), shown: new Set<string>() }
 
 /**
  * Plan status is read by the desktop main process; account tokens never reach this component. `summary` is this
@@ -30,6 +33,8 @@ const usageAlerts = { periods: new Set<string>(), phone: new Set<string>() }
 export function SettingsVectorCodium(props: { summary?: DisplayUsageSummary }) {
   const platform = usePlatform()
   const settings = useSettings()
+  const language = useLanguage()
+  const signature = useSignature()
   const [state, setState] = createStore<{
     status?: ModelPlanStatus.Status
     busy: boolean
@@ -73,6 +78,16 @@ export function SettingsVectorCodium(props: { summary?: DisplayUsageSummary }) {
       sent: usageAlerts,
       platform,
       sendPhone: (alert) => sendPhoneAlert(platform, settings.notifications, alert),
+      show: signature()
+        ? () =>
+            showCodiumToast({
+              mark: "ring",
+              title: language.t("vxs.codium.alert.title"),
+              description: language.t("vxs.codium.alert.text"),
+              dismiss: language.t("vxs.codium.dismiss"),
+              duration: 10_000,
+            })
+        : undefined,
     })
   })
   onMount(() => {

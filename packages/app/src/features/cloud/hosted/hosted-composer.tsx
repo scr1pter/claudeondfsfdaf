@@ -7,6 +7,7 @@ import { useSDK } from "@/context/sdk"
 import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useSignature } from "@/signature/flag"
+import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { onCodiumChange } from "@/vector-account"
 import { showToast } from "@/utils/toast"
 import {
@@ -594,15 +595,32 @@ export function HostedRunButton(props: { computer: HostedComputer; prompt: () =>
 
 type Mode = "now" | "morning"
 
-/** The start dialog: the job, its size and length, the pre-start ceiling, then Start (or queue it for the morning). */
-export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prompt: string }) {
-  const dialog = useDialog()
-  const status = () => props.computer.status()
+/**
+ * A job for the cloud computer before it is sent: the words, the size and length inside what the plan allows, the
+ * pre-start ceiling, and Start or Queue. Today's dialog and the Signature shell's form (signature/overlays) both use it.
+ */
+export function useHostedStart(
+  computer: HostedComputer,
+  input: {
+    prompt: string
+    mode: Mode
+    size?: HostedSize
+    minutes?: number
+    /** Says how it went. Default: a toast. */
+    toast?: typeof showToast
+    /** How a delivery time reads in that toast. */
+    time?: (at: number) => string
+    close: () => void
+  },
+) {
+  const toast = input.toast ?? showToast
+  const time = input.time ?? when
+  const status = () => computer.status()
   const plan = () => status()?.plan
-  const [mode, setMode] = createSignal<Mode>("now")
-  const [prompt, setPrompt] = createSignal(props.prompt.slice(0, LIMITS.prompt))
-  const [size, setSize] = createSignal<HostedSize>("standard")
-  const [minutes, setMinutes] = createSignal(60)
+  const [mode, setMode] = createSignal<Mode>(input.mode)
+  const [prompt, setPrompt] = createSignal(input.prompt.slice(0, LIMITS.prompt))
+  const [size, setSize] = createSignal<HostedSize>(input.size ?? "standard")
+  const [minutes, setMinutes] = createSignal(input.minutes ?? 60)
   const [criteria, setCriteria] = createSignal("")
   const [deliverAt, setDeliverAt] = createSignal(timeInputValue(defaultDeliverBy(Date.now())))
   const [problem, setProblem] = createSignal<string>()
@@ -618,9 +636,9 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
   })
 
   const [estimate] = createResource(
-    () => (props.computer.shown() && plan() ? { size: size(), minutes: minutes() } : undefined),
-    async (input) => {
-      const answer = await props.computer.request({ kind: "estimate", ...input })
+    () => (computer.shown() && plan() ? { size: size(), minutes: minutes() } : undefined),
+    async (job) => {
+      const answer = await computer.request({ kind: "estimate", ...job })
       return answer.ok ? { band: decodeEstimate(answer.body) } : { error: hostedErrorText(answer) }
     },
   )
@@ -634,10 +652,10 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
     setBusy(true)
-    const chat = props.computer.sessionID()
+    const chat = computer.sessionID()
     try {
       if (mode() === "now") {
-        const answer = await props.computer.request({
+        const answer = await computer.request({
           kind: "start",
           size: size(),
           jobMinutes: minutes(),
@@ -647,17 +665,17 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
         if (!answer.ok) return setProblem(hostedErrorText(answer))
         const run = decodeSessionAnswer(answer.body)
         if (!run) return setProblem("Vector could not read the cloud computer's answer.")
-        props.computer.link(run, chat)
-        showToast({ title: "Vector is starting its cloud computer", description: "Watch it or take over from the bar above the composer." })
+        computer.link(run, chat)
+        toast({ title: "Vector is starting its cloud computer", description: "Watch it or take over from the bar above the composer." })
       } else {
         const list = cleanCriteria(criteria())
         if (!list) return setProblem("Write one to ten success criteria, one per line, each under 300 characters.")
         const at = deliverBy()
         if (!at) return setProblem("Choose a time within the next day, at least half an hour away.")
         let returnReport: (jobID: string) => Promise<void>
-        try { returnReport = await props.computer.prepareReturn() }
+        try { returnReport = await computer.prepareReturn() }
         catch { return setProblem("Open a conversation on a current Vector engine before queueing this job so its report can return here.") }
-        const answer = await props.computer.request({
+        const answer = await computer.request({
           kind: "queue",
           prompt: text.slice(0, LIMITS.jobPrompt),
           criteria: list,
@@ -671,18 +689,54 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
         if (job) {
           try {
             await returnReport(job.id)
-            showToast({ title: "Queued for the morning", description: `${DELIVER_LABEL} ${when(at)}. Its report will return to this conversation.` })
+            toast({ title: "Queued for the morning", description: `${DELIVER_LABEL} ${time(at)}. Its report will return to this conversation.` })
           } catch {
             // Queueing already succeeded. Never leave a second Queue action inviting the owner to start it twice.
-            showToast({ variant: "error", title: "Job queued; reconnect its report", description: "Open Cloud computer → Jobs and choose Return report here. Your queued job keeps running." })
+            toast({ variant: "error", title: "Job queued; reconnect its report", description: "Open Cloud computer → Jobs and choose Return report here. Your queued job keeps running." })
           }
-        } else showToast({ variant: "error", title: "Job queued; check Jobs", description: "Vector could not read its job ID. Open Cloud computer → Jobs to reconnect its report." })
+        } else toast({ variant: "error", title: "Job queued; check Jobs", description: "Vector could not read its job ID. Open Cloud computer → Jobs to reconnect its report." })
       }
-      await props.computer.refresh()
-      dialog.close()
+      await computer.refresh()
+      input.close()
     } finally {
       setBusy(false)
     }
+  }
+
+  return {
+    plan,
+    mode,
+    setMode,
+    prompt,
+    setPrompt,
+    size,
+    setSize,
+    minutes,
+    setMinutes,
+    criteria,
+    setCriteria,
+    deliverAt,
+    setDeliverAt,
+    estimate,
+    problem,
+    busy,
+    start,
+  }
+}
+
+/** The start dialog: the job, its size and length, the pre-start ceiling, then Start (or queue it for the morning). */
+export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prompt: string }) {
+  const dialog = useDialog()
+  const status = () => props.computer.status()
+  const job = useHostedStart(props.computer, { prompt: props.prompt, mode: "now", close: () => dialog.close() })
+  // Done by Morning has a form of its own in the Signature shell, which takes over what was typed here.
+  const morning = () => {
+    if (hasDoor("morning")) dialog.close()
+    openDoor(
+      "morning",
+      { computer: props.computer, prompt: job.prompt(), size: job.size(), minutes: job.minutes() },
+      () => job.setMode("morning"),
+    )
   }
 
   return (
@@ -690,15 +744,15 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
       <div class="hosted-form" data-component="hosted-start">
         <Show when={props.computer.overnight()}>
           <div class="hosted-tabs" role="tablist" aria-label="When">
-            <button type="button" role="tab" class="hosted-tab" aria-selected={mode() === "now"} onClick={() => setMode("now")}>
+            <button type="button" role="tab" class="hosted-tab" aria-selected={job.mode() === "now"} onClick={() => job.setMode("now")}>
               Start now
             </button>
             <button
               type="button"
               role="tab"
               class="hosted-tab"
-              aria-selected={mode() === "morning"}
-              onClick={() => setMode("morning")}
+              aria-selected={job.mode() === "morning"}
+              onClick={morning}
             >
               Done by Morning
             </button>
@@ -708,19 +762,19 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
           <span>What should Vector do?</span>
           <textarea
             rows={5}
-            value={prompt()}
-            maxLength={mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt}
-            onInput={(event) => setPrompt(event.currentTarget.value)}
+            value={job.prompt()}
+            maxLength={job.mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt}
+            onInput={(event) => job.setPrompt(event.currentTarget.value)}
           />
         </label>
-        <Show when={mode() === "morning"}>
+        <Show when={job.mode() === "morning"}>
           <label class="hosted-field">
             <span>Success criteria, one per line (the report says whether each one was met)</span>
-            <textarea rows={3} value={criteria()} onInput={(event) => setCriteria(event.currentTarget.value)} />
+            <textarea rows={3} value={job.criteria()} onInput={(event) => job.setCriteria(event.currentTarget.value)} />
           </label>
           <label class="hosted-field hosted-field--inline">
             <span>{DELIVER_LABEL}</span>
-            <input type="time" value={deliverAt()} onInput={(event) => setDeliverAt(event.currentTarget.value)} />
+            <input type="time" value={job.deliverAt()} onInput={(event) => job.setDeliverAt(event.currentTarget.value)} />
           </label>
           <button
             type="button"
@@ -733,38 +787,38 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
         <div class="hosted-row">
           <label class="hosted-field hosted-field--inline">
             <span>Size</span>
-            <select value={size()} onChange={(event) => setSize(event.currentTarget.value as HostedSize)}>
-              <For each={plan()?.sizes ?? (["standard"] as HostedSize[])}>{(item) => <option value={item}>{SIZE_LABELS[item]}</option>}</For>
+            <select value={job.size()} onChange={(event) => job.setSize(event.currentTarget.value as HostedSize)}>
+              <For each={job.plan()?.sizes ?? (["standard"] as HostedSize[])}>{(item) => <option value={item}>{SIZE_LABELS[item]}</option>}</For>
             </select>
           </label>
           <label class="hosted-field hosted-field--inline">
             <span>Longest job</span>
-            <select value={String(minutes())} onChange={(event) => setMinutes(Number(event.currentTarget.value))}>
-              <For each={minuteChoices(plan()?.jobMinutes)}>
+            <select value={String(job.minutes())} onChange={(event) => job.setMinutes(Number(event.currentTarget.value))}>
+              <For each={minuteChoices(job.plan()?.jobMinutes)}>
                 {(item) => <option value={String(item)}>{minutesLabel(item)}</option>}
               </For>
             </select>
           </label>
         </div>
         <p class="hosted-ceiling" role="status">
-          <Show when={!estimate.loading} fallback="Working out the most this job can use of your month…">
-            {estimate()?.band ? ceilingLine(estimate()!.band) : estimate()?.error}
+          <Show when={!job.estimate.loading} fallback="Working out the most this job can use of your month…">
+            {job.estimate()?.band ? ceilingLine(job.estimate()!.band) : job.estimate()?.error}
           </Show>
         </p>
-        <For each={[accessLine(status()), rampLine(plan()), hoursLine(status())].filter(Boolean)}>
+        <For each={[accessLine(status()), rampLine(job.plan()), hoursLine(status())].filter(Boolean)}>
           {(line) => <p class="hosted-muted">{line}</p>}
         </For>
-        <Show when={problem()}>{(text) => <p class="hosted-error">{text()}</p>}</Show>
+        <Show when={job.problem()}>{(text) => <p class="hosted-error">{text()}</p>}</Show>
         <div class="hosted-actions">
           <ButtonV2 variant="ghost" onClick={() => dialog.close()}>
             Cancel
           </ButtonV2>
           <ButtonV2
             variant="contrast"
-            disabled={busy() || !canStart(status()) || !prompt().trim() || estimate()?.band?.share === "more than your month"}
-            onClick={() => void start()}
+            disabled={job.busy() || !canStart(status()) || !job.prompt().trim() || job.estimate()?.band?.share === "more than your month"}
+            onClick={() => void job.start()}
           >
-            {mode() === "now" ? "Start" : "Queue it"}
+            {job.mode() === "now" ? "Start" : "Queue it"}
           </ButtonV2>
         </div>
       </div>
@@ -774,15 +828,18 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
 
 // ── Done by Morning ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The queue and its reports: the pass or fail Vector reports per criterion, the recording, and Approve. */
-export function DialogHostedJobs(props: { computer: HostedComputer }) {
-  const platform = props.computer.platform
+/**
+ * The queue and its reports, and what the person can do with a job. Today's dialog and the Signature shell's list
+ * (signature/overlays) both use it. A refusal names the job it is about.
+ */
+export function useHostedJobs(computer: HostedComputer) {
+  const platform = computer.platform
   const [jobs, { refetch }] = createResource(async () => {
-    const answer = await props.computer.request({ kind: "jobs" })
+    const answer = await computer.request({ kind: "jobs" })
     return answer.ok ? { jobs: decodeJobs(answer.body) } : { error: hostedErrorText(answer) }
   })
   const [busy, setBusy] = createSignal<string>()
-  const [problem, setProblem] = createSignal<string>()
+  const [problem, setProblem] = createSignal<{ job: string; text: string }>()
   const [recordings, setRecordings] = createSignal<Record<string, { n: number; url: string }[]>>({})
 
   const act = async (job: HostedJob, run: () => Promise<string | undefined>) => {
@@ -791,14 +848,14 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
     setProblem(undefined)
     try {
       const failure = await run().catch(() => hostedErrorText(undefined))
-      if (failure) setProblem(failure)
+      if (failure) setProblem({ job: job.id, text: failure })
     } finally {
       setBusy(undefined)
     }
   }
   const approve = (job: HostedJob) =>
     act(job, async () => {
-      const answer = await props.computer.request({ kind: "approve-job", id: job.id })
+      const answer = await computer.request({ kind: "approve-job", id: job.id })
       if (!answer.ok) return hostedErrorText(answer)
       const approved = decodeApprove(answer.body)
       if (!approved) return "Vector could not read the pull request's address."
@@ -808,24 +865,37 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
     })
   const cancel = (job: HostedJob) =>
     act(job, async () => {
-      const answer = await props.computer.request({ kind: "cancel-job", id: job.id })
+      const answer = await computer.request({ kind: "cancel-job", id: job.id })
       void refetch()
       return answer.ok ? undefined : hostedErrorText(answer)
     })
   const recording = (job: HostedJob) =>
     act(job, async () => {
-      const answer = await props.computer.request({ kind: "job", id: job.id })
+      const answer = await computer.request({ kind: "job", id: job.id })
       if (!answer.ok) return hostedErrorText(answer)
       const segments = decodeJobAnswer(answer.body)?.segments ?? []
       setRecordings((current) => ({ ...current, [job.id]: segments }))
       return segments.length === 0 ? "This job's recording is not available." : undefined
     })
+  const returnHere = (job: HostedJob) =>
+    act(job, async () => {
+      await computer.returnHere(job.id)
+      return undefined
+    })
+
+  return { jobs, busy, problem, recordings, approve, cancel, recording, returnHere }
+}
+
+/** The queue and its reports: the pass or fail Vector reports per criterion, the recording, and Approve. */
+export function DialogHostedJobs(props: { computer: HostedComputer }) {
+  const platform = props.computer.platform
+  const { jobs, busy, problem, recordings, approve, cancel, recording, returnHere } = useHostedJobs(props.computer)
 
   return (
     <Dialog title="Done by Morning" description="Jobs your cloud computer runs while you are away, and their reports." class="hosted-dialog">
       <div class="hosted-form" data-component="hosted-jobs">
         <Show when={jobs()?.jobs ? queueLine(jobs()!.jobs) : jobs()?.error}>{(line) => <p class="hosted-muted">{line()}</p>}</Show>
-        <Show when={problem()}>{(text) => <p class="hosted-error">{text()}</p>}</Show>
+        <Show when={problem()}>{(shown) => <p class="hosted-error">{shown().text}</p>}</Show>
         <Show when={!jobs.loading} fallback={<p class="hosted-muted">Loading…</p>}>
           <Show when={(jobs()?.jobs?.jobs.length ?? 0) > 0} fallback={<p class="hosted-muted">No jobs yet.</p>}>
             <ul class="hosted-jobs">
@@ -868,10 +938,7 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
                     <div class="hosted-actions hosted-actions--start">
                       <Show when={props.computer.sessionID()}>
                         <ButtonV2 variant="ghost" disabled={busy() === job.id || props.computer.linked()?.some((item) => item.id === job.id)}
-                          onClick={() => void act(job, async () => {
-                            await props.computer.returnHere(job.id)
-                            return undefined
-                          })}>
+                          onClick={() => void returnHere(job)}>
                           {props.computer.linked()?.some((item) => item.id === job.id) ? "Report connected here" : "Return report here"}
                         </ButtonV2>
                       </Show>
