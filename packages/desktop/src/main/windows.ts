@@ -11,9 +11,10 @@ import type { TitlebarTheme } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { loggedAddress } from "./security-redaction"
 import { getStore, removeStoreFile } from "./store"
-import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_DESIGN_KEY, WINDOW_IDS_KEY } from "./store-keys"
 import { readAlongside, reopenedBounds, type AlongsideStore } from "./alongside"
 import { createUnresponsiveSampler } from "./unresponsive"
+import { createWindowMaterials, readDesign } from "./window-material"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
@@ -66,7 +67,21 @@ const registry = createWindowRegistry<BrowserWindow>({
     removeStoreFile(windowDataFile(id))
   },
 })
+const materials = createWindowMaterials({
+  system: () => ({
+    reducedTransparency: nativeTheme.prefersReducedTransparency,
+    highContrast: nativeTheme.shouldUseHighContrastColors,
+    // Windows alone has forced colours; elsewhere Electron does not say.
+    forcedColors: process.platform === "win32" ? nativeTheme.inForcedColorsMode : false,
+  }),
+  dark: (win) => ((win && titlebarThemes.get(win)?.mode) ?? tone()) === "dark",
+  background: () => backgroundColor ?? defaultBackgroundColor(),
+  updateTitlebar: (win) => updateTitlebar(win),
+  read: () => getStore().get(WINDOW_DESIGN_KEY),
+  write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
+})
 const titlebarHeight = 40
+const signatureTitlebarHeight = 44
 const maxZoomLevel = 10
 const minZoomLevel = 0.2
 
@@ -86,7 +101,19 @@ export function setBackgroundColor(color: string) {
   backgroundColor = color
   BrowserWindow.getAllWindows()
     .filter((win) => !isComputerOverlay(win))
-    .forEach((win) => win.setBackgroundColor(color))
+    .forEach((win) => win.setBackgroundColor(materials.background(win) ?? color))
+}
+
+/** What a main window's own page says of its design; anyone else, and anything unreadable, is ignored. */
+export function setWindowDesign(contents: WebContents, value: unknown) {
+  const design = readDesign(value)
+  const win = getMainWindows().find((item) => item.webContents.id === contents.id)
+  if (design && win) materials.set(win, design)
+}
+
+/** The system says when its look changes; a window that gets focus asks again, since not every change is said. */
+export function watchSystemLook() {
+  nativeTheme.on("updated", materials.refreshAll)
 }
 
 export function getBackgroundColor(): string | undefined {
@@ -110,8 +137,14 @@ function defaultBackgroundColor() {
   return vectorModernBackground[tone()]
 }
 
-function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1) {
+function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1, signature = false) {
   const mode = theme.mode ?? tone()
+  if (signature)
+    return {
+      color: "#00000000",
+      symbolColor: mode === "dark" ? "#ECEBEF" : "#1C1B21",
+      height: Math.max(signatureTitlebarHeight, Math.round(signatureTitlebarHeight * zoom)),
+    }
   return {
     color: "#00000000",
     symbolColor: mode === "dark" ? "white" : "black",
@@ -122,11 +155,12 @@ function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1) {
 export function setTitlebar(win: BrowserWindow, theme: Partial<TitlebarTheme> = {}) {
   titlebarThemes.set(win, theme)
   updateTitlebar(win)
+  materials.refresh(win)
 }
 
 export function updateTitlebar(win: BrowserWindow) {
   if (process.platform !== "win32") return
-  win.setTitleBarOverlay(overlay(titlebarThemes.get(win), win.webContents.getZoomFactor()))
+  win.setTitleBarOverlay(overlay(titlebarThemes.get(win), win.webContents.getZoomFactor(), materials.signature(win)))
 }
 
 export function setPinchZoomEnabled(enabled: boolean) {
@@ -217,7 +251,9 @@ export function createMainWindow(id: string = randomUUID()) {
   )
   const bounds = before ?? state
   const mode = tone()
+  const look = materials.opening()
   const win = new BrowserWindow({
+    ...look.options,
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
@@ -226,18 +262,12 @@ export function createMainWindow(id: string = randomUUID()) {
     autoHideMenuBar: true,
     title: "Vector",
     icon: iconPath(),
-    backgroundColor: backgroundColor ?? defaultBackgroundColor(),
-    ...(process.platform === "darwin"
-      ? {
-          titleBarStyle: "hidden" as const,
-          trafficLightPosition: { x: 12, y: 14 },
-        }
-      : {}),
+    ...(process.platform === "darwin" ? { titleBarStyle: "hidden" as const } : {}),
     ...(process.platform === "win32"
       ? {
           frame: false,
           titleBarStyle: "hidden" as const,
-          titleBarOverlay: overlay({ mode }),
+          titleBarOverlay: overlay({ mode }, 1, look.design.signature),
         }
       : {}),
     webPreferences: {
@@ -266,6 +296,8 @@ export function createMainWindow(id: string = randomUUID()) {
     alongsideStore.write(id, undefined)
   }
   registerWindow(win, id)
+  // Before the timer below: a page that is still silent when the window shows by itself must not leave it see-through.
+  materials.follow(win, look)
   wireZoom(win)
 
   const showWindow = () => {

@@ -40,6 +40,7 @@ import {
   setBackgroundColor,
   setDockIcon,
   restoreMainWindows,
+  watchSystemLook,
 } from "./windows"
 import { createWslServersController } from "./wsl/servers"
 import { registerWslIpcHandlers } from "./wsl/ipc"
@@ -476,6 +477,7 @@ const main = Effect.gen(function* () {
   app.setAsDefaultProtocolClient("vector")
   registerRendererProtocol()
   setDockIcon()
+  watchSystemLook()
   const updater = setupAutoUpdater({ stop: stopSidecars, relaunch })
   const usageSharing = () => getStore(USAGE_STORE).get("enabled") !== false
   registerIpcHandlers({

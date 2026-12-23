@@ -440,6 +440,10 @@ export type FailureMemoryAPI = {
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
+/** What a main window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+/** What a page says about itself: the new design is on, and the person's "Translucent sidebar". */
+export type WindowDesign = { signature: boolean; translucent: boolean }
 export type MicrophonePermissionState = "not-determined" | "granted" | "denied" | "restricted" | "unknown"
 export type FatalRendererError = {
   error: string
@@ -1069,6 +1073,11 @@ export type ElectronAPI = {
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
   onZoomFactorChanged: (cb: (factor: number) => void) => () => void
   setTitlebar: (theme: TitlebarTheme) => Promise<void>
+  /** The system material behind the sidebar (main/window-material.ts): the page says its design and hears what it got. */
+  windowMaterial: {
+    set: (design: WindowDesign) => Promise<void>
+    onChange: (cb: (material: WindowMaterial) => void) => () => void
+  }
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   runBrowserAgent: (input: BrowserAgentInput) => Promise<BrowserAutomationRun>

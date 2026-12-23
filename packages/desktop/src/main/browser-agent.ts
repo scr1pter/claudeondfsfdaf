@@ -50,6 +50,7 @@ import type {
 import { redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
+import { setNativeView } from "./native-views"
 
 type BrowserAgentLog = { level: string; message: string; location?: string }
 type BrowserAgentActionLog = { label: string; ok: boolean; error?: string; result?: unknown; at: string }
@@ -765,6 +766,9 @@ function place(context: BrowserContext) {
     if (tab.view.webContents.isDestroyed()) return
     const shown = preview && tab.id === context.active ? preview : undefined
     const target = shown?.window ?? parkWindow()
+    // A page a dialog or a menu covers still counts: the sidebar would otherwise change with every menu.
+    const page = shown && context.shown ? shown.window : undefined
+    if (page) setNativeView(tab.view, page)
     if (tab.window !== target) {
       if (tab.window && !tab.window.isDestroyed()) tab.window.contentView.removeChildView(tab.view)
       // Under whatever else the window holds, such as the chat card of the full view (chat-card.ts).
@@ -773,6 +777,7 @@ function place(context: BrowserContext) {
     }
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
+    if (!page) setNativeView(tab.view, undefined)
   })
   releasePark()
 }
@@ -946,6 +951,7 @@ function dropTab(tab: BrowserTab) {
   tabsByContents.delete(tab.contentsId)
   if (tab.window && !tab.window.isDestroyed()) tab.window.contentView.removeChildView(tab.view)
   tab.window = undefined
+  setNativeView(tab.view, undefined)
   if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
 }
 
