@@ -133,6 +133,39 @@ html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="count"] {
   text-align: center;
 }
 
+/* A pane's badge (registry/panels.ts), on its chip and on its row in a Panels menu. */
+html[data-shell="signature"] [data-vxs-part="pane-badge"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-part="pane-badge"] [data-slot="dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"]:not(:last-child) {
+  margin-right: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] [data-slot="count"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="pane-badge"] .vxs-orbit {
+    animation: none !important;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="close"] {
   position: relative;
   display: grid;

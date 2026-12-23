@@ -30,10 +30,13 @@ function expectColor(actual: string, expected: string) {
 }
 
 const css = (page: Page, selector: string, props: string[]) =>
-  page.locator(selector).first().evaluate((el, names) => {
-    const s = getComputedStyle(el)
-    return Object.fromEntries(names.map((n) => [n, s.getPropertyValue(n)]))
-  }, props)
+  page
+    .locator(selector)
+    .first()
+    .evaluate((el, names) => {
+      const s = getComputedStyle(el)
+      return Object.fromEntries(names.map((n) => [n, s.getPropertyValue(n)]))
+    }, props)
 
 test.describe("signature overlays", () => {
   test("View options menu matches the More board box", async ({ page }) => {
@@ -227,14 +230,22 @@ test.describe("signature overlays", () => {
     const pill = (await page.locator('[data-vxs="toast"][data-variant="pill"]').boundingBox())!
     expect(pill.height).toBeCloseTo(24, 0)
     expect(
-      await page.locator('[data-vxs="toast"][data-variant="pill"]').evaluate((el) => getComputedStyle(el).borderTopColor),
+      await page
+        .locator('[data-vxs="toast"][data-variant="pill"]')
+        .evaluate((el) => getComputedStyle(el).borderTopColor),
     ).toBe("rgba(182, 159, 247, 0.34)")
     expect(await card.evaluate((el) => getComputedStyle(el.closest("[data-vxs=toast-region]")!).zIndex)).toBe("60")
   })
 
   test("cards and empty states", async ({ page }) => {
     await open(page, "cards")
-    const radius = (id: string) => css(page, `[data-testid="${id}"]`, ["border-top-left-radius", "border-top-color", "background-color", "box-shadow"])
+    const radius = (id: string) =>
+      css(page, `[data-testid="${id}"]`, [
+        "border-top-left-radius",
+        "border-top-color",
+        "background-color",
+        "box-shadow",
+      ])
     const outline = await radius("card-outline")
     expect(outline["border-top-left-radius"]).toBe("10px")
     expectColor(outline["border-top-color"], "rgba(255, 255, 255, 0.07)")
@@ -247,7 +258,7 @@ test.describe("signature overlays", () => {
     expectColor(raised["background-color"], "rgb(39, 38, 44)")
     expectColor(raised["border-top-color"], "rgba(255, 255, 255, 0.08)")
     expect(raised["box-shadow"]).toMatch(/rgba\(255, 255, 255, 0.04[3-5]\)/)
-    const line = (await box(page, '[data-testid="empty-line"] [data-vxs="empty"]'))
+    const line = await box(page, '[data-testid="empty-line"] [data-vxs="empty"]')
     expect(line.height).toBeCloseTo(48, 0)
     const center = await css(page, '[data-testid="empty-center"] [data-part="title"]', ["font-size", "color"])
     expect(center["font-size"]).toBe("13px")
@@ -262,11 +273,16 @@ test.describe("signature overlays", () => {
 
   test("popover uses the menu surface", async ({ page }) => {
     await open(page, "popover")
-    const s = await css(page, '[data-vxs="popover"]', ["background-color", "border-top-left-radius", "z-index", "padding-left"])
+    const s = await css(page, '[data-vxs="popover"]', [
+      "background-color",
+      "border-top-left-radius",
+      "z-index",
+      "padding-left",
+    ])
     expectColor(s["background-color"], "rgb(42, 41, 47)")
     expect(s["border-top-left-radius"]).toBe("10px")
     expect(s["padding-left"]).toBe("4px")
-    const b = (await box(page, '[data-vxs="popover"]'))
+    const b = await box(page, '[data-vxs="popover"]')
     expect(b.width).toBeCloseTo(280, 0)
   })
 })
@@ -421,7 +437,9 @@ test.describe("signature overlays by keyboard", () => {
     const menu = page.getByRole("menu", { name: "Mode", exact: true })
     const sub = page.getByRole("menu", { name: "Density", exact: true })
     const fill = (name: string, within = menu) =>
-      within.getByRole(/Density|Host/.test(name) ? "menuitem" : "menuitemradio", { name }).evaluate((el) => getComputedStyle(el).backgroundColor)
+      within
+        .getByRole(/Density|Host/.test(name) ? "menuitem" : "menuitemradio", { name })
+        .evaluate((el) => getComputedStyle(el).backgroundColor)
     // The first row of a menu opened by key, on every open.
     for (const key of ["Enter", "Space"]) {
       await trigger.focus()
@@ -475,7 +493,9 @@ test.describe("signature overlays by keyboard", () => {
     await page.keyboard.press("ArrowDown")
     await expect(menu.getByRole("menuitem", { name: "Host settings…" })).toBeFocused()
     expectColor(
-      await menu.getByRole("menuitem", { name: "Host settings…" }).evaluate((el) => getComputedStyle(el).backgroundColor),
+      await menu
+        .getByRole("menuitem", { name: "Host settings…" })
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
       "rgba(255, 255, 255, 0.085)",
     )
   })
@@ -485,15 +505,21 @@ test.describe("signature overlays by keyboard", () => {
     await page.getByTestId("keys-menu").click()
     const menu = page.locator('[data-vxs="menu"]')
     await expect(menu).toBeVisible()
-    const heading = (await box(page, '[data-vxs="menu-heading"]'))
+    const heading = await box(page, '[data-vxs="menu-heading"]')
     expect(heading.height).toBe(24)
     expect(heading.width).toBe(238)
-    const s = await css(page, '[data-vxs="menu-heading"]', ["padding", "font-size", "line-height", "font-weight", "color"])
+    const s = await css(page, '[data-vxs="menu-heading"]', [
+      "padding",
+      "font-size",
+      "line-height",
+      "font-weight",
+      "color",
+    ])
     expect(s.padding).toBe("6px 10px 4px")
     expect([s["font-size"], s["line-height"], s["font-weight"]]).toEqual(["11px", "14px", "500"])
     expectColor(s.color, "rgb(149, 146, 156)")
     // The first row starts right under the heading: border 1, padding 4, heading 24.
-    const first = (await box(page, '[data-vxs="menu-item"]'))
+    const first = await box(page, '[data-vxs="menu-item"]')
     const top = (await box(page, '[data-vxs="menu"]')).y
     expect(first.y - top).toBe(29)
     // 2 border + 8 padding + 24 heading + 3 rows + a 9 px separator + 2 rows.
@@ -573,3 +599,68 @@ test.describe("signature overlays by keyboard", () => {
     await expect(page.getByRole("dialog", { name: "Switch branch" }).getByRole("searchbox")).toBeFocused()
   })
 })
+
+test("a question is an alert dialog: the safe answer has the focus, Escape is it, and the focus goes back", async ({
+  page,
+}) => {
+  await page.goto(fixture("question"))
+  await page.getByTestId("ask").click()
+  const dialog = page.getByRole("alertdialog", { name: "Save workflow limits?" })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAccessibleDescription("One agent is working.")
+  // The safe answer, although another button comes first.
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused()
+  await expect(dialog.getByRole("button")).toHaveCount(2)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId("answer")).toHaveText("safe")
+  await expect(page.getByTestId("ask")).toBeFocused()
+})
+
+test("a persistent toast stays until it is closed", async ({ page }) => {
+  await page.goto(`${fixture("toast")}&persistent`)
+  const toast = (title: string) => page.getByRole("status").filter({ hasText: title })
+  await expect(toast("Stays")).toHaveCount(1)
+  await page.waitForTimeout(1_000)
+  await expect(toast("Goes")).toHaveCount(0)
+  await toast("Stays").getByRole("button", { name: "Close it" }).click()
+  await expect(toast("Stays")).toHaveCount(0)
+})
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a toast of today's ${on ? "has the × in place of" : "keeps"} its dismiss action`, async ({
+    page,
+  }) => {
+    await page.addInitScript((value) => localStorage.setItem("vector.signature.v1", value), on ? "1" : "0")
+    await page.goto(`${fixture("toast")}&today`)
+    const buttons = page.getByRole("status").filter({ hasText: "Update failed" }).getByRole("button")
+    await expect(buttons).toHaveCount(on ? 2 : 3)
+    await expect(buttons.filter({ hasText: "Not now" })).toHaveCount(on ? 0 : 1)
+    await buttons.and(page.getByRole("button", { name: "Dismiss" })).click()
+    await expect(buttons).toHaveCount(0)
+  })
+
+for (const row of ["At once", "After a check"])
+  test(`a question asked from a menu with Enter waits for its answer and keeps the focus (${row})`, async ({
+    page,
+  }) => {
+    await page.goto(fixture("question"))
+    const trigger = page.getByTestId("ask-menu")
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    const item = page.getByRole("menuitem", { name: row })
+    await expect(item).toBeVisible()
+    await item.focus()
+    await page.keyboard.press("Enter")
+    const cancel = page.getByRole("alertdialog").getByRole("button", { name: "Cancel" })
+    await expect(cancel).toBeFocused()
+    // The menu has left by now and handed the focus to its trigger, which is behind the question.
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await page.waitForTimeout(300)
+    await expect(cancel).toBeFocused()
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-testid=ask]")!.focus())
+    await expect(cancel).toBeFocused()
+    await expect(page.getByTestId("answer")).toHaveText("none")
+    await page.keyboard.press("Escape")
+    await expect(trigger).toBeFocused()
+  })
