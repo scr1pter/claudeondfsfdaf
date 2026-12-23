@@ -14,10 +14,11 @@ export const frame = {
   "vxs.frame.command.sessionNew": "New session",
   "vxs.frame.command.sessionPrevious": "Previous session",
   "vxs.frame.command.sessionNext": "Next session",
-  "vxs.frame.command.projectPrevious": "Previous project",
-  "vxs.frame.command.projectNext": "Next project",
+  "vxs.frame.command.projectPrevious": "Previous repository",
+  "vxs.frame.command.projectNext": "Next repository",
   "vxs.frame.command.agentEditor": "Agent or Editor",
   "vxs.frame.command.live": "Live",
   "vxs.frame.command.signatureToggle": "Signature: toggle (dev)",
+  "vxs.frame.toasts": "Notifications",
   "vxs.frame.place.missing": "This page is not available.",
 }

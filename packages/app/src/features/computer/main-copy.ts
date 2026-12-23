@@ -49,6 +49,11 @@ export function workingBehind(input: { app: string }) {
   return `Working in ${input.app} behind your windows`
 }
 
+/** Beside "Paused — you have control", only while the banner offers Resume. */
+export function resumeWhenDone() {
+  return "Resume when you’re done"
+}
+
 export function waitingForTyping(input: { app: string }) {
   return `Waiting while you type in ${input.app}`
 }

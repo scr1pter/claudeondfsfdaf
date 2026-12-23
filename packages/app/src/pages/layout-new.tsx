@@ -67,7 +67,10 @@ import { SDKProvider } from "@/context/sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useServerSDK } from "@/context/server-sdk"
 import { DialogReportBug } from "@/components/dialog-report-bug"
+import { isSettingsTab } from "@/components/settings-v2/settings-registry"
 import { useCloneFromGithub } from "@/components/dialog-clone-github"
+import { useDirectoryPicker } from "@/components/directory-picker"
+import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { HelpPanel } from "@/features/help/help-panel"
 import { AgentDashboard } from "@/features/agents/agent-dashboard"
@@ -136,11 +139,15 @@ import {
 } from "@/features/onboarding/onboarding-progress"
 import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/workspace-navigation"
-import { useSignature } from "@/signature/flag"
+import { readSignatureMirror, useSignature } from "@/signature/flag"
+import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
-import { provideShellBridge } from "@/signature/frame/shell-bridge"
 import { provideInstalledAgentHost } from "@/signature/screens/agents/session/host"
+import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
+import { provideShellBridge, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
+import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
+import { parsePlacePath, placeHref } from "@/signature/registry/places"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
 import {
@@ -423,7 +430,7 @@ export type SwarmRunRecord = {
 // getGraph declared as a bare graph when main returns `{ explicit, graph }`:
 // the adopt effect threw, the composer kept its default, and the launch wrote
 // that default over the pairing the user had configured.
-type TeamTopology = "isolated" | "collaborative" | "shared-main"
+export type TeamTopology = "isolated" | "collaborative" | "shared-main"
 
 type TeamMessage = {
   id: string
@@ -436,7 +443,7 @@ type TeamMessage = {
   deliveredTo: string[]
 }
 
-type AgentTeam = {
+export type AgentTeam = {
   id: string
   name: string
   topology: TeamTopology
@@ -616,9 +623,17 @@ export default function NewLayout(props: ParentProps) {
   const dialog = useDialog()
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
-  const [reportBugOpen, setReportBugOpen] = createSignal(false)
-  const [helpPanelOpen, setHelpPanelOpen] = createSignal(false)
-  const [agentDashboardOpen, setAgentDashboardOpen] = createSignal(false)
+  // What this layout draws over the app today and a place or overlay file can take over (signature/frame/doors.ts).
+  const surfaces = {
+    launcher: createDoorSurface("launcher"),
+    runs: createDoorSurface("coordinated-runs"),
+    review: createDoorSurface("review-sheet"),
+    dashboard: createDoorSurface("agent-dashboard"),
+    vectorscope: createDoorSurface("vectorscope"),
+    gettingStarted: createDoorSurface("getting-started"),
+    help: createDoorSurface("help-drawer"),
+    feedback: createDoorSurface("feedback"),
+  }
   const [teamConversations, setTeamConversations] = createSignal<TeamConversation[]>([])
   const settings = useSettings()
   const [parallelTopology, setParallelTopology] = createSignal<TeamTopology>("isolated")
@@ -650,12 +665,13 @@ export default function NewLayout(props: ParentProps) {
     const list = await api.list({ sourcePath: activeWorkspaceScope().sourcePath }).catch(() => [])
     setTeamConversations(list.map((team) => ({ teamId: team.id, teamName: team.name, messages: team.messages ?? [] })))
   }
-  const [pullRequestsOpen, setPullRequestsOpen] = createSignal(false)
   const server = useServer()
   const tabs = useTabs()
   const layout = useLayout()
   const language = useLanguage()
   const cloneFromGithub = useCloneFromGithub()
+  const pickDirectory = useDirectoryPicker()
+  const global = useGlobal()
   const navigate = useNavigate()
   const location = useLocation()
   const [toolsOpen, setToolsOpen] = createSignal(false)
@@ -672,6 +688,21 @@ export default function NewLayout(props: ParentProps) {
   // replace WorkspaceNavigation, the title strip and the tour; everything else here keeps running.
   const signature = useSignature()
   const shellSidebar = useShellSidebar()
+  provideDoors({
+    on: signature,
+    hasPlace: (id) => Boolean(places.get(id)),
+    hasOverlay: (id) => Boolean(overlays.get(id)),
+    hasSettingsPage: (id) => Boolean(settingsPages.get(id)),
+    openPlace: (id, rest) => {
+      // Nothing of today's stays open on top of the place.
+      Object.values(surfaces).forEach((surface) => surface.hide())
+      navigate(placeHref(id, rest))
+    },
+    openOverlay: openSignatureOverlay,
+    closeOverlay: closeSignatureOverlay,
+    place: () => parsePlacePath(location.pathname)?.id,
+    overlayOpen: (id) => openSignatureOverlays().some((item) => item.id === id),
+  })
   const [navigationWidth, setNavigationWidth] = createSignal(readNavigationWidth())
   const [navigationResizing, setNavigationResizing] = createSignal(false)
   const [workspaceMode, setWorkspaceMode] = createSignal<WorkspaceMode>("agent")
@@ -710,7 +741,6 @@ export default function NewLayout(props: ParentProps) {
   const [parallelError, setParallelError] = createSignal("")
   // Stop can take seconds while workers release their workspaces; the button says so instead of looking dead.
   const [stoppingSwarms, setStoppingSwarms] = createSignal<ReadonlySet<string>>(new Set())
-  const [parallelComposerOpen, setParallelComposerOpen] = createSignal(false)
   const byokProviders = useProviders()
   const byokModels = useModels()
   // What Vectorscope reviews run on, in order: an explicit review model, then the agent's own (the model last chosen
@@ -847,8 +877,8 @@ export default function NewLayout(props: ParentProps) {
   // checked" re-ran the probes in a loop for as long as the composer stayed open; Re-check is the retry.
   let externalAgentsAttempted = false
   createEffect(() => {
-    if (!parallelComposerOpen()) externalAgentsAttempted = false
-    if (!parallelComposerOpen() || parallelLaunchMode() !== "agent") return
+    if (!surfaces.launcher.open()) externalAgentsAttempted = false
+    if (!surfaces.launcher.open() || parallelLaunchMode() !== "agent") return
     void refreshOpenTeams()
     if (externalAgentStatuses().length || externalAgentsAttempted) return
     externalAgentsAttempted = true
@@ -856,17 +886,15 @@ export default function NewLayout(props: ParentProps) {
   })
   // A failed read of zero data retention keeps outside agents off, so each time the composer opens it is read again.
   createEffect(() => {
-    if (parallelComposerOpen() && untrack(zdrReader.failure)) zdrReader.refresh()
+    if (surfaces.launcher.open() && untrack(zdrReader.failure)) zdrReader.refresh()
   })
   const [parallelDetailTab, setParallelDetailTab] = createSignal<"session" | "review">("session")
   const [diffViewMode, setDiffViewMode] = createSignal<DiffViewMode>("agent")
   const [mainDiffTick, setMainDiffTick] = createSignal(0)
   const [commitMessage, setCommitMessage] = createSignal("")
   const [commitMessageTouched, setCommitMessageTouched] = createSignal(false)
-  const [agentReviewOpen, setAgentReviewOpen] = createSignal(false)
   const [followUpDrafts, setFollowUpDrafts] = createSignal<ExternalAgentFollowUpDrafts>({})
   const [followUpBusy, setFollowUpBusy] = createSignal(false)
-  const [orchestrationOpen, setOrchestrationOpen] = createSignal(false)
   const [pendingAgentOpenID, setPendingAgentOpenID] = createSignal<string>()
   const [backgroundTaskRecords, setBackgroundTaskRecords] = createSignal<BackgroundTaskRecord[]>([], {
     equals: samePolledRecords,
@@ -1008,7 +1036,7 @@ export default function NewLayout(props: ParentProps) {
   })
 
   createEffect(() => {
-    const open = parallelComposerOpen()
+    const open = surfaces.launcher.open()
     if (open && !parallelLauncherWasOpen) {
       parallelLauncherReturnFocus =
         globalThis.document?.activeElement instanceof HTMLElement ? globalThis.document.activeElement : undefined
@@ -1043,7 +1071,14 @@ export default function NewLayout(props: ParentProps) {
     if (browserAgentRoute() || parallelWorkspacesRoute()) return routeContextSessionID()
     return sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
   }
-  const activeDraftID = () => new URLSearchParams(location.search).get("draftId") ?? undefined
+  // A place (Settings, Vectorscope, the Agent Dashboard) covers the task the person came from; it does not leave it.
+  // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
+  const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
+  const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
+  const activeDraftID = () =>
+    new URLSearchParams(location.search).get("draftId") ??
+    (onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : null) ??
+    undefined
   const activeDraftDirectory = () => {
     const draftID = activeDraftID()
     if (!draftID) return ""
@@ -1052,6 +1087,11 @@ export default function NewLayout(props: ParentProps) {
     return draft.worktree || draft.directory
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
+  const coveredSessionID = () =>
+    onPlace()
+      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
+      : undefined
+  const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -1060,6 +1100,7 @@ export default function NewLayout(props: ParentProps) {
         routeProjectPath(),
         routeSessionDirectory(),
         activeDraftDirectory(),
+        coveredDirectory(),
         recentProjectPath(),
         lastProjectPath(),
       ].filter((path): path is string => isUsableProjectPath(path) && !isInternalProjectPath(path)),
@@ -1098,7 +1139,7 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const resolveTaskWorkspace = async () => {
-    const requestedSessionID = routeContextSessionID() || currentSessionID()
+    const requestedSessionID = activeTaskSessionID() || coveredSessionID() || ""
     const lineage = requestedSessionID
       ? await serverSync()
           .session.lineage.resolve(requestedSessionID)
@@ -1149,6 +1190,8 @@ export default function NewLayout(props: ParentProps) {
       promoteDraft: (draftID, sessionID) => {
         const draft = tabs.draft(draftID)
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
+        // Over a place nothing navigates: the place now covers the session that the draft became.
+        if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
       },
     })
 
@@ -1169,7 +1212,7 @@ export default function NewLayout(props: ParentProps) {
     )
     return {
       projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
-      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID(),
+      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
   const activeWorkspaceScope = () => ({
@@ -1182,10 +1225,10 @@ export default function NewLayout(props: ParentProps) {
   // time the panel opens. Undefined, and so off, when the file does not opt in or cannot be read.
   const [reviewEvidenceAsked, setReviewEvidenceAsked] = createSignal(false)
   createEffect(() => {
-    if (!pullRequestsOpen()) setReviewEvidenceAsked(false)
+    if (!surfaces.vectorscope.open()) setReviewEvidenceAsked(false)
   })
   const [reviewModelEvidence] = createResource(
-    () => (pullRequestsOpen() && reviewEvidenceAsked() ? activeWorkspaceScope().sourcePath : undefined),
+    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? activeWorkspaceScope().sourcePath : undefined),
     async (directory) => {
       const file = await Promise.resolve()
         .then(() =>
@@ -1238,21 +1281,19 @@ export default function NewLayout(props: ParentProps) {
     return parts[0] === "parallel-workspaces" && parts[1] === "swarm" ? parts[2] : undefined
   }
 
-  const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
-
   createEffect(() => {
     const path = location.pathname
     // Fullscreen workspaces must NOT be
     // recorded as the return target, or their own "Back" button would navigate
     // to the page you're already on. Cloud was missing here — that was the bug.
-    if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute()) return
+    if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute() || onPlace()) return
     setFullscreenReturnPath(path + (location.search ?? ""))
   })
 
   const closeFullscreenWorkspace = () => {
     setBrowserAgentOpen(false)
     setParallelOpen(false)
-    setParallelComposerOpen(false)
+    surfaces.launcher.hide()
     navigate(fullscreenReturnPath() || "/")
   }
 
@@ -1260,7 +1301,7 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]'),
+      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -1272,7 +1313,7 @@ export default function NewLayout(props: ParentProps) {
     typeof document !== "undefined" &&
     Boolean(
       document.querySelector(
-        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]',
+        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
       ),
     )
 
@@ -1290,7 +1331,7 @@ export default function NewLayout(props: ParentProps) {
       if (!missions?.length) return
       setParallelPrompt(missions.join("\n---\n"))
       openParallelWorkspaces()
-      setParallelComposerOpen(true)
+      surfaces.launcher.show()
     }
     globalThis.window?.addEventListener("vector:delegate-parallel", handleDelegateParallel)
     onCleanup(() => globalThis.window?.removeEventListener("vector:delegate-parallel", handleDelegateParallel))
@@ -1307,13 +1348,13 @@ export default function NewLayout(props: ParentProps) {
 
   const selectedSwarmRun = createMemo(() => swarmRuns().find((run) => run.id === swarmSelectedID()))
 
-  const mainTaskSessionID = () => routeContextSessionID() || currentSessionID()
+  const mainTaskSessionID = () => routeContextSessionID() || currentSessionID() || coveredSessionID()
   const activeAgentWorkspace = createMemo(() => {
     const routedWorkspace = routedParallelWorkspace()
     if (routedWorkspace) return routedWorkspace
     const sessionWorkspace = parallelRecords().find((record) => record.agentSessionId === currentSessionID())
     if (sessionWorkspace) return sessionWorkspace
-    if (!agentReviewOpen()) return undefined
+    if (!surfaces.review.open()) return undefined
     const selected = parallelRecords().find((record) => record.id === parallelSelectedID())
     return selected?.runtime === "vector" ? undefined : selected
   })
@@ -1322,13 +1363,15 @@ export default function NewLayout(props: ParentProps) {
     if (routedWorkspaceID) return routedWorkspaceID
     const sessionWorkspace = parallelRecords().find((record) => record.agentSessionId === currentSessionID())
     if (sessionWorkspace) return sessionWorkspace.id
-    if (agentReviewOpen()) return parallelSelectedID()
+    if (surfaces.review.open()) return parallelSelectedID()
     return undefined
   })
   createEffect(() => {
     const record = activeAgentWorkspace()
     if (!record) return
     if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) return
+    // Over a place the sheet closes and the place stays.
+    if (onPlace()) return surfaces.review.hide()
     void openMainAgent()
   })
   let loadedAgentTabOrderScope = ""
@@ -1656,7 +1699,7 @@ export default function NewLayout(props: ParentProps) {
           requestAnimationFrame(() => parallelPromptRef?.focus())
         }}
         onStarted={(started) => {
-          if (started.shown === "session") setParallelComposerOpen(false)
+          if (started.shown === "session") surfaces.launcher.hide()
           showToast({
             title: `${started.agent.name} started`,
             description:
@@ -1752,6 +1795,14 @@ export default function NewLayout(props: ParentProps) {
       })
       .catch(() => undefined)
   })
+
+  const leaveTeam = () => {
+    setParallelJoinTeamId(undefined)
+    setCollaborationAdoptedTeamID(undefined)
+    setCollaborationShape("all")
+    setCollaborationCoordinator(undefined)
+    setCollaborationLinks([])
+  }
 
   const swarmApi = () =>
     (
@@ -2018,8 +2069,8 @@ export default function NewLayout(props: ParentProps) {
     setSwarmSelectedID(undefined)
     setBackgroundTaskRecords([])
     setPendingAgentOpenID(undefined)
-    setAgentReviewOpen(false)
-    setOrchestrationOpen(false)
+    surfaces.review.hide()
+    surfaces.runs.hide()
     void loadParallelWorkspaces(scope)
   })
 
@@ -2030,7 +2081,7 @@ export default function NewLayout(props: ParentProps) {
       !parallelWorkspaceComposerAvailable({
         projectPath: activeProjectPath(),
         taskOpen: taskRoute(),
-        draftOpen: taskDraftRoute(),
+        draftOpen: taskDraftRoute() || (onPlace() && Boolean(activeDraftID())),
         returnTaskOpen: targetIsTask,
       })
     ) {
@@ -2046,11 +2097,11 @@ export default function NewLayout(props: ParentProps) {
     setParallelOpen(false)
     setParallelLaunchMode("agent")
     setParallelCompareRuntimes(false)
-    setParallelComposerOpen(true)
-    setOrchestrationOpen(false)
-    setAgentReviewOpen(false)
+    surfaces.launcher.show()
+    surfaces.runs.hide()
+    surfaces.review.hide()
     const scope = activeWorkspaceScope()
-    if (!taskConversationRoute() && targetIsTask) navigate(target)
+    if (!taskConversationRoute() && !onPlace() && targetIsTask) navigate(target)
     void loadParallelWorkspaces(scope)
   }
 
@@ -2322,7 +2373,7 @@ export default function NewLayout(props: ParentProps) {
     setParallelDetailTab("session")
     setParallelName("")
     setParallelPrompt("")
-    setParallelComposerOpen(false)
+    surfaces.launcher.hide()
     logParallelTimeline(
       records.length > 1 ? "Cross-runtime comparison created" : "Isolated agent created",
       "success",
@@ -2402,8 +2453,8 @@ export default function NewLayout(props: ParentProps) {
     setParallelSelectedID(undefined)
     setParallelName("")
     setParallelPrompt("")
-    setParallelComposerOpen(false)
-    setOrchestrationOpen(true)
+    surfaces.launcher.hide()
+    surfaces.runs.show()
     logParallelTimeline(
       "Multi-agent run launched",
       "running",
@@ -2411,6 +2462,11 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
+  const launchReady = () => {
+    if (parallelBusy() || !parallelPrompt().trim()) return false
+    if (parallelLaunchMode() === "swarm") return parallelModelOptions().length > 0
+    return parallelCompareRuntimes() ? readyComparisonRuntimes().length >= 2 : parallelRuntimeReady()
+  }
   const submitParallelLaunch = () => (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
 
   const openParallelWorkspace = async (record: ParallelWorkspaceRecord, view: ParallelWorkspaceView = "chat") => {
@@ -2418,12 +2474,12 @@ export default function NewLayout(props: ParentProps) {
     setSidePanelOpen(false)
     setBrowserAgentOpen(false)
     setParallelOpen(false)
-    setParallelComposerOpen(false)
+    surfaces.launcher.hide()
     setParallelSelectedID(record.id)
     setSwarmSelectedID(undefined)
     setParallelDetailTab("session")
-    setAgentReviewOpen(false)
-    setOrchestrationOpen(false)
+    surfaces.review.hide()
+    surfaces.runs.hide()
     if (record.mergeState !== "none" || ["merged", "discarded"].includes(record.status)) {
       showToast({
         title: "Agent workspace is closed",
@@ -2548,11 +2604,11 @@ export default function NewLayout(props: ParentProps) {
     setSidePanelOpen(false)
     setBrowserAgentOpen(false)
     setParallelOpen(false)
-    setParallelComposerOpen(false)
+    surfaces.launcher.hide()
     setParallelSelectedID(undefined)
     setSwarmSelectedID(run.id)
-    setAgentReviewOpen(false)
-    setOrchestrationOpen(true)
+    surfaces.review.hide()
+    surfaces.runs.show()
   }
 
   const openMainAgent = async () => {
@@ -2564,8 +2620,8 @@ export default function NewLayout(props: ParentProps) {
       })
       return
     }
-    setAgentReviewOpen(false)
-    setOrchestrationOpen(false)
+    surfaces.review.hide()
+    surfaces.runs.hide()
     const resolved = await serverSync()
       .session.lineage.resolve(sessionID)
       .catch(() => undefined)
@@ -2594,16 +2650,16 @@ export default function NewLayout(props: ParentProps) {
     }
     setParallelSelectedID(record.id)
     setSwarmSelectedID(undefined)
-    setParallelComposerOpen(false)
-    setOrchestrationOpen(false)
-    setAgentReviewOpen(true)
+    surfaces.launcher.hide()
+    surfaces.runs.hide()
+    surfaces.review.show()
     void refreshParallelWorkspace(record.id)
   }
 
   const openOrchestration = () => {
-    setParallelComposerOpen(false)
-    setAgentReviewOpen(false)
-    setOrchestrationOpen(true)
+    surfaces.launcher.hide()
+    surfaces.review.hide()
+    surfaces.runs.show()
     const current = swarmRuns().find((run) => isSwarmRunning(run) || run.status === "needs review") ?? swarmRuns()[0]
     setSwarmSelectedID(current?.id)
   }
@@ -3085,6 +3141,11 @@ export default function NewLayout(props: ParentProps) {
   const closeWorkspacePanel = () => {
     if (sessionCommandRegistered("vector.workspace-panel.close")) command.trigger("vector.workspace-panel.close")
   }
+  const openAgentDashboard = () => {
+    if (!hasDoor("agent-dashboard")) closeWorkspacePanel()
+    surfaces.dashboard.show()
+    void refreshTeamConversations()
+  }
   const [codespaceOpening, setCodespaceOpening] = createSignal(false)
 
   const waitForSessionCommand = (id: string, timeout = 8_000) =>
@@ -3249,6 +3310,9 @@ export default function NewLayout(props: ParentProps) {
     ))
   }
 
+  const openMcp = () => openDoor("connections", { rest: "mcp" }, () => void openMcpDialog())
+  const openPlugins = () => openDoor("connections", { rest: "plugins" }, () => void openPluginsDialog())
+
   const sessionEconomics = createSessionEconomics({
     client: (directory) => serverSDK().createClient({ directory }),
     working: (sessionID) => serverSync().session.data.session_working(sessionID),
@@ -3365,7 +3429,6 @@ export default function NewLayout(props: ParentProps) {
   }
 
   // ---- First-run onboarding ------------------------------------------------
-  const [onboardingOpen, setOnboardingOpen] = createSignal(false)
   const [onboardingFlags, setOnboardingFlags] = createSignal(readOnboardingFlags())
   const refreshOnboardingFlags = () => setOnboardingFlags(readOnboardingFlags())
   globalThis.window?.addEventListener(ONBOARDING_UPDATED_EVENT, refreshOnboardingFlags)
@@ -3402,7 +3465,7 @@ export default function NewLayout(props: ParentProps) {
               const account = platform.vectorAccount
               const status = await account?.status().catch(() => undefined)
               if (!account || status?.authenticated) {
-                setOnboardingOpen(false)
+                surfaces.gettingStarted.hide()
                 openProviderSettings()
                 return
               }
@@ -3416,7 +3479,7 @@ export default function NewLayout(props: ParentProps) {
             secondary: {
               label: "Use my own API key",
               onGo: () => {
-                setOnboardingOpen(false)
+                surfaces.gettingStarted.hide()
                 openProviderSettings()
               },
             },
@@ -3424,7 +3487,7 @@ export default function NewLayout(props: ParentProps) {
         : {
             cta: "Use my own API key",
             onGo: () => {
-              setOnboardingOpen(false)
+              surfaces.gettingStarted.hide()
               openProviderSettings()
             },
           }),
@@ -3436,7 +3499,7 @@ export default function NewLayout(props: ParentProps) {
       done: onboardingProjectDone(),
       cta: "Open",
       onGo: () => {
-        setOnboardingOpen(false)
+        surfaces.gettingStarted.hide()
         navigate("/code")
         showToast({
           title: "Open a repository",
@@ -3451,7 +3514,7 @@ export default function NewLayout(props: ParentProps) {
       done: Boolean(onboardingFlags().taskCompleted),
       cta: "Start",
       onGo: () => {
-        setOnboardingOpen(false)
+        surfaces.gettingStarted.hide()
         startTask()
         showToast({
           title: "Try a read-only first task",
@@ -3525,7 +3588,7 @@ export default function NewLayout(props: ParentProps) {
     setOnboardingFlag("tour")
     navigate("/")
     // Hand off to the progress timeline so first steps are visible right away.
-    setOnboardingOpen(true)
+    surfaces.gettingStarted.show()
   }
 
   const skipTour = () => {
@@ -3537,10 +3600,12 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const replayTour = () => {
-    setOnboardingOpen(false)
-    setTourStep(0)
-    navigate("/")
-    setTourOpen(true)
+    surfaces.gettingStarted.hide()
+    openDoor("walkthrough", { source: "replay" }, () => {
+      setTourStep(0)
+      navigate("/")
+      setTourOpen(true)
+    })
   }
 
   onMount(() => {
@@ -3552,58 +3617,38 @@ export default function NewLayout(props: ParentProps) {
     if (flags.tour || flags.dismissed || flags.taskCompleted) return
     // Activation is short and dismissible. The exhaustive spotlight tour is
     // still available from Getting started, but never takes over first launch.
-    setTimeout(() => setOnboardingOpen(true), 600)
+    // The redesign's first-run card belongs to its new Home (U14); it keeps the checklist under More. Settings can load later than
+    // the timer (desktop); until then the mirror of the last start answers.
+    setTimeout(() => {
+      if (settings.ready() ? signature() : readSignatureMirror()) return
+      surfaces.gettingStarted.show()
+    }, 600)
   })
 
   const closeOnboarding = () => {
-    setOnboardingOpen(false)
+    surfaces.gettingStarted.hide()
     setOnboardingFlag("dismissed")
   }
 
-  const openProviderSettings = () => {
-    closeWorkspacePanel()
-    void import("@/components/settings-v2/dialog-settings-v2").then((x) => {
-      dialog.show(() => (
-        <x.DialogSettings
-          section="providers"
-          repositoryPath={activeWorkspaceScope().sourcePath}
-          sessionDirectory={activeSessionDirectory()}
-        />
-      ))
+  // Settings: the place while the redesign has the page, else today's dialog at the tab that holds it.
+  const openSettingsPage = (page?: string, options?: { sessionDirectory: boolean }) =>
+    openDoor("settings", { rest: page }, () => {
+      const tab = settingsTab(page)
+      closeWorkspacePanel()
+      void import("@/components/settings-v2/dialog-settings-v2").then((x) => {
+        dialog.show(() => (
+          <x.DialogSettings
+            section={isSettingsTab(tab) ? tab : undefined}
+            repositoryPath={activeWorkspaceScope().sourcePath}
+            sessionDirectory={options?.sessionDirectory === false ? undefined : activeSessionDirectory()}
+          />
+        ))
+      })
     })
-  }
-
-  const openSettings = () => {
-    closeWorkspacePanel()
-    void import("@/components/settings-v2/dialog-settings-v2").then((x) => {
-      dialog.show(() => (
-        <x.DialogSettings
-          repositoryPath={activeWorkspaceScope().sourcePath}
-          sessionDirectory={activeSessionDirectory()}
-        />
-      ))
-    })
-  }
-
-  const openProjectTrustSettings = () => {
-    closeWorkspacePanel()
-    void import("@/components/settings-v2/dialog-settings-v2").then((x) => {
-      dialog.show(() => (
-        <x.DialogSettings
-          section="trust"
-          repositoryPath={activeWorkspaceScope().sourcePath}
-          sessionDirectory={activeSessionDirectory()}
-        />
-      ))
-    })
-  }
-
-  const openSettingsAt = (section: "account" | "about") => {
-    closeWorkspacePanel()
-    void import("@/components/settings-v2/dialog-settings-v2").then((x) => {
-      dialog.show(() => <x.DialogSettings section={section} repositoryPath={activeWorkspaceScope().sourcePath} />)
-    })
-  }
+  const openSettings = () => openSettingsPage()
+  const openProviderSettings = () => openSettingsPage("providers")
+  const openProjectTrustSettings = () => openSettingsPage("trust")
+  const openSettingsAt = (section: "account" | "about") => openSettingsPage(section, { sessionDirectory: false })
   const openAccountSettings = () => openSettingsAt("account")
 
   const activeParallelCount = createMemo(
@@ -3660,12 +3705,12 @@ export default function NewLayout(props: ParentProps) {
     if (cloudRoute()) {
       setBrowserAgentOpen(false)
       setParallelOpen(false)
-      setParallelComposerOpen(false)
+      surfaces.launcher.hide()
       return
     }
     setBrowserAgentOpen(false)
     setParallelOpen(false)
-    setParallelComposerOpen(false)
+    surfaces.launcher.hide()
     if (taskRoute()) return
     setToolsOpen(false)
     setSidePanelOpen(false)
@@ -3684,9 +3729,10 @@ export default function NewLayout(props: ParentProps) {
     if (
       !taskRoute() &&
       !parallelWorkspaceIDFromRoute() &&
-      !parallelComposerOpen() &&
-      !agentReviewOpen() &&
-      !orchestrationOpen()
+      !surfaces.launcher.open() &&
+      !surfaces.review.open() &&
+      !surfaces.runs.open() &&
+      !doorOpen("agent-dashboard")
     )
       return
     // A load can outlast a 500 ms tick, so ticks never stack.
@@ -3759,7 +3805,7 @@ export default function NewLayout(props: ParentProps) {
       setSidePanelOpen(false)
       setBrowserAgentOpen(false)
       setParallelOpen(false)
-      setParallelComposerOpen(false)
+      surfaces.launcher.hide()
       return
     }
     if (!event.shiftKey || event.key !== "Tab") return
@@ -4172,6 +4218,119 @@ export default function NewLayout(props: ParentProps) {
     confirm: confirmTwice,
     armed: (key) => armedAction() === key,
   })
+  // What the Pull Requests panel is given, and what Vectorscope reads from the bridge.
+  const reviewCallbacks: ShellBridge["review"] = {
+    get factoryLocal() {
+      return localReviewOpensChanges({
+        vectorscope: serverSync().globalConfig()?.experimental?.vectorscope,
+        runs: serverSync().capabilities().vectorscopeRuns,
+      })
+    },
+    get localReview() {
+      return serverSync().capabilities().vectorscopeRuns ||
+        (serverSync().capabilities().vectorscopeReviewMemoryControls &&
+          serverSync().globalConfig()?.experimental?.vectorscope === true)
+        ? () => (
+            <Suspense
+              fallback={
+                <p role="status" class="p-6">
+                  Loading local reviews…
+                </p>
+              }
+            >
+              <Show when={serverSync().capabilities().vectorscopeRuns}>
+                <LocalReviewPanel
+                  parentID={activeWorkspaceScope().parentSessionId}
+                  directory={activeWorkspaceScope().sourcePath}
+                />
+              </Show>
+              <Show
+                when={
+                  serverSync().capabilities().vectorscopeReviewMemoryControls &&
+                  serverSync().globalConfig()?.experimental?.vectorscope === true
+                }
+              >
+                <ReviewMemoryConnectedPanel directory={activeWorkspaceScope().sourcePath} />
+              </Show>
+            </Suspense>
+          )
+        : undefined
+    },
+    get localFix(): ShellBridge["review"]["localFix"] {
+      return localFixesMounted(serverSync().capabilities().vectorscopeLocalFixes, serverSync().globalConfig())
+        ? (input) => (
+            <Suspense
+              fallback={
+                <p role="status" class="p-4">
+                  Loading local fixes…
+                </p>
+              }
+            >
+              <LocalFixPanel
+                outcome={input.outcome()}
+                pr={input.pr()}
+                dismissed={input.dismissed()}
+                applied={input.applied()}
+                parentID={activeWorkspaceScope().parentSessionId}
+                directory={activeWorkspaceScope().sourcePath}
+              />
+            </Suspense>
+          )
+        : undefined
+    },
+    onReview: async (input) => {
+      // The review runs on the user's own project, as the read-only review agent under read-only session
+      // rules; another person's code is never opened as an instance.
+      const directory = activeWorkspaceScope().sourcePath
+      if (!directory) throw new Error("Open a repository before running a review.")
+      // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
+      // and the panel shows it live either way.
+      const parentID = activeWorkspaceScope().parentSessionId
+      const spend = trackReviewSpend((value) => input.onProgress?.({ type: "spend", ...value }))
+      const stop = serverSDK().event.listen((event) => spend.observe(event.details))
+      return runReview(
+        {
+          ...input,
+          directory,
+          ...(parentID?.startsWith("ses") ? { parentID } : {}),
+          onProgress: (progress) => {
+            if (progress.type === "session") spend.add(progress.sessionID, progress.costKind)
+            input.onProgress?.(progress)
+          },
+          catalog: reviewCatalog(byokProviders.connected()),
+          preferredModels: reviewModels(),
+        },
+        serverSDK().createClient({ directory, throwOnError: true }),
+      ).finally(stop)
+    },
+    onChanges: () => {
+      const directory = activeWorkspaceScope().sourcePath
+      return directory
+        ? workingTreeChanges(serverSDK().createClient({ directory, throwOnError: true }), directory)
+        : Promise.resolve(undefined)
+    },
+    automaticReviewModel: () => {
+      // Only the automatic-review set-up card asks for this; its first ask starts the review.json read above,
+      // outside the computation that asked.
+      if (!reviewEvidenceAsked()) queueMicrotask(() => setReviewEvidenceAsked(true))
+      return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
+    },
+    onApplyFix: (fix) => {
+      const directory = activeWorkspaceScope().sourcePath
+      if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
+      return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
+    },
+    onAskAgent: (text) =>
+      askAgent(text, (prompt) => {
+        const directory = activeWorkspaceScope().sourcePath
+        if (directory) tabs.newDraft({ server: server.key, directory }, prompt, { send: true })
+      }),
+  }
+
+  const onWorkspace = async (id: string, act: (record: ParallelWorkspaceRecord) => Promise<void>) => {
+    const record = parallelRecords().find((item) => item.id === id)
+    if (record) await act(record)
+  }
 
   provideShellBridge({
     parallelRecords,
@@ -4182,6 +4341,105 @@ export default function NewLayout(props: ParentProps) {
     projectName: projectDisplayName,
     macDesktop,
     update: { pending: updateAction.update, install: updateAction.install, runningAgents: updateAction.runningAgents },
+    workspaces: {
+      error: parallelError,
+      clearError: () => setParallelError(""),
+      busy: parallelBusy,
+      selected: selectedParallelWorkspace,
+      select: (id) => {
+        setParallelSelectedID(id)
+        setSwarmSelectedID(undefined)
+      },
+      refresh: refreshParallelWorkspace,
+      stop: stopParallelWorkspace,
+      merge: (id, message) =>
+        onWorkspace(id, (record) => mergeParallelWorkspace(record, false, message ? { message } : undefined)),
+      mergeSelection: (id, selection) =>
+        onWorkspace(id, (record) => mergeParallelWorkspaceSelection(record, selection)),
+      discard: (id) => onWorkspace(id, discardParallelWorkspace),
+      remove: (id) => onWorkspace(id, removeParallelWorkspace),
+      pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
+      mainDiff: async (id) => {
+        const record = parallelRecords().find((item) => item.id === id)
+        return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
+      },
+      draft: (id) => externalAgentFollowUpDraft(followUpDrafts(), id),
+      setDraft: (id, text) => setFollowUpDrafts((drafts) => withExternalAgentFollowUpDraft(drafts, id, text)),
+      sendDraft: sendWorkspaceFollowUp,
+      fix: tryWorkspaceFix,
+      sending: followUpBusy,
+      setModel: setWorkspaceRuntimeModel,
+    },
+    runs: {
+      selected: selectedSwarmRun,
+      select: (id) => {
+        setParallelSelectedID(undefined)
+        setSwarmSelectedID(id)
+      },
+      stopping: (id) => stoppingSwarms().has(id),
+      stop: stopSwarm,
+      resume: resumeSwarm,
+      merge: mergeSwarm,
+      mergeSelection: mergeSwarmSelection,
+      discard: discardSwarm,
+    },
+    launcher: {
+      mode: {
+        get: parallelLaunchMode,
+        set: (value) => {
+          setParallelLaunchMode(value)
+          if (value === "swarm") setParallelCompareRuntimes(false)
+        },
+      },
+      name: { get: parallelName, set: setParallelName },
+      prompt: { get: parallelPrompt, set: setParallelPrompt },
+      runtime: { get: parallelRuntime, set: setParallelRuntime },
+      runtimeLabel: parallelRuntimeLabel,
+      runtimeReady: parallelRuntimeReady,
+      hosts: hostLocallyRows,
+      checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
+      openHosts: openHostLocally,
+      providerReady: () => parallelModelOptions().length > 0,
+      model: parallelModelState,
+      hostModel: launchModelState,
+      compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
+      compareRuntimes: readyComparisonRuntimes,
+      strategy: { get: swarmStrategy, set: setSwarmStrategy },
+      maxAgents: { get: swarmMaxAgents, set: (value) => setSwarmMaxAgents(wholeAtLeast(String(value), 2)) },
+      concurrency: { get: swarmConcurrency, set: (value) => setSwarmConcurrency(wholeAtLeast(String(value), 1)) },
+      sharing: {
+        get: parallelTopology,
+        set: (value) => {
+          setParallelTopology(value)
+          if (value === "isolated") leaveTeam()
+        },
+      },
+      sharingAvailable: () => Boolean(agentTeamsApi()),
+      groups: openTeams,
+      group: {
+        get: parallelJoinTeamId,
+        set: (id) => {
+          const joined = openTeams().find((item) => item.id === id)
+          if (!joined) return leaveTeam()
+          setParallelJoinTeamId(joined.id)
+          setParallelTopology(joined.topology)
+        },
+      },
+      roster: collaborationRoster,
+      pairing: { get: collaborationShape, set: setCollaborationShape },
+      coordinator: { get: collaborationCoordinator, set: setCollaborationCoordinator },
+      links: { get: collaborationLinks, set: setCollaborationLinks },
+      total: launchTotal,
+      cores: machineCores,
+      canLaunch: launchReady,
+      launch: submitParallelLaunch,
+    },
+    conversations: { list: teamConversations, refresh: refreshTeamConversations },
+    review: reviewCallbacks,
+    repository: () => activeWorkspaceScope().sourcePath || undefined,
+    lastRepository: () => server.projects.last(),
+    sessionDirectory: () => activeSessionDirectory() || coveredDirectory() || undefined,
+    gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
       home: () => {
         setToolsOpen(false)
@@ -4190,29 +4448,53 @@ export default function NewLayout(props: ParentProps) {
         setParallelOpen(false)
         navigate("/")
       },
-      newSession: startTask,
-      find: () => command.show(),
+      newSession: (input) => {
+        const directory = activeWorkspaceScope().sourcePath
+        if (input?.worktree && directory) {
+          tabs.newDraft({ server: server.key, directory, worktree: input.worktree }, "")
+          return
+        }
+        startTask()
+      },
+      folder: () => {
+        const conn = server.current
+        if (!conn) return
+        pickDirectory({
+          server: conn,
+          title: language.t("vxs.tree.add.open"),
+          multiple: true,
+          onSelect: (result) => {
+            const directories = [result].flat().filter((item): item is string => typeof item === "string")
+            if (!directories[0]) return
+            const projects = global.ensureServerCtx(conn).projects
+            directories.forEach((directory) => projects.open(directory))
+            projects.touch(directories[0])
+            tabs.newDraft({ server: ServerConnection.key(conn), directory: directories[0] })
+          },
+        })
+      },
+      find: () => openDoor("palette", {}, command.show),
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,
       review: openAgentReviewByID,
       workspace: openAgentByID,
+      run: (id) => {
+        const run = swarmRuns().find((item) => item.id === id)
+        if (run) openSwarmRun(run)
+      },
       mainAgent: () => void openMainAgent(),
       agentMode: openAgentMode,
       codeEditor: vectorspace,
-      agentDashboard: () => {
-        closeWorkspacePanel()
-        setAgentDashboardOpen(true)
-        void refreshTeamConversations()
-      },
-      vectorscope: () => setPullRequestsOpen(true),
+      agentDashboard: openAgentDashboard,
+      vectorscope: () => surfaces.vectorscope.show(),
       browser: openPreviewPanel,
-      mcp: () => void openMcpDialog(),
-      plugins: () => void openPluginsDialog(),
-      help: () => setHelpPanelOpen(true),
-      reportBug: () => setReportBugOpen(true),
-      gettingStarted: () => setOnboardingOpen(true),
+      mcp: openMcp,
+      plugins: openPlugins,
+      help: () => surfaces.help.show(),
+      reportBug: () => surfaces.feedback.show(),
+      gettingStarted: () => surfaces.gettingStarted.show(),
       tour: replayTour,
-      settings: openSettings,
+      settings: openSettingsPage,
       account: openAccountSettings,
     },
   })
@@ -4347,19 +4629,19 @@ export default function NewLayout(props: ParentProps) {
         onSkip={skipTour}
       />
       <OnboardingProgress
-        open={onboardingOpen()}
+        open={surfaces.gettingStarted.today()}
         steps={onboardingSteps()}
         onReplayTour={replayTour}
         onClose={closeOnboarding}
       />
 
-      <Show when={parallelComposerOpen()}>
+      <Show when={surfaces.launcher.today()}>
         <div
           data-vector-agent-launcher-overlay
           class="fixed inset-0 z-[165] flex items-center justify-center p-5 backdrop-blur-[8px]"
           onPointerDown={(event) => {
             if (event.target !== event.currentTarget) return
-            setParallelComposerOpen(false)
+            surfaces.launcher.hide()
           }}
         >
           <form
@@ -4374,7 +4656,7 @@ export default function NewLayout(props: ParentProps) {
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault()
-                setParallelComposerOpen(false)
+                surfaces.launcher.hide()
                 return
               }
               if (event.key !== "Tab") return
@@ -4429,7 +4711,7 @@ export default function NewLayout(props: ParentProps) {
               <button
                 type="button"
                 class="vx-launcher__close grid size-8 place-items-center rounded-full text-white/42 transition hover:text-white"
-                onClick={() => setParallelComposerOpen(false)}
+                onClick={() => surfaces.launcher.hide()}
                 aria-label="Close agent launcher"
                 title="Close"
               >
@@ -4498,11 +4780,7 @@ export default function NewLayout(props: ParentProps) {
                       }}
                       onClick={() => {
                         setParallelTopology("isolated")
-                        setParallelJoinTeamId(undefined)
-                        setCollaborationAdoptedTeamID(undefined)
-                        setCollaborationShape("all")
-                        setCollaborationCoordinator(undefined)
-                        setCollaborationLinks([])
+                        leaveTeam()
                       }}
                     >
                       <span class="block text-[11px] font-semibold">Work alone</span>
@@ -4604,13 +4882,7 @@ export default function NewLayout(props: ParentProps) {
                               "border-[color:var(--vx-purple)]/55 text-white": !parallelJoinTeamId(),
                               "border-[color:var(--vx-line)] text-white/55": Boolean(parallelJoinTeamId()),
                             }}
-                            onClick={() => {
-                              setParallelJoinTeamId(undefined)
-                              setCollaborationAdoptedTeamID(undefined)
-                              setCollaborationShape("all")
-                              setCollaborationCoordinator(undefined)
-                              setCollaborationLinks([])
-                            }}
+                            onClick={leaveTeam}
                           >
                             New team
                           </button>
@@ -5143,22 +5415,14 @@ export default function NewLayout(props: ParentProps) {
                 <button
                   type="button"
                   class="vx-launcher__cancel h-9 rounded-full px-3.5 text-[12px] text-white/52 transition hover:text-white"
-                  onClick={() => setParallelComposerOpen(false)}
+                  onClick={() => surfaces.launcher.hide()}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   class="vx-launcher__submit h-9 rounded-full px-4 text-[12px] font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-45"
-                  disabled={
-                    parallelBusy() ||
-                    !parallelPrompt().trim() ||
-                    (parallelLaunchMode() === "agent"
-                      ? parallelCompareRuntimes()
-                        ? readyComparisonRuntimes().length < 2
-                        : !parallelRuntimeReady()
-                      : parallelModelOptions().length === 0)
-                  }
+                  disabled={!launchReady()}
                 >
                   {parallelBusy()
                     ? "Preparing..."
@@ -5174,7 +5438,7 @@ export default function NewLayout(props: ParentProps) {
         </div>
       </Show>
 
-      <Show when={agentReviewOpen() && selectedParallelWorkspace()}>
+      <Show when={surfaces.review.today() && selectedParallelWorkspace()}>
         {(selected) => {
           const record = () => selected()
           const stats = () => parallelDiffStats(record())
@@ -5187,7 +5451,7 @@ export default function NewLayout(props: ParentProps) {
             <div
               class="fixed inset-0 z-[160] flex justify-end bg-black/38 backdrop-blur-[2px]"
               onPointerDown={(event) => {
-                if (event.target === event.currentTarget) setAgentReviewOpen(false)
+                if (event.target === event.currentTarget) surfaces.review.hide()
               }}
             >
               <section class="flex h-full w-[min(900px,92vw)] flex-col border-l border-[color:var(--vx-line)] bg-[#202023] shadow-[-28px_0_90px_rgba(0,0,0,0.48)]">
@@ -5210,7 +5474,7 @@ export default function NewLayout(props: ParentProps) {
                   <button
                     type="button"
                     class="grid size-8 place-items-center rounded-[9px] text-white/42 transition hover:bg-white/[0.07] hover:text-white"
-                    onClick={() => setAgentReviewOpen(false)}
+                    onClick={() => surfaces.review.hide()}
                     aria-label="Close review"
                     title="Close"
                   >
@@ -5531,11 +5795,11 @@ export default function NewLayout(props: ParentProps) {
         }}
       </Show>
 
-      <Show when={orchestrationOpen()}>
+      <Show when={surfaces.runs.today()}>
         <div
           class="fixed inset-0 z-[158] flex justify-end bg-black/38 backdrop-blur-[2px]"
           onPointerDown={(event) => {
-            if (event.target === event.currentTarget) setOrchestrationOpen(false)
+            if (event.target === event.currentTarget) surfaces.runs.hide()
           }}
         >
           <section class="flex h-full w-[min(920px,94vw)] flex-col border-l border-[color:var(--vx-line)] bg-[#202023] shadow-[-28px_0_90px_rgba(0,0,0,0.48)]">
@@ -5552,8 +5816,8 @@ export default function NewLayout(props: ParentProps) {
                 class="h-8 rounded-[9px] bg-[color:var(--vx-purple)] px-3 text-[11.5px] font-semibold text-white transition hover:brightness-110"
                 onClick={() => {
                   setParallelLaunchMode("swarm")
-                  setOrchestrationOpen(false)
-                  setParallelComposerOpen(true)
+                  surfaces.runs.hide()
+                  surfaces.launcher.show()
                 }}
               >
                 New coordinated run
@@ -5561,7 +5825,7 @@ export default function NewLayout(props: ParentProps) {
               <button
                 type="button"
                 class="grid size-8 place-items-center rounded-[9px] text-white/42 transition hover:bg-white/[0.07] hover:text-white"
-                onClick={() => setOrchestrationOpen(false)}
+                onClick={() => surfaces.runs.hide()}
                 aria-label="Close orchestration"
                 title="Close"
               >
@@ -5625,7 +5889,7 @@ export default function NewLayout(props: ParentProps) {
                                     type="button"
                                     class="rounded-[7px] border border-[color:var(--vx-line)] px-2 py-1 text-[10px] font-medium text-white/62 transition hover:bg-white/[0.07] hover:text-white"
                                     onClick={() => {
-                                      setOrchestrationOpen(false)
+                                      surfaces.runs.hide()
                                       openAgentReviewByID(record.id)
                                     }}
                                   >
@@ -5849,7 +6113,7 @@ export default function NewLayout(props: ParentProps) {
                   class="grid size-8 place-items-center rounded-[9px] text-white/70 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-white/[0.06] hover:text-white"
                   title="Launch parallel work"
                   aria-label="Launch parallel work"
-                  onClick={() => setParallelComposerOpen(true)}
+                  onClick={() => surfaces.launcher.show()}
                 >
                   <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
                     <path
@@ -5883,13 +6147,13 @@ export default function NewLayout(props: ParentProps) {
                 />
               </label>
 
-              <Show when={parallelError() && !parallelComposerOpen()}>
+              <Show when={parallelError() && !surfaces.launcher.open()}>
                 <div class="mb-3 rounded-[12px] border border-rose-400/25 bg-rose-400/[0.08] px-3 py-2 text-[12px] leading-5 text-rose-200">
                   {parallelError()}
                 </div>
               </Show>
 
-              <Show when={parallelComposerOpen()}>
+              <Show when={surfaces.launcher.today()}>
                 <form
                   class="mb-4 rounded-[16px] border border-[color:var(--vx-line)] bg-white/[0.03] p-4"
                   onSubmit={(event) => {
@@ -5911,7 +6175,7 @@ export default function NewLayout(props: ParentProps) {
                     <button
                       type="button"
                       class="grid size-7 place-items-center rounded-[9px] text-white/50 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-white/[0.06] hover:text-white"
-                      onClick={() => setParallelComposerOpen(false)}
+                      onClick={() => surfaces.launcher.hide()}
                       title="Close launcher"
                       aria-label="Close launcher"
                     >
@@ -6147,7 +6411,7 @@ export default function NewLayout(props: ParentProps) {
                     <button
                       type="button"
                       class="mt-2 w-full rounded-[14px] border border-dashed border-[color:var(--vx-line)] px-4 py-5 text-left transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:border-[color:var(--vx-purple)]/40 hover:bg-[rgba(147,116,236,0.06)]"
-                      onClick={() => setParallelComposerOpen(true)}
+                      onClick={() => surfaces.launcher.show()}
                     >
                       <span class="block text-[13px] font-semibold text-white/75">No parallel work yet.</span>
                       <span class="mt-1 block text-[12px] leading-5 text-white/55">
@@ -6281,7 +6545,7 @@ export default function NewLayout(props: ParentProps) {
               <button
                 type="button"
                 class="flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-white/[0.06] text-sm font-medium text-white/78 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-white/[0.1] hover:text-white"
-                onClick={() => setParallelComposerOpen(true)}
+                onClick={() => surfaces.launcher.show()}
               >
                 <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
                   <path
@@ -6575,7 +6839,7 @@ export default function NewLayout(props: ParentProps) {
                     <button
                       type="button"
                       class="vx-pill mt-5 bg-[color:var(--vx-purple)] px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:brightness-110 active:scale-[0.985]"
-                      onClick={() => setParallelComposerOpen(true)}
+                      onClick={() => surfaces.launcher.show()}
                     >
                       Create chat with agent
                     </button>
@@ -7109,17 +7373,13 @@ export default function NewLayout(props: ParentProps) {
           }}
           onMoveWorkspace={moveAgentWorkspace}
           onCodeEditor={vectorspace}
-          onAgentDashboard={() => {
-            closeWorkspacePanel()
-            setAgentDashboardOpen(true)
-            void refreshTeamConversations()
-          }}
+          onAgentDashboard={openAgentDashboard}
           coordinatedRuns={{ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }}
           onCoordinatedRuns={openOrchestration}
-          onPullRequests={() => setPullRequestsOpen(true)}
+          onPullRequests={() => surfaces.vectorscope.show()}
           onBrowser={openPreviewPanel}
-          onMcp={() => void openMcpDialog()}
-          onPlugins={() => void openPluginsDialog()}
+          onMcp={openMcp}
+          onPlugins={openPlugins}
           onFind={() => {
             if (!taskRoute() || !sessionCommandRegistered("file.open")) {
               showToast({
@@ -7130,8 +7390,8 @@ export default function NewLayout(props: ParentProps) {
             }
             command.show()
           }}
-          onReportBug={() => setReportBugOpen(true)}
-          onGettingStarted={() => setHelpPanelOpen(true)}
+          onReportBug={() => surfaces.feedback.show()}
+          onGettingStarted={() => surfaces.help.show()}
           onSettings={openSettings}
           settingsKeybind={command.keybind("settings.open")}
           onAccount={openAccountSettings}
@@ -7141,127 +7401,24 @@ export default function NewLayout(props: ParentProps) {
         />
       </Show>
 
-      <DialogReportBug open={reportBugOpen()} onClose={() => setReportBugOpen(false)} />
+      <DialogReportBug open={surfaces.feedback.today()} onClose={() => surfaces.feedback.hide()} />
 
-      <HelpPanel open={helpPanelOpen()} onClose={() => setHelpPanelOpen(false)} />
+      <HelpPanel open={surfaces.help.today()} onClose={() => surfaces.help.hide()} />
 
       <PullRequests
-        open={pullRequestsOpen()}
+        open={surfaces.vectorscope.today()}
         projectPath={activeWorkspaceScope().sourcePath}
-        onClose={() => setPullRequestsOpen(false)}
-        factoryLocal={localReviewOpensChanges({
-          vectorscope: serverSync().globalConfig()?.experimental?.vectorscope,
-          runs: serverSync().capabilities().vectorscopeRuns,
-        })}
-        localReview={
-          serverSync().capabilities().vectorscopeRuns ||
-          (serverSync().capabilities().vectorscopeReviewMemoryControls &&
-            serverSync().globalConfig()?.experimental?.vectorscope === true)
-            ? () => (
-                <Suspense
-                  fallback={
-                    <p role="status" class="p-6">
-                      Loading local reviews…
-                    </p>
-                  }
-                >
-                  <Show when={serverSync().capabilities().vectorscopeRuns}>
-                    <LocalReviewPanel
-                      parentID={activeWorkspaceScope().parentSessionId}
-                      directory={activeWorkspaceScope().sourcePath}
-                    />
-                  </Show>
-                  <Show
-                    when={
-                      serverSync().capabilities().vectorscopeReviewMemoryControls &&
-                      serverSync().globalConfig()?.experimental?.vectorscope === true
-                    }
-                  >
-                    <ReviewMemoryConnectedPanel directory={activeWorkspaceScope().sourcePath} />
-                  </Show>
-                </Suspense>
-              )
-            : undefined
-        }
-        localFix={
-          localFixesMounted(serverSync().capabilities().vectorscopeLocalFixes, serverSync().globalConfig())
-            ? (input) => (
-                <Suspense
-                  fallback={
-                    <p role="status" class="p-4">
-                      Loading local fixes…
-                    </p>
-                  }
-                >
-                  <LocalFixPanel
-                    outcome={input.outcome()}
-                    pr={input.pr()}
-                    dismissed={input.dismissed()}
-                    applied={input.applied()}
-                    parentID={activeWorkspaceScope().parentSessionId}
-                    directory={activeWorkspaceScope().sourcePath}
-                  />
-                </Suspense>
-              )
-            : undefined
-        }
-        onReview={async (input) => {
-          // The review runs on the user's own project, as the read-only review agent under read-only session
-          // rules; another person's code is never opened as an instance.
-          const directory = activeWorkspaceScope().sourcePath
-          if (!directory) throw new Error("Open a repository before running a review.")
-          // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
-          // and the panel shows it live either way.
-          const parentID = activeWorkspaceScope().parentSessionId
-          const spend = trackReviewSpend((value) => input.onProgress?.({ type: "spend", ...value }))
-          const stop = serverSDK().event.listen((event) => spend.observe(event.details))
-          return runReview(
-            {
-              ...input,
-              directory,
-              ...(parentID?.startsWith("ses") ? { parentID } : {}),
-              onProgress: (progress) => {
-                if (progress.type === "session") spend.add(progress.sessionID, progress.costKind)
-                input.onProgress?.(progress)
-              },
-              catalog: reviewCatalog(byokProviders.connected()),
-              preferredModels: reviewModels(),
-            },
-            serverSDK().createClient({ directory, throwOnError: true }),
-          ).finally(stop)
-        }}
-        onChanges={() => {
-          const directory = activeWorkspaceScope().sourcePath
-          return directory
-            ? workingTreeChanges(serverSDK().createClient({ directory, throwOnError: true }), directory)
-            : Promise.resolve(undefined)
-        }}
-        automaticReviewModel={() => {
-          // Only the automatic-review set-up card asks for this; its first ask starts the review.json read above,
-          // outside the computation that asked.
-          if (!reviewEvidenceAsked()) queueMicrotask(() => setReviewEvidenceAsked(true))
-          return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
-        }}
-        onApplyFix={(fix) => {
-          const directory = activeWorkspaceScope().sourcePath
-          if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
-          return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
-        }}
-        onAskAgent={(text) =>
-          askAgent(text, (prompt) => {
-            const directory = activeWorkspaceScope().sourcePath
-            if (directory) tabs.newDraft({ server: server.key, directory }, prompt, { send: true })
-          })
-        }
+        onClose={() => surfaces.vectorscope.hide()}
+        {...reviewCallbacks}
       />
 
       <AgentDashboard
-        open={agentDashboardOpen()}
+        open={surfaces.dashboard.today()}
         agents={parallelRecords()}
         conversations={teamConversations()}
-        onClose={() => setAgentDashboardOpen(false)}
+        onClose={() => surfaces.dashboard.hide()}
         onOpenAgent={(id) => {
-          setAgentDashboardOpen(false)
+          surfaces.dashboard.hide()
           openAgentByID(id)
         }}
       />
@@ -7407,8 +7564,8 @@ export default function NewLayout(props: ParentProps) {
               type="button"
               data-vector-nav-item
               class="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] transition hover:bg-white/[0.06] hover:text-white"
-              classList={{ "bg-white/[0.08] text-white": onboardingOpen() }}
-              onClick={() => setOnboardingOpen(true)}
+              classList={{ "bg-white/[0.08] text-white": surfaces.gettingStarted.open() }}
+              onClick={() => surfaces.gettingStarted.show()}
             >
               <span
                 class="grid size-4 shrink-0 place-items-center rounded-full text-[8.5px] font-bold text-white"
@@ -7434,7 +7591,7 @@ export default function NewLayout(props: ParentProps) {
               type="button"
               data-vector-nav-item
               class="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] transition hover:bg-white/[0.06] hover:text-white"
-              onClick={() => void openMcpDialog()}
+              onClick={openMcp}
             >
               <svg viewBox="0 0 16 16" class="size-4 shrink-0" aria-hidden="true">
                 <path
@@ -7452,7 +7609,7 @@ export default function NewLayout(props: ParentProps) {
               type="button"
               data-vector-nav-item
               class="mt-1 flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] transition hover:bg-white/[0.06] hover:text-white"
-              onClick={() => void openPluginsDialog()}
+              onClick={openPlugins}
             >
               <svg viewBox="0 0 16 16" class="size-4 shrink-0" aria-hidden="true">
                 <path
@@ -7656,11 +7813,11 @@ export default function NewLayout(props: ParentProps) {
                 Trust and integrations
               </h3>
               <div class="space-y-1">
-                <button type="button" class="vector-engineering-row" onClick={() => void openMcpDialog()}>
+                <button type="button" class="vector-engineering-row" onClick={openMcp}>
                   <span>MCP servers</span>
                   <small>Repository tool connections</small>
                 </button>
-                <button type="button" class="vector-engineering-row" onClick={() => void openPluginsDialog()}>
+                <button type="button" class="vector-engineering-row" onClick={openPlugins}>
                   <span>Plugins</span>
                   <small>GitHub, Linear, Sentry & more</small>
                 </button>
@@ -7834,7 +7991,9 @@ export default function NewLayout(props: ParentProps) {
       </Show>
 
       {import.meta.env.DEV && <DebugBar inline />}
-      <ToastRegion v2 />
+      <Show when={!signature()}>
+        <ToastRegion v2 />
+      </Show>
     </div>
   )
 }

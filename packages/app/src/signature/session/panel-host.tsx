@@ -9,14 +9,16 @@
 import { createSortable, SortableProvider } from "@thisbeyond/solid-dnd"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsMenu, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, For, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, For, onCleanup, Show, type JSX } from "solid-js"
 import { formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
-import { PaneGlyph, PanelsMenuContent, usePanelsMenu } from "../header/panels-button"
+import { PaneBadge, PaneGlyph, PanelsMenuContent, usePanelsMenu, useSidePanelState } from "../header/panels-button"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
-import type { PanelDefinition } from "../registry/panels"
+import { LEGACY_PANEL_IDS, panelCommand, type PanelDefinition } from "../registry/panels"
+import { setPanelFacts } from "./panel-slots"
 import { panelStripKind, type PanelStripKind } from "./panel-strip"
 
 type Session = PanelContext["session"]
@@ -169,6 +171,8 @@ export function SignaturePanelStrip(props: {
   const language = useLanguage()
   const ctx = usePanelContext(props.session)
   const kind = createMemo(() => panelStripKind(props.panes))
+  createEffect(() => setPanelFacts("changes", props.count))
+  onCleanup(() => setPanelFacts("changes", undefined))
   // Chips stand in the registry's order, the order the Panels menu lists the panes in.
   const defs = createMemo(() =>
     props.panes.flatMap((id) => panels.get(id) ?? []).toSorted((a, b) => a.order - b.order),
@@ -226,9 +230,7 @@ export function SignaturePanelStrip(props: {
                 </Show>
               </span>
               {ctx.t(panel.label)}
-              <Show when={panel.id === "review" && props.count !== undefined}>
-                <span data-slot="count">{props.count}</span>
-              </Show>
+              <PaneBadge badge={panel.badge?.(ctx)} />
             </Chip>
           )}
         </For>
@@ -284,26 +286,32 @@ export function SignaturePanelBody(props: { active: string; session: () => Sessi
 }
 
 /**
- * The panes' shortcuts (⌥⌘2 opens Browser), registered while the session's side panel is mounted. Changes keeps
- * today's `review.toggle`, so it is left out. The commands stay out of the palette: the Panels menu and today's
- * commands already list the panes.
+ * A command per pane this session can open (`panels.open.<id>`), registered while the session's side panel is mounted;
+ * `ctx.openPanel(id)` runs it from anywhere. A key or ⌘K hides the side panel when the pane is already on show; "/" and
+ * code only open it. Today's panes stay out of ⌘K, which has their own commands, and Changes keeps its key on
+ * `review.toggle`.
  */
 export function SignaturePanelShortcuts(props: { session: () => Session; open(id: string): void }) {
   const command = useCommand()
   const language = useLanguage()
+  const layout = useSessionLayout()
+  const state = useSidePanelState()
   const ctx = usePanelContext(props.session)
   command.register("vector-signature-panes", () =>
-    panels
-      .openable(ctx)
-      .filter((panel) => panel.shortcut && panel.id !== "review")
-      .map((panel) => ({
-        id: `panels.open.${panel.id}`,
-        title: ctx.t(panel.label),
-        category: language.t("vxs.frame.group.navigation"),
-        keybind: panel.shortcut,
-        hidden: true,
-        onSelect: () => props.open(panel.id),
-      })),
+    panels.openable(ctx).map((panel) => ({
+      id: panelCommand(panel.id),
+      title: language.t("vxs.panels.toggle", { pane: ctx.t(panel.label) }),
+      category: language.t("vxs.frame.group.navigation"),
+      keybind: panel.id === "review" ? undefined : panel.shortcut,
+      hidden: LEGACY_PANEL_IDS.some((id) => id === panel.id),
+      onSelect: (source) => {
+        const now = state()
+        if ((source === "keybind" || source === "palette") && now.open && now.active === panel.id)
+          return layout.view().reviewPanel.close()
+        props.open(panel.id)
+        panel.onCommand?.(ctx, source)
+      },
+    })),
   )
   return null
 }

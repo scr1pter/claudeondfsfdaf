@@ -49,3 +49,7 @@ docs/benchmarks/agentic-heavy-v1/additional-round-qualification/financial-only.d
 /docs/benchmarks/agentic-heavy-v1/foundry-nav-v2/OVERLAY.md -text
 /docs/benchmarks/agentic-heavy-v1/foundry-nav-v2/materialize.py -text
 /docs/benchmarks/agentic-heavy-v1/foundry-nav-v2/qualify.py -text
+
+# Append-only lists of the redesign: every unit adds its own line at the end, so a merge keeps both sides.
+/packages/app/src/signature/i18n/index.ts merge=union
+/packages/app/src/signature/styles.css merge=union
