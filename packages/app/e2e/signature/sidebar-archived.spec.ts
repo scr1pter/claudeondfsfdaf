@@ -651,14 +651,50 @@ test("a failed read is said when the switch is pressed", async ({ page }) => {
   await expect(page.getByText("Could not read the archived sessions. Try again.")).toBeVisible()
 })
 
-test("a folder that never answers hides no other, and is not complained about", async ({ page }) => {
+const UNREAD = "Could not read the archived sessions. Try again."
+const site = projects[3]!.directory
+
+test("a repository that does not answer is said, hides no other and is read again when it is opened", async ({ page }) => {
   const server = archiveServer()
-  server.state.missing = projects[3]!.directory
+  server.state.missing = site
+  await open(page, server, {})
+  await showArchived(page)
+  await expect(page.getByText(UNREAD)).toBeVisible()
+  await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
+  // Once more after a pause, then no more on its own.
+  await expect.poll(() => server.reads.filter((folder) => folder === site).length, { timeout: 8_000 }).toBe(2)
+  await page.waitForTimeout(1000)
+  server.state.missing = ""
+  await page.keyboard.press("Escape")
+  await page.locator(`[data-vxs-key="${site}"] [data-component="vxs-tree-project"]`).click()
+  await expect(row(page, SITE.id)).toHaveCount(1)
+  // The others were read once.
+  expect(server.reads.filter((folder) => folder === projects[0]!.directory)).toHaveLength(1)
+})
+
+test("a read that failed as the window opened is made up for, and only said when it fails again", async ({ page }) => {
+  const server = archiveServer()
+  server.state.failList = true
+  await open(page, server)
+  await expect.poll(() => server.reads.length).toBeGreaterThan(0)
+  await expect(page.getByText(UNREAD)).toHaveCount(0)
+  await expect(page.getByText(UNREAD)).toBeVisible({ timeout: 8_000 })
+  server.state.failList = false
+  await page.reload()
+  await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
+})
+
+test("an extra worktree folder that never answers is not complained about", async ({ page }) => {
+  const server = archiveServer()
+  const gone = `${projects[0]!.directory}-gone`
+  server.worktrees.push(gone)
+  server.state.missing = gone
   await open(page, server, {})
   await showArchived(page)
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
-  await page.waitForTimeout(300)
-  await expect(page.getByText("Could not read the archived sessions. Try again.")).toHaveCount(0)
+  await expect.poll(() => server.reads.filter((folder) => folder === gone).length, { timeout: 8_000 }).toBe(2)
+  await page.waitForTimeout(500)
+  await expect(page.getByText(UNREAD)).toHaveCount(0)
 })
 
 test("a new connection reads an unfolded repository again; a failed read offers Show N more once more", async ({

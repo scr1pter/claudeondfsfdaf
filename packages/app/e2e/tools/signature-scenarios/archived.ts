@@ -51,6 +51,10 @@ export function archiveServer() {
   // The open questions of vector's sessions, for a window that is opened or reloaded.
   const questions: { sessionID: string }[] = []
   const state = { fail: false, hold: false, holdList: false, failList: false, quiet: false, missing: "" }
+  /** The folders whose archived sessions were asked for. */
+  const reads: string[] = []
+  /** The vector repository's extra worktree folders. */
+  const worktrees: string[] = []
   const send = (type: string, directory: string, properties: object) =>
     log.push({ directory, payload: { type, properties } })
 
@@ -72,6 +76,8 @@ export function archiveServer() {
     setup,
     sessions,
     writes,
+    reads,
+    worktrees,
     state,
     /** Lets the answers go that `hold` and `holdList` keep back. */
     release: () => held.splice(0).forEach((go) => go()),
@@ -111,6 +117,7 @@ export function archiveServer() {
         // The session list sends archived sessions too; the app leaves them out.
         const rows = [...sessions.values()].filter((row) => !directory || row.directory === directory)
         if (!url.pathname.endsWith("/experimental/session")) return json(route, rows)
+        if (directory && url.searchParams.get("archived") === "true") reads.push(directory)
         if (state.failList || (directory && directory === state.missing)) return json(route, { message: "No" }, 500)
         const cursor = Number(url.searchParams.get("cursor") ?? Infinity)
         const body = rows
@@ -119,6 +126,21 @@ export function archiveServer() {
           .sort((a, b) => b.time.updated - a.time.updated)
           .slice(0, Number(url.searchParams.get("limit") ?? 100))
         return state.holdList ? wait().then(() => json(route, body)) : json(route, body)
+      })
+      await page.route(/\/project(?:\?|$)/, (route) => {
+        if (!request(route) || !worktrees.length) return route.fallback()
+        const time = { created: minutes(10_000), updated: minutes(10_000) }
+        return json(
+          route,
+          projects.map((item, index) => ({
+            id: item.id,
+            worktree: item.directory,
+            vcs: "git",
+            name: item.name,
+            time,
+            sandboxes: index ? [] : worktrees,
+          })),
+        )
       })
       await page.route(/\/question(?:\?|$)/, (route) => {
         if (!request(route)) return route.fallback()

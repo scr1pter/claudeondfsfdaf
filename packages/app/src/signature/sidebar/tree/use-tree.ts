@@ -97,6 +97,11 @@ const [stripOpen, setStripOpen] = createSignal(true)
 // they are, also once the sidebar was closed and opened.
 const [restored, setRestored] = createSignal<ReadonlyMap<string, string>>(new Map())
 
+/** How long after an archived list could not be read it is asked for once more. */
+const RETRY_MS = 5_000
+// The repositories of which that was said without anybody asking for it, each with its server: once per window.
+const told = new Set<string>()
+
 const errorMessage = (error: unknown) => {
   if (!error || typeof error !== "object" || !("data" in error)) return
   const data = error.data
@@ -219,9 +224,10 @@ export function useTree(options: { archived?: boolean } = {}) {
         }),
     ).catch(() => undefined)
     reading.delete(changed)
-    if (!rows) return false
     // Another server is selected now: these are not its sessions.
-    if (sdk !== serverSDK() || turn < (merged.get(key) ?? 0)) return true
+    if (sdk !== serverSDK()) return true
+    if (!rows) return false
+    if (turn < (merged.get(key) ?? 0)) return true
     merged.set(key, turn)
     batch(() => merge(rows, changed))
     return true
@@ -233,16 +239,31 @@ export function useTree(options: { archived?: boolean } = {}) {
       setRestored((ids) => new Map([...ids, [session.id, server.key]]))
     })
 
-  const folders = createMemo(() =>
-    layout.projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]),
-  )
-  // The folders read since "Show archived" came on or the connection came back.
+  const foldersOf = (project: { worktree: string; sandboxes?: string[] }) => [
+    project.worktree,
+    ...(project.sandboxes ?? []),
+  ]
+  const folders = () => layout.projects.list().flatMap(foldersOf)
+  // The folders read since "Show archived" came on, and those whose read failed. A failed one is read once more after a
+  // pause, and again when its repository is opened.
   const asked = new Set<string>()
-  // "Show archived" was just pressed: only then is a failed read worth a message.
+  const missed = new Set<string>()
+  let retry: ReturnType<typeof setTimeout> | undefined
+  // "Show archived" was just pressed.
   let pressed = false
-  const readArchived = async (directories: string[]) => {
-    const say = pressed
-    pressed = false
+  const forget = () => {
+    asked.clear()
+    missed.clear()
+    clearTimeout(retry)
+  }
+  let gone = false
+  onCleanup(() => {
+    gone = true
+    forget()
+  })
+  /** `by`: who wants to know. A person hears at once that it failed, else it is said when the second try failed too. */
+  const readArchived = async (directories: string[], by: "person" | "app" | "retry") => {
+    const sdk = serverSDK()
     const done = await Promise.all(
       directories.map((directory) =>
         readFolder(directory, true, (rows, changed) => {
@@ -251,8 +272,38 @@ export function useTree(options: { archived?: boolean } = {}) {
         }),
       ),
     )
-    // A folder that was moved or deleted never answers, and the server does not say so: worth a word only when none does.
-    if (say && !done.includes(true)) showToast({ variant: "error", title: language.t("vxs.tree.view.archivedFailed") })
+    if (gone || sdk !== serverSDK()) return
+    const left = directories.filter((_, index) => !done[index])
+    directories
+      .filter((directory) => !left.includes(directory))
+      .forEach((directory) => {
+        missed.delete(directory)
+        if (view().archived) asked.add(directory)
+      })
+    left.forEach((directory) => {
+      asked.delete(directory)
+      missed.add(directory)
+    })
+    // An extra worktree folder may be long gone, and the server does not say so. Only a listed repository is worth a word.
+    const failed = layout.projects
+      .list()
+      .map((project) => project.worktree)
+      .filter((directory) => left.includes(directory))
+      .filter((directory) => by === "person" || (by === "retry" && !told.has(`${server.key}\n${directory}`)))
+    if (view().archived && failed.length) {
+      failed.forEach((directory) => told.add(`${server.key}\n${directory}`))
+      showToast({ variant: "error", title: language.t("vxs.tree.view.archivedFailed") })
+    }
+    if (by === "retry" || !left.length) return
+    clearTimeout(retry)
+    retry = setTimeout(
+      () =>
+        void readArchived(
+          [...missed].filter((directory) => !asked.has(directory)),
+          "retry",
+        ),
+      RETRY_MS,
+    )
   }
 
   // The repositories "Show N more" was pressed for.
@@ -280,7 +331,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     })
     unfolded().forEach((directory) => void readOlder(directory))
     // Also with "Show archived" off: a session archived meanwhile would stay in the list.
-    if (options.archived !== false) void readArchived(folders())
+    if (options.archived !== false) void readArchived(folders(), "app")
   }
 
   createEffect(() => {
@@ -314,19 +365,31 @@ export function useTree(options: { archived?: boolean } = {}) {
     )
     onCleanup(() =>
       batch(() => {
-        asked.clear()
+        forget()
         patch(Object.fromEntries(Object.keys(read).map((id) => [id, undefined])))
         setComplete([])
         setUnfolded([])
       }),
     )
   })
+  let opened: string[] = []
   createEffect(() => {
     serverSDK()
-    if (options.archived === false || !view().archived) return asked.clear()
-    const next = folders().filter((directory) => !asked.has(directory))
+    const list = layout.projects.list()
+    const before = opened
+    opened = list.filter((project) => project.expanded).map((project) => project.worktree)
+    if (options.archived === false || !view().archived) return forget()
+    // Which folders still need a read, or had one that failed and were opened since.
+    const fresh = list.flatMap(foldersOf).filter((directory) => !asked.has(directory) && !missed.has(directory))
+    const again = list
+      .filter((project) => project.expanded && !before.includes(project.worktree))
+      .flatMap(foldersOf)
+      .filter((directory) => missed.has(directory) && !asked.has(directory))
+    const person = pressed || again.length > 0
+    pressed = false
+    const next = [...fresh, ...again]
     next.forEach((directory) => asked.add(directory))
-    if (next.length) untrack(() => void readArchived(next))
+    if (next.length) untrack(() => void readArchived(next, person ? "person" : "app"))
   })
 
   // The app's list is not read again after the connection was down; the archived sessions are, so that copy is newer.
