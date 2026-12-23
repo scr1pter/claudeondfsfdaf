@@ -83,6 +83,7 @@ function fixture(
 ) {
   const calls = { bridges: 0, spawns: 0, checks: 0, probes: 0 }
   const store = new Map<string, unknown>()
+  const consent = { gone: false }
   if (overrides.prefs) store.set("computer", overrides.prefs)
   const captured: { start?: Parameters<NonNullable<Deps["startBridge"]>>[0] } = {}
   const helper = new ComputerHelper({
@@ -119,8 +120,8 @@ function fixture(
       return { ...BRIDGE, stop: async () => {} }
     },
     helper,
-    openSettings: (policy) =>
-      createComputerSettings({
+    openSettings: async (policy) => {
+      const settings = await createComputerSettings({
         store: {
           get: (key) => store.get(key),
           set: (key, value) => void store.set(key, value),
@@ -130,7 +131,14 @@ function fixture(
         files: { read: async () => undefined, write: async () => {} },
         policy,
         platform: overrides.platform === "win32" ? "win32" : "darwin",
-      }),
+      })
+      const get = settings.get
+      settings.get = () => {
+        const now = get()
+        return consent.gone ? { ...now, prefs: { ...now.prefs, consentedAt: undefined } } : now
+      }
+      return settings
+    },
     promptStore: { get: () => undefined, set: () => {} },
     systemPreferences: { getMediaAccessStatus: () => "not-determined", isTrustedAccessibilityClient: () => false },
     openExternal: async () => {},
@@ -152,6 +160,8 @@ function fixture(
   return {
     calls,
     captured,
+    /** As when the saved consent is gone, without a task noticing. */
+    withdraw: () => void (consent.gone = true),
     async start() {
       const runtime = await startComputer(deps)
       runtimes.push(runtime)
@@ -663,6 +673,43 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       await f.runtime.service.recheck()
       expect(f.launches.tried).toBe(tried)
       expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    })
+  })
+
+  test("after a crash, no way of asking starts a helper against the company's policy or without consent", async () => {
+    for (const without of ["policy", "consent"] as const) {
+      const company = { enabled: true }
+      await holding({ policy: { get: () => ({ ...defaultPolicy(), ...company }) } }, async (f) => {
+        f.crash()
+        await settled(() => !f.runtime.service.state().holder)
+        if (without === "policy") company.enabled = false
+        if (without === "consent") f.withdraw()
+        const { prefs, policy } = f.runtime.service.prefs()
+        expect([policy.enabled, !!prefs.consentedAt]).toEqual([without === "consent", without === "policy"])
+        const tried = f.launches.tried
+        await expect(f.runtime.service.inputSetup!("start")).rejects.toThrow()
+        await expect(f.runtime.service.command("resume")).rejects.toThrow("Calibrate")
+        await f.runtime.service.recheck()
+        expect(f.launches.tried).toBe(tried)
+      })
+    }
+  })
+
+  test("a late Resume after the task ended starts nothing, and a failed Check again counts once", async () => {
+    await holding({}, async (f) => {
+      f.crash()
+      await settled(() => !f.runtime.service.state().holder)
+      const tried = f.launches.tried
+      f.launches.fail = 3
+      await f.runtime.service.recheck()
+      const after = f.launches.tried
+      expect(after - tried).toBe(1)
+      f.launches.fail = 0
+      // Only the person's next answer starts it: reading the app list does not.
+      await expect(f.runtime.service.apps()).rejects.toThrow("Resume is required")
+      expect(f.launches.tried).toBe(after)
+      await expect(f.runtime.service.command("resume")).rejects.toThrow("Calibrate")
+      await expect(f.runtime.service.apps()).rejects.toThrow("Resume is required")
     })
   })
 
