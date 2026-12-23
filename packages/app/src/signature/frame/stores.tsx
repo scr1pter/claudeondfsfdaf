@@ -99,6 +99,11 @@ export function useShellSidebar() {
     column: () => sidebarColumnWidth({ mode: mode(), width: width() }),
     setMode: (mode: SidebarMode) => set(mode === "expanded" ? { mode } : { mode, collapsed: mode }),
     setWidth: (width: number) => set({ width: clampSidebarWidth(width) }),
+    /** What the toggle collapses to: Settings › Appearance, "When the sidebar is hidden". */
+    collapsed: (): "rail" | "hidden" => (store().collapsed === "rail" ? "rail" : "hidden"),
+    /** A sidebar that is collapsed now changes to the choice right away. */
+    setCollapsed: (collapsed: "rail" | "hidden") =>
+      set(stored() === "expanded" ? { collapsed } : { collapsed, mode: collapsed }),
     toggle: () =>
       set(toggledSidebar({ mode: store().mode, collapsed: store().collapsed === "rail" ? "rail" : "hidden" })),
     /** True from the resize handle's press to its release or cancel. */
