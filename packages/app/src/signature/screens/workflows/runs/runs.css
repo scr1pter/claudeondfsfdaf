@@ -1134,6 +1134,11 @@ html[data-shell="signature"] .vxs-launcher [data-part="host"]:is(:hover, :focus-
   }
 }
 
+html[data-shell="signature"] .vxs-runs [data-part="run-actions"] [aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* Focus: rows inside a frame carry data-focus-ring="inset" (base-overrides.css); the rest draw the ring outside. */
 html[data-shell="signature"] .vxs-runs :is([data-part="link"], [data-part="workspace-review"]):focus-visible,
 html[data-shell="signature"]

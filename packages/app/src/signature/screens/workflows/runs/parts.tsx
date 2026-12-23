@@ -1,11 +1,34 @@
 // Small pieces the coordinated runs drawer and the agent launcher share: radio rows and segments the board draws, the
 // switch, the state glyphs and the model chip.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { For, Match, Show, Switch, type JSX } from "solid-js"
+import { createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { useModels } from "@/context/models"
 import { useFrameContext } from "../../../frame/frame-context"
 import type { Tone } from "./model"
+
+const [kept, setKept] = createSignal("")
+
+/**
+ * What went wrong, for the drawer and the launcher. NewLayout reloads the workspaces every 1.5 s and empties its error
+ * first, so what the person's own action answered is kept here until they act again.
+ */
+export function useWorkspaceError() {
+  const workspaces = useFrameContext().bridge.workspaces
+  const clear = () => {
+    setKept("")
+    workspaces.clearError()
+  }
+  return {
+    text: () => workspaces.error() || kept(),
+    clear,
+    during: async (action: () => Promise<void>) => {
+      clear()
+      await action()
+      setKept(workspaces.error())
+    },
+  }
+}
 
 /**
  * After one of these overlays closed: when nothing else took the keyboard, it goes to More, where the drawer was opened

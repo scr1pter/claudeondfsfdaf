@@ -112,6 +112,9 @@ test("Stop says it is stopping until the desktop answers, then Resume takes its 
   const stopping = drawer.getByRole("button", { name: "Stopping…" })
   await expect(stopping).toBeDisabled()
   await expect(stopping).toHaveAttribute("aria-busy", "true")
+  // It keeps the keyboard, and a second press asks for nothing.
+  await expect(stopping).toBeFocused()
+  await page.keyboard.press("Enter")
   await release(page)
   await expect(drawer.getByRole("button", { name: "Resume" })).toBeVisible()
   expect(await calls(page, "run.stop")).toEqual(["run_menu"])
@@ -236,7 +239,12 @@ test("a launch that fails says why and keeps the form", async ({ page }) => {
   await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
   await launcher.getByRole("button", { name: "Launch agent" }).click()
   await expect(launcher.getByRole("alert")).toContainText("No room for another worktree.")
+  // The workspaces reload every 1.5 s and empty the shared error: the message stays until the person acts again.
+  const reloads = (await calls(page, "workspace.list")).length
+  await expect.poll(async () => (await calls(page, "workspace.list")).length).toBeGreaterThan(reloads + 1)
+  await expect(launcher.getByRole("alert")).toContainText("No room for another worktree.")
   await expect(launcher.getByRole("textbox", { name: "Agent instructions" })).toHaveValue("Fix the focus order.")
+  await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeFocused()
   await launcher.getByRole("button", { name: "Cancel" }).click()
   await expect(launcher).toHaveCount(0)
   // The drawer it was opened from is gone, so the keyboard goes back to More.

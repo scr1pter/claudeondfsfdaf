@@ -16,7 +16,7 @@ import {
   workerName,
   type Phrase,
 } from "./model"
-import { FailedGlyph, RunGlyph } from "./parts"
+import { FailedGlyph, RunGlyph, useWorkspaceError } from "./parts"
 
 const CONFIRM = 3500
 
@@ -122,10 +122,8 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   onCleanup(() => clearTimeout(timer))
   createEffect(on([() => props.run.id, () => props.run.status], disarm, { defer: true }))
 
-  const act = (action: (id: string) => Promise<void>) => {
-    ctx.bridge.workspaces.clearError()
-    return action(props.run.id)
-  }
+  const error = useWorkspaceError()
+  const act = (action: (id: string) => Promise<void>) => error.during(() => action(props.run.id))
   const twice = (name: "discard" | "merge", action: () => void) => {
     if (armed() === name) {
       disarm()
@@ -142,7 +140,13 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   return (
     <div data-part="run-actions">
       <Show when={runWorking(props.run)}>
-        <VxsButton kind="danger" disabled={stopping()} aria-busy={stopping()} onClick={() => void act(runs().stop)}>
+        {/* Not `disabled`: a disabled button drops the keyboard, and the page behind the drawer would take it. */}
+        <VxsButton
+          kind="danger"
+          aria-disabled={stopping()}
+          aria-busy={stopping()}
+          onClick={() => !stopping() && void act(runs().stop)}
+        >
           {ctx.t(stopping() ? "vxs.runs.stopping" : "vxs.runs.stop")}
         </VxsButton>
       </Show>

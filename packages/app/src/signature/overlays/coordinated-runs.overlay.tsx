@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { openWorkspaces, runStatus, shownRuns, workspaceTone } from "../screens/workflows/runs/model"
-import { focusMore } from "../screens/workflows/runs/parts"
+import { focusMore, useWorkspaceError } from "../screens/workflows/runs/parts"
 import { RunActionsBar, RunDetail } from "../screens/workflows/runs/run-detail"
 
 function CoordinatedRunsOverlay(props: OverlayProps) {
@@ -14,10 +14,12 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
   const [now, setNow] = createSignal(Date.now())
   const clock = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(clock))
+  const error = useWorkspaceError()
   let panel: HTMLDivElement | undefined
   // The launcher takes this one's place: it has the keyboard, so the drawer does not hand it back.
   let replaced = false
   onCleanup(focusMore)
+  onCleanup(error.clear)
 
   const runs = () => shownRuns(ctx.bridge.swarmRuns())
   const selected = () => {
@@ -31,8 +33,8 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
       () => `${selected()?.id} ${selected()?.status}`,
       () =>
         requestAnimationFrame(() => {
-          if (panel && (!document.activeElement || document.activeElement === document.body))
-            panel.focus({ preventScroll: true })
+          if (document.activeElement?.closest('[role="dialog"], [role="menu"]')) return
+          panel?.focus({ preventScroll: true })
         }),
       { defer: true },
     ),
@@ -123,9 +125,9 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
               </For>
             </nav>
             <div data-part="detail">
-              <Show when={ctx.bridge.workspaces.error()}>
+              <Show when={error.text()}>
                 <p data-part="error" role="alert">
-                  {ctx.bridge.workspaces.error()}
+                  {error.text()}
                 </p>
               </Show>
               <Show when={selected()} fallback={<div data-part="pick">{ctx.t("vxs.runs.pick")}</div>}>

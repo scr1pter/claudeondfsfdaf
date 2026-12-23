@@ -338,7 +338,10 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         },
       }
       const parallelWorkspaces = {
-        list: async () => structuredClone(spaces),
+        list: async () => {
+          await note("workspace.list")
+          return structuredClone(spaces)
+        },
         refresh: async (id: string) => structuredClone(spaces.find((item) => item.id === id)),
         create: async (value: { name?: string }) => {
           await note("workspace.create", value, true)

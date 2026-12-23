@@ -12,15 +12,17 @@ import { OffInZdr } from "@/features/zdr/off-in-zdr"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useFrameContext } from "../../../frame/frame-context"
 import { hostStatus } from "./model"
-import { LauncherModel, RadioMark, radioKeys, RunSwitch, useLauncherModel } from "./parts"
+import { LauncherModel, RadioMark, radioKeys, RunSwitch, useLauncherModel, useWorkspaceError } from "./parts"
 
 const desktop = () => Boolean(globalThis.window?.api)
 
 function useRuntime() {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
+  const error = useWorkspaceError()
   return {
     ctx,
+    error,
     form,
     /** The installed agent the launch will use, if one is chosen. */
     chosen: () =>
@@ -30,7 +32,7 @@ function useRuntime() {
     choose: (runtime: AgentRuntime) => {
       form().runtime.set(runtime)
       form().compare.set(false)
-      ctx.bridge.workspaces.clearError()
+      error.clear()
     },
   }
 }
@@ -198,7 +200,7 @@ export function LauncherCompare() {
         disabled={!runtime.form().compare.get() && ready().length < 2}
         onChange={() => {
           runtime.form().compare.set(!runtime.form().compare.get())
-          runtime.ctx.bridge.workspaces.clearError()
+          runtime.error.clear()
         }}
       />
     </div>

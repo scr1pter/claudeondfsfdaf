@@ -17,13 +17,14 @@ import {
   LauncherInstalled,
   LauncherRuntime,
 } from "../screens/workflows/runs/launcher-runtime"
-import { Choices, focusMore, radioKeys, RadioMark } from "../screens/workflows/runs/parts"
+import { Choices, focusMore, radioKeys, RadioMark, useWorkspaceError } from "../screens/workflows/runs/parts"
 
 function LauncherOverlay(props: OverlayProps) {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
   const [page, setPage] = createSignal<"form" | "installed">("form")
   const [panel, setPanel] = createSignal<HTMLElement>()
+  const error = useWorkspaceError()
   let root: HTMLFormElement | undefined
   let launching = false
   const focus = (selector: string) =>
@@ -36,7 +37,7 @@ function LauncherOverlay(props: OverlayProps) {
   const running = () => ctx.bridge.workspaceItems().filter((item) => item.running).length
 
   onMount(() => {
-    ctx.bridge.workspaces.clearError()
+    error.clear()
     const dialog = root?.closest<HTMLElement>('[data-vxs="dialog"]') ?? undefined
     setPanel(dialog)
     // The instructions take the first focus, not the close button (Kobalte's own event, sent once after this).
@@ -86,9 +87,11 @@ function LauncherOverlay(props: OverlayProps) {
     const empty = !form().prompt.get().trim()
     if (empty) setPage("form")
     launching = true
-    await form().launch()
+    await error.during(form().launch)
     launching = false
-    if (empty) focus("textarea")
+    if (empty) return focus("textarea")
+    // Busy disabled the pressed button, which dropped the keyboard.
+    if (!root?.contains(document.activeElement)) focus('[type="submit"]')
   }
   const label = () => {
     if (ctx.bridge.workspaces.busy()) return ctx.t("vxs.launcher.launch.busy")
@@ -159,9 +162,9 @@ function LauncherOverlay(props: OverlayProps) {
           <Show when={form().cores() > 0 && form().total() > form().cores()}>
             <p data-part="warning">{ctx.t("vxs.launcher.cores", { count: form().total(), cores: form().cores() })}</p>
           </Show>
-          <Show when={ctx.bridge.workspaces.error()}>
+          <Show when={error.text()}>
             <p data-part="error" role="alert">
-              {ctx.bridge.workspaces.error()}
+              {error.text()}
             </p>
           </Show>
         </VxsDialogBody>
