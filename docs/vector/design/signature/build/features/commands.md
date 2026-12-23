@@ -250,7 +250,7 @@ Merge order: U43A.1, U43B.1 and U43B.2 in any order, U43A.2, U43A.3, U43A.4 afte
 | `packages/schema/src/computer.ts` | U43B.3 adds one channel and one optional method |
 | `packages/desktop/src/main/windows.ts` | U43B.4 only |
 | `hosted-composer.tsx` | U43A.3 adds the optional `onStarted` now. U32 restyles later |
-| `SF/composer/where-chips.tsx`, `SF/sidebar/menus/row.tsx` | U43A.3: `HostChip` reads U49.2's `runFor`; the two menu items. The lead reviews |
+| `SF/composer/where-chips.tsx`, `SF/sidebar/menus/row.tsx` | U43A.3: `HostChip` reads U49.2's `runFor`; the two menu items. A second agent reviews |
 
 ## 8. Tests
 

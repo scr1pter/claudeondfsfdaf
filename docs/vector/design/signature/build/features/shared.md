@@ -14,7 +14,7 @@ One definition for everything two or more of these documents use. If a document 
 
 ## 2. U07B.2, the hooks for new panes
 
-Part of U07B, strong model, **start now**. It touches the lead's folders, so the lead reviews it the same day. Other units then only add files. U43A.2 builds item 2, the keys.
+Part of U07B, strong model, **start now**. It touches the lead's folders, so a second agent reviews it the same day. Other units then only add files. U43A.2 builds item 2, the keys.
 
 What exists: a pane file already gets its chip, menu row and a hidden command `panels.open.<id>` with its shortcut (`SignaturePanelShortcuts` in `session/panel-host.tsx`). Four things are missing.
 
@@ -93,7 +93,7 @@ The order says who goes first when both are open. **It is not a wait:** each ste
 | `packages/app/src/pages/session/composer/session-composer-region.tsx`, `composer/docks.tsx` | U34C rewrites the docks; U44, U33, U46A, U29B, U56.12 add their own lines at any time |
 | `packages/app/src/pages/session/session-side-panel.tsx` | U34B only. Nobody here edits it, except the merge M2A |
 | `packages/app/src/features/cloud/hosted/hosted-composer.tsx` | U49.2, U49.4, U43A.3, then U32 |
-| `composer/where-chips.tsx`, `sidebar/menus/row.tsx` | U43A.3 (the lead reviews) |
+| `composer/where-chips.tsx`, `sidebar/menus/row.tsx` | U43A.3 (a second agent reviews) |
 | `context/command.tsx` | U43A.2, U23 |
 | `registry/panels.ts`, `session/panel-host.tsx`, `header/panels-button.tsx` | U07B.2 only |
 | `packages/desktop/src/main/ipc.ts`, `packages/desktop/src/preload/{index,types}.ts` | append only, one merge at a time: U22B, U43B, U49, U46B, U45.5, U47B |

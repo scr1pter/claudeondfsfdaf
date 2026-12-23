@@ -24,7 +24,7 @@ Vector gets a new look and seven new features, and **ships by January 1, 2027**.
 | Dec 30 | Fix it. Read all the code once more |
 | Dec 31 | Switch the new design on and open the final pull request into `main` |
 
-Builder A's 52 units are about 40.25 days of work for one agent, so it needs about ten agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead moves screens that nobody has started to B and C that day.
+Builder A's 55 units are about 44 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
 
 **If we run late, cut in this order:** touch in the simulator, if it is not proven by Dec 28; the agent driving the simulator (U46C); the real simulator (U46B, so the pane stays hidden); the live cloud screen inside the pane (second half of U49) and the real On-call list (U47B); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
@@ -32,14 +32,12 @@ Builder A's 52 units are about 40.25 days of work for one agent, so it needs abo
 
 | Builder | Account | Takes |
 |---|---|---|
-| **A** | Claude (2) | **Every screen, except the two the lead had already started.** All of Settings, the editor, every pane, dialog, menu and button |
-| **Lead** | Claude (1) | New session and Home, the frame, bringing in `main`, reviewing and merging, the final check |
-| **B** | Codex (1) | Work without a screen: the first full test run, the real simulator, the real On-call list, the old browser tests |
-| **C** | Codex (2) | Reviews Builder A's finished pull requests with fresh eyes, oldest first: runs the compare and the button check itself, and writes down what is off |
+| **A** | Claude (2) | **Every screen, except the two the lead had already started,** and what runs behind them. All of Settings, the editor, every pane, dialog, menu and button |
+| **Lead** | Claude (1) | New session and Home, bringing in `main`, the frame check, the browser tests, the final check |
 
-**Builder A:** run about ten units at once, each with its own agent and worktree, and a second agent that reviews it. Take the units that nobody has claimed and whose "After" is merged, the XL ones first. Finish and merge a unit before starting more than ten.
+The two Codex accounts are a reserve. They build nothing unless the owner says so.
 
-**B and C take a screen only when the lead moves it to them in this file.** That happens on Dec 24 if we are behind (section 3).
+**Builder A:** run ten to twelve units at once, each with its own agent and worktree. Take the units that nobody has claimed and whose "After" is merged, the XL ones first. **You merge everything you build into `redesign` yourself,** also when it touches the frame, sidebar, header, message box or registries. Never wait for the lead. An agent that did not build the unit reviews it first (section 7). Finish and merge before you start more.
 
 ### What a finished screen is
 
@@ -61,10 +59,12 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
 | **M2A** | Bring `main`, with pull requests #190, #192 and #193, into `redesign` ([how](build/features/new-screens.md)) | no board | started | S |
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
+| **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
+| **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 
 The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
-### Builder A: every screen
+### Builder A: every screen, and what runs behind it
 
 **First: other units wait for these**
 
@@ -104,6 +104,8 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U44** | Plan pane ([details](build/features/plan-pane.md)) | Plan state=ready, drafting, running, done, stopped, empty; edit=true | now | XL |
 | **U45** | Artifacts pane ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
 | **U46A** | iOS Simulator: the pane, on a fake simulator ([details](build/features/simulator.md)) | Simulator state (8), logs=true | now | XL |
+| **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | now | XL |
+| **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
 | **U49** | Cloud computer pane ([details](build/features/cloud-computer.md)) | Codium view=watch, control | now | L |
 
 **The session: editor, terminals, menus and dialogs**
@@ -134,6 +136,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U26C** | Review sheet and merge | Workflows surface=review, merge | U07B, U19, U25A | M |
 | **U32** | Codium: Done by Morning, jobs, alert, limit | Codium view=morning, jobs, alert, limit | U19, U38B | M |
 | **U47A** | On-call: requests, rules, sources, setup ([details](build/features/oncall.md)) | Oncall view=inbox, rules, sources, setup, empty; request (4); duty=on, off | now | XL |
+| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | now | L |
 | **U31A** | Connections | Connections filter (5), selected (4), local=true, dialog=mcp, plugins | now | M |
 | **U31B** | Automations | Automations view=list, create, created, empty | now | M |
 | **U36** | Getting started, Help drawer, feedback, notes, update | More open=getting; menu=feedback, notes, update | now | M |
@@ -142,16 +145,6 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U30A** | First run steps | Onboarding step=signin, connect, connect-key, connect-oauth, connect-custom, folder, clone, trust, ready | U14 | M |
 | **U30B** | Launch, error, unreachable, crash | Onboarding step=launch, error, unreachable, crash | U14 | M |
 | **U56** | Screens no board shows: Permissions, Zero data retention, engine stopped, MCP sign-in, notices ([details](build/features/new-screens.md)) | no board: recipe audit; the states come from its document | now for steps 2, 13, 14 and 16; U17 and M2A for the rest | XL |
-
-### Builder B: no screens
-
-| Unit | What | Match these boards and states | After | Size |
-|---|---|---|---|---|
-| **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
-| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | now | L |
-| **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | now | XL |
-| **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
-| **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 
 ### Finish: from Dec 29, led by the lead
 
@@ -188,7 +181,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 1. **Claim a unit** by pushing the branch `redesign-uNN`. If it exists, the unit is taken.
 2. **One pull request per unit, into `redesign`,** opened as a draft at the start.
 3. **Finish** with the compare result of every state, the button check once U57 is merged, board and app pictures side by side, the tests you ran, and what is left.
-4. **Merge your own unit** when it is finished (section 4), a second agent has reviewed it and checks are green. The lead merges anything that touches the frame, sidebar, header, message box or registries. If the lead has not answered in four hours, merge it yourself once the second agent has also compared the Chat, More and Simulator boards.
+4. **Merge your own unit into `redesign`** when it is finished (section 4), an agent that did not build it has reviewed it, and checks are green. Merge one at a time. If it touches the frame, sidebar, header, message box or registries, that agent also compares the Chat, More and Simulator boards before and after. Nobody waits for the lead. Only the lead opens and merges the pull request into `main`, with the owner's yes.
 5. **Never wait for an answer.** Take the default in section 8, or what the board shows. Write it in the pull request and go on.
 6. **Push at least every two hours.** When your usage runs low, push and write the next step in your status file, so anyone can take over.
 
