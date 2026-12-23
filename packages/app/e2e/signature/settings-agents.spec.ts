@@ -188,6 +188,53 @@ test("two changes at once with work running ask one after the other", async ({ p
   await expect(toggle(page, "Test specialist")).toBeChecked()
 })
 
+test("the focus goes back to a limit's menu after Save anyway, and after Cancel", async ({ page }) => {
+  const app = await open(page, { settings: "subagents", idle: false })
+  const menu = root(page).getByRole("button", { name: /^At once / })
+  const pick = async (answer: string) => {
+    await menu.click()
+    await page.getByRole("menuitemradio", { name: /^4/ }).click()
+    await page.getByRole("alertdialog").getByRole("button", { name: answer }).press("Enter")
+    await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  }
+  await pick("Cancel")
+  await expect(menu).toBeFocused()
+  expect(app.saves).toEqual([])
+  await pick("Save anyway")
+  await expect.poll(() => app.saves).toEqual([{ budget: { subagents: { running: 4 } } }])
+  await expect(menu).toContainText("4")
+  await expect(menu).toBeFocused()
+})
+
+test("workflows and the question before a run are the same setting here and on the Playbooks page", async ({
+  page,
+}) => {
+  const app = await open(page, { settings: "subagents" })
+  const before = root(page).getByRole("button", { name: /^Before a run / })
+  await expect(before).toContainText("Wait for my approval")
+  await before.click()
+  await page.getByRole("menuitemradio", { name: "Start right away" }).click()
+  await expect.poll(() => app.saves).toEqual([{ permission: { workflow: "allow" } }])
+  await expect(before).toBeFocused()
+
+  // The Playbooks page has it at once, with no reload, and what changes there is here at once.
+  await button(page, "Open").first().click()
+  await expect(page).toHaveURL(/\/place\/settings\/playbooks$/)
+  await expect(before).toContainText("Run within these limits without asking")
+  await toggle(page, "Workflows").press("Space")
+  await expect.poll(() => app.saves.length).toBe(2)
+  await page.goBack()
+  await expect(root(page).getByRole("heading", { name: "Limits" })).toBeVisible()
+  await expect(toggle(page, "Workflows")).not.toBeChecked()
+  await expect(before).toBeDisabled()
+
+  await app.reload()
+  await expect(toggle(page, "Workflows")).not.toBeChecked()
+  await toggle(page, "Workflows").press("Space")
+  await expect(toggle(page, "Workflows")).toBeChecked()
+  await expect(before).toBeEnabled()
+})
+
 test("a guest sees no limits, and an account without a plan no Codium ceiling", async ({ page }) => {
   await open(page, { settings: "subagents", guest: true })
   await expect(root(page).getByRole("heading", { name: "How subagents work" })).toBeVisible()

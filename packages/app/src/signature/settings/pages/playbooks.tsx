@@ -14,6 +14,7 @@ import { useLanguage } from "@/context/language"
 import { useServerSync } from "@/context/server-sync"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsNote, SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
+import { keepFocusWhile } from "./give-focus-back"
 import { ConnectedToolsLink } from "./link-row"
 import { useStopWorkQuestion } from "./stop-work"
 import "./playbooks.css"
@@ -73,6 +74,7 @@ function Workflows(props: {
   const language = useLanguage()
   const id = createUniqueId()
   const form = useWorkflowForm(props)
+  keepFocusWhile(form.saving)
   return (
     <SettingsSection
       title="vxs.settings.playbooks.workflows"

@@ -1,0 +1,24 @@
+import { createEffect, on, type Accessor } from "solid-js"
+
+/**
+ * Focuses the control again once it can take the focus, unless the person has moved on. A save disables the control
+ * that started it, which drops the focus.
+ */
+export function giveFocusBack(target: Element | null) {
+  if (!(target instanceof HTMLElement)) return
+  const give = () => {
+    if (document.activeElement === document.body) target.focus()
+  }
+  if (!target.matches(":disabled")) return give()
+  const watch = new MutationObserver(() => {
+    if (target.matches(":disabled")) return
+    watch.disconnect()
+    give()
+  })
+  watch.observe(target, { attributeFilter: ["disabled"] })
+}
+
+/** Keeps the focus on the control in use while `saving` disables it. */
+export function keepFocusWhile(saving: Accessor<boolean>) {
+  createEffect(on(saving, (busy) => busy && giveFocusBack(document.activeElement)))
+}
