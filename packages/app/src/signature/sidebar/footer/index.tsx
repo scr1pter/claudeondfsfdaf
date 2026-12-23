@@ -148,7 +148,7 @@ export function SidebarFooter() {
       <span data-vxs-part="update-status" role="status" aria-live="polite">
         {restart.announcement()}
       </span>
-      <VxsDialog open={restart.confirming()} onOpenChange={(open) => restart.setConfirming(open)} width={420}>
+      <VxsDialog alert open={restart.confirming()} onOpenChange={(open) => restart.setConfirming(open)} width={420}>
         <VxsDialogHeader
           title={ctx.t("vxs.sidebar.update.confirm", { version: pending()?.version ?? "" })}
           closeLabel={ctx.t("vxs.sidebar.update.close")}
@@ -159,7 +159,7 @@ export function SidebarFooter() {
             : ctx.t("vxs.sidebar.update.stopsMany", { count: restart.stopping() })}
         </VxsDialogBody>
         <VxsDialogFooter>
-          <VxsButton kind="secondary" onClick={() => restart.setConfirming(false)}>
+          <VxsButton kind="secondary" data-vxs-safe onClick={() => restart.setConfirming(false)}>
             {ctx.t("vxs.sidebar.update.later")}
           </VxsButton>
           <VxsButton
