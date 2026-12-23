@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises"
 
 import type { SessionMessage } from "@vectordevai/schema/session-message"
 
+import { countRun } from "./background-mode"
 import { getStore } from "./store"
 import { createStoreCache } from "./store-cache"
 import { engineFailure } from "./engine-failure"
@@ -596,12 +597,14 @@ async function waitForCleanup(completion: Promise<unknown>, timeoutMs = 10_000) 
 function startSwarmRun(id: string, engine: ParallelWorkspaceEngine) {
   if (activeRuns.has(id) || stoppingRuns.has(id)) return
   const controller = new AbortController()
-  const completion = Promise.resolve()
-    .then(() => executeSwarmRun(id, engine, controller))
-    .finally(() => {
-      activeRuns.delete(id)
-      taskExecutions.delete(id)
-    })
+  const completion = countRun(
+    Promise.resolve()
+      .then(() => executeSwarmRun(id, engine, controller))
+      .finally(() => {
+        activeRuns.delete(id)
+        taskExecutions.delete(id)
+      }),
+  )
   activeRuns.set(id, { controller, completion })
 }
 

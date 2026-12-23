@@ -429,6 +429,36 @@ describe("startKeepAwake", () => {
     keepAwake.stop()
   })
 
+  // What background mode asks when the last window closes: quitting would end these sessions' turns.
+  test("reports work while any session runs, one waiting on a prompt included, and none on old news", async () => {
+    const fake = engine()
+    const keepAwake = startKeepAwake({ source: fake.source, blocker: power().blocker, pollMs: 20, silenceMs: 300 })
+    await until(() => fake.streams.length === 1)
+    expect(keepAwake.working()).toBe(false)
+
+    fake.current().push(fake.status("ses_a", "busy"))
+    await until(keepAwake.working)
+    fake.current().push(fake.event("permission.asked", { id: "per_1", sessionID: "ses_a", permission: "bash" }))
+    await pause(20)
+    expect(keepAwake.working()).toBe(true)
+    fake.current().push(fake.status("ses_a", "idle"))
+    await until(() => !keepAwake.working())
+
+    // A session on the V2 runner, from its first event on.
+    fake.drains.add("ses_worker")
+    fake.current().push(fake.event("session.next.step.started", { sessionID: "ses_worker" }))
+    await until(keepAwake.working)
+    fake.drains.delete("ses_worker")
+    await until(() => !keepAwake.working())
+
+    // An engine that went silent for longer than silenceMs says nothing about what runs now.
+    fake.current().push(fake.status("ses_a", "busy"))
+    await until(keepAwake.working)
+    await until(() => !keepAwake.working())
+    keepAwake.stop()
+    expect(keepAwake.working()).toBe(false)
+  })
+
   test("does not count a V2 session waiting on a permission or question prompt", async () => {
     const fake = engine()
     const blocker = power()

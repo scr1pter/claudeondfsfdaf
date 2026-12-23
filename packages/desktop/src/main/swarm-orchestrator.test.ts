@@ -49,6 +49,7 @@ const { discardSwarmRun, getSwarmRun, listSwarmRuns, resumeSwarmRun, stopSwarmRu
 )
 const { createParallelWorkspace, getParallelWorkspace, mergeParallelWorkspace, refreshParallelWorkspace, runGit } =
   await import("./parallel-workspaces")
+const { runsInProgress } = await import("./background-mode")
 // These tests stop a merge part-way by making a folder read-only. That stops a write only on POSIX, and not for root.
 const writeCanFail = process.platform !== "win32" && process.getuid?.() !== 0
 const inspectTask = {
@@ -202,8 +203,11 @@ describe("swarm lifecycle", () => {
     const run = await seed()
     await resumeSwarmRun(run.id, { url: server.url.toString(), directory })
     await prompted.promise
+    // Background mode counts it, so closing the last window does not end it.
+    expect(runsInProgress()).toBe(true)
     const stopped = await stopSwarmRun(run.id)
 
+    expect(runsInProgress()).toBe(false)
     expect(stopped.status).toBe("canceled")
     expect(stopped.tasks).toEqual([])
     expect(getSwarmRun(run.id)?.status).toBe("canceled")

@@ -7,6 +7,7 @@ import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { COMPUTER_CAPS, READINESS_FIELDS, READINESS_QUERY, TIMING, createJobId, randomId, type EverywhereJob, type Readiness, type Settle } from "@vectordevai/schema/everywhere"
 import { renderResult } from "@vectordevai/schema/everywhere-policy"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
+import { runsInProgress } from "./background-mode"
 import { createLedger, type RunnerLedger } from "./everywhere-ledger"
 import { createEverywhereJobsClient, createEverywhereRunner, localAllows, WorktreeUnavailable, type RunnerDeps } from "./everywhere-runner"
 import type { RunnerSettings } from "./everywhere-settings"
@@ -851,10 +852,13 @@ test("a successful heartbeat acknowledgement keeps a live job running past the o
     expect(f.calls.some((call) => call.kind === "abort")).toBe(false)
     expect(f.results).toHaveLength(0)
     expect((await f.ledger.inspect()).jobs).toHaveLength(1)
+    // Background mode counts it, so closing the last window does not end the job.
+    expect(runsInProgress()).toBe(true)
   } finally {
     runner.stop()
     await running
   }
+  expect(runsInProgress()).toBe(false)
   expect(f.results[0]?.outcome).toBe("cancelled")
   expect(f.calls.some((call) => ["commit", "push", "open-pr"].includes(call.kind))).toBe(false)
   expect((await f.ledger.inspect()).jobs).toHaveLength(0)

@@ -1,5 +1,6 @@
 import { branchFor, commitMessage } from "@vectordevai/core/everywhere/publish"
 import { COMPUTER_CAPS, OFFER_PATTERN, PERMISSION_ID_PATTERN, READINESS_FIELDS, READINESS_QUERY, TIMING, decodeJob, decodeSettle, type DeclineCode, type EverywhereJob, type Milestone, type Outcome, type Readiness, type Settle } from "@vectordevai/schema/everywhere"
+import { countRun } from "./background-mode"
 import { responseText, unattendedRules, type RunnerEngine } from "./everywhere-engine"
 import type { RunnerGit } from "./everywhere-git"
 import type { JobLedger } from "./everywhere-ledger"
@@ -510,7 +511,7 @@ export function createEverywhereRunner(deps: RunnerDeps) {
       if (!await deps.ledger.reserve(verified.jid, settings)) { await deps.jobs.decline(verified.jid, "busy"); return false }
       const controller = new AbortController()
       active.set(verified.jid, controller)
-      await run(verified.jid, settings, controller)
+      await countRun(run(verified.jid, settings, controller))
       return true
     },
     stop() { for (const controller of active.values()) controller.abort() },

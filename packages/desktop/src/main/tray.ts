@@ -36,6 +36,9 @@ export type TrayDeps = {
 let tray: Tray | undefined
 let deps: TrayDeps | undefined
 let refreshTimer: NodeJS.Timeout | undefined
+// The scheduled-run notifications on screen, by when each was shown.
+const notices = new Map<Notification, number>()
+const NOTICE_MS = 10 * 60_000
 
 export function createTray(next: TrayDeps) {
   if (tray) return true
@@ -134,6 +137,17 @@ export function destroyTray() {
   deps = undefined
 }
 
+/** Whether a notification from the last ten minutes still waits for its click, which only a running Vector can answer. */
+export function noticeShown(now = Date.now()) {
+  for (const [notification, at] of notices) if (now - at >= NOTICE_MS) notices.delete(notification)
+  return notices.size > 0
+}
+
+/** A person who has had a window open since needs no notification to find the run. */
+export function forgetNotices() {
+  notices.clear()
+}
+
 export function notifyScheduledRunFinished(run: Pick<ScheduledAgentRecord, "title" | "error">) {
   // Notification support is absent on some Linux sessions and revoked whenever
   // the user denies it on macOS; either way this is a courtesy, never a step
@@ -146,6 +160,11 @@ export function notifyScheduledRunFinished(run: Pick<ScheduledAgentRecord, "titl
     title: run.error ? `${name} failed` : `${name} finished`,
     body: run.error?.slice(0, 200) || "Open Vector to read the transcript.",
   })
-  notification.on("click", () => deps?.openVector())
+  notification.on("click", () => {
+    notices.delete(notification)
+    deps?.openVector()
+  })
+  notification.on("failed", () => void notices.delete(notification))
+  notices.set(notification, Date.now())
   notification.show()
 }

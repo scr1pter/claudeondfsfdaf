@@ -43,6 +43,7 @@ import { markTeamMessagesDelivered, pendingTeamMessages, postTeamMessage, teamFo
 import { formatDelivery, formatHandoff, type TeamMessage } from "./agent-team-model"
 import { priorFor, recordValidationRun } from "./failure-memory"
 import { formatValidationForRepair, validateWorkspace, type WorkspaceValidationReport } from "./workspace-guardrails"
+import { countRun } from "./background-mode"
 import { whileDesktopWorks } from "./keep-awake"
 import { parseUnifiedDiff, selectUnifiedDiff, type UnifiedDiffSelection } from "./unified-diff"
 import { scanChangedSecrets } from "./secret-scanner"
@@ -291,7 +292,7 @@ function drainParallelRunQueue() {
       logs: [`Agent slot opened at ${now()}.`, ...current.logs].slice(0, 120),
     }))
     syncBackgroundTask(started, `Parallel agent started with ${runtimeLabel(started.runtime)}.`)
-    void executeParallelWorkspace(id, run.engine, run.controller)
+    void countRun(executeParallelWorkspace(id, run.engine, run.controller))
   }
 }
 
