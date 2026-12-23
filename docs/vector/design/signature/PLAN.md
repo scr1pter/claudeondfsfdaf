@@ -102,7 +102,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U22B** | Browser logs for Inspect (desktop) | no board: unit tests on the reader | now | S |
 | **U22A** | Browser: Inspect view | Browser-C state (5), device (4), drawer (4), pick=true, false | U20 | L |
 | **U44** | Plan pane ([details](build/features/plan-pane.md)) | Plan state=ready, drafting, running, done, stopped, empty; edit=true | now | XL |
-| **U45** | Artifacts pane ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
+| **U45** | Artifacts pane, and its row in the sidebar where the boards show On-call ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
 | **U46A** | iOS Simulator: the pane, on a fake simulator ([details](build/features/simulator.md)) | Simulator state (8), logs=true | now | XL |
 | **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | now | XL |
 | **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
@@ -203,7 +203,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its project.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
 - Codium shows percentages only, never tokens or prices.
-- On-call comes after the release. Until then nothing in the app mentions it. Many boards still draw an On-call row in the sidebar, and one Live row that came from Slack: leave both out. For the sidebar, match the Chat board, which has neither the row nor a gap.
+- On-call comes after the release. **Artifacts takes its place:** the fourth row of the sidebar is Artifacts, where many boards draw On-call. Until then nothing in the app mentions On-call, and the Live row that came from Slack is left out too. The boards are not redrawn. For the sidebar's position compare with the More board, which also has six rows; the Chat board has five, so its lower rows sit 30 px higher.
 
 **Defaults, until the owner says otherwise**
 - If two boards disagree about a shared part, the Chat board wins. A unit's own board wins for its own content.
@@ -214,6 +214,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.
+- The Artifacts row opens a full screen, as On-call would have: the same list on the left and the same preview on the right. Inside a session the pane beside the chat stays as its board shows.
 - Plan files are ignored by git. Delete in Artifacts removes the list entry, never the file. Public links leave pictures out.
 - Publishing from this computer waits for a security review. When On-call is built, it registers Slack first.
 - **Open:** "Manual" says it asks before edits and commands, but today it does not. Until the owner decides, do not change it, and write nothing new that claims it asks.
