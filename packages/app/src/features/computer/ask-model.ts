@@ -43,7 +43,7 @@ export function computerAsk(
     if (!Schema.is(Computer.AppAskMetadata)(metadata)) return
     if (ComputerApps.isNever(metadata.target.category)) return
     if (Computer.parseAppKey(metadata.target.appKey)?.platform !== metadata.target.platform) return
-    const app = safeLabel(metadata.target.appName, 256)
+    const app = Computer.quoted(metadata.target.appName)
     if (!app) return
     const t = (key: ComputerAskKey, params?: Record<string, string | number | boolean>) =>
       opts.t(key, { name: Hands.NAME, app, ...params })
@@ -94,7 +94,7 @@ export function computerAsk(
     (!safeLabel(metadata.providerCheck?.provider, 64) || !safeLabel(metadata.providerCheck?.message, 1000))
   )
     return
-  const app = safeLabel(metadata.target.appName, 256)
+  const app = Computer.quoted(metadata.target.appName)
   if (!app) return
   const t = (key: ComputerAskKey, params?: Record<string, string | number | boolean>) =>
     opts.t(key, { name: Hands.NAME, app, ...params })

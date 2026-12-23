@@ -60,6 +60,7 @@ function message(value: unknown): OverlayMessage | undefined {
     !text(value.line, 4096) ||
     !text(value.key, 512) ||
     !text(value.waiting, 1024) ||
+    (value.hint !== undefined && !text(value.hint, 256)) ||
     !Array.isArray(value.buttons) ||
     value.buttons.length > 8
   )
@@ -72,6 +73,8 @@ function message(value: unknown): OverlayMessage | undefined {
     line: value.line,
     key: value.key,
     waiting: value.waiting,
+    ...(typeof value.hint === "string" ? { hint: value.hint } : {}),
+    ...(value.up === true ? { up: true } : {}),
     buttons: buttons.filter((item): item is BannerButton => item !== undefined),
     reduceMotion: value.reduceMotion,
   }

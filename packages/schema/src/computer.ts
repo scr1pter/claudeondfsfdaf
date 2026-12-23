@@ -95,6 +95,29 @@ export function clean(text: string, max: number): string {
   )
 }
 
+// What a quoted label turns into spaces, and what it drops: together they cover all that `Safe` refuses, and every
+// character that is there but cannot be seen.
+const BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffb]/gu
+
+/**
+ * A label or a name that another program chose, as it stands in one of Vector's own sentences: in quotes it cannot
+ * close, and cut to `LIMITS.labelChars`, so it never reads as Vector's words. Undefined when nothing of it can be seen.
+ */
+export function quoted(text: string | undefined) {
+  const label = text
+    ?.replace(BREAKS, " ")
+    .replace(INVISIBLE, "")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim()
+    // Cut by UTF-16 units, as the schema bounds labels, without leaving half of a surrogate pair.
+    .slice(0, LIMITS.labelChars)
+    .replace(/[\ud800-\udbff]$/, "")
+    .trimEnd()
+  return label ? `“${label}”` : undefined
+}
+
 /** Bounded text with no control or bidi characters; what a person reads. */
 const Safe = (max: number) =>
   Schema.String.check(

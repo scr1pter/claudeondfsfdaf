@@ -22,7 +22,7 @@ export function computerPermissionDetails(request: {
   const target = request.metadata.target
   const fields = target && typeof target === "object" && !Array.isArray(target) ? target : undefined
   const name = computerLabel(fields && Reflect.get(fields, "appName"), 256)
-  const app = name || "this app"
+  const app = Computer.quoted(name) ?? "this app"
   const kind = request.permission === "computer_app" ? "app" : "sensitive"
   const label = computerLabel(request.metadata.targetName, 40) || "this control"
   const action = typeof request.metadata.action === "string" ? request.metadata.action : ""
@@ -47,7 +47,7 @@ export function computerPermissionDetails(request: {
       ? computerSensitiveReason(metadata, app)
       : undefined
   const canApprove =
-    Boolean(name) &&
+    Computer.quoted(name) !== undefined &&
     (appMetadata
       ? !ComputerApps.isNever(appMetadata.target.category) &&
         Computer.parseAppKey(appMetadata.target.appKey)?.platform === appMetadata.target.platform

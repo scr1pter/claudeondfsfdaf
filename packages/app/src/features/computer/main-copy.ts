@@ -175,31 +175,17 @@ const handoffReasons = {
 } satisfies Record<Computer.HandoffReason, string>
 
 export function handoff(input: { reason: Computer.HandoffReason; app?: string }) {
-  return `Your turn${input.app ? ` in ${input.app}` : ""}: ${handoffReasons[input.reason]}. Press Continue when you're done.`
+  const app = Computer.quoted(input.app)
+  return `Your turn${app ? ` in ${app}` : ""}: ${handoffReasons[input.reason]}. Press Continue when you're done.`
 }
 
-// Controls and line or paragraph separators become spaces; bidi, zero-width and invisible formatting characters are
-// dropped, as the run card's labels do. Together they cover every character `Computer.ComputerState.step` (Safe)
-// refuses, so the step line is valid state whatever the screen's label holds.
-const BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
-const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g
-
-// Cut by UTF-16 units, as the schema bounds labels, without leaving half of a surrogate pair.
-function quoted(label: string | undefined) {
-  return label
-    ?.replace(BREAKS, " ")
-    .replace(INVISIBLE, "")
-    .replace(/[“”]/g, '"')
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, Computer.LIMITS.labelChars)
-    .replace(/[\ud800-\udbff]$/, "")
-    .trimEnd()
-}
-
-/** The banner's mirror of an app ask. app is the verified display name; the banner never offers Always allow. */
+/**
+ * The banner's mirror of an app ask. app is the verified display name; without one that can be seen there is no
+ * question. The banner never offers Always allow.
+ */
 export function askApp(input: { app: string }) {
-  return `Allow ${Hands.NAME} to use ${input.app}?`
+  const app = Computer.quoted(input.app)
+  return app && `Allow ${Hands.NAME} to use ${app}?`
 }
 
 /**
@@ -213,13 +199,14 @@ export function askSensitive(input: {
   label?: string
 }) {
   if (input.why === "run_program") return `${Hands.NAME} wants to run a program`
-  if (input.why === "paste") return `${Hands.NAME} wants to paste in ${input.app}`
-  const label = quoted(input.label)
-  if (input.action === "click" && label) return `${Hands.NAME} wants to click “${label}” in ${input.app}`
-  if (input.action === "type") return `${Hands.NAME} wants to type in ${input.app}`
-  if (input.action === "key") return `${Hands.NAME} wants to press a key in ${input.app}`
-  if (input.action === "drag") return `${Hands.NAME} wants to drag in ${input.app}`
-  return `${Hands.NAME} wants to use ${input.app}`
+  const app = Computer.quoted(input.app) ?? "the app"
+  if (input.why === "paste") return `${Hands.NAME} wants to paste in ${app}`
+  const label = Computer.quoted(input.label)
+  if (input.action === "click" && label) return `${Hands.NAME} wants to click ${label} in ${app}`
+  if (input.action === "type") return `${Hands.NAME} wants to type in ${app}`
+  if (input.action === "key") return `${Hands.NAME} wants to press a key in ${app}`
+  if (input.action === "drag") return `${Hands.NAME} wants to drag in ${app}`
+  return `${Hands.NAME} wants to use ${app}`
 }
 
 /** Fixed, Vector-built reasons for notificationFailed. Never an engine message or the model's explanation. */
@@ -229,8 +216,8 @@ export function failure(input: { reason: "engine" | "error" }) {
 
 /** label is a verified accessibility label. Typed text, key payloads and model intent never enter the banner. */
 export function step(input: { action: Computer.ToolAction; app?: string; label?: string }) {
-  const label = quoted(input.label)
-  const target = label ? ` “${label}”` : ""
+  const label = Computer.quoted(input.label)
+  const target = label ? ` ${label}` : ""
   const app = input.app ? ` in ${input.app}` : ""
   const copy = {
     screenshot: input.app ? `Looking at ${input.app}` : "Looking at the approved apps",

@@ -335,17 +335,17 @@ describe("Hands Tasks card", () => {
     const warnings = [...ask.querySelectorAll('[data-variant="warning"]')].map((node) => node.textContent)
     expect(warnings).toEqual([
       t("computer.ask.unverified"),
-      t("computer.ask.category.developer", { name: Hands.NAME, app: "Numbers" }),
+      t("computer.ask.category.developer", { name: Hands.NAME, app: "“Numbers”" }),
       t("computer.ask.builtApp", { repo: "receipts-app" }),
       t("computer.ask.localNetwork"),
     ])
-    expect(ask.textContent).toContain(t("computer.ask.app.body", { app: "Numbers" }))
+    expect(ask.textContent).toContain(t("computer.ask.app.body", { app: "“Numbers”" }))
     expect(view.button("Allow")).toBeDefined()
     // An observe-only grant says so, and a verified ordinary app carries no warning.
     view.push(asking("per_observe"))
     const observe = view.host.querySelector("[data-computer-ask]")!
-    expect(observe.textContent).toContain(t("computer.ask.app.bodyObserve", { app: "Numbers" }))
-    expect(observe.textContent).not.toContain(t("computer.ask.app.body", { app: "Numbers" }))
+    expect(observe.textContent).toContain(t("computer.ask.app.bodyObserve", { app: "“Numbers”" }))
+    expect(observe.textContent).not.toContain(t("computer.ask.app.body", { app: "“Numbers”" }))
     expect(observe.querySelectorAll('[data-variant="warning"]')).toHaveLength(0)
   })
 

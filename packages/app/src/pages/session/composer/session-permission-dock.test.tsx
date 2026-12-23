@@ -167,9 +167,9 @@ describe("Hands permission dock", () => {
   test("renders the app identity and fixed copy without stealing focus or exposing patterns", () => {
     const view = mount()
     expect(document.activeElement).toBe(view.composer)
-    expect(view.host.querySelector('[role="heading"]')?.textContent).toBe(`Allow ${Hands.NAME} to use Notes?`)
+    expect(view.host.querySelector('[role="heading"]')?.textContent).toBe(`Allow ${Hands.NAME} to use “Notes”?`)
     expect(view.host.textContent).toContain("From Apple Inc.")
-    expect(view.host.textContent).toContain("You mentioned Notes in your message.")
+    expect(view.host.textContent).toContain("You mentioned “Notes” in your message.")
     expect(view.host.textContent).toContain("The agent says: “Summarize the meeting.”")
     expect(view.host.textContent).not.toContain("window:42:0")
     expect(view.host.textContent).not.toContain(appKey)

@@ -39,9 +39,9 @@ test("an app ask preserves composer focus and arms one explicit approval after 7
   const dock = fixture.dock
   const allow = dock.getByRole("button", { name: "Allow", exact: true })
   const always = dock.getByRole("button", { name: "Always allow", exact: true })
-  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Notes?`, exact: true })).toBeVisible()
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Notes”?`, exact: true })).toBeVisible()
   await expect(dock.getByText("From Apple Inc.", { exact: true })).toBeVisible()
-  await expect(dock.getByText("You mentioned Notes in your message.", { exact: true })).toBeVisible()
+  await expect(dock.getByText("You mentioned “Notes” in your message.", { exact: true })).toBeVisible()
   await expect(dock.getByText("The agent says: “Organize the notes you selected”", { exact: true })).toBeVisible()
   await expect(dock.getByRole("button", { name: "Deny", exact: true })).toBeEnabled()
   await expect(always).toBeVisible()
@@ -115,7 +115,7 @@ test("a browser ask explains why Always allow is unavailable", async ({ page }) 
       mentioned: false,
     },
   })
-  await expect(fixture.dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Safari?` })).toBeVisible()
+  await expect(fixture.dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Safari”?` })).toBeVisible()
   await expect(fixture.dock.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
   await expect(
     fixture.dock.getByText(`${Hands.NAME} always asks for browsers, file managers, finance apps and developer tools.`, {
@@ -149,7 +149,7 @@ test("a sensitive ask ignores Enter on Allow once and requires a click", async (
   const fixture = await openAsk(page, request)
   const allow = fixture.dock.getByRole("button", { name: "Allow once", exact: true })
   await expect(
-    fixture.dock.getByRole("heading", { name: `${Hands.NAME} wants to click “Send” in Mail`, exact: true }),
+    fixture.dock.getByRole("heading", { name: `${Hands.NAME} wants to click “Send” in “Mail”`, exact: true }),
   ).toBeVisible()
   await expect(fixture.dock.getByText("This sends a message.", { exact: true })).toBeVisible()
   await expect(fixture.dock.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)

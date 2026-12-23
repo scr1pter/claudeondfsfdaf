@@ -2976,7 +2976,9 @@ for (const code of ["secure_field", "protected", "elevated"] as const) {
         expect(result.output).not.toContain("Clicked the approved control.")
         expect(desktop.questions).toHaveLength(1)
         expect(desktop.questions[0].metadata).toMatchObject({ computer: { kind: "handoff" } })
-        expect(desktop.questions[0].questions[0].question).toContain("Press Continue when you're done.")
+        expect(desktop.questions[0].questions[0].question).toMatch(
+          /^Your turn in “[^”]+”: .+\. Press Continue when you're done\.$/,
+        )
         expect(desktop.questions[0].questions[0].options.map((option) => option.label)).toEqual(["Continue", "Stop"])
         expect(bridge.calls().flatMap((call) => (call.body.command === "handoff" ? [call.body.phase] : []))).toEqual([
           "start",

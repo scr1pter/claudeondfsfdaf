@@ -218,6 +218,32 @@ for (const width of [441, 640])
       await stop.click({ trial: true })
     })
 
+test("a question of very wide characters is shown whole, and one that is still too tall keeps its start", async ({
+  page,
+}) => {
+  await page.goto(ComputerOverlayPage.pageUrl(ComputerOverlayPage.bannerPage("signature")))
+  const show = async (label: string, tall?: number) => {
+    const title = `Vector Hands wants to click “${label}” in “Notes”`
+    const ask = { requestID: "per_1", directory: "/r", kind: "sensitive" as const, title, canAlways: false, shownAt: 1 }
+    const asking = { ...computerState("screen"), phase: "asking" as const, ask }
+    const height = tall ?? ComputerOverlayPage.bannerHeight(asking, 640, "signature")
+    await page.setViewportSize({ width: 640, height })
+    await page.evaluate(ComputerOverlayPage.messageScript(ComputerOverlayPage.bannerView(asking, "signature")!))
+    await expect(page.locator(".line")).toHaveText(title)
+    const line = (await page.locator(".line").boundingBox())!
+    return { start: (await page.locator(".title").boundingBox())!.y, spare: height - line.y - line.height }
+  }
+  // At 12 px the three-em dash is 36 px wide and U+FDFD can be 146; nothing is known of the others.
+  for (const char of ["\u2e3b", "\ufdfd", "\u01c4", "\u0bf5", "\u{1242b}", "\u{1f600}"]) {
+    const box = await show(char.repeat(40))
+    expect(box.start, char).toBeGreaterThanOrEqual(0)
+    expect(box.spare, char).toBeGreaterThanOrEqual(0)
+  }
+  const cut = await show("W".repeat(200), 40)
+  expect(cut.spare).toBeLessThan(0)
+  expect(cut.start).toBeGreaterThanOrEqual(0)
+})
+
 const looks = (page: Page) =>
   page.evaluate(() => [...(window as ComputerTestWindow).__vectorE2E!.computerControl!.looks])
 
