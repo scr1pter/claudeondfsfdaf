@@ -284,3 +284,26 @@ test("Undo latest version after an edit puts the version the edit replaced back 
     .poll(async () => (await engineGet("/memory/skills", project)).text)
     .toContain("When bun typecheck fails in src: steps that made it pass here before.")
 })
+
+test("Undo latest version after an earlier version is restored puts the edit it replaced back in use", async ({
+  page,
+}) => {
+  const name = `learned-restore-${token("x").slice(2)}`
+  const project = await newProject("skills-learned-restore")
+  await openProject(page, project)
+  const { settings, row } = await approveLearned(page, project, name)
+  await row.getByRole("button", { name: "Edit", exact: true }).click()
+  await row.getByLabel("Edit the skill's description").fill("When the typecheck of src fails, an edited description.")
+  await row.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(settings.getByText("Saved your edit as a new version.")).toBeVisible()
+
+  await row.getByRole("button", { name: "Versions", exact: true }).click()
+  await row.getByRole("button", { name: "Restore", exact: true }).click()
+  await expect(settings.getByText("Restored version 1 as a new version.")).toBeVisible()
+  await expect(row).toContainText("steps that made it pass here before.")
+
+  await row.getByRole("button", { name: "Undo latest version", exact: true }).click()
+  await expect(settings.getByText(/^Undone\./)).toBeVisible()
+  await expect(skillIn(settings, "In use", name)).toContainText("an edited description")
+  await expect.poll(async () => (await engineGet("/memory/skills", project)).text).toContain("an edited description")
+})

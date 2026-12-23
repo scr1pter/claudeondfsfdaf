@@ -640,17 +640,18 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
       .pipe(Effect.orDie)
   })
 
-  // The version the owner's change of a skill in use replaced, while its text is kept. An edit names the one it
-  // replaced, and a rollback stands where the version it copied stood. A draft's edits replaced nothing in use, so
-  // putting it in use starts over.
+  // The version the owner's change of a skill in use replaced, while its text is kept. An edit, and a restore of an
+  // earlier version, name the one they replaced. What Undo put back stands where the version it copied stood, so the
+  // next Undo goes on from there, as does what Vector put back when the text in use was erased. A draft the owner puts
+  // in use, or an archived skill they bring back, replaced nothing in use, so it starts over.
   const before = Effect.fnUntraced(function* (place: Brain.Place, row: Row) {
     const steps = yield* db
-      .select({ action: BrainEventTable.action, detail: BrainEventTable.detail })
+      .select({ action: BrainEventTable.action, actor: BrainEventTable.actor, detail: BrainEventTable.detail })
       .from(BrainEventTable)
       .where(
         and(
           eq(BrainEventTable.entry_id, row.entry.id),
-          inArray(BrainEventTable.action, ["approved", "promoted", "edited", "rollback"]),
+          inArray(BrainEventTable.action, ["approved", "promoted", "restored", "edited", "rollback"]),
         ),
       )
       .orderBy(asc(BrainEventTable.id))
@@ -658,11 +659,15 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
       .pipe(Effect.orDie)
     const version = steps
       .reduce((known, step) => {
-        if (step.action === "approved" || step.action === "promoted") return new Map<number, number>()
+        if (step.action === "restored" && step.detail?.undo) return known
+        if (step.action !== "edited" && step.action !== "rollback") return new Map<number, number>()
         const named = Number(step.detail?.version)
-        if (step.action === "edited") return known.set(named, Number(step.detail?.previousVersion))
+        const previous = Number(step.detail?.previousVersion)
+        if (step.action === "edited") return known.set(named, previous)
+        const written = Number(step.detail?.newVersion)
+        if (step.actor === "user" && !step.detail?.undo) return known.set(written, previous)
         const copied = known.get(named)
-        return copied === undefined ? known : known.set(Number(step.detail?.newVersion), copied)
+        return copied === undefined ? known : known.set(written, copied)
       }, new Map<number, number>())
       .get(row.skill.version)
     if (version === undefined) return undefined
@@ -1237,7 +1242,7 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
       const previous = source ? undefined : yield* replaced(row)
       yield* write((tx) =>
         Effect.gen(function* () {
-          if (source) return yield* SkillStore.restore(tx, row.skill, source, { actor: "user", at: now })
+          if (source) return yield* SkillStore.restore(tx, row.skill, source, { actor: "user", at: now, undo: true })
           yield* tx.update(BrainSkillTable).set({ live: false }).where(eq(BrainSkillTable.entry_id, id)).run()
           yield* tx
             .update(BrainEntryTable)
@@ -1252,7 +1257,7 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
             .set({ status: "active", superseded_by: null, updated_at: now })
             .where(eq(BrainEntryTable.id, previous.id))
             .run()
-          yield* event(tx, previous.id, "restored")
+          yield* event(tx, previous.id, "restored", { undo: true })
         }),
       )
     }
