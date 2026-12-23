@@ -1,6 +1,6 @@
 // Closing a place: back to where the person came from, and the focus back to what opened it.
 import { useIsRouting } from "@solidjs/router"
-import { createSignal, onCleanup } from "solid-js"
+import { createEffect, createSignal, onCleanup } from "solid-js"
 import type { FrameContext } from "../../registry/context"
 import { canBack, historyBack } from "../../sidebar/top/history"
 
@@ -8,11 +8,14 @@ export function createClose(ctx: FrameContext) {
   const opener = document.activeElement
   const routing = useIsRouting()
   const [hidden, setHidden] = createSignal(false)
-  const [leaving, setLeaving] = createSignal(false)
+  const [closing, setClosing] = createSignal(false)
+  // The way here is a route change too, and it can still be under way when the screen is built.
+  const [arrived, setArrived] = createSignal(false)
+  createEffect(() => !routing() && setArrived(true))
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
   onCleanup(() => {
     clearTimeout(stuck.timer)
-    if (leaving()) returnFocus(opener)
+    if (closing()) returnFocus(opener)
   })
 
   // A step back that goes nowhere ends at Home, or the closed screen would stay. One that is under way is waited for:
@@ -28,11 +31,11 @@ export function createClose(ctx: FrameContext) {
   return {
     /** From the click until the screen is gone, or until the wait is long enough to see. */
     hidden,
-    /** From the click on: nothing is to be started or written here any more, it would be lost. */
-    leaving,
+    /** From the click on, here or on anything that leads elsewhere: what is started or written now would be lost. */
+    leaving: () => closing() || (arrived() && routing()),
     run() {
-      if (leaving()) return
-      setLeaving(true)
+      if (closing()) return
+      setClosing(true)
       setHidden(true)
       if (!canBack()) return ctx.navigate("/")
       arrive()

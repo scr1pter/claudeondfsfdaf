@@ -504,6 +504,23 @@ test("a session or a repository that changes leaves an open menu where it was", 
   await expect(button(page, "Each run in vector: Continue: Warn, renamed again")).toBeFocused()
 })
 
+test("the form's two buttons stay side by side at every width", async ({ page }) => {
+  await open(page)
+  await button(page, "New automation").click()
+  for (const width of [440, 485, 530, 580, 640, 700]) {
+    await page.setViewportSize({ width: 383 + width, height: 900 })
+    const cancel = await button(root(page), "Cancel").boundingBox()
+    const made = await create(page).boundingBox()
+    expect(Math.abs(cancel!.y - made!.y), `stage of ${width}`).toBeLessThan(2)
+  }
+})
+
+/** The screen is shown, with nothing to start and nothing to write in. */
+const notWritable = (page: Page) =>
+  page.locator(
+    '[data-vxs-auto="root"]:not([data-closing]):not(:has([data-vxs-auto="new"])) > [data-vxs-auto="body"][inert]',
+  )
+
 test("Close waits for a slow engine and still ends in the session", async ({ page }) => {
   await open(page, { path: "session" })
   const from = page.url()
@@ -518,14 +535,27 @@ test("Close waits for a slow engine and still ends in the session", async ({ pag
   await expect(root(page)).toBeHidden()
   await expect(root(page)).toBeVisible()
   // Nor one to write in: it would be lost.
-  expect(
-    await root(page).evaluate((element) => [
-      element.querySelector('[data-vxs-auto="new"]') === null,
-      element.querySelector('[data-vxs-auto="body"]')!.matches("[inert]"),
-    ]),
-  ).toEqual([true, true])
+  await expect(notWritable(page)).toBeVisible()
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(from)
+})
+
+test("a session opened from the sidebar on a slow engine leaves nothing to write in meanwhile", async ({ page }) => {
+  await open(page, { path: "session" })
+  await row(page).click()
+  await button(page, "New automation").click()
+  await expect(task(page)).toBeFocused()
+  await page.route(/127\.0\.0\.1:4096/, async (route) => {
+    await new Promise((done) => setTimeout(done, 1500))
+    await route.fallback()
+  })
+  await page
+    .locator('[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]')
+    .filter({ hasText: "Shorten Windows installer progress copy" })
+    .click()
+  await expect(notWritable(page)).toBeVisible()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(/ses_installer/)
 })
 
 test("with the sidebar hidden the header keeps clear of the frame's buttons and shows what is live", async ({
