@@ -115,6 +115,21 @@ describe("a public transcript that ends at a chosen message", () => {
     expect(JSON.stringify(archive)).not.toContain(AFTER)
   })
 
+  test("leaves out a question that was sent while the last answer was being written", () => {
+    const archive = SessionArchive.publicArchive(
+      legacy([
+        { id: "msg_1", created: 1, text: "First question" },
+        { id: "msg_2", created: 2, text: "First answer", parent: "msg_1" },
+        { id: "msg_3", created: 3, text: AFTER },
+        { id: "msg_4", created: 4, text: "First answer, continued", parent: "msg_1" },
+        { id: "msg_5", created: 5, text: `${AFTER}_ANSWER`, parent: "msg_3" },
+      ]),
+      { untilMessageID: "msg_4" },
+    )
+    expect(ids(archive)).toEqual(["msg_1", "msg_2", "msg_4", PublicSession.END_ID])
+    expect(JSON.stringify(archive)).not.toContain(AFTER)
+  })
+
   test("can end at an answer, and refuses a message that is not in the conversation", () => {
     const source = legacy([
       { id: "msg_1", created: 1, text: "x".repeat(200) },

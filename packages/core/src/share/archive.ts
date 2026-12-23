@@ -288,14 +288,16 @@ function endingAt(local: Local, id: string): Local {
   if (!last) throw missing()
   // This history is ordered by message id, and the sender's own clock makes a user message's id: a clock that runs fast
   // or slow would misplace it among the answers. The engine's own time decides here, then the id, then the reply link.
-  // A user message must also stand before the chosen one by id, the order the app shows: one that was queued early and
-  // sent late, or came from a second device, is below the chosen message for the person who picks the end.
+  // A user message must also stand before the end's own by id, the order the app shows: one that was queued early and
+  // sent late, came from a second device, or was sent while the end was being written, is below it for the person who
+  // picks the end.
   // Two messages stand the wrong way round only if the engine's clock itself was set back between them; the review shows
   // the copy as it will be.
+  const asked = last.info.role === "user" ? id : last.info.parentID
   const place = (message: Legacy["messages"][number]) => message.info.time.created
   const kept = local.messages
     .filter((message) => place(message) < place(last) || (place(message) === place(last) && message.info.id <= id))
-    .filter((message) => message.info.role !== "user" || message.info.id <= id)
+    .filter((message) => message.info.role !== "user" || message.info.id <= asked)
     .toSorted((a, b) => place(a) - place(b) || (a.info.id < b.info.id ? -1 : 1))
   const dropped = new Set(
     local.messages.filter((message) => !kept.includes(message)).map((message): string => message.info.id),
