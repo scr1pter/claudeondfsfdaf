@@ -319,6 +319,11 @@ test("pause, resume, and delete after asking", async ({ page }) => {
   await expect(row(page)).toContainText("8:00")
   // The same button brings it back, with the focus still on it.
   await expect(button(page, "Resume Nightly branch review")).toBeFocused()
+  await set(page, [weekly])
+  await expect(row(page)).toContainText("Paused")
+  await expect(row(page)).toHaveAttribute("title", "Automations · all paused")
+  await set(page, [{ ...nightly, paused: true, status: "canceled" }, morning, weekly])
+  await button(page, "Resume Nightly branch review").focus()
   await page.keyboard.press("Enter")
   await expect(card(page, "nightly")).toContainText("next in 9h")
   await expect(row(page)).toContainText("2:00")

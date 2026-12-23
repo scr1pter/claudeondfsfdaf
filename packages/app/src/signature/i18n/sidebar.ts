@@ -7,6 +7,8 @@ export const sidebar = {
   "vxs.sidebar.verb.search": "Search",
   "vxs.sidebar.verb.automations": "Automations",
   "vxs.sidebar.verb.automations.tip": "Automations · next run {{time}}",
+  "vxs.sidebar.verb.automations.paused": "Paused",
+  "vxs.sidebar.verb.automations.pausedTip": "Automations · all paused",
   "vxs.sidebar.verb.oncall": "On-call",
   "vxs.sidebar.verb.oncall.needs": "{{count}} needs you",
   "vxs.sidebar.verb.oncall.needsMany": "{{count}} need you",

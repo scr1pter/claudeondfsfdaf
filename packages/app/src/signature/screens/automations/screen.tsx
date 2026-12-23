@@ -19,8 +19,6 @@ import { displayName } from "@/pages/layout/helpers"
 import { legacySessionHref } from "@/utils/session-route"
 import { sharedAutomations } from "../../data/automations"
 import { useFrameContext } from "../../frame/frame-context"
-import { headerPaddingLeft } from "../../frame/sidebar-store"
-import { LivePill } from "../../header/live-popover"
 import { Keyed } from "../../sidebar/tree/keyed"
 import { AutomationCard } from "./card"
 import { createClose } from "./close"
@@ -155,8 +153,6 @@ export function AutomationsScreen() {
       tabIndex={-1}
       data-vxs-auto="root"
       data-closing={close.closing() ? "" : undefined}
-      data-sidebar={ctx.sidebar.mode()}
-      style={{ "--vxs-auto-head": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
       aria-label={ctx.t("vxs.automations.title")}
     >
       <VxsRouteHeader
@@ -169,7 +165,6 @@ export function AutomationsScreen() {
         onClose={close.run}
         windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
-        <LivePill anchor={() => root?.querySelector<HTMLElement>('[data-vxs="route-header"]') ?? undefined} />
         <Show when={supported && !state.form}>
           <VxsButton
             ref={opener}

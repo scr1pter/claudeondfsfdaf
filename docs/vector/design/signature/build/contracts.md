@@ -44,7 +44,7 @@ export default definePlace({
 
 - Open it with `ctx.openPlace("example", "rest")`. The address is `/place/example/rest`.
 - The sidebar verbs already look for the ids `automations`, `vectorscope` and `search`; the Artifacts row comes with U45, and `openDoor("artifacts")` reaches its place once it is registered. A More row is selected when the place has the same id as the row.
-- `header: "route"` draws only glyph, title and subtitle. If the board has a Close button, actions or a hairline on scroll, use `header: "none"` and draw `VxsRouteHeader` yourself.
+- `header: "route"` draws only glyph, title and subtitle. If the board has a Close button, actions or a hairline on scroll, use `header: "none"` and draw `VxsRouteHeader` yourself. The room beside a rail or over a hidden sidebar, and the Live pill, come with it (`VxsRouteHeaderFrame`, provided once by the outlet): add neither yourself.
 - A place opens by its address and on reload too: `places/outlet.tsx` waits for the settings before it sends an unknown place to Home.
 
 ### definePanel (`registry/panels.ts`)

@@ -146,6 +146,12 @@ export function nextRunMeta(records: readonly AutomationRecord[], now: Date) {
   return dateWords(next, now)
 }
 
+/** Everything that could still run is paused. */
+export function allPaused(records: readonly AutomationRecord[], now: Date) {
+  const open = records.map((record) => standing(record, now).kind).filter((kind) => kind !== "done")
+  return open.length > 0 && open.every((kind) => kind === "paused")
+}
+
 /** When a run was, for its line's tooltip: "Today at 8:00 AM", "Friday, Nov 6 at 4:00 PM". */
 export function runTimeWords(result: AutomationTargetResult, now: Date, t: Translate) {
   const at = new Date(result.completedAt ?? result.startedAt)

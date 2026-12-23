@@ -61,23 +61,6 @@ html[data-shell="signature"] [data-vxs-auto="root"] [data-vxs-auto="new"][data-c
   border-radius: 7px;
 }
 
-/*
- * Room for what the frame draws over the header while the sidebar is not expanded: the traffic lights, and with a hidden
- * sidebar Show sidebar, Back and Forward (frame/hidden-chrome.tsx), cut out of the drag region so they take their clicks.
- */
-html[data-shell="signature"] [data-vxs-auto="root"] > [data-vxs="route-header"] {
-  padding-left: var(--vxs-auto-head);
-}
-
-html[data-shell="signature"] [data-vxs-auto="root"][data-sidebar="hidden"] > [data-vxs="route-header"]::before {
-  content: "";
-  flex: none;
-  width: 84px;
-  height: 28px;
-  margin-right: 8px;
-  app-region: no-drag;
-}
-
 /* A narrow stage: New automation gives way, Close stays in reach. */
 html[data-shell="signature"] [data-vxs-auto="root"] > [data-vxs="route-header"] > [data-part="right"] {
   flex: 0 1 auto;

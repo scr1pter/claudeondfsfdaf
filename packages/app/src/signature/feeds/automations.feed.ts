@@ -5,7 +5,7 @@ import { provideAutomations } from "../data/automations"
 import { provideSidebarFacts } from "../data/sidebar-facts"
 import { doorOpen } from "../frame/doors"
 import { defineFeed } from "../registry/feeds"
-import { nextRunMeta } from "../screens/automations/model"
+import { allPaused, nextRunMeta } from "../screens/automations/model"
 
 export default defineFeed({
   id: "automations",
@@ -16,6 +16,9 @@ export default defineFeed({
     onCleanup(() => clearInterval(timer))
 
     provideAutomations({ ...list, now })
-    provideSidebarFacts(() => ({ automationsNext: nextRunMeta(list.records(), now()) }))
+    provideSidebarFacts(() => ({
+      automationsNext: nextRunMeta(list.records(), now()),
+      automationsPaused: allPaused(list.records(), now()),
+    }))
   },
 })

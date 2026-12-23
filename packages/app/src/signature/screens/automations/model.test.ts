@@ -3,6 +3,7 @@ import { resolveTemplate } from "@solid-primitives/i18n"
 import { SUGGESTIONS, type AutomationRecord } from "@/features/scheduled/schedule-model"
 import { signature, type VxsKey } from "../../i18n"
 import {
+  allPaused,
   momentWords,
   nextRunMeta,
   nextWords,
@@ -149,6 +150,15 @@ describe("nextRunMeta", () => {
     expect(nextRunMeta([record({ paused: true, status: "canceled" })], now)).toBeUndefined()
     expect(nextRunMeta([record({ paused: true }), record({ next: at(11, 12, 8) })], now)).toBe("8:00")
   })
+})
+
+test("all paused only when something could still run, and nothing will", () => {
+  const paused = record({ paused: true, status: "canceled" })
+  const over = record({ recurrence: { kind: "once", at: now.toISOString() }, status: "completed" })
+  expect(allPaused([paused, over], now)).toBe(true)
+  expect(
+    [[], [over], [paused, record()], [paused, record({ status: "running" })]].map((list) => allPaused(list, now)),
+  ).toEqual(Array(4).fill(false))
 })
 
 test("a run's time says today, or the day and the date", () => {
