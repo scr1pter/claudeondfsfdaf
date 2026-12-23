@@ -3,6 +3,8 @@ export const artifacts = {
   "vxs.artifacts.title": "Artifacts",
   "vxs.artifacts.badge.one": "1 artifact",
   "vxs.artifacts.badge.other": "{{count}} artifacts",
+  "vxs.artifacts.badge.session.one": "1 artifact in this session",
+  "vxs.artifacts.badge.session.other": "{{count}} artifacts in this session",
   "vxs.artifacts.scope": "Scope",
   "vxs.artifacts.scope.session": "This session",
   "vxs.artifacts.scope.project": "This repository",
@@ -92,7 +94,9 @@ export const artifacts = {
   "vxs.artifacts.place.projects": "Repositories",
   "vxs.artifacts.place.all": "All repositories",
   "vxs.artifacts.place.failed": "Couldn’t load every repository.",
-  "vxs.artifacts.place.guest": "Only the owner can see a whole repository’s artifacts. Open your session to see what it made.",
-  "vxs.artifacts.place.missing": "This server can’t list a repository’s artifacts yet. Open a session to see what it made.",
+  "vxs.artifacts.place.guest":
+    "Only the owner can see a whole repository’s artifacts. Open your session to see what it made.",
+  "vxs.artifacts.place.missing":
+    "This server can’t list a repository’s artifacts yet. Open a session to see what it made.",
   "vxs.artifacts.fromChat": "Open in Artifacts",
 }

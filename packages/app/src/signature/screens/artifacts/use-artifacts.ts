@@ -165,9 +165,14 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
       .toSorted()
       .join(" "),
   )
+  // Helpers often stop one after the other, and one question answers for all of them.
+  const pause = { timer: undefined as ReturnType<typeof setTimeout> | undefined }
+  onCleanup(() => clearTimeout(pause.timer))
   createEffect(
     on(busy, (now, before) => {
-      if (asked() && before?.split(" ").some((id) => id && !now.split(" ").includes(id))) start()
+      if (!asked() || !before?.split(" ").some((id) => id && !now.split(" ").includes(id))) return
+      clearTimeout(pause.timer)
+      pause.timer = setTimeout(start, 1_000)
     }),
   )
 

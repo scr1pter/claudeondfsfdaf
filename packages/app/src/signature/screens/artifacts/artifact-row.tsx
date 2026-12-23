@@ -59,7 +59,7 @@ export function ArtifactRow(props: {
   }
   const detail = () => {
     const value = body()
-    if (value?.type === "report") {
+    if (value?.type === "report" && value.detail) {
       const count = value.detail.sources.length
       const sources = props.t(count === 1 ? "vxs.artifacts.sources.one" : "vxs.artifacts.sources.other", { count })
       return value.detail.run.kept ? `${sources} · ${props.t("vxs.artifacts.kept")}` : sources

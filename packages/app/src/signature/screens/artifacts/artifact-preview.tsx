@@ -48,9 +48,11 @@ export function ArtifactPreview(props: {
 }) {
   const [body, setBody] = createSignal<Body>()
   const [tries, setTries] = createSignal(0)
+  const runID = () => (props.item.source.type === "report" ? props.item.source.runID : undefined)
   createEffect(
     on(
-      () => `${props.item.id}\n${props.item.updated}\n${tries()}`,
+      // A report's article reads a new version itself, and keeps the reader's place.
+      () => `${props.item.id}\n${runID() ? "" : props.item.updated}\n${tries()}`,
       () => {
         const abort = new AbortController()
         onCleanup(() => abort.abort())
@@ -70,7 +72,6 @@ export function ArtifactPreview(props: {
     if (props.item.source.type === "file" && props.item.source.exists === false) return true
     return value?.type === "none" && value.reason === "missing"
   }
-  const runID = () => (props.item.source.type === "report" ? props.item.source.runID : undefined)
   const target = () => (props.actions.reaches() ? openTarget(props.item) : undefined)
   const file = () => fileName(props.item, props.title)
   const menuWidth = 200
@@ -323,15 +324,15 @@ function ArtifactBody(props: {
           </div>
         )}
       </Match>
-      <Match when={as("report")?.detail.run} keyed>
-        {(run) => {
+      <Match when={as("report")} keyed>
+        {(body) => {
           let page: HTMLDivElement | undefined
           return (
             <div ref={page} onClick={follow} onAuxClick={follow}>
               <SDKProvider directory={props.directory}>
                 <ResearchReportArticle
-                  sessionID={run.session_id}
-                  runID={run.id}
+                  sessionID={body.detail?.run.session_id ?? props.item.sessionID}
+                  runID={props.item.source.type === "report" ? props.item.source.runID : ""}
                   onCite={(cited) => (props.onCite ? props.onCite(cited) : showCited(page, cited))}
                 />
               </SDKProvider>

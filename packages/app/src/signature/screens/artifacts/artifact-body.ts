@@ -4,13 +4,14 @@ import type { Artifact } from "@vectordevai/schema/artifact"
 import type { MemoryResearchDetail, Part, VectorClient } from "@vectordevai/sdk/v2/client"
 import { captureApi, capturePageInput, toBase64, type CaptureInput, type FileContent } from "./page-assets"
 import { extension, isPlainSvg, titleOf } from "./artifacts-model"
+import { gone } from "@/features/research/use-research-run"
 
 export type Body =
   | { type: "image"; url: string }
   | { type: "markdown"; text: string }
   // `reason` says why a page shows its source: this window cannot draw pages, or drawing this one failed.
   | { type: "source"; text: string; reason?: "failed" | "desktop" }
-  | { type: "report"; detail: MemoryResearchDetail }
+  | { type: "report"; detail?: MemoryResearchDetail }
   | { type: "none"; reason: "missing" | "large" | "pdf" | "offline" | "unavailable" }
 
 export const MAX_PREVIEW = 5 * 1024 * 1024
@@ -169,7 +170,10 @@ export function createBodyLoader(source: BodySource) {
     if (item.source.type === "file") return file(item, item.source.path, signal)
     const report = await source
       .client()
-      .memory.research.get({ runID: item.source.runID }, { throwOnError: true, signal })
+      .memory.research.get({ runID: item.source.runID }, { throwOnError: false, signal })
+    // The article says itself that a report was forgotten.
+    if (gone(report.error)) return { type: "report" }
+    if (!report.data) throw new Error("The report could not be read")
     return report.data.report ? { type: "report", detail: report.data } : { type: "none", reason: "missing" }
   }
 

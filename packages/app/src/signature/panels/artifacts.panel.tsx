@@ -13,10 +13,11 @@ export default definePanel({
   hold: holdArtifacts,
   badge: (ctx) => {
     const count = heldArtifacts()?.count() ?? 0
+    const part = heldArtifacts()?.access() === "owner" ? "badge" : "badge.session"
     if (count === 0) return undefined
     return {
       text: String(count),
-      label: ctx.t(count === 1 ? "vxs.artifacts.badge.one" : "vxs.artifacts.badge.other", { count }),
+      label: ctx.t(count === 1 ? `vxs.artifacts.${part}.one` : `vxs.artifacts.${part}.other`, { count }),
     }
   },
   canOpen: (ctx) => !!ctx.session,

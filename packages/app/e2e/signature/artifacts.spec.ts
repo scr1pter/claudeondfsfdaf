@@ -680,16 +680,16 @@ test("the count: this session's until the pane has asked once, then the reposito
   const asked = watch(page, /\/artifact(?:\?|$)/)
   await open(page)
   const before = await menuRow(page)
-  await expect(before.getByRole("img", { name: "4 artifacts" })).toHaveText("4")
+  await expect(before.getByRole("img", { name: "4 artifacts in this session" })).toHaveText("4")
   expect(asked).toEqual([])
   await before.click()
   const tab = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: /^Artifacts/ })
-  await expect(tab.getByRole("img", { name: "7 artifacts" })).toHaveText("7")
+  await expect(tab.getByRole("img", { name: "7 artifacts", exact: true })).toHaveText("7")
   await expect(rows(page)).toHaveCount(7)
   // Neither the scope nor the filter changes what the tab counts.
   await pane(page).getByRole("button", { name: "This session", exact: true }).click()
   await expect(rows(page)).toHaveCount(4)
-  await expect(tab.getByRole("img", { name: "7 artifacts" })).toBeVisible()
+  await expect(tab.getByRole("img", { name: "7 artifacts", exact: true })).toBeVisible()
 
   await row(page, /^Screenshot: Before/).click()
   await pane(page).getByRole("button", { name: "More actions" }).click()
@@ -828,4 +828,31 @@ test("a report that arrives late goes into the box of the session it was added i
   await page.goBack()
   await expect(page).toHaveURL(first)
   await expect(dock.getByText("what-people-ask-about-codium.md", { exact: true })).toBeVisible()
+})
+
+test("a report forgotten elsewhere says so", async ({ page }) => {
+  await open(page, {}, () =>
+    page.route(/\/memory\/research\/run_[^/]+(?:\?|$)/, (route) =>
+      route.fulfill({ status: 400, json: { name: "MemoryError", data: { code: "not-found", message: "gone" } } }),
+    ),
+  )
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  await expect(pane(page).getByText(/forg[eo]t|no longer/i)).toBeVisible()
+  await expect(pane(page).getByRole("button", { name: "Try again" })).toHaveCount(0)
+})
+
+test("what listens to the whole document sees that a citation is already taken care of", async ({ page }) => {
+  await open(page)
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  // The desktop app's own listener opens every link that nobody took (renderer/index.tsx).
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => (document.title = `taken: ${event.defaultPrevented}`))
+  })
+  await pane(page)
+    .getByRole("article")
+    .getByRole("button", { name: /^Citation 4:/ })
+    .click()
+  await expect(page).toHaveTitle("taken: true")
 })
