@@ -494,7 +494,12 @@ export function HostedRunButton(props: { computer: HostedComputer; prompt: () =>
 type Mode = "now" | "morning"
 
 /** The start dialog: the job, its size and length, the pre-start ceiling, then Start (or queue it for the morning). */
-export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prompt: string }) {
+export function DialogRunOnCloudComputer(props: {
+  computer: HostedComputer
+  prompt: string
+  /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
+  onStarted?: (cut: boolean) => void
+}) {
   const dialog = useDialog()
   const status = () => props.computer.status()
   const plan = () => status()?.plan
@@ -574,6 +579,7 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
           }
         } else showToast({ variant: "error", title: "Job queued; check Jobs", description: "Vector could not read its job ID. Open Cloud computer → Jobs to reconnect its report." })
       }
+      props.onStarted?.(props.prompt.length > (mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt))
       await props.computer.refresh()
       dialog.close()
     } finally {

@@ -15,7 +15,7 @@ import { useTree } from "./tree/use-tree"
 export function SidebarRail() {
   const ctx = useFrameContext()
   const tree = useTree()
-  const account = useAccountRow()
+  const account = useAccountRow().row
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {
     const row = account()

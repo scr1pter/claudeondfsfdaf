@@ -2,7 +2,7 @@
 // while the row has room, the branch chip. `SignatureWhere` is what PromptInput shows when a page passes no `where`
 // of its own; a page that owns more state (the worktree choice, its own project picker) composes the three chips.
 
-import { For, Show, createEffect, createMemo, onCleanup, type JSX } from "solid-js"
+import { For, Show, createEffect, createMemo, onCleanup, untrack, type JSX } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -17,7 +17,8 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
-import { createPromptProjectController, type PromptProjectController } from "@/components/prompt-project-selector"
+import type { PromptProjectController } from "@/components/prompt-project-selector"
+import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
@@ -27,7 +28,6 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { DialogRunOnCloudComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
-import { createPromptProjectControls } from "@/pages/session/composer/session-composer-controls"
 import { ChipMenuRadioItem } from "./chip-menu"
 import { useChipRow } from "./chip-row"
 
@@ -44,6 +44,15 @@ const Chevron = () => (
   <span data-slot="chevron" aria-hidden="true">
     <VxsIcon name="chevron-down" size={12} />
   </span>
+)
+
+const BranchGlyph = (props: { size: number }) => (
+  <svg width={props.size} height={props.size} viewBox="0 0 24 24" {...stroke}>
+    <circle cx="7" cy="5.5" r="2" />
+    <circle cx="7" cy="18.5" r="2" />
+    <circle cx="17" cy="7.5" r="2" />
+    <path d="M7 7.5v9M17 9.5c0 3.5-2.5 4.5-6 5L7 16" />
+  </svg>
 )
 
 function HostGlyph(props: { cloud?: boolean }) {
@@ -72,14 +81,14 @@ export function homePath(path: string, home: string | undefined) {
 }
 
 /** How a host is named: the computer the app runs on is "This Mac" (or "This computer"), any other by its own name. */
-function useHostName() {
+export function useHostName() {
   const language = useLanguage()
   const platform = usePlatform()
   return (server: ServerConnection.Any) => {
     const local = server.type === "sidecar" || (server.type === "http" && isLoopbackServerUrl(server.http.url))
-    if (!local) return { local, label: serverName(server) }
     const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
-    return { local, label: language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer") }
+    if (!local) return { local, mac: false, label: serverName(server) }
+    return { local, mac, label: language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer") }
   }
 }
 
@@ -93,7 +102,9 @@ export function HostChip(props: {
   const serverSDK = useServerSDK()
   const dialog = useDialog()
   const hostName = useHostName()
+  const global = useGlobal()
   const host = createMemo(() => hostName(serverSDK().server))
+  const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
   return (
     <VxsMenu placement="top-start" modal={false}>
       <VxsTooltip label={host().label} placement="top">
@@ -115,7 +126,7 @@ export function HostChip(props: {
             value="current"
             plain
             icon={<HostGlyph cloud={!host().local} />}
-            meta={language.t("vxs.composer.host.ready")}
+            meta={language.t(online() ? "vxs.composer.host.ready" : "vxs.tree.host.offline")}
           >
             {host().label}
           </ChipMenuRadioItem>
@@ -194,6 +205,20 @@ export function ProjectChip() {
   )
 }
 
+/** The arrow keys walk the picker from the search field down its rows and round again; Enter picks the row in focus. */
+function moveInPicker(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+  const stops = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(
+      '[data-slot="search"], [data-component="vxs-picker-row"]:not(:disabled)',
+    ),
+  ]
+  const at = stops.findIndex((stop) => stop === document.activeElement)
+  const step = event.key === "ArrowDown" ? 1 : -1
+  event.preventDefault()
+  stops[at === -1 && step === -1 ? stops.length - 1 : (at + step + stops.length) % stops.length]?.focus()
+}
+
 /** A new session's project: the chip opens the picker, with search, every known project and the two ways to add one. */
 export function ProjectPickerChip(props: {
   controller: PromptProjectController
@@ -212,6 +237,8 @@ export function ProjectPickerChip(props: {
   })
   createEffect(() => row?.setWhere("project", name()))
   onCleanup(() => row?.setWhere("project", undefined))
+  // Nothing has been opened yet: the list says so, and there is nothing to search (Onboarding board).
+  const empty = () => props.controller.search() === "" && props.controller.projects().length === 0
   // Projects sit under the host they are on, one heading per host, as the board lists them.
   const groups = createMemo(() => {
     const projects = props.controller.projects()
@@ -221,7 +248,7 @@ export function ProjectPickerChip(props: {
       .map((item) => {
         const conn = server.list.find((entry) => ServerConnection.key(entry) === item?.key)
         return {
-          host: conn ? hostName(conn) : { local: false, label: item?.name ?? "" },
+          host: conn ? hostName(conn) : { local: false, mac: false, label: item?.name ?? "" },
           projects: projects.filter((project) => project.server?.key === item?.key),
         }
       })
@@ -237,30 +264,43 @@ export function ProjectPickerChip(props: {
           data-chip="project"
           data-action="prompt-project"
           data-cc={row?.fit().project === "quiet" ? "" : undefined}
-          aria-label={language.t("vxs.composer.project.aria", { name: name() })}
+          data-missing={props.controller.selected() ? undefined : ""}
+          aria-label={props.controller.selected() ? language.t("vxs.composer.project.aria", { name: name() }) : name()}
         >
           <span data-slot="label">{name()}</span>
           <Chevron />
         </VxsPopoverTrigger>
       </VxsTooltip>
-      <VxsPopoverContent width={320} data-vxs-chips="projects" aria-label={language.t("vxs.composer.project.choose")}>
-        <input
-          ref={props.controller.setSearchRef}
-          data-slot="search"
-          type="search"
-          placeholder={language.t("vxs.composer.project.search")}
-          aria-label={language.t("vxs.composer.project.search")}
-          value={props.controller.search()}
-          onInput={(event) => props.controller.setSearch(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return
-            const first = props.controller.projects()[0]
-            if (!first) return
-            event.preventDefault()
-            props.controller.select(first)
-          }}
-        />
+      <VxsPopoverContent
+        width={empty() ? 240 : 320}
+        data-vxs-chips="projects"
+        data-empty={empty() ? "" : undefined}
+        aria-label={language.t("vxs.composer.project.choose")}
+        onKeyDown={moveInPicker}
+      >
+        <Show when={!empty()}>
+          <input
+            ref={props.controller.setSearchRef}
+            data-slot="search"
+            type="search"
+            placeholder={language.t("vxs.composer.project.search")}
+            aria-label={language.t("vxs.composer.project.search")}
+            value={props.controller.search()}
+            onInput={(event) => props.controller.setSearch(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return
+              const first = props.controller.projects()[0]
+              if (!first) return
+              event.preventDefault()
+              props.controller.select(first)
+            }}
+          />
+        </Show>
         <div data-slot="list">
+          <Show when={empty()}>
+            <div data-slot="group">{hostName(serverSDK().server).label}</div>
+            <div data-slot="none">{language.t("vxs.composer.project.none")}</div>
+          </Show>
           <For each={groups()}>
             {(group) => (
               <>
@@ -331,18 +371,47 @@ export function ProjectPickerChip(props: {
   )
 }
 
-/** Where a new session starts: the local checkout or a new worktree. `main` and `create` are the page's own values. */
-export type StartFrom = { value: string; onChange: (value: string) => void }
+/**
+ * Where a new session starts: the local checkout, a new worktree or one that exists already. `main` and `create` are
+ * the page's own values, any other is a worktree's folder. `branches` lists what the checkout can be on; picking one
+ * switches it, as the header's branch chip does. Without it only the current branch shows.
+ */
+export type StartFrom = {
+  value: string
+  onChange: (value: string) => void
+  worktrees?: readonly string[]
+  branches?: readonly { name: string; disabled?: boolean }[]
+  onBranch?: (name: string) => void
+  /** Why no other branch can be picked now. */
+  note?: string
+  /** The menu opened: the time to read the branches. */
+  onOpen?: () => void
+}
+
+/** The rows both the branch chip's menu and the project picker show: the branches, then the folder to work in. */
+function startRows(props: { branch: string; start?: StartFrom }) {
+  const branches = () => {
+    const list = props.start?.branches ?? []
+    return list.some((item) => item.name === props.branch) ? list : [{ name: props.branch }, ...list]
+  }
+  const places = () => props.start?.worktrees ?? []
+  const place = () => {
+    const value = props.start?.value ?? "main"
+    return value === "create" || places().includes(value) ? value : "main"
+  }
+  return { branches, places, place }
+}
 
 /** A new session's branch. The chip shows only while the whole row fits with it (FRAME 8.4). */
 export function BranchChip(props: { branch: string; start?: StartFrom }) {
   const language = useLanguage()
   const row = useChipRow()
+  const rows = startRows(props)
   createEffect(() => row?.setWhere("branch", props.branch))
   onCleanup(() => row?.setWhere("branch", undefined))
   return (
     <Show when={row?.fit().branch ?? true}>
-      <VxsMenu placement="top-start" modal={false}>
+      <VxsMenu placement="top-start" modal={false} onOpenChange={(open) => open && props.start?.onOpen?.()}>
         <VxsTooltip label={language.t("vxs.composer.branch.title")} placement="top">
           <VxsMenuTrigger
             type="button"
@@ -352,30 +421,37 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
             data-action="prompt-branch"
           >
             <span data-slot="glyph" aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 24 24" {...stroke}>
-                <circle cx="7" cy="5.5" r="2" />
-                <circle cx="7" cy="18.5" r="2" />
-                <circle cx="17" cy="7.5" r="2" />
-                <path d="M7 7.5v9M17 9.5c0 3.5-2.5 4.5-6 5L7 16" />
-              </svg>
+              <BranchGlyph size={12} />
             </span>
             <span data-slot="label">{props.branch}</span>
             <Chevron />
           </VxsMenuTrigger>
         </VxsTooltip>
         <VxsMenuContent data-vxs-chips="branch" width={240} label={language.t("vxs.composer.branch.menu")}>
-          <VxsMenuRadioGroup value={props.branch}>
+          <VxsMenuRadioGroup
+            data-slot="branches"
+            value={props.branch}
+            onChange={(name) => name !== props.branch && props.start?.onBranch?.(name)}
+          >
             <VxsMenuHeading>{language.t("vxs.composer.branch.heading")}</VxsMenuHeading>
-            <ChipMenuRadioItem value={props.branch} data-row="mono">
-              {props.branch}
-            </ChipMenuRadioItem>
+            <For each={rows.branches()}>
+              {(item) => (
+                <ChipMenuRadioItem value={item.name} disabled={item.disabled} data-row="mono">
+                  {item.name}
+                </ChipMenuRadioItem>
+              )}
+            </For>
           </VxsMenuRadioGroup>
+          <Show when={props.start?.note}>{(note) => <p data-slot="note">{note()}</p>}</Show>
           <Show when={props.start}>
             {(start) => (
               <>
                 <VxsMenuSeparator />
-                <VxsMenuRadioGroup value={start().value === "create" ? "create" : "main"} onChange={start().onChange}>
+                <VxsMenuRadioGroup value={rows.place()} onChange={start().onChange}>
                   <ChipMenuRadioItem value="main">{language.t("vxs.composer.branch.local")}</ChipMenuRadioItem>
+                  <For each={rows.places()}>
+                    {(folder) => <ChipMenuRadioItem value={folder}>{getFilename(folder)}</ChipMenuRadioItem>}
+                  </For>
                   <ChipMenuRadioItem value="create">{language.t("vxs.composer.branch.worktree")}</ChipMenuRadioItem>
                 </VxsMenuRadioGroup>
               </>
@@ -387,42 +463,91 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
   )
 }
 
-/** The where group PromptInput shows by default: host and project, plus the branch on a new session. */
-export function SignatureWhere(props: {
-  newSession: boolean
-  computer: HostedComputer
-  prompt: () => string
-  onDone: () => void
-}) {
-  return (
-    <Show
-      when={props.newSession}
-      fallback={
-        <>
-          <HostChip computer={props.computer} prompt={props.prompt} />
-          <ProjectChip />
-        </>
-      }
+/** The same choice inside the project picker, for a row too narrow for the branch chip (Chat 1147 to 1158). */
+export function StartFromRows(props: { branch: string; start: StartFrom; onDone: () => void }) {
+  const language = useLanguage()
+  const row = useChipRow()
+  const rows = startRows(props)
+  // Read only where the rows show: with room for the branch chip, its own menu reads them.
+  const shown = createMemo(() => !!row && !row.fit().branch)
+  createEffect(() => shown() && untrack(() => props.start.onOpen?.()))
+  const Row = (item: { checked: boolean; mono?: boolean; disabled?: boolean; label: string; pick: () => void }) => (
+    <button
+      type="button"
+      aria-pressed={item.checked}
+      disabled={item.disabled}
+      data-component="vxs-picker-row"
+      data-focus-ring="inset"
+      data-slot="start"
+      data-mono={item.mono ? "" : undefined}
+      onClick={() => {
+        item.pick()
+        props.onDone()
+      }}
     >
-      <NewSessionWhere onDone={props.onDone} />
+      <span data-slot="name">{item.label}</span>
+      <Show when={item.checked}>
+        <span data-slot="check" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
+            <path d="M5.5 12.5l4 4 9-9" />
+          </svg>
+        </span>
+      </Show>
+    </button>
+  )
+  return (
+    <Show when={shown()}>
+      <div data-slot="rule" />
+      <div data-slot="starts" role="group" aria-label={language.t("vxs.composer.branch.heading")}>
+        <div data-slot="group" data-start>
+          <BranchGlyph size={14} />
+          {language.t("vxs.composer.branch.heading")}
+        </div>
+        <For each={rows.branches()}>
+          {(item) => (
+            <Row
+              mono
+              checked={item.name === props.branch}
+              disabled={item.disabled}
+              label={item.name}
+              pick={() => item.name !== props.branch && props.start.onBranch?.(item.name)}
+            />
+          )}
+        </For>
+        <Show when={props.start.note}>{(note) => <p data-slot="note">{note()}</p>}</Show>
+      </div>
+      <div data-slot="rule" data-tight />
+      <div data-slot="places" role="group" aria-label={language.t("vxs.composer.branch.title")}>
+        <Row
+          checked={rows.place() === "main"}
+          label={language.t("vxs.composer.branch.local")}
+          pick={() => props.start.onChange("main")}
+        />
+        <For each={rows.places()}>
+          {(folder) => (
+            <Row
+              checked={rows.place() === folder}
+              label={getFilename(folder)}
+              pick={() => props.start.onChange(folder)}
+            />
+          )}
+        </For>
+        <Row
+          checked={rows.place() === "create"}
+          label={language.t("vxs.composer.branch.worktree")}
+          pick={() => props.start.onChange("create")}
+        />
+      </div>
     </Show>
   )
 }
 
-function NewSessionWhere(props: { onDone: () => void }) {
-  const sdk = useSDK()
-  const sync = useSync()
-  const serverSync = useServerSync()
-  const controller = createPromptProjectController({
-    controls: createPromptProjectControls(),
-    onDone: () => props.onDone(),
-  })
-  const branch = createMemo(() => serverSync().child(sync().project?.worktree ?? sdk().directory)[0].vcs?.branch)
+/** The where group a session's composer shows by itself. A new session passes its own chips (new-session-page.tsx). */
+export function SignatureWhere(props: { computer: HostedComputer; prompt: () => string }) {
   return (
     <>
-      <HostChip />
-      <ProjectPickerChip controller={controller} />
-      <Show when={controller.selected() ? branch() : undefined}>{(name) => <BranchChip branch={name()} />}</Show>
+      <HostChip computer={props.computer} prompt={props.prompt} />
+      <ProjectChip />
     </>
   )
 }
