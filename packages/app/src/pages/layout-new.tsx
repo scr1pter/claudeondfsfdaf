@@ -1089,6 +1089,31 @@ export default function NewLayout(props: ParentProps) {
       ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
       : undefined
   const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
+  // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
+  // recent one instead, because Settings binds and changes what it names. Undefined when it is not known.
+  const taskRepository = () => {
+    const draftID = activeDraftID()
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    const directory = [
+      routeContextProjectPath(),
+      parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.sourcePath,
+      routeProjectPath(),
+      routeSessionDirectory(),
+      // Not its worktree: that can be "create", for one that is made with the first message.
+      draft && draft.type === "draft" ? draft.directory : undefined,
+      coveredDirectory(),
+    ].find((path): path is string => isUsableProjectPath(path))
+    if (!directory) return undefined
+    const record = parallelRecords().find((record) => record.isolatedPath === directory)
+    if (record) return record.sourcePath
+    const project = layout.projects.list().find((project) => project.sandboxes?.includes(directory))
+    if (project) return project.worktree
+    return isInternalProjectPath(directory) ? undefined : directory
+  }
+  const taskOpen = () =>
+    Boolean(
+      activeTaskSessionID() || activeDraftID() || coveredSessionID() || parallelWorkspaceIDFromPath(location.pathname),
+    )
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -4381,7 +4406,8 @@ export default function NewLayout(props: ParentProps) {
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
-    repository: () => activeWorkspaceScope().sourcePath || undefined,
+    repository: taskRepository,
+    taskOpen,
     lastRepository: () => server.projects.last(),
     sessionDirectory: () => activeSessionDirectory() || coveredDirectory() || undefined,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
