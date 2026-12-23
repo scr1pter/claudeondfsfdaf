@@ -190,6 +190,43 @@ test("⌘B during a drag ends it, and what ⌘B chose stays", async ({ page }) =
   expect(await stored(page)).toMatchObject({ mode: "hidden", width: 383 })
 })
 
+test("a drag writes nothing until release, and the release rebuilds nothing", async ({ page }) => {
+  await open(page)
+  await page.evaluate(() => {
+    const writes: string[] = []
+    const set = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key: string, value: string) {
+      writes.push(key)
+      set.call(this, key, value)
+    }
+    Object.assign(window, { writes })
+  })
+  const writes = () => page.evaluate(() => (window as unknown as { writes: string[] }).writes)
+  await grab(page)
+  // Moves within one mode write nothing at all; a snap changes what the toggle's command is called, once.
+  await pull(page, 260)
+  await pull(page, 420)
+  await pull(page, 300)
+  expect(await writes()).toEqual([])
+  await pull(page, 100)
+  await pull(page, 300)
+  expect((await writes()).filter((key) => key === SIDEBAR_KEY)).toEqual([])
+  await sidebar(page).evaluate((node) => node.setAttribute("data-marked", ""))
+  await page.mouse.up()
+  await expectColumns(page, 300)
+  await expect(sidebar(page)).toHaveAttribute("data-marked", "")
+  expect((await writes()).filter((key) => key === SIDEBAR_KEY)).toHaveLength(1)
+})
+
+test("a second press that drags is not a double-click", async ({ page }) => {
+  await open(page)
+  await page.mouse.click(382, 400)
+  await page.mouse.down({ clickCount: 2 })
+  await pull(page, 280)
+  await page.mouse.up({ clickCount: 2 })
+  await expectColumns(page, 281)
+})
+
 test("flag off: no handle", async ({ page }) => {
   await open(page, { on: false })
   await expect(page.locator("[data-vector-mode-switch]").first()).toBeAttached()

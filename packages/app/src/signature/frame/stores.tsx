@@ -1,9 +1,10 @@
 // The frame's persisted stores, created once. <SignatureStores/> is mounted in app.tsx beside SignatureRootAttribute
 // (inside SettingsProvider, above the router), so every route and the frame read the same stores. Before it mounts
 // (fixtures, tests) the hooks fall back to in-memory stores with the defaults.
-import { createEffect, createSignal, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
+import { defaultView, type ViewOptions } from "../sidebar/tree/model"
 import { useSignature } from "../flag"
 import { movePin, pinKey, PINNED_KEY, withPin, withoutPin, type PinnedState } from "./pinned-store"
 import {
@@ -23,10 +24,16 @@ export type AppearanceState = { translucent: boolean }
 export const APPEARANCE_KEY = "shell.appearance"
 export const APPEARANCE_STORAGE_KEY = `vector.global.dat:${APPEARANCE_KEY}`
 
+/** The sidebar tree's own state: one store, so every reader and writer sees the same view options. */
+type TreeState = { view: ViewOptions; host: string; unread: string[]; collapsed: string[] }
+export const TREE_KEY = "shell.tree"
+const emptyTree = (): TreeState => ({ view: defaultView(), host: "", unread: [], collapsed: [] })
+
 type Stores = {
   sidebar: [SidebarState, SetStoreFunction<SidebarState>]
   pinned: [PinnedState, SetStoreFunction<PinnedState>]
   appearance: [AppearanceState, SetStoreFunction<AppearanceState>]
+  tree: [TreeState, SetStoreFunction<TreeState>]
   ready: () => boolean
 }
 
@@ -34,6 +41,7 @@ const fallback: Stores = {
   sidebar: createStore(defaultSidebarState()),
   pinned: createStore<PinnedState>({ keys: [] }),
   appearance: createStore<AppearanceState>({ translucent: true }),
+  tree: createStore(emptyTree()),
   ready: () => true,
 }
 const [current, setCurrent] = createSignal<Stores>()
@@ -48,11 +56,13 @@ export function SignatureStores() {
   const sidebar = persisted(Persist.global(SIDEBAR_KEY), createStore(defaultSidebarState()))
   const pinned = persisted(Persist.global(PINNED_KEY), createStore<PinnedState>({ keys: [] }))
   const appearance = persisted(Persist.global(APPEARANCE_KEY), createStore<AppearanceState>({ translucent: true }))
+  const tree = persisted(Persist.global(TREE_KEY), createStore(emptyTree()))
   const ready = () => sidebar[3]() && pinned[3]() && appearance[3]()
   setCurrent({
     sidebar: [sidebar[0], sidebar[1]],
     pinned: [pinned[0], pinned[1]],
     appearance: [appearance[0], appearance[1]],
+    tree: [tree[0], tree[1]],
     ready,
   })
   onCleanup(() => {
@@ -85,12 +95,14 @@ export function SignatureStores() {
 export function useShellSidebar() {
   const store = () => stores().sidebar[0]
   // Any other change (⌘B, the toggle, Settings) ends a drag: what it sets is what shows.
-  const set = (patch: Partial<SidebarState>) => {
-    setPreview(undefined)
-    stores().sidebar[1]((state) => ({ ...state, ...patch }))
-  }
+  const set = (patch: Partial<SidebarState>) =>
+    batch(() => {
+      setPreview(undefined)
+      stores().sidebar[1]((state) => ({ ...state, ...patch }))
+    })
   const stored = (): SidebarMode => (isSidebarMode(store().mode) ? store().mode : "expanded")
-  const mode = () => preview()?.mode ?? stored()
+  // A memo: a drag sets the preview every frame, and what reads only the mode (the command list) must not run again.
+  const mode = createMemo(() => preview()?.mode ?? stored())
   const width = () => clampSidebarWidth(preview()?.width ?? store().width)
   return {
     mode,
@@ -145,5 +157,18 @@ export function useShellAppearance() {
   return {
     translucent: () => stores().appearance[0].translucent !== false,
     setTranslucent: (value: boolean) => stores().appearance[1]("translucent", value),
+  }
+}
+
+export function useShellTree() {
+  return stores().tree
+}
+
+/** The sidebar's row density: the View menu's, and Settings › Appearance binds to the same one. */
+export function useShellDensity() {
+  const view = () => ({ ...defaultView(), ...stores().tree[0].view })
+  return {
+    density: () => view().density,
+    setDensity: (density: ViewOptions["density"]) => stores().tree[1]("view", { ...view(), density }),
   }
 }

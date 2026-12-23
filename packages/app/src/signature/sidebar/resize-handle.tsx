@@ -1,7 +1,7 @@
 // The handle on the sidebar's right edge (specs/1-concept.md 5.7). Drag for 228 to 460; on past it the sidebar snaps
 // to the slim rail and then hides (frame/sidebar-store.ts, draggedSidebar). The drag only previews, one change per
 // frame, and stores on release; Esc, a lost pointer or a window that loses focus puts it back. Double-click: 383.
-import { createEffect, createSignal, on, onCleanup } from "solid-js"
+import { batch, createEffect, createSignal, on, onCleanup } from "solid-js"
 import { useLanguage } from "@/context/language"
 import {
   draggedSidebar,
@@ -29,7 +29,9 @@ function besideChat() {
   const stage = document.querySelector("[data-vxs-stage]")
   const rest = width("[data-vxs-stage]") - (stage ? parseFloat(getComputedStyle(stage).paddingLeft) : 0) - chat
   const panel = width('#review-panel[aria-hidden="false"]')
-  if (!panel) return Math.max(0, rest)
+  // With only the file tree open the panel has a fixed width: all of it is taken.
+  if (!panel || !document.querySelector('#review-panel > div > div:first-child[aria-hidden="false"]'))
+    return Math.max(0, rest)
   const docked = Math.max(0, rest - panel)
   return docked + (docked ? PANEL_MIN_DOCKED : PANEL_MIN)
 }
@@ -41,6 +43,8 @@ export function SidebarResizeHandle() {
   const language = useLanguage()
   const [widest, setWidest] = createSignal(SIDEBAR_MAX)
   let stop: (() => void) | undefined
+  /** The last press dragged: the double-click that press may also be is not a reset. */
+  let dragged = false
 
   function press(event: PointerEvent & { currentTarget: HTMLElement }) {
     if (event.button !== 0 || stop) return
@@ -51,10 +55,11 @@ export function SidebarResizeHandle() {
     const column = sidebar.column()
     const grab = event.clientX - column
     // A sidebar already wider than the window leaves room for keeps its width until it is dragged narrower.
-    const limit = sidebar.mode() === "expanded" ? Math.max(ceiling(), column) : ceiling()
+    let limit = sidebar.mode() === "expanded" ? Math.max(ceiling(), column) : ceiling()
     let x = event.clientX
     let moved = false
     let frame = 0
+    dragged = false
 
     const show = () => {
       frame = 0
@@ -72,8 +77,17 @@ export function SidebarResizeHandle() {
       if (frame) cancelAnimationFrame(frame)
       show()
       const next = { mode: sidebar.mode(), width: sidebar.width() }
-      end()
-      if (moved) sidebar.settle(next)
+      dragged = moved
+      // One step: the sidebar never shows what was stored before, so it is not built twice.
+      batch(() => {
+        end()
+        if (moved) sidebar.settle(next)
+      })
+    }
+    // The window changed size under the drag: so did the room beside the chat.
+    const room = () => {
+      limit = ceiling()
+      frame ||= requestAnimationFrame(show)
     }
     const up = (next: PointerEvent) => {
       if (next.pointerId !== pointer) return
@@ -101,6 +115,7 @@ export function SidebarResizeHandle() {
       handle.removeEventListener("lostpointercapture", abort)
       window.removeEventListener("keydown", key, true)
       window.removeEventListener("blur", abort)
+      window.removeEventListener("resize", room)
       if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer)
       sidebar.cancel()
     }
@@ -114,6 +129,7 @@ export function SidebarResizeHandle() {
     handle.addEventListener("lostpointercapture", abort)
     window.addEventListener("keydown", key, true)
     window.addEventListener("blur", abort)
+    window.addEventListener("resize", room)
   }
 
   // ⌘B, the toggle or Settings took over mid-drag (useShellSidebar ends the preview).
@@ -178,7 +194,7 @@ export function SidebarResizeHandle() {
       onPointerDown={press}
       onPointerEnter={measure}
       onFocus={measure}
-      onDblClick={() => resize(SIDEBAR_EXPANDED)}
+      onDblClick={() => !dragged && resize(SIDEBAR_EXPANDED)}
       onKeyDown={keys}
     />
   )
