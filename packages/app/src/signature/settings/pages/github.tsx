@@ -5,8 +5,20 @@ import { Checkbox } from "@kobalte/core/checkbox"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
+import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { Option, Schema } from "effect"
-import { createEffect, createResource, createSignal, createUniqueId, For, on, Show, type JSX } from "solid-js"
+import {
+  createEffect,
+  createResource,
+  createSignal,
+  createUniqueId,
+  For,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  type JSX,
+} from "solid-js"
 import { createStore } from "solid-js/store"
 import { GithubDeviceSignIn, githubApi } from "@/components/github-connect"
 import { useLanguage } from "@/context/language"
@@ -46,11 +58,17 @@ export default function GithubPage() {
   })
   const [auth] = createResource(
     () => (status()?.signedIn ? setup.status.state.authorityEpoch + 1 : undefined),
-    () => githubApi()?.auth?.status().catch(() => undefined) ?? Promise.resolve(undefined),
+    () =>
+      githubApi()
+        ?.auth?.status()
+        .catch(() => undefined) ?? Promise.resolve(undefined),
   )
   const login = () => (auth.state === "ready" ? auth()?.login : undefined)
   const settingUp = () => !!status() && view().setup && (view().kind === "setup" || page.change)
   const bindable = () => view().kind === "ready" || view().kind === "unavailable"
+  // The board draws no way to the setup while the repository waits for a binding; today's card always has one.
+  const stuck = () => !!status()?.signedIn && (view().kind === "bind" || view().kind === "unavailable")
+  let opener: HTMLElement | undefined
 
   return (
     <SettingsPage
@@ -58,7 +76,31 @@ export default function GithubPage() {
       subtitle={ctx.t("vxs.settings.github.subtitle", { actions: ACTIONS_COPY })}
     >
       <div data-vxs-github="">
-        <SettingsSection title="vxs.settings.github.connection">
+        <SettingsSection
+          title="vxs.settings.github.connection"
+          actions={
+            // Only when there is something to show: an empty actions box still makes the section head taller.
+            stuck() ? (
+              <VxsMenu placement="bottom-end">
+                <VxsMenuTrigger type="button" data-part="options" aria-label={ctx.t("vxs.settings.github.options")}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.6" />
+                    <circle cx="12" cy="12" r="1.6" />
+                    <circle cx="19" cy="12" r="1.6" />
+                  </svg>
+                </VxsMenuTrigger>
+                <VxsMenuContent aria-label={ctx.t("vxs.settings.github.options")}>
+                  <VxsMenuItem disabled={!view().setup} onSelect={() => setPage("change", (value) => !value)}>
+                    {ctx.t("vxs.settings.github.workflow.change")}
+                  </VxsMenuItem>
+                  <VxsMenuItem disabled={setup.state.busy} onSelect={() => setup.status.reload()}>
+                    {ctx.t("vxs.settings.github.check")}
+                  </VxsMenuItem>
+                </VxsMenuContent>
+              </VxsMenu>
+            ) : undefined
+          }
+        >
           <Show when={repository()} fallback={<SettingsRow title={ctx.t("vxs.settings.github.no-repository")} />}>
             <Show when={agentsApi()} fallback={<SettingsRow title={ctx.t("vxs.settings.github.no-desktop")} />}>
               <Show when={setup.status.state.loading}>
@@ -85,7 +127,12 @@ export default function GithubPage() {
                   }
                   description={ctx.t("vxs.settings.github.write")}
                 >
-                  <VxsButton kind="ghost" size={24} disabled={setup.state.busy} onClick={() => setPage("signingIn", true)}>
+                  <VxsButton
+                    kind="ghost"
+                    size={24}
+                    disabled={setup.state.busy}
+                    onClick={() => setPage("signingIn", true)}
+                  >
                     {ctx.t("vxs.settings.github.permissions")}
                   </VxsButton>
                 </SettingsRow>
@@ -125,7 +172,10 @@ export default function GithubPage() {
                   >
                     <VxsButton
                       disabled={!current().canDispatch || setup.state.busy}
-                      onClick={() => setPage("run", true)}
+                      onClick={(event: MouseEvent) => {
+                        opener = event.currentTarget as HTMLElement
+                        setPage("run", true)
+                      }}
                     >
                       {ctx.t("vxs.settings.github.run")}
                     </VxsButton>
@@ -134,7 +184,7 @@ export default function GithubPage() {
               </Show>
               <Show when={view().kind === "bind"}>
                 <SettingsRow title={ctx.t("vxs.settings.github.bind.title")} description={<Warning />}>
-                  <Show when={setup.state.busy}>
+                  <Show when={setup.state.busy || setup.state.error || setup.state.opened}>
                     <CheckAgain reload={setup.status.reload} />
                   </Show>
                   <VxsButton
@@ -142,13 +192,11 @@ export default function GithubPage() {
                     disabled={!status()?.canDispatch || setup.state.busy}
                     onClick={() => void setup.bind()}
                   >
-                    {setup.state.busy
-                      ? ctx.t("vxs.settings.github.bind.waiting")
-                      : ctx.t("vxs.settings.github.bind")}
+                    {setup.state.busy ? ctx.t("vxs.settings.github.bind.waiting") : ctx.t("vxs.settings.github.bind")}
                   </VxsButton>
                 </SettingsRow>
               </Show>
-              <Show when={view().kind === "unavailable" && view().codium}>
+              <Show when={view().kind === "unavailable"}>
                 <SettingsRow
                   title={ctx.t("vxs.settings.github.unavailable.title")}
                   description={ctx.t("vxs.settings.github.unavailable.text")}
@@ -165,12 +213,10 @@ export default function GithubPage() {
         </SettingsSection>
 
         <Show when={settingUp()}>
-          <Setup setup={setup} />
+          <Setup setup={setup} reveal={page.change} />
         </Show>
 
-        <Show when={bindable() && status()}>
-          {(current) => <Activity cwd={repository()} status={current()} />}
-        </Show>
+        <Show when={bindable() && status()}>{(current) => <Activity cwd={repository()} status={current()} />}</Show>
 
         <Show when={view().kind === "ready" && status()?.workflow === "current" && status()}>
           {(current) => (
@@ -205,7 +251,16 @@ export default function GithubPage() {
         </Show>
 
         <Show when={page.run && !!repository() && status()}>
-          {(current) => <RunDialog cwd={repository()!} status={current()} onClose={() => setPage("run", false)} />}
+          {(current) => (
+            <RunDialog
+              cwd={repository()!}
+              status={current()}
+              onClose={() => {
+                setPage("run", false)
+                setTimeout(() => opener?.focus())
+              }}
+            />
+          )}
         </Show>
       </div>
     </SettingsPage>
@@ -255,13 +310,21 @@ function Outcome(props: { setup: ReturnType<typeof useAgentsSetup> }) {
   )
 }
 
-function Setup(props: { setup: ReturnType<typeof useAgentsSetup> }) {
+function Setup(props: { setup: ReturnType<typeof useAgentsSetup>; reveal: boolean }) {
   const language = useLanguage()
   const id = createUniqueId()
   const status = () => props.setup.status.state.status
   const view = () => props.setup.view()
   const state = () => props.setup.state
   const locked = () => state().busy || !status()?.signedIn || view().kind === "update-cli" || !view().setup
+  // "Change setup" sits below this section, so the section comes into view when it opens.
+  onMount(() => {
+    if (!props.reveal) return
+    // No wrapper to hold a ref: it would undo the space between sections.
+    const section = document.querySelector('[data-vxs-github] [data-section="vxs.settings.github.setup"]')
+    section?.scrollIntoView({ block: "nearest" })
+    section?.querySelector<HTMLElement>('[data-part="title"]')?.focus()
+  })
   return (
     <SettingsSection title="vxs.settings.github.setup" description={language.t("vxs.settings.github.setup.text")}>
       <Show when={view().codium}>
@@ -338,7 +401,7 @@ function Setup(props: { setup: ReturnType<typeof useAgentsSetup> }) {
           </div>
         </div>
       </Show>
-      <div data-part="actions">
+      <div data-part="setup-actions">
         <VxsButton disabled={!props.setup.allowed() || state().busy} onClick={() => void props.setup.preview()}>
           {state().busy ? language.t("vxs.settings.github.preparing") : language.t("vxs.settings.github.preview")}
         </VxsButton>
@@ -366,7 +429,9 @@ function Setup(props: { setup: ReturnType<typeof useAgentsSetup> }) {
                           href={secret.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          aria-label={language.t("vxs.settings.github.preview.open-secrets.for", { name: secret.name })}
+                          aria-label={language.t("vxs.settings.github.preview.open-secrets.for", {
+                            name: secret.name,
+                          })}
                         >
                           {language.t("vxs.settings.github.preview.open-secrets")}
                         </a>
@@ -436,9 +501,7 @@ const Proposals = Schema.fromJsonString(
   Schema.Struct({
     memory: Schema.Struct({
       entries: Schema.Array(Schema.Struct({ text: Schema.String })),
-      skills: Schema.optional(
-        Schema.Array(Schema.Struct({ text: Schema.String })),
-      ),
+      skills: Schema.optional(Schema.Array(Schema.Struct({ text: Schema.String }))),
     }),
   }),
 )
@@ -468,26 +531,52 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
     props.status.options?.mode === "own-key" || (props.status.listed.agents && props.status.listed.scheduled)
       ? (props.status.options?.schedules ?? [])
       : []
-  const [brain, setBrain] = createStore<{ open?: string; count?: number; looked: boolean }>({ looked: false })
+  const [brain, setBrain] = createStore<{ open?: string; count?: number; looked: boolean; none?: boolean }>({
+    looked: false,
+  })
+  let pass = 0
+  onCleanup(() => {
+    pass += 1
+  })
+  // Every load (a refresh, an unbind, another repository) starts the proposals over once its runs are in.
+  createEffect(
+    on(
+      () => state().loading,
+      (loading) => {
+        if (!loading) return
+        pass += 1
+        setBrain({ looked: false, open: undefined, count: undefined, none: undefined })
+      },
+    ),
+  )
   // Once the runs are in, find the newest one that returned proposals. Both calls only read; nothing is imported.
   createEffect(() => {
     if (brain.looked || state().loading || !state().runs.length || !props.cwd || !props.status.listed.brain) return
     setBrain("looked", true)
     void look(
-      state().runs.filter((run) => run.repositoryId === props.status.repositoryId && run.endedAt).slice(0, LOOKED),
+      state()
+        .runs.filter((run) => run.repositoryId === props.status.repositoryId && run.endedAt)
+        .slice(0, LOOKED),
+      true,
     )
   })
-  const look = async (runs: AgentRun[]) => {
+  const look = async (runs: AgentRun[], quiet: boolean) => {
+    const current = ++pass
+    setBrain({ open: undefined, count: undefined, none: undefined })
     for (const run of runs) {
-      await list.artifacts(run.rid)
+      await list.artifacts(run.rid, quiet)
+      if (current !== pass || state().retired) return
       const first = state().artifacts?.[0]
-      if (state().error) return
       if (!first) continue
-      await list.preview(first.artifactId)
+      await list.preview(first.artifactId, quiet)
+      if (current !== pass || state().retired) return
       const value = state().preview
-      if (value) setBrain("count", proposals(value.text)?.length)
-      return
+      if (value) return setBrain("count", proposals(value.text)?.length)
+      if (!quiet) return
+      // A run can return a session and no proposals: that is not a result to show.
+      list.setState("artifacts", undefined)
     }
+    if (!quiet && !state().error) setBrain("none", true)
   }
   const show = async (artifactId: string) => {
     if (brain.open === artifactId) return setBrain("open", undefined)
@@ -504,7 +593,9 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
     list.setState("approved", value.sha256)
     await list.importProposals()
     setBrain("open", undefined)
+    answer?.focus()
   }
+  let answer: HTMLParagraphElement | undefined
   const heading = (index: number) => {
     if (index > 0 || brain.count === undefined) return language.t("vxs.settings.github.brain.result")
     if (brain.count === 1) return language.t("vxs.settings.github.brain.one")
@@ -521,7 +612,9 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
               {language.t("vxs.settings.github.loading")}
             </p>
           </Show>
-          <For each={state().bindings}>{(binding) => <Binding binding={binding} status={props.status} list={list} />}</For>
+          <For each={state().bindings}>
+            {(binding) => <Binding binding={binding} status={props.status} list={list} />}
+          </For>
           <Show when={!state().loading && !state().bindings.length}>
             <p data-part="none">{language.t("vxs.settings.github.bindings.none")}</p>
           </Show>
@@ -530,7 +623,19 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
         <SettingsSection title="vxs.settings.github.runs" body="plain">
           <Show when={state().runs.length}>
             <ul data-part="runs">
-              <For each={state().runs}>{(run) => <Run run={run} />}</For>
+              <For each={state().runs}>
+                {(run) => (
+                  <Run
+                    run={run}
+                    disabled={state().busy}
+                    onProposals={
+                      props.status.listed.brain && run.endedAt && run.repositoryId === props.status.repositoryId
+                        ? () => void look([run], false)
+                        : undefined
+                    }
+                  />
+                )}
+              </For>
             </ul>
           </Show>
           <Show when={!state().loading && !state().runs.length}>
@@ -544,10 +649,7 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
               kind="ghost"
               size={24}
               disabled={state().busy || state().loading}
-              onClick={() => {
-                setBrain({ looked: false, open: undefined, count: undefined })
-                list.setState("revision", (value) => value + 1)
-              }}
+              onClick={() => list.setState("revision", (value) => value + 1)}
             >
               {language.t("vxs.settings.github.refresh")}
             </VxsButton>
@@ -572,15 +674,12 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
         </SettingsSection>
       </Show>
 
-      <Show when={shown() && (found().length || state().result)}>
+      <Show when={shown() && (found().length || state().result || brain.none)}>
         <SettingsSection title="vxs.settings.github.brain">
           <For each={found()}>
             {(artifact, index) => (
               <>
-                <SettingsRow
-                  title={heading(index())}
-                  description={language.t("vxs.settings.github.brain.consent")}
-                >
+                <SettingsRow title={heading(index())} description={language.t("vxs.settings.github.brain.consent")}>
                   <VxsButton
                     size={24}
                     aria-expanded={brain.open === artifact.artifactId}
@@ -597,16 +696,9 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
                 <Show when={brain.open === artifact.artifactId && state().preview}>
                   {(value) => (
                     <div data-part="proposals">
-                      <Show
-                        when={proposals(value().text)}
-                        fallback={
-                          <pre tabIndex={0} aria-label={language.t("vxs.settings.github.brain.list")}>
-                            {value().text}
-                          </pre>
-                        }
-                      >
+                      <Show when={proposals(value().text)}>
                         {(rows) => (
-                          <ul aria-label={language.t("vxs.settings.github.brain.list")} title={value().sha256}>
+                          <ul aria-label={language.t("vxs.settings.github.brain.list")}>
                             <For each={rows()}>
                               {(row) => (
                                 <li>
@@ -618,6 +710,14 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
                           </ul>
                         )}
                       </Show>
+                      {/* The rows are a summary. Importing approves the whole file, so the whole file is here. */}
+                      <pre
+                        tabIndex={0}
+                        title={value().sha256}
+                        aria-label={language.t("vxs.settings.github.brain.exact")}
+                      >
+                        {value().text}
+                      </pre>
                       <Show when={value().publicRepository && !value().currentPublicRepository}>
                         <p data-part="line">{language.t("vxs.settings.github.brain.public")}</p>
                       </Show>
@@ -632,8 +732,13 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
               </>
             )}
           </For>
-          <Show when={state().result}>
+          <Show when={brain.none && !found().length}>
             <p data-part="line" role="status">
+              {language.t("vxs.settings.github.brain.none")}
+            </p>
+          </Show>
+          <Show when={state().result}>
+            <p ref={answer} tabIndex={-1} data-part="line" role="status">
               {state().result}
             </p>
           </Show>
@@ -643,11 +748,7 @@ function Activity(props: { cwd?: string; status: AgentsStatus }) {
   )
 }
 
-function Binding(props: {
-  binding: AgentBinding
-  status: AgentsStatus
-  list: ReturnType<typeof useAgentsBindings>
-}) {
+function Binding(props: { binding: AgentBinding; status: AgentsStatus; list: ReturnType<typeof useAgentsBindings> }) {
   const language = useLanguage()
   const left = () => props.binding.suspended === "binder-left"
   const confirming = () =>
@@ -660,9 +761,7 @@ function Binding(props: {
         : undefined,
       language.t("vxs.settings.github.binding.with", {
         mode: language.t(
-          props.status.listed.noSecret
-            ? "vxs.settings.github.mode.codium.no-key"
-            : "vxs.settings.github.mode.codium",
+          props.status.listed.noSecret ? "vxs.settings.github.mode.codium.no-key" : "vxs.settings.github.mode.codium",
         ),
       }),
       language.t("vxs.settings.github.binding.last", {
@@ -719,6 +818,7 @@ function Binding(props: {
         <div data-part="confirm" role="alert">
           <span>{language.t("vxs.settings.github.unbind.ask")}</span>
           <VxsButton
+            ref={(element: HTMLButtonElement) => queueMicrotask(() => element.focus())}
             kind="ghost"
             size={24}
             disabled={props.list.state.busy}
@@ -743,7 +843,7 @@ function Binding(props: {
   )
 }
 
-function Run(props: { run: AgentRun }) {
+function Run(props: { run: AgentRun; disabled: boolean; onProposals?: () => void }) {
   const language = useLanguage()
   const title = () => props.run.title ?? language.t(`vxs.settings.github.runs.${props.run.purpose}` as VxsKey)
   const meta = () =>
@@ -785,6 +885,20 @@ function Run(props: { run: AgentRun }) {
         <div data-part="name">{title()}</div>
         <div data-part="meta">{meta()}</div>
       </div>
+      <Show when={props.onProposals}>
+        {/* Older runs than the page looks through keep their own way in. It shows on hover and keyboard focus. */}
+        <span data-part="more">
+          <VxsButton
+            kind="ghost"
+            size={24}
+            disabled={props.disabled}
+            aria-label={language.t("vxs.settings.github.runs.proposals.named", { title: title() })}
+            onClick={() => props.onProposals?.()}
+          >
+            {language.t("vxs.settings.github.runs.proposals")}
+          </VxsButton>
+        </span>
+      </Show>
       <Show when={props.run.runUrl}>
         <a
           data-part="link"
@@ -859,7 +973,8 @@ function RunDialog(props: { cwd: string; status: AgentsStatus; onClose: () => vo
               id={`${id}-task`}
               data-part="field"
               rows={3}
-              autofocus
+              // The dialog focuses its first link a tick after it opens, so the task takes the focus the tick after.
+              ref={(element) => setTimeout(() => setTimeout(() => element.focus()))}
               required
               maxlength={12000}
               value={state().prompt}
@@ -872,13 +987,7 @@ function RunDialog(props: { cwd: string; status: AgentsStatus; onClose: () => vo
                 disabled={state().busy}
                 onChange={run.includeBrain}
                 label={language.t("vxs.settings.github.dialog.brain")}
-                description={
-                  state().includeBrain ? (
-                    <span title={language.t("vxs.settings.github.dialog.brain.stored")}>
-                      {language.t("vxs.settings.github.dialog.brain.text")}
-                    </span>
-                  ) : undefined
-                }
+                description={state().includeBrain ? language.t("vxs.settings.github.dialog.brain.text") : undefined}
               />
               <Show when={state().includeBrain && !state().preview}>
                 <VxsButton
@@ -916,6 +1025,9 @@ function RunDialog(props: { cwd: string; status: AgentsStatus; onClose: () => vo
                       onChange={(checked) => run.setState("approved", checked ? value().sha256 : undefined)}
                       label={language.t("vxs.settings.github.dialog.brain.approve")}
                     />
+                    <Show when={run.approved()}>
+                      <p>{language.t("vxs.settings.github.dialog.brain.stored")}</p>
+                    </Show>
                   </div>
                 )}
               </Show>
@@ -954,11 +1066,11 @@ function RunDialog(props: { cwd: string; status: AgentsStatus; onClose: () => vo
             kind="primary"
             type="submit"
             form={`${id}-form`}
-            disabled={!run.ready() || !state().prompt.trim() || state().busy || (state().includeBrain && !run.approved())}
+            disabled={
+              !run.ready() || !state().prompt.trim() || state().busy || (state().includeBrain && !run.approved())
+            }
           >
-            {language.t(
-              state().starting ? "vxs.settings.github.dialog.starting" : "vxs.settings.github.dialog.start",
-            )}
+            {language.t(state().starting ? "vxs.settings.github.dialog.starting" : "vxs.settings.github.dialog.start")}
           </VxsButton>
         </Show>
       </VxsDialogFooter>

@@ -107,7 +107,8 @@ export function useAgentsBindings(props: { cwd?: string; status: AgentsStatus })
       })
     if (revision === token) setState("busy", false)
   }
-  const artifacts = async (rid: string) => {
+  // `quiet` is for a lookup nobody asked for: its failure is not an error to show.
+  const artifacts = async (rid: string, quiet?: boolean) => {
     const api = agentsApi()
     if (!api || !props.cwd || state.busy || props.status.options?.mode !== "codium") return
     const token = ++revision
@@ -126,12 +127,12 @@ export function useAgentsBindings(props: { cwd?: string; status: AgentsStatus })
         if (revision === token) setState("artifacts", value)
       })
       .catch(() => {
-        if (revision === token)
+        if (revision === token && !quiet)
           setState("error", "Could not list returned results. They may have expired or access may have changed.")
       })
     if (revision === token) setState("busy", false)
   }
-  const preview = async (artifactId: string) => {
+  const preview = async (artifactId: string, quiet?: boolean) => {
     const api = agentsApi()
     if (!api || !props.cwd || !state.selectedRun || state.busy) return
     const token = ++revision
@@ -148,7 +149,7 @@ export function useAgentsBindings(props: { cwd?: string; status: AgentsStatus })
           setState("preview", value)
       })
       .catch(() => {
-        if (revision === token)
+        if (revision === token && !quiet)
           setState("error", "Could not preview returned Brain proposals. No proposals have been imported.")
       })
     if (revision === token) setState("busy", false)

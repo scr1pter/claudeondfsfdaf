@@ -48,7 +48,7 @@ const states: BoardStates = {
         actions: [
           { do: "type", selector: `[data-vxs-github] input[placeholder="provider/model"]`, text: "company/coder-large" },
           { do: "type", selector: `[data-vxs-github] input[placeholder="PROVIDER_API_KEY"]`, text: "COMPANY_API_KEY" },
-          { do: "click", selector: `[data-vxs-github] [data-part="actions"] button:first-child` },
+          { do: "click", selector: `[data-vxs-github] [data-part="setup-actions"] button:first-child` },
           { do: "wait", selector: `[data-vxs-github] [data-part="preview"]` },
           { do: "click", selector: `[data-vxs-settings="content"] h1` },
         ],

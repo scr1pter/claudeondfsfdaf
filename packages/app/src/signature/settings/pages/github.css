@@ -150,7 +150,7 @@ html[data-shell="signature"] [data-vxs-github] [data-part="checks"] {
   gap: 8px 20px;
 }
 
-html[data-shell="signature"] [data-vxs-github] [data-part="actions"] {
+html[data-shell="signature"] [data-vxs-github] [data-part="setup-actions"] {
   padding: 12px 0;
   display: flex;
   align-items: center;
@@ -596,4 +596,42 @@ html[data-shell="signature"] .vxs-github-run [data-vxs-github-check] {
 html[data-shell="signature"] .vxs-github-run [data-vxs="dialog-footer"] {
   border-top: 0;
   box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+/* A way in that the board does not draw: quiet until the row has the pointer or the keyboard. */
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="more"] {
+  opacity: 0;
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:hover [data-part="more"],
+html[data-shell="signature"] [data-vxs-github] [data-part="runs"] li:focus-within [data-part="more"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  html[data-shell="signature"] [data-vxs-github] [data-part="runs"] [data-part="more"] {
+    opacity: 1;
+  }
+}
+
+/* The options button takes no height of its own, so the section head stays the board's. */
+html[data-shell="signature"] [data-vxs-github] [data-part="options"] {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-block: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="options"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] ul + pre {
+  margin-top: 8px;
 }

@@ -107,7 +107,12 @@ export function githubFake(step: GithubStep) {
             { text: "Lint runs with bun lint from the repository root" },
             { text: "Snapshot tests live next to each component" },
           ],
-          skills: [{ text: "fix-lint: fixes the lint errors CI reports" }],
+          skills: [
+            {
+              text: "fix-lint: fixes the lint errors CI reports",
+              skill: { name: "fix-lint", procedure: "Run the linter, then fix.", commands: ["bun lint --fix"] },
+            },
+          ],
         },
       }),
     },
@@ -214,9 +219,14 @@ export default function scenario(options: Options = {}): Scenario {
               previewBrain: answer("previewBrain", data.brain),
               returnedArtifacts: async (input: { rid: string }) => {
                 calls.push({ name: "returnedArtifacts", input })
-                return input.rid === data.returned.rid ? data.artifacts : []
+                return data.artifacts
               },
-              previewReturned: answer("previewReturned", data.returned),
+              previewReturned: async (input: { rid: string }) => {
+                calls.push({ name: "previewReturned", input })
+                // What the desktop does for a run that returned a session and no proposals.
+                if (input.rid !== data.returned.rid) throw new Error("This run has no valid returned proposals.")
+                return data.returned
+              },
               importReturned: answer("importReturned", { proposed: 3, known: 0, refused: 0, over: 0 }),
             },
           },

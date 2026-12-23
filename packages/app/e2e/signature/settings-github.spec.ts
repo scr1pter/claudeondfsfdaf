@@ -8,7 +8,13 @@ import { seedSignature } from "./flag"
 
 async function open(
   page: Page,
-  input: { settings?: "github" | "playbooks"; step?: GithubStep; working?: boolean; width?: number; sidebar?: number } = {},
+  input: {
+    settings?: "github" | "playbooks"
+    step?: GithubStep
+    working?: boolean
+    width?: number
+    sidebar?: number
+  } = {},
 ) {
   const setup = scenario({ settings: input.settings ?? "github", github: input.step, working: input.working })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
@@ -46,6 +52,9 @@ test("bound repository: unbind asks first, then unbinds that binding", async ({ 
   await button(page, "Unbind").click()
   await button(page, "Confirm unbind").click()
   await expect.poll(async () => (await calls(page, "unbind")).length).toBe(1)
+  expect((await calls(page, "unbind"))[0]).toMatchObject({ repositoryId: "1", authorityId: "authority-binding" })
+  // The reload starts the proposals over instead of losing them.
+  await expect(root(page).getByText("3 proposals returned from runs")).toBeVisible()
 })
 
 test("Brain proposals are read on open and imported only on the button", async ({ page }) => {
@@ -53,15 +62,27 @@ test("Brain proposals are read on open and imported only on the button", async (
   await expect(root(page).getByText("3 proposals returned from runs")).toBeVisible()
   expect(await calls(page, "importReturned")).toHaveLength(0)
   await button(page, "Preview").click()
-  await expect(root(page).getByText("Snapshot tests live next to each component")).toBeVisible()
+  await expect(root(page).getByText("Snapshot tests live next to each component").first()).toBeVisible()
+  // What the rows leave out is in the exact file under them.
+  await expect(root(page).getByLabel("Exact returned file")).toContainText("bun lint --fix")
   await button(page, "Import as proposals").click()
   await expect.poll(async () => (await calls(page, "importReturned")).length).toBe(1)
+  expect((await calls(page, "importReturned"))[0]).toEqual({ previewId: "returned", approvedSha256: "f".repeat(64) })
+})
+
+test("a run without proposals is silent on open and says so when asked", async ({ page }) => {
+  await open(page)
+  await expect(root(page).getByText("3 proposals returned from runs")).toBeVisible()
+  await expect(root(page).getByRole("alert")).toHaveCount(0)
+  await button(page, "Show proposals returned by Update the docs index · PR #2171").click()
+  await expect(root(page).getByRole("alert")).toContainText("Could not preview returned Brain proposals.")
 })
 
 test("a run with Brain starts only after its exact content is approved", async ({ page }) => {
   await open(page)
   await button(page, "Run in GitHub").click()
   const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("textbox", { name: "What should Vector do?" })).toBeFocused()
   const start = dialog.getByRole("button", { name: "Start run" })
   await expect(start).toBeDisabled()
   await dialog.getByRole("textbox", { name: "What should Vector do?" }).fill("Fix the flaky test")
@@ -73,14 +94,20 @@ test("a run with Brain starts only after its exact content is approved", async (
   await start.click()
   await expect(dialog.getByText("Run dispatched.")).toBeVisible()
   expect(await calls(page, "run")).toHaveLength(1)
+  expect((await calls(page, "run"))[0]).toMatchObject({
+    prompt: "Fix the flaky test",
+    brain: { previewId: "brain", approvedSha256: "a".repeat(64) },
+  })
   await dialog.getByRole("button", { name: "Done" }).click()
   await expect(dialog).toHaveCount(0)
+  await expect(button(page, "Run in GitHub")).toBeFocused()
 })
 
 test("an unbound repository binds", async ({ page }) => {
   await open(page, { step: "bind" })
   await button(page, "Bind repository").click()
   await expect.poll(async () => (await calls(page, "bind")).length).toBe(1)
+  expect((await calls(page, "bind"))[0]).toMatchObject({ expectedRepositoryId: "1", authorityId: "authority" })
 })
 
 test("a repository without a workflow previews it, then opens the pull request", async ({ page }) => {
@@ -93,6 +120,14 @@ test("a repository without a workflow previews it, then opens the pull request",
   await button(page, "Open setup pull request").click()
   await expect.poll(async () => (await calls(page, "setup")).length).toBe(1)
   await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toBeVisible()
+})
+
+test("a repository waiting for its binding can still change its setup", async ({ page }) => {
+  await open(page, { step: "bind" })
+  await button(page, "Workflow options").click()
+  await page.getByRole("menuitem", { name: "Change setup" }).click()
+  await expect(root(page).getByRole("heading", { name: "Workflow setup" })).toBeVisible()
+  await expect(button(page, "Preview workflow")).toBeVisible()
 })
 
 test("signed out, the page offers the sign-in", async ({ page }) => {
@@ -109,7 +144,7 @@ test("turning workflows off during work asks first", async ({ page }) => {
   await open(page, { settings: "playbooks", working: true })
   const toggle = root(page).getByRole("switch", { name: "Workflows" })
   await toggle.press("Space")
-  const dialog = page.getByRole("dialog")
+  const dialog = page.getByRole("alertdialog")
   await dialog.getByRole("button", { name: "Cancel" }).click()
   expect(saves).toHaveLength(0)
   await toggle.press("Space")
@@ -129,12 +164,13 @@ for (const sidebar of [228, 460]) {
   test(`both pages fit with the sidebar at ${sidebar} px`, async ({ page }) => {
     for (const settings of ["github", "playbooks"] as const) {
       await open(page, { settings, sidebar, width: 1280 })
-      const overflow = await root(page).evaluate((node) =>
-        [node, ...node.querySelectorAll("*")]
-          .filter((item) => item.scrollWidth > item.clientWidth + 1 && getComputedStyle(item).overflowX === "auto")
+      // Nothing reaches past the page's column, whether or not anything would scroll to show it.
+      const overflow = await root(page).evaluate((node) => {
+        const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
+        return [...node.querySelectorAll('[data-part="column"] *')]
+          .filter((item) => !item.closest("pre") && item.getBoundingClientRect().right > column.right + 1)
           .map((item) => item.getAttribute("data-part") ?? item.tagName)
-          .filter((name) => name !== "PRE"),
-      )
+      })
       expect(overflow).toEqual([])
       await page.screenshot({ path: test.info().outputPath(`${settings}-${sidebar}.png`) })
     }

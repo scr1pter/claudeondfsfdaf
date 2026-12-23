@@ -24,10 +24,7 @@ import "./playbooks.css"
 export default function PlaybooksPage() {
   const ctx = useFrameContext()
   return (
-    <SettingsPage
-      title={ctx.t("vxs.settings.playbooks.title")}
-      subtitle={ctx.t("vxs.settings.playbooks.subtitle")}
-    >
+    <SettingsPage title={ctx.t("vxs.settings.playbooks.title")} subtitle={ctx.t("vxs.settings.playbooks.subtitle")}>
       <p data-vxs-playbooks="above">{ctx.t("vxs.settings.playbooks.above")}</p>
       <WorkflowSections />
     </SettingsPage>
@@ -76,12 +73,16 @@ export function WorkflowSections() {
               if (!open) setAsk(undefined)
             }}
           >
-            <div data-vxs="dialog-header">
+            <div
+              data-vxs="dialog-header"
+              // The dialog recipe has no alert variant; a question that must be answered is an alert dialog.
+              ref={(element) =>
+                queueMicrotask(() => element.closest('[role="dialog"]')?.setAttribute("role", "alertdialog"))
+              }
+            >
               <div data-part="titles">
                 <Dialog.Title data-part="title">{question().title}</Dialog.Title>
-                <Dialog.Description data-part="description">
-                  {stopWorkDescription(question().work)}
-                </Dialog.Description>
+                <Dialog.Description data-part="description">{stopWorkDescription(question().work)}</Dialog.Description>
               </div>
             </div>
             <VxsDialogFooter>
@@ -115,18 +116,16 @@ function Workflows(props: {
   const id = createUniqueId()
   const form = useWorkflowForm(props)
   return (
-    <SettingsSection title="vxs.settings.playbooks.workflows" description={language.t("vxs.settings.playbooks.workflows.text")}>
+    <SettingsSection
+      title="vxs.settings.playbooks.workflows"
+      description={language.t("vxs.settings.playbooks.workflows.text")}
+    >
       <SettingsRow
         title={language.t("vxs.settings.playbooks.switch")}
         description={language.t("vxs.settings.playbooks.switch.text")}
       >
         {(row) => (
-          <SettingsSwitch
-            {...row}
-            checked={form.settings().enabled}
-            disabled={form.saving()}
-            onChange={form.toggle}
-          />
+          <SettingsSwitch {...row} checked={form.settings().enabled} disabled={form.saving()} onChange={form.toggle} />
         )}
       </SettingsRow>
       <Show when={form.settings().enabled}>
@@ -301,10 +300,7 @@ function ConnectedToolsLink() {
     })
   }
   return (
-    <SettingsSection
-      title="vxs.settings.playbooks.tools"
-      description={ctx.t("vxs.settings.playbooks.tools.text")}
-    >
+    <SettingsSection title="vxs.settings.playbooks.tools" description={ctx.t("vxs.settings.playbooks.tools.text")}>
       <div data-part="tools">
         <span data-part="glyph" aria-hidden="true">
           <svg
