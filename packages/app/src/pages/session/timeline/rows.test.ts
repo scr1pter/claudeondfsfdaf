@@ -27,7 +27,15 @@ const tool = (id: string, name: string, start: number, state: Record<string, unk
     type: "tool",
     tool: name,
     callID: id,
-    state: { status: "completed", input: {}, output: "", title: "", metadata: {}, time: { start, end: start }, ...state },
+    state: {
+      status: "completed",
+      input: {},
+      output: "",
+      title: "",
+      metadata: {},
+      time: { start, end: start },
+      ...state,
+    },
   }) as Extract<Part, { type: "tool" }>
 const edit = (id: string, start: number, file: string, additions = 1, deletions = 0) =>
   tool(id, "edit", start, {
