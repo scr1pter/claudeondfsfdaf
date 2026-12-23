@@ -24,6 +24,8 @@ export type AccountOptions = {
   /** Fields over the Codium status, and over its plan: a page's own case (Usage's "Today", its history). */
   codiumStatus?: Record<string, unknown>
   codiumPlan?: Record<string, unknown>
+  /** A plain browser: no desktop bridge for the account. */
+  browser?: boolean
 }
 
 type Options = Parameters<typeof settingsScenario>[0] & AccountOptions
@@ -36,7 +38,8 @@ function codiumStatus(kind: NonNullable<AccountOptions["codium"]>) {
   if (kind === "soon") return { ...base, enabled: false, access: false }
   if (kind === "none") return { ...base, access: false }
   if (kind === "ending") return { ...base, plan: { ...plan, cancelAtPeriodEnd: true } }
-  if (kind === "downgrade") return { ...base, plan: { ...plan, scheduled: { id: "vector-50", name: "Pro", at: renewsAt } } }
+  if (kind === "downgrade")
+    return { ...base, plan: { ...plan, scheduled: { id: "vector-50", name: "Pro", at: renewsAt } } }
   if (kind === "update-card" || kind === "confirm-payment")
     return { ...base, access: false, plan: { ...plan, state: "paused", action: kind } }
   if (kind === "founding") return { ...base, plan, founding: { number: 214 } }
@@ -52,7 +55,12 @@ const reports = [
     fixedIn: "1.99.113",
     commit: "c41e2a9d5b7f",
   },
-  { hash: "b2", title: "Composer loses focus after a browser step", sentAt: Date.UTC(2026, 10, 10, 12), status: "fixing" },
+  {
+    hash: "b2",
+    title: "Composer loses focus after a browser step",
+    sentAt: Date.UTC(2026, 10, 10, 12),
+    status: "fixing",
+  },
 ]
 
 export default function scenario(options: Options = {}): Scenario {
@@ -66,7 +74,12 @@ export default function scenario(options: Options = {}): Scenario {
       await inner.setup?.(page, baseURL)
       await page.addInitScript(
         (input) => {
-          const signedIn = { authenticated: true, pending: false, name: "You", ...(input.email ? { email: input.email } : {}) }
+          const signedIn = {
+            authenticated: true,
+            pending: false,
+            name: "You",
+            ...(input.email ? { email: input.email } : {}),
+          }
           const signedOut = { authenticated: false, pending: false }
           const listeners = new Set<(status: unknown) => void>()
           const state = {
@@ -97,7 +110,9 @@ export default function scenario(options: Options = {}): Scenario {
             codium: async () =>
               state.offline && call("codium")
                 ? { ...input.status, plan: undefined, error: "Offline" }
-                : state.account.authenticated ? input.status : { ...input.status, signedIn: false, plan: undefined },
+                : state.account.authenticated
+                  ? input.status
+                  : { ...input.status, signedIn: false, plan: undefined },
             offers: async () => input.offers,
             billing: async (request: unknown) => {
               call("billing", request)
@@ -117,7 +132,10 @@ export default function scenario(options: Options = {}): Scenario {
               return () => listeners.delete(listener)
             },
           }
-          const reports = { list: async () => input.reports, status: async () => ({ reports: input.reports, checked: "ok" }) }
+          const reports = {
+            list: async () => input.reports,
+            status: async () => ({ reports: input.reports, checked: "ok" }),
+          }
           const offer = (key: string, value: unknown) =>
             Object.defineProperty(Object.prototype, key, {
               configurable: true,
@@ -128,19 +146,26 @@ export default function scenario(options: Options = {}): Scenario {
                 Object.defineProperty(this, key, { configurable: true, enumerable: true, writable: true, value: next })
               },
             })
-          offer("vectorAccount", vectorAccount)
+          if (!input.browser) offer("vectorAccount", vectorAccount)
           offer("reports", reports)
           Object.assign(window, { accountBridge: state })
         },
         {
           who,
+          browser: options.browser,
           stuck: options.stuck,
           email: options.email,
           billing: options.billing ?? "website",
-          status: "plan" in status ? { ...status, plan: { ...(status.plan as object), ...options.codiumPlan } } : status,
+          status:
+            "plan" in status ? { ...status, plan: { ...(status.plan as object), ...options.codiumPlan } } : status,
           offers: {
             enabled: kind !== "soon",
-            plans: PLANS.map((plan) => ({ id: plan.id, name: plan.name, price: plan.price, available: kind !== "soon" })),
+            plans: PLANS.map((plan) => ({
+              id: plan.id,
+              name: plan.name,
+              price: plan.price,
+              available: kind !== "soon",
+            })),
           },
           reports: options.reports ? reports : [],
         },

@@ -30,6 +30,7 @@ import { settingsAccessibility } from "./settings-accessibility"
 import { settingsNotifications } from "./settings-notifications"
 import { settingsRoadmap } from "./settings-roadmap"
 import { settingsShortcuts } from "./settings-shortcuts"
+import { settingsModels } from "./settings-models"
 
 export const signature = {
   ...frame,
@@ -63,6 +64,7 @@ export const signature = {
   ...settingsNotifications,
   ...settingsRoadmap,
   ...settingsShortcuts,
+  ...settingsModels,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */
