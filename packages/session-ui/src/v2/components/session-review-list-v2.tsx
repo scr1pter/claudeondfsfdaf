@@ -44,6 +44,8 @@ export type SessionReviewListV2Props = {
   /** Shown instead of rows when there are no diffs: loading, empty and no-git states. */
   empty?: JSX.Element
   footer?: JSX.Element
+  /** The Signature shell's list: the board's tooltips. */
+  signature?: boolean
 }
 
 const FILTER_THRESHOLD = 8
@@ -143,7 +145,10 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
     >
       <Show when={props.diffs.length > 0 || switchable()}>
         <div data-slot="session-review-v2-summary">
-          <span data-slot="session-review-v2-summary-label">
+          <span
+            data-slot="session-review-v2-summary-label"
+            title={props.signature && switchable() ? i18n.t("ui.sessionReviewV2.chooseChanges") : undefined}
+          >
             <Show when={switchable()} fallback={summary()}>
               <SelectV2
                 class="session-review-v2-mode"
@@ -230,6 +235,7 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                       type="button"
                       data-slot="session-review-v2-file-row"
                       data-status={diff()?.status}
+                      title={props.signature ? file : undefined}
                       aria-expanded={expandable() ? expanded() : undefined}
                       aria-controls={expandable() ? snippetID : undefined}
                       data-opened={props.lastOpened === file ? "" : undefined}

@@ -14,6 +14,7 @@ import { formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useFrameContext } from "../frame/frame-context"
 import { PaneGlyph, PanelsMenuContent, usePanelsMenu } from "../header/panels-button"
+import { changesReader } from "../panels/changes-reader"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import type { PanelDefinition } from "../registry/panels"
@@ -217,7 +218,11 @@ export function SignaturePanelStrip(props: {
               selected={props.active === panel.id}
               title={title(panel)}
               closeLabel={closeLabel(panel)}
-              onPick={() => props.onPick(panel.id)}
+              onPick={() => {
+                // A click on Changes while its reader is open goes back to the list.
+                if (panel.id === "review" && props.active === panel.id) changesReader()?.close()
+                props.onPick(panel.id)
+              }}
               onClose={() => props.onClose(panel.id)}
             >
               <span data-slot="glyph" data-pane={panel.id}>
@@ -232,6 +237,26 @@ export function SignaturePanelStrip(props: {
             </Chip>
           )}
         </For>
+        <Show when={props.panes.includes("review") && changesReader()} keyed>
+          {(reader) => (
+            <span data-vxs-part="panel-file">
+              <Chip
+                file
+                kind={kind()}
+                selected={false}
+                title={reader.file}
+                closeLabel={language.t("vxs.panels.closeTab", { label: getFilename(reader.file) })}
+                onPick={() => props.onPick("review")}
+                onClose={reader.close}
+              >
+                <span data-slot="glyph">
+                  <FileGlyph />
+                </span>
+                <span data-slot="name">{getFilename(reader.file)}</span>
+              </Chip>
+            </span>
+          )}
+        </Show>
         <SortableProvider ids={props.files}>
           <For each={props.files}>
             {(tab) => (

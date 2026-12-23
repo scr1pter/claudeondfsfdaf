@@ -79,3 +79,101 @@ html[data-shell="signature"]
 html[data-shell="signature"] [data-slot="session-review-v2-list"] [data-slot="session-review-v2-snippet"] .is-more {
   line-height: 15px;
 }
+
+/* The reader's fold bars (slotted into the diff): both arrows sit in the number column, the count beside it. */
+html[data-shell="signature"] [data-slot="session-review-v2-fold"] {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #8a84c9;
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-fold-icon"] {
+  display: grid;
+  place-items: center;
+  width: 53px;
+  height: 28px;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-fold-text"] {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  z-index: 1;
+  padding-left: 12px;
+  color: #878590;
+  font: 11px/28px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-fold"]:hover,
+html[data-shell="signature"] [data-slot="session-review-v2-fold"]:hover [data-slot="session-review-v2-fold-text"] {
+  color: #b69ff7;
+}
+
+/* The comment card spans the whole diff, on the board's margins and line heights. */
+html[data-shell="signature"] [data-component="session-review-v2"] .vector-review-diff [data-annotation-slot] {
+  padding: 0;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"]
+  [data-slot="line-comment-v2-column"] {
+  gap: 4px;
+}
+
+/* The board's first row is as tall as the menu button beside it. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"][data-variant="display"]
+  [data-slot="line-comment-v2-text"] {
+  min-height: 20px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"]
+  [data-slot="line-comment-v2-meta"] {
+  line-height: 14px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"]
+  :is([data-slot="line-comment-v2-text"], [data-slot="line-comment-v2-meta"]) {
+  font-weight: 400;
+  letter-spacing: normal;
+  font-variation-settings: normal;
+  font-variant-numeric: normal;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-diff-scroll"] [data-slot="session-review-v2-next-label"] {
+  line-height: 15px;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-diff-scroll"] [data-slot="session-review-v2-next"] > svg {
+  color: #878590;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-slot="line-comment-v2-overflow"] {
+  color: #a8a6ad;
+}
+
+/* The mode menu at the board's width. It is drawn on the body, so it is named by the open control. */
+html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded]) [data-slot="select-v2-content"] {
+  box-sizing: border-box;
+  width: 220px;
+}

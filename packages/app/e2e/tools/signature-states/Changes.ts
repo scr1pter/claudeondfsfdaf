@@ -65,6 +65,16 @@ const states: BoardStates = {
           { do: "click", selector: SNIPPET },
           { do: "wait", selector: '[data-slot="session-review-v2-diff-card"]' },
         ],
+        // Only the words the two comparisons mark: the board's were set by hand, the app's come from the real diff.
+        // The words under these are read line by line in e2e/signature/changes-reader.spec.ts.
+        masks: [
+          { x: 1272, y: 197, width: 174, height: 14, note: "word highlight, removed line 143" },
+          { x: 1214, y: 217, width: 66, height: 14, note: "word highlight, !verified" },
+          { x: 1141, y: 351, width: 37, height: 14, note: "word highlight, stale" },
+          { x: 1387, y: 559, width: 59, height: 14, note: "word highlight, removed verified" },
+          { x: 1387, y: 599, width: 110, height: 14, note: "word highlight, evidence === \"c" },
+          { x: 1076, y: 619, width: 52, height: 14, note: "word highlight, hecked\"" },
+        ],
       },
       empty: { scenarioOptions: { empty: true } },
     },
