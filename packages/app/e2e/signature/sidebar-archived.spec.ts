@@ -70,7 +70,6 @@ test("an archived row offers Unarchive on hover and in its menu, never Archive",
     "Open in new window",
     "Rename",
     "Pin",
-    "Move to Cloud computer…",
     "Copy session link",
     "Unarchive session",
   ])
@@ -84,7 +83,9 @@ test("Unarchive in the menu puts an old session back in the list, where it stays
   const server = archiveServer()
   await open(page, server)
   await (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive session" }).click()
-  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${RELEASE.title}, Done`)
+  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${RELEASE.title}, Done`,
+  )
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN.slice(1))
   expect(server.writes).toEqual([`unarchive ${RELEASE.id}`])
   expect(server.sessions.get(RELEASE.id)!.time.archived).toBeUndefined()
@@ -107,7 +108,9 @@ test("the hover button works by keyboard, and the focus stays with the row", asy
   await page.keyboard.press("Tab")
   await expect(button(page, LOGS.id, `Unarchive ${LOGS.title}`)).toBeFocused()
   await page.keyboard.press("Enter")
-  await expect(row(page, LOGS.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${LOGS.title}, Done`)
+  await expect(row(page, LOGS.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${LOGS.title}, Done`,
+  )
   await expect(row(page, LOGS.id).locator('[data-component="vxs-tree-row"]')).toBeFocused()
   expect(server.writes).toEqual([`unarchive ${LOGS.id}`])
 })
@@ -118,7 +121,9 @@ test("a double click on Unarchive does not archive it again, nor touch another r
   await row(page, SITE.id).waitFor({ state: "detached" })
   await row(page, RELEASE.id).hover()
   await button(page, RELEASE.id, `Unarchive ${RELEASE.title}`).dblclick()
-  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${RELEASE.title}, Done`)
+  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${RELEASE.title}, Done`,
+  )
   await page.waitForTimeout(500)
   expect(server.writes).toEqual([`unarchive ${RELEASE.id}`])
 })
@@ -189,7 +194,9 @@ test("two windows: what one archives or unarchives, the other shows", async ({ p
   expect(server.writes).toEqual([`unarchive ${RELEASE.id}`, "archive ses_installer"])
 })
 
-test("an open menu keeps its action when another window acts first: Unarchive never becomes Archive", async ({ page }) => {
+test("an open menu keeps its action when another window acts first: Unarchive never becomes Archive", async ({
+  page,
+}) => {
   const server = archiveServer()
   await open(page, server)
   const item = (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive session" })
@@ -248,7 +255,10 @@ test("the row that slides under the pointer is not archived by a click in the sa
   await expect.poll(() => archivedNames(page)).toHaveLength(3)
   // Another row's button is there now.
   await page.waitForTimeout(1300)
-  const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label"), spot)
+  const under = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label"),
+    spot,
+  )
   expect(under).toMatch(/^Archive /)
   await page.mouse.click(...spot)
   await page.waitForTimeout(300)
@@ -338,8 +348,12 @@ test("an archived list that is older than an event does not undo it", async ({ p
   server.archive("ses_installer")
   await expect(row(page, RELEASE.id)).toHaveCount(1)
   server.release()
-  await expect.poll(() => archivedNames(page)).toEqual(["Shorten Windows installer progress copy, Archived", `${LOGS.title}, Archived`])
-  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(`${RELEASE.title}, Done`)
+  await expect
+    .poll(() => archivedNames(page))
+    .toEqual(["Shorten Windows installer progress copy, Archived", `${LOGS.title}, Archived`])
+  await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    `${RELEASE.title}, Done`,
+  )
 })
 
 test("what happened while the connection was down shows after it comes back", async ({ page }) => {
@@ -380,7 +394,9 @@ test("a folder that never answers hides no other, and is not complained about", 
   await expect(page.getByText("Could not read the archived sessions. Try again.")).toHaveCount(0)
 })
 
-test("a new connection reads an unfolded repository again; a failed read offers Show N more once more", async ({ page }) => {
+test("a new connection reads an unfolded repository again; a failed read offers Show N more once more", async ({
+  page,
+}) => {
   const server = archiveServer()
   await open(page, server, {})
   server.state.failList = true
@@ -399,9 +415,7 @@ test("a new connection reads an unfolded repository again; a failed read offers 
 
 test("grouped by Status, archived sessions have a section of their own", async ({ page }) => {
   await open(page, archiveServer(), { archived: true, group: "status" })
-  await expect
-    .poll(() => archivedNames(page))
-    .toEqual([...SHOWN, `${SITE.title}, Archived`])
+  await expect.poll(() => archivedNames(page)).toEqual([...SHOWN, `${SITE.title}, Archived`])
   await expect(page.locator('[data-vxs-part="tree-label"]').last()).toHaveText("Archived3")
 })
 
