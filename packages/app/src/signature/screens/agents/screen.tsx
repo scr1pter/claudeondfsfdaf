@@ -168,8 +168,8 @@ export function AgentsScreen(props: { held: Held }) {
   createEffect(
     on(
       ctx.bridge.runs.showing,
-      (open) => {
-        if (open) return
+      (open, before) => {
+        if (open || !before) return
         requestAnimationFrame(() => document.activeElement === document.body && backTo())
       },
       { defer: true },
