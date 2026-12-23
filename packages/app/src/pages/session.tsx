@@ -45,6 +45,7 @@ import { SignatureHeader } from "@/signature/header"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
+import { TasksPane } from "@/signature/screens/tasks"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -2431,7 +2432,7 @@ export default function Page() {
             size={size}
           />
 
-          <BackgroundTasksPane />
+          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
           <BrowserActivity
             sessionID={params.id}
             parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
