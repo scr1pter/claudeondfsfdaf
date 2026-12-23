@@ -89,4 +89,21 @@ const states: BoardStates = {
   ],
 }
 
+/** Differences the button check (signature-controls.ts) is told to accept, each with its reason. */
+export const controls = [
+  {
+    problem: "different",
+    role: "button",
+    name: "Docs drift check Playbook vector-docs · your config Finds docs pages that no longer match the code and drafts fixes.",
+    state: "workflow=list",
+    reason: "a Playbook's name always starts with vector-, so the sample's is vector-docs where the board writes docs",
+  },
+  {
+    problem: "extra",
+    name: "Workflow started: Release checklist",
+    state: "workflow=sent",
+    reason: "the notice listens for a swipe that puts it away, as every toast does",
+  },
+] as const
+
 export default states

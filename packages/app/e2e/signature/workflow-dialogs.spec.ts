@@ -273,6 +273,38 @@ test("race: a refused start keeps the plan and says why", async ({ page }) => {
   await expect(race(page).getByRole("button", { name: "Run race" })).toBeEnabled()
 })
 
+test("the close buttons, Back and Show tasks work from the mouse and the keyboard", async ({ page }) => {
+  await open(page)
+  await slash(page, "/workflow deps")
+  await workflow(page).getByRole("button", { name: "Back" }).press("Enter")
+  await expect(workflow(page).getByRole("list", { name: "Saved workflows" })).toBeVisible()
+  await workflow(page).getByRole("button", { name: "Close" }).click()
+  await expect(workflow(page)).toHaveCount(0)
+
+  await slash(page, "/workflow")
+  await workflow(page).locator('[data-workflow-name="deps"]').click()
+  await expect(submit(page)).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(submit(page)).toHaveText("Run")
+  await expect(submit(page)).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.getByRole("button", { name: "Show tasks" }).press("Enter")
+  await expect(page.locator("[data-vector-bg-tasks-launch]")).toHaveAttribute("aria-expanded", "true")
+
+  await page.getByRole("button", { name: "Race models" }).click()
+  await race(page).getByRole("button", { name: "Close" }).press("Enter")
+  await expect(race(page)).toHaveCount(0)
+})
+
+test("race: Connect provider opens the provider list in the race's place", async ({ page }) => {
+  await open(page)
+  await openRace(page)
+  await lane(page, "First lane").press("Enter")
+  await race(page).getByText("Connect provider").click()
+  await expect(race(page)).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
 test("a narrow window and every sidebar width hold the dialogs and the notice", async ({ page }) => {
   await open(page, { engine: true }, { width: 480, height: 640 })
   await slash(page, "/workflow release")
