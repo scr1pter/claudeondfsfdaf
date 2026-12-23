@@ -646,6 +646,149 @@ describe("tabs", () => {
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
+  // Every page script answers as a field that took the focus and kept it.
+  const typable = (page: FakeContents, at: (inputs: number) => unknown = () => {}) => {
+    const asked = { count: 0 }
+    page.executeJavaScriptInIsolatedWorld = (async () => {
+      asked.count++
+      await at(page.inputs.length)
+      return asked.count === 1 ? { ok: true } : false
+    }) as never
+    return asked
+  }
+
+  test("a command whose call ends while it types presses no further key and writes nothing", async () => {
+    const { event } = panel()
+    const contextId = "ses_taken_over"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/form" })
+    const form = latest().webContents
+    const call = new AbortController()
+    const after = { count: 0 }
+    const asked = typable(form, (inputs) => {
+      if (inputs !== 4 || call.signal.aborted) return
+      call.abort()
+      after.count = asked.count
+    })
+    const report = await agent.runBrowserAgent(
+      undefined,
+      { contextId, command: "typeRef", ref: "ref_1", text: "hello" },
+      call.signal,
+    )
+    expect(report.ok).toBe(false)
+    expect(form.inputs).toHaveLength(4)
+    expect(asked.count).toBe(after.count)
+    // What the user does from then on is theirs, once the last key of Vector's has settled.
+    await Bun.sleep(850)
+    form.emit("input-event", {}, { type: "mouseDown" })
+    const away = preventable({})
+    form.emit("will-navigate", away, "https://elsewhere.example/")
+    expect(away.prevented()).toBe(false)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("no other task's agent takes the keyboard while the user has a page: taken over, or handed to them", async () => {
+    const mine = panel()
+    const other = panel()
+    await run({ contextId: "ses_held", command: "attach", bounds: BOUNDS }, mine.event)
+    await run({ contextId: "ses_held", command: "openUrl", url: "http://localhost:3000/login" })
+    await run({ contextId: "ses_beside", command: "attach", bounds: BOUNDS }, other.event)
+    await run({ contextId: "ses_beside", command: "openUrl", url: "http://localhost:3000/form" })
+    const press = () => run({ contextId: "ses_beside", command: "press", key: "F2" })
+    const hold = (held: boolean, event?: unknown) => run({ contextId: "ses_held", command: "setHeld", held }, event)
+    await expect(hold(true)).rejects.toThrow("Only the user")
+    expect(() => parseBrowserAgentInput({ contextId: "ses_held", command: "setHeld", held: true })).toThrow(
+      "Unknown browser command",
+    )
+    await hold(true, mine.event)
+    expect(await press()).toMatchObject({ ok: false, error: agent.KEYBOARD_BUSY })
+    // Its own agent goes on once the user gave the page back, also before the panel says so.
+    expect(await run({ contextId: "ses_held", command: "press", key: "F2" })).toMatchObject({ ok: true })
+    await hold(false, mine.event)
+    expect(await press()).toMatchObject({ ok: true })
+    // Out of the panel nobody types in it.
+    await hold(true, mine.event)
+    await run({ contextId: "ses_held", command: "detach" }, mine.event)
+    expect(await press()).toMatchObject({ ok: true })
+    await run({ contextId: "ses_held", command: "attach", bounds: BOUNDS }, mine.event)
+    expect(await press()).toMatchObject({ ok: true })
+    await run({ contextId: "ses_held", command: "closeBrowser" }, mine.event)
+    await run({ contextId: "ses_beside", command: "closeBrowser" }, other.event)
+  })
+
+  test("every page event names its tab, also while a new one has no address yet", async () => {
+    const { event, window } = panel()
+    const contextId = "ses_named"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" }, event)
+    window.sent.length = 0
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/two" }, event)
+    const events = window.sent.filter((item) => item.channel === "browser-agent-page-event").map((item) => item.payload)
+    expect(events[0]).toMatchObject({ url: "", tabId: "tab_2" })
+    expect(events.every((item) => "tabId" in item && item.tabId === "tab_2")).toBe(true)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("the panel's own list is answered at once, behind no command, and announces nothing", async () => {
+    const { event, window } = panel()
+    const contextId = "ses_list"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" })
+    const waiting = run({ contextId, command: "wait", milliseconds: 200 })
+    await Bun.sleep(20)
+    const page = latest().webContents
+    const scripts = { count: 0 }
+    page.executeJavaScript = async () => void scripts.count++
+    window.sent.length = 0
+    const done = { waiting: false }
+    void waiting.then(() => (done.waiting = true))
+    const list = await run({ contextId, command: "listTabs" }, event)
+    expect(done.waiting).toBe(false)
+    expect(list).toMatchObject({ ok: true, activeTab: "tab_1", tabs: [{ id: "tab_1", active: true }] })
+    expect(window.sent).toEqual([])
+    expect(scripts.count).toBe(0)
+    await waiting
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a command that is refused, or ended by Private, leaves the user's own gesture as it was", async () => {
+    const { event } = panel()
+    const contextId = "ses_refused"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/login" })
+    const login = latest().webContents
+    const waiting = run({ contextId, command: "reload" })
+    await Bun.sleep(5)
+    await run({ contextId, command: "setShared", shared: false }, event)
+    await Bun.sleep(850)
+    login.emit("input-event", {}, { type: "mouseDown" })
+    for (const command of [
+      { contextId, command: "press", key: "a" },
+      { contextId, command: "openTab", url: "http://localhost:3000/other" },
+    ] as const)
+      expect(await run(command)).toMatchObject({ ok: false, error: agent.PAGE_PRIVATE })
+    const redirect = preventable({})
+    login.emit("will-navigate", redirect, "https://signin.example/")
+    expect(redirect.prevented()).toBe(false)
+    await waiting
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("the first address the user enters gives the keyboard to its page once that is in the window", async () => {
+    const { event, window } = panel()
+    const contextId = "ses_first"
+    // As the panel does it: an empty browser has no place for a page yet.
+    await run({ contextId, command: "attach" }, event)
+    const page = latest()
+    const focused: boolean[] = []
+    page.webContents.focus = () => void focused.push(window.children.has(page))
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/typed", focus: true }, event)
+    await run({ contextId, command: "setBounds", bounds: BOUNDS }, event)
+    await run({ contextId, command: "setBounds", bounds: BOUNDS }, event)
+    expect(focused).toEqual([true])
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
   test("typing does not take the keyboard once the user has put another tab in front", async () => {
     const { event } = panel()
     const contextId = "ses_keyboard"

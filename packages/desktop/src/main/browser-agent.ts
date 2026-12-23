@@ -113,6 +113,12 @@ export type BrowserContext = {
   allowedExternalOrigins: Set<string>
   blockedNavigationError?: string
   intent: NavigationIntent
+  /** Ends the agent's command that runs here: it stops at its next step, and the user's own clicks count again. */
+  endTurn?: () => void
+  /** The user has the page this context's panel shows: they took it over, or Vector handed it to them. */
+  held?: boolean
+  /** The user entered an address before its page had a place in the panel, at this time: it gets the keyboard there. */
+  focusAt?: number
   /** How often the user put another tab in front, so a command of the agent's knows its page was taken from it. */
   userTabs: number
   /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
@@ -120,7 +126,17 @@ export type BrowserContext = {
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
-type Turn = { context: BrowserContext; user: boolean; agent: boolean; userTabs: number; tab?: BrowserTab }
+type Turn = {
+  context: BrowserContext
+  user: boolean
+  agent: boolean
+  userTabs: number
+  tab?: BrowserTab
+  /** Its call ended, its time ran out, or the user made its page private: it touches the page no more. */
+  over: boolean
+  /** Takes the browser for the agent's command, once nothing refuses it: from here the user's last gesture is spent. */
+  begin: () => void
+}
 
 // The agent drives a WebContentsView embedded in the main Vector window, so
 // the user always watches the same live page the agent is acting on and can
@@ -151,7 +167,7 @@ const requestCount = { value: 0 }
 const PAGE_CHANGED =
   "Another page came in front while Vector was pressing keys, so it stopped. List the tabs before going on."
 export const KEYBOARD_BUSY =
-  "The user has a private page open in another task's browser and may be typing in it, so Vector does not take the keyboard. Go on with what needs no typing, or ask the user to share or close that page."
+  "The user is on a page in another task's browser, a private one or one they took over, and may be typing in it, so Vector does not take the keyboard. Go on with what needs no typing, or ask the user to give that page back, share it or close it."
 
 const PARTITION = "persist:vector-browser"
 // The park window's own page loads nothing, in a partition of its own that keeps nothing on disk.
@@ -182,7 +198,7 @@ export const DOWNLOADS_OFF = "Downloads are off in the agent browser."
 export const MAX_TABS = 8
 // Commands that only place or show the panel's view. They never wait behind a page command, so resizing or opening
 // a dialog stays immediate while the agent waits on a page.
-const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible"])
+const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible", "setHeld"])
 // The Preview's own buttons, sent from the panel with an IPC event: the user's navigation and tabs never wait behind
 // the agent's command either. Close never waits, from anyone, and ends whatever the page is still running.
 const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload", "openTab", "switchTab", "closeTab", "setShared"])
@@ -196,8 +212,13 @@ const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", 
 // Commands that change what the Preview shows. The user may be typing a password into the private page there: a tab put
 // over it would take their next keys, and Vector reads that one.
 const COVERS_PRIVATE = new Set(["openTab", "switchTab", "detach", "setVisible"])
+// The commands that press keys, for which the page takes the keyboard.
+const KEY_COMMANDS = new Set(["type", "typeRef", "press"])
+const TURN_OVER = "This command was ended before it was done, so Vector stopped where it was."
+// How long an address the user entered waits for its page to get a place in the panel.
+const FOCUS_WAIT_MS = 1_000
 // Commands that start no browser for a context that has none.
-const PASSIVE_COMMANDS = new Set(["setShared", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
+const PASSIVE_COMMANDS = new Set(["setShared", "setHeld", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
 const NO_PAGE_COMMANDS = new Set([...PASSIVE_COMMANDS, "openTab", "switchTab", "closeTab", "readLogs"])
 // Commands after which Vector waits for the page to settle (settled in the report), unless the caller says not to.
@@ -570,6 +591,7 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context)) {
   if (contents.isDestroyed() || !context.hostWindow || context.hostWindow.isDestroyed()) return
   const payload: BrowserAgentPageEvent = {
     contextId: context.id,
+    tabId: tab.id,
     url: contents.getURL(),
     title: contents.getTitle(),
     canGoBack: contents.navigationHistory.canGoBack(),
@@ -796,7 +818,20 @@ function place(context: BrowserContext) {
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
   })
+  focusPlaced(context)
   releasePark()
+}
+
+// Gives the page of an address the user entered the keyboard, once: only in the panel, where they see their keys land.
+function focusPlaced(context: BrowserContext) {
+  if (context.focusAt === undefined) return
+  const tab = activeTab(context)
+  const late = Date.now() - context.focusAt > FOCUS_WAIT_MS
+  const placed = !!tab && !!context.hostWindow && tab.window === context.hostWindow
+  if (!late && !placed) return
+  context.focusAt = undefined
+  if (late || !tab || tab.view.webContents.isDestroyed()) return
+  tab.view.webContents.focus()
 }
 
 function viewport(context: BrowserContext) {
@@ -1004,6 +1039,8 @@ function detachView(event: IpcMainInvokeEvent | undefined) {
 
 function letGo(context: BrowserContext) {
   context.hostWindow = undefined
+  context.held = false
+  context.focusAt = undefined
   context.covered = false
   place(context)
 }
@@ -1069,6 +1106,7 @@ function ensureTab() {
   }
   // Asked before every step, so a command already on the page stops as soon as the user makes it private.
   if (tab.private && contextStorage.getStore()?.agent) throw new Error(PAGE_PRIVATE)
+  if (contextStorage.getStore()?.over) throw new Error(TURN_OVER)
   return tab
 }
 
@@ -1093,6 +1131,7 @@ function setShared(tabId: string | undefined, shared: boolean) {
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.navigationHistory.clear()
   }
   tab.private = !shared
+  if (!shared && tab.id === context.active) context.endTurn?.()
   emitPageEvent(context)
 }
 
@@ -1102,12 +1141,22 @@ function ensureView() {
 
 /**
  * Puts the keyboard in the page for keys of the agent's. That brings the page's window forward too, so none is taken
- * while any task's panel shows a private page: the user may be typing a password there.
+ * while any task's panel shows a private page, or another task's shows one the user has: they may be typing a password.
  */
 function takeKeyboard() {
   const contents = ensureView()
-  if (contextStorage.getStore()?.agent && Array.from(contexts.values()).some(privateShown)) throw new Error(KEYBOARD_BUSY)
+  refuseKeyboard()
   contents.focus()
+}
+
+function refuseKeyboard() {
+  const turn = contextStorage.getStore()
+  if (!turn?.agent) return
+  // A page of its own that the user had is Vector's again the moment its command comes: they gave it back.
+  const theirs = Array.from(contexts.values()).some(
+    (context) => privateShown(context) || (context !== turn.context && !!context.held && !!context.hostWindow),
+  )
+  if (theirs) throw new Error(KEYBOARD_BUSY)
 }
 
 /**
@@ -1134,7 +1183,10 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   if (contextStorage.getStore()?.user) {
     tab.gestureAt = Date.now()
     // Pages take no focus by loading (focusOnNavigation), so the one whose address the user entered is given it.
-    if (focus && context.hostWindow) contents.focus()
+    if (focus && context.hostWindow) {
+      context.focusAt = Date.now()
+      focusPlaced(context)
+    }
   }
   try {
     await contents.loadURL(target)
@@ -1901,6 +1953,7 @@ export async function runBrowserAgent(
   const contextId = input.contextId.trim()
   if (!contextId) throw new Error("The controlled browser needs an active Vector task context.")
   if (input.command === "setShared" && !event) throw new Error("Only the user can share a page or make it private.")
+  if (input.command === "setHeld" && !event) throw new Error("Only the user's own panel says who has the page.")
   // The app's dialogs hide and restore every browser view in their own window, whichever task each one belongs to.
   if (input.command === "setVisible" && event) {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -1910,6 +1963,10 @@ export async function runBrowserAgent(
   const command = input.command ?? ""
   const context = getContext(contextId, !PASSIVE_COMMANDS.has(command))
   if (!context) return command === "listTabs" ? { ...stoppedReport(), tabs: [] } : stoppedReport()
+  // The panel asks each time a tab comes or goes, also while a command runs: read from what Vector holds, it waits for
+  // nothing, asks the page nothing, and is announced to nobody, which would have the panel ask again.
+  if (event && command === "listTabs")
+    return { ...stoppedReport(), browserStatus: "running", tabs: tabList(context), activeTab: context.active }
   // The Preview's own buttons are the user's: they drive nothing for the agent, and a redirect their navigation meets
   // is theirs to follow, as one after their own click on a link is.
   const user = event !== undefined && USER_COMMANDS.has(command)
@@ -1917,6 +1974,7 @@ export async function runBrowserAgent(
   const agent = event === undefined
   // The page the command started on. The user can make it private, or put a private one in front, at any moment.
   const started: { tab?: BrowserTab } = {}
+  const ended: { end?: () => void } = {}
   const run = async () => {
     started.tab = activeTab(context)
     if (user && DRIVING_COMMANDS.has(command)) {
@@ -1924,14 +1982,32 @@ export async function runBrowserAgent(
       // A page that is opened gets its own once its tab is there (openUrl).
       if (started.tab && command !== "openTab") started.tab.gestureAt = context.intent.userInputAt
     }
-    if (!user && DRIVING_COMMANDS.has(command)) {
-      automation.begin()
-      context.tabs.forEach((tab) => (tab.gestureAt = undefined))
+    const turn: Turn = {
+      context,
+      user,
+      agent,
+      userTabs: context.userTabs,
+      tab: started.tab,
+      over: false,
+      begin: () => {
+        if (user || turn.over || !DRIVING_COMMANDS.has(command)) return
+        automation.begin()
+        context.tabs.forEach((tab) => (tab.gestureAt = undefined))
+      },
     }
+    const end = () => {
+      turn.over = true
+      automation.end(Date.now())
+    }
+    ended.end = end
+    if (agent) context.endTurn = end
+    gone?.addEventListener("abort", end, { once: true })
     try {
-      return await contextStorage.run({ context, user, agent, userTabs: context.userTabs, tab: started.tab }, () => runBrowserAgentInContext(event, input))
+      return await contextStorage.run(turn, () => runBrowserAgentInContext(event, input))
     } finally {
       automation.end(Date.now())
+      gone?.removeEventListener("abort", end)
+      if (context.endTurn === end) context.endTurn = undefined
     }
   }
   const immediate = PANEL_COMMANDS.has(command) || command === "closeBrowser" || user
@@ -1944,9 +2020,9 @@ export async function runBrowserAgent(
   const report = immediate
     ? run()
     : queueTurn(context, () => (gone?.aborted ? Promise.resolve(abandonedReport(command)) : run()), (reason) => {
-        // The command given up may run on, but its hold on the browser ends with its turn, so the user's own clicks
-        // count again.
-        automation.end(Date.now())
+        // The command given up stops at its next step, and its hold on the browser ends with its turn, so the user's own
+        // clicks count again.
+        ended.end?.()
         return reason === "closed" ? closedReport(command) : timedOutReport(context, command)
       })
   const told = agent ? report.then((result) => withoutPrivate(context, command, started.tab, result)) : report
@@ -2019,6 +2095,10 @@ async function runBrowserAgentInContext(
     }
     if (contextStorage.getStore()?.agent && activeTab(currentContext())?.private && !BESIDE_PRIVATE.has(command))
       throw new Error(PAGE_PRIVATE)
+    if (command === "setHeld") {
+      currentContext().held = input.held === true && !!currentContext().hostWindow
+      return stoppedReport()
+    }
     if (command === "setShared") {
       setShared(input.tabId, input.shared !== false)
       // Answered without asking the page anything, so the switch shows at once also while the page loads or hangs.
@@ -2029,6 +2109,8 @@ async function runBrowserAgentInContext(
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)
+    if (KEY_COMMANDS.has(command)) refuseKeyboard()
+    contextStorage.getStore()?.begin()
     const start = activeTab(currentContext())
     const before = { tab: start?.id, navigations: start?.navigations ?? 0 }
     switch (input.command) {
