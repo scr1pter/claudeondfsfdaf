@@ -46,12 +46,12 @@ export function useNotZdr(directory?: () => string | undefined) {
   return {
     rows: createMemo(() => pickerRows(reader.status())),
     /** "Needs your agreement" rows open the agreement dialog for their provider. */
-    agreement: (row: PickerRow, before?: () => void) => {
+    agreement: (row: PickerRow, before?: () => void, show = dialog.show) => {
       const client = reader.client()
       if (!client) return
       before?.()
       const name = brandProviderName(row.providerID, serverSync().data.provider.all.get(row.providerID)?.name)
-      void dialog.show(() => (
+      void show(() => (
         <DialogZdrAgreement
           providerID={row.providerID}
           name={name}

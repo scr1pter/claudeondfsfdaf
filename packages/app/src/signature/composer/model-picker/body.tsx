@@ -6,7 +6,6 @@
 import { freeModelRegionLabel, freeModelTrainingLabel, FREE_MODELS_SIGN_IN, FREE_MODELS_TITLE } from "@vectordevai/core/free-model-choice"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useParams } from "@solidjs/router"
 import {
   createEffect,
@@ -38,6 +37,7 @@ import {
   brandProviderName,
   codiumBadge,
   contextLabel,
+  contextTitle,
   modelAriaLabel,
   modelTitle,
   pickerKeyAction,
@@ -86,6 +86,12 @@ export type ModelPickerBodyProps = {
   fixed?: boolean
   /** The shortcut that opens this picker, drawn in the search field. */
   keys?: string
+  /** The folder whose models these are, when one is open. */
+  directory: () => string | undefined
+  /** Read by the picker's host, not here: a first read holds back the page around it until the engine has answered. */
+  zdr: ReturnType<typeof useNotZdr>
+  /** Opens a dialog from the picker. */
+  show: (element: () => JSX.Element) => Promise<void>
   /** Closes the picker and runs `next` once it has gone. */
   leave: (next: () => void) => void
   onEscape: () => void
@@ -95,24 +101,27 @@ export type ModelPickerBodyProps = {
 
 type EntryOf<K extends PickerEntry["kind"]> = Extract<PickerEntry, { kind: K }>
 
+/** The open session's or draft's folder. Settings and the sidebar draw a picker outside one. */
+export function usePickerDirectory() {
+  const params = useParams()
+  const sdk = useOptionalSDK()
+  return () => sdk?.().directory ?? decode64(params.dir)
+}
+
 export function ModelPickerBody(props: ModelPickerBodyProps) {
   const language = useLanguage()
-  const dialog = useDialog()
   const platform = usePlatform()
   const notification = useNotification()
   const serverSync = useServerSync()
   const codiumPlans = useCodiumPurchase()
-  const params = useParams()
-  // The open session's or draft's folder. Settings and the sidebar draw a picker outside one.
-  const sdk = useOptionalSDK()
-  const directory = () => sdk?.().directory ?? decode64(params.dir)
+  const directory = () => props.directory()
   const uid = createUniqueId()
   // Read once, so what a search or a row says about a model's age cannot change while the picker is open.
   const now = Date.now()
   const pointerMoved = createPointerGuard()
   const [search, setSearch] = createSignal("")
   const [picked, setPicked] = createSignal("")
-  // How the highlight got where it is. At rest none shows, as on the board; Enter still picks the first match.
+  // How the highlight got where it is. At rest none shows, as on the board, and Enter picks the current model.
   const [nav, setNav] = createSignal<"rest" | "pointer" | "key">("rest")
   const [stored, setStored] = createSignal<ReadonlySet<string>>(readOpenSections())
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
@@ -148,7 +157,6 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const current = createPickerCurrent(() => props.model.current())
   const account = usePickerAccount()
   const off = useOffInLocal(directory)
-  const zdr = useNotZdr(directory)
   const searching = () => search().trim() !== ""
   const keyed = createMemo(() => keyedProviders(models()))
   const groups = createMemo(() =>
@@ -168,6 +176,20 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       now,
     )
   })
+  // Above `entries`, which runs at once.
+  const offEntries = () =>
+    pickerEntries({
+      groups: [],
+      searching: false,
+      recents: [],
+      isOpen: (id, first) => groupOpen(stored(), id, first),
+      expanded: expanded(),
+      offPlan: false,
+      signIn: false,
+      limited: false,
+      off: offRows(off()),
+      zdr: [],
+    })
   const entries = createMemo((): PickerEntry[] => {
     if (props.fixed) {
       const list = fixedEntries({
@@ -193,22 +215,9 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       signIn: account().signedOut && !local && !props.provider && !groups().some((group) => group.id === "free"),
       limited: limited(),
       off: offRows(off()),
-      zdr: zdr.rows(),
+      zdr: props.zdr.rows(),
     })
   })
-  const offEntries = () =>
-    pickerEntries({
-      groups: [],
-      searching: false,
-      recents: [],
-      isOpen: (id, first) => groupOpen(stored(), id, first),
-      expanded: expanded(),
-      offPlan: false,
-      signIn: false,
-      limited: false,
-      off: offRows(off()),
-      zdr: [],
-    })
   const byKey = createMemo(() => new Map(entries().map((entry) => [entry.key, entry])))
   const order = createMemo(() => entries().map((entry) => entry.key))
   const navigation = createMemo(() => entryNavigation(entries(), props.fixed ? [] : [CONNECT_KEY, MANAGE_KEY]))
@@ -252,13 +261,13 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const connect = () =>
     props.leave(() => {
       void import("@/components/dialog-select-provider").then((module) =>
-        dialog.show(() => <module.DialogSelectProvider directory={directory() ? directory : undefined} />),
+        props.show(() => <module.DialogSelectProvider directory={directory() ? directory : undefined} />),
       )
     })
   const manage = () =>
     props.leave(() => {
       void import("@/components/dialog-manage-models").then((module) =>
-        dialog.show(() => <module.DialogManageModelsV2 />),
+        props.show(() => <module.DialogManageModelsV2 />),
       )
     })
   const toggle = (entry: PickerEntry) => {
@@ -282,8 +291,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     const entry = byKey().get(key)
     if (entry?.kind === "model") return pick(entry.item)
     if (entry?.kind === "zdr") {
-      const row = zdr.rows()[entry.index]
-      if (row) props.leave(() => zdr.agreement(row))
+      const row = props.zdr.rows()[entry.index]
+      if (row?.agreement) props.leave(() => props.zdr.agreement(row, undefined, props.show))
     }
   }
 
@@ -322,7 +331,13 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     if (!pointerMoved(event) || !(event.target instanceof Element)) return
     const key = event.target.closest<HTMLElement>("[data-option-key]")?.dataset.optionKey
     setNav(key ? "pointer" : "rest")
-    if (key) setPicked(key)
+    // Enter never takes a row that is no longer highlighted.
+    setPicked(key ?? "")
+  }
+  const onMouseLeave = () => {
+    if (nav() !== "pointer") return
+    setNav("rest")
+    setPicked("")
   }
   // A press on a row or a button leaves the focus in the search, so typing and the arrow keys still drive the list.
   const onMouseDown = (event: MouseEvent) => {
@@ -334,15 +349,17 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     // Bound to the element itself: Solid's own handlers run at the document, after the app's shortcuts could have.
     root.addEventListener("keydown", onKeyDown)
     root.addEventListener("mousedown", onMouseDown)
+    // The dialog can be open, with the focus on itself, before its inside is there.
+    if (document.activeElement === root.closest('[role="dialog"]')) refs.search?.focus()
     onCleanup(() => {
       root.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("mousedown", onMouseDown)
     })
   })
   createEffect(() => {
-    search()
     setPicked("")
-    setNav("rest")
+    // While searching, Enter takes the first match: it is highlighted, as in today's picker.
+    setNav(searching() ? "key" : "rest")
     refs.root?.querySelector('[data-slot="list"]')?.scrollTo({ top: 0 })
   })
 
@@ -399,21 +416,24 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     const group = entry.group
     if (!group) return undefined
     if (group.id === "local") {
-      const same = group.items.filter((item) => pickerModelName(item) === pickerModelName(model))
+      const same = group.whole.filter((item) => pickerModelName(item) === pickerModelName(model))
       return same.length > 1 ? serverName(model) : undefined
     }
     if (group.id !== "key" && group.id !== "custom") return undefined
-    return group.items.some((item) => item.provider.id !== model.provider.id) ? source("provider:", model) : undefined
+    return group.whole.some((item) => item.provider.id !== model.provider.id) ? source("provider:", model) : undefined
   }
   const second = (entry: EntryOf<"model">) => {
     const kind = routes(entry.item)
     if (kind === "codium" && entry.place === "current") return language.t("vxs.models.auto.codium")
     if (kind === "free") return language.t("vxs.models.auto.free")
   }
+  // Today's words about a model, with the size of its context as the board writes it: "200k context".
+  const sized = (text: string, model: PickerModel, from: string) =>
+    from ? text.replace(from, language.t("vxs.models.context", { size: shortContext(model) })) : text
   const spoken = (entry: EntryOf<"model">) => {
     const name = serverName(entry.item)
     return [
-      modelAriaLabel(entry.item, now),
+      sized(modelAriaLabel(entry.item, now), entry.item, `${contextLabel(entry.item.limit?.context)} context`),
       name ? language.t("vxs.models.server.aria", { server: name }) : "",
       pickerModelKey(entry.item) === current() ? language.t("vxs.models.current.aria") : "",
     ]
@@ -433,7 +453,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       data-slot="picker"
       data-nav={nav()}
       onMouseMove={onMouseMove}
-      onMouseLeave={() => setNav((value) => (value === "key" ? value : "rest"))}
+      onMouseLeave={onMouseLeave}
     >
       <div data-slot="search">
         <span data-slot="glyph" aria-hidden="true">
@@ -442,9 +462,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
         <input
           ref={refs.search}
           type="text"
-          role="combobox"
           aria-label={language.t("vxs.models.search")}
-          aria-expanded="true"
           aria-controls={`${uid}-list`}
           aria-activedescendant={active() ? rowID(active()) : undefined}
           autocomplete="off"
@@ -475,7 +493,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
           </button>
         </Show>
       </div>
-      <div data-slot="list" id={`${uid}-list`}>
+      {/* A list that scrolls would otherwise be a stop of Tab by itself. */}
+      <div data-slot="list" id={`${uid}-list`} tabIndex={-1}>
         <For each={order()}>
           {(key) => {
             // A row that is going away keeps its last content until it is gone.
@@ -527,7 +546,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                           data-place={item().place}
                           aria-pressed={pickerModelKey(item().item) === current()}
                           aria-label={spoken(item())}
-                          title={modelTitle(item().item)}
+                          title={sized(modelTitle(item().item), item().item, contextTitle(item().item.limit?.context))}
                           onClick={() => pick(item().item)}
                         >
                           <span data-slot="glyph" aria-hidden="true">
@@ -556,7 +575,13 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                         </button>
                       }
                     >
-                      <LockedRow model={item().item} tag={tag(item())} stop={stop(key)} onPlans={plans} />
+                      <LockedRow
+                        model={item().item}
+                        tag={tag(item())}
+                        current={pickerModelKey(item().item) === current()}
+                        stop={stop(key)}
+                        onPlans={plans}
+                      />
                     </Show>
                   )}
                 </Match>
@@ -622,15 +647,15 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                 </Match>
                 <Match when={as("zdr")()}>
                   {(item) => (
-                    <Show when={zdr.rows()[item().index]}>
+                    <Show when={props.zdr.rows()[item().index]}>
                       {(row) => (
                         <button
                           type="button"
                           tabIndex={-1}
-                          {...(item().agreement ? stop(key) : {})}
+                          {...stop(key)}
                           data-slot="row"
                           data-off=""
-                          disabled={!item().agreement}
+                          aria-disabled={!item().agreement}
                           onClick={() => run(key)}
                         >
                           <span data-slot="glyph" aria-hidden="true" />
@@ -701,10 +726,9 @@ const Tag = (props: { text?: string; tone?: "needs" }) => (
   </Show>
 )
 
+const shortContext = (model: PickerModel) => lowerContext(contextLabel(model.limit?.context))
 const Context = (props: { model: PickerModel }) => (
-  <Show when={contextLabel(props.model.limit?.context)}>
-    {(label) => <span data-slot="context">{lowerContext(label())}</span>}
-  </Show>
+  <Show when={shortContext(props.model)}>{(size) => <span data-slot="context">{size()}</span>}</Show>
 )
 
 /** The board's small quiet button at the end of a row: 20 px drawn inside a 24 px press area. */
@@ -733,12 +757,12 @@ const Quiet = (props: {
 type Stop = Record<string, string | undefined>
 
 /** A Codium model the plan does not include: a press opens the plans, and Upgrade says so on hover or focus. */
-function LockedRow(props: { model: PickerModel; tag?: string; stop: Stop; onPlans: () => void }) {
+function LockedRow(props: { model: PickerModel; tag?: string; current: boolean; stop: Stop; onPlans: () => void }) {
   const language = useLanguage()
   const words = () => ({ name: pickerModelName(props.model), plan: props.model.codium?.locked?.name ?? "" })
   // A preview says which plan has it for now, in the listing's own words.
   const preview = () => (props.model.codium?.locked?.previewUntil ? ModelPlanStatus.listingBadge(props.model.codium) : undefined)
-  const context = () => lowerContext(contextLabel(props.model.limit?.context))
+  const size = () => shortContext(props.model)
   return (
     <div data-slot="locked" data-active={props.stop["data-active"]}>
       <button
@@ -749,7 +773,8 @@ function LockedRow(props: { model: PickerModel; tag?: string; stop: Stop; onPlan
         aria-label={[
           words().name,
           preview()?.title ?? language.t("vxs.models.locked.aria", words()),
-          context() ? `${context()} context` : "",
+          size() ? language.t("vxs.models.context", { size: size() }) : "",
+          props.current ? language.t("vxs.models.current.aria") : "",
         ]
           .filter(Boolean)
           .join(", ")}
@@ -761,7 +786,9 @@ function LockedRow(props: { model: PickerModel; tag?: string; stop: Stop; onPlan
         <Tag text={props.tag} />
         <span data-slot="space" />
         <Context model={props.model} />
-        <span data-slot="check" aria-hidden="true" />
+        <span data-slot="check" data-on={props.current ? "" : undefined} aria-hidden="true">
+          <CheckGlyph />
+        </span>
       </button>
       <Quiet
         label={language.t("vxs.models.upgrade.aria", words())}

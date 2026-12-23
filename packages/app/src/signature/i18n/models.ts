@@ -25,6 +25,7 @@ export const models = {
   "vxs.models.server.here": "this computer",
   "vxs.models.server.aria": "on {{server}}",
   "vxs.models.current.aria": "current model",
+  "vxs.models.context": "{{size}} context",
   "vxs.models.locked.aria": "in Codium {{plan}}, not in your plan",
   "vxs.models.locked.title": "{{name}} · In Codium {{plan}}, not in your plan",
   "vxs.models.upgrade": "Upgrade",

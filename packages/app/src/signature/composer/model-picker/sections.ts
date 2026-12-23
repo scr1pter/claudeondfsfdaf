@@ -26,8 +26,10 @@ export type PickerGroup<T extends PickerModel = PickerModel> = {
   id: GroupID
   /** The provider's name, for a section of one provider's own. */
   provider?: string
-  /** Every model of the section, in order. */
+  /** Every model of the section, in order; the matches alone while searching. */
   items: T[]
+  /** Every model of the section, whatever the search leaves. */
+  whole: T[]
   /** Shown while the section is open. */
   lead: T[]
   /** Shown after "Show N more". */
@@ -79,24 +81,28 @@ export function pickerGroups<T extends PickerModel>(input: {
 }): PickerGroup<T>[] {
   const term = input.term.trim().toLowerCase()
   const keyed = keyedProviders(input.models)
-  const groups = new Map<GroupID, T[]>()
-  buildModelSections({ models: input.models, term, now: input.now, popular: input.popular })
-    .flatMap((section) => section.items)
-    .forEach((model) => {
-      const id = groupOf(model, { hosted: input.hosted, keyed })
-      groups.set(id, [...(groups.get(id) ?? []), model])
-    })
+  const sorted = (term: string) => {
+    const groups = new Map<GroupID, T[]>()
+    buildModelSections({ models: input.models, term, now: input.now, popular: input.popular })
+      .flatMap((section) => section.items)
+      .forEach((model) => {
+        const id = groupOf(model, { hosted: input.hosted, keyed })
+        groups.set(id, [...(groups.get(id) ?? []), model])
+      })
+    return groups
+  }
+  const whole = sorted("")
   const place = (id: GroupID) => ["codium", "free", "key", "provider", "custom", "local"].indexOf(id.split(":")[0]!)
-  return Array.from(groups, ([id, items]) => split(id, term ? byMatch(items, term, input.now) : items)).toSorted(
-    (a, b) => place(a.id) - place(b.id),
-  )
+  return Array.from(term ? sorted(term) : whole, ([id, items]) =>
+    split(id, term ? byMatch(items, term, input.now) : items, whole.get(id) ?? items),
+  ).toSorted((a, b) => place(a.id) - place(b.id))
 }
 
 // A section can hold several providers' models, each already in its best order, so the best match of all comes first.
 const byMatch = <T extends PickerModel>(items: readonly T[], term: string, now: number) =>
   items.toSorted((a, b) => (matchRank(a, term, now) ?? 0) - (matchRank(b, term, now) ?? 0))
 
-function split<T extends PickerModel>(id: GroupID, items: T[]): PickerGroup<T> {
+function split<T extends PickerModel>(id: GroupID, items: T[], whole: T[]): PickerGroup<T> {
   const provider = id.startsWith("provider:")
     ? brandProviderName(items[0]!.provider.id, items[0]!.provider.name)
     : undefined
@@ -105,6 +111,7 @@ function split<T extends PickerModel>(id: GroupID, items: T[]): PickerGroup<T> {
     return {
       id,
       items,
+      whole,
       lead: open.filter((model) => !model.codium?.manualOnly),
       more: open.filter((model) => model.codium?.manualOnly),
       tail: items.filter(isLocked),
@@ -114,7 +121,7 @@ function split<T extends PickerModel>(id: GroupID, items: T[]): PickerGroup<T> {
   const ordered =
     id === "free" ? items.toSorted((a, b) => Number(isFreeRouter(b)) - Number(isFreeRouter(a))) : items
   const lead = LEAD[id.startsWith("provider:") ? "key" : id] ?? ordered.length
-  return { id, provider, items: ordered, lead: ordered.slice(0, lead), more: ordered.slice(lead), tail: [] }
+  return { id, provider, items: ordered, whole, lead: ordered.slice(0, lead), more: ordered.slice(lead), tail: [] }
 }
 
 /** The last models used, without the current one, that are still listed. */
@@ -380,8 +387,9 @@ export function fixedEntries(input: {
 }
 
 /**
- * Keyboard order from the list, in the shape pickerKeyAction takes: every row and button that does something, then the
- * footer. `headers` are those that open and close, each under its own key.
+ * Keyboard order from the list, in the shape pickerKeyAction takes: every row and button, also the models zero data
+ * retention keeps off, whose reason has to be reachable; then the footer. `headers` are those that open and close, each
+ * under its own key.
  */
 export function entryNavigation(entries: readonly PickerEntry[], footer: readonly string[]) {
   const stops = entries.filter(
@@ -391,7 +399,7 @@ export function entryNavigation(entries: readonly PickerEntry[], footer: readonl
       entry.kind === "more" ||
       entry.kind === "plan" ||
       entry.kind === "off" ||
-      (entry.kind === "zdr" && entry.agreement),
+      entry.kind === "zdr",
   )
   return {
     keys: [...stops.map((entry) => entry.key), ...footer],

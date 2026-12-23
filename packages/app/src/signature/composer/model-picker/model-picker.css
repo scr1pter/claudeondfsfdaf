@@ -167,6 +167,9 @@ html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] :is([data-slot="
   color: var(--vxs-text);
   transition-duration: var(--vxs-dur-hover-in);
 }
+html[data-shell="signature"] [data-vxs-picker] :is([data-slot="head"], [data-slot="row"]:not([aria-disabled="true"]), [data-slot="more"], [data-slot="action"]):active {
+  background: var(--vxs-row-pressed);
+}
 /* Focus. The old sheet rings every field and button with !important (index.css, `@layer components`), and only an
    !important in an earlier layer beats that. The search shows its focus on its border and with the caret; the buttons
    that Tab reaches keep a ring, inside their edge so the list does not cut it off. */
@@ -294,8 +297,11 @@ html[data-shell="signature"] [data-vxs-picker] [data-slot="about"] {
   font: 400 12px/16px var(--vxs-font-ui);
 }
 /* Kept off by zero data retention: only one that waits for an agreement can be pressed. */
-html[data-shell="signature"] [data-vxs-picker] [data-slot="row"][data-off] {
+html[data-shell="signature"] [data-vxs-picker] [data-slot="row"][data-off] [data-slot="name"] {
   color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="row"][aria-disabled="true"] {
+  cursor: default;
 }
 
 /* A Codium model the plan does not include. */
@@ -306,6 +312,9 @@ html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="
   align-items: center;
   height: 28px;
   padding: 0 8px 0 10px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="name"] {
   color: var(--vxs-text-2);
 }
 html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="context"] {
@@ -350,6 +359,9 @@ html[data-shell="signature"] [data-vxs-picker] [data-slot="button"] > span {
 html[data-shell="signature"] [data-vxs-picker] [data-slot="button"]:hover > span {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-picker] [data-slot="button"]:active > span {
+  background: var(--vxs-row-pressed);
 }
 html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] [data-slot="button"][data-active] > span {
   background: var(--vxs-row-selected);

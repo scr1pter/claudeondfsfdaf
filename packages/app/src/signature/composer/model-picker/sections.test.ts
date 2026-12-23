@@ -121,6 +121,12 @@ describe("sections", () => {
     expect(groups.find((item) => item.id === "local")?.more).toEqual([])
   })
 
+  test("a search keeps the matches, and still knows the whole section", () => {
+    const [group] = groupsOf([model("anthropic", "k1"), model("openai", "o1")], "openai")
+    expect(ids(group!.items)).toEqual(["o1"])
+    expect(ids(group!.whole).toSorted()).toEqual(["k1", "o1"])
+  })
+
   test("no model is lost between a section's parts", () => {
     const groups = groupsOf(all)
     expect(groups.flatMap((group) => [...group.lead, ...group.more, ...group.tail]).map((item) => item.id).toSorted()).toEqual(
@@ -285,8 +291,8 @@ describe("the keyboard", () => {
       signIn: true,
     })
     const navigation = entryNavigation(list, [CONNECT_KEY, MANAGE_KEY])
-    expect(navigation.keys).toEqual(expect.arrayContaining(["more:key", "off:free", SIGN_IN_KEY, "zdr:a"]))
-    expect(navigation.keys.filter((key) => /^(caption|note|limit|zdr:b)/.test(key))).toEqual([])
+    expect(navigation.keys).toEqual(expect.arrayContaining(["more:key", "off:free", SIGN_IN_KEY, "zdr:a", "zdr:b"]))
+    expect(navigation.keys.filter((key) => /^(caption|note|limit)/.test(key))).toEqual([])
     expect(navigation.keys.slice(-2)).toEqual([CONNECT_KEY, MANAGE_KEY])
   })
 
