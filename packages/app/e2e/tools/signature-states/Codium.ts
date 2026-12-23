@@ -117,4 +117,21 @@ const states: BoardStates = {
   },
 }
 
+/** What the button check (signature-controls.ts) finds different, on purpose. */
+export const controls = [
+  {
+    problem: "different" as const,
+    role: "button",
+    name: "Choose another model",
+    state: "view=limit",
+    reason: "It opens the message box's own model menu, so it cannot say whether that is open.",
+  },
+  {
+    problem: "extra" as const,
+    name: "You’ve used 80% of this month’s Codium usage",
+    state: "view=alert",
+    reason: "The toast itself, which listens for a swipe that puts it away.",
+  },
+]
+
 export default states

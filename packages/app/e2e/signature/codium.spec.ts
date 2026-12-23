@@ -13,6 +13,7 @@ import scenario, {
   type CodiumOptions,
   type CodiumWindow,
 } from "../tools/signature-scenarios/codium"
+import { SIM_ID } from "../tools/signature-scenarios/simulator"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
@@ -380,6 +381,47 @@ test("zero data retention switched on while the form is open keeps the job here"
   await page.keyboard.press("Tab")
   await expect.poll(() => inside(settings)).toBe(true)
 })
+
+for (const late of [
+  { name: "while the engine is asked where the report goes", gone: false },
+  { name: "with a question in the message box's place", gone: true },
+])
+  test(`zero data retention switched on ${late.name} keeps the job here`, async ({ page }) => {
+    const turns = codiumTurns()
+    const retention = { enabled: false, web: false }
+    await open(page, {}, { turns, retention: () => retention })
+    await openForm(page)
+    await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+    await form(page)
+      .getByLabel(/Success criteria/)
+      .fill("It builds")
+    const held: (() => void)[] = []
+    if (late.gone) {
+      const questions = [{ question: "Which site?", header: "Site", options: [{ label: "Docs", description: "" }] }]
+      turns.send("question.asked", { id: "que_1", sessionID: SIM_ID, questions })
+      await expect(composer(page)).toHaveCount(0)
+    }
+    if (!late.gone) {
+      await page.route(/\/hosted-jobs(?:\?|$)/, async (route) => {
+        await new Promise<void>((done) => held.push(done))
+        await route.fallback()
+      })
+      await form(page).getByRole("button", { name: "Queue it" }).click()
+      await expect.poll(() => held.length).toBeGreaterThan(0)
+    }
+    const asked = page.waitForResponse(
+      async (response) => /\/zdr(\?|$)/.test(response.url()) && (await response.json()).enabled,
+    )
+    retention.enabled = true
+    turns.send("server.instance.disposed", { directory: projects[0]!.directory })
+    await asked
+    await page.waitForTimeout(300)
+    held.forEach((done) => done())
+    if (late.gone) await form(page).getByRole("button", { name: "Queue it" }).click()
+    await expect(toast(page)).toContainText("nothing goes to your cloud computer")
+    await expect(form(page).getByRole("button", { name: "Queue it" })).toBeEnabled()
+    expect(await calls(page, "queue")).toHaveLength(0)
+  })
 
 test("the form and the jobs close when the page goes elsewhere", async ({ page }) => {
   await open(page)

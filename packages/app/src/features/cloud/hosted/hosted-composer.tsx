@@ -598,6 +598,8 @@ export function useHostedStart(
         let returnReport: (jobID: string) => Promise<void>
         try { returnReport = await computer.prepareReturn() }
         catch { return setProblem("Open a conversation on a current Vector engine before queueing this job so its report can return here.") }
+        // It may have been shut while the engine answered.
+        if (input.shut?.()) return
         const answer = await computer.request({
           kind: "queue",
           prompt: text.slice(0, LIMITS.jobPrompt),
