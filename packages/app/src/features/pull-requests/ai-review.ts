@@ -551,6 +551,26 @@ export function workflowModel(
   return { ...chosen, warnings: [source, ...notes] }
 }
 
+// What model evidence says about the model a review in the app would run on, before it runs. Empty unless the open
+// project's review settings opt in ("modelEvidence": "warn", VS-07).
+export function reviewModelNotes(model: ReviewModel, config: ReviewConfig, now = Date.now()) {
+  if (config.modelEvidence !== "warn") return []
+  const triage = config.triageModel && config.triageModel !== modelName(model) ? config.triageModel : undefined
+  return modelEvidenceNotes(
+    assessReview({
+      review: subjectOf(model),
+      scope: evidenceScope({
+        adapter: "desktop",
+        config,
+        ...(triage ? { triage } : {}),
+        ...(config.privacy === "zdr" ? { route: "zdr" as const } : {}),
+      }),
+      now,
+    }),
+    { choice: false },
+  )
+}
+
 export type WorkflowModel = { model: string; keys: string[]; reason?: string; warnings?: string[] }
 
 function workflowChoice(
@@ -2065,6 +2085,7 @@ const MAX_NEW_FILES = 500
 const MAX_DIFF_CHARS = 64 * 1024 * 1024
 
 export type WorkingTreeChanges = { files: number; additions: number; deletions: number }
+export type WorkingTreeFile = { file: string; additions: number; deletions: number; status?: string }
 
 // What the panel shows before a review of uncommitted changes, from the engine's status of the checkout. Undefined
 // when the engine cannot say.
@@ -2072,12 +2093,23 @@ export async function workingTreeChanges(
   client: Pick<ReviewClient, "vcs">,
   directory: string,
 ): Promise<WorkingTreeChanges | undefined> {
-  const result = await client.vcs?.status?.({ directory })
-  if (!result?.data) return undefined
+  const files = await workingTreeFiles(client, directory)
+  return files && workingTreeTotals(files)
+}
+
+// The same read, file by file.
+export async function workingTreeFiles(
+  client: Pick<ReviewClient, "vcs">,
+  directory: string,
+): Promise<WorkingTreeFile[] | undefined> {
+  return (await client.vcs?.status?.({ directory }))?.data
+}
+
+export function workingTreeTotals(files: readonly WorkingTreeFile[]): WorkingTreeChanges {
   return {
-    files: result.data.length,
-    additions: result.data.reduce((total, file) => total + file.additions, 0),
-    deletions: result.data.reduce((total, file) => total + file.deletions, 0),
+    files: files.length,
+    additions: files.reduce((total, file) => total + file.additions, 0),
+    deletions: files.reduce((total, file) => total + file.deletions, 0),
   }
 }
 

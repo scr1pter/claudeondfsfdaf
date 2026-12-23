@@ -54,7 +54,7 @@ import {
 } from "./pull-request-actions"
 
 // Whether Vector can act on GitHub: the user's GitHub sign-in in Vector, or an existing GitHub CLI login.
-type AccessStatus = {
+export type AccessStatus = {
   authenticated: boolean
   configured: boolean
   login?: string
@@ -62,7 +62,7 @@ type AccessStatus = {
   detail: string
 }
 
-type PullRequest = {
+export type PullRequest = {
   number: number
   title: string
   author: string
@@ -160,7 +160,7 @@ const DISMISS_REASONS = ["Not a bug", "Intended behaviour", "Fixed elsewhere"]
 const REMEMBER = REMEMBER_COPY.action
 const REMEMBERED = REMEMBER_COPY.saved
 
-type CiRun = {
+export type CiRun = {
   id: number
   workflow: string
   title: string
@@ -646,7 +646,7 @@ function capital(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-function since(iso: string) {
+export function since(iso: string) {
   const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000)
   if (!Number.isFinite(minutes)) return ""
   if (minutes < 1) return "just now"
@@ -656,8 +656,20 @@ function since(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
 }
 
-function initial(name: string) {
+export function initial(name: string) {
   return (name.replace(/^@/, "").charAt(0) || "?").toUpperCase()
+}
+
+// How many pull requests are open in a repository, for a count shown while the panel is closed. Undefined when GitHub
+// cannot say: not signed in, no desktop bridge, or a failed read.
+export async function countOpenPullRequests(projectPath: string) {
+  const bridge = api()
+  const access = await bridge?.status().catch(() => undefined)
+  if (!bridge || !access?.authenticated) return undefined
+  return bridge.list(projectPath, { state: "open", limit: 100 }).then(
+    (list) => list.length,
+    () => undefined,
+  )
 }
 
 export type PullRequestsProps = {
@@ -973,6 +985,14 @@ export function createPullRequests(props: PullRequestsProps) {
   createEffect(() => {
     if (!props.localReview && panel.view === "local-reviews") setPanel({ view: undefined })
   })
+
+  // Puts a review that was kept back on screen, for the pull request or the changes that are open.
+  const showReview = (outcome: ReviewOutcomeLite) => {
+    if (reviewRun()) return
+    if (outcome.pr !== (panel.view === "changes" ? undefined : selected()?.number)) return
+    resetReview()
+    setReview(outcome)
+  }
 
   const openGithubAgents = () => {
     if (reviewRun()) return
@@ -1447,6 +1467,7 @@ export function createPullRequests(props: PullRequestsProps) {
     open,
     project,
     openChanges,
+    showReview,
     openGithubAgents,
     openPr,
     runReview,
