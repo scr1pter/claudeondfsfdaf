@@ -172,6 +172,35 @@ export type OpsPlatform = {
   merge(input: OpsMergeRequest): Promise<{ ok: true; message: string } | { ok: false; code?: string; message: string }>
 }
 
+/** How the main process answers a cloud computer action; a refusal carries vectordev.ai's code and words. */
+export type HostedActionResultLike = { ok: true } | { ok: false; status?: number; code?: string; message: string }
+
+/** Where the Cloud computer pane draws the screen, in the app's own CSS pixels. */
+export type HostedPaneBounds = { x: number; y: number; width: number; height: number }
+
+/** What the computer's viewer page says; any words of its own that Vector does not know are `lost`. */
+export type HostedPanePhase = "connecting" | "live" | "handed-back" | "ended" | "expired" | "lost"
+
+export type HostedPaneState = {
+  id: string
+  mode: "view" | "control"
+  phase: HostedPanePhase
+  /** The side panel's shortcut was pressed on the screen: the app has the keyboard again. */
+  returned?: boolean
+}
+
+/**
+ * The live screen inside the Cloud computer pane (Signature): a native view the main process places over the pane.
+ * The app names a run and a rectangle and hears a phase; the link and the computer's address stay in the main process.
+ */
+export type HostedPanePlatform = {
+  /** Asks for a fresh link and shows it at `bounds`; a second call for the run replaces its view. */
+  open(input: { id: string; mode: "view" | "control"; bounds: HostedPaneBounds }): Promise<HostedActionResultLike>
+  place(input: { id: string; bounds: HostedPaneBounds; visible: boolean }): void
+  close(id: string): void
+  onChange(listener: (state: HostedPaneState) => void): () => void
+}
+
 /**
  * The cloud computer through the desktop's main process (WP A56): the composer's "Run on my cloud computer", the bar
  * above the composer and the live view window. No token reaches the app.
@@ -184,10 +213,9 @@ export type HostedPlatform = {
     { ok: true; body: Record<string, unknown> } | { ok: false; status?: number; code?: string; message: string }
   >
   /** Opens the session's live view in its own sandboxed window: watch, or control during a take-over. */
-  liveView(input: {
-    id: string
-    mode: "view" | "control"
-  }): Promise<{ ok: true } | { ok: false; status?: number; code?: string; message: string }>
+  liveView(input: { id: string; mode: "view" | "control" }): Promise<HostedActionResultLike>
+  /** The live screen beside the chat; a shell without it opens the window. */
+  pane?: HostedPanePlatform
   /**
    * Asks for the session's files and opens the download in the browser once they are packed; `expiresAt` is when its
    * link stops working.
