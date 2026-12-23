@@ -691,8 +691,20 @@ test.describe("Send feedback", () => {
     await field.fill("It broke")
     await feedback(page).getByRole("button", { name: "Send report" }).click()
     await expect(feedback(page).getByRole("button", { name: "Sending…" })).toBeDisabled()
+    // What is typed meanwhile goes nowhere, least of all to the agent behind the dialog.
+    const agent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()))
+        agent.push(request.url())
+    })
+    expect(await inside(feedback(page))).toBe(true)
+    await page.keyboard.type("hello")
+    await page.keyboard.press("Enter")
     await page.keyboard.press("Escape")
     await expect(feedback(page)).toBeVisible()
+    expect(await inside(feedback(page))).toBe(true)
+    await expect(prompt(page)).toHaveText("")
+    expect(agent).toEqual([])
     gate.resolve()
     await expect(feedback(page).getByRole("alert")).toHaveText("Support is away.")
     await expect(field).toHaveValue("It broke")
@@ -733,25 +745,39 @@ test.describe("Send feedback", () => {
     expect(web).toEqual([])
   })
 
-  test("Cancel, Close and Escape send nothing", async ({ page }) => {
-    const reports: string[] = []
+  test("Cancel, Close, Escape and the dimmed window send nothing and keep the text until it is sent", async ({ page }) => {
+    const reports: unknown[] = []
     await page.route("**/api/support/bug-report", (route) => {
-      reports.push(route.request().url())
-      return route.abort()
+      reports.push(route.request().postDataJSON())
+      return route.fulfill({ json: { delivered: true } })
     })
     await open(page)
+    const field = feedback(page).getByRole("textbox", { name: "Bug report" })
+    await fromHelp(page, "Send feedback")
+    await expect(field).toHaveValue("")
+    await page.keyboard.type("The list jumps")
     for (const leave of [
       () => feedback(page).getByRole("button", { name: "Cancel" }).click(),
       () => feedback(page).getByRole("button", { name: "Close Report a bug" }).click(),
       () => page.keyboard.press("Escape"),
+      () => page.mouse.click(20, 450),
     ]) {
-      await fromHelp(page, "Send feedback")
-      await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("Never mind")
       await leave()
       await expect(feedback(page)).toHaveCount(0)
       await expect(helpButton(page)).toBeFocused()
+      await fromHelp(page, "Send feedback")
+      await expect(field).toHaveValue("The list jumps")
+      await expect(field).toBeFocused()
     }
     expect(reports).toEqual([])
+    await page.keyboard.type(" on start.")
+    await feedback(page).getByRole("button", { name: "Send report" }).click()
+    await expect(feedback(page)).toContainText("Thanks — report sent")
+    await page.keyboard.press("Enter")
+    await expect(feedback(page)).toHaveCount(0)
+    expect(reports).toEqual([{ message: "The list jumps on start." }])
+    await fromHelp(page, "Send feedback")
+    await expect(field).toHaveValue("")
   })
 })
 
