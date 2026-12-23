@@ -1,6 +1,6 @@
 # Vector v2 redesign: the plan
 
-This is the only plan. If another file disagrees with it, this one wins. Updated 2026-12-23 by the lead.
+This is the only plan. If another file disagrees with it, this one wins. Updated 2026-12-23 by builder A.
 
 ## 1. The goal
 
@@ -24,7 +24,7 @@ Vector gets a new look and six new features, and **ships by January 1, 2027**. E
 | Dec 30 | Fix it. Read all the code once more |
 | Dec 31 | Switch the new design on and open the final pull request into `main` |
 
-Builder A's 55 units are about 39 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
+Builder A's 55 units are about 39 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** at least 22 units merged. Codex helps only if the owner says so.
 
 **If we run late, cut in this order:** importing sign-ins (U59); the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
@@ -32,12 +32,13 @@ Builder A's 55 units are about 39 days of work for one agent, so it needs about 
 
 | Builder | Account | Takes |
 |---|---|---|
-| **A** | Claude (2) | **The whole redesign: every board, copied into the app and working.** All of Settings, the editor, every pane, dialog, menu and button. **It also builds the Plan and Artifacts features completely,** with everything behind them |
-| **Lead** | Claude (1) | What has no board: importing sign-ins from Chrome, the browser tests, the frame check, the final check |
+| **A** | Claude (2) | **Everything in this plan.** Every board, copied into the app and working, the Plan and Artifacts features, and since the evening of December 23 also what the lead had: importing sign-ins from Chrome, the browser tests, the frame check, the final check |
+
+The owner gave builder A the whole plan on December 23. **The lead's account builds nothing any more;** if it has unpushed work, it pushes it to a branch and stops.
 
 The two Codex accounts are a reserve. They build nothing unless the owner says so.
 
-**Builder A:** run ten to twelve units at once, each with its own agent and worktree. Take the units that nobody has claimed and whose "After" is merged, the XL ones first. **You merge everything you build into `redesign` yourself,** also when it touches the frame, sidebar, header, message box or registries. Never wait for the lead. An agent that did not build the unit reviews it first (section 7). Finish and merge before you start more.
+**Builder A:** run ten to twelve units at once, each with its own agent and worktree. Take the units that nobody has claimed and whose "After" is merged, the XL ones first. **You merge everything you build into `redesign` yourself,** also when it touches the frame, sidebar, header, message box or registries. An agent that did not build the unit reviews it first (section 7). Finish and merge before you start more.
 
 ### What a finished screen is
 
@@ -52,7 +53,7 @@ A copy that only looks right is not finished. A unit is done when:
 
 Size is for one agent: S a quarter day, M half a day, L a full day, XL two days (split it between two or three helpers). "After" is what must be merged first. Which files a unit may touch, with a tip for each, is in [build/units.md](build/units.md).
 
-### Lead
+### Formerly the lead's, now builder A's
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
@@ -145,7 +146,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U30B** | Launch, error, unreachable, crash | Onboarding step=launch, error, unreachable, crash | U14 | M |
 | **U56** | Screens no board shows: Permissions, Zero data retention, engine stopped, MCP sign-in, notices ([details](build/features/new-screens.md)) | no board: recipe audit; the states come from its document | now for steps 2, 13, 14 and 16; U17 for the rest | XL |
 
-### Finish: from Dec 29, led by the lead
+### Finish: from Dec 29
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
@@ -193,7 +194,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 1. **Claim a unit** by pushing the branch `redesign-uNN`. If it exists, the unit is taken.
 2. **One pull request per unit, into `redesign`,** opened as a draft at the start.
 3. **Finish** with the compare result of every state, the button check once U57 is merged, board and app pictures side by side, the tests you ran, and what is left.
-4. **Merge your own unit into `redesign`** when it is finished (section 4), an agent that did not build it has reviewed it, and checks are green. Merge one at a time. If it touches the frame, sidebar, header, message box or registries, that agent also compares the Chat, More and Simulator boards before and after. Nobody waits for the lead. Only the lead opens and merges the pull request into `main`, with the owner's yes.
+4. **Merge your own unit into `redesign`** when it is finished (section 4), an agent that did not build it has reviewed it, and checks are green. Merge one at a time. If it touches the frame, sidebar, header, message box or registries, that agent also compares the Chat, More and Simulator boards before and after. Only builder A opens and merges the pull request into `main`, at the very end.
 5. **Never wait for an answer.** Take the default in section 8, or what the board shows. Write it in the pull request and go on.
 6. **Push at least every two hours.** When your usage runs low, push and write the next step in your status file, so anyone can take over.
 
@@ -237,6 +238,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 | Need | File |
 |---|---|
 | Commands: set up, claim, compare, merge | [HOW-TO.md](HOW-TO.md) |
+| Working from a cloud session | [build/cloud-session.md](build/cloud-session.md) |
 | Files and tip for each unit; who owns shared files | [build/units.md](build/units.md) |
 | Code to plug into | [build/contracts.md](build/contracts.md) |
 | Every state of every board | [build/maps/board-index.md](build/maps/board-index.md) |
