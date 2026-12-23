@@ -15,6 +15,7 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import scenario from "../tools/signature-scenarios/header"
 import searchScenario from "../tools/signature-scenarios/search"
 import { installScenario, NOW, type Scenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
+import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: ScenarioOptions = {}, setup: Scenario = scenario(options)) {
@@ -300,6 +301,17 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   answered = true
   await expect(dock).toHaveCount(0)
   await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
+})
+
+test("flag on: a message sent from the code editor while an ask is open waits in the same queue", async ({ page }) => {
+  await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
+  const codespace = await openEditor(page)
+  const editor = codespace.locator('[data-component="prompt-input"]')
+  await editor.fill("While you wait, check the labels too")
+  await editor.press("Enter")
+  await expect(editor).toHaveText("")
+  // The editor covers the page; the queue is under it, in the chat.
+  await expect(page.locator('[data-slot="text"]', { hasText: "While you wait, check the labels too" })).toBeAttached()
 })
 
 test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {

@@ -32,6 +32,8 @@ export const commands = {
   "vxs.commands.plan.title": "Plan first",
   "vxs.commands.vectorscope.title": "Review with Vectorscope",
   "vxs.commands.stays.text": "/{{command}} doesn’t take extra words.",
+  "vxs.commands.queue.none.title": "Your message is still here",
+  "vxs.commands.queue.none": "Vector is waiting for your answer. Answer it in the chat first, then send this.",
   "vxs.commands.computer.normal": "{{name}} doesn’t work in Quick mode, so this message uses Normal.",
   "vxs.commands.computer.look": "In Plan mode Vector can look at your apps, but not change anything in them.",
   "vxs.commands.cloud.zdr": "Zero data retention is on and the web is off, so nothing goes to your cloud computer.",

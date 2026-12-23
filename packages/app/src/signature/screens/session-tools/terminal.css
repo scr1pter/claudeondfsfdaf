@@ -1,0 +1,133 @@
+/* The terminals under the session (U34B; SessionTools board, view=terminal). Their buttons are editor.css's controls. */
+
+html[data-shell="signature"] #terminal-panel,
+html[data-shell="signature"] #terminal-panel * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] #terminal-panel {
+  z-index: 4;
+  background: var(--vxs-terminal);
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal"] {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--vxs-terminal);
+  font-family: var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal"]::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--vxs-edge);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-bar"] {
+  flex: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  background: var(--vxs-terminal) !important;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-bar"] [role="tablist"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-bar"] [data-slot="space"] {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-component="vxs-editor-control"][data-slot="icon"] {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-tab"] {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-tab"][data-dragging] {
+  opacity: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-tab"] [data-slot="agent"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-tab"] [data-slot="ended"] {
+  font: var(--vxs-type-chip);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-tab"]:hover [data-slot="close"] {
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-tab"] [data-slot="rename"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0 7px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 6px;
+  background: var(--vxs-raised);
+  font: var(--vxs-type-picker-strong);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-body"] {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-body"] [data-component="terminal"] {
+  padding: 8px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-part="terminal-loading"] {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font: var(--vxs-type-picker);
+  color: var(--vxs-text-3);
+}
+
+/* The tab under the pointer while it is dragged. */
+html[data-shell="signature"] [data-vxs-part="terminal-drag"] {
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--vxs-raised);
+  font: var(--vxs-type-picker-strong);
+  color: var(--vxs-text);
+}

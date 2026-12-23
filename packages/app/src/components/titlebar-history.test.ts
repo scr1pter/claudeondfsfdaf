@@ -100,6 +100,14 @@ describe("titlebar history", () => {
     expect(followPath(kept, "/b", undefined)).toBe(kept)
   })
 
+  test("Back from a place finds the session that the draft under it became", () => {
+    const place = visit(["/", "/a", draft("one"), "/place/search"], ["one"])
+    const sent = followPath(place, "/place/search", [], (id) => (id === "one" ? "/ses" : undefined))
+    expect(sent.stack).toEqual(["/a", "/ses", "/place/search"])
+    expect(backPath(sent)?.to).toBe("/ses")
+    expect(followPath(sent, "/place/search", [], () => "/other")).toBe(sent)
+  })
+
   test("a draft whose handed prompt left the address is one entry", () => {
     expect(visit(["/a", `${draft("one")}&prompt=hi`, draft("one")], ["one"]).stack).toEqual(["/", "/a", draft("one")])
   })

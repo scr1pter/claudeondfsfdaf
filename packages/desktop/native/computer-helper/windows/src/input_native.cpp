@@ -232,8 +232,7 @@ class NativeInput final {
     } catch (const Failure& error) {
       // This catch ends before the only SendInput call. Only these known preparation refusals
       // prove no call occurred; every other exception keeps the caller's uncertain-outcome path.
-      if (!up && (error.code==L"changed" || error.code==L"elevated" || error.code==L"secure_desktop" || error.code==L"unavailable"))
-        throw InputPrePostRefusal{error};
+      if (!up) refused(error);
       throw;
     }
     if (SendInput(1, &value, sizeof(INPUT)) != 1) return InputPostResult::not_posted;
@@ -242,9 +241,16 @@ class NativeInput final {
     if (event.kind == InputEventKind::move) { POINT actual{}; if (!GetCursorPos(&actual) || actual.x != event.point.x || actual.y != event.point.y) return InputPostResult::uncertain; }
     return InputPostResult::accepted;
   }
+  // Only for a failure caught before SendInput was called.
+  [[noreturn]] static void refused(const Failure& error) {
+    if (error.code==L"changed" || error.code==L"elevated" || error.code==L"secure_desktop" || error.code==L"unavailable") throw InputPrePostRefusal{error};
+    throw error;
+  }
   InputPostResult batch(std::span<const InputPostedEvent> events,const std::function<bool()>& current) {
     std::lock_guard guard(mutex);
-    if (closed || !desktop_available() || !quiet() || (events.size() != 2 && events.size() != 4)) return InputPostResult::not_posted;
+    try { if (closed || !desktop_available() || !quiet()) return InputPostResult::not_posted; }
+    catch (const Failure& error) { refused(error); }
+    if ((events.size() != 2 && events.size() != 4)) return InputPostResult::not_posted;
     std::array<INPUT, 4> values{};
     for (size_t index = 0; index < events.size(); index += 2) {
       const auto& down = events[index]; const auto& up = events[index + 1];
@@ -258,7 +264,7 @@ class NativeInput final {
       values[index].ki.dwFlags = KEYEVENTF_UNICODE; values[index + 1].ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
       values[index].ki.dwExtraInfo = values[index + 1].ki.dwExtraInfo = static_cast<ULONG_PTR>(tag);
     }
-    if (!current || !current()) changed();
+    try { if (!current || !current()) changed(); } catch (const Failure& error) { refused(error); }
     const auto sent = SendInput(static_cast<UINT>(events.size()), values.data(), sizeof(INPUT));
     if (sent == events.size()) return InputPostResult::accepted;
     return sent == 0 ? InputPostResult::not_posted : InputPostResult::uncertain;

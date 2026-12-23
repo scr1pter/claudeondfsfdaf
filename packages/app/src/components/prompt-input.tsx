@@ -1269,7 +1269,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (!query.trim()) return [...references, ...agents, ...feature, ...apps, ...mcpResources, ...pinned]
       // That refresh reuses this query's file search instead of searching again.
       if (fileSearch?.query !== query)
-        fileSearch = { query, paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query) }
+        fileSearch = {
+          query,
+          paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query),
+        }
       const paths = await fileSearch.paths
       const fileOptions: AtOption[] = paths
         .filter((path) => !seen.has(path))
@@ -1960,6 +1963,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
   const [modelStartNudge, setModelStartNudge] = createSignal(0)
 
+  /** False when the queue did not take the message, so its words stay. The queue says why itself; without one, this does. */
+  const enqueue = (draft: FollowupDraft) => {
+    if (props.onQueue) return props.onQueue(draft) !== false
+    showToast({
+      title: language.t("vxs.commands.queue.none.title"),
+      description: language.t("vxs.commands.queue.none"),
+    })
+    return false
+  }
+
   const submission =
     props.submission ??
     createPromptSubmit({
@@ -1985,14 +1998,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
       onQueue: (draft) => {
         if (!plan.waiting() || !replyText(draft)) {
-          if (props.onQueue?.(draft) === false) return false
+          if (!enqueue(draft)) return false
           return tellHands()
         }
         // Someone who may not answer the plan still has their message: it waits in the queue, and when that is full it
         // goes back into this session's box, after anything typed there since.
         const target = prompt.capture()
         void plan.send(draft).then((sent) => {
-          if (sent || props.onQueue?.(draft) !== false) return
+          if (sent || enqueue(draft)) return
           const text = replyText(draft)
           const next = target.dirty() && text ? appendPromptText(target.current(), text) : undefined
           target.set(next?.prompt ?? draft.prompt, next?.cursor ?? promptLength(draft.prompt))
@@ -2581,7 +2594,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
-            where={props.where ?? <SignatureWhere computer={cloudComputer} runOnCloud={() => openCloud(delegationPromptText())} />}
+            where={
+              props.where ?? (
+                <SignatureWhere computer={cloudComputer} runOnCloud={() => openCloud(delegationPromptText())} />
+              )
+            }
           />
         </Match>
         <Match when={props.controls.newLayoutDesigns}>

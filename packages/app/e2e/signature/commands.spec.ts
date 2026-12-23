@@ -639,6 +639,8 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
   await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
   await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
+  // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.
+  await expect(page.locator('[data-keybind-id="tab.new"]')).toHaveCount(1)
 })
 
 test("with the switch off, a typed command is sent as it was", async ({ page }) => {

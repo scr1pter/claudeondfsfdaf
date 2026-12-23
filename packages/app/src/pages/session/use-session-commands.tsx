@@ -1,3 +1,5 @@
+import { createMediaQuery } from "@solid-primitives/media"
+import { createEffect } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { onCleanup } from "solid-js"
 import { useCommand, type CommandOption } from "@/context/command"
@@ -14,6 +16,7 @@ import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
 import { showToast } from "@/utils/toast"
+import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { extractPromptFromParts } from "@/utils/prompt"
@@ -57,6 +60,7 @@ const withCategory = (category: string) => {
 
 export const useSessionCommands = (actions: SessionCommandContext) => {
   const command = useCommand()
+  const signature = useSignature()
   const dialog = useDialog()
   const file = useFile()
   const language = useLanguage()
@@ -235,12 +239,22 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     void tabs().open("codespace")
     tabs().setActive("codespace")
     announceWorkspaceMode("editor")
-    if (alreadyOpen) return
+    // Signature's editor fills the window: it needs no notice saying that it opened.
+    if (alreadyOpen || signature()) return
     showToast({
       title: "Vector Codespace opened",
       description: "The synced editor is open. Pick a file in Codespace to inspect or review code.",
     })
   }
+
+  // Each session remembers whether its Editor is open. In the redesign the sidebar's Agent and Editor switch says what
+  // the session on screen shows, also when it was reached by Back or a reload.
+  const wide = createMediaQuery("(min-width: 768px)")
+  createEffect(() => {
+    if (!settings.shell.signature()) return
+    sessionKey()
+    announceWorkspaceMode(wide() && view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
+  })
 
   const closeCodespace = () => {
     view().reviewPanel.close()
@@ -424,8 +438,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const sessionID = params.id
     if (!sessionID) return
     // null clears the archive time. The updated session goes back into the session list.
-    const updated = await sdk().client.session.update({ sessionID, time: { archived: null } })
-    if (updated.data) sync().session.remember(updated.data)
+    const updated = await sdk()
+      .client.session.update({ sessionID, time: { archived: null } })
+      .catch((error: unknown) => {
+        if (!settings.shell.signature()) throw error
+        showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
+      })
+    if (updated?.data) sync().session.remember(updated.data)
   }
 
   const sessionCmds = () => [
