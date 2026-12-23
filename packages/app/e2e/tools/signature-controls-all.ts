@@ -5,6 +5,8 @@
 //
 //   --shard    which part this machine does (default 1/1). A board stays whole: its states share their controls.
 //   --boards   only these boards, a comma list (default: every board with a states file)
+//   --frame    "only": just Chat's first screen, with the sidebar, the header and all they open. "skip": everything
+//              else, and Chat's other states too take that screen as done elsewhere. Without it, one run does both.
 //   --depth, --jobs   as in signature-controls.ts
 //
 // Both lists are compared in every state. A control is used once: when another state of the board shows the same one,
@@ -134,7 +136,7 @@ function write(out: string, done: Done[], wanted: string[]) {
 }
 
 async function main(argv: string[]) {
-  const flags = ["--shard", "--boards", "--url", "--out", "--depth", "--jobs"]
+  const flags = ["--shard", "--boards", "--url", "--out", "--depth", "--jobs", "--frame"]
   const strange = argv.find((item) => item.startsWith("--") && ![...flags, "--join"].includes(item))
   if (strange) throw new Error(`unknown option ${strange}`)
   const value = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined)
@@ -166,7 +168,17 @@ async function main(argv: string[]) {
     boards.map((board) => ({ name: board.name, states: board.list.length })),
     machines,
   )[part - 1]!
-  const todo = boards.filter((board) => mine.includes(board.name))
+  const screen = value("--frame")
+  if (screen && screen !== "only" && screen !== "skip") throw new Error("--frame takes only or skip")
+  const chat = boards.find((board) => board.name === "Chat")?.list[0]
+  if (screen && !chat) throw new Error("--frame needs the board Chat")
+  const todo = boards
+    .filter((board) => mine.includes(board.name))
+    .map((board) => ({
+      name: board.name,
+      list: board.list.filter((state) => !screen || (state === chat) === (screen === "only")),
+    }))
+    .filter((board) => board.list.length)
   console.log(
     `Machine ${part} of ${machines}: ${todo.map((board) => `${board.name} (${board.list.length})`).join(", ") || "nothing to do"}`,
   )
@@ -211,15 +223,14 @@ async function main(argv: string[]) {
     return Promise.race([work, stuck.promise]).finally(() => clearTimeout(watch.timer))
   }
   // What Chat's own screen shows is used by the machine that has Chat; the others only need to know it.
-  const chat = boards.find((board) => board.name === "Chat")?.list[0]
   const frame = new Map<string, string>()
-  if (chat && todo.some((board) => board.name !== "Chat")) {
+  if (chat && screen !== "only" && (screen === "skip" || todo.some((board) => board.name !== "Chat"))) {
     const list = () => check("Chat", chat, frame, true)
     await list().catch(list)
   }
   const done: Done[] = []
   for (const board of todo) {
-    const before = new Map(board.name === "Chat" ? [] : frame)
+    const before = new Map(board.name === "Chat" && screen !== "skip" ? [] : frame)
     for (const state of board.list) {
       const file = join(out, "states", fileOf(state.id))
       const kept = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Done) : undefined
