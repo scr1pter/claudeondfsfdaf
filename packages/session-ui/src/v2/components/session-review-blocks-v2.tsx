@@ -30,6 +30,8 @@ export type SessionReviewBlockActions = {
 type BlockAnnotation = DiffLineAnnotation<{ block: string }>
 
 const LEAVE_MS = 140
+// As session-review-blocks-v2.css draws the group.
+const GROUP_HEIGHT = 22
 const LABEL = {
   added: "ui.sessionReviewV2.block.removeFile",
   deleted: "ui.sessionReviewV2.block.restoreFile",
@@ -37,9 +39,9 @@ const LABEL = {
 } as const
 
 /**
- * The actions of the reader's blocks: one group on the first row of each, drawn as an annotation so Tab meets it where
- * the block is, and shown while the pointer is on the block or the focus in it. A block scrolled past its first row
- * shows its group at the reader's top edge instead (`pinned`).
+ * The actions of the reader's blocks: one group at the top right of each, drawn as an annotation of its first row so Tab
+ * meets it where the block is, and shown while the pointer is on the block or the focus in it. A block scrolled past its
+ * first row shows its group at the reader's top edge instead (`pinned`).
  */
 export function createReviewBlocksV2(props: {
   file: Accessor<string>
@@ -85,13 +87,23 @@ export function createReviewBlocksV2(props: {
     clearTimeout(leaving)
     leaving = setTimeout(() => setHovered(-1), LEAVE_MS)
   }
-  // Whether the block's first row is out of view above, or not even rendered in a very long block.
-  const follow = () => {
+  // The group stands on the row above its block, so it hides none of the lines it is about; a file's first line has none
+  // above. Returns where that is on screen, or nothing for a row a very long block has not rendered.
+  const place = (index: number) => {
     const scroll = props.scroll()
-    const block = blocks()[hovered()]
+    const block = blocks()[index]
     if (!scroll || !block) return
     const row = getViewerRoot(scroll)?.querySelector(`[data-line][data-line-index^="${block.row},"]`)
-    setPinned(!row || row.getBoundingClientRect().top < scroll.getBoundingClientRect().top)
+    if (!row) return
+    const box = row.getBoundingClientRect()
+    const above = block.row > 0
+    nodes.get(`${index}`)?.host.style.setProperty("--review-block-lift", `${above ? box.height + 1 : -1}px`)
+    return above ? box.top - GROUP_HEIGHT : box.top
+  }
+  const follow = () => {
+    const top = place(hovered())
+    const edge = props.scroll()?.getBoundingClientRect().top
+    setPinned(top === undefined || edge === undefined || top < edge)
   }
 
   const undo = (block: ReviewBlock) => {
@@ -133,6 +145,7 @@ export function createReviewBlocksV2(props: {
             aria-hidden={options.pinned}
             role="group"
             aria-label={i18n.t("ui.sessionReviewV2.block.label", { lines: range(block()) })}
+            onFocusIn={() => place(index())}
             onPointerEnter={() => {
               within = true
               enter(index())
@@ -142,7 +155,7 @@ export function createReviewBlocksV2(props: {
               leave()
             }}
           >
-            <TooltipV2 value={props.actions()?.blocked} inactive={!props.actions()?.blocked}>
+            <TooltipV2 placement="top" value={props.actions()?.blocked} inactive={!props.actions()?.blocked}>
               <button
                 type="button"
                 data-action="undo"

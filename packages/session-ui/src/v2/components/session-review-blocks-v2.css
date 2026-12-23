@@ -14,8 +14,8 @@
 [data-component="review-block-actions"] {
   position: absolute;
   z-index: 1;
-  /* On the row above its zero-height annotation, which is the block's first. */
-  top: -21px;
+  /* The annotation is under the block's first row and has no height; the lift takes the group over that row. */
+  top: calc(-21px - var(--review-block-lift, 0px));
   right: 6px;
   display: flex;
   /* Room for the focus ring, which the app draws outside a button. */
