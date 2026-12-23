@@ -103,10 +103,11 @@ The dev server's address works too. Add `--list` to compare only (15 seconds), `
 |---|---|
 | `MISSING`, `EXTRA`, `DIFFERENT` | The two lists differ: role, name, pressed, checked, selected, expanded or disabled |
 | `DEAD` | Used twice, nothing happened. Also: only its own look changed, only the menu around it closed, only a log was written, the keyboard cannot get to it, or the app shows its error page (often the fakes lack an answer there: look at the message, then add the answer to your scenario or say in your status file that it is a real crash) |
+| `FOCUS` | It works with a key, but the keyboard loses its place: the focus is on nothing afterwards, or a list lights a row without saying which one to a screen reader (`aria-activedescendant`). For a control that takes itself away, use `handFocus` in `packages/app/src/signature/frame/hand-focus.ts` |
 | `NOT JUDGED` | The tool cannot tell, and says why. **Try these by hand** and write the answer in your status file |
 | `works` (with `--all`) | Something changed, and it says what. It does not know whether that was the right thing: read the lines |
 
-The exit code is 0 when all is well, 1 when something is missing, extra, different or dead, 3 when only `NOT JUDGED` lines are left, 2 when it could not run or found nothing to check.
+The exit code is 0 when all is well, 1 when something is missing, extra, different or dead, or the keyboard loses its place, 3 when only `NOT JUDGED` lines are left, 2 when it could not run or found nothing to check.
 
 **All boards at once**, split over machines. Each machine builds the same commit, serves it as above and runs its part; then one machine joins the parts:
 

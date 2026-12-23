@@ -332,7 +332,8 @@ html[data-shell="signature"] [data-vxs-part="branch-search"] input::placeholder 
 }
 /* The list scrolls when it is long; its box reaches 4 px into the popover's padding so a row's focus ring fits. */
 html[data-shell="signature"] [data-vxs-part="branch-list"] {
-  max-height: 320px;
+  /* On a low window the list gives way, so the search over it stays: 100 px is what the popover holds beside it. */
+  max-height: min(320px, max(84px, var(--kb-popper-content-available-height, 420px) - 100px));
   margin: -4px;
   padding: 4px;
   overflow-y: auto;
