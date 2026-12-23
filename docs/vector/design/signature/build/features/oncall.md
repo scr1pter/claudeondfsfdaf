@@ -2,7 +2,7 @@
 
 Board: `canvas/Oncall.dc.html`. Text: `specs/4-places.md` 2, 5.1 and 6.5. File order: [shared.md](shared.md). Paths starting `signature/`, `components/`, `features/`, `context/` or `pages/` are under `packages/app/src/`; `main/` is `packages/desktop/src/main/`. A path that is not on `redesign` yet is NEW.
 
-- **Claim** U47A (the place), U47B (this computer's side), or one step (section 6).
+- **Claim** U47A (the place), U47B (this computer's side).
 - **By Dec 28:** U47A.1 to U47A.8. **After Jan 1:** U47B, which may merge earlier with everything still off.
 - **Board lines:** header and strip from 341, list 427, detail 482, rules 635 to 754, setup words 1398.
 - **Check:** `bun e2e/tools/signature-run.ts Oncall --state view=inbox --region 264,0,1256,900 --url ... --out ...` (264 px sidebar).
@@ -77,7 +77,7 @@ States no board draws. Unless noted, the line replaces the duty strip's left tex
 
 ## 4. Architecture
 
-Four feeds become one list in the renderer. **No engine endpoint is added** (plan.md suggested one): the SDK already gives sessions, messages and to-dos, and the engine knows nothing of hosted or GitHub runs.
+Four feeds become one list in the renderer. **No engine endpoint is added** (units.md suggests one): the SDK already gives sessions, messages and to-dos, and the engine knows nothing of hosted or GitHub runs.
 
 ```ts
 // features/oncall/types.ts (renderer)
@@ -153,7 +153,7 @@ export type OncallPlatform = {
 | Review with Vectorscope | `openPlace("vectorscope")`; at that PR once U27's route takes one |
 | Open in Slack, Linear, Jira | Hidden until history carries a link that `threadUrlAllowed` accepts |
 
-**Sidebar, Live, notifications.** `useOncall` mounts once per window, as a feed (`feeds/oncall.feed.ts`, the registry U07B adds); the place reads the same store. With two windows open, both read, but only one notifies: take a Web Lock named `vector.oncall.notify` (`navigator.locks`) before sending, and skip when another window holds it. Verb meta, first match: needs diamond and count, working count, next start while outside hours ("9:00"), nothing. The verb draws only the needs count today; U07C adds the other two and the fields `next` and `off`. Live marks sessions carrying `UNATTENDED_KEY` with kind `oncall` through `provideLiveMarks` ([shared.md](shared.md) 2); incidents stay out. This unit edits no sidebar file. Notify once per change to Needs you or PR opened, under the existing agent preference, in fixed words ("A Slack request needs you", "Draft pull request ready"). Today's own alerts must stay quiet for these sessions, or a stranger's words would reach the notification: a job's title is the first 60 characters of its request. In `context/notification.tsx`, `handleSessionIdle` and `handleSessionError` skip the sound, the system notification and the phone alert when the session has `UNATTENDED_KEY`. The server already sends the phone alert for production checks.
+**Sidebar, Live, notifications.** `useOncall` mounts once per window, as a feed (`feeds/oncall.feed.ts`, the registry U07B adds); the place reads the same store. With two windows open, both read, but only one notifies: take a Web Lock named `vector.oncall.notify` (`navigator.locks`) before sending, and skip when another window holds it. Verb meta, first match: needs diamond and count, working count, next start while outside hours ("9:00"), nothing. The verb draws only the needs count today; U07B.2 adds the other two and the fields `next` and `off`. Live marks sessions carrying `UNATTENDED_KEY` with kind `oncall` through `provideLiveMarks` ([shared.md](shared.md) 2); incidents stay out. This unit edits no sidebar file. Notify once per change to Needs you or PR opened, under the existing agent preference, in fixed words ("A Slack request needs you", "Draft pull request ready"). Today's own alerts must stay quiet for these sessions, or a stranger's words would reach the notification: a job's title is the first 60 characters of its request. In `context/notification.tsx`, `handleSessionIdle` and `handleSessionError` skip the sound, the system notification and the phone alert when the session has `UNATTENDED_KEY`. The server already sends the phone alert for production checks.
 
 ## 5. Safety
 
@@ -177,18 +177,18 @@ Everything in U47A can start now against the merged frame, in the order below.
 | **U47A.5** Rules | `signature/screens/oncall/rules.tsx`; each control writes one existing settings key | U47A.2; fake platform | Fast, 380 |
 | **U47A.6** Sources | `signature/screens/oncall/sources.tsx` | U47A.2; sample | Fast, 160 |
 | **U47A.7** Feeds that exist | `signature/screens/oncall/use-oncall.ts`: GitHub runs, incidents, job sessions, optional `platform.oncall`; `feeds/oncall.feed.ts` | U47A.1; U07B's feeds registry; fake APIs | Strong, 300 |
-| **U47A.8** Sidebar and alerts | `provideSidebarFacts`, `provideLiveMarks`, notifications; `createAskNotificationController` and `context/notification.tsx` skip `UNATTENDED_KEY` sessions, whose asks are already refused | U47A.7, U07C | Strong, 250 |
+| **U47A.8** Sidebar and alerts | `provideSidebarFacts`, `provideLiveMarks`, notifications; `createAskNotificationController` and `context/notification.tsx` skip `UNATTENDED_KEY` sessions, whose asks are already refused | U47A.7, U07B.2 | Strong, 250 |
 | **U47B.1** Journal and stop | `main/oncall-journal.ts`, runner hooks and `stopJob(jid)`, IPC `oncall-read`, `-stop`, `-dismiss`, event, preload, platform type | U47A.1; existing runner fakes | Strong, 400 |
 | **U47B.2** Hours | `main/oncall-duty.ts`, IPC `oncall-set-hours`, runner and `pending` gate, `off-call` in `DECLINE_CODES`, `REFUSAL_CODES`, `LASTING_DECLINES`, **`LASTING_ORDER`** (`everywhere-policy.ts`; without it no refusal is sent, and nothing fails to compile) and `renderRefusal` ("Your computer is off call right now. Ask again during its hours.") | U47B.1 | Strong, 250 |
 | **U47B.3** History | accept an unrevoked desktop token on `history` GET only; main client under the `everywhere` egress source | U47B.1; fake server | Strong, 250 |
 | **U47B.4** Publishing | wire `repositoryPrivate` and `openEverywherePr`, held-branch push with a main dialog. After launch | U47B.1, owner's switch | Strong, 400 |
 
-Order: U47A.1; then U47A.2 and U47A.7 together; then the rest of U47A. **Jan 1 needs all of U47A.** U47B.1 to U47B.3 may merge dark. lanes.md calls U47B an engine endpoint; this replaces it.
+Order: U47A.1; then U47A.2 and U47A.7 together; then the rest of U47A. **Jan 1 needs all of U47A.** U47B.1 to U47B.3 may merge dark. units.md calls U47B an engine endpoint; this replaces it.
 
 ## 7. Shared files and order
 
 - `signature/i18n/index.ts`, `signature/styles.css`: one appended line each (U47A.2). `frame/` is not edited.
-- Sidebar, header and Live files belong to the lead and U07C. On-call only provides facts, and edits none of them.
+- Sidebar, header and Live files belong to the lead and U07B.2. On-call only provides facts, and edits none of them.
 - `pages/layout/ask-notification-controller.ts` and `context/notification.tsx`: U47A.8, one guard each. They also apply with the redesign off, which fixes today's false alert.
 - `context/platform.tsx`, `packages/desktop/src/preload/{index,types}.ts`, `main/ipc.ts`, `packages/desktop/src/renderer/index.tsx`: U47B.1, additive.
 - `everywhere-*.ts` in main and `api/_lib/everywhere/`: another agent may be there. Check open branches before any U47B step. Deploy U47B.2's server change before its desktop release.

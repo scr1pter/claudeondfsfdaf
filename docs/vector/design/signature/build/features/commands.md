@@ -2,7 +2,7 @@
 
 Board `Commands.dc.html`; specs `4-places.md` 3 and 6.6, `2-blend.md` 4.5. Paths start at `packages/app/src/` unless they name another package. **SF** = `signature/`. Panes, permissions and file order: [shared.md](shared.md). A path that is not on `redesign` yet is NEW.
 
-- **Claim** U43A (the "/" menu), U43B (computer use), or one step (section 6).
+- **Claim** U43A (the "/" menu), U43B (computer use).
 - **By Dec 28:** U43A.1 to U43A.5, U43B.1 and U43B.2. **After, if late:** U43B.3 (today's overlay is complete and safe), U43B.4.
 - **Board lines:** "/" list 469, palette 595, first run 617, banner 641; chat rows 403 to 430; words 1040 to 1080.
 - **Check:** `bun e2e/tools/signature-run.ts Commands --state state=menu --region 264,87,600,813 --url ... --out ...` (264 px sidebar).
@@ -34,7 +34,7 @@ A row whose feature is absent is left out, never faked.
 Two facts shape this plan:
 
 1. **No "move" exists.** `platform.hosted.request` can only `start` a new job from text. It copies neither project nor conversation, so the board's dialog would be untrue.
-2. **⌥⌘2 is registered but cannot fire on a Mac**, because Option changes the character. U07C repairs the key lookup ([shared.md](shared.md) 2); U43 adds no pane shortcut of its own.
+2. **⌥⌘2 is registered but cannot fire on a Mac**, because Option changes the character. U43A.2 repairs the key lookup ([shared.md](shared.md) 2, item 2) and adds no pane shortcut of its own.
 
 ### Every row
 
@@ -72,7 +72,7 @@ Two facts shape this plan:
 | `/model` | Select a different model | `model.choose` |
 | `/init` (not drawn) | Set up AGENTS.md for this project | Engine; takes arguments |
 
-`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07C), "Open On-call" (U47A.2) and "Take the tour" (U48.3).
+`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07B.2), "Open On-call" (U47A.2) and "Take the tour" (U48.3).
 
 ### The terminal interface
 
@@ -226,9 +226,9 @@ export type Saved = { windowID: string; before: Rect; docked: Rect }
 | Unit | Contents; main files | Needs | Can fake | Model, size |
 |---|---|---|---|---|
 | **U43A.1** Catalogue and grouped menu | `slash-catalogue.ts`, `slash-model.ts`, `SF/i18n/commands.ts`, `signature-states/Commands.ts` (`menu`); popover, `docks.css`, `slashCommands` | **Start now** | Engine list | Strong, M (350 lines) |
-| **U43A.2** Behaviour and typed text | `composer-actions.ts`, `composer.command.ts`, the submit wrapper | U43A.1 | Hands, hosted answers | Strong, M (350) |
+| **U43A.2** Behaviour and typed text | `composer-actions.ts`, `composer.command.ts`, the submit wrapper, the ⌥⌘ keys | U43A.1 | Hands, hosted answers | Strong, M (400) |
 | **U43B.1** First-run dialog, three steps | `SF/screens/commands/hands-setup.tsx`, its CSS, one line in `features/computer/onboarding.tsx` | **Start now** | `createFakeComputer` | Fast, M (350) |
-| **U43B.2** Running, in the chat | Signature form of `ComputerRunCard`, the pill, the Live mark | **Start now**; the mark after U07C | Recorded parts | Strong, M (300) |
+| **U43B.2** Running, in the chat | Signature form of `ComputerRunCard`, the pill, the Live mark | **Start now**; the mark after U07B.2 | Recorded parts | Strong, M (300) |
 | **U43A.4** ⌘K rows | Glyphs through `paletteGlyph`, titles | U43A.2, U23 | Commands | Fast, S (100) |
 | **U43B.3** Overlay skin | `overlay-page.ts`, `computer-overlay.ts`, the channel | **Start now** | State snapshots | Strong, M (300) |
 | **U43B.4** Alongside window | `alongside-layout.ts`, `alongside.ts`, hooks in `computer-startup.ts`, `windows.ts` | U43B.3 (channel) | Windows, clock, target | Strong, M (300) |
@@ -245,6 +245,7 @@ Merge order: U43A.1, U43B.1 and U43B.2 in any order, U43A.2, U43A.3, U43A.4 afte
 | `prompt-input.tsx`, `submit.ts` | U43 goes first and waits for no pull request: it touches the "/" list and a submit wrapper, M2A the Send button and a notice. Full order in [shared.md](shared.md) 6 |
 | `slash-popover.tsx`, `SF/composer/popover.tsx` | U43A only |
 | `dialog-select-file.tsx` | U23's; U43A.4 makes one small change after it merges |
+| `context/command.tsx` | U43A.2's key lookup, U23's own lines |
 | `SF/i18n/index.ts`, `SF/styles.css` | One appended line each |
 | `packages/schema/src/computer.ts` | U43B.3 adds one channel and one optional method |
 | `packages/desktop/src/main/windows.ts` | U43B.4 only |

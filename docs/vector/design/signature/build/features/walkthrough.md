@@ -2,7 +2,7 @@
 
 Board `canvas/Walkthrough.dc.html`; spec `specs/4-places.md` section 4; plan row U48. File order: [shared.md](shared.md). Everything here is behind `shell.signature`. With the flag off, today's spotlight tour stays exactly as it is. A path that is not on `redesign` yet is NEW.
 
-- **Claim** U48, or one step (section 6). It waits for nothing.
+- **Claim** U48. It waits for nothing.
 - **By Dec 28:** all three steps. Drop the automatic start first.
 - **Board lines:** cards 505 to 521; geometry table 815 to 826.
 - **Check:** `bun e2e/tools/signature-run.ts Walkthrough --state step=1 --url ... --out ...` (whole window).
@@ -33,7 +33,7 @@ Paths are under `packages/app/src` unless they start with `packages/`.
 | Buttons | `packages/ui/src/signature/recipes/button`: `VxsButton` | Skip, Start, Back, Next |
 | Native browser views | `window.api.runBrowserAgent({ contextId: "modal", command: "setVisible", visible })`, as `pages/layout-new.tsx` calls it for dialogs | A native view paints over the page, so it would cover the tour |
 
-**There are no `tour-composer`, `tour-sidebar`, `tour-header` or `tour-search` attributes today.** U48.2 finds the first three from markers that exist. U07C adds `tour-search`; until it merges, use the Search row in `[data-vxs-part="sidebar-verbs"]`.
+**There are no `tour-composer`, `tour-sidebar`, `tour-header` or `tour-search` attributes today.** U48.2 finds the first three from markers that exist. U07B.2 adds `tour-search`; until it merges, use the Search row in `[data-vxs-part="sidebar-verbs"]`.
 
 ## 3. States
 

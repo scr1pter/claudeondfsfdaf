@@ -2,7 +2,7 @@
 
 Read with [shared.md](shared.md) (panes, permissions, file order) and `specs/4-places.md` 1.3 (sizes, colours, spacing). Paths are repo-relative; `app/`, `engine/`, `core/`, `schema/`, `desktop/` mean `packages/<name>/src/`. Tests under `test/` sit beside `src/`. NEW files do not exist yet.
 
-- **Claim** U45, or one step (section 6). It waits for nothing.
+- **Claim** U45. It waits for nothing.
 - **By Dec 28:** U45.1, U45.2, U45.3, U45.7, then U45.4. **After, if late:** U45.4 first, U45.5, U45.6.
 - **Board lines:** in `canvas/Artifacts.dc.html`: pane from 490, type menu 555, actions menu 632, rows 1080 to 1086. The report's own toolbar: `canvas/Research.dc.html` 810 to 833.
 - **Check:** `bun e2e/tools/signature-run.ts Artifacts --state view=list --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
@@ -151,7 +151,7 @@ export function useArtifacts(ctx: PanelContext): {
 export type Body = { type: "image"; url: string } | { type: "markdown" | "source"; text: string }
   | { type: "report"; runID: string } | { type: "none"; reason: "missing" | "large" | "failed" | "desktop" | "pdf" }
 export function loadBody(artifact: Artifact, signal: AbortSignal): Promise<Body>
-// open.ts, built in U45.2: remembers the id, then openPanel(ctx, "artifacts"); false when the pane cannot open
+// open.ts, built in U45.2: remembers the id, then ctx.openPanel("artifacts"); false when the pane cannot open
 export function openArtifact(ctx: FrameContext, id: string, from?: "card"): boolean
 ```
 
@@ -209,7 +209,7 @@ An HTML file may have been written under the influence of a hostile web page. Tr
 | Unit | Builds | Depends on | Can fake | Model, size | Start |
 | --- | --- | --- | --- | --- | --- |
 | U45.1 Rules | `schema/artifact.ts`, `core/session/artifacts.ts`, the moved `isLocalBrowserUrl`, tests | none | part rows | strong, 300 | now; types in the first hour |
-| U45.2 List | `panels/artifacts.panel.tsx`, `screens/artifacts/{artifacts-pane,artifact-row}.tsx`, `use-artifacts.ts`, `open.ts`, `artifacts.css`, `i18n/artifacts.ts`, the scenario and `signature-states/Artifacts.ts` | U45.1 types; U07C for the badge and `openPanel` | all data | strong, 400 | now |
+| U45.2 List | `panels/artifacts.panel.tsx`, `screens/artifacts/{artifacts-pane,artifact-row}.tsx`, `use-artifacts.ts`, `open.ts`, `artifacts.css`, `i18n/artifacts.ts`, the scenario and `signature-states/Artifacts.ts` | U45.1 types; U07B.2 for the badge and `openPanel` | all data | strong, 400 | now |
 | U45.3 Preview | `artifact-preview.tsx`, `artifact-body.ts`, pager, actions menu, dialogs, the report toolbar | U45.2; U33.4 for the article | captures, share | strong, 400 | after U45.2 |
 | U45.4 Engine list | route, handler, SDK | U45.1 | database rows | strong, 300 | after U45.1 |
 | U45.5 Page capture | `artifact-capture.ts`, preload, types | none | HTML samples | strong, security review, 350 | now |
@@ -222,7 +222,7 @@ Panel entry: id, order and key from [shared.md](shared.md) 3, glyph `artifact`, 
 
 | File | Change | Order |
 | --- | --- | --- |
-| `signature/registry/panels.ts`, `panel-host.tsx` | none here; use `badge` | U07C only |
+| `signature/registry/panels.ts`, `panel-host.tsx` | none here; use `badge` | U07B.2 only |
 | `pages/session/session-side-panel.tsx` | none here; the `detail.url` line above | U34B only |
 | `session-ui` message rows | hover button | U45.6 |
 | `features/research/report-card.tsx` | none here; its Open button calls `openArtifact` | U33.4 only |
@@ -246,7 +246,7 @@ U33.4 opens its report with `openArtifact(ctx, "report:<runID>", "card")`.
 
 | Decision | Default | Why |
 | --- | --- | --- |
-| Engine route | yes, although `plan.md` and lanes.md said none | a list kept only on the device misses sessions never opened there |
+| Engine route | yes, although units.md says none | a list kept only on the device misses sessions never opened there |
 | Edited files | do not count | otherwise every README touched is an "artifact" |
 | Page preview | a picture | the content policy forbids frames, and a picture cannot act |
 | Mermaid | shown as source | a renderer is a large new dependency |

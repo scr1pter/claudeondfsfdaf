@@ -1,10 +1,10 @@
 # Screens no board draws
 
-Every screen, notice and row that no design board shows, and how to merge the three pull requests that bring most of them. Written 2026-12-22. `build/OWNERS.md` decides who builds what; `plan.md` holds the rules; [shared.md](shared.md) the order in shared files. Short names: `S/` is `packages/app/src/signature/`, `A/` is `packages/app/src/`, `R/` is `packages/ui/src/signature/recipes/`. A path that is not on `redesign` yet is NEW.
+Every screen, notice and row that no design board shows, and how to merge the three pull requests that bring most of them. Written 2026-12-22. `PLAN.md` decides who builds what; `HOW-TO.md` holds the rules; [shared.md](shared.md) the order in shared files. Short names: `S/` is `packages/app/src/signature/`, `A/` is `packages/app/src/`, `R/` is `packages/ui/src/signature/recipes/`. A path that is not on `redesign` yet is NEW.
 
 **The three pull requests are stacked.** #191 (`combine-all`) is inside #192 (`zdr-all`), which is inside #193 (`accept-specs`). Files marked **PR** exist only on those branches until the merge (unit M2A). Read them with `git show origin/accept-specs:<path>`.
 
-- **Claim** M2A (the lead), or one step of U56 (`redesign-u56-2`). U56 is too wide for one helper.
+- **Claim** U56, and give its steps to several helpers: it is too wide for one. M2A is the lead's. U42A and U42B have their own rows in PLAN.md; section 6 adds what no board draws.
 - **By Dec 28:** M2A, U56.1 to U56.6, U56.10, U56.13, U56.15, U56.16. The rest keeps today's look or is hidden (section 10).
 - **Check:** no board draws these, so there is no pixel run: compare each with its recipe's board (section 2) and check the numbers.
 
@@ -128,7 +128,7 @@ From `git merge-tree` against `origin/redesign` on 2026-12-22: nine files, three
 
 **Who wins:** main on behaviour and every old-shell file; the redesign on where code lives and its switch points. Main removed `DisplayBackend` and the pull-request auto-review bridge, so nothing in `S/` may use them.
 
-**Best moment:** land all three in `main`, then merge `main` into `redesign`. Nobody waits for that: the lead tries the merge on a branch **today**, and it goes in as soon as it is green. If the pull requests are still open on December 24, merge `origin/accept-specs` straight in; it holds all three. The `backend-fixes` branch #193 names is not pushed; it comes with M3 or M4.
+**Best moment:** land all three in `main`, then merge `main` into `redesign`. Nobody waits for that: the lead tries the merge on a branch **today**, and it goes in as soon as it is green. PLAN.md gives December 27 as the last day for the pull requests, but most of U56 waits for them. So if they are still open on December 24, merge `origin/accept-specs` straight in; it holds all three. The `backend-fixes` branch #193 names is not pushed; it comes with M3 or M4.
 
 **After it:** typecheck `app`, `ui` and `e2e`, push, let CI run, and compare the three flag-off shots.
 
@@ -155,7 +155,7 @@ From `git merge-tree` against `origin/redesign` on 2026-12-22: nine files, three
 
 - `prompt-input.tsx`: the order in [shared.md](shared.md) 6. "/" work goes first and does not wait for the merge. `dialog-select-model.tsx`: M2A, then U24A, then U56.7.
 - `session-side-panel.tsx`: M2A resolves the conflict; every other change is U34B's.
-- `S/composer`, `S/sidebar` and `S/registry` are the lead's (OWNERS rule 5): any helper may build U56.1, U56.3 and U56.4, and the lead reviews.
+- `S/composer`, `S/sidebar` and `S/registry` are the lead's: any helper may build U56.1, U56.3 and U56.4, and the lead reviews.
 - `utils/toast.tsx` had no owner; U56.2 takes it. `S/i18n/index.ts` is append-only.
 - Order: M2A, U17 with U56.1, then pages in any order. U56.2 and U56.13 go at any time.
 

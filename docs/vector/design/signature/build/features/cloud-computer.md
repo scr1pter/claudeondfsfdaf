@@ -2,7 +2,7 @@
 
 Board `canvas/Codium.dc.html`, `view=watch` and `view=control`; spec `specs/5-app-map.md` section 3.5 and decision D11; plan row U49. Panes and file order: [shared.md](shared.md). U32 owns the board's other views. Behind `shell.signature`; shows only when the plan includes a cloud computer. A path that is not on `redesign` yet is NEW.
 
-- **Claim** U49, or one step (section 6). It waits for nothing, U32 included.
+- **Claim** U49. It waits for nothing, U32 included.
 - **By Dec 28:** U49.2, U49.4, then U49.1, U49.3, U49.5. If late, keep the first two and hide the pane.
 - **Board lines** in `canvas/Codium.dc.html`: bar 467 to 482, pane 552 to 631, toast 681, words 1080 to 1088.
 - **Check:** `bun e2e/tools/signature-run.ts Codium --state view=watch --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
@@ -138,7 +138,7 @@ export function hoursUsedLine(status: HostedStatus | undefined): string | undefi
 
 **Take over.** Send `takeover`; only when it is accepted, open the pane with `mode: "control"`. If the view then fails to open, still show Give back. **Give back:** send `release`, refresh the status, reopen in `view`. When the phase is `handed-back`, or the status says `running` again, do the same without being asked. **Stop** in the pane acts at once, as drawn, and stops the run. In the bar above the message box it is two steps, Stop then "Stop now", as today.
 
-**Joining `/cloud`.** U43 owns the command (`commands.md`), which opens `DialogRunOnCloudComputer`. When Start succeeds, that dialog calls `linkHostedRun` with the id from `decodeSessionAnswer`; U43A.3's `onStarted` prop then calls `openPanel(ctx, "cloud-computer")`. A run started elsewhere has no link: its bar still shows in every chat, as today, so nothing runs unseen, and Watch opens the separate window.
+**Joining `/cloud`.** U43 owns the command (`commands.md`), which opens `DialogRunOnCloudComputer`. When Start succeeds, that dialog calls `linkHostedRun` with the id from `decodeSessionAnswer`; U43A.3's `onStarted` prop then calls `ctx.openPanel("cloud-computer")`. A run started elsewhere has no link: its bar still shows in every chat, as today, so nothing runs unseen, and Watch opens the separate window.
 
 **Pane file.** `signature/panels/cloud-computer.panel.tsx`: id `cloud-computer`, order 60, no shortcut, `canOpen` when the chat has a linked live run. An open tab stays after the run ends, to show the stopped state.
 
@@ -175,7 +175,7 @@ U49.1, U49.2 and U49.4 start now against the merged frame. U49.4 creates `signat
 | `context/platform.tsx` | Additive; one optional field |
 | `features/cloud/hosted/hosted-composer.tsx` | U49.2 (one call), U49.4 (one switch) and U43A.3 (`onStarted`) go in now; U32 restyles afterwards |
 | `signature/i18n/index.ts`, `signature/styles.css` | One appended line each |
-| `signature/registry/panels.ts`, `signature/session/panel-host.tsx` | The strip chip shows an orbit while working. U07C adds it as `badge`'s `orbit` |
+| `signature/registry/panels.ts`, `signature/session/panel-host.tsx` | The strip chip shows an orbit while working. U07B.2 adds it as `badge`'s `orbit` |
 | `signature/composer/where-chips.tsx` | `HostChip` shows the cloud glyph and "Cloud computer" when the chat has a linked live run; U43A.3 owns the edit and calls `runFor` |
 
 ## 8. Tests

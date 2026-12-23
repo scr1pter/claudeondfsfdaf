@@ -4,7 +4,7 @@ Board `canvas/Simulator.dc.html` (pane 531-836, data 838-1253). Spec `specs/4-pl
 
 **Read first:** the planning Mac has no Xcode, `simctl` or `xcodebuild`, so nothing here was run. Claims marked (P) must be proved by U46B.1 on a macOS CI runner.
 
-- **Claim** U46A (pane), U46B (desktop), U46C (engine tool), or one step (section 6). Panes, permissions and file order: [shared.md](shared.md).
+- **Claim** U46A (pane), U46B (desktop), U46C (engine tool). Panes, permissions and file order: [shared.md](shared.md).
 - **By Dec 28:** U46A.1 to U46A.5, U46B.1 to U46B.4 and U46C.1 in the small form of section 10: it boots, builds, shows and logs. **After Jan 1:** touch (U46B.5, U46C.2), unless U46B.1 proves it early.
 - **Check:** `bun e2e/tools/signature-run.ts Simulator --state state=driving --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
 
@@ -19,7 +19,7 @@ Only strings exist for this feature. Reuse:
 | Need | Exists |
 |---|---|
 | Pane, glyph (may be a reactive function), shortcut | `definePanel` in `app/src/signature/registry/panels.ts`; example `panels/preview.panel.tsx` |
-| Opening a pane | `openPanel` and `onCommand`, from U07C |
+| Opening a pane | `ctx.openPanel` and `onCommand`, from U07B.2 |
 | Commands | `defineCommand` in `signature/registry/commands.ts` |
 | Icons `device-phone`, `rotate`, `home-button`, `camera` | `ui/src/signature/icons.ts` |
 | Permission dock, and the region that picks it (only `bash` today) | `SignatureCommandDock` in `signature/composer/docks.tsx`; `SessionComposerRegion` in `app/src/pages/session/composer/session-composer-region.tsx` |
@@ -203,7 +203,7 @@ On quit, within `stopSidecars`: cancel the build, stop logs and runner, shut dow
 | **U46A.1 Types, fake** | `schema/src/simulator.ts`; `app/src/features/simulator/{api,view,fake}.ts`; `signature/i18n/simulator.ts` | none; **start now**, types in the first hour | fast, 350 |
 | **U46A.2 Pane** | `signature/panels/simulator.panel.tsx`; `signature/screens/simulator/{toolbar,bars,stage,input}.tsx`; `signature-states/Simulator.ts` | U46A.1; its fake | strong, 450 |
 | **U46A.3 Logs, sending** | `signature/screens/simulator/{logs,send}.tsx` | U46A.1; its fake | fast, 250 |
-| **U46A.4 Chat side** | permission and build docks, rows, work line, opening by itself, `onCommand` | U46A.1, U07C; fake parts | fast, 400 |
+| **U46A.4 Chat side** | permission and build docks, rows, work line, opening by itself, `onCommand` | U46A.1, U07B.2; fake parts | fast, 400 |
 | **U46A.5 Specs, full gate** | `simulator.spec.ts`, every state | U46A.2 to U46A.4 | fast, 250 |
 | **U46B.1 Proof, runner** | Swift runner, small fixture app, `.github/workflows/simulator.yml`; records every (P) | none; **start now** | strong, 400 |
 | **U46B.2 Devices** | `tools.ts`, `devices.ts` | U46A.1; recorded JSON | strong, 300 |

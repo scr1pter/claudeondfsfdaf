@@ -2,7 +2,7 @@
 
 Board `canvas/Research.dc.html` (`view=plan`, `running`, `report`); spec `specs/5-app-map.md` section 3.9; plan row U33. Panes and file order: [shared.md](shared.md). Behind `shell.signature`. Deep research works today; this gives it the new look, with no engine change. A path that is not on `redesign` yet is NEW.
 
-- **Claim** U33, or one step (section 6). It waits for nothing.
+- **Claim** U33. It waits for nothing.
 - **By Dec 28:** U33.1 to U33.4 and U33.6. Drop U33.5 first.
 - **Board lines** in `canvas/Research.dc.html`: chat rows 427 to 450, report card 455, plan card 508, pane 613 to 807, the report's toolbar 810 to 833 (built by U45.3), words 1211 to 1326.
 - **Check:** `bun e2e/tools/signature-run.ts Research --state view=running --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
@@ -182,7 +182,7 @@ export function ResearchReportArticle(props: {
 |---|---|---|---|---|
 | U33.1 | Move the two hooks out of `sources-tab.tsx` with no visible change; `research-view.ts` with tests | nothing | nothing | Strong, M (about 350 lines, half moved) |
 | U33.2 | `signature-plan-card.tsx`, the switch, the `boxed()` line, the plain message as reply, `signature/i18n/research.ts`, the scenario and `signature-states/Research.ts`, `features/research/signature.css` | nothing | nothing | Fast, M (about 350 lines) |
-| U33.3 | `signature-sources.tsx`: toolbar, browsers, list, report view | U33.1; U33.4 for the article; U07C for the orbit | An empty article | Strong, M (about 380 lines) |
+| U33.3 | `signature-sources.tsx`: toolbar, browsers, list, report view | U33.1; U33.4 for the article; U07B.2 for the orbit | An empty article | Strong, M (about 380 lines) |
 | U33.4 | `report-article.tsx`, `signature-report-card.tsx`, `openReport` | U33.1 | nothing | Strong, M (about 380 lines) |
 | U33.5 | `research-rows.tsx`, its line in `session-registrations.ts` | U33.1 | nothing | Fast, S (about 220 lines) |
 | U33.6 | Browser spec, every state; `view=report` needs U45.3 | all above | nothing | Fast, M (about 350 lines) |
@@ -197,7 +197,7 @@ U33.1 and U33.2 start now against the merged frame.
 | `components/prompt-input.tsx` | One branch in `asking()` and the reply | After U43A's edits if both are open |
 | `pages/session/session-registrations.ts` | One line | Any time |
 | `signature/i18n/index.ts`, `signature/styles.css` | One appended line each | Any time |
-| `signature/registry/panels.ts`, `signature/session/panel-host.tsx` | None: the orbit on the Sources chip is `badge`'s `orbit` | U07C only |
+| `signature/registry/panels.ts`, `signature/session/panel-host.tsx` | None: the orbit on the Sources chip is `badge`'s `orbit` | U07B.2 only |
 | `pages/session/session-side-panel.tsx` | None. The slot already passes the request through | U34B only |
 
 `message-part.tsx` is not edited. U45 imports from `features/research`; U33 reaches U45 only through `openArtifact`.

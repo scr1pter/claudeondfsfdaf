@@ -2,10 +2,10 @@
 
 Every feature a person can use in Vector today, where it lives in the redesign, and which unit carries it. Written 2026-12-22. The list starts from the acceptance suite of pull request #193 (68 feature specs and 5 smoke specs) and adds what only the code shows. `new-screens.md` beside this file covers the parts no board draws. Shared file order: [shared.md](shared.md). Short names: `A/` is `packages/app/src/`, `S/` is `A/signature/`, `E/` is `packages/app/e2e/acceptance/` (on `origin/accept-specs` until it merges). A path that is not on `redesign` yet is NEW.
 
-**Marks.** `built`: merged on `redesign`. A unit alone: planned. **NO UNIT**: the place is clear and no unit had it, so this file gives it one. **NO HOME**: the redesign has no place for it. A number without a letter (U34) means every half that lanes.md lists.
+**Marks.** `built`: merged on `redesign`. A unit alone: planned. **NO UNIT**: the place is clear and no unit had it, so this file gives it one. **NO HOME**: the redesign has no place for it. A number without a letter (U34) means every half that PLAN.md lists.
 
-- **Claim** U57 or one step. U56.15 to U56.17 are steps of U56.
-- **By Dec 28:** U56.15, U56.16, U57.1, U57.2, and U57.3 for `smoke` and `chat-core` only. U57.4 in the test days after the freeze.
+- **Claim** nothing here on its own: U56.15 to U56.17 are steps of U56, and U53B.1 to U53B.4 are steps of the lead's U53B that should start early.
+- **By Dec 28:** U56.15, U56.16, U53B.1, U53B.2, and U53B.3 for `smoke` and `chat-core` only. U53B.4 in the test days after the freeze.
 
 ## 1. What the person sees and does
 
@@ -112,7 +112,7 @@ Checked in `use-session-commands.tsx`, `use-composer-commands.tsx`, `titlebar.ts
 |---|---|---|
 | Session, message, composer, terminal, review and file commands | Registered as today | same |
 | `sidebar.toggle` ⌘B, `session.new` ⌘N, previous and next session and project, Agent \| Editor ⌘⇧E, Live ⌘⇧L | `frame.command.ts` | `built` |
-| `context.addSelection`, `home.toggle` | Their keys went to Live and the sidebar. Add selection stays in ⌘K; Home is New session | `plan.md` B12 |
+| `context.addSelection`, `home.toggle` | Their keys went to Live and the sidebar. Add selection stays in ⌘K; Home is New session | decided earlier |
 | **`project.open` ⌘O, and File › Open Repository…** | Registered only by the old Home page and the old layout, so the menu item and the key do nothing | **NO UNIT**, now U56.15 |
 | `project.openGithub`, `settings.open`, `logs.export`, View › Toggle Sidebar, Terminal, File Tree; Go › Back, Forward | Work: `NewLayout`, the titlebar and the session still register them | same |
 | `window.new`, `app.relaunch` (pull request #191) | Registered in the titlebar, which stays mounted | same |
@@ -152,7 +152,7 @@ Two small pieces of app code and one test switch.
 // U07B builds the bridge; if it has merged without these two, U56.15 adds them and the lead reviews
 open: { folder(): void; newSession(input?: { worktree?: "create" }): void /* the rest as today */ }
 
-// E/shell.ts (U57.1)
+// E/shell.ts (U53B.1)
 export const signatureOn: boolean            // process.env.VECTOR_ACCEPTANCE_SIGNATURE === "1"
 export async function useShell(page: Page): Promise<void>  // seedSignature(page) when on, else nothing
 ```
@@ -177,18 +177,18 @@ export async function useShell(page: Page): Promise<void>  // seedSignature(page
 | U56.15 | ⌘O and ⌘⇧W | `S/commands/project.command.ts`, `host-add.tsx`; the two bridge lines if U07B left them out | U07B; U14 for the worktree part | picker | fast; the lead reviews | 90 | ⌘O yes |
 | U56.16 | Account popover over the footer row (`Chat` board, lines 300-330; BLEND 3.3) | `S/sidebar/footer/account-popover.tsx` | none | account | fast; the lead reviews | 200 | yes |
 | U56.17 | Delete a workspace, only if the owner says yes | `S/sidebar/menus/` | U56.4 | server | strong | 160 | no |
-| U57.1 | Flag switch and both-design helpers | `E/shell.ts`, `E/helpers.ts`, `E/README.md` | M2A, U17 | none | strong | 250 | the switch, on a branch |
-| U57.2 | Baseline: sort the 32 failures with the flag off | new `status/u57.md` | none | none | strong | 0 | yes, off the owner's Mac |
-| U57.3 | New selectors in the specs listed in 8 | those specs | U57.1 and each screen | none | fast | 350 | no |
-| U57.4 | Full run with the flag on, fix list | `status/u57.md` | U50 | none | strong | 0 | no |
+| U53B.1 | Flag switch and both-design helpers | `E/shell.ts`, `E/helpers.ts`, `E/README.md` | M2A, U17 | none | strong | 250 | the switch, on a branch |
+| U53B.2 | Baseline: sort the 32 failures with the flag off | new `status/u53b.md` | none | none | strong | 0 | yes, off the owner's Mac |
+| U53B.3 | New selectors in the specs listed in 8 | those specs | U53B.1 and each screen | none | fast | 350 | no |
+| U53B.4 | Full run with the flag on, fix list | `status/u53b.md` | U50 | none | strong | 0 | no |
 
 U56.1 to U56.14, and the extra pages of U42A and U42B, are described in `new-screens.md`.
 
 ## 7. Shared files and order
 
 - `layout-new.tsx` belongs to U07B, then U55.
-- `E/helpers.ts` has one writer: U57.1. Screen units send selectors to it and do not edit it.
-- Order: U57.2 now, M2A, U57.1 right after U17, U57.3 as screens land, U57.4 before U54.
+- `E/helpers.ts` has one writer: U53B.1. Screen units send selectors to it and do not edit it.
+- Order: U53B.2 now, M2A, U53B.1 right after U17, U53B.3 as screens land, U53B.4 before U54.
 
 ## 8. Tests
 
@@ -196,13 +196,13 @@ U56.1 to U56.14, and the extra pages of U42A and U42B, are described in `new-scr
 
 ```sh
 bun run test:acceptance                                            # today's design
-VECTOR_ACCEPTANCE_SIGNATURE=1 bun run test:acceptance              # new design, after U57.1
+VECTOR_ACCEPTANCE_SIGNATURE=1 bun run test:acceptance              # new design, after U53B.1
 VECTOR_ACCEPTANCE_SIGNATURE=1 bun run test:acceptance chat-core/stop.spec.ts
 ```
 
 One run at a time per checkout. The last full run (December 5, old design): 229 tests, 172 passed, 32 failed and not sorted, 25 expected failures. So compare the new design with the old one test by test, not with zero.
 
-**Helpers that need a second version (U57.1).** Every spec uses these, so they come first.
+**Helpers that need a second version (U53B.1).** Every spec uses these, so they come first.
 
 | Helper | Looks for today | With the new design |
 |---|---|---|
@@ -217,7 +217,7 @@ One run at a time per checkout. The last full run (December 5, old design): 229 
 | `E/git-settings/support.ts` rows | `.settings-v2-row-*` | row by its title; U56.1 puts `data-vxs-setting` on every settings row |
 | `toast` | `toast`, `toast-v2` | also `[data-vxs="toast"]` |
 
-**Specs that need new selectors of their own (U57.3).**
+**Specs that need new selectors of their own (U53B.3).**
 
 | Folder | Specs | Why |
 |---|---|---|
@@ -232,7 +232,7 @@ One run at a time per checkout. The last full run (December 5, old design): 229 
 
 **No change expected:** acp, export-import, review-cli, snapshots, plugins-config's tool test, `models/zdr`, and files, search, shell, webfetch and lsp-format: they drive the engine or read transcript hooks the redesign keeps.
 
-**Cheaper than new selectors:** when a unit rebuilds a control, it keeps today's `data-action`, `data-component` and `data-slash-id` on the new element, plus the same accessible name. Then most of U57.3 disappears. The lead is asked to put this rule in START-HERE.md.
+**Cheaper than new selectors:** when a unit rebuilds a control, it keeps today's `data-action`, `data-component` and `data-slash-id` on the new element, plus the same accessible name. Then most of U53B.3 disappears. The lead is asked to put this rule in HOW-TO.md.
 
 **Also check:** `packages/app/e2e/signature/frame.spec.ts` gains, with U56.15, "every command id in `desktop-menu.ts` is registered while the flag is on". It catches the ⌘O gap, and needs the running app: the registry's own test cannot see what the titlebar and session register. **Owner only:** the native menu bar, tray, deep links from a browser, and real devices.
 
@@ -247,7 +247,7 @@ One run at a time per checkout. The last full run (December 5, old design): 229 
 
 ## 10. If time runs short
 
-1. Do U57.2, U57.1 and the `smoke` and `chat-core` folders. They prove a person can open a repository, chat, approve, stop and undo.
+1. Do U53B.2, U53B.1 and the `smoke` and `chat-core` folders. They prove a person can open a repository, chat, approve, stop and undo.
 2. U56.15's ⌘O part is not optional: a menu item that does nothing is a bug.
 3. Any row above whose unit is not finished keeps today's screen inside the new frame. If that is not possible, hide its door and list it in the release notes. Never leave a door to an empty page.
 4. Before the switch to on by default, reread this table: every row must say `built`, "same" or have a merged unit.

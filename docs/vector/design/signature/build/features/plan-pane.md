@@ -2,7 +2,7 @@
 
 Read with [shared.md](shared.md) (panes, permissions, file order) and `specs/4-places.md` 1.2 (sizes, colours, spacing). Paths are repo-relative; `app/`, `engine/`, `core/`, `schema/`, `session-ui/` mean `packages/<name>/src/`. Tests under `test/` sit beside `src/`. NEW files do not exist yet.
 
-- **Claim** U44, or one step (section 6). It waits for nothing.
+- **Claim** U44. It waits for nothing.
 - **By Dec 28:** U44.1 to U44.8. Hide first if late: U44.6, then the sidebar line. **After Jan 1:** U44.9.
 - **Board lines** in `canvas/Plan.dc.html`: docks 464 and 470, pane from 550, options menu 623, comment editor 687, "Run in" menu 737, words 1080 to 1213.
 - **Check:** `bun e2e/tools/signature-run.ts Plan --state state=ready --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
@@ -32,7 +32,7 @@ In Plan mode Vector writes numbered steps into a side pane and changes nothing. 
 
 Three gaps:
 
-- The registry has no badge or dot; the strip counts only Changes. U07C adds both.
+- The registry has no badge or dot; the strip counts only Changes. U07B.2 adds both.
 - `engine/session/processor.ts` drops `tool-input-delta`, so a tool's input cannot be watched as it is written.
 - `platform.openPath` opens folders only, so files open in the side panel's file tab (`createOpenSessionFileTab`, `app/pages/session/helpers.ts`).
 
@@ -86,7 +86,7 @@ States the board does not draw:
 
 ### Where the steps come from
 
-**A new engine tool, `plan_write`.** `plan.md` hoped for no engine change; that cannot be honest. The todo tool stores bare strings with no ids, files or details, and guessing steps from prose breaks. `plan_write` does not block: it saves the plan and tells the model to end its turn. "Ready" is worked out from the conversation, so restarts, remote engines and second windows agree. A blocking question would replace the composer and be lost on restart.
+**A new engine tool, `plan_write`.** units.md hopes for a client-side plan from the todo tool; that cannot be honest. The todo tool stores bare strings with no ids, files or details, and guessing steps from prose breaks. `plan_write` does not block: it saves the plan and tells the model to end its turn. "Ready" is worked out from the conversation, so restarts, remote engines and second windows agree. A blocking question would replace the composer and be lost on restart.
 
 NEW `schema/session-plan.ts` (Effect Schema; shapes shown as types):
 
@@ -198,7 +198,7 @@ export function usePlanActions(plan: ReturnType<typeof usePlan>): {
 
 **`/plan`** is built by U43 (`commands.md`). Alone it only sets the chip to Plan; `/plan fix the header` sends that text in Plan mode. From New session, Plan stays on for the draft, so its first message is the request. The pane opens when drafting starts.
 
-**Opening by itself.** `openPanel(ctx, "plan")` when drafting starts, by the rule in [shared.md](shared.md) 3. Opening a session whose plan is ready sets the chip to Plan, as the board draws.
+**Opening by itself.** `ctx.openPanel("plan")` when drafting starts, by the rule in [shared.md](shared.md) 3. Opening a session whose plan is ready sets the chip to Plan, as the board draws.
 
 **Streaming.** Until U44.9, drafting shows skeletons and then the whole plan. U44.9 adds steps one by one: for `plan_write` only, `processor.ts` parses partial input with `partial-json` (already an engine dependency) and updates the pending part at most every 300 ms.
 
@@ -216,7 +216,7 @@ export function usePlanActions(plan: ReturnType<typeof usePlan>): {
 | Unit | Builds | Depends on | Can fake | Model, size | Start |
 | --- | --- | --- | --- | --- | --- |
 | U44.1 Plan data | `schema/session-plan.ts`, `core/session/plan.ts`, tests | none | messages | strong, 350 | now; types in the first hour |
-| U44.2 Pane, reading | `panels/plan.panel.tsx`, `screens/plan/{plan-pane,plan-step}.tsx`, `use-plan.ts`, `plan.css`, `i18n/plan.ts`, `signature-scenarios/plan.ts`, `signature-states/Plan.ts` | U44.1 types; U07C for the badge | all engine data | strong, 450 | now |
+| U44.2 Pane, reading | `panels/plan.panel.tsx`, `screens/plan/{plan-pane,plan-step}.tsx`, `use-plan.ts`, `plan.css`, `i18n/plan.ts`, `signature-scenarios/plan.ts`, `signature-states/Plan.ts` | U44.1 types; U07B.2 for the badge | all engine data | strong, 450 | now |
 | U44.3 `plan_write` | the tool, when it is offered, reminders, plan file and ignore file, tool registry, `LOCAL_TOOLS` | U44.1 | model calls | strong, 300 | after U44.1 |
 | U44.4 `plan_step` | the tool, `plan-summary.ts`, the engine-owned `plan` key, undo and fork, guest rule, typed approval | U44.3 | model calls | strong, 350 | after U44.3 |
 | U44.5 Actions | `plan-actions.ts`: Approve, Run in, comments, Stop, Continue; options menu; `submit.ts` field; comment origin | U44.2 | requests | strong, 350 | after U44.2 |
@@ -231,13 +231,13 @@ Panel entry: id, order and key from [shared.md](shared.md) 3, glyph `checklist`,
 
 | File | Change | Order |
 | --- | --- | --- |
-| `signature/registry/panels.ts`, `panel-host.tsx`, `panels-button.tsx` | none here; use `badge` | U07C only |
+| `signature/registry/panels.ts`, `panel-host.tsx`, `panels-button.tsx` | none here; use `badge` | U07B.2 only |
 | `components/prompt-input.tsx`, `slash-popover.tsx` | none here | U43 owns |
 | `components/prompt-input/submit.ts` | one optional field, one helper call | U44.5, then U43A.2 |
 | `context/prompt.tsx`, `utils/comment-note.ts`, `composer/box-rows.tsx` | `"plan"` comment origin | U44.5 |
 | `pages/session/timeline/*`, `message-part.tsx` | none: tool rows and the "Approved" row are registered by one line of your own in `pages/session/session-registrations.ts` | any time |
 | `session-composer-region.tsx`, `composer/docks.tsx` | plan docks, own lines | any time ([shared.md](shared.md) 6) |
-| sidebar and Live files | none: `provideLiveSource()` for a ready plan (key = session id), `provideLiveMarks()` for "Plan ready for you" | after U07C |
+| sidebar and Live files | none: `provideLiveSource()` for a ready plan (key = session id), `provideLiveMarks()` for "Plan ready for you" | after U07B.2 |
 | `engine/session/{revert,session,memory}.ts`, `tool/subagent-lifecycle.ts` | a few lines each | U44.3, U44.4 |
 | `engine/session/prompt.ts`, `reminders.ts`, `processor.ts`, `tool/registry.ts` | small blocks | the backend agent works here too: rebase first, separate commit |
 | `signature/i18n/index.ts` | one import, one spread | append only |
