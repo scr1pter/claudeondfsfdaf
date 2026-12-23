@@ -335,7 +335,7 @@ html[data-shell="signature"] [data-vxs-part="tree-label"] [data-slot="count"] {
   font-variant-numeric: tabular-nums;
 }
 
-/* Session row (FRAME 3.8). */
+/* Session row (FRAME 3.8). The Live strip draws its rows with it on insets of its own (sidebar.css). */
 html[data-shell="signature"] [data-vxs-part="tree-row"] {
   position: relative;
   padding: 0 8px;

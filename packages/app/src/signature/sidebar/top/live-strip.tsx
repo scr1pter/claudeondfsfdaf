@@ -1,35 +1,29 @@
-// The Live strip (FRAME 3.4): what is running or needs you, at most four rows and then "+N more". Hidden while no
-// repository is open. ⌘⇧L opens it and puts focus on its first row.
-import { useNavigate } from "@solidjs/router"
-import { createEffect, createSignal, For, Match, on, Show, Switch } from "solid-js"
-import { useLiveItems, type LiveItem } from "../../data/live-items"
+// The Live strip (FRAME 3.4): what is running or needs you, at most four items and then "+N more". Hidden while no
+// repository is open. ⌘⇧L opens it and puts focus on its first row. A session it draws is drawn here only, with its
+// helpers beneath it: which rows those are is the tree's to say (tree/live.ts, `tree.strip`).
+import { createEffect, on, Show } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import { liveRequests } from "../../frame/nav-order"
-import { ChevronDownGlyph, CloudGlyph, DiamondGlyph, OrbitGlyph, VectorscopeGlyph } from "../glyphs"
+import { ChevronDownGlyph, DiamondGlyph } from "../glyphs"
+import { Keyed } from "../tree/keyed"
+import { SessionRow } from "../tree/row"
+import type { Tree } from "../tree/use-tree"
 
-// Kept across the sidebar's own remounts (expanded, rail, hidden).
-const [open, setOpen] = createSignal(true)
-
-export function SidebarLiveStrip() {
+export function SidebarLiveStrip(props: { tree: Tree }) {
   const ctx = useFrameContext()
-  const navigate = useNavigate()
-  const live = useLiveItems()
+  const live = () => props.tree.live
+  const strip = () => props.tree.strip
   let list: HTMLUListElement | undefined
 
   // The gradient line is the one bright thing in the sidebar; where the stage shows the brand gradient itself (New
   // session) the line goes plain.
   const plainEdge = () => /(^|\/)(new-session|session)\/?$/.test(ctx.pathname())
-  const status = (item: LiveItem) =>
-    ctx.t(item.state === "needs" ? "vxs.sidebar.live.status.needs" : "vxs.sidebar.live.status.running")
-  const pick = (item: LiveItem) => {
-    if (item.href) navigate(item.href)
-  }
 
   createEffect(
     on(
       liveRequests,
       () => {
-        setOpen(true)
+        strip().setOpen(true)
         queueMicrotask(() => list?.querySelector<HTMLElement>("button")?.focus())
       },
       { defer: true },
@@ -37,94 +31,78 @@ export function SidebarLiveStrip() {
   )
 
   return (
-    <Show when={live.show()}>
+    <Show when={live().show()}>
       <section aria-label={ctx.t("vxs.sidebar.live")} data-vxs-part="live">
         <span data-slot="edge" data-plain={plainEdge() ? "" : undefined} aria-hidden="true" />
         <div data-slot="head">
           <span data-slot="title">{ctx.t("vxs.sidebar.live")}</span>
-          <span data-slot="count">{live.summary().count}</span>
-          <Show when={!open() && live.summary().needs > 0}>
+          <span data-slot="count">{live().summary().count}</span>
+          <Show when={!strip().open() && live().summary().needs > 0}>
             <span
               data-slot="needs"
               title={
-                live.summary().needs === 1
+                live().summary().needs === 1
                   ? ctx.t("vxs.sidebar.live.needsOne")
-                  : ctx.t("vxs.sidebar.live.needsMany", { count: live.summary().needs })
+                  : ctx.t("vxs.sidebar.live.needsMany", { count: live().summary().needs })
               }
             >
               <span data-slot="mark">
                 <DiamondGlyph size={10} />
               </span>
-              {live.summary().needs}
+              {live().summary().needs}
             </span>
           </Show>
           <button
             type="button"
             data-component="vxs-live-toggle"
-            aria-label={ctx.t(open() ? "vxs.sidebar.live.collapse" : "vxs.sidebar.live.expand")}
-            aria-expanded={open()}
-            onClick={() => setOpen((value) => !value)}
+            aria-label={ctx.t(strip().open() ? "vxs.sidebar.live.collapse" : "vxs.sidebar.live.expand")}
+            aria-expanded={strip().open()}
+            onClick={() => strip().setOpen((value) => !value)}
           >
             <span data-slot="chevron">
               <ChevronDownGlyph />
             </span>
           </button>
         </div>
-        <Show when={open()}>
+        <Show when={strip().open()}>
           <ul ref={list} aria-label={ctx.t("vxs.sidebar.live.items")}>
-            <For each={live.summary().shown}>
+            <Keyed each={strip().rows()} by={(item) => item.key}>
               {(item) => (
                 <li>
-                  <button
-                    type="button"
-                    data-component="vxs-live-row"
-                    data-focus-ring="inset"
-                    data-state={item.state}
-                    data-review={item.review ? "" : undefined}
-                    title={[status(item), item.title, ...(item.time ? [item.time] : [])].join(" · ")}
-                    onClick={() => pick(item)}
-                  >
-                    <span data-slot="glyph">
-                      <Switch>
-                        <Match when={item.state === "needs"}>
-                          <DiamondGlyph />
-                        </Match>
-                        <Match when={item.state === "running"}>
-                          <OrbitGlyph />
-                        </Match>
-                      </Switch>
-                    </span>
-                    <span data-slot="label">{item.title}</span>
-                    <Show when={!item.review}>
-                      <span data-slot="meta">
-                        <Switch>
-                          <Match when={item.kind === "scope"}>
-                            <VectorscopeGlyph size={12} />
-                          </Match>
-                          <Match when={item.kind === "cloud"}>
-                            <CloudGlyph />
-                          </Match>
-                        </Switch>
-                        <span>{item.time}</span>
-                      </span>
-                    </Show>
-                  </button>
-                  <Show when={item.review}>
-                    <button
-                      type="button"
-                      data-component="vxs-live-review"
-                      aria-label={ctx.t("vxs.sidebar.live.reviewItem", { title: item.title })}
-                      title={ctx.t("vxs.sidebar.live.reviewTip")}
-                      onClick={() => pick(item)}
-                    >
-                      <span data-slot="pill">{ctx.t("vxs.sidebar.live.review")}</span>
-                    </button>
+                  <SessionRow tree={props.tree} row={item().row} strip />
+                  <Show when={item().helpers.length}>
+                    <ul aria-label={ctx.t("vxs.sidebar.live.helpers", { title: item().row.title })}>
+                      <Keyed each={item().helpers} by={(row) => row.id}>
+                        {(row) => (
+                          <li>
+                            <SessionRow tree={props.tree} row={row()} strip />
+                          </li>
+                        )}
+                      </Keyed>
+                      <Show when={item().more}>
+                        <li>
+                          <button
+                            type="button"
+                            data-component="vxs-live-more"
+                            data-focus-ring="inset"
+                            data-level="1"
+                            title={ctx.t("vxs.sidebar.live.helpersTip", { title: item().row.title })}
+                            onClick={() => {
+                              const href = item().row.href
+                              if (href) ctx.navigate(href)
+                            }}
+                          >
+                            {ctx.t("vxs.sidebar.live.more", { count: item().more })}
+                          </button>
+                        </li>
+                      </Show>
+                    </ul>
                   </Show>
                 </li>
               )}
-            </For>
+            </Keyed>
           </ul>
-          <Show when={live.summary().more > 0}>
+          <Show when={strip().more()}>
             <button
               type="button"
               data-component="vxs-live-more"
@@ -132,7 +110,7 @@ export function SidebarLiveStrip() {
               title={ctx.t("vxs.sidebar.live.moreTip")}
               onClick={() => ctx.bridge.open.find()}
             >
-              {ctx.t("vxs.sidebar.live.more", { count: live.summary().more })}
+              {ctx.t("vxs.sidebar.live.more", { count: strip().more() })}
             </button>
           </Show>
         </Show>

@@ -39,8 +39,8 @@ All relative paths are relative to `docs/vector/design/signature/` (boards in `c
 
 | Boards | Artboard | Window | Sidebar | Stage |
 |---|---|---|---|---|
-| Vectorscope-Home, Vectorscope-Review, Tasks, Search, Connections, Automations | 1600 x 1000 | 1520 x 900 | 264 | 1256 x 900 |
-| Settings-General, Settings-Models, Settings-Account | 1440 x 960 | 1360 x 860 | 264 | 1096 x 860 |
+| Vectorscope-Home, Vectorscope-Review, Tasks, Search, Connections, Automations | 1600 x 1000 | 1520 x 900 | 383 | 1137 x 900 |
+| Settings-General, Settings-Models, Settings-Account | 1440 x 960 | 1360 x 860 | 383 | 977 x 860 |
 
 Artboard padding 50 top and bottom, 40 left and right (BLEND 2.1). The window, wallpaper, traffic lights and sidebar are copied from BLEND 2.1 and 3 with no change. The stage fill is `--vxs-main`.
 
@@ -377,7 +377,7 @@ Why:
 2. **The entry point stays visible.** Settings opens from the account row's gear (and the avatar, at Account). With the sidebar on screen the gear shows its selected state, so you can see where you are and close it from the same place.
 3. **It matches the other routes.** Vectorscope, Connected tools, Automations and Agent Dashboard are stage routes with the sidebar visible (BLEND 7.1, 7.3, 7.6). Settings working the same way means one way in and out (Esc, ⌘[, or a sidebar row).
 4. **A sheet is too small.** Memory, Usage, Keyboard shortcuts and Vector Local are long pages with tables, lists and heatmaps; a sheet over a live chat also fights the scrim and hides the transcript anyway.
-5. **The cost is width**, and it fits: 1096 stage − 224 nav = 872 for content, which holds BLEND 7.2's 720 column with padding. Below a 1000 px stage the nav collapses to a 40 px icon rail (labels in tooltips).
+5. **The cost is width**, and it fits: on the large boards 1137 stage − 224 nav = 913 for content, which holds BLEND 7.2's 720 column with padding; on the small ones 977 − 224 = 753, and the column gives way. Below a 1000 px stage the nav collapses to a 40 px icon rail (labels in tooltips).
 
 What it drops from today: the nav's identity row ("You / Settings"), because the sidebar's account row shows the same thing right beside it. Nothing else.
 
@@ -385,7 +385,7 @@ The takeover stays drawable for comparison: `shell=takeover` draws BLEND 7.2 (Se
 
 ### 3.1 The Settings route shell (all three boards)
 
-Window 1360 x 860; sidebar 264; stage 1096 x 860.
+Window 1360 x 860; sidebar 383; stage 977 x 860.
 
 **Route header** (1.2): `gear` 14 px (BLEND 2.4); title "Settings"; subtitle the current nav group, e.g. "Personal". Right: Close ("Close settings").
 
@@ -529,7 +529,7 @@ The SIG account popover's "Account settings" and "Plans" open this page (Plans w
 
 ## 4. Tasks.dc.html
 
-**Layout**: window 1520 x 900. BLEND 8.3's session view (session "Warn on review model evidence"; header row 1 and 2; transcript items 1-13; composer) with the **Tasks pane docked** as the stage's last column: chat column 1256 − 321 = 935 (transcript max 720, centred; composer 720 wide, chips row on one line) | 1 px `--vxs-edge` | pane 320 x 856 (under the 44 header). Header row 1: Tasks **active** (tint fill) with the **needs badge** `3` (BLEND 4.1: a subagent waits on you, so today's count of active tasks shows in the needs colours, background-tasks-button.tsx `data-waiting`; tooltip "Background tasks, 3 active, 1 waiting on you" ⌘⇧B), Changes `6`, Terminal; status chip "Ready" (the main turn is idle; background work runs).
+**Layout**: window 1520 x 900. BLEND 8.3's session view (session "Warn on review model evidence"; header row 1 and 2; transcript items 1-13; composer) with the **Tasks pane docked** as the stage's last column: chat column 1137 − 320 = 817 (transcript max 720, centred; composer 720 wide, chips row on one line) | 1 px `--vxs-edge` | pane 320 x 856 (under the 44 header). Header row 1: Tasks **active** (tint fill) with the **needs badge** `3` (BLEND 4.1: a subagent waits on you, so today's count of active tasks shows in the needs colours, background-tasks-button.tsx `data-waiting`; tooltip "Background tasks, 3 active, 1 waiting on you" ⌘⇧B), Changes `6`, Terminal; status chip "Ready" (the main turn is idle; background work runs).
 
 **Props**: `mode` enum docked | floating | expanded (default docked; expanded = `clamp(320px, 46vw, 720px)` = 699 at this window); `hands` enum working | needs | paused | off (default working); `cloud` enum working | control | needs | off (default working); `empty` boolean (default false); `scroll` enum top | lower (default top; see Fold below); `$preview` 1600 x 1000.
 
@@ -600,7 +600,7 @@ The SIG account popover's "Account settings" and "Plans" open this page (Plans w
 
 ## 5. Search.dc.html
 
-**Layout**: BLEND 8.3's session view (full stage, no pane) under the scrim (1.7). The palette is centred on the stage (left = 264 + (1256 − 640) / 2 = 572 window x), top 96 from the window top.
+**Layout**: BLEND 8.3's session view (full stage, no pane) under the scrim (1.7). The palette is centred on the stage (left = 383 + (1137 − 640) / 2 = 631.5 window x), top 96 from the window top.
 
 **Palette** (BLEND 7.4 recipe exactly: menu fill, 640 wide, max 480 tall, padding 0; search field 44, 14/22, no icon, 1 px `--vxs-hairline` below; list padding 4 4 8; sticky labels 12/16 weight 600 `--vxs-text-3` on `--vxs-menu`; rows 32, radius 6, padding 0 10, gap 10, 13/18; secondary text `--vxs-text-2`; active row `--vxs-row-selected`). Additions:
 - **Match highlight**: the matched characters in a row's title in weight 600 `--vxs-text` (titles are `--vxs-text` already; only the weight changes).
@@ -646,7 +646,7 @@ The first row (Choose model) is active. Empty result: "No results found" 12/16 `
 
 **Route header** (1.2): `connected` glyph; "Connected tools"; subtitle "vector · 14 tools". Right: filter text field 28, 220 wide, placeholder "Filter tools"; Close.
 
-**Content** (column max 1040, padding 24 32 48; stage width 1256 leaves 1192):
+**Content** (column max 1040, padding 24 32 48; stage width 1137 leaves 1073):
 
 1. **Intro**: title 20/28 weight 600 "Everything Vector can use or hand work to"; 13/20 `--vxs-text-2`, max 720: "Where each tool runs, where it sends your code, and whether it can work right now. Every tool still asks before it acts, as it does today."
 
