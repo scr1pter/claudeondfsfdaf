@@ -18,6 +18,7 @@ import {
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { createPromptProjectController, type PromptProjectController } from "@/components/prompt-project-selector"
+import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
@@ -81,14 +82,14 @@ export function homePath(path: string, home: string | undefined) {
 }
 
 /** How a host is named: the computer the app runs on is "This Mac" (or "This computer"), any other by its own name. */
-function useHostName() {
+export function useHostName() {
   const language = useLanguage()
   const platform = usePlatform()
   return (server: ServerConnection.Any) => {
     const local = server.type === "sidecar" || (server.type === "http" && isLoopbackServerUrl(server.http.url))
-    if (!local) return { local, label: serverName(server) }
     const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
-    return { local, label: language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer") }
+    if (!local) return { local, mac: false, label: serverName(server) }
+    return { local, mac, label: language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer") }
   }
 }
 
@@ -102,7 +103,9 @@ export function HostChip(props: {
   const serverSDK = useServerSDK()
   const dialog = useDialog()
   const hostName = useHostName()
+  const global = useGlobal()
   const host = createMemo(() => hostName(serverSDK().server))
+  const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
   return (
     <VxsMenu placement="top-start" modal={false}>
       <VxsTooltip label={host().label} placement="top">
@@ -124,7 +127,7 @@ export function HostChip(props: {
             value="current"
             plain
             icon={<HostGlyph cloud={!host().local} />}
-            meta={language.t("vxs.composer.host.ready")}
+            meta={language.t(online() ? "vxs.composer.host.ready" : "vxs.tree.host.offline")}
           >
             {host().label}
           </ChipMenuRadioItem>
@@ -231,7 +234,7 @@ export function ProjectPickerChip(props: {
       .map((item) => {
         const conn = server.list.find((entry) => ServerConnection.key(entry) === item?.key)
         return {
-          host: conn ? hostName(conn) : { local: false, label: item?.name ?? "" },
+          host: conn ? hostName(conn) : { local: false, mac: false, label: item?.name ?? "" },
           projects: projects.filter((project) => project.server?.key === item?.key),
         }
       })
