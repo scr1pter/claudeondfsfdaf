@@ -18,7 +18,7 @@ export function FileChip(props: { file: SessionPlan.File; onOpen?: () => void })
       type={props.onOpen ? "button" : undefined}
       data-component="vxs-plan-file"
       title={props.file.path}
-      onClick={() => props.onOpen?.()}
+      onClick={props.onOpen}
     >
       <span aria-hidden="true" data-slot="glyph">
         <FileGlyph />
