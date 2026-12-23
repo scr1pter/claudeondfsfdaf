@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Session } from "@vectordevai/sdk/v2/client"
-import { listRows, orderProjects, type TreeSession } from "./model"
+import { listRows, orderProjects, projectCounts, type TreeSession } from "./model"
 import { createPointed } from "./pointed"
 import { dropActive, mergeFolder, mergeOlder, mergeUpdate, readPages } from "./read-sessions"
 
@@ -182,6 +182,30 @@ describe("archived rows in the list", () => {
     ]
     expect(ids(sessions, false).toSorted()).toEqual(["asks", "open"])
     expect(ids(sessions, true)).toEqual([...ids(sessions, false), "parent"])
+  })
+
+  test("a helper of an archived session is left out unless it asks for attention or is open", () => {
+    const sessions = [
+      row("parent", 0, { archived: true }),
+      row("ready", 0, { parentID: "parent", archivedAbove: true, files: 2 }),
+      row("runs", 0, { parentID: "parent", archivedAbove: true, working: true }),
+      // The one above it is left out, so it is a row of its own.
+      row("asks", 0, { parentID: "ready", archivedAbove: true, asks: "Wants to run ls" }),
+      row("open", 0),
+    ]
+    expect(ids(sessions, false).toSorted()).toEqual(["asks", "open", "runs"])
+    expect(ids(sessions, true)).toEqual([...ids(sessions, false), "parent"])
+    const selected = listRows(sessions, { ...input, selected: "ready" })
+    expect(selected.rows.map((item) => `${item.level}:${item.id}`).toSorted()).toEqual([
+      "0:open",
+      "0:ready",
+      "0:runs",
+      "1:asks",
+    ])
+    expect(selected.more).toBe(0)
+    // Ready to review, but left out: the repository does not count it.
+    expect(projectCounts([sessions[0]!, sessions[1]!])).toEqual({ active: 0, needs: 0, running: 0 })
+    expect(projectCounts(sessions)).toEqual({ active: 2, needs: 1, running: 1 })
   })
 
   test("one just out of the archive is listed however old it is, and not counted as folded away", () => {

@@ -16,6 +16,8 @@ export type TreeSession = {
   created: number
   updated: number
   archived?: boolean
+  /** A session it helps is archived. Such a helper is listed only while it asks for attention or is open. */
+  archivedAbove?: boolean
   additions?: number
   deletions?: number
   /** Files the session changed. A finished session that changed something is ready to review. */
@@ -164,10 +166,17 @@ export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state
 const newestFirst = (a: TreeSession, b: TreeSession) => b.created - a.created || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
 const oldestFirst = (a: TreeSession, b: TreeSession) => -newestFirst(a, b)
 
-/** The sessions with no parent among these. An archived parent lists nothing under it, so it does not count as one. */
-function rootsOf(sessions: readonly TreeSession[]) {
-  const ids = new Set(sessions.filter((item) => !item.archived).map((item) => item.id))
-  return sessions.filter((item) => !item.parentID || !ids.has(item.parentID))
+/**
+ * The sessions with no parent among these. An archived parent lists nothing under it, so it does not count as one, and
+ * its helpers are left out: they have no Archive of their own. One that asks for attention or is open is not.
+ */
+function rootsOf(sessions: readonly TreeSession[], selected?: string) {
+  const kept = sessions.filter(
+    (item) =>
+      !item.archivedAbove || item.id === selected || isAttention(rowState(item), item.unread === true),
+  )
+  const ids = new Set(kept.filter((item) => !item.archived).map((item) => item.id))
+  return kept.filter((item) => !item.parentID || !ids.has(item.parentID))
 }
 
 /** Every session under `rootID` (children of children included), oldest first, without the branches in `skip`. */
@@ -218,7 +227,7 @@ export type ListInput = RowInput & {
  * are folded away.
  */
 export function listRows(sessions: readonly TreeSession[], input: ListInput) {
-  const roots = rootsOf(sessions).sort(newestFirst)
+  const roots = rootsOf(sessions, input.selected).sort(newestFirst)
   const open = roots.filter((item) => !item.archived)
   const recent = new Set(
     open
@@ -320,7 +329,7 @@ export function groupRows(sessions: readonly TreeSession[], input: ListInput & {
     sections.set(key, [...(sections.get(key) ?? []), row])
     return key
   }, undefined)
-  const moved = rootsOf(sessions).filter((item) => input.live?.has(item.id))
+  const moved = rootsOf(sessions, input.selected).filter((item) => input.live?.has(item.id))
   const order: readonly string[] = input.group === "status" ? STATUS_ORDER : RECENT_ORDER
   return order.flatMap((key) => {
     const rows = sections.get(key) ?? []

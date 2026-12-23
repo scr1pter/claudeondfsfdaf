@@ -295,6 +295,27 @@ test("a helper's row has no Archive: archived, it could not be found again", asy
   await expect(page.getByRole("menu").getByRole("menuitem").last()).toHaveText("Copy session link")
 })
 
+test("the helpers of an archived session leave with it, but one that runs", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const listed = (id: string) => page.locator(`[data-vxs-key="${id}"]`)
+  await expect(listed("ses_hands_review")).toHaveCount(1)
+  // Another window archives it while a helper still works; that one updates, then ends.
+  server.archive("ses_recheck")
+  server.tell("session.status", { sessionID: "ses_recheck", status: { type: "idle" } })
+  await expect(row(page, "ses_recheck")).toHaveAttribute("data-state", "archived")
+  await expect(listed("ses_hands_review")).toHaveCount(0)
+  await expect(listed("ses_swarm2")).toHaveCount(1)
+  // Also in a window that opens later: the session above it is in no list.
+  await page.reload()
+  await expect(row(page, RELEASE.id)).toHaveCount(1)
+  for (const id of ["ses_swarm2", "ses_hands_review"]) server.helper(id)
+  await expect(listed("ses_swarm2")).toHaveCount(1)
+  await expect(listed("ses_hands_review")).toHaveCount(0)
+  server.tell("session.status", { sessionID: "ses_swarm2", status: { type: "idle" } })
+  await expect(listed("ses_swarm2")).toHaveCount(0)
+})
+
 test("an open archived session that updates does not inflate Show N more", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)

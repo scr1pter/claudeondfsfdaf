@@ -131,6 +131,15 @@ export function useTree(options: { archived?: boolean } = {}) {
   // A sample group's open state; a repository's own lives in the layout's project list.
   const [closed, setClosed] = createSignal<string[]>([])
 
+  /** The session above this one. The tree's own copy is gone after the sidebar was closed; the session store's stays. */
+  const parentOf = (session: Session) =>
+    session.parentID ? (read[session.parentID] ?? serverSync().session.get(session.parentID)) : undefined
+  const archivedAbove = (session: Session, seen: readonly string[] = []): boolean => {
+    const parent = parentOf(session)
+    if (!parent || seen.includes(parent.id)) return false
+    return !!parent.time.archived || archivedAbove(parent, [...seen, parent.id])
+  }
+
   const entry = (session: Session, directory: string): TreeSession => {
     const sync = serverSync()
     const ask = sync.session.data.permission[session.id]?.find((item) => !permission.autoResponds(item, directory))
@@ -142,6 +151,7 @@ export function useTree(options: { archived?: boolean } = {}) {
       title: session.title,
       parentID: session.parentID,
       archived: !!session.time.archived,
+      archivedAbove: archivedAbove(session),
       created: session.time.created,
       updated: session.time.updated ?? session.time.created,
       additions: session.summary?.additions,
@@ -434,6 +444,18 @@ export function useTree(options: { archived?: boolean } = {}) {
 
   const everySession = createMemo(() => projects().flatMap((group) => group.sessions))
   const byID = createMemo(() => new Map(everySession().map((item) => [item.id, item])))
+  // A helper can be listed before the session above it was ever read, as after a reload when that one is archived.
+  const looked = new Set<string>()
+  createEffect(() => {
+    const { session } = serverSync()
+    everySession()
+      .flatMap((item) => (item.parentID && !byID().has(item.parentID) ? [item.parentID] : []))
+      .filter((id) => !session.get(id) && !looked.has(id))
+      .forEach((id) => {
+        looked.add(id)
+        void session.resolve(id).catch(() => {})
+      })
+  })
   const isArchived = (id: string) => byID().get(id)?.archived === true
   const [running, setRunning] = createSignal<ReadonlySet<string>>(new Set())
   const pointed = createPointed(isArchived)

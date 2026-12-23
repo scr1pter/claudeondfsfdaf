@@ -89,6 +89,11 @@ export function archiveServer() {
       if (type === "question.asked") questions.push(properties)
       send(type, projects[0]!.directory, properties)
     },
+    /** A helper says something of itself, which puts it in the app's list. */
+    helper: (id: string) => {
+      const info = (setup.mock.sessions as unknown as Info[]).find((row) => row.id === id)!
+      send("session.updated", info.directory, { sessionID: id, info: { ...info, time: { ...info.time } } })
+    },
     forget: (id: string) => sessions.delete(id),
     reconnected: () => send("server.connected", "global", {}),
     async install(page: Page, baseURL: string) {
