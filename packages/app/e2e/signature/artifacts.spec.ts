@@ -1,0 +1,304 @@
+// The Artifacts pane (U45): the list and its filters, the preview and its pager, the keyboard, what is asked of the
+// engine, sharing, the person's own names and removals, and that nothing of it exists with the flag off.
+// Run: bunx playwright test e2e/signature/artifacts.spec.ts (CI only).
+import { expect, test, type Page, type Request } from "@playwright/test"
+import scenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, STACK_ID } from "../tools/signature-scenarios/artifacts"
+import { installScenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
+
+type Options = Parameters<typeof scenario>[0] & { on?: boolean; kept?: boolean }
+
+async function open(page: Page, options: Options = {}, routes?: () => Promise<unknown>) {
+  const setup = scenario(options)
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // After the scenario's, so these answer first.
+  await routes?.()
+  await seedSignature(page, {
+    on: options.on,
+    storage: {
+      ...setup.storage,
+      // `kept` leaves what an earlier visit stored, for the test that reloads.
+      ...(options.kept
+        ? {}
+        : { [ARTIFACTS_KEY]: JSON.stringify({ titles: RENAMES, hidden: HIDDEN, scope: "project", type: "all" }) }),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const pane = (page: Page) => page.locator('[data-vxs-screen="artifacts"]')
+const rows = (page: Page) => pane(page).locator("[data-artifact]")
+const row = (page: Page, name: RegExp) => pane(page).getByRole("button", { name })
+
+async function openPane(page: Page) {
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitemradio", { name: /^Artifacts/ }).click()
+  await expect(pane(page)).toBeVisible()
+}
+
+function watch(page: Page, pattern: RegExp) {
+  const seen: string[] = []
+  page.on("request", (request: Request) => {
+    if (pattern.test(request.url()) && ["fetch", "xhr"].includes(request.resourceType())) seen.push(request.url())
+  })
+  return seen
+}
+
+test("scope, type and text filters narrow the list, and Clear filter brings it back", async ({ page }) => {
+  await open(page)
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(7)
+  await pane(page).getByRole("button", { name: "This session", exact: true }).click()
+  await expect(rows(page)).toHaveCount(4)
+  await pane(page).getByRole("button", { name: "This project", exact: true }).click()
+
+  await pane(page).getByRole("button", { name: "Type: All types" }).click()
+  const menu = page.getByRole("menu", { name: "Filter by type" })
+  await expect(menu.getByRole("menuitemradio")).toHaveText([
+    "All types7",
+    "Pages1",
+    "Documents1",
+    "Diagrams1",
+    "Reports1",
+    "Screenshots3",
+  ])
+  await menu.getByRole("menuitemradio", { name: /^Screenshots/ }).click()
+  await expect(rows(page)).toHaveCount(3)
+
+  await pane(page).getByRole("button", { name: "Filter artifacts" }).click()
+  const field = pane(page).getByRole("textbox", { name: "Filter artifacts" })
+  await expect(field).toBeFocused()
+  await field.fill("tablet")
+  await expect(rows(page)).toHaveCount(1)
+  await field.fill("no such thing")
+  await expect(pane(page).getByText("No artifacts match")).toBeVisible()
+  await pane(page).getByRole("button", { name: "Clear filter" }).click()
+  await expect(rows(page)).toHaveCount(7)
+})
+
+test("a session's rows fold under its head", async ({ page }) => {
+  await open(page)
+  await openPane(page)
+  const head = pane(page).getByRole("button", { name: /^Check the Codium page at tablet width/ })
+  await expect(head).toHaveAttribute("aria-expanded", "true")
+  await head.click()
+  await expect(head).toHaveAttribute("aria-expanded", "false")
+  await expect(rows(page)).toHaveCount(5)
+})
+
+test("the pager follows the filtered list and wraps; Esc goes back to the row, and only then closes the panel", async ({
+  page,
+}) => {
+  await open(page)
+  await openPane(page)
+  await row(page, /^Page: Plan cards/).focus()
+  await page.keyboard.press("Enter")
+  await expect(pane(page).getByRole("button", { name: "Back to Artifacts" })).toBeFocused()
+  await expect(pane(page).getByText("1/7")).toBeVisible()
+  await pane(page).getByRole("button", { name: "Previous artifact" }).click()
+  await expect(pane(page).getByText("7/7")).toBeVisible()
+  await expect(pane(page).getByRole("article", { name: "What people ask about Codium" })).toBeVisible()
+  await pane(page).getByRole("button", { name: "Next artifact" }).click()
+  await expect(pane(page).getByText("1/7")).toBeVisible()
+
+  // A menu takes its own Esc.
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await expect(page.getByRole("menu", { name: "Artifact actions" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu", { name: "Artifact actions" })).toBeHidden()
+  await expect(pane(page).getByText("1/7")).toBeVisible()
+
+  await page.keyboard.press("Escape")
+  await expect(row(page, /^Page: Plan cards/)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.locator("#review-panel:not([inert])")).toHaveCount(0)
+})
+
+test("a file known to be too big, or gone, is never read", async ({ page }) => {
+  const asked = watch(page, /\/file\/content/)
+  await open(page, {}, () =>
+    page.route(/\/artifact(?:\?|$)/, (route) => {
+      const file = (path: string, source: object) => ({
+        id: `file:ses_other:${path}`,
+        kind: "document",
+        title: path,
+        detail: path,
+        sessionID: "ses_other",
+        messageID: "msg_1",
+        partID: "prt_1",
+        created: 1,
+        updated: 1,
+        source: { type: "file", path, ...source },
+      })
+      return route.fulfill({
+        json: {
+          sessions: [{ id: "ses_other", title: "Another", updated: 1 }],
+          more: false,
+          items: [file("big.md", { exists: true, size: 6_000_000 }), file("gone.md", { exists: false })],
+        },
+      })
+    }),
+  )
+  await openPane(page)
+  await row(page, /^Document: big\.md/).click()
+  await expect(pane(page).getByText("This file is too big to preview.")).toBeVisible()
+  await expect(pane(page).getByRole("button", { name: "Download" }).last()).toBeEnabled()
+  await pane(page).getByRole("button", { name: "Next artifact" }).click()
+  await expect(pane(page).getByText("This file isn’t in the project any more.")).toBeVisible()
+  await expect(pane(page).getByRole("button", { name: "Open", exact: true })).toBeDisabled()
+  expect(asked.filter((url) => /big|gone/.test(url))).toEqual([])
+})
+
+test("Copy share link opens the share dialog for a private session and copies the message's link for a public one", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => void Object.assign(window, { copied: text }) },
+    })
+  })
+  const shared = { on: false }
+  await open(page, {}, async () => {
+    await page.route(new RegExp(`/session/${STACK_ID}(?:\\?|$)`), async (route) => {
+      if (!shared.on) return route.fallback()
+      return route.fulfill({ json: { id: STACK_ID, share: { url: "https://share.example/s/abc" } } })
+    })
+    await page.route(/\/share\/preview(?:\?|$)/, (route) =>
+      route.fulfill({ json: { messages: [{ id: "msg_3000_stack_user" }, { id: "msg_3001_stack_assistant" }] } }),
+    )
+  })
+  await openPane(page)
+  await row(page, /^Page: Plan cards/).click()
+  await pane(page).getByRole("button", { name: "Copy share link" }).click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  expect(await page.evaluate(() => Reflect.get(window, "copied"))).toBeUndefined()
+
+  shared.on = true
+  await pane(page).getByRole("button", { name: "Copy share link" }).click()
+  await expect(pane(page).getByRole("status").filter({ hasText: "Link copied" })).toBeVisible()
+  expect(await page.evaluate(() => Reflect.get(window, "copied"))).toBe("https://share.example/s/abc#message-2")
+})
+
+test("Rename and Delete change this list only, and last over a reload", async ({ page }) => {
+  const writes: string[] = []
+  page.on("request", (request) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()) && /\/file/.test(request.url()))
+      writes.push(request.url())
+  })
+  await open(page, { kept: true })
+  await openPane(page)
+  await row(page, /^Document: Tablet check notes/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Rename…" }).click()
+  await page.getByRole("dialog").getByRole("textbox", { name: "Title" }).fill("My notes")
+  await page.keyboard.press("Enter")
+  await expect(pane(page).getByText("My notes", { exact: true })).toBeVisible()
+  await pane(page).getByRole("button", { name: "Next artifact" }).click()
+  await pane(page).getByRole("button", { name: "Previous artifact" }).click()
+  await pane(page).getByRole("button", { name: "Back to Artifacts" }).click()
+
+  await row(page, /^Screenshot: Before/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Delete…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Delete from Artifacts?" })
+  await expect(dialog).toContainText("The file and the chat stay as they are.")
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+  await expect(row(page, /^Screenshot: Before/)).toHaveCount(0)
+  expect(writes).toEqual([])
+
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  if (!(await pane(page).isVisible())) await openPane(page)
+  await expect(row(page, /^Document: My notes/)).toBeVisible()
+  await expect(row(page, /^Screenshot: Before/)).toHaveCount(0)
+})
+
+test("an engine without the list shows this session only, with no scope control", async ({ page }) => {
+  await open(page, { route: "missing" })
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(4)
+  await expect(pane(page).getByRole("group", { name: "Scope" })).toHaveCount(0)
+})
+
+test("a failed list keeps this session's rows and tries again", async ({ page }) => {
+  const down = { on: true }
+  await open(page, {}, () =>
+    page.route(/\/artifact(?:\?|$)/, (route) => (down.on ? route.fulfill({ status: 500, json: {} }) : route.fallback())),
+  )
+  await openPane(page)
+  await expect(pane(page).getByText("Couldn’t load the other sessions.")).toBeVisible()
+  await expect(rows(page)).toHaveCount(4)
+  down.on = false
+  await pane(page).getByRole("button", { name: "Try again" }).click()
+  await expect(rows(page)).toHaveCount(7)
+})
+
+test("a page file is drawn by the desktop app, and shows its source in a browser window", async ({ page }) => {
+  const html = "<title>Plan</title><script>window.parent.hacked = 1</script><h1>Plan</h1>"
+  const setup = () =>
+    page.route(/\/artifact(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: "file:ses_other:plan.html",
+              kind: "page",
+              title: "plan.html",
+              detail: "plan.html",
+              sessionID: "ses_other",
+              messageID: "msg_1",
+              partID: "prt_1",
+              created: 1,
+              updated: 1,
+              source: { type: "file", path: "plan.html", exists: true, size: html.length },
+            },
+          ],
+          sessions: [{ id: "ses_other", title: "Another", updated: 1 }],
+          more: false,
+        },
+      }),
+    )
+  await open(page, {}, async () => {
+    await setup()
+    await page.route(/\/file\/content/, (route) =>
+      route.request().url().includes("plan.html")
+        ? route.fulfill({ json: { type: "text", content: html } })
+        : route.fallback(),
+    )
+  })
+  await openPane(page)
+  // The page's own title, once its text is there.
+  await row(page, /^Page: Plan,/).click()
+  await expect(pane(page).getByText("Page previews need the Vector desktop app.")).toBeVisible()
+  await expect(pane(page).locator("pre")).toHaveText(html)
+  await expect(pane(page).locator("iframe, webview, object, embed")).toHaveCount(0)
+  expect(await page.evaluate(() => Reflect.get(window, "hacked"))).toBeUndefined()
+})
+
+test("with nothing made yet the pane says so", async ({ page }) => {
+  await open(page, { empty: true })
+  await openPane(page)
+  await expect(pane(page).getByText("Nothing to look at yet")).toBeVisible()
+})
+
+test("a written file's row in the chat opens it in the pane", async ({ page }) => {
+  await open(page)
+  const button = page.locator('[data-vxs-part="chat-artifact"]').getByRole("button", { name: "Open in Artifacts" })
+  await button.last().focus()
+  await page.keyboard.press("Enter")
+  await expect(pane(page).getByRole("img", { name: "Card breakpoints" })).toBeVisible()
+})
+
+test("flag off: no pane, no button in the chat, no request", async ({ page }) => {
+  const asked = watch(page, /\/artifact(?:\?|$)/)
+  await open(page, { on: false })
+  await expect(page.getByText("The cards now stack in one column", { exact: false })).toBeVisible()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(page.locator('[data-vxs-part="chat-artifact"]')).toHaveCount(0)
+  expect(asked).toEqual([])
+})
