@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import type { Artifact } from "@vectordevai/schema/artifact"
 import { createVectorClient, type Part } from "@vectordevai/sdk/v2/client"
-import { createBodyLoader, isPlainMarkdown, MAX_MARKDOWN, MAX_PREVIEW } from "./artifact-body"
+import { createBodyLoader, MAX_PREVIEW, MAX_TEXT } from "./artifact-body"
 import type { CaptureInput, CaptureResult } from "./page-assets"
 
 const PNG = "data:image/png;base64,AAAA"
@@ -107,12 +107,11 @@ describe("files", () => {
     expect(await read("# slow")).toEqual({ type: "source", text: "# slow" })
   })
 
-  test("very long Markdown shows as text", async () => {
-    const long = "a".repeat(MAX_MARKDOWN + 1)
-    expect(await setup(() => ({ type: "text", content: long })).load(doc("a.md"))).toEqual({
-      type: "source",
-      text: long,
-    })
+  test("very long Markdown shows as text, and very long text not at all", async () => {
+    const read = (content: string) => setup(() => ({ type: "text", content })).load(doc("a.md"))
+    const long = "a".repeat(300 * 1024)
+    expect(await read(long)).toEqual({ type: "source", text: long })
+    expect(await read("a".repeat(MAX_TEXT + 1))).toEqual({ type: "none", reason: "large" })
   })
 })
 
@@ -210,13 +209,4 @@ test("a downloaded file is only ever bytes to save", async () => {
   const blob = await it.loader.file("a.html")
   expect(blob.type).toBe("application/octet-stream")
   expect(await blob.text()).toBe("<script>1</script>")
-})
-
-test("Markdown whose HTML would hold up the window shows as text", () => {
-  expect(isPlainMarkdown('# Notes\n\n<div style="color:red">a</div> a < b\n')).toBe(true)
-  expect(isPlainMarkdown("a filter and a mask, with no HTML")).toBe(true)
-  expect(isPlainMarkdown(`<div>\n${"<img ".repeat(5_000)}`)).toBe(false)
-  expect(isPlainMarkdown("<b></p>".repeat(5_000))).toBe(false)
-  expect(isPlainMarkdown('<div style="filter:blur(90px)">a</div>')).toBe(false)
-  expect(isPlainMarkdown('<div style="fil\\74 er:blur(90px)">a</div>')).toBe(false)
 })

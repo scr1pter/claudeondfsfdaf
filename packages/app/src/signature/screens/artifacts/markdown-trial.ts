@@ -1,6 +1,7 @@
 import TrialWorkerUrl from "./markdown-trial.worker.ts?worker&url"
 
 const LIMIT = 700
+const STOP = 2_000
 const START = 10_000
 
 /**
@@ -15,14 +16,16 @@ export function readsQuickly(text: string, signal: AbortSignal) {
       worker.terminate()
       resolve(quick)
     }
-    const timer = { id: setTimeout(() => end(false), START) }
+    // When the window itself was busy, the worker's answer is already waiting behind this timer: it goes first.
+    const stop = (after: number) => setTimeout(() => (timer.id = setTimeout(() => end(false), 50)), after)
+    const timer = { id: stop(START) }
     signal.addEventListener("abort", () => end(false), { once: true })
     worker.onerror = () => end(false)
-    worker.onmessage = (event: MessageEvent<string>) => {
-      if (event.data === "done") return end(true)
-      // Counted from here: starting the worker is not the text's doing.
+    worker.onmessage = (event: MessageEvent<"ready" | number>) => {
+      // The worker's own time: how busy the window is says nothing about the text.
+      if (event.data !== "ready") return end(event.data <= LIMIT)
       clearTimeout(timer.id)
-      timer.id = setTimeout(() => end(false), LIMIT)
+      timer.id = stop(STOP)
       worker.postMessage(text)
     }
   })

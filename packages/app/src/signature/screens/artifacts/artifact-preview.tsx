@@ -240,7 +240,7 @@ export function ArtifactPreview(props: {
           body={body()}
           onDownload={() => props.actions.download(props.item)}
           onRetry={() => setTries((count) => count + 1)}
-          onCite={(source) => props.actions.sources(props.item, source)}
+          onCite={(source) => props.actions.reaches() && props.actions.sources(props.item, source)}
         />
       </div>
     </>

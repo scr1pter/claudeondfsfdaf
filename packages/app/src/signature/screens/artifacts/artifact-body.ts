@@ -3,6 +3,7 @@
 import type { Artifact } from "@vectordevai/schema/artifact"
 import type { MemoryResearchDetail, Part, VectorClient } from "@vectordevai/sdk/v2/client"
 import { captureApi, capturePageInput, toBase64, type CaptureInput, type FileContent } from "./page-assets"
+import { isPlainMarkdown } from "./plain-markdown"
 import { extension, isPlainSvg, titleOf } from "./artifacts-model"
 
 export type Body =
@@ -14,24 +15,8 @@ export type Body =
   | { type: "none"; reason: "missing" | "large" | "pdf" | "offline" | "unavailable" }
 
 export const MAX_PREVIEW = 5 * 1024 * 1024
-/** Longer Markdown shows as text. */
-export const MAX_MARKDOWN = 256 * 1024
-const MAX_TAGS = 400
-const MAX_MATH = 200
-
-/**
- * Whether the HTML and the mathematics in this Markdown may be drawn in this window. Cleaning HTML takes time that grows
- * with the square of its tags, and a style on one can ask for effects that take the window minutes. The Markdown itself
- * is tried out first (markdown-trial.ts).
- */
-export function isPlainMarkdown(text: string) {
-  if (text.length > MAX_MARKDOWN) return false
-  if ((text.match(/\\[([]|\$\$/g)?.length ?? 0) > MAX_MATH) return false
-  const tags = text.match(/<\s{0,20}[a-z/!?]/gi)?.length ?? 0
-  if (tags > MAX_TAGS) return false
-  return tags === 0 || !/style\s{0,20}=/i.test(text) || !/filter|mask|shadow|clip|blend|animation|&#|\\/i.test(text)
-}
-
+/** Longer text is offered as a download: laying out more lines than this holds up the window. */
+export const MAX_TEXT = 1024 * 1024
 const KEEP = 30
 const AT_ONCE = 4
 
@@ -60,6 +45,7 @@ export function createBodyLoader(source: BodySource) {
   const kept = new Map<string, Body>()
   const running = new Map<string, { promise: Promise<Body>; abort: AbortController; users: number }>()
   const slots = { free: AT_ONCE, waiting: [] as (() => void)[] }
+  const tried = new Map<string, string>()
   // Pages with the same content are drawn once.
   const drawn = new Map<string, Body>()
 
@@ -136,15 +122,18 @@ export function createBodyLoader(source: BodySource) {
     source.text(item, content.content)
     if (item.kind === "page") return page(path, content.content, signal)
     if (type === "md" && isPlainMarkdown(content.content)) {
-      const quick = await source.readsQuickly(content.content, signal)
+      // The row and the preview both read a file; the same text needs one trial.
+      const quick = tried.get(path) === content.content || (await source.readsQuickly(content.content, signal))
       signal.throwIfAborted()
+      if (quick) tried.set(path, content.content)
+      if (tried.size > KEEP) tried.delete(tried.keys().next().value ?? "")
       if (quick) return { type: "markdown", text: content.content }
     }
-    return { type: "source", text: content.content }
+    return sourceBody(content.content)
   }
 
   const page = async (path: string, html: string, signal: AbortSignal): Promise<Body> => {
-    if (!captureApi()) return { type: "source", text: html, reason: "desktop" }
+    if (!captureApi()) return sourceBody(html, "desktop")
     const input = await capturePageInput({
       path,
       html,
@@ -160,13 +149,12 @@ export function createBodyLoader(source: BodySource) {
   /** The desktop's picture of a page or a diagram, or its text where there is none. */
   const drawnPage = async (input: CaptureInput, text: string): Promise<Body> => {
     const capture = captureApi()
-    if (!capture) return { type: "source", text, reason: "desktop" }
+    if (!capture) return sourceBody(text, "desktop")
     const key = await digest(JSON.stringify(input))
     const before = drawn.get(key)
     if (before) return before
     const result = await capture(input).catch(() => ({ ok: false as const }))
-    if (!result.ok || !result.png.startsWith("data:image/png;base64,"))
-      return { type: "source", text, reason: "failed" }
+    if (!result.ok || !result.png.startsWith("data:image/png;base64,")) return sourceBody(text, "failed")
     const body: Body = { type: "image", url: result.png }
     drawn.set(key, body)
     const oldest = drawn.keys().next().value
@@ -245,6 +233,11 @@ export function createBodyLoader(source: BodySource) {
       return new Blob([bytes], { type: "application/octet-stream" })
     },
   }
+}
+
+function sourceBody(text: string, reason?: "failed" | "desktop"): Body {
+  if (text.length > MAX_TEXT) return { type: "none", reason: "large" }
+  return reason ? { type: "source", text, reason } : { type: "source", text }
 }
 
 function textOf(content: FileContent) {
