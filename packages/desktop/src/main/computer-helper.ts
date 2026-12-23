@@ -113,7 +113,7 @@ export function createHelperClient(
         (key) =>
           !(
             "ok" in value && value.ok === false
-              ? ["id", "ok", "code", "error", "restart"]
+              ? ["id", "ok", "code", "error", "restart", "reason"]
               : ["id", "ok", "state", "mouse", "keyboard", "lost"]
           ).includes(key),
       )
@@ -401,8 +401,10 @@ export function spawnHelper(executable: string, args: readonly string[], platfor
   }
 }
 
-// What a helper that cannot recover may still be asked: to let go, to stay paused, and what it knows.
+// What a helper that cannot recover may still be asked: to let go, to stay paused, and what it knows. The app list
+// is a plain read: typing in a search field must never cost a fresh process.
 const BROKEN_OPS = new Set<Computer.HelperOpName>([
+  "apps.list",
   "hello",
   "heartbeat",
   "cancel",
@@ -430,8 +432,6 @@ export class ComputerHelper implements HelperClient {
   private active = false
   private needsResume = false
   private broken = false
-  /** The process that knows only the plain setup status. */
-  private plain?: HelperClient
   private readonly breaks = new Set<() => void>()
   private generation = 0
   private launches = 0
@@ -657,15 +657,14 @@ export class ComputerHelper implements HelperClient {
   /** Reads the check with its cause. Only a broken listener needs a fresh process; the cause goes no further. */
   private async setupStatus(client: HelperClient, timeoutMs?: number) {
     const plain = () => client.request<Computer.InputSetupStatus>("input.setup", { action: "status" }, timeoutMs)
-    if (this.options.platform !== "win32" || this.plain === client) return plain()
+    if (this.options.platform !== "win32") return plain()
     const read = await client
       .request<
-        Computer.InputSetupStatus & { lost?: string }
+        Computer.InputSetupStatus & { lost?: unknown }
       >("input.setup", { action: "status", detail: true }, timeoutMs)
       .catch((error) => {
-        // A helper that does not know the word refuses the request; it is asked the old way from then on.
+        // A helper that does not know the word refuses the request; it is asked the old way.
         if (this.broken || !(error instanceof ComputerError) || error.code !== "failed") throw error
-        this.plain = client
         return plain()
       })
     if ("lost" in read && read.lost === "listener_lost") this.breakdown(client)

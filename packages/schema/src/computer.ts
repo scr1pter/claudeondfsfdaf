@@ -1400,8 +1400,9 @@ export const InputSetupStatus = Schema.Struct({
   )
   .annotate({ identifier: "Computer.InputSetupStatus" })
 
-/** The helper's own answer. With `detail` it names why the check was lost; "listener_lost" needs a fresh helper. */
-const InputSetupReply = Schema.Struct({ ...InputSetupStatus.fields, lost: optional(Bounded(64)) }).check(
+/** The helper's own answer. With `detail` it names why the check was lost; "listener_lost" needs a fresh helper and
+ * any other value, known or not, asks only for the check. */
+const InputSetupReply = Schema.Struct({ ...InputSetupStatus.fields, lost: optional(Schema.Unknown) }).check(
   Schema.makeFilter((value) => value.state !== "ready" || (value.mouse && value.keyboard), {
     expected: "ready only after both raw input classes have calibrated",
   }),

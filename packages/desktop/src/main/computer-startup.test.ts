@@ -709,6 +709,22 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect((await runtime.service.apps()).length).toBeGreaterThan(0)
   })
 
+  test("the app list keeps working beside a listener that never starts, without another helper", async () => {
+    const f = setup({ prefs: { enabled: true, consentedAt: 1 } })
+    const runtime = await f.start()
+    await runtime.service.apps()
+    f.fake.control({ type: "input_setup_lost", lost: "listener_lost" })
+    for (let i = 0; i < 6; i++) {
+      expect(await runtime.service.inputSetup!("status").catch(() => ({ state: "unavailable" }))).toMatchObject({
+        state: "unavailable",
+      })
+      expect((await runtime.service.apps()).length).toBeGreaterThan(0)
+    }
+    expect(f.fakes).toHaveLength(1)
+    expect(await runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+    expect(f.fakes).toHaveLength(2)
+  })
+
   test("what a notification asks for waits until a window takes it, once and only for a short time", async () => {
     const clock = { now: 1_000 }
     const f = setup({ now: () => clock.now, setup: () => true })

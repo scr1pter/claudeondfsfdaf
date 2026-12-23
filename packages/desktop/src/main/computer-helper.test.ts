@@ -121,6 +121,7 @@ function clientFixture(options: FakeOptions = {}) {
 
 function supervisor(
   input: {
+    platform?: "darwin" | "win32"
     fake?: FakeOptions
     changeHello?: (value: Record<string, unknown>) => unknown
     check?: (executable: string) => Promise<void>
@@ -133,7 +134,7 @@ function supervisor(
   const spawns: { executable: string; args: readonly string[]; platform: string }[] = []
   const checked: string[] = []
   const helper = new ComputerHelper({
-    platform: "darwin",
+    platform: input.platform ?? "darwin",
     channel: "beta",
     packaged: true,
     appPath: path.join(path.sep, "Applications", "Vector Beta.app"),
@@ -555,6 +556,73 @@ describe("helper supervisor", () => {
       const presses = fixture.connections.flatMap((item) => item.requests.filter(({ op }) => op === "input.key"))
       expect(presses).toHaveLength(1)
     }
+  })
+
+  // Answers `input.setup` by hand, as a Windows helper of any age could.
+  async function setupReader(platform: "darwin" | "win32" = "win32") {
+    const fixture = supervisor({
+      platform,
+      fake: { platform: platform === "win32" ? "windows" : "macos" },
+      configure: (connection) => void connection.ignore.add("input.setup"),
+    })
+    const broken: string[] = []
+    fixture.helper.onBroken(() => broken.push("broken"))
+    await fixture.helper.start()
+    const read = async (...answers: Record<string, unknown>[]) => {
+      const connection = fixture.connections.at(-1)!
+      const from = connection.requests.length
+      const result = fixture.helper.request("input.setup", { action: "status" }).catch((error) => error)
+      for (const [index, answer] of answers.entries()) {
+        await flush()
+        connection.inject({ id: connection.requests[from + index]!.id, ...answer })
+      }
+      return { result: await result, asked: connection.requests.slice(from).map(({ id, op, ...args }) => args) }
+    }
+    return { ...fixture, broken, read }
+  }
+  const LOST = { ok: true, state: "unavailable", mouse: false, keyboard: false }
+  const PLAIN = { state: "unavailable", mouse: false, keyboard: false }
+  const STATUS = { action: "status" }
+  const DETAIL = { action: "status", detail: true }
+
+  test("a refused cause is asked the old way, and a passing failure does not hide a broken listener", async () => {
+    const { read, broken, spawns } = await setupReader()
+    expect(await read({ ok: false, code: "failed", error: "Synthetic refusal." }, LOST)).toEqual({
+      result: PLAIN,
+      asked: [DETAIL, STATUS],
+    })
+    expect(broken).toEqual([])
+    expect(await read({ ...LOST, lost: "listener_lost" })).toEqual({ result: PLAIN, asked: [DETAIL] })
+    expect(broken).toEqual(["broken"])
+    expect(spawns).toHaveLength(1)
+  })
+
+  test("no unknown cause or extra reason ends the helper, and only Windows is asked", async () => {
+    const { read, broken, connections } = await setupReader()
+    for (const lost of ["device_changed", "a_new_word", "x".repeat(65), null, 7])
+      expect((await read({ ...LOST, lost })).result).toEqual(PLAIN)
+    expect(
+      (await read({ ok: false, code: "unavailable", error: "Synthetic refusal.", reason: "a_new_word" })).result,
+    ).toMatchObject({ code: "unavailable" })
+    expect(broken).toEqual([])
+    expect(connections[0]!.state).toMatchObject({ kills: 0 })
+    const mac = await setupReader("darwin")
+    expect((await mac.read(LOST)).asked).toEqual([STATUS])
+  })
+
+  test("a late answer from a retired helper never marks its replacement as broken", async () => {
+    const { helper, connections, broken } = await setupReader()
+    const read = helper.request("input.setup", { action: "status" }).catch((error) => error)
+    await flush()
+    const old = connections[0]!
+    const id = old.requests.at(-1)!.id
+    const fresh = helper.refreshPermissions()
+    old.inject({ id, ...LOST, lost: "listener_lost" })
+    await fresh
+    old.inject({ id, ...LOST, lost: "listener_lost" })
+    expect(await read).not.toMatchObject({ state: "ready" })
+    expect(broken).toEqual([])
+    await expect(helper.request("permissions.status")).resolves.toBeDefined()
   })
 
   test("a fresh helper after a broken one uses the same launch budget", async () => {

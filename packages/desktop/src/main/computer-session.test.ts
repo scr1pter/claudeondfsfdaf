@@ -1028,6 +1028,23 @@ describe("pause, physical presence and power", () => {
     expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
   })
 
+  test("a helper that breaks while Resume is under way keeps the task paused and says why", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    await flush()
+    const ending = Promise.withResolvers<void>()
+    fake.state.endWait = ending.promise
+    const resumed = fake.session.resume().catch((error) => error)
+    await flush()
+    fake.state.breakHelper!()
+    ending.resolve()
+    expect(await resumed).toBeInstanceOf(Error)
+    expect(fake.session.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    expect(fake.state.begins).toHaveLength(1)
+  })
+
   test("recover replaces the broken helper and stays paused", async () => {
     const fake = fixture()
     const scope = await fake.acquire()

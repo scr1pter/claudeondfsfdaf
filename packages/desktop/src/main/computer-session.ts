@@ -1002,8 +1002,10 @@ export function createComputerSession(input: {
     run.inputAlive = false
     // Paused in this same turn, so the uncertain action ends as "paused" and its screenshot and references go.
     state.current = { ...state.current, problem: "helper_restart" }
-    if (state.current.phase === "paused") show(run)
-    else void pause("helper")
+    if (state.current.phase !== "paused") return void pause("helper")
+    // A Resume already under way ends here, so that it cannot clear the reason.
+    advance(run)
+    show(run)
   })
 
   return {

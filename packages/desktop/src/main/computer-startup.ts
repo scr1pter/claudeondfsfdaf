@@ -1245,7 +1245,6 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     async apps(query) {
       alive()
       if (elevation.value !== false || !enabled(settings.get())) return []
-      if (!controller.state().holder) await controller.recover()
       const [running, installed] = await Promise.all([backend.apps(), backend.apps({ installed: true })])
       alive()
       const live = new Set(running.map((app) => Computer.appKey(app.identity)))
