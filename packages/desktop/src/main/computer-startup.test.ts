@@ -628,6 +628,29 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect(f.fakes).toHaveLength(2)
   })
 
+  test("a broken listener needs a fresh helper, while any other lost check needs only the check", async () => {
+    await holding({}, async (f) => {
+      await f.runtime.service.command("takeover")
+      f.fake.control({ type: "input_setup_lost", lost: "listener_lost" })
+      await settled(() => f.runtime.service.state().problem === "helper_restart")
+      expect(f.fakes).toHaveLength(1)
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.fakes).toHaveLength(2)
+      await settled(() => f.runtime.service.state().problem === "input_check")
+      await f.runtime.service.inputSetup!("start")
+      f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+      f.fake.control({ type: "input_setup_lost", lost: "device_changed" })
+      // The renderer's strict answer never carries the helper's own words.
+      expect(await f.runtime.service.inputSetup!("status")).toEqual({
+        state: "unavailable",
+        mouse: false,
+        keyboard: false,
+      })
+      expect(await f.runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+      expect(f.fakes).toHaveLength(2)
+    })
+  })
+
   test("a fresh helper that fails to start is tried again only by the person", async () => {
     await holding({}, async (f) => {
       f.fake.control({ type: "broken" })

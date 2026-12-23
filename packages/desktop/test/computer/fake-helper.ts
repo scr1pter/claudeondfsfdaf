@@ -225,7 +225,7 @@ const Control = Schema.Union([
     dy: optional(Schema.Finite),
   }),
   /** The passed check is lost, as the Windows helper reports it after a lock, an administrator prompt or a new mouse. */
-  Schema.Struct({ type: Schema.Literal("input_setup_lost") }),
+  Schema.Struct({ type: Schema.Literal("input_setup_lost"), lost: optional(Schema.String) }),
   /** The process can no longer vouch for its input: it refuses input for good and says that it needs a restart. */
   Schema.Struct({ type: Schema.Literal("broken") }),
   Schema.Struct({ type: Schema.Literal("display_change") }),
@@ -440,6 +440,7 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
     sessions: number
     closed: boolean
     broken?: boolean
+    inputLost?: string
   } = { locked: false, secureInput: false, received: 0, captures: 0, sessions: 0, closed: false }
 
   // Details never overwrite the entry's own time and kind.
@@ -1287,7 +1288,8 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
         return ok(permissions())
       case "input.setup":
         if (platform !== "windows") return refuse("unsupported_action", "Input setup is Windows only")
-        if (args.action !== "status") {
+        if (args.action !== "status" && state.inputLost !== "listener_lost") {
+          state.inputLost = undefined
           if (state.session) state.session = { ...state.session, paused: true }
           releaseAll("input_setup")
           abortCurrent("paused", "Paused for synthetic input setup", "input_setup", true)
@@ -1297,7 +1299,11 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
             keyboard: false,
           }
         }
-        return ok(inputSetup)
+        // Named only when asked, as the Windows helper does; a broken listener stays broken until a fresh process.
+        return ok({
+          ...inputSetup,
+          ...("detail" in args && args.detail && state.inputLost ? { lost: state.inputLost } : {}),
+        })
       case "permissions.request":
       case "permissions.reset":
         // Windows has no grant to prompt for or reset (W2).
@@ -2007,6 +2013,7 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
       if (value.type === "input_setup_lost") {
         if (platform !== "windows") return false
         inputSetup = { state: "unavailable", mouse: false, keyboard: false }
+        state.inputLost = value.lost ?? "locked_or_prompt"
         record("input_setup_lost", {})
         return true
       }

@@ -114,7 +114,7 @@ export function createHelperClient(
           !(
             "ok" in value && value.ok === false
               ? ["id", "ok", "code", "error", "restart"]
-              : ["id", "ok", "state", "mouse", "keyboard"]
+              : ["id", "ok", "state", "mouse", "keyboard", "lost"]
           ).includes(key),
       )
     )
@@ -172,7 +172,10 @@ export function createHelperClient(
     timeoutMs = op === "capture" ? Computer.LIMITS.captureMs : op === "ui.tree" ? Computer.LIMITS.uiTreeMs : 5000,
     cleanup = false,
   ): Promise<T> {
-    if (op === "input.setup" && Object.keys(args).some((key) => key !== "action"))
+    if (
+      op === "input.setup" &&
+      Object.keys(args).some((key) => key !== "action" && !(key === "detail" && args.action === "status"))
+    )
       return Promise.reject(new ComputerError("failed", "The input setup request is invalid."))
     if (state.closed || (state.closing && !cleanup))
       return Promise.reject(new HelperUnavailableError("helper_missing", "The computer helper is not running."))
@@ -427,6 +430,8 @@ export class ComputerHelper implements HelperClient {
   private active = false
   private needsResume = false
   private broken = false
+  /** The process that knows only the plain setup status. */
+  private plain?: HelperClient
   private readonly breaks = new Set<() => void>()
   private generation = 0
   private launches = 0
@@ -549,16 +554,7 @@ export class ComputerHelper implements HelperClient {
     )
     const client: HelperClient = createHelperClient(channel, {
       clock: this.time,
-      onBroken: () => {
-        if (this.client !== client || this.stopped || this.broken) return
-        this.broken = true
-        for (const listener of this.breaks)
-          try {
-            listener()
-          } catch {
-            /* The helper refuses input by itself; one listener cannot hide it from the others. */
-          }
-      },
+      onBroken: () => this.breakdown(client),
     })
     this.client = client
     this.broken = false
@@ -647,6 +643,35 @@ export class ComputerHelper implements HelperClient {
     return this.start()
   }
 
+  private breakdown(client: HelperClient) {
+    if (this.client !== client || this.stopped || this.broken) return
+    this.broken = true
+    for (const listener of this.breaks)
+      try {
+        listener()
+      } catch {
+        /* The helper refuses input by itself; one listener cannot hide it from the others. */
+      }
+  }
+
+  /** Reads the check with its cause. Only a broken listener needs a fresh process; the cause goes no further. */
+  private async setupStatus(client: HelperClient, timeoutMs?: number) {
+    const plain = () => client.request<Computer.InputSetupStatus>("input.setup", { action: "status" }, timeoutMs)
+    if (this.options.platform !== "win32" || this.plain === client) return plain()
+    const read = await client
+      .request<
+        Computer.InputSetupStatus & { lost?: string }
+      >("input.setup", { action: "status", detail: true }, timeoutMs)
+      .catch((error) => {
+        // A helper that does not know the word refuses the request; it is asked the old way from then on.
+        if (this.broken || !(error instanceof ComputerError) || error.code !== "failed") throw error
+        this.plain = client
+        return plain()
+      })
+    if ("lost" in read && read.lost === "listener_lost") this.breakdown(client)
+    return { state: read.state, mouse: read.mouse, keyboard: read.keyboard }
+  }
+
   /** Told once per process when the running helper says that it cannot recover. */
   onBroken(cb: () => void) {
     this.breaks.add(cb)
@@ -711,6 +736,7 @@ export class ComputerHelper implements HelperClient {
     if (op === "hello") return hello as T
     const client = this.client
     if (!client) throw new HelperUnavailableError("helper_missing", "The computer helper stopped.")
+    if (op === "input.setup" && args?.action === "status") return (await this.setupStatus(client, timeoutMs)) as T
     return client.request(op, args, timeoutMs)
   }
 

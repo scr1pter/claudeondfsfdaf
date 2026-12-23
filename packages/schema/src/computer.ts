@@ -1400,6 +1400,13 @@ export const InputSetupStatus = Schema.Struct({
   )
   .annotate({ identifier: "Computer.InputSetupStatus" })
 
+/** The helper's own answer. With `detail` it names why the check was lost; "listener_lost" needs a fresh helper. */
+const InputSetupReply = Schema.Struct({ ...InputSetupStatus.fields, lost: optional(Bounded(64)) }).check(
+  Schema.makeFilter((value) => value.state !== "ready" || (value.mouse && value.keyboard), {
+    expected: "ready only after both raw input classes have calibrated",
+  }),
+)
+
 export function inputSetupReady(value: InputSetupStatus | undefined): boolean {
   return value?.state === "ready" && value.mouse === true && value.keyboard === true
 }
@@ -1728,7 +1735,10 @@ export const HelperOps = {
   "permissions.request": { args: op("permissions.request", { service: Service }), result: PermissionsStatus },
   /** Resets only the helper's own entry. */
   "permissions.reset": { args: op("permissions.reset", { service: Service }), result: PermissionsStatus },
-  "input.setup": { args: op("input.setup", { action: InputSetupAction }), result: InputSetupStatus },
+  "input.setup": {
+    args: op("input.setup", { action: InputSetupAction, detail: optional(Schema.Literal(true)) }),
+    result: InputSetupReply,
+  },
   "session.begin": { args: op("session.begin", SessionBegin.fields), result: Schema.Struct({}) },
   "session.update": {
     args: op("session.update", {
