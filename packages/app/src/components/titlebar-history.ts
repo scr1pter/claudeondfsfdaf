@@ -25,6 +25,15 @@ export function applyPath(state: TitlebarHistory, current: string, max = MAX_TIT
   return pushPath(state, current, max)
 }
 
+/**
+ * The page "/" leads to takes its place: with the Signature shell on, Home is a new session, so a "/" left in the list
+ * would send every Back straight forward again.
+ */
+export function leaveHome(state: TitlebarHistory, current: string): TitlebarHistory {
+  if (state.action || current === "/" || state.stack[state.index] !== "/") return applyPath(state, current)
+  return { ...state, stack: state.stack.with(state.index, current) }
+}
+
 export function pushPath(state: TitlebarHistory, path: string, max = MAX_TITLEBAR_HISTORY): TitlebarHistory {
   const stack = state.stack.slice(0, state.index + 1).concat(path)
   const next = trimHistory(stack, stack.length - 1, max)

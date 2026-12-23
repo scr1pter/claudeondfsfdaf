@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { applyPath, backPath, forwardPath, type TitlebarHistory } from "./titlebar-history"
+import { applyPath, backPath, forwardPath, leaveHome, type TitlebarHistory } from "./titlebar-history"
 
 function history(): TitlebarHistory {
   return { stack: [], index: 0, action: undefined }
@@ -59,5 +59,26 @@ describe("titlebar history", () => {
     expect(next.stack).toEqual(["/", "/a", "/b"])
     expect(next.index).toBe(1)
     expect(next.action).toBeUndefined()
+  })
+
+  test("the page Home leads to takes Home's place, so Back does not come straight back", () => {
+    const start = ["/", "/a", "/", "/draft"].reduce((state, path) => leaveHome(state, path), history())
+    expect(start.stack).toEqual(["/a", "/draft"])
+    expect(start.index).toBe(1)
+
+    const back = backPath(start)!
+    expect(back.to).toBe("/a")
+    expect(leaveHome(back.state, back.to).index).toBe(0)
+  })
+
+  test("Back onto a first Home that leads on ends there", () => {
+    const start = leaveHome(history(), "/a")
+    expect(start.stack).toEqual(["/", "/a"])
+    const back = backPath(start)!
+    const home = leaveHome(back.state, back.to)
+    const led = leaveHome(home, "/draft")
+    expect(led.stack).toEqual(["/draft", "/a"])
+    expect(backPath(led)).toBeUndefined()
+    expect(forwardPath(led)?.to).toBe("/a")
   })
 })
