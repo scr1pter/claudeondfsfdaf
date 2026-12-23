@@ -1,12 +1,13 @@
 // The sidebar tree's data (FRAME 3.5-3.8, 3.12): the selected server as a host with its repositories and their
 // sessions, the pinned rows, the view options and the rail's tiles. One hook for the tree and for the rail. Row rules
 // live in model.ts. Hosts with no real feed in a web build (the Cloud computer's own sessions, other servers) come
-// from the dev sample only (data/sample.ts).
+// from the dev sample only (data/sample.ts). It also says what the Live strip draws of the tree (`strip`: live.ts,
+// hold.ts), so the strip and the tree read one answer and a session is drawn once.
 import { useLocation } from "@solidjs/router"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { getFilename } from "@vectordevai/core/util/path"
 import type { Session } from "@vectordevai/sdk/v2/client"
-import { createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import { createComputed, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
@@ -22,9 +23,13 @@ import { legacySessionHref } from "@/utils/session-route"
 import { useLiveItems } from "../../data/live-items"
 import { signatureSample } from "../../data/sample"
 import { useShellPinned } from "../../frame/stores"
+import { createHold } from "./hold"
+import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
 import {
   defaultView,
+  groupRows,
   hostCounts,
+  listRows,
   orderProjects,
   pinnedSessions,
   railTiles,
@@ -36,8 +41,6 @@ import {
   type ViewOptions,
 } from "./model"
 
-export type TreeEntry = TreeSession & { directory?: string }
-
 export type TreeGroup = {
   key: string
   name: string
@@ -46,7 +49,7 @@ export type TreeGroup = {
   branch?: string
   project?: LocalProject
   expanded: boolean
-  sessions: TreeEntry[]
+  sessions: TreeSession[]
   /** Root sessions the server has for the repository that the app does not hold (it keeps the recent ones). */
   beyond?: number
 }
@@ -65,6 +68,9 @@ export type TreeHost = {
   needs: number
   counts: ReturnType<typeof hostCounts>
 }
+
+// The Live strip is open until its chevron closes it. Kept across the sidebar's own remounts (expanded, rail, hidden).
+const [stripOpen, setStripOpen] = createSignal(true)
 
 type TreeState = { view: ViewOptions; host: string; unread: string[]; collapsed: string[] }
 
@@ -113,7 +119,7 @@ export function useTree() {
   // A sample group's open state; a repository's own lives in the layout's project list.
   const [closed, setClosed] = createSignal<string[]>([])
 
-  const entry = (session: Session, directory: string): TreeEntry => {
+  const entry = (session: Session, directory: string): TreeSession => {
     const sync = serverSync()
     const ask = sync.session.data.permission[session.id]?.find((item) => !permission.autoResponds(item, directory))
     const question = sync.session.data.question[session.id]?.[0]
@@ -200,8 +206,8 @@ export function useTree() {
           branch: group.branch,
           expanded: !closed().includes(key),
           sessions: group.sessions.map(
-            (item, row): TreeEntry => ({
-              id: `${key}:${row}`,
+            (item, row): TreeSession => ({
+              id: item.id ?? `${key}:${row}`,
               title: item.title,
               created: now() - (item.ago ?? 0) * 60_000 - row,
               updated: now() - (item.ago ?? 0) * 60_000,
@@ -256,6 +262,19 @@ export function useTree() {
     return hosts().filter((host) => host.key === hostChoice())
   })
 
+  // What Live draws. Every host's sessions, also of one the Hosts menu leaves out: Live always lists them all.
+  const rowInput = () => ({ now: now(), selected: selected(), view: view(), word })
+  const hosted = createMemo(() => hosts().flatMap((host) => host.groups.flatMap((group) => group.sessions)))
+  const wanted = createMemo(() => drawLive(live.summary(), hosted(), rowInput()))
+  const [drawn, setDrawn] = createSignal<LiveDrawn>(untrack(wanted))
+  const hold = createHold({ first: untrack(drawn), same: sameDrawn, draw: setDrawn })
+  createComputed(() => hold.want(wanted()))
+  onCleanup(hold.dispose)
+  const liveRow = createMemo(() =>
+    stripOpen() && live.show() ? liveRows(drawn(), live.items(), hosted(), rowInput()) : [],
+  )
+  const inLive = createMemo(() => liveIDs(liveRow()))
+
   const everySession = createMemo(() => projects().flatMap((group) => group.sessions))
   // The names this server's pins are kept under (model.ts, pinnedSessions): its key, the segment a server route
   // carries for it, and "local" for a session opened by its folder's route.
@@ -286,7 +305,7 @@ export function useTree() {
     pinnedIDs().flatMap((id) => {
       const fetched = pinnedOlder.latest?.find((item) => item.id === id)
       const session = everySession().find((item) => item.id === id) ?? (fetched ? entry(fetched, fetched.directory) : undefined)
-      if (!session) return []
+      if (!session || inLive().has(id)) return []
       const value = rowState(session)
       const meta =
         (session.additions ?? 0) + (session.deletions ?? 0) > 0
@@ -324,6 +343,34 @@ export function useTree() {
     pins,
     tiles,
     live,
+    /** What the Live strip draws of the tree. */
+    strip: {
+      open: stripOpen,
+      setOpen: setStripOpen,
+      rows: liveRow,
+      /** N of "+N more"; 0 draws no line. */
+      more: () => liveMore(drawn(), live.items()),
+      /** The sessions it draws, helpers included: the tree leaves these out. */
+      ids: inLive,
+      /** The pointer's and the row menus' say in when a row may move. */
+      hold: hold.set,
+    },
+    /** The rows a repository lists; `all` once "Show N more" was pressed. */
+    list: (group: TreeGroup, all = false) =>
+      listRows(group.sessions, { ...rowInput(), live: inLive(), archived: view().archived, all }),
+    /** The same sessions under "Group by" Status or Recent; none while they are grouped by project. */
+    sections: (sessions: TreeSession[]) => {
+      const { group, archived } = view()
+      return group === "project" ? [] : groupRows(sessions, { ...rowInput(), live: inLive(), archived, group })
+    },
+    /** A row, then what stands for it while it is not drawn: the session it helps, its project. */
+    trail: (id: string) => {
+      const group = hosts()
+        .flatMap((host) => host.groups)
+        .find((group) => group.sessions.some((item) => item.id === id))
+      const parent = group?.sessions.find((item) => item.id === id)?.parentID
+      return [id, ...(parent ? [parent] : []), ...(group ? [group.key] : [])]
+    },
     serverKey: () => server.key,
     connection: () => server.current,
     toggle: (group: TreeGroup) => {

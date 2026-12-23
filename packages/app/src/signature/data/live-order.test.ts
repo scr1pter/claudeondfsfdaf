@@ -50,6 +50,19 @@ describe("orderLive", () => {
     expect(items).toHaveLength(1)
     expect(items[0]?.state).toBe("needs")
   })
+
+  test("two feeds that name the same session give one item", () => {
+    const items = orderLive(
+      [
+        { ...source("a", "running", 3), session: "ses_a" },
+        { ...source("cloud-1", "running", 9), session: "ses_a" },
+        source("scope", "running", 4),
+        source("other", "running", 5),
+      ],
+      NOW,
+    )
+    expect(items.map((item) => item.key)).toEqual(["other", "scope", "a"])
+  })
 })
 
 describe("summarizeLive", () => {

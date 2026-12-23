@@ -8,6 +8,7 @@
 import type { Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import baseScenario, { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
+import { withComposer } from "./composer"
 import { withHeader } from "./header"
 import { withPanels } from "./panels"
 import { SIM_ID, SIM_TITLE, withSimulator } from "./simulator"
@@ -15,6 +16,8 @@ import { SIM_ID, SIM_TITLE, withSimulator } from "./simulator"
 type Options = ScenarioOptions & {
   /** Also the header's data (Chat board states). */
   header?: boolean
+  /** Also the composer's data while the agent works (Chat board view=running and view=permission). */
+  composer?: boolean
   /** Also the header's and the side panel's data (Simulator board states). */
   panels?: boolean
   /**
@@ -22,6 +25,13 @@ type Options = ScenarioOptions & {
    * is then that session's: busy draws its row running, started a minute ago, and Warn stays ready to review.
    */
   open?: "warn" | "sim"
+  /**
+   * Minutes since a session was started, by id, over the ones below. Live lists the oldest first inside a group: the
+   * Chat board has the open session start last, the More board (whose tree order these are) before the others.
+   */
+  started?: Record<string, number>
+  /** Sessions left out, by id: the Chat board does not list the simulator session. */
+  without?: string[]
   /** `false`: Vector ignores the open repository's own settings, so its menu offers "Trust this repository…". */
   trusted?: boolean
 }
@@ -62,6 +72,7 @@ const notice = (session: string, directory: string, ago: number, rest: Record<st
 /** Adds the tree's data to a scenario built by base.ts (or by a file that wraps it). */
 export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
   const open = projects[0]!
+  const since: Record<string, number> = { ...STARTED, ...options.started }
   const sim = options.open === "sim"
   const busy = options.status === "busy"
   type Row = (typeof inner.mock.sessions)[number] & { directory?: string; parentID?: string }
@@ -78,12 +89,12 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
       time: { created: minutes(61), updated: minutes(sim && busy ? 1 : 60) },
     },
     ...inner.mock.sessions.filter((row) => row.id !== SIM_ID),
-  ]
+  ].filter((row) => !options.without?.includes(row.id))
   const sessions = rows.map((row) => ({
     ...row,
     ...(row.id === PINNED_ID ? { title: "Release 1.99.114 checklist" } : {}),
     ...(READY.test(row.id) ? { summary: { additions: 0, deletions: 0, files: 1 } } : {}),
-    ...(STARTED[row.id] ? { time: { ...(row.time as object), created: minutes(STARTED[row.id]!) } } : {}),
+    ...(since[row.id] ? { time: { ...(row.time as object), created: minutes(since[row.id]!) } } : {}),
   }))
   // A server lists a repository's root sessions; the sessions an agent started under one reach the app as events.
   const roots = sessions.filter((row) => !row.parentID)
@@ -191,6 +202,9 @@ export default function scenario(options: Options = {}): Scenario {
     // The simulator session brings its own transcript, a clean checkout on main and no task (simulator.ts).
     return withSidebar(options.open === "sim" ? withSimulator(panels, options) : panels, options)
   }
-  if (options.header) return withSidebar(withHeader(base, options), options)
+  if (options.header) {
+    const header = withHeader(base, options)
+    return withSidebar(options.composer ? withComposer(header, options) : header, options)
+  }
   return withSidebar(base, options)
 }

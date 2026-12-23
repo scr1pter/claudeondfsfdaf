@@ -1,37 +1,33 @@
 // The sidebar's scroller (FRAME 3.5-3.8): Pinned, then one group per host with its repositories and their session
 // rows. The rows and their rules are in model.ts, the data in use-tree.ts. The tree also gives its order to
-// frame/nav-order.ts, so previous and next session or project follow what is drawn.
-import { createMemo, createSignal, For, Show } from "solid-js"
+// frame/nav-order.ts, so previous and next session or project follow what is drawn, the Live strip's rows first.
+import { createSignal, For, Show } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import { provideNavOrder } from "../../frame/nav-order"
 import { HostGroup } from "./host"
 import { Keyed } from "./keyed"
-import { listRows } from "./model"
-import { useTree } from "./use-tree"
+import { navRows } from "./live"
+import type { Tree } from "./use-tree"
 
-export function SidebarTree() {
+export function SidebarTree(props: { tree: Tree }) {
   const ctx = useFrameContext()
-  const tree = useTree()
+  const tree = props.tree
   const [scrolled, setScrolled] = createSignal(false)
 
-  // Previous and next follow what is drawn: a collapsed host's rows are not.
-  const groups = createMemo(() =>
-    tree
-      .shown()
-      .filter((host) => host.open)
-      .flatMap((host) => host.groups),
-  )
+  // A collapsed host's rows are not drawn.
+  const hosts = () => tree.shown().filter((host) => host.open)
   provideNavOrder("session", () =>
-    groups()
-      .filter((group) => group.label || group.expanded)
-      .flatMap((group) =>
-        listRows(group.sessions, { now: tree.now(), selected: tree.selected(), view: tree.view() }).rows.flatMap((row) =>
-          row.href ? [{ key: row.id, href: row.href, active: row.selected }] : [],
-        ),
+    navRows(
+      tree.strip.rows(),
+      hosts().flatMap((host) =>
+        tree.view().group === "project"
+          ? host.groups.filter((group) => group.label || group.expanded).flatMap((group) => tree.list(group).rows)
+          : tree.sections(host.groups.flatMap((group) => group.sessions)).flatMap((section) => section.rows),
       ),
+    ),
   )
   provideNavOrder("project", () =>
-    groups().flatMap((group) => {
+    hosts().flatMap((host) => host.groups).flatMap((group) => {
       const href = tree.href(group)
       if (!href) return []
       return [{ key: group.key, href, active: ctx.pathname().startsWith(href.slice(0, -"session".length)) }]
@@ -50,7 +46,7 @@ export function SidebarTree() {
           <div data-vxs-part="tree-heading">{ctx.t("vxs.tree.pinned")}</div>
           <For each={tree.pins()}>
             {(pin) => (
-              <div data-vxs-part="tree-row">
+              <div data-vxs-part="tree-row" data-vxs-key={pin.id}>
                 <button
                   type="button"
                   data-component="vxs-tree-row"

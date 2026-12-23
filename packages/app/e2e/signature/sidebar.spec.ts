@@ -2,7 +2,7 @@
 // (TESTS 2.9), and the More and Help menus by keyboard alone (FRAME 3.2: Esc hands focus back to the row).
 // Run: bunx playwright test e2e/signature/sidebar.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario, { installScenario, minutes } from "../tools/signature-scenarios/base"
+import scenario, { installScenario, minutes, projects, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
 import treeScenario from "../tools/signature-scenarios/sidebar"
 import { seedSignature } from "./flag"
 
@@ -94,8 +94,12 @@ test("the Help menu starts with Take the tour and hands focus back to Help", asy
 })
 
 // The tree, its menus, the rail and the hidden sidebar (U09), on the tree's own sample (signature-scenarios/sidebar.ts).
-async function openTree(page: Page, mode: "expanded" | "rail" | "hidden" = "expanded") {
-  const setup = treeScenario()
+async function openTree(
+  page: Page,
+  mode: "expanded" | "rail" | "hidden" = "expanded",
+  change: (setup: Scenario) => Scenario = (setup) => setup,
+) {
+  const setup = change(treeScenario())
   // The sample's ages are counted from its own clock.
   await page.clock.setFixedTime(new Date(minutes(0)))
   await page.setViewportSize({ width: 1360, height: 860 })
@@ -111,6 +115,33 @@ async function openTree(page: Page, mode: "expanded" | "rail" | "hidden" = "expa
 const names = (page: Page, selector: string) =>
   page.locator(selector).evaluateAll((list) => list.map((item) => item.getAttribute("aria-label")))
 
+const LIVE_ROWS = '[data-vxs-part="live"] [data-component="vxs-tree-row"]'
+const LISTED_ROWS = '[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]'
+const SIM = "Check Remote’s Sessions screen on iPhone, Ready to review"
+const P8 = "Fix Codium P8 CI, Needs you: Wants to run pnpm install --frozen-lockfile"
+const RECHECK = ["Recheck keyboard focus across menu reads, Running", "Swarm worker 2, Running", "Review: Hands Windows fixes, Ready to review"]
+const REST = [
+  "Warn on review model evidence, Ready to review",
+  "Give the packaging dry-run a Windows-sized limit, Failed: Checks failed · 3",
+  "Shorten Windows installer progress copy, Done, unread",
+]
+
+/** The page's connection to the server delivers these events when `send` is called. */
+function live() {
+  const sent: unknown[] = []
+  return {
+    change: (setup: Scenario): Scenario => ({
+      ...setup,
+      mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...sent] },
+    }),
+    status: (sessionID: string, type: "busy" | "idle") =>
+      sent.push({
+        directory: projects[0]!.directory,
+        payload: { type: "session.status", properties: { sessionID, status: { type } } },
+      }),
+  }
+}
+
 test("the tree lists each repository's rows with their status in the name", async ({ page }) => {
   await openTree(page)
   const tree = page.locator('[data-vxs-part="sidebar-scroller"]')
@@ -118,17 +149,9 @@ test("the tree lists each repository's rows with their status in the name", asyn
     "Release 1.99.114 checklist, Done",
   )
   await expect
-    .poll(() => names(page, '[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]'))
-    .toEqual([
-      "Check Remote’s Sessions screen on iPhone, Ready to review",
-      "Recheck keyboard focus across menu reads, Running",
-      "Swarm worker 2, Running",
-      "Review: Hands Windows fixes, Ready to review",
-      "Warn on review model evidence, Ready to review",
-      "Give the packaging dry-run a Windows-sized limit, Failed: Checks failed · 3",
-      "Shorten Windows installer progress copy, Done, unread",
-      "Fix Codium P8 CI, Needs you: Wants to run pnpm install --frozen-lockfile",
-    ])
+    .poll(() => names(page, LISTED_ROWS))
+    // What runs or needs you is in Live, with its helpers.
+    .toEqual([SIM, ...REST])
   const mac = tree.getByRole("group", { name: "This Mac" })
   await expect(mac.locator('[data-component="vxs-tree-row"][aria-current="page"]')).toHaveAccessibleName(
     "Warn on review model evidence, Ready to review",
@@ -209,18 +232,213 @@ test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", a
   const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
   await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
   const row = page.locator('[data-vxs-part="tree-host"] [data-vxs-part="tree-row"]', {
-    has: page.locator('[aria-label^="Recheck keyboard focus"]'),
+    has: page.locator('[aria-label^="Give the packaging"]'),
   })
   await row.hover()
   await row.locator("[aria-haspopup]").click()
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
   await expect
     .poll(() => names(page, pinned))
-    .toEqual(["Recheck keyboard focus across menu reads, Running", "Release 1.99.114 checklist, Done"])
+    .toEqual([
+      "Give the packaging dry-run a Windows-sized limit, Failed",
+      "Release 1.99.114 checklist, Done",
+    ])
   await row.hover()
   await row.locator("[aria-haspopup]").click()
   await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
   await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
+})
+
+test("a running session is drawn once: in Live with its helpers, back in its project with the strip collapsed", async ({
+  page,
+}) => {
+  await openTree(page)
+  const strip = page.getByRole("region", { name: "Live" })
+  await expect(strip.getByRole("list", { name: "Live items" }).locator("> li")).toHaveCount(2)
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await expect(
+    strip
+      .getByRole("list", { name: "Helpers of Recheck keyboard focus across menu reads" })
+      .getByRole("listitem")
+      .getByRole("button", { name: "Swarm worker 2, Running" }),
+  ).toBeVisible()
+  await expect(page.locator('[data-vxs-key="ses_recheck"], [data-vxs-key="ses_p8"]')).toHaveCount(2)
+  // The counts are the project's own, wherever its rows are drawn.
+  const vector = page.locator('[data-vxs-part="tree-project"]').first()
+  await expect(vector).toHaveText("vector4")
+
+  await strip.getByRole("button", { name: "Collapse Live" }).click()
+  await expect.poll(() => names(page, LISTED_ROWS)).toEqual([SIM, ...RECHECK, ...REST, P8])
+  await expect(vector).toHaveText("vector4")
+  await strip.getByRole("button", { name: "Expand Live" }).click()
+  await expect.poll(() => names(page, LISTED_ROWS)).toEqual([SIM, ...REST])
+})
+
+test("the open session is highlighted in Live, and its menu opens from there", async ({ page }) => {
+  await openTree(page)
+  const strip = page.locator('[data-vxs-part="live"]')
+  await strip.getByRole("button", { name: RECHECK[0] }).click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  await expect(page.locator('[data-vxs-sidebar] [data-component="vxs-tree-row"][aria-current="page"]')).toHaveCount(1)
+  await expect(strip.locator('[aria-current="page"]')).toHaveAccessibleName(RECHECK[0]!)
+  const row = strip.locator('[data-vxs-key="ses_recheck"]')
+  await row.hover()
+  await expect(row.getByRole("button", { name: "Archive Recheck keyboard focus across menu reads" })).toBeVisible()
+  await row.locator("[aria-haspopup]").click()
+  const menu = page.getByRole("menu", { name: "Recheck keyboard focus across menu reads options" })
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Open in new window",
+    "Rename",
+    "Pin",
+    "Mark as unread",
+    "Move to Cloud computer…",
+    "Copy session link",
+    "Archive",
+  ])
+  // Pinned while it is in Live: listed under Pinned once it is not.
+  await menu.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  await expect(menu).toHaveCount(0)
+  const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
+  await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
+  await strip.getByRole("button", { name: "Collapse Live" }).click()
+  await expect.poll(() => names(page, pinned)).toEqual([RECHECK[0], "Release 1.99.114 checklist, Done"])
+})
+
+test("a row that needs you keeps Review in its place beside the hover actions", async ({ page }) => {
+  await openTree(page)
+  const row = page.locator('[data-vxs-part="live"] [data-vxs-key="ses_p8"]')
+  const review = row.getByRole("button", { name: "Review Fix Codium P8 CI" })
+  expect((await row.boundingBox())!.height).toBe(44)
+  const rest = (await review.boundingBox())!
+  await row.hover()
+  const more = (await row.locator("[aria-haspopup]").boundingBox())!
+  expect(await review.boundingBox()).toEqual(rest)
+  expect(more.x + more.width).toBeLessThanOrEqual(rest.x)
+  await review.click()
+  await expect(page).toHaveURL(/ses_p8/)
+})
+
+test("a repository whose rows are all in Live says so, and its line goes to them", async ({ page }) => {
+  await openTree(page)
+  const line = page.locator('[data-vxs-part="sidebar-scroller"]').getByRole("button", { name: "1 in Live" })
+  await expect(line).toHaveCount(1)
+  await expect(line).toHaveAttribute("title", "Go to it in Live")
+  await line.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator(LIVE_ROWS).first()).toBeFocused()
+  await expect(page.locator(LIVE_ROWS).first()).toHaveAccessibleName(P8)
+  await page.getByRole("button", { name: "Collapse Live" }).click()
+  await expect(line).toHaveCount(0)
+})
+
+test("Option Up and Down go through Live's rows, then the list", async ({ page }) => {
+  await openTree(page)
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+  const visited: (string | undefined)[] = []
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) {
+    const from = await open()
+    await page.keyboard.press(`Alt+${key}`)
+    await expect.poll(open).not.toBe(from)
+    visited.push(await open())
+  }
+  expect(visited).toEqual(["ses_sim", "ses_hands_review", "ses_swarm2", "ses_recheck", "ses_p8"])
+  // The rows are where they were drawn before: opening one does not move it.
+  await page.keyboard.press("Alt+ArrowDown")
+  await expect.poll(open).toBe("ses_recheck")
+})
+
+test("a session that stops while the pointer is on the rows moves once the pointer has left", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  const strip = page.locator('[data-vxs-part="live"]')
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
+  await strip.locator('[data-vxs-key="ses_p8"]').hover()
+  feed.status("ses_recheck", "idle")
+  // Its status and the count change at once, the rows do not.
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("1")
+  await expect(strip.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first()).toHaveAccessibleName(
+    "Recheck keyboard focus across menu reads, Done",
+  )
+  await expect(page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_recheck"]')).toHaveCount(0)
+  await page.mouse.move(900, 400)
+  await expect
+    .poll(() => names(page, LISTED_ROWS))
+    .toEqual([SIM, "Recheck keyboard focus across menu reads, Done", ...RECHECK.slice(1), ...REST])
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8])
+})
+
+test("a row's menu stays open while its session stops, and focus follows a row that moves", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  const strip = page.locator('[data-vxs-part="live"]')
+  const row = strip.locator('[data-vxs-key="ses_recheck"]')
+  await row.locator('[data-component="vxs-tree-row"]').focus()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Enter")
+  const menu = page.getByRole("menu", { name: "Recheck keyboard focus across menu reads options" })
+  await expect(menu).toBeVisible()
+  feed.status("ses_recheck", "idle")
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("1")
+  await expect(menu).toBeVisible()
+  await page.keyboard.press("Escape")
+  const moved = page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]')
+  await expect(moved).toBeFocused()
+  // And back: it works again.
+  feed.status("ses_recheck", "busy")
+  await expect(row.locator('[data-component="vxs-tree-row"]')).toBeFocused()
+})
+
+test("Live draws four items and three helpers; the rest is +N more", async ({ page }) => {
+  await openTree(page, "expanded", (setup) => {
+    const busy = ["ses_sim", WARN_ID, "ses_installer", "ses_h1", "ses_h2"]
+    const swarm = setup.mock.sessions.find((item) => item.id === "ses_swarm2")!
+    const extra = ["ses_h1", "ses_h2"].map((id, index) => ({
+      ...swarm,
+      id,
+      title: `Swarm worker ${index + 3}`,
+      summary: undefined,
+      time: { created: minutes(150 - index), updated: minutes(2) },
+    }))
+    const started = extra.map((info) => ({
+      directory: projects[0]!.directory,
+      payload: { type: "session.created", properties: { info } },
+    }))
+    return {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        sessions: [...setup.mock.sessions, ...extra],
+        sessionStatus: {
+          ...(setup.mock.sessionStatus as object),
+          ...Object.fromEntries(busy.map((id) => [id, { type: "busy" }])),
+        },
+        events: () => [...(setup.mock.events?.() ?? []), ...started],
+      },
+    }
+  })
+  const strip = page.locator('[data-vxs-part="live"]')
+  await expect(strip.locator('[data-slot="count"]')).toHaveText("5")
+  // Needs you, then the oldest first; of the helpers those that work before the one that is ready.
+  await expect
+    .poll(() => names(page, LIVE_ROWS))
+    .toEqual([
+      P8,
+      "Shorten Windows installer progress copy, Running, unread",
+      "Warn on review model evidence, Running",
+      "Recheck keyboard focus across menu reads, Running",
+      "Swarm worker 2, Running",
+      "Swarm worker 3, Running",
+      "Swarm worker 4, Running",
+    ])
+  // The fifth item stays in its project.
+  await expect(strip.locator('[data-component="vxs-live-more"]')).toHaveText(["+1 more", "+1 more"])
+  await expect
+    .poll(() => names(page, LISTED_ROWS))
+    .toEqual(["Check Remote’s Sessions screen on iPhone, Running", REST[1]])
+  await strip.getByRole("button", { name: "+1 more" }).first().click()
+  await expect(page).toHaveURL(/ses_recheck/)
 })
 
 test("a host's row folds its repositories away and shows what is still going on", async ({ page }) => {
