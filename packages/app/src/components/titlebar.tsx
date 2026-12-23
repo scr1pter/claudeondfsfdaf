@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, Match, Show, Switch, untrack } from "solid-js"
+import { createEffect, createMemo, createResource, createUniqueId, Match, Show, Switch, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
 import { IconButton } from "@vectordevai/ui/icon-button"
@@ -67,6 +67,10 @@ export function Titlebar() {
   const navigate = useNavigate()
   const location = useLocation()
   const params = useParams()
+  // Choosing a session builds a second title bar while the route changes and drops it again. Under the same key it takes
+  // the place of this one's commands and leaves with them: New session then did nothing.
+  const copy = createUniqueId()
+  const commandKey = (name: string) => (signature() ? `${name}-${copy}` : name)
   const useV2Titlebar = createMemo(() => settings.general.newLayoutDesigns())
   const mobile = createMediaQuery("(max-width: 767px)")
   const bottom = createMemo(() => useV2Titlebar() && mobile() && settings.general.mobileTitlebarPosition() === "bottom")
@@ -149,7 +153,7 @@ export function Titlebar() {
       onSelect: forward,
     },
   ])
-  command.register("desktop-window", () => desktopWindowCommands(platform, language.t))
+  command.register(commandKey("desktop-window"), () => desktopWindowCommands(platform, language.t))
 
   const getWin = () => {
     if (platform.platform !== "desktop") return
@@ -246,7 +250,7 @@ export function Titlebar() {
             const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
             // A place (Settings, Artifacts) covers the work the person came from and does not leave it: the session, or
             // the draft and the session it becomes meanwhile.
-            const work = createMemo<LayoutRoute | undefined>((covered) => {
+            const work = createMemo((covered: LayoutRoute | undefined): LayoutRoute => {
               if (!onPlace() || !covered) return layout.route()
               const sent = covered.type === "draft" && !tabs.drafts()?.includes(covered.draftID)
               const href = sent ? tabs.sentTo(covered.draftID) : undefined
@@ -257,7 +261,7 @@ export function Titlebar() {
             })
             const [session] = createResource(
               () => {
-                const route = work() ?? layout.route()
+                const route = work()
                 if (route.type !== "session") return undefined
                 const conn = listedServer(route)
                 // A missing source keeps the last session, which the tab effect below would re-add under a server
@@ -322,11 +326,19 @@ export function Titlebar() {
               tabsStoreActions.removeSessions(detail)
             })
 
+            // While a session loads, `session()` is still the one before it, and it stays empty when the server does not
+            // answer; the sidebar's own list knows the directory then.
+            const sessionDirectory = (route: { server?: ServerConnection.Key; sessionId: string }) => {
+              const loaded = session()
+              if (!signature() || loaded?.id === route.sessionId) return loaded?.directory
+              const conn = listedServer(route)
+              return conn && global.ensureServerCtx(conn).sync.session.get(route.sessionId)?.directory
+            }
             const openNewTab = () => {
-              const route = work() ?? layout.route()
-              const activeSession = session()
-              if (route.type === "session" && activeSession) {
-                tabs.newDraft({ server: route.server ?? server.key, directory: activeSession.directory }, "")
+              const route = work()
+              const directory = route.type === "session" ? sessionDirectory(route) : undefined
+              if (route.type === "session" && directory) {
+                tabs.newDraft({ server: route.server ?? server.key, directory }, "")
                 return
               }
 
@@ -336,7 +348,10 @@ export function Titlebar() {
                 return
               }
 
-              const current = layout.projects.list()[0]
+              // With nothing open under a place, the repository used last, as Home has it.
+              const last = signature() ? server.projects.last() : undefined
+              const projects = layout.projects.list()
+              const current = projects.find((project) => project.worktree === last) ?? projects[0]
               if (current) {
                 tabs.newDraft({ server: server.key, directory: current.worktree }, "")
                 return
@@ -356,7 +371,7 @@ export function Titlebar() {
             }
             const toggleHome = () => tabs.toggleHome({ home: layout.route().type === "home", current: currentTab() })
 
-            command.register("titlebar-home", () => [
+            command.register(commandKey("titlebar-home"), () => [
               {
                 id: "home.toggle",
                 title: language.t("home.title"),
@@ -367,7 +382,7 @@ export function Titlebar() {
               },
             ])
 
-            command.register("tabs", () => {
+            command.register(commandKey("tabs"), () => {
               const current = currentTab()
 
               return [

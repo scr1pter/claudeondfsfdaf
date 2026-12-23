@@ -186,6 +186,49 @@ test("flag on: New session on a place starts in the repository of the work it co
   await expect(newSessionIn(page)).toHaveText("vector-hands")
 })
 
+test("flag on: New session still answers after a session was chosen in the sidebar", async ({ page }) => {
+  await open(
+    page,
+    {},
+    { setup: newSession(), path: `/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_warn` },
+  )
+  await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
+  await expect(page.locator("[data-vector-session-header]")).toContainText("Fix Codium P8 CI")
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-codium")
+})
+
+test("flag on: New session knows the session's repository while its server does not answer", async ({ page }) => {
+  await open(
+    page,
+    {},
+    { setup: newSession(), path: `/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_warn` },
+  )
+  await page.route(/127\.0\.0\.1:4096\/session\/ses_p8(\?|$)/, (route) => route.abort())
+  await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
+  await expect(page).toHaveURL(/ses_p8/)
+  await footer(page, "Settings").click()
+  await expect(page).toHaveURL(/\/place\/settings/)
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-codium")
+})
+
+test("flag on: New session on a place opened by its address starts in the repository used last", async ({ page }) => {
+  const setup = newSession()
+  const directory = projects.find((project) => project.name === "vector-hands")!.directory
+  const server = { ...JSON.parse(setup.storage!["vector.global.dat:server"]!), lastProject: { local: directory } }
+  await open(
+    page,
+    {},
+    { path: "/place/settings", setup, storage: { "vector.global.dat:server": JSON.stringify(server) } },
+  )
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-hands")
+})
+
 test("flag on: New session on a place with no repository at all goes to the first run", async ({ page }) => {
   await open(page, {}, { storage: { "vector.global.dat:server": JSON.stringify({ projects: {}, lastProject: {} }) } })
   await page.goto("/place/settings")
