@@ -1,147 +1,293 @@
-// The app's own servers as hosts of the sidebar tree (audit finding 15): their repositories and sessions, the Hosts
-// menu with three of them, and a row that opens on its own server. Every server is a fake.
+// The app's own servers as hosts of the sidebar tree (audit finding 15): their repositories and sessions, what already
+// runs there, the Hosts menu with three of them, and a row that opens on its own server. The other servers are small
+// fakes on this computer, with a real event stream.
 // Run: bunx playwright test e2e/signature/sidebar-hosts.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import { expect, test as base, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import scenario, { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
-// https: the app's security policy allows plain http to this computer only.
-const box = "https://build-box.test"
-const spare = "https://spare.test"
 const directory = "/srv/packaging"
+const MINUTE = 60_000
+const DAY = 1440 * MINUTE
 
-const session = {
-  id: "ses_box",
-  slug: "ses_box",
+const session = (id: string, title: string, ago = 9 * MINUTE) => ({
+  id,
+  slug: id,
   projectID: "proj_box",
   directory,
-  title: "Sign the nightly build",
+  title,
   version: "dev",
-  time: { created: Date.now() - 540_000, updated: Date.now() - 540_000 },
+  time: { created: Date.now() - ago, updated: Date.now() - ago },
+})
+const nightly = () => session("ses_box", "Sign the nightly build")
+/** Sessions from weeks ago, more than the first read brings. */
+const old = () =>
+  Array.from({ length: 70 }, (_, index) => session(`ses_old_${index}`, `Old build ${index}`, (40 + index) * DAY))
+const ask = {
+  id: "per_box",
+  sessionID: "ses_ask",
+  permission: "bash",
+  patterns: ["make sign"],
+  always: [],
+  metadata: {},
 }
 
-/** Sessions from weeks ago, more than the first read brings. */
-const old = Array.from({ length: 70 }, (_, index) => ({
-  ...session,
-  id: `ses_old_${String(index).padStart(2, "0")}`,
-  slug: `ses_old_${index}`,
-  title: `Old build ${index}`,
-  time: { created: Date.now() - (40 + index) * 86_400_000, updated: Date.now() - (40 + index) * 86_400_000 },
-}))
-
-/** `box` answers with one repository and its sessions; `spare` never answers. */
-async function open(page: Page, servers: string[], sessions = [session]) {
-  const setup = scenario()
-  const read: string[] = []
-  await page.setViewportSize({ width: 1360, height: 860 })
-  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await page.route(`${spare}/**`, (route) => route.abort())
-  await page.route(`${box}/**`, (route) => {
-    const url = new URL(route.request().url())
-    const json = (body: unknown) =>
-      route.fulfill({ json: body, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } })
-    read.push(url.pathname + url.search)
+async function fakeServer() {
+  const streams = new Set<http.ServerResponse>()
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "*, authorization, x-vector-directory",
+    "access-control-allow-methods": "*",
+    "access-control-allow-private-network": "true",
+  }
+  const state = {
+    sessions: [nightly()] as ReturnType<typeof session>[],
+    status: {} as Record<string, unknown>,
+    permissions: [] as unknown[],
+    /** The session list answers with an error. */
+    broken: false,
+    read: [] as string[],
+  }
+  const send = (stream: http.ServerResponse, event: unknown) => stream.write(`data: ${JSON.stringify(event)}\n\n`)
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://fake")
+    if (request.method === "OPTIONS") return void response.writeHead(204, cors).end()
+    const json = (body: unknown, status = 200) =>
+      void response.writeHead(status, { ...cors, "content-type": "application/json" }).end(JSON.stringify(body))
+    state.read.push(url.pathname + url.search)
+    if (url.pathname === "/global/event") {
+      response.writeHead(200, { ...cors, "content-type": "text/event-stream" })
+      streams.add(response)
+      response.on("close", () => streams.delete(response))
+      return void send(response, { payload: { id: "evt", type: "server.connected", properties: {} } })
+    }
     if (url.pathname === "/global/health") return json({ healthy: true, version: "2.0.0" })
-    if (url.pathname === "/session")
-      return json(sessions.slice(0, Number(url.searchParams.get("limit") ?? sessions.length)))
-    if (url.pathname === `/session/${session.id}`) return json(session)
-    if (url.pathname.endsWith("/event"))
-      return route.fulfill({
-        contentType: "text/event-stream",
-        body: "",
-        headers: { "access-control-allow-origin": "*" },
-      })
-    if (["/project", "/session/status", "/global/config", "/config", "/provider/auth", "/mcp"].includes(url.pathname))
-      return json(url.pathname === "/project" ? [] : {})
+    if (url.pathname === "/session") {
+      if (state.broken) return json({ name: "UnknownError" }, 500)
+      return json(state.sessions.slice(0, Number(url.searchParams.get("limit") ?? state.sessions.length)))
+    }
+    if (url.pathname === "/session/status") return json(state.status)
+    if (url.pathname === "/permission") return json(state.permissions)
+    const found = state.sessions.find((item) => url.pathname === `/session/${item.id}`)
+    if (found) return json(found)
     if (url.pathname === "/provider") return json({ all: [], connected: [], default: {} })
+    if (["/global/config", "/config", "/provider/auth", "/mcp"].includes(url.pathname)) return json({})
     return json([])
   })
-  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as {
-    list?: string[]
-    projects: Record<string, unknown>
-  }
+  const listen = (port: number) => new Promise<void>((done) => server.listen(port, "127.0.0.1", done))
+  await listen(0)
+  const port = (server.address() as AddressInfo).port
+  return Object.assign(state, {
+    url: `http://127.0.0.1:${port}`,
+    name: `127.0.0.1:${port}`,
+    /** The reads of the session list, with (first) or without (all) a limit. */
+    lists: (whole: boolean) =>
+      state.read.filter((url) => url.startsWith("/session?") && url.includes("limit=") !== whole).length,
+    emit: (type: string, properties: unknown) =>
+      streams.forEach((stream) => send(stream, { directory, payload: { id: "evt", type, properties } })),
+    back: () => listen(port),
+    stop: () =>
+      new Promise<void>((done) => {
+        server.close(() => done())
+        server.closeAllConnections()
+      }),
+  })
+}
+type Fake = Awaited<ReturnType<typeof fakeServer>>
+
+const test = base.extend<{ box: Fake; second: Fake }>({
+  box: async ({}, use) => {
+    const fake = await fakeServer()
+    await use(fake)
+    await fake.stop()
+  },
+  second: async ({}, use) => {
+    const fake = await fakeServer()
+    await use(fake)
+    await fake.stop()
+  },
+})
+
+async function open(page: Page, servers: Fake[], storage: Record<string, string> = {}) {
+  const setup = scenario()
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  for (const server of servers) await page.route(`${server.url}/**`, (route) => route.continue())
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: Record<string, unknown> }
   await seedSignature(page, {
     on: true,
     storage: {
       ...setup.storage,
       "vector.global.dat:server": JSON.stringify({
         ...saved,
-        list: servers,
-        projects: { ...saved.projects, [box]: [{ worktree: directory, expanded: true }] },
+        list: servers.map((server) => server.url),
+        projects: {
+          ...saved.projects,
+          ...Object.fromEntries(servers.map((server) => [server.url, [{ worktree: directory, expanded: true }]])),
+        },
       }),
+      ...storage,
     },
   })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  return read
 }
 
-const host = (page: Page, name: string) => page.locator('[data-vxs-part="tree-host"]').filter({ hasText: name })
+const host = (page: Page, name: string) =>
+  page
+    .locator('[data-vxs-part="tree-host"]')
+    .filter({ has: page.locator('[data-vxs-part="tree-host-head"]', { hasText: name }) })
+const row = (page: Page, name: string, label: string | RegExp) =>
+  host(page, name).locator('[data-vxs-part="tree-row"]').getByRole("button", { name: label })
+const hostsMenu = (page: Page) => page.locator('[data-component="vxs-tree-host"][aria-haspopup]').first()
 
-test("a second server is a host with its own repositories and sessions", async ({ page }) => {
-  const read = await open(page, [box])
-  const group = host(page, "build-box.test")
-  await expect(group.getByRole("button", { name: "packaging" })).toBeVisible()
-  await expect(group.getByText(session.title)).toBeVisible()
-  expect(read.some((url) => url.startsWith("/session?") && url.includes("packaging"))).toBe(true)
+test("a second server is a host, with what already runs and waits there", async ({ page, box }) => {
+  box.sessions = [nightly(), session("ses_run", "Build the installer"), session("ses_ask", "Sign the disk image")]
+  box.status = { ses_run: { type: "busy" }, ses_ask: { type: "busy" } }
+  box.permissions = [ask]
+  await open(page, [box])
+  await expect(host(page, box.name).getByRole("button", { name: "packaging" })).toBeVisible()
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+  await expect(row(page, box.name, "Build the installer, Running")).toBeVisible()
+  await expect(row(page, box.name, /^Sign the disk image, Needs you: .*make sign/)).toBeVisible()
   // Two hosts collapse on their own; the Hosts menu starts at three.
-  await expect(page.locator('[data-component="vxs-tree-host"][aria-haspopup]')).toHaveCount(0)
+  await expect(hostsMenu(page)).toHaveCount(0)
 })
 
-test("a row of another server opens on that server", async ({ page }) => {
+test("its rows follow its events", async ({ page, box }) => {
   await open(page, [box])
-  await host(page, "build-box.test").getByText(session.title).click()
-  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box)}/session/${session.id}$`))
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+  box.emit("session.status", { sessionID: "ses_box", status: { type: "busy" } })
+  await expect(row(page, box.name, "Sign the nightly build, Running")).toBeVisible()
+  const made = session("ses_new", "Notarize", 0)
+  box.sessions = [...box.sessions, made]
+  box.emit("session.created", { sessionID: made.id, info: made })
+  await expect(row(page, box.name, "Notarize, Done")).toBeVisible()
+  box.emit("session.error", {
+    sessionID: made.id,
+    error: { name: "UnknownError", data: { message: "No certificate" } },
+  })
+  await expect(row(page, box.name, /^Notarize, Failed: No certificate/)).toBeVisible()
+  box.emit("session.updated", { sessionID: made.id, info: { ...made, time: { ...made.time, archived: Date.now() } } })
+  await expect(row(page, box.name, /^Notarize/)).toHaveCount(0)
+  box.emit("session.deleted", { sessionID: "ses_box", info: nightly() })
+  await expect(row(page, box.name, /^Sign the nightly build/)).toHaveCount(0)
 })
 
-test("another server's repository has no menu, which would act on the current one", async ({ page }) => {
+test("a server that comes back shows what changed meanwhile", async ({ page, box }) => {
+  test.setTimeout(90_000)
+  box.status = { ses_box: { type: "busy" } }
   await open(page, [box])
-  const repository = host(page, "build-box.test").locator('[data-vxs-part="tree-project"]')
-  await expect(host(page, "build-box.test").getByText(session.title)).toBeVisible()
+  await expect(row(page, box.name, "Sign the nightly build, Running")).toBeVisible()
+  await box.stop()
+  await expect(host(page, box.name).getByText(/^Offline\./)).toBeVisible({ timeout: 30_000 })
+  box.status = {}
+  box.sessions = [nightly(), session("ses_new", "Made while away", 0)]
+  await box.back()
+  await expect(row(page, box.name, "Made while away, Done")).toBeVisible({ timeout: 30_000 })
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+})
+
+test("a row opens on its own server, and this computer's rows keep their marks, pins and links", async ({
+  page,
+  box,
+}) => {
+  const marks = [
+    {
+      type: "turn-complete",
+      directory: "/Users/you/vector",
+      session: "ses_installer",
+      time: Date.now(),
+      viewed: false,
+    },
+  ]
+  // The same session on both servers: only the one on screen is the current row.
+  box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
+  await open(page, [box], { "vector.global.dat:notification": JSON.stringify({ list: marks }) })
+  const mine = page.locator('[data-vxs-key="ses_installer"]')
+  await expect(mine.getByRole("button", { name: /unread$/ })).toBeVisible()
+  await expect(row(page, box.name, /^Warn, on the box/)).not.toHaveAttribute("aria-current", "page")
+  await row(page, box.name, /^Warn, on the box/).click()
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box.url)}/session/ses_warn$`))
+  await expect(row(page, box.name, /^Warn, on the box/)).toHaveAttribute("aria-current", "page")
+  await expect(page.locator('[data-component="vxs-tree-row"][aria-current="page"]')).toHaveCount(1)
+  await expect(mine.getByRole("button", { name: /unread$/ })).toBeVisible()
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (text) => void document.body.setAttribute("data-copied", text)
+  })
+  const choose = async (item: string) => {
+    await mine.hover()
+    await mine.locator('[data-vxs-part="tree-actions"] button').last().click()
+    await page.getByRole("menuitem", { name: item, exact: true }).click()
+  }
+  await choose("Copy session link")
+  await expect(page.locator("body")).toHaveAttribute("data-copied", /\/session\/ses_installer$/)
+  expect(await page.locator("body").getAttribute("data-copied")).not.toContain(base64Encode(box.url))
+  await choose("Pin")
+  await expect(page.locator('[data-vxs-part="tree-pinned"]').getByText(/installer/)).toBeVisible()
+})
+
+test("another server's rows have no menus, which would act on the current one", async ({ page, box }) => {
+  await open(page, [box])
+  const session = host(page, box.name).locator('[data-vxs-part="tree-row"]')
+  await expect(session).toHaveCount(1)
+  await session.hover()
+  await expect(session.locator('[data-vxs-part="tree-actions"]')).toHaveCount(0)
+  const repository = host(page, box.name).locator('[data-vxs-part="tree-project"]')
   await repository.hover()
   await expect(repository.locator('[data-vxs-part="tree-actions"]')).toHaveCount(0)
   await repository.getByRole("button").click()
-  await expect(host(page, "build-box.test").getByText(session.title)).toHaveCount(0)
+  await expect(session).toHaveCount(0)
 })
 
-test("three servers bring the Hosts menu, and it says which one is offline", async ({ page }) => {
-  await open(page, [box, spare])
-  await page.locator('[data-component="vxs-tree-host"][aria-haspopup]').first().click()
+test("three servers bring the Hosts menu, and it says which one is offline", async ({ page, box, second }) => {
+  await second.stop()
+  await open(page, [box, second])
+  await hostsMenu(page).click()
   const menu = page.getByRole("menu", { name: "Hosts" })
-  await expect(menu.getByRole("menuitemradio", { name: /build-box\.test/ })).toBeVisible()
-  await expect(menu.getByRole("menuitemradio", { name: /spare\.test.*offline/i })).toBeVisible({ timeout: 15_000 })
-  await expect(menu.getByRole("menuitem", { name: "Add server" })).toBeVisible()
-  await expect(menu.getByRole("menuitem", { name: "Pair a phone" })).toBeVisible()
-  await menu.getByRole("menuitemradio", { name: /build-box\.test/ }).click()
-  await expect(host(page, "build-box.test").getByText(session.title)).toBeVisible()
+  await expect(menu.getByRole("menuitemradio", { name: new RegExp(`${second.name}.*offline`, "i") })).toBeVisible({
+    timeout: 15_000,
+  })
+  await menu.getByRole("menuitemradio", { name: new RegExp(box.name) }).click()
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+  await second.back()
 })
 
-test("older sessions of another server are read when Show more is pressed, not before", async ({ page }) => {
-  const read = await open(page, [box], [session, ...old])
-  const group = host(page, "build-box.test")
-  const more = group.getByRole("button", { name: /^Show \d+ more$/ })
+test("older sessions are read when Show more is pressed, not before, and a failed read can be tried again", async ({
+  page,
+  box,
+}) => {
+  box.sessions = [nightly(), ...old()]
+  await open(page, [box])
+  const more = host(page, box.name).getByRole("button", { name: /^Show \d+ more$/ })
   await expect(more).toBeVisible()
-  await expect(group.getByText("Old build 69")).toHaveCount(0)
-  const whole = () => read.filter((url) => url.startsWith("/session?") && !url.includes("limit="))
-  expect(whole()).toHaveLength(0)
+  expect(box.lists(true)).toBe(0)
+  box.broken = true
   await more.click()
-  await expect(group.getByText("Old build 69")).toBeVisible()
-  expect(whole()).toHaveLength(1)
+  await expect.poll(() => box.lists(true)).toBe(1)
+  await expect(more).toBeVisible()
+  box.broken = false
+  await more.click()
+  await expect(host(page, box.name).getByText("Old build 69")).toBeVisible()
+  expect(box.lists(true)).toBe(2)
   await expect(more).toHaveCount(0)
 })
 
-test("Add server and Pair a phone open where servers and phones are set up", async ({ page }) => {
-  await open(page, [box, spare])
-  const trigger = page.locator('[data-component="vxs-tree-host"][aria-haspopup]').first()
-  await trigger.click()
+test("Add server and Pair a phone open where servers and phones are set up", async ({ page, box, second }) => {
+  await open(page, [box, second])
+  await hostsMenu(page).click()
   await page.getByRole("menuitem", { name: "Add server" }).click()
-  await expect(page.locator('[data-vxs-settings="root"], [role="dialog"]').getByText("build-box.test").first()).toBeVisible()
+  const place = page.locator('[data-vxs-settings="root"], [role="dialog"]')
+  await expect(place.getByText(box.name).first()).toBeVisible()
   await page.keyboard.press("Escape")
-  await expect(page.locator('[data-vxs-settings="root"], [role="dialog"]')).toHaveCount(0)
-  await trigger.focus()
+  await expect(place).toHaveCount(0)
+  await hostsMenu(page).focus()
   await page.keyboard.press("Enter")
   await page.getByRole("menuitem", { name: "Pair a phone" }).focus()
   await page.keyboard.press("Enter")
-  await expect(page.getByRole("heading", { name: /Settings|Remote|General/ }).first()).toBeVisible()
+  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
 })
