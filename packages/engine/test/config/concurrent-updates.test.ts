@@ -137,12 +137,14 @@ it.live("a save interrupted while it writes or waits leaves a whole file and let
       const fs = yield* FSUtil.Service
       const writing = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
+      let writes = 0
       const slow = Layer.succeed(FSUtil.Service, {
         ...fs,
         writeFileString: (target, data, options) =>
           target !== file
             ? fs.writeFileString(target, data, options)
-            : Deferred.succeed(writing, undefined).pipe(
+            : Effect.sync(() => writes++).pipe(
+                Effect.andThen(Deferred.succeed(writing, undefined)),
                 Effect.andThen(Deferred.await(release)),
                 Effect.andThen(fs.writeFileString(target, data, options)),
               ),
@@ -153,7 +155,8 @@ it.live("a save interrupted while it writes or waits leaves a whole file and let
         yield* Deferred.await(writing)
         const waiting = yield* config.updateGlobal(off("helper-1")).pipe(Effect.forkChild({ startImmediately: true }))
         // Time to reach the queue. It stops at once, while the first still holds the turn.
-        yield* Effect.sleep("50 millis")
+        yield* Effect.sleep("200 millis")
+        expect(writes).toBe(1)
         yield* Fiber.interrupt(waiting)
         const stop = yield* Fiber.interrupt(first).pipe(Effect.forkChild({ startImmediately: true }))
         yield* Deferred.succeed(release, undefined)
