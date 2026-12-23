@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test"
+import { prepareBoard } from "../e2e/tools/board-shot"
 import {
   exitCode,
   judge,
@@ -27,14 +28,28 @@ const control = (role: string, name: string, more: Partial<Control> = {}): Contr
   ...more,
 })
 const at = (x: number, y: number) => ({ rect: { x, y, width: 20, height: 20 } })
-const effect = (kind: Effect["kind"], text = kind as string, more: Partial<Effect> = {}): Effect => ({ kind, sig: `${kind}:${text}`, place: `${kind}:${text}`, text, ...more })
+const effect = (kind: Effect["kind"], text = kind as string, more: Partial<Effect> = {}): Effect => ({
+  kind,
+  sig: `${kind}:${text}`,
+  place: `${kind}:${text}`,
+  text,
+  ...more,
+})
 const save = control("button", "Save")
 
 describe("comparing the lists", () => {
   test("finds the missing, the extra and the different", () => {
     const result = pairControls(
-      [control("button", "Save"), control("button", "Share", at(100, 0)), control("switch", "Wrap", { checked: "true", ...at(300, 0) })],
-      [control("button", "Save"), control("switch", "Wrap", { checked: "false", ...at(300, 0) }), control("link", "Docs", at(500, 0))],
+      [
+        control("button", "Save"),
+        control("button", "Share", at(100, 0)),
+        control("switch", "Wrap", { checked: "true", ...at(300, 0) }),
+      ],
+      [
+        control("button", "Save"),
+        control("switch", "Wrap", { checked: "false", ...at(300, 0) }),
+        control("link", "Docs", at(500, 0)),
+      ],
     )
     expect(result.same).toBe(1)
     expect(result.missing.map((item) => item.name)).toEqual(["Share"])
@@ -43,7 +58,10 @@ describe("comparing the lists", () => {
   })
 
   test("one of two equal controls missing is missing", () => {
-    const result = pairControls([control("button", "Open", at(0, 0)), control("button", "Open", at(0, 90))], [control("button", "Open", at(0, 90))])
+    const result = pairControls(
+      [control("button", "Open", at(0, 0)), control("button", "Open", at(0, 90))],
+      [control("button", "Open", at(0, 90))],
+    )
     expect(result.missing.map((item) => item.rect.y)).toEqual([0])
   })
 
@@ -53,7 +71,10 @@ describe("comparing the lists", () => {
   })
 
   test("a role, a closed state and a fuller name that the board leaves out are no fault", () => {
-    const [item] = pairControls([control("button", "Rename")], [control("menuitem", "Rename this session", { text: "Rename", expanded: "false" })]).different
+    const [item] = pairControls(
+      [control("button", "Rename")],
+      [control("menuitem", "Rename this session", { text: "Rename", expanded: "false" })],
+    ).different
     expect(item!.fields).toHaveLength(3)
     expect(item!.better).toBe(true)
   })
@@ -80,7 +101,8 @@ describe("comparing the lists", () => {
 })
 
 describe("judging a use", () => {
-  const verdict = (effects: Effect[], more: Partial<Parameters<typeof judge>[0]> = {}) => judge({ control: save, effects, ...more }).verdict
+  const verdict = (effects: Effect[], more: Partial<Parameters<typeof judge>[0]> = {}) =>
+    judge({ control: save, effects, ...more }).verdict
 
   test("nothing, a log and an unanswered open state are dead", () => {
     expect(verdict([])).toBe("dead")
@@ -111,7 +133,9 @@ describe("judging a use", () => {
     expect(judge({ control: control("menuitem", "Delete"), effects: closed, known }).verdict).toBe("dead")
     expect(judge({ control: control("menuitem", "Close"), effects: closed, known }).verdict).toBe("dead")
     expect(judge({ control: control("button", "Close"), effects: closed, known }).verdict).toBe("works")
-    expect(judge({ control: control("menuitem", "Delete"), effects: [...closed, effect("dom")], known }).verdict).toBe("works")
+    expect(judge({ control: control("menuitem", "Delete"), effects: [...closed, effect("dom")], known }).verdict).toBe(
+      "works",
+    )
   })
 
   test("what a copy without handlers does too is not the control's doing", () => {
@@ -146,16 +170,35 @@ describe("judging a use", () => {
   })
 
   test("uses the right key first", () => {
-    expect([keysFor("link")[0], keysFor("switch")[0], keysFor("slider")[0], keysFor("textbox")[0]]).toEqual(["Enter", "Space", "ArrowRight", "type"])
+    expect([keysFor("link")[0], keysFor("switch")[0], keysFor("slider")[0], keysFor("textbox")[0]]).toEqual([
+      "Enter",
+      "Space",
+      "ArrowRight",
+      "type",
+    ])
   })
 })
 
 describe("the exit code", () => {
-  const report = (...problems: Report["problems"]): Report => ({ id: "x", app: 1, same: 1, disabled: 0, problems, results: [], notes: [], better: [] })
+  const report = (...problems: Report["problems"]): Report => ({
+    id: "x",
+    app: 1,
+    same: 1,
+    disabled: 0,
+    problems,
+    results: [],
+    notes: [],
+    better: [],
+  })
   test("fails for a fault, tells an open question apart, and lets a wanted difference pass", () => {
     expect(exitCode([report()])).toBe(0)
     expect(exitCode([report({ problem: "dead", control: save, why: "" })])).toBe(1)
-    expect(exitCode([report(), report({ problem: "missing", control: save, why: "" }, { problem: "unsure", control: save, why: "" })])).toBe(1)
+    expect(
+      exitCode([
+        report(),
+        report({ problem: "missing", control: save, why: "" }, { problem: "unsure", control: save, why: "" }),
+      ]),
+    ).toBe(1)
     expect(exitCode([report({ problem: "unsure", control: save, why: "" })])).toBe(3)
     expect(exitCode([report({ problem: "extra", control: save, why: "", wanted: "Section 8" })])).toBe(0)
   })
@@ -192,5 +235,17 @@ describe("names and roles in the page", () => {
     expect(window.__controls!.roleOf(box)).toBe("clickable")
     box.onclick = null
     expect(window.__controls!.roleOf(box)).toBe("")
+  })
+
+  // The app says "repository" where the boards were drawn with "project". The check reads the board as the app says it.
+  test("a board's controls have the app's word in their names", async () => {
+    const page = prepareBoard("Chat", { view: "new" }).page
+    const dialog = page.match(/<div role="dialog" aria-label="Choose a project"[^>]*>/)![0]
+    const field = page.match(/<input id="vx-project-search"[^>]*>/)![0]
+    new Function(page.match(/<head>\n<script>([\s\S]*?)<\/script>/)![1]!)()
+    document.body.innerHTML = `${dialog}${field}</div>`
+    await new Promise((done) => setTimeout(done, 20))
+    expect(window.__controls!.nameOf(document.querySelector('[role="dialog"]')!)).toBe("Choose a repository")
+    expect(window.__controls!.nameOf(document.querySelector("input")!)).toBe("Search repositories")
   })
 })

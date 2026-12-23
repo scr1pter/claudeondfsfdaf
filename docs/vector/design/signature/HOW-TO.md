@@ -97,12 +97,12 @@ bunx vite preview --outDir "$OUT/dist" --host 127.0.0.1 --port 3219 --strictPort
 bun e2e/tools/signature-controls.ts More --state menu=help --region 0,0,383,250 --url http://127.0.0.1:3219 --out "$OUT/controls"
 ```
 
-The dev server's address works too. Add `--list` to compare only (15 seconds), `--name "New session"` to look at one control again, `--all` to see what each working control did. Count on about 4 seconds per control and give your own `--region`: a whole window takes many minutes.
+The dev server's address works too. Add `--list` to compare only (15 seconds), `--name "New session"` to look at one control again, `--all` to see what each working control did. Count on about 7 seconds per control on a 4-core machine (each one is used in several fresh pages) and give your own `--region`: a whole window has over a hundred controls with its menus. To share the work, give each machine its own `--state` or its own `--region`; the runs do not depend on each other.
 
 | It says | It means |
 |---|---|
 | `MISSING`, `EXTRA`, `DIFFERENT` | The two lists differ: role, name, pressed, checked, selected, expanded or disabled |
-| `DEAD` | Used twice, nothing happened. Also: only its own look changed, only the menu around it closed, only a log was written, or the keyboard cannot get to it |
+| `DEAD` | Used twice, nothing happened. Also: only its own look changed, only the menu around it closed, only a log was written, the keyboard cannot get to it, or the app shows its error page (often the fakes lack an answer there: look at the message, then add the answer to your scenario or say in your status file that it is a real crash) |
 | `NOT JUDGED` | The tool cannot tell, and says why. **Try these by hand** and write the answer in your status file |
 | `works` (with `--all`) | Something changed, and it says what. It does not know whether that was the right thing: read the lines |
 

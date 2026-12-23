@@ -6,13 +6,23 @@ import { checkControls, exitCode, fileStage, type Report } from "../tools/signat
 
 const file = (name: string) => fileURLToPath(new URL(`../tools/signature-controls/${name}.html`, import.meta.url))
 const region = { x: 0, y: 0, width: 800, height: 600 }
-const verdicts = (report: Report) => Object.fromEntries(report.results.map((item) => [`${item.control.name}, ${item.how}`, item.verdict]))
+const verdicts = (report: Report) =>
+  Object.fromEntries(report.results.map((item) => [`${item.control.name}, ${item.how}`, item.verdict]))
 
 test.describe.configure({ mode: "parallel" })
 
 test("lists what is missing and what is different", async ({ browser }) => {
-  const report = await checkControls({ id: "pages", board: fileStage(browser, file("board")), app: fileStage(browser, file("app")), region, listOnly: true })
-  expect(report.problems.map((item) => `${item.problem} ${item.control.name}`)).toEqual(["missing Share", "different Pin"])
+  const report = await checkControls({
+    id: "pages",
+    board: fileStage(browser, file("board")),
+    app: fileStage(browser, file("app")),
+    region,
+    listOnly: true,
+  })
+  expect(report.problems.map((item) => `${item.problem} ${item.control.name}`)).toEqual([
+    "missing Share",
+    "different Pin",
+  ])
   expect(exitCode([report])).toBe(1)
 })
 
@@ -88,14 +98,27 @@ for (const [title, names] of Object.entries(traps))
   test(title, async ({ browser }) => {
     const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names })
     expect(report.results).toHaveLength(names.length * 2)
-    expect(report.results.filter((item) => item.verdict === "works").map((item) => `${item.control.name}, ${item.how}: ${item.why}`)).toEqual([])
+    expect(
+      report.results
+        .filter((item) => item.verdict === "works")
+        .map((item) => `${item.control.name}, ${item.how}: ${item.why}`),
+    ).toEqual([])
   })
 
 // This page asks its server something every second or so. A dead control used in that moment is "not judged".
-const working = (report: Report) => report.results.filter((item) => item.verdict === "works").map((item) => `${item.from ? `${item.from} > ` : ""}${item.control.name}, ${item.how}`).sort()
+const working = (report: Report) =>
+  report.results
+    .filter((item) => item.verdict === "works")
+    .map((item) => `${item.from ? `${item.from} > ` : ""}${item.control.name}, ${item.how}`)
+    .sort()
 
 test("a row that shows its buttons under the pointer, and something that opens", async ({ browser }) => {
-  const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names: ["In row", "Filled alive"] })
+  const report = await checkControls({
+    id: "traps",
+    app: fileStage(browser, file("traps")),
+    region,
+    names: ["In row", "Filled alive"],
+  })
   expect(report.results).toHaveLength(6)
   expect(working(report)).toEqual(["Filled alive, keyboard", "Filled alive, mouse", "In row alive, mouse"])
 })
@@ -103,9 +126,22 @@ test("a row that shows its buttons under the pointer, and something that opens",
 test("two menus with equal items, one of them dead", async ({ browser }) => {
   const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names: ["Menu "] })
   expect(report.results).toHaveLength(8)
-  expect(working(report)).toEqual(["Menu one, keyboard", "Menu one, mouse", "Menu two, keyboard", "Menu two, mouse", 'button "Menu one" > Rename, keyboard', 'button "Menu one" > Rename, mouse'])
+  expect(working(report)).toEqual([
+    "Menu one, keyboard",
+    "Menu one, mouse",
+    "Menu two, keyboard",
+    "Menu two, mouse",
+    'button "Menu one" > Rename, keyboard',
+    'button "Menu one" > Rename, mouse',
+  ])
 })
 
 test("a page without controls is an error, not a pass", async ({ browser }) => {
-  await expect(checkControls({ id: "empty", app: fileStage(browser, file("traps")), region: { x: 700, y: 500, width: 50, height: 50 } })).rejects.toThrow("nothing was checked")
+  await expect(
+    checkControls({
+      id: "empty",
+      app: fileStage(browser, file("traps")),
+      region: { x: 700, y: 500, width: 50, height: 50 },
+    }),
+  ).rejects.toThrow("nothing was checked")
 })
