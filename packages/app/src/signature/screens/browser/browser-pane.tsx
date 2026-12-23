@@ -63,16 +63,17 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
     sessionKey: props.sessionKey,
   })
   let section: HTMLElement | undefined
-  // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The closing
-  // menu holds the focus for a moment after this pane is drawn, so it is looked at again until something has it.
+  // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
+  // was picked in still holds the focus while it closes, for as long as that takes, so this waits for the menu to go.
   onMount(() => {
-    const looks = [0, 100, 250].map((after) =>
-      setTimeout(() => {
-        if (document.activeElement && document.activeElement !== document.body) return
-        section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
-      }, after),
-    )
-    onCleanup(() => looks.forEach(clearTimeout))
+    const timer = setInterval(() => {
+      const on = document.activeElement
+      if (on?.closest('[role="menu"]')) return
+      clearInterval(timer)
+      if (on && on !== document.body && on.checkVisibility()) return
+      section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+    }, 50)
+    onCleanup(() => clearInterval(timer))
   })
   // Taking over, giving back, stopping and closing a tab remove the button that was pressed: the focus goes to what
   // took its place, or to the front tab.
