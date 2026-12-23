@@ -1326,10 +1326,8 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={assistantPartRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <div
-                data-slot="session-turn-assistant-content"
-                aria-hidden={workingTurn(assistantPartRow().userMessageID)}
-              >
+              {/* Never aria-hidden while the turn runs: its rows hold controls, such as a subagent's Move to background. */}
+              <div data-slot="session-turn-assistant-content">
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
             </div>
