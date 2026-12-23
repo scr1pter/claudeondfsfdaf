@@ -1,0 +1,40 @@
+diff --git a/packages/app/src/signature/sidebar/tree/use-tree.ts b/packages/app/src/signature/sidebar/tree/use-tree.ts
+index 2b8db243..9c4a0406 100644
+--- a/packages/app/src/signature/sidebar/tree/use-tree.ts
++++ b/packages/app/src/signature/sidebar/tree/use-tree.ts
+@@ -24,6 +24,7 @@ import { liveMark } from "../../data/live-marks"
+ import { signatureSample } from "../../data/sample"
+ import { useShellPinned, useShellTree } from "../../frame/stores"
+ import { createHold } from "./hold"
++import { useServerHosts } from "./server-hosts"
+ import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
+ import {
+   defaultView,
+@@ -184,14 +185,17 @@ export function useTree() {
+     groups.reduce((total, group) => total + group.sessions.filter((item) => rowState(item) === value).length, 0)
+   const counts = (groups: TreeGroup[]) => hostCounts(groups.flatMap((group) => group.sessions))
+ 
++  // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
++  const open = (key: string) =>
++    global.servers.list().length + (signatureSample().tree?.hosts ?? []).length >= 3 || !collapsed().includes(key)
++  const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key) })
++
+   const hosts = createMemo((): TreeHost[] => {
+     const conn = server.current
+     const local = !conn || conn.type === "sidecar" || (conn.type === "http" && isLoopbackServerUrl(conn.http.url))
+     const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
+     const groups = orderProjects(projects(), view().sort)
+     const sampled = signatureSample().tree?.hosts ?? []
+-    // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
+-    const open = (key: string) => sampled.length >= 2 || !collapsed().includes(key)
+     const samples = sampled.map((host, at): TreeHost => {
+       const listed = (host.groups ?? []).map((group, index): TreeGroup => {
+         const key = `sample:${at}:${index}`
+@@ -243,6 +247,7 @@ export function useTree() {
+         needs: count(groups, "needs"),
+         counts: counts(groups),
+       },
++      ...servers(),
+       ...samples,
+     ]
+   })

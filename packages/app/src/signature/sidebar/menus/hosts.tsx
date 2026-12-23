@@ -11,6 +11,7 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { For, Show, type JSX } from "solid-js"
+import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import { CloudGlyph, DiamondGlyph } from "../glyphs"
 import { LaptopGlyph, RunningMark, ServerGlyph } from "../tree/glyphs"
@@ -99,16 +100,18 @@ export function HostsMenu(props: {
             {ctx.t("vxs.tree.hosts.all")}
           </VxsMenuRadioItem>
         </VxsMenuRadioGroup>
-        <VxsMenuItem inset aria-haspopup="dialog" onSelect={() => ctx.bridge.open.settings()}>
+        <VxsMenuItem inset aria-haspopup="dialog" onSelect={() => openDoor("settings", { rest: "remote" }, ctx.bridge.open.settings)}>
           {ctx.t("vxs.tree.hosts.pair")}
         </VxsMenuItem>
         <VxsMenuItem
           inset
           aria-haspopup="dialog"
-          onSelect={async () => {
-            const { DialogSelectServer } = await import("@/components/dialog-select-server")
-            dialog.show(() => <DialogSelectServer />)
-          }}
+          onSelect={() =>
+            openDoor("settings", { rest: "servers" }, async () => {
+              const { DialogSelectServer } = await import("@/components/dialog-select-server")
+              dialog.show(() => <DialogSelectServer />)
+            })
+          }
         >
           {ctx.t("vxs.tree.hosts.add")}
         </VxsMenuItem>
