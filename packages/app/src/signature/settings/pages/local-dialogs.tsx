@@ -1,0 +1,364 @@
+// The three questions of Settings › Vector Local (U39A): a change that loosens it, Allow…, and the network log with its
+// own question before it is erased. What each answer does is features/local's; nothing here decides anything.
+import { Dialog } from "@kobalte/core/dialog"
+import type { LocalSource, LocalStatus, VectorClient } from "@vectordevai/sdk/v2/client"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
+import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
+import { createSignal, createUniqueId, For, onCleanup, Show, type JSX, type ParentProps } from "solid-js"
+import { useLayout } from "@/context/layout"
+import { useServerSync } from "@/context/server-sync"
+import { useAllowSource, type Loosening } from "@/features/local/allow-dialog"
+import { GUEST, LOG_TITLE, LOOSENING, changesText, logDescription } from "@/features/local/local-model"
+import { shortID, useEgressLog } from "@/features/local/use-egress-log"
+import { useFrameContext } from "../../frame/frame-context"
+import { SettingsSegmented } from "../parts"
+
+/** The board's apostrophes and separators; the words themselves are today's. */
+export const curly = (text: string) => text.replaceAll("'", "’").replaceAll("Settings > ", "Settings › ")
+
+/** A question that must be answered: no close button, and closing it any other way is Cancel. */
+function Alert(
+  props: ParentProps<{ class?: string; width: number; title: string; description: string; onCancel: () => void }> & {
+    actions: JSX.Element
+  },
+) {
+  const ctx = useFrameContext()
+  return (
+    <VxsDialog
+      open
+      width={props.width}
+      class={`vxs-local-dialog ${props.class ?? ""}`}
+      onOpenChange={(open: boolean) => {
+        if (!open) props.onCancel()
+      }}
+    >
+      <div
+        data-vxs="dialog-header"
+        // The dialog recipe has no alert variant; a question that must be answered is an alert dialog.
+        ref={(element) => queueMicrotask(() => element.closest('[role="dialog"]')?.setAttribute("role", "alertdialog"))}
+      >
+        <div data-part="titles" data-alert="">
+          <Dialog.Title data-part="title">{props.title}</Dialog.Title>
+          <Dialog.Description data-part="description">{props.description}</Dialog.Description>
+          {props.children}
+        </div>
+      </div>
+      <VxsDialogFooter>
+        <VxsButton kind="ghost" onClick={props.onCancel}>
+          {ctx.t("vxs.settings.local.cancel")}
+        </VxsButton>
+        {props.actions}
+      </VxsDialogFooter>
+    </VxsDialog>
+  )
+}
+
+/**
+ * The question before a change that loosens Vector Local. `confirm` goes to the hooks that change it; only Apply answers
+ * true, and leaving the page answers false.
+ */
+export function useLoosening() {
+  const [asked, setAsked] = createSignal<Loosening & { answer: (apply: boolean) => void }>()
+  const answer = (apply: boolean) => {
+    const current = asked()
+    setAsked(undefined)
+    current?.answer(apply)
+  }
+  onCleanup(() => answer(false))
+  return {
+    asked,
+    answer,
+    confirm: (input: Loosening) =>
+      new Promise<boolean>((resolve) => {
+        answer(false)
+        setAsked({ ...input, answer: resolve })
+      }),
+  }
+}
+
+export function LoosenDialog(props: { loosening: ReturnType<typeof useLoosening> }) {
+  const ctx = useFrameContext()
+  return (
+    <Show when={props.loosening.asked()} keyed>
+      {(asked) => (
+        <Alert
+          width={440}
+          class="vxs-local-loosen"
+          title={LOOSENING}
+          description={curly(changesText(asked.changes) || ctx.t("vxs.settings.local.confirm.more"))}
+          onCancel={() => props.loosening.answer(false)}
+          actions={
+            <VxsButton kind="primary" onClick={() => props.loosening.answer(true)}>
+              {ctx.t("vxs.settings.local.confirm.apply")}
+            </VxsButton>
+          }
+        >
+          <Show when={asked.warning}>{(warning) => <p data-part="warning">{curly(warning())}</p>}</Show>
+        </Alert>
+      )}
+    </Show>
+  )
+}
+
+export function AllowDialog(props: {
+  source: LocalSource
+  status: LocalStatus
+  client: VectorClient
+  onDone: (status?: LocalStatus) => void
+  onClose: () => void
+}) {
+  const ctx = useFrameContext()
+  const id = createUniqueId()
+  const allow = useAllowSource(props)
+  return (
+    <VxsDialog
+      open
+      width={480}
+      class="vxs-local-dialog vxs-local-allow"
+      onOpenChange={(open: boolean) => {
+        if (!open) props.onClose()
+      }}
+    >
+      <VxsDialogHeader
+        title={ctx.t("vxs.settings.local.allow.title", { service: allow.name() })}
+        description={ctx.t(
+          props.source.local === "ask-once" ? "vxs.settings.local.allow.asks" : "vxs.settings.local.allow.blocks",
+        )}
+        closeLabel={ctx.t("vxs.settings.local.allow.close", { service: allow.name() })}
+        closeTitle={ctx.t("vxs.settings.local.close.title")}
+      />
+      <VxsDialogBody>
+        <dl>
+          <dt>{ctx.t("vxs.settings.local.allow.sends")}</dt>
+          <dd>{curly(props.source.sends)}</dd>
+          <dt>{ctx.t("vxs.settings.local.allow.to")}</dt>
+          {/* Today's words: an entry covers every host the service reaches, which the bare host would not say. */}
+          <dd data-part="hosts">{allow.hosts()}</dd>
+          <dt>{ctx.t("vxs.settings.local.allow.why")}</dt>
+          <dd>{curly(props.source.why)}</dd>
+        </dl>
+        <Show when={props.source.note}>{(note) => <p data-part="muted">{curly(note())}</p>}</Show>
+        <Show when={allow.choices().always}>
+          <label for={`${id}-reason`}>{ctx.t("vxs.settings.local.allow.reason")}</label>
+          <textarea
+            id={`${id}-reason`}
+            rows={2}
+            aria-describedby={`${id}-error`}
+            data-invalid={allow.error() ? "" : undefined}
+            value={allow.reason()}
+            onInput={(event) => allow.write(event.currentTarget.value)}
+          />
+        </Show>
+        <Show when={allow.choices().note}>{(note) => <p data-part="muted">{curly(note())}</p>}</Show>
+        <p id={`${id}-error`} data-part="error" role="alert">
+          {curly(allow.error())}
+        </p>
+      </VxsDialogBody>
+      <VxsDialogFooter>
+        <VxsButton kind="ghost" onClick={props.onClose}>
+          {ctx.t("vxs.settings.local.cancel")}
+        </VxsButton>
+        <Show when={allow.choices().once}>
+          <VxsButton kind="secondary" disabled={allow.pending()} onClick={() => void allow.once()}>
+            {ctx.t("vxs.settings.local.allow.once")}
+          </VxsButton>
+        </Show>
+        <Show when={allow.choices().always}>
+          <VxsButton kind="primary" disabled={allow.pending()} onClick={() => void allow.always()}>
+            {ctx.t("vxs.settings.local.allow.always")}
+          </VxsButton>
+        </Show>
+      </VxsDialogFooter>
+    </VxsDialog>
+  )
+}
+
+const RESULT_TONE = { allow: "ready", block: "failed", ask: "needs" } as const
+
+/**
+ * "What Vector sent", as Vector Local shows it: this run's requests, newest first. Zero data retention keeps its
+ * requests in the same log (branch feature-join), so the question before Clear names both.
+ */
+export function NetworkLogDialog(props: {
+  client: VectorClient
+  sources: readonly LocalSource[]
+  retainDays: number
+  onClose: () => void
+}) {
+  const ctx = useFrameContext()
+  const layout = useLayout()
+  const serverSync = useServerSync()
+  const id = createUniqueId()
+  const log = useEgressLog(props)
+  const [open, setOpen] = createSignal<string>()
+  const [erasing, setErasing] = createSignal(false)
+  const session = (key: string) =>
+    layout.projects
+      .list()
+      .flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
+      .flatMap((directory) => serverSync().child(directory, { bootstrap: false })[0].session)
+      .find((item) => item.id === key)?.title ?? shortID(key)
+  return (
+    <>
+      <VxsDialog
+        open
+        width={880}
+        class="vxs-local-dialog vxs-local-log"
+        onOpenChange={(open: boolean) => {
+          if (!open && !erasing()) props.onClose()
+        }}
+      >
+        <VxsDialogHeader
+          title={LOG_TITLE}
+          description={logDescription(props.retainDays)}
+          closeLabel={ctx.t("vxs.settings.local.close", { title: LOG_TITLE })}
+          closeTitle={ctx.t("vxs.settings.local.close.title")}
+        />
+        <Show when={!log.guest()} fallback={<p data-part="empty">{GUEST}</p>}>
+          <div data-part="toolbar">
+            <SettingsSegmented
+              label={ctx.t("vxs.settings.local.log.result")}
+              value={log.filter().result}
+              options={[
+                { value: "all", label: ctx.t("vxs.settings.local.log.all") },
+                { value: "allowed", label: ctx.t("vxs.settings.local.log.allowed") },
+                { value: "blocked", label: ctx.t("vxs.settings.local.log.blocked") },
+              ]}
+              onChange={(result) => log.setFilter((current) => ({ ...current, result }))}
+            />
+            <VxsTextField
+              type="search"
+              icon="search"
+              class="vxs-local-filter"
+              aria-label={ctx.t("vxs.settings.local.log.filter")}
+              placeholder={ctx.t("vxs.settings.local.log.filter")}
+              autocomplete="off"
+              spellcheck={false}
+              value={log.filter().text}
+              onInput={(event) => {
+                const text = event.currentTarget.value
+                log.setFilter((current) => ({ ...current, text }))
+              }}
+            />
+            <span data-part="space" />
+            <VxsButton size={24} onClick={() => void log.download("csv")}>
+              {ctx.t("vxs.settings.local.log.csv")}
+            </VxsButton>
+            <VxsButton size={24} onClick={() => void log.download("jsonl")}>
+              {ctx.t("vxs.settings.local.log.jsonl")}
+            </VxsButton>
+            <VxsButton kind="ghost" size={24} onClick={() => setErasing(true)}>
+              {ctx.t("vxs.settings.local.log.clear")}
+            </VxsButton>
+          </div>
+          <Show when={log.notice()}>
+            {(notice) => (
+              <p data-part="notice" role="status">
+                {notice()}
+              </p>
+            )}
+          </Show>
+          <Show when={log.error()}>
+            {(error) => (
+              <p data-part="notice" data-tone="error" role="alert">
+                {curly(error())}
+              </p>
+            )}
+          </Show>
+          <VxsDialogBody>
+            <Show
+              when={log.rows().length > 0}
+              fallback={
+                <p data-part="none" role="status">
+                  {ctx.t(
+                    log.events.loading && !log.events.latest
+                      ? "vxs.settings.local.log.loading"
+                      : log.all().length
+                        ? "vxs.settings.local.log.none"
+                        : "vxs.settings.local.log.empty",
+                  )}
+                </p>
+              }
+            >
+              <div role="table" aria-label={LOG_TITLE}>
+                <div role="row" data-part="columns">
+                  <span role="columnheader">{ctx.t("vxs.settings.local.log.time")}</span>
+                  <span role="columnheader">{ctx.t("vxs.settings.local.log.what")}</span>
+                  <span role="columnheader">{ctx.t("vxs.settings.local.log.where")}</span>
+                  <span role="columnheader">{ctx.t("vxs.settings.local.log.session")}</span>
+                  <span role="columnheader">{ctx.t("vxs.settings.local.log.result")}</span>
+                </div>
+                <For each={log.rows()}>
+                  {(row) => (
+                    <div role="row" data-decision={row.decision}>
+                      <span role="cell" data-part="time">
+                        {row.time}
+                      </span>
+                      <span role="cell" data-part="what">
+                        {/* The size, the answer's size and the rule, which the board leaves out, are one press away. */}
+                        <button
+                          type="button"
+                          aria-expanded={open() === row.id}
+                          aria-controls={`${id}-${row.id}`}
+                          onClick={() => setOpen((current) => (current === row.id ? undefined : row.id))}
+                        >
+                          {row.what}
+                        </button>
+                        <Show when={row.carried}>{(carried) => <small>{carried()}</small>}</Show>
+                        <Show when={row.code}>{(code) => <small data-mono="">{code()}</small>}</Show>
+                      </span>
+                      <span role="cell" data-part="where">
+                        <span data-part="host" title={row.host}>
+                          {row.host}
+                        </span>
+                        <small>{row.where}</small>
+                      </span>
+                      <span role="cell" data-part="session" title={row.session ? session(row.session) : undefined}>
+                        {row.session ? session(row.session) : "–"}
+                      </span>
+                      <span role="cell" data-part="result" data-tone={RESULT_TONE[row.decision]}>
+                        <span data-part="dot" aria-hidden="true" />
+                        {row.result}
+                      </span>
+                      <Show when={open() === row.id}>
+                        <span role="cell" data-part="details" id={`${id}-${row.id}`}>
+                          {curly(
+                            ctx.t("vxs.settings.local.log.details", {
+                              sent: row.sent,
+                              received: row.received,
+                              reason: row.reason,
+                            }),
+                          )}
+                        </span>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </VxsDialogBody>
+        </Show>
+      </VxsDialog>
+      <Show when={erasing()}>
+        <Alert
+          width={420}
+          title={ctx.t("vxs.settings.local.log.erase")}
+          description={ctx.t("vxs.settings.local.log.erase.text")}
+          onCancel={() => setErasing(false)}
+          actions={
+            <VxsButton
+              kind="danger"
+              onClick={() => {
+                setErasing(false)
+                void log.clear()
+              }}
+            >
+              {ctx.t("vxs.settings.local.log.erase.action")}
+            </VxsButton>
+          }
+        />
+      </Show>
+    </>
+  )
+}

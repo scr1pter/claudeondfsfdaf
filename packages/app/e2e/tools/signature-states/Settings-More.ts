@@ -2,6 +2,7 @@
 // row); each page unit adds its own values of page, dialog and state. Another page than Hands is one
 // value: `page: { trust: settingsPage("trust") }`.
 
+import { permissions } from "../signature-scenarios/settings-hands"
 import { openSettings, settingsPage, settingsSample } from "../signature-scenarios/settings"
 import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
 
@@ -15,6 +16,27 @@ const data = (page: string, extra: Record<string, unknown> = {}): StatePatch => 
 })
 const github = data("github")
 const playbooks = data("playbooks")
+/** The Hands page over the fake computer platform (U39A). */
+const hands = (extra: Record<string, unknown> = {}): StatePatch => ({
+  scenario: "settings-hands",
+  scenarioOptions: { ...settingsPage("hands").scenarioOptions, ...extra },
+})
+/** The setup dialog, opened as a person opens it: from the switch of a computer where Hands is still off (U39A). */
+const setup = (status: "granted" | "denied", actions: StatePatch["actions"] = []): StatePatch => ({
+  ...hands({ computer: { prefs: { enabled: false }, permissions: permissions(status) } }),
+  actions: [
+    { do: "click", selector: `[data-vxs-hands] [data-component="vxs-switch"] [data-slot="control"]` },
+    { do: "click", selector: `[data-component="computer-onboarding"] button:has-text("Turn on"):not([disabled])` },
+    { do: "wait", selector: `[data-component="computer-onboarding"] button:has-text("Continue")` },
+    ...actions,
+  ],
+})
+/** The Vector Local page over the Local API answered from memory (U39A). */
+const local = (options: Record<string, unknown> = {}, actions: StatePatch["actions"] = []): StatePatch => ({
+  scenario: "settings-local",
+  scenarioOptions: { ...settingsPage("local").scenarioOptions, local: options },
+  actions: [{ do: "wait", selector: `[data-vxs-local] [data-part="reach"] [data-tone="ready"]` }, ...actions],
+})
 const step = (value: string) => data("github", { github: value })
 
 const states: BoardStates = {
@@ -32,8 +54,20 @@ const states: BoardStates = {
     storage: { ...sample.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
   },
   tweaks: {
-    page: { hands: {}, github, playbooks },
+    page: { hands: hands(), local: local(), github, playbooks },
     state: {
+      "hands-record": {
+        ...hands(),
+        actions: [
+          { do: "click", selector: `[data-vxs-hands] button:has-text("Change")` },
+          { do: "wait", selector: `[data-vxs-hands] [data-part="recorder"]` },
+        ],
+      },
+      "local-check": local({}, [
+        { do: "click", selector: `[data-vxs-local] [data-section="vxs.settings.local.check"] button` },
+        { do: "wait", selector: `[data-vxs-local] [data-layer="log"]` },
+        { do: "press", key: "F7" },
+      ]),
       "github-signin": step("signin"),
       "github-bind": step("bind"),
       "github-workflow": {
@@ -46,7 +80,11 @@ const states: BoardStates = {
       "github-preview": {
         ...step("preview"),
         actions: [
-          { do: "type", selector: `[data-vxs-github] input[placeholder="provider/model"]`, text: "company/coder-large" },
+          {
+            do: "type",
+            selector: `[data-vxs-github] input[placeholder="provider/model"]`,
+            text: "company/coder-large",
+          },
           { do: "type", selector: `[data-vxs-github] input[placeholder="PROVIDER_API_KEY"]`, text: "COMPANY_API_KEY" },
           { do: "click", selector: `[data-vxs-github] [data-part="setup-actions"] button:first-child` },
           { do: "wait", selector: `[data-vxs-github] [data-part="preview"]` },
@@ -55,11 +93,36 @@ const states: BoardStates = {
       },
     },
     dialog: {
+      // Only the dialog's Finish turns Hands on, so behind it the switch is off where the board draws it on.
+      "hands-setup": setup("denied"),
+      "hands-try": setup("granted", [
+        { do: "click", selector: `[data-component="computer-onboarding"] button:has-text("Continue")` },
+        { do: "wait", selector: `[data-component="computer-onboarding"] button:has-text("Finish")` },
+        { do: "click", selector: `[data-component="computer-onboarding"] h2` },
+      ]),
+      "local-setup": local({ off: true }, [
+        { do: "click", selector: `[data-vxs-local] [data-part="links"] button:first-child` },
+        { do: "wait", selector: `.vxs-local-setup [data-list="found"] label` },
+      ]),
+      "local-allow": local({ updates: true }, [
+        { do: "click", selector: `[data-vxs-local] button[aria-label="Allow Updates…"]` },
+        { do: "wait", selector: `.vxs-local-allow` },
+        { do: "click", selector: `.vxs-local-allow h2` },
+      ]),
+      "network-log": local({}, [
+        { do: "click", selector: `[data-vxs-local] [data-section="vxs.settings.local.log"] button` },
+        { do: "wait", selector: `.vxs-local-log [data-decision]` },
+        { do: "click", selector: `.vxs-local-log h2` },
+      ]),
       "github-run": {
         ...github,
         actions: [
           { do: "click", selector: `[data-vxs-github] button:has-text("Run in GitHub")` },
-          { do: "type", selector: `.vxs-github-run textarea`, text: "Fix the flaky timeout in the settings search test." },
+          {
+            do: "type",
+            selector: `.vxs-github-run textarea`,
+            text: "Fix the flaky timeout in the settings search test.",
+          },
           { do: "click", selector: `.vxs-github-run [data-part="label"]:has-text("Include repository Brain")` },
           { do: "click", selector: `.vxs-github-run button:has-text("Preview Brain")` },
           { do: "wait", selector: `.vxs-github-run pre` },
