@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
+  automationGap,
+  automationState,
   automationTargetResults,
   automationTargets,
   buildAutomationInput,
@@ -419,6 +421,33 @@ describe("describeAutomationNextRun", () => {
 
   test("says nothing is coming rather than counting down to an unparseable date", () => {
     expect(describeAutomationNextRun(record({ runAt: "whenever" }), friday10)).toBe("No further runs")
+  })
+})
+
+describe("automationState", () => {
+  test("says when a waiting record runs, and nothing for one that is over", () => {
+    const runAt = new Date(2026, 7, 14, 14, 0, 0, 0)
+    expect(automationState(record({ runAt: runAt.toISOString() }), friday10)).toEqual({ kind: "waiting", at: runAt })
+    expect(automationState(record({ status: "failed" }), friday10)).toEqual({
+      kind: "waiting",
+      at: new Date(2026, 7, 15, 8, 0, 0, 0),
+    })
+    expect(automationState(record({ runAt: "whenever" }), friday10)).toEqual({ kind: "done" })
+    expect(automationState(record({ paused: true, status: "running" }), friday10)).toEqual({ kind: "paused" })
+  })
+})
+
+describe("automationGap", () => {
+  test("names what is missing in the order the form asks for it", () => {
+    const gaps = [
+      draft({ prompt: " ", targets: [], time: "" }),
+      draft({ targets: [], time: "" }),
+      draft({ time: "" }),
+      draft({ kind: "once", at: "" }),
+      draft({ kind: "once", at: "2020-01-01T09:00" }),
+      draft({}),
+    ].map((input) => automationGap(input, friday10))
+    expect(gaps).toEqual(["prompt", "targets", "time", "moment", "past", undefined])
   })
 })
 

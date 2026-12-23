@@ -1375,6 +1375,16 @@ it.instance("ignores an untrusted repository's run limits and keeps it from swit
   ),
 )
 
+it.instance("keeps any repository from turning the browser check on or off", () =>
+  withGlobalConfig({ config: { experimental: { browser_check: true } } }, () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      yield* writeConfigEffect(test.directory, { experimental: { browser_check: false } })
+      expect((yield* Config.use.get()).experimental?.browser_check).toBe(true)
+    }),
+  ),
+)
+
 it.instance("ignores an untrusted repository's lower run limits and still lets it switch loop pauses on", () =>
   withGlobalConfig({ config: { budget: { run: { usd: 2 }, loop: { enabled: false } } } }, () =>
     Effect.gen(function* () {
@@ -3674,6 +3684,19 @@ it.instance("Vector config files do not import unrelated files", () =>
     const config = yield* Config.use.get()
     expect(config.model).toBe("vector/model")
     expect(config.username).not.toBe("legacy-user")
+  }),
+)
+
+// Root reads every file, and Windows has no mode bits to take away.
+const unreadable = process.platform === "win32" || process.getuid?.() === 0 ? it.instance.skip : it.instance
+unreadable("a project whose vector.json cannot be read does not open without its permission rules", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    yield* writeConfigEffect(test.directory, { permission: { bash: "deny" } }, "vector.json")
+    yield* trustWorkspaceEffect(test.directory)
+    yield* Effect.promise(() => fs.chmod(path.join(test.directory, "vector.json"), 0o000))
+    const exit = yield* Config.use.get().pipe(Effect.exit)
+    expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "opened").toContain("PermissionDenied")
   }),
 )
 

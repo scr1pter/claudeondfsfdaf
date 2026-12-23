@@ -425,12 +425,31 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
     await editor(page).press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
   }
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toHaveCount(3)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
   answer.web = true
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await type(page, "/cloud")
   await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
+test("with the switch off, zero data retention keeps the cloud computer's button closed too", async ({ page }) => {
+  const status = { enabled: true, web: false, attested: [], forced: false, locked: false, held: [], problems: [] }
+  const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
+  const answer = { web: false }
+  await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) }, { on: false })
+  await page.locator('[data-action="prompt-hosted"]').click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  answer.web = true
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator('[data-action="prompt-hosted"]').click()
   await expect(page.getByRole("dialog")).toBeVisible()
 })
 
@@ -495,11 +514,10 @@ test("Settings › Shortcuts sees a clash by the key pressed, and a free one wor
   await installDoorFixtures(page, { unbuilt: ["general"] })
   await open(page)
   const settings = page.locator(".settings-v2-workspace")
-  await expect(async () => {
-    await page.keyboard.press("Meta+Comma")
-    await expect(settings).toBeVisible({ timeout: 1_000 })
-  }).toPass()
-  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  // The shortcuts' own page is not built yet, so its row opens today's dialog there.
+  await page.keyboard.press("Meta+k")
+  await page.getByRole("combobox").fill("hotkeys")
+  await page.getByRole("option", { name: "Keyboard shortcuts" }).click()
   const record = page.locator('[data-keybind-id="sidebar.toggle"]')
   const before = await record.innerText()
   await record.click()
@@ -529,6 +547,27 @@ test("Settings › Shortcuts sees a clash by the key pressed, and a free one wor
     await page.keyboard.press("Control+Shift+Digit7")
     await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible({ timeout: 1_000 })
   }).toPass()
+})
+
+test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page }) => {
+  await open(page)
+  const catalog = () =>
+    page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
+  await expect.poll(catalog).toContain("Agent or Editor")
+  await seedSignature(page, { on: false })
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const settings = page.locator(".settings-v2-workspace")
+  await expect(async () => {
+    await page.keyboard.press("Meta+Comma")
+    await expect(settings).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
+  await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
+  // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.
+  await expect(page.locator('[data-keybind-id="tab.new"]')).toHaveCount(1)
 })
 
 test("with the switch off, a typed command is sent as it was", async ({ page }) => {

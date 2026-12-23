@@ -124,11 +124,15 @@ export function ProjectActions(props: {
             )}
           </Show>
           <VxsMenuItem
-            onSelect={() =>
-              [props.project.worktree, ...(props.project.sandboxes ?? [])]
-                .filter((directory) => notification.project.unseenCount(directory) > 0)
-                .forEach((directory) => notification.project.markViewed(directory))
-            }
+            onSelect={() => {
+              const conn = server.current
+              if (!conn) return
+              // The repository's own server, whichever one the address names.
+              const marks = notification.ensureServerState(ServerConnection.key(conn)).project
+              ;[props.project.worktree, ...(props.project.sandboxes ?? [])]
+                .filter((directory) => marks.unseenCount(directory) > 0)
+                .forEach((directory) => marks.markViewed(directory))
+            }}
           >
             {ctx.t("vxs.tree.project.clear")}
           </VxsMenuItem>

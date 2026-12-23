@@ -364,7 +364,7 @@ describe("the 80% usage alert without Settings open", () => {
   })
 
   test("Settings → Usage and the watcher share one dedupe", async () => {
-    const source = await Bun.file(`${import.meta.dir}/settings-vector-codium.tsx`).text()
+    const source = await Bun.file(`${import.meta.dir}/use-codium-status.ts`).text()
     expect(source).toContain("sent: usageAlertsSent,")
     const layout = await Bun.file(`${import.meta.dir}/../pages/layout-new.tsx`).text()
     expect(layout).toContain("watchUsageAlerts({")
