@@ -4,7 +4,8 @@
 //
 // Steps: 1 the Codium ring drops its percentage; 2 the model name truncates (72 px minimum); 3 the Mode, Effort and
 // Speed chevrons wait for hover, focus or open (16 px stays free so one can show); 4 Speed shows only its dot while
-// Normal; 5 the model shows only its glyph.
+// Normal; 5 the model shows only its glyph. The project chip keeps its chevron through all five, as the Chat board draws
+// it; when the row is still too long after them, that chevron waits for hover too, as the Research board draws it.
 
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
 
@@ -42,12 +43,17 @@ export type ChipFit = {
   branch: boolean
   /** The model name's max-width in px while it is truncated (steps 2 to 4). */
   model?: number
+  /** The row is still too long after every step: the project's chevron waits for hover, focus or open. */
+  project?: "quiet"
 }
 
 const CHEVRON = 16
 const MODEL_MIN = 72
 export const MODEL_MAX = 200
 export const MODEL_MAX_COMPACT = 96
+/** Longer project and branch names end in an ellipsis (chips.css draws the same widths). */
+export const PROJECT_MAX = 200
+export const BRANCH_MAX = 160
 
 /** Chip widths at a step: 6 px sides, 5 px gaps, a 14 px glyph or 6 px dot, a 12 px chevron pulled in by 1. */
 export function chipWidths(step: number, text: ChipText, model: number) {
@@ -61,7 +67,7 @@ export function chipWidths(step: number, text: ChipText, model: number) {
       ? 0
       : step >= 4 && speed.normal
         ? 24
-        : Math.min(speed.research ? 184 : 116, 23 + speed.width + (speed.research ? 56 : 0) + chevron),
+        : Math.min(speed.research ? 184 : 116, 23 + speed.width + (speed.research && step < 3 ? 56 : 0) + chevron),
     ring: text.ring === undefined ? 0 : step >= 1 ? 26 : 31 + text.ring,
   }
   const chips = 2 + (text.effort === undefined ? 0 : 1) + (speed ? 1 : 0) + (text.ring === undefined ? 0 : 1)
@@ -102,6 +108,7 @@ export function chipFit(input: ChipFitInput): ChipFit {
     step: fit.step as ChipStep,
     branch,
     model: fit.step >= 2 && fit.step < 5 && fit.model < name ? fit.model : undefined,
+    project: input.project !== undefined && !fits() ? "quiet" : undefined,
   }
 }
 
@@ -134,8 +141,8 @@ export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<Chip
       speed: labels.speed && { ...labels.speed, width: ui(labels.speed.label, 500) },
       ring: labels.ring === undefined ? undefined : ui(labels.ring, 400, 11),
     },
-    project: labels.project === undefined ? undefined : ui(labels.project, 400),
-    branch: labels.branch === undefined ? undefined : width(labels.branch, `400 12px ${mono}`),
+    project: labels.project === undefined ? undefined : Math.min(PROJECT_MAX, ui(labels.project, 400)),
+    branch: labels.branch === undefined ? undefined : Math.min(BRANCH_MAX, width(labels.branch, `400 12px ${mono}`)),
   }
 }
 
@@ -173,7 +180,12 @@ export function createChipFit(
       ...measureChipText(element, labels()),
     })
     setFit((current) =>
-      current.step === next.step && current.branch === next.branch && current.model === next.model ? current : next,
+      current.step === next.step &&
+      current.branch === next.branch &&
+      current.model === next.model &&
+      current.project === next.project
+        ? current
+        : next,
     )
   })
   return fit

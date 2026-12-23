@@ -156,6 +156,7 @@ import {
   withExternalAgentFollowUpDraft,
   type ExternalAgentFollowUpDrafts,
 } from "@/features/agents/external-agent-follow-up"
+import { fileFindShown, findCovered } from "@/utils/find-shortcut"
 import {
   adoptCollaborationGraph,
   collaborationLinkKey,
@@ -1297,7 +1298,7 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]'),
+      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -1309,7 +1310,7 @@ export default function NewLayout(props: ParentProps) {
     typeof document !== "undefined" &&
     Boolean(
       document.querySelector(
-        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]',
+        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
       ),
     )
 
@@ -3613,8 +3614,9 @@ export default function NewLayout(props: ParentProps) {
     if (flags.tour || flags.dismissed || flags.taskCompleted) return
     // Activation is short and dismissible. The exhaustive spotlight tour is
     // still available from Getting started, but never takes over first launch.
-    // The redesign's first-run card belongs to its new Home (U14); it keeps the checklist under More. Settings can load later than
-    // the timer (desktop); until then the mirror of the last start answers.
+    // The redesign's first-run card belongs to its new Home (U14, signature/session/setup-card.tsx); it keeps the
+    // checklist under More. Settings can load later than the timer (desktop); until then the mirror of the last start
+    // answers.
     setTimeout(() => {
       if (settings.ready() ? signature() : readSignatureMirror()) return
       surfaces.gettingStarted.show()
@@ -3761,8 +3763,8 @@ export default function NewLayout(props: ParentProps) {
   const handleGlobalKeyDown = (event: KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       // Chat search only exists on task routes; elsewhere pages own mod+f. So does
-      // a find scope (the Changes reader), whose diff has its own find bar.
-      if (!taskRoute()) return
+      // a find scope (the Changes reader), whose diff has its own find bar, and an open file.
+      if (!taskRoute() || findCovered() || fileFindShown()) return
       if (
         [document.activeElement, event.target].some(
           (node) => node instanceof Element && node.closest("[data-find-scope]"),

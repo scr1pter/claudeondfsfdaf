@@ -1,12 +1,13 @@
 // The Signature sidebar container (FRAME 3, 3.11, 3.12): 383 expanded, 52 rail, nothing when hidden. Fixed to the
 // window's left edge; NewLayout pads the stage by the same column (useShellSidebar().column()). The slots are filled
 // by their own files: top/index.tsx (chrome row, verbs, Live), tree/index.tsx (Pinned, host groups), footer/index.tsx
-// (account row), rail.tsx (the collapsed rail). Live and the tree read one `useTree()`: a session is in one of them.
-import { Match, onCleanup, Switch } from "solid-js"
+// (account row), rail.tsx (the collapsed rail), resize-handle.tsx (the edge). Live and the tree read one `useTree()`: a session is in one of them.
+import { Match, onCleanup, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useShellSidebar } from "../frame/stores"
 import { SidebarFooter } from "./footer"
 import { SidebarRail } from "./rail"
+import { SidebarResizeHandle } from "./resize-handle"
 import { SidebarTop } from "./top"
 import { SidebarTree } from "./tree"
 import { followFocus } from "./tree/focus"
@@ -16,17 +17,25 @@ export function SignatureSidebar() {
   const sidebar = useShellSidebar()
   const language = useLanguage()
 
+  // One element that stays, with the handle always in place inside it: a node the DOM moves loses its pointer
+  // capture, which would end a drag as the sidebar snaps.
   return (
-    <Switch>
-      <Match when={sidebar.mode() === "expanded"}>
-        <Expanded />
-      </Match>
-      <Match when={sidebar.mode() === "rail"}>
-        <nav data-vxs-sidebar data-mode="rail" aria-label={language.t("vxs.frame.sidebarCollapsed")}>
-          <SidebarRail />
-        </nav>
-      </Match>
-    </Switch>
+    <div data-vxs-part="sidebar-slot">
+      <Switch>
+        <Match when={sidebar.mode() === "expanded"}>
+          <Expanded />
+        </Match>
+        <Match when={sidebar.mode() === "rail"}>
+          <nav data-vxs-sidebar data-mode="rail" aria-label={language.t("vxs.frame.sidebarCollapsed")}>
+            <SidebarRail />
+          </nav>
+        </Match>
+      </Switch>
+      {/* Outside the Switch: a drag that snaps the sidebar away keeps the handle it holds. */}
+      <Show when={sidebar.mode() !== "hidden" || sidebar.dragging()}>
+        <SidebarResizeHandle />
+      </Show>
+    </div>
   )
 }
 

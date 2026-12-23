@@ -2059,6 +2059,10 @@ export const OVERLAY_ANSWERS: readonly OverlayAction[] = Object.freeze([
   "not-now",
 ])
 
+/** The look of the glow, banner and agent cursor. It never changes what they say, when they show or what they do. */
+export const Appearance = Schema.Literals(["classic", "signature"]).annotate({ identifier: "Computer.Appearance" })
+export type Appearance = typeof Appearance.Type
+
 /** Renderer IPC channels, each behind `assertTrustedRenderer`. */
 export const IPC_CHANNELS = Object.freeze([
   "computer-status",
@@ -2078,6 +2082,7 @@ export const IPC_CHANNELS = Object.freeze([
   "computer-block",
   "computer-unblock",
   "computer-delete-screenshots",
+  "computer-appearance",
 ] as const)
 
 /** Banner page channels, accepted only from the banner's own webContents. */
@@ -2119,6 +2124,8 @@ export interface ComputerPlatform {
   block(app: { key: string; name: string }): Promise<void>
   unblock(key: string): Promise<void>
   deleteScreenshots(): Promise<{ removed: number }>
+  /** Which look the overlays take from the next run on. Main starts every launch with "classic". */
+  appearance?(skin: Appearance): Promise<void>
 }
 
 // Runtime key lists for the plain types, so tests can inspect their shape. The extra parameter makes the call fail
@@ -2187,4 +2194,5 @@ export const PLATFORM_KEYS = keysOf<ComputerPlatform>()([
   "block",
   "unblock",
   "deleteScreenshots",
+  "appearance",
 ])

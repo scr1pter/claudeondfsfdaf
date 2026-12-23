@@ -248,7 +248,8 @@ Use these; do not restyle them from outside. All text is passed in.
 | route-header | `VxsRouteHeader` `glyph title subtitle scrolled closeLabel closeTitle onClose windows`; `createScrolledHairline()` |
 | empty | `VxsEmpty` `variant: center line dashed`, `glyph title description height` |
 | tooltip | `VxsTooltip` `label`, `keys` |
-| toast | `showVxsToast({ title, description, variant: card pill, actions, dismissLabel, duration })`. The frame mounts the one region; today's `showToast` lands in it too, in the same look |
+| are-you-sure question | `<VxsDialog alert>` with `VxsDialogHeader` (no `closeLabel`) and the safe button marked `data-vxs-safe`: it has the focus, and Escape must mean the same |
+| toast | `showVxsToast({ title, description, variant: card pill, actions, dismissLabel, duration, persistent })`. The frame mounts the one region; today's `showToast` lands in it too, in the same look |
 
 ```tsx
 // merged: sidebar/footer/help-menu.tsx (shortened)
