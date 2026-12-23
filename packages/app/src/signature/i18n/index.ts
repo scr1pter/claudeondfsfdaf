@@ -16,6 +16,10 @@ import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { settingsUsage } from "./settings-usage"
+import { settingsSubagents } from "./settings-subagents"
+import { settingsEverywhere } from "./settings-everywhere"
+import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { artifacts } from "./artifacts"
@@ -42,6 +46,10 @@ export const signature = {
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...settingsUsage,
+  ...settingsSubagents,
+  ...settingsEverywhere,
+  ...settingsReview,
   ...tasks,
   ...hands,
   ...research,

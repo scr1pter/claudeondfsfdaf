@@ -268,11 +268,12 @@ for (const step of ["stale", "taken"] as const) {
   })
 }
 
-test("Connected tools opens today's section instead of leaving for a new session", async ({ page }) => {
+test("Connected tools opens under its row instead of leaving for a new session", async ({ page }) => {
   await open(page, { settings: "playbooks" })
   await button(page, "Open").click()
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await expect(page).not.toHaveURL(/new-session/)
+  // Today's list with its review settings, until Connected tools has its place (link-row.tsx).
+  await expect(root(page).getByLabel("Review rounds")).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/settings\/playbooks$/)
 })
 
 test("an older engine is said to have no workflow settings", async ({ page }) => {
