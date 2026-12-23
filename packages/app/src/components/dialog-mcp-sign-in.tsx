@@ -42,21 +42,18 @@ export function askMcpSignIn(
         () => resolve(answer.code),
       )
     })
-  const show = () => {
-    const answer = new Promise<string | undefined>((resolve) =>
-      openDoor("mcp-sign-in", { ...input, from, onCode: resolve, onCancel: () => resolve(undefined) }),
-    )
-    Object.assign(shown, { name: input.name, answer })
-    void answer.then(() => {
-      if (shown.answer === answer) shown.answer = undefined
-    })
-    return answer
-  }
   // Another server's question waits until this one is answered or closed: in its place it would take what was pasted
-  // with it. The same server asked again is the newer sign-in, and takes the place of the older one.
-  const next = (): Promise<string | undefined> =>
-    shown.answer && shown.name !== input.name ? shown.answer.then(next) : show()
-  return next()
+  // with it. The same server asked again is the newer sign-in, and takes the place of the older one. What waited is
+  // asked from the start, because the redesign can have been turned off by then.
+  if (shown.answer && shown.name !== input.name) return shown.answer.then(() => askMcpSignIn(dialog, input, from))
+  const answer = new Promise<string | undefined>((resolve) =>
+    openDoor("mcp-sign-in", { ...input, from, onCode: resolve, onCancel: () => resolve(undefined) }),
+  )
+  Object.assign(shown, { name: input.name, answer })
+  void answer.then(() => {
+    if (shown.answer === answer) shown.answer = undefined
+  })
+  return answer
 }
 
 export function DialogMcpSignIn(props: { name: string; url: string; state: string; onCode: (code: string) => void }) {

@@ -35,7 +35,7 @@ function McpSignIn(props: OverlayProps<McpSignInProps>) {
   // The app's shortcuts wait, as behind today's dialogs.
   const command = useCommand()
   command.keybinds(false)
-  // The engine may have answered late: the button that asked can be gone, and the person be writing somewhere else.
+  // The engine may have answered late, and the person be writing somewhere else by then.
   const before = document.activeElement
   onCleanup(() => {
     // However this goes away: Close, Escape, a press outside, the same server asked again, the frame leaving. After
@@ -43,7 +43,7 @@ function McpSignIn(props: OverlayProps<McpSignInProps>) {
     props.onCancel()
     command.keybinds(true)
     // The dialog gives the focus back to a trigger only, and this one has none.
-    const from = props.from?.isConnected ? props.from : before
+    const from = before !== document.body && before?.isConnected ? before : props.from
     setTimeout(() => from instanceof HTMLElement && from.focus({ preventScroll: true }))
   })
 
