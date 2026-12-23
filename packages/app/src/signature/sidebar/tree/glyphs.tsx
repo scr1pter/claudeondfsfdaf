@@ -68,6 +68,12 @@ export const ArchiveGlyph = (props: { size?: number; stroke?: number }) => (
   </Line>
 )
 
+export const UnarchiveGlyph = () => (
+  <Line size={14}>
+    <path d="M4 5.5h16v3.5H4zM5.5 9v8.5A1.5 1.5 0 0 0 7 19h10a1.5 1.5 0 0 0 1.5-1.5V9M12 16.5v-5M9.8 13.4l2.2-2.2 2.2 2.2" />
+  </Line>
+)
+
 export const FailedGlyph = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
     <circle cx="6" cy="6" r="5.5" fill="currentColor" fill-opacity="0.18" />

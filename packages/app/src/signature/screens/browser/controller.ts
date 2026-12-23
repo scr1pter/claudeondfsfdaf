@@ -1,0 +1,665 @@
+// The Browser's state and actions, apart from how they are drawn: the view beside the chat (browser-pane.tsx), the
+// full view (run-view.tsx, U21) and Inspect (inspect-view.tsx, U22A) all take this one object.
+//
+// The page is a native view that paints over everything the app draws, so nothing here is ever drawn over it: while a
+// menu or the screenshots are open the view is hidden, and a blank tab hands it back to the desktop's own window,
+// where Vector goes on working in it.
+import type { PermissionRequest, QuestionRequest } from "@vectordevai/sdk/v2"
+import { getFilename } from "@vectordevai/core/util/path"
+import { useDialog } from "@vectordevai/ui/context/dialog"
+import { batch, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
+import type { ImageAttachmentPart } from "@/context/prompt"
+import { usePermission } from "@/context/permission"
+import { usePlatform } from "@/context/platform"
+import { usePrompt } from "@/context/prompt"
+import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
+import {
+  browserAgentApi,
+  type BrowserAgentInput,
+  type BrowserAgentTab,
+  isLocalBrowserUrl,
+  type BrowserAutomationRun,
+} from "@/features/browser-agent/types"
+import { setOnboardingFlag } from "@/features/onboarding/onboarding-progress"
+import {
+  openPanels,
+  PREVIEW_PROBE_PORTS,
+  PREVIEW_URL_STORAGE_PREFIX,
+  previewRequest,
+  probePreviewUrl,
+  setPreviewRequest,
+} from "@/pages/session/preview-panel"
+import { resolveBrowserAddress, selectUnambiguousPreviewUrl } from "@/utils/browser-address"
+import { formatServerError } from "@/utils/server-errors"
+import { showToast } from "@/utils/toast"
+import { uuid } from "@/utils/uuid"
+import type { VxsKey } from "../../i18n"
+import type { PanelContext } from "../../registry/context"
+import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
+import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOver, surface } from "./control-store"
+import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
+import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
+import { createDevServers } from "./use-dev-servers"
+
+/** The engine's own words for the question it asks when it hands the page over (engine tool/browser.ts). */
+const HANDOFF = "Browser handoff"
+const CONTINUE = "Continue"
+
+export type BrowserController = ReturnType<typeof createBrowserController>
+
+function readSaved(key: string) {
+  try {
+    return localStorage.getItem(key) ?? ""
+  } catch {
+    return ""
+  }
+}
+
+function save(key: string, url: string) {
+  try {
+    localStorage.setItem(key, url)
+  } catch {
+    // Local convenience only.
+  }
+}
+
+export function createBrowserController(input: {
+  ctx: PanelContext
+  contextId: string
+  sessionKey: string
+  /** The chat card's own copy of the app: it shows the run and never takes the page from the window it floats in. */
+  watching?: boolean
+}) {
+  const sdk = useSDK()
+  const sync = useSync()
+  const permission = usePermission()
+  const prompt = usePrompt()
+  const dialog = useDialog()
+  const platform = usePlatform()
+  const t = input.ctx.t
+  const api = input.watching ? undefined : browserAgentApi()
+  const sessionID = input.ctx.session?.id
+  const storageKey = `${PREVIEW_URL_STORAGE_PREFIX}${input.sessionKey}`
+
+  let disposed = false
+  const [state, setState] = createStore({
+    tabs: [] as BrowserAgentTab[],
+    /** A blank "New tab" of the panel's own is in front. The desktop has no such tab, and Vector's page goes on. */
+    blank: false,
+    back: false,
+    forward: false,
+    loading: false,
+    attached: false,
+    /** The browser was closed by hand or by Vector: nothing opens on its own after that. */
+    closed: false,
+    /** What stands over the page now: the pane's own menus, the screenshots, another menu of the app. */
+    covers: {} as Record<string, boolean>,
+    film: -1,
+  })
+  // Kept by id, so a tab the user has focused stays the same element when the list is read again.
+  const setTabs = (tabs: BrowserAgentTab[]) => setState("tabs", reconcile(tabs, { key: "id" }))
+  const [viewport, setViewport] = createSignal<HTMLElement>()
+
+  // ---- What the session says ----
+  const messages = createMemo(() => (sessionID ? (sync().data.message[sessionID] ?? []) : []))
+  const turn = createMemo(() =>
+    currentTurn(
+      messages(),
+      (id) => sync().data.part[id] ?? [],
+      (text) => text === t("vxs.browser.giveBack.message"),
+    ),
+  )
+  const working = () => (sessionID ? sync().data.session_working(sessionID) : false)
+  const ask = createMemo((): PermissionRequest | undefined =>
+    sessionID
+      ? sync().data.permission[sessionID]?.find(
+          (item) => item.permission.startsWith("browser_") && !permission.autoResponds(item, sdk().directory),
+        )
+      : undefined,
+  )
+  const handoff = createMemo((): QuestionRequest | undefined =>
+    sessionID ? sync().data.question[sessionID]?.find((item) => item.questions[0]?.header === HANDOFF) : undefined,
+  )
+  const takenOver = () => {
+    const under = browserControl(input.sessionKey).takenOver
+    return under !== undefined && under === turn().user?.id
+  }
+
+  // ---- Tabs ----
+  const open = createMemo(() => pages(state.tabs))
+  const blank = () => state.blank || open().length === 0
+  const front = createMemo(() => (blank() ? undefined : (open().find((tab) => tab.active) ?? open()[0])))
+  /** The tab Vector acts on is always the desktop's front one. */
+  const agentTab = createMemo(() => open().find((tab) => tab.active) ?? open()[0])
+
+  const phase = createMemo(() => {
+    const last = turn().tools.at(-1)
+    return browserPhase({
+      hasPage: input.watching ? turn().tools.some(isBrowserTool) : open().length > 0,
+      working: working(),
+      onBrowser: !!last && isBrowserTool(last),
+      asking: !!ask(),
+      takenOver: takenOver(),
+      handedOff: !!handoff(),
+    })
+  })
+  /** Vector's page is private, so the desktop refuses its commands there and the run stands still. */
+  const held = () =>
+    phase() === "driving" && !!(input.watching ? browserControl(input.sessionKey).held : agentTab()?.private)
+  const drivingFront = () => phase() === "driving" && !blank() && !held()
+  if (!input.watching)
+    createEffect(
+      on(
+        () => !!agentTab()?.private,
+        (now) => setHeld(input.sessionKey, now),
+      ),
+    )
+
+  // ---- Steps ----
+  // Kept by id too: the session's parts change many times a second while Vector writes.
+  const [kept, setKept] = createStore({ steps: [] as BrowserStep[] })
+  createRenderEffect(() => setKept("steps", reconcile(browserSteps(turn(), ask()?.tool?.callID), { key: "id" })))
+  const steps = () => kept.steps
+  const stepLabel = (step: BrowserStep) => [t(step.verb), step.target].filter(Boolean).join(" ")
+  const time = (step: BrowserStep) => (step.running ? t("vxs.browser.steps.now") : stepTime(step.at))
+
+  /** The one sentence that says who is using the page. */
+  const who = createMemo(() => {
+    const now = phase()
+    if (now === "control") return t("vxs.browser.who.control")
+    if (now === "waiting") {
+      const request = ask()
+      const url = typeof request?.metadata.url === "string" ? addressParts(request.metadata.url).host : ""
+      return t("vxs.browser.who.waiting", {
+        ask: t(request?.permission === "browser_external" ? "vxs.browser.ask.open" : "vxs.browser.ask.use", {
+          host: url,
+        }),
+      })
+    }
+    if (now !== "driving") return ""
+    if (held()) return t("vxs.browser.who.private")
+    const tab = agentTab()
+    if (blank() && tab) return t("vxs.browser.who.other", { title: tabTitle(tab) })
+    const typing = typingNow(turn())
+    const last = steps().at(-1)
+    const step = typing ? t("vxs.browser.who.typing", typing) : last ? stepLabel(last) : ""
+    return step ? t("vxs.browser.who.using", { step }) : t("vxs.browser.who.usingBare")
+  })
+
+  /** The same for a screen reader, which hears each change: who has the page, and not every step Vector takes. */
+  const said = () => (phase() === "driving" && !held() && !blank() ? t("vxs.browser.who.usingBare") : who())
+
+  /** What the full view says over the page: the step Vector is on, or why it stands still. */
+  const pill = createMemo(() => {
+    const now = phase()
+    if (now === "control") return { tone: "paused" as const, step: "", text: t("vxs.browser.pill.control") }
+    if (now === "waiting") {
+      const url = ask()?.metadata.url
+      const host = typeof url === "string" ? addressParts(url).host : ""
+      return {
+        tone: "waiting" as const,
+        step: t("vxs.browser.pill.step", { n: steps().length + 1 }),
+        text: host
+          ? t(
+              ask()?.permission === "browser_external" ? "vxs.browser.pill.waitingOpen" : "vxs.browser.pill.waitingUse",
+              { host },
+            )
+          : t("vxs.browser.run.waiting"),
+      }
+    }
+    if (held()) return { tone: "paused" as const, step: "", text: t("vxs.browser.pill.private") }
+    const last = steps().at(-1)
+    if (now !== "driving" || !last) return undefined
+    const typing = typingNow(turn())
+    return {
+      tone: "driving" as const,
+      step: t("vxs.browser.pill.step", { n: steps().length }),
+      text: typing ? t("vxs.browser.who.typing", typing) : stepLabel(last),
+    }
+  })
+
+  // ---- The desktop ----
+  const absorb = (report: BrowserAutomationRun | undefined) => {
+    if (!report?.tabs) return
+    // The list's addresses are redacted; the page event's is the one the page is really on.
+    const known = state.tabs.find((tab) => tab.active)
+    setTabs(
+      report.tabs.map((tab) =>
+        tab.active && known && addressParts(known.url).host === addressParts(tab.url).host
+          ? { ...tab, url: known.url }
+          : tab,
+      ),
+    )
+  }
+  const send = (command: Omit<BrowserAgentInput, "contextId">) =>
+    api
+      ? api.runBrowserAgent({ ...command, contextId: input.contextId }).then((report) => {
+          absorb(report)
+          return report
+        })
+      : Promise.resolve(undefined)
+  const quiet = (command: Omit<BrowserAgentInput, "contextId">) => send(command).catch(() => undefined)
+
+  const syncBounds = () => {
+    const rect = viewport()?.getBoundingClientRect()
+    if (!rect || blank() || !state.attached) return
+    void quiet({ command: "setBounds", bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } })
+  }
+
+  const failed = (key: VxsKey, error?: unknown) =>
+    showToast({
+      variant: "error",
+      title: t(key),
+      description: typeof error === "string" ? error : error ? formatServerError(error) : undefined,
+    })
+
+  /** Opens an address in front: in place of the page there, or in a tab of its own (a blank tab always becomes one). */
+  const go = async (url: string, external: boolean, told: boolean, own = false) => {
+    // No page can be shown here without the desktop app, so a server's row opens it where it can be seen.
+    if (!api) {
+      globalThis.window?.open(url, "_blank", "noopener")
+      return
+    }
+    const beside = (own || state.blank) && open().length > 0
+    batch(() => {
+      if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
+      setState({ blank: false, loading: true })
+    })
+    save(storageKey, url)
+    requestAnimationFrame(syncBounds)
+    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external, focus: told })
+      .then((report) => {
+        if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
+        return report
+      })
+      .catch((error: unknown) => {
+        if (told) failed("vxs.browser.openFailed", error)
+        return undefined
+      })
+      .finally(() => setState("loading", false))
+  }
+
+  // ---- Control ----
+  const abort = () =>
+    sessionID
+      ? sdk()
+          .client.session.abort({ sessionID })
+          .then((result) => {
+            if (!result.error) return true
+            failed("vxs.browser.stop.failed", result.error)
+            return false
+          })
+          .catch((error: unknown) => {
+            failed("vxs.browser.stop.failed", error)
+            return false
+          })
+      : Promise.resolve(false)
+
+  // The engine has no pause: taking over stops the run and keeps the page, and "Give back" starts Vector again from
+  // the page as the user leaves it.
+  const [taking, setTaking] = createSignal(false)
+  const stopFirst = async () => {
+    const under = turn().user?.id
+    if (!under) return false
+    setTaking(true)
+    setTakenOver(input.sessionKey, under)
+    const stopped = await abort()
+    setTaking(false)
+    if (!stopped) setTakenOver(input.sessionKey, undefined)
+    return stopped
+  }
+  // Asked for again while the run is still being stopped, it is the same stop: until that has worked nothing is the
+  // user's yet, whatever the panel shows already.
+  const pending: { stop?: Promise<boolean> } = {}
+  const takeOver = () =>
+    (pending.stop ??= stopFirst().finally(() => {
+      pending.stop = undefined
+    }))
+  // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
+  const mine = async () => pending.stop ?? (phase() !== "driving" || (await takeOver()))
+
+  // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
+  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
+  const follow = async (url: string) => {
+    // An engine that does not answer must not swallow the link, nor the ones behind it.
+    const free = await Promise.race([
+      mine(),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), LINK_WAITS)),
+    ])
+    if (!free || disposed) return platform.openLink(url)
+    batch(() => {
+      setState("covers", "film", false)
+      setState("film", -1)
+    })
+    const before = open().map((tab) => tab.id)
+    // Not waited for: a site that hangs must not hold the next link.
+    void go(url, true, false, true).then((report) => {
+      if (report?.ok) return
+      // Its tab is there and in front, on a page that did not load: said here, not opened a second time.
+      if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id)))
+        return failed("vxs.browser.openFailed", report.error)
+      platform.openLink(url)
+    })
+  }
+  // One after the other: a second click must not open its page while the first is still stopping the run.
+  let line = Promise.resolve()
+  createEffect(() => {
+    // Until the desktop has said which pages are open, a link would replace the one in front.
+    if (!api || !(state.attached || state.blank)) return
+    takeLinks(input.contextId).forEach((url) => (line = line.then(() => follow(url))))
+  })
+
+  const [giving, setGiving] = createSignal(false)
+  const giveBack = async () => {
+    // A prompt sent while the run is still being stopped could be stopped with it.
+    if (giving() || taking()) return
+    setGiving(true)
+    const question = handoff()
+    const user = turn().user
+    const answer = question
+      ? sdk().client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
+      : sessionID && user
+        ? sdk().client.session.promptAsync({
+            sessionID,
+            agent: user.agent,
+            model: { providerID: user.model.providerID, modelID: user.model.modelID },
+            ...(user.model.variant ? { variant: user.model.variant } : {}),
+            parts: [{ type: "text", text: t("vxs.browser.giveBack.message") }],
+          })
+        : undefined
+    await answer?.then(
+      (result) => {
+        if (result.error) failed("vxs.browser.giveBack.failed", result.error)
+      },
+      (error: unknown) => failed("vxs.browser.giveBack.failed", error),
+    )
+    setGiving(false)
+  }
+
+  const stop = () => {
+    if (takenOver() && !working()) return setTakenOver(input.sessionKey, undefined)
+    void abort()
+  }
+
+  // ---- The chat ----
+  const attach = (dataUrl: string) => {
+    const image: ImageAttachmentPart = {
+      type: "image",
+      id: uuid(),
+      filename: "vector-browser.png",
+      mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
+      dataUrl,
+    }
+    prompt.set([...prompt.current(), image], prompt.cursor())
+  }
+  const screenshot = () =>
+    send({ command: "takeScreenshot" })
+      .then((report) => {
+        // A view that has painted nothing yet comes back as a data URL with no picture in it.
+        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl)) return attach(report.screenshotDataUrl)
+        failed("vxs.browser.shot.failed", report?.error)
+      })
+      .catch((error: unknown) => failed("vxs.browser.shot.failed", error))
+
+  // ---- Life ----
+  const cover = (what: string, on: boolean) => setState("covers", what, on)
+  const covered = createMemo(() => Object.values(state.covers).some(Boolean))
+  const setCovered = (covered: boolean) =>
+    void api?.runBrowserAgent({ contextId: "modal", command: "setVisible", visible: !covered }).catch(() => undefined)
+  createEffect(
+    on(
+      () => [covered(), !!dialog.active] as const,
+      ([hidden, modal]) => {
+        // An open dialog hides the page itself (layout-new.tsx) and shows it again when it closes, also over the
+        // screenshots: that has to be said after it.
+        if (!modal) queueMicrotask(() => setCovered(covered()))
+        else if (hidden) setCovered(true)
+      },
+      { defer: true },
+    ),
+  )
+
+  // A page the Sources tab opened: the user asked for it, so it may be on any site.
+  createEffect(() => {
+    const request = previewRequest()
+    if (!request || request.contextId !== input.contextId || !state.attached) return
+    setPreviewRequest(undefined)
+    void go(request.url, true, false)
+  })
+
+  // The app that is running opens on its own: the page this session showed last, then the one dev server that answers.
+  // Only this computer's own pages: another site opens when the user or Vector asks for it. Each address is opened once,
+  // so a page that was closed, or that the desktop refused, stays closed.
+  const opened = new Set<string>()
+  const openOnce = (url: string) => {
+    if (open().length > 0 || disposed || opened.has(url)) return
+    opened.add(url)
+    void go(url, false, false)
+  }
+  const detect = async () => {
+    if (open().length > 0 || state.closed) return
+    const saved = readSaved(storageKey)
+    const own = globalThis.location
+    if (
+      URL.canParse(saved) &&
+      isLocalBrowserUrl(saved) &&
+      new URL(saved).origin !== own?.origin &&
+      !opened.has(saved) &&
+      (await probePreviewUrl(saved))
+    )
+      return openOnce(saved)
+    const results = await Promise.all(
+      PREVIEW_PROBE_PORTS.filter((port) => String(port) !== own?.port).map(async (port) => ({
+        candidate: `http://localhost:${port}`,
+        ok: await probePreviewUrl(`http://localhost:${port}`),
+      })),
+    )
+    const hit = selectUnambiguousPreviewUrl(results)
+    if (hit) openOnce(hit)
+  }
+
+  const release = () => {
+    if (!openPanels.has(input.contextId)) void quiet({ command: "detach" })
+  }
+  const attachPage = () =>
+    send({ command: "attach" }).then(
+      () => {
+        // Closed while the attach was in flight: the desktop may have taken the detach first, so detach again.
+        if (disposed) return release()
+        if (state.blank && open().length > 0) return void quiet({ command: "detach" })
+        setState("attached", true)
+        syncBounds()
+      },
+      () => undefined,
+    )
+  onMount(() => {
+    setOnboardingFlag("preview")
+    if (!api) return
+    openPanels.set(input.contextId, (openPanels.get(input.contextId) ?? 0) + 1)
+    void attachPage().then(detect)
+    const heard = new Set<string>()
+    onCleanup(
+      onCopyAsks(input.contextId, (act) => {
+        // Only the copy the asker belongs to: a second main window may show this session's page too.
+        if (act.do !== "link" || !(surface() === "browser" || browserRuns(input.sessionKey))) return
+        if (Date.now() > act.until) return
+        askCopies(input.contextId, { do: "linked", id: act.id })
+        if (heard.has(act.id)) return
+        heard.add(act.id)
+        addLink(input.contextId, act.url, () => platform.openLink(act.url))
+      }),
+    )
+    const stopPage = api.onBrowserAgentPageEvent?.((event) => {
+      if (event.contextId !== input.contextId) return
+      batch(() => {
+        setState({ back: event.canGoBack, forward: event.canGoForward, loading: event.loading })
+        if (event.url) setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.loading }))
+      })
+      if (event.url) save(storageKey, event.url)
+      requestAnimationFrame(syncBounds)
+    })
+    // While a blank tab is in front the page events stop, and this is how the panel hears of Vector's tabs. A report
+    // also takes the page's answered dialogs from Vector's next one, so the list is read only when a tab came or went.
+    const stopActivity = api.onBrowserAgentActivity?.((event) => {
+      if (event.contextId !== input.contextId) return
+      if (event.closed) {
+        setState({ tabs: [], blank: false, back: false, forward: false, loading: false, attached: false, closed: true })
+        // The desktop forgot this panel with the browser. Without a new attach the next page would open out of sight.
+        return void attachPage()
+      }
+      if (event.tabs !== state.tabs.length) return void quiet({ command: "listTabs" })
+      if (event.url && !state.attached)
+        setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.busy }))
+    })
+    const stopZoom = globalThis.window?.api?.onZoomFactorChanged?.(() => syncBounds())
+    const timer = setInterval(() => void detect(), 2_500)
+    onCleanup(() => {
+      disposed = true
+      const left = (openPanels.get(input.contextId) ?? 1) - 1
+      if (left > 0) openPanels.set(input.contextId, left)
+      if (left <= 0) openPanels.delete(input.contextId)
+      clearInterval(timer)
+      stopPage?.()
+      stopActivity?.()
+      stopZoom?.()
+      if (covered() && !dialog.active) setCovered(false)
+      void quiet({ command: "detach" })
+    })
+  })
+
+  // A blank tab in front gives the page back to the desktop's own window; leaving the blank tab takes it again.
+  createEffect(
+    on(
+      () => state.blank && open().length > 0,
+      (away) => {
+        if (!api) return
+        if (away) {
+          setState("attached", false)
+          return void quiet({ command: "detach" })
+        }
+        void attachPage()
+      },
+      { defer: true },
+    ),
+  )
+
+  createEffect(() => {
+    const el = viewport()
+    if (!el) return
+    const observer = new ResizeObserver(() => syncBounds())
+    observer.observe(el)
+    onCleanup(() => observer.disconnect())
+  })
+  createEffect(() => {
+    if (!front()?.url) return
+    requestAnimationFrame(syncBounds)
+  })
+
+  const history = async (command: "goBack" | "goForward" | "reload") => {
+    if (await mine()) await quiet({ command })
+  }
+  let opener: Element | null = null
+
+  const servers = createDevServers({
+    ctx: input.ctx,
+    watch: () => !input.watching && (covered() || blank()),
+    open: (url) => void mine().then((ok) => (ok ? go(url, false, true) : undefined)),
+    // A server that answers a minute later must not take the page from Vector: its row says so, and the user opens it.
+    ready: () => !!api && blank() && phase() !== "driving",
+  })
+
+  return {
+    t,
+    sessionKey: input.sessionKey,
+    contextId: input.contextId,
+    desktop: !!api,
+    project: () => getFilename(sdk().directory),
+    phase,
+    who,
+    said,
+    pill,
+    held,
+    typing: () => !!typingNow(turn()),
+    working,
+    // Tabs and the address
+    tabs: open,
+    front,
+    blank,
+    /** A blank tab stands beside the pages, or is all there is. */
+    showBlank: blank,
+    using: (tab: BrowserAgentTab) => phase() === "driving" && !held() && tab === agentTab(),
+    title: tabTitle,
+    back: () => state.back,
+    forward: () => state.forward,
+    loading: () => state.loading,
+    setViewport,
+    drivingFront,
+    newTab: () => {
+      if (open().length > 0) setState("blank", true)
+    },
+    closeBlank: () => setState("blank", false),
+    pick: async (tab: BrowserAgentTab) => {
+      if (tab === agentTab()) return setState("blank", false)
+      if (!(await mine())) return
+      setState("blank", false)
+      await quiet({ command: "switchTab", tabId: tab.id })
+    },
+    closeTab: (tab: BrowserAgentTab) => {
+      if (phase() === "driving" && tab === agentTab()) return
+      void quiet({ command: "closeTab", tabId: tab.id })
+    },
+    navigate: async (value: string) => {
+      if (await mine()) await go(resolveBrowserAddress(value), true, true)
+    },
+    goBack: () => void history("goBack"),
+    goForward: () => void history("goForward"),
+    reload: () => void history("reload"),
+    private: () => !!front()?.private,
+    /** Only the user's own switch: the desktop takes it from this panel and from nobody else. */
+    share: (on: boolean) => {
+      const tab = front()
+      if (!tab) return
+      void send({ command: "setShared", shared: on, ...(tab.id ? { tabId: tab.id } : {}) }).then(
+        (report) => (report?.ok === false ? failed("vxs.browser.shared.failed", report.error) : undefined),
+        (error: unknown) => failed("vxs.browser.shared.failed", error),
+      )
+    },
+    // Control
+    takeOver: () => void takeOver(),
+    giveBack: () => void giveBack(),
+    /** The page is changing hands, so it cannot be given back yet. */
+    giving: () => giving() || taking(),
+    showAgentTab: () => setState("blank", false),
+    stop,
+    // Steps
+    steps,
+    stepLabel,
+    stepTime: time,
+    film: () => state.film,
+    openFilm: (index: number) => {
+      // In the card there is no room for them: the window it floats in shows them.
+      if (input.watching) return askCopies(input.sessionKey, { do: "film", index })
+      if (state.film < 0) opener = document.activeElement
+      cover("film", true)
+      setState("film", index)
+    },
+    closeFilm: () => {
+      cover("film", false)
+      setState("film", -1)
+    },
+    /** Back to the step the screenshots were opened from. */
+    leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
+    attach,
+    screenshot: () => void screenshot(),
+    cover,
+    /** A menu or the screenshots stand over the page. A toast does not count: Esc still stops the run under one. */
+    menuOver: () => Object.entries(state.covers).some(([what, on]) => on && what !== "toast"),
+    /** Something of the app stands over the page. */
+    covered,
+    /** Where the page is drawn, for what must know whether it lies over it. */
+    viewport,
+    servers,
+  }
+}

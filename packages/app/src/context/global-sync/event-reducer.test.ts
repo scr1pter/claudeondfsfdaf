@@ -323,6 +323,52 @@ describe("applyDirectoryEvent", () => {
     expect(store.sessionTotal).toBe(1)
   })
 
+  test("a new session does not push out an old helper that has an open question", () => {
+    const helper = rootSession({ id: "ses_helper", parentID: "ses_archived" })
+    const [store, setStore] = createStore(baseState({ session: [helper] }))
+    applyDirectoryEvent({
+      event: { type: "session.created", properties: { info: rootSession({ id: "ses_new" }) } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+      question: { ses_helper: [{ id: "question", sessionID: "ses_helper", questions: [] }] },
+    })
+    expect(store.session.map((item) => item.id)).toEqual(["ses_helper", "ses_new"])
+  })
+
+  test("says when sessionTotal still counts a session archived while the list held it", () => {
+    // The list shares its objects with the session store, which has applied the event already.
+    const [store, setStore] = createStore(
+      baseState({
+        session: [
+          rootSession({ id: "ses_1", archived: 10 }),
+          rootSession({ id: "ses_2", parentID: "ses_1", archived: 10 }),
+        ],
+        sessionTotal: 2,
+      }),
+    )
+    const apply = (info: Session, wasActive: boolean) =>
+      applyDirectoryEvent({
+        event: { type: "session.updated", properties: { info } },
+        store,
+        setStore,
+        push() {},
+        directory: "/tmp",
+        loadLsp() {},
+        wasActive,
+      })
+
+    apply(rootSession({ id: "ses_1", archived: 10 }), true)
+    expect(store.sessionTotalArchived).toBe(1)
+    // Its next update and a helper's leave the count alone.
+    apply(rootSession({ id: "ses_1", archived: 10 }), false)
+    apply(rootSession({ id: "ses_2", parentID: "ses_1", archived: 10 }), true)
+    expect(store.sessionTotalArchived).toBe(1)
+    expect(store.sessionTotal).toBe(2)
+  })
+
   test("counts an unarchived root session back into sessionTotal, so more sessions can still load", () => {
     // Ten of eleven root sessions are listed, so the sidebar can load one more (sessionTotal > listed).
     const listed = Array.from({ length: 10 }, (_, index) =>

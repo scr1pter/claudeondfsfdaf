@@ -1,0 +1,290 @@
+// New session's page under the flag. pages/new-session.tsx keeps the state both shells share (the draft, the project
+// picker, the worktree, a prompt another surface hands over) and passes it in; here are the parts only this screen
+// has: the chips under the composer, what a message still needs before it goes out, the first run's card and the
+// offline notice.
+import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js"
+import { createStore } from "solid-js/store"
+import { useSearchParams } from "@solidjs/router"
+import { makeEventListener } from "@solid-primitives/event-listener"
+import { useDialog } from "@vectordevai/ui/context/dialog"
+import { PromptInput, type PromptInputControls } from "@/components/prompt-input"
+import type { PromptProject, PromptProjectController } from "@/components/prompt-project-selector"
+import { useCommand } from "@/context/command"
+import { useComments } from "@/context/comments"
+import { useLanguage } from "@/context/language"
+import { useLocal } from "@/context/local"
+import { useProjectTrust } from "@/context/project-trust"
+import { projectTrustPrompt, projectTrustRecord, projectTrustStatus } from "@/context/project-trust-policy"
+import { usePrompt } from "@/context/prompt"
+import { useSDK } from "@/context/sdk"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
+import { useServerSync } from "@/context/server-sync"
+import { useSync } from "@/context/sync"
+import type { NewSessionWorktreeMade } from "@/components/prompt-input/submit"
+import { useTabs } from "@/context/tabs"
+import { ONBOARDING_UPDATED_EVENT, readOnboardingFlags } from "@/features/onboarding/onboarding-progress"
+import { displayName } from "@/pages/layout/helpers"
+import { composerTakes, handoffPrompt } from "@/utils/composer-handoff"
+import { showToast } from "@/utils/toast"
+import { BranchChip, HostChip, homePath, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
+import { withFirstEffort } from "./first-effort"
+import { SignatureNewSession } from "./new-session"
+import { missing, setupSteps, showsSetup } from "./new-session-model"
+import { createOffline } from "./offline"
+import { SetupCard } from "./setup-card"
+import { createStartFrom } from "./start-from"
+
+// The draft whose message waits for a project: Send opened the picker, and the message goes out once one is chosen
+// (concept 4.7). It is kept here because choosing a project opens the draft again, in that project.
+const waiting = { draft: undefined as string | undefined }
+
+export function SignatureNewSessionPage(props: {
+  controls: PromptInputControls
+  projects: PromptProjectController
+  /** Every project the app knows, in its own order. */
+  known: readonly PromptProject[]
+  /** The saved draft has been read, so the composer can show it. */
+  ready: boolean
+  /** Where the session starts: "main", "create" or a worktree's folder. */
+  worktree: string
+  onWorktree: (value: string | undefined) => void
+  /** The first message made its session, or only its worktree (components/prompt-input/submit.ts). */
+  onWorktreeUsed: (draftID: string | undefined) => void
+  onWorktreeMade: NewSessionWorktreeMade
+  /** The repository's own folder. */
+  root: string
+  branch?: string
+  ref: (el: HTMLDivElement) => void
+  onDone: () => void
+  autoSubmit?: string | true
+  onAutoSubmit: (send: true | undefined) => void
+}) {
+  const [search] = useSearchParams<{ draftId?: string }>()
+  const command = useCommand()
+  const comments = useComments()
+  const dialog = useDialog()
+  const language = useLanguage()
+  const local = useLocal()
+  const prompt = usePrompt()
+  const sdk = useSDK()
+  const serverSDK = useServerSDK()
+  const serverSync = useServerSync()
+  const sync = useSync()
+  const tabs = useTabs()
+  const trust = useProjectTrust()
+  const hostName = useHostName()
+  const offline = createOffline(() => serverSDK().server)
+  const project = () => props.projects.selected()
+  const home = () => serverSync().data.path.home
+  // The providers have been read and none has a model a session can run on.
+  const noModels = createMemo(() => sync().data.provider_loaded && local.model.list().length === 0)
+  const selection = withFirstEffort(local.model, noModels)
+  const controls = () => ({ ...props.controls, model: { ...props.controls.model, selection } })
+
+  const [flags, setFlags] = createStore(readOnboardingFlags())
+  const readFlags = () => setFlags(readOnboardingFlags())
+  window.addEventListener(ONBOARDING_UPDATED_EVENT, readFlags)
+  onCleanup(() => window.removeEventListener(ONBOARDING_UPDATED_EVENT, readFlags))
+
+  // Any other way to a project than the picker Send opened lets the waiting message rest.
+  const projects: PromptProjectController = {
+    ...props.projects,
+    setOpen: (open) => {
+      waiting.draft = undefined
+      props.projects.setOpen(open)
+    },
+    // Cloning runs on this computer, so it needs the desktop app and a local server; anywhere else the button says so,
+    // as the sidebar's does.
+    canClone: () => true,
+    clone: () => {
+      if (props.projects.canClone()) return props.projects.clone()
+      props.projects.setOpen(false)
+      showToast({
+        title: language.t("vxs.composer.project.clone"),
+        description: language.t("vxs.tree.add.cloneUnavailable"),
+      })
+    },
+  }
+  const fresh: PromptProjectController = {
+    ...projects,
+    select: (item) => {
+      waiting.draft = undefined
+      projects.select(item)
+    },
+    add: (server) => {
+      waiting.draft = undefined
+      projects.add(server)
+    },
+    clone: () => {
+      waiting.draft = undefined
+      projects.clone()
+    },
+  }
+  const [chosen, setChosen] = createSignal(false)
+  createEffect(() => {
+    if (!project() || !waiting.draft || waiting.draft !== search.draftId) return
+    waiting.draft = undefined
+    setChosen(true)
+  })
+
+  // A project with settings of its own asks to be trusted first (components/project-trust-prompt.tsx): they only take
+  // part in runs that start after the answer, so the waiting message waits for that too.
+  const [status] = createResource(
+    () => chosen() && { directory: sdk(), version: trust.version() },
+    (input) =>
+      input.directory.client.config.trust
+        .get()
+        .then((result) => projectTrustStatus(result.data))
+        .catch(() => undefined),
+  )
+  createEffect(() => {
+    if (!chosen() || status.state !== "ready" || !trust.ready()) return
+    const current = status()
+    const answer = current && projectTrustRecord(current, trust.answer(sdk().scope, current.workspace))
+    if (projectTrustPrompt(current, answer)) return
+    setChosen(false)
+    props.onAutoSubmit(true)
+  })
+
+  // A dialog opened from here gives the keyboard back to what opened it, or to the composer when that is gone. It is
+  // opened without a trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
+  const focus = { last: undefined as HTMLElement | undefined }
+  makeEventListener(document, "focusin", (event) => {
+    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
+    focus.last = event.target
+  })
+  createEffect(
+    on(
+      () => !!dialog.active,
+      (open, before) => {
+        if (open || !before) return
+        setTimeout(() => {
+          if (document.activeElement !== document.body) return
+          if (focus.last?.isConnected) return focus.last.focus({ preventScroll: true })
+          props.onDone()
+        }, 0)
+      },
+    ),
+  )
+
+  const connect = async () => {
+    const directory = sdk().directory
+    const { DialogSelectProvider } = await import("@/components/dialog-select-provider")
+    void dialog.show(() => <DialogSelectProvider directory={() => directory} />)
+  }
+  const hostModels = async () => {
+    const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
+    void dialog.show(() => <DialogLocalSetup />)
+  }
+
+  const needs = createMemo(() => {
+    const loading = !sync().data.provider_loaded || props.controls.model.loading
+    const need = missing({
+      project: !!project(),
+      online: !offline(),
+      model: loading || !!local.model.current(),
+    })
+    if (need === "project")
+      return {
+        folder: true,
+        tip: language.t("vxs.new.need.project"),
+        open: () => {
+          props.projects.setOpen(true)
+          waiting.draft = search.draftId
+        },
+      }
+    if (need === "server") return { tip: language.t("vxs.new.offline.title"), open: () => offline()?.onReconnect() }
+    if (need === "model" && noModels()) return { tip: language.t("vxs.new.need.connect"), open: () => void connect() }
+    if (need === "model") return { tip: language.t("vxs.new.need.model"), open: () => command.trigger("model.choose") }
+    return undefined
+  })
+
+  const start = createStartFrom({
+    value: () => props.worktree,
+    onChange: props.onWorktree,
+    directory: () => (["main", "create"].includes(props.worktree) ? props.root : props.worktree),
+    branch: () => props.branch,
+    worktrees: () => sync().project?.sandboxes ?? [],
+  })
+
+  const setup = createMemo(() => showsSetup(flags))
+  const folder = () => {
+    const chosen = project()
+    return chosen ? `${displayName(chosen)} · ${homePath(chosen.worktree, home())}` : undefined
+  }
+  const host = () => {
+    const server = hostName(serverSDK().server)
+    if (!server.local) return server.label
+    return language.t(server.mac ? "vxs.new.setup.project.mac" : "vxs.new.setup.project.computer")
+  }
+  // The safe first task goes into the composer to be read and sent; words already there stay, and it opens a session
+  // of its own beside them.
+  const tryTask = () => {
+    const text = language.t("vxs.new.setup.task.prompt")
+    if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open: true }))
+      return void tabs.newDraft({ server: ServerConnection.key(serverSDK().server), directory: sdk().directory }, text)
+    prompt.set(handoffPrompt({ text, send: false }), text.length)
+    props.onDone()
+  }
+
+  return (
+    <SignatureNewSession
+      projects={fresh}
+      known={props.known}
+      home={home()}
+      offline={offline()}
+      setup={setup()}
+      card={
+        <SetupCard
+          steps={setupSteps({
+            model: sync().data.provider_loaded && local.model.list().length > 0,
+            project: !!project(),
+          })}
+          project={folder()}
+          host={host()}
+          onOwnKey={() => void connect()}
+          onHost={() => void hostModels()}
+          onFolder={() => fresh.add()}
+          onClone={() => fresh.clone()}
+          onTry={tryTask}
+        />
+      }
+    >
+      <Show
+        when={props.ready}
+        fallback={<div data-vxs-part="new-loading" role="status" aria-label={language.t("vxs.new.loading")} />}
+      >
+        <PromptInput
+          controls={controls()}
+          variant="new-session"
+          ref={props.ref}
+          newSessionWorktree={props.worktree}
+          onNewSessionWorktreeReset={props.onWorktreeUsed}
+          onNewSessionWorktreeMade={props.onWorktreeMade}
+          onSubmit={() => comments.clear()}
+          autoSubmit={props.autoSubmit}
+          onAutoSubmit={() => props.onAutoSubmit(undefined)}
+          connect={() => void connect()}
+          needs={needs()}
+          where={
+            <>
+              <HostChip />
+              <ProjectPickerChip
+                controller={projects}
+                startFrom={
+                  <Show when={project() ? props.branch : undefined}>
+                    {(branch) => <StartFromRows branch={branch()} start={start()} onDone={props.onDone} />}
+                  </Show>
+                }
+              />
+              <Show when={project() ? props.branch : undefined}>
+                {(branch) => <BranchChip branch={branch()} start={start()} />}
+              </Show>
+            </>
+          }
+        />
+      </Show>
+    </SignatureNewSession>
+  )
+}

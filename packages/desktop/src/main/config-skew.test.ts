@@ -6,6 +6,20 @@ import { Option, Schema } from "effect"
 import { ConfigComputerV1 } from "@vectordevai/core/v1/config/computer"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import baseline from "../../test/fixtures/config-top-level-keys-1.99.99.json" with { type: "json" }
+import {
+  SUBAGENT_LIMIT_DEFAULTS,
+  subagentLimitPatch,
+  subagentLimitsPatch,
+  subagentLimitsResetPatch,
+} from "../../../app/src/components/settings-v2/subagent-limits"
+import { readReviewSettings, reviewSettingsPatch } from "../../../app/src/features/connect/connect-model"
+import { vectorScopePatch } from "../../../app/src/components/settings-v2/vectorscope-model"
+import {
+  workflowCeilingsPatch,
+  workflowCeilingsResetPatch,
+  workflowModePatch,
+  workflowSwitchPatch,
+} from "../../../app/src/components/settings-v2/workflow-settings-model"
 import { createComputerPolicy } from "./computer-policy"
 
 const ROOT = path.resolve(import.meta.dir, "../../../..")
@@ -107,6 +121,13 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
   const forwarding = new Set([
     "packages/app/src/components/dialog-custom-provider.tsx",
     "packages/app/src/components/settings-v2/subagents.tsx",
+    // The switches' and Vectorscope's saves, which today's pages and the new Agents and Vectorscope pages share.
+    "packages/app/src/components/settings-v2/use-agent-switches.ts",
+    "packages/app/src/components/settings-v2/use-vectorscope.ts",
+    // Connected tools' review settings, which only an engine with the connected workspace is sent.
+    "packages/app/src/signature/settings/pages/connected-tools-today.tsx",
+    // Saves what the subagent limits and workflow cards build, on today's page and on the new Playbooks page.
+    "packages/app/src/components/settings-v2/use-running-work.ts",
   ])
   const inspect = (file: string) => {
     const source = parse(file)
@@ -118,7 +139,7 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
           const patch = node.arguments[0]
           if (patch && ts.isObjectLiteralExpression(patch)) found.push({ file: relative, keys: keys(patch) })
           else {
-            // The two existing forwarding functions delegate to producers checked below. Any new opaque writer
+            // The existing forwarding functions delegate to producers checked below. Any new opaque writer
             // needs an explicit producer check, rather than silently accepting new engine-only settings.
             expect(forwarding.has(relative)).toBe(true)
             delegated.add(relative)
@@ -161,6 +182,43 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
   const body = ts.isParenthesizedExpression(initializer.body) ? initializer.body.expression : initializer.body
   if (!ts.isObjectLiteralExpression(body)) throw new Error("The subagent config producer needs a compatibility check.")
   found.push({ file: "subagent-switches.ts", keys: keys(body) })
+  found.push({
+    file: "vectorscope-model.ts",
+    keys: Object.keys(vectorScopePatch({ model: "a/b", variant: "", disabled: true })),
+  })
+  // The producers behind use-running-work's save: every patch those cards can build, from the real functions.
+  const ceilings = workflowCeilingsPatch({}, { max_agents: "10", usd: "5", tokens: "1000" })
+  if (!ceilings.ok || !ceilings.patch) throw new Error("The workflow limits producer needs a compatibility check.")
+  const config = { permission: "allow", tools: { workflow: false } } as const
+  const patches = [
+    subagentLimitsPatch({ ...SUBAGENT_LIMIT_DEFAULTS }),
+    subagentLimitPatch("perRequest", 4),
+    subagentLimitsResetPatch(),
+    workflowSwitchPatch(config, true, "ask"),
+    workflowSwitchPatch(config, false, "ask"),
+    workflowModePatch(undefined, "allow"),
+    ceilings.patch,
+    workflowCeilingsResetPatch(),
+  ]
+  // `budget` is newer than 1.99.99 and was saved by these cards before this list existed; nothing else may join it.
+  expect([...new Set(patches.flatMap((patch) => Object.keys(patch)))].toSorted()).toEqual([
+    "budget",
+    "permission",
+    "tools",
+  ])
+  expect(Object.keys(reviewSettingsPatch(readReviewSettings()))).toEqual(["connect"])
+  // Nothing else may hand it a patch: a new card's producer belongs in the list above.
+  expect(
+    sources(path.join(ROOT, "packages/app/src"))
+      .filter((file) => /\bsaveConfig\b/.test(readFileSync(file, "utf8")))
+      .map((file) => path.relative(ROOT, file).split(path.sep).join("/"))
+      .toSorted(),
+  ).toEqual([
+    "packages/app/src/components/settings-v2/subagents.tsx",
+    "packages/app/src/components/settings-v2/use-running-work.ts",
+    "packages/app/src/signature/settings/pages/playbooks.tsx",
+    "packages/app/src/signature/settings/pages/subagents.tsx",
+  ])
   expect(delegated).toEqual(forwarding)
   expect(found.length).toBeGreaterThan(0)
   for (const write of found)

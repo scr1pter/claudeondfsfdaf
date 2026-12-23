@@ -1,0 +1,118 @@
+import { afterAll, beforeEach, expect, mock, test } from "bun:test"
+
+// Clearing what Vector's browser keeps, against a stand-in for Electron's session.
+type Cookie = { name: string; domain: string; path: string; secure: boolean }
+const state = { cookies: [] as Cookie[], cleared: [] as (string | undefined)[], partitions: new Set<string>(), logins: 1 }
+const stored = new Map<string, unknown>()
+const profile = {
+  cookies: {
+    get: async () => state.cookies,
+    remove: async (url: string, name: string) => {
+      const at = new URL(url)
+      state.cookies = state.cookies.filter(
+        (item) =>
+          !(item.name === name && item.domain.replace(/^\./, "") === at.hostname && item.path === at.pathname),
+      )
+    },
+    flushStore: async () => {},
+  },
+  clearStorageData: async (options?: { origin?: string }) => {
+    state.cleared.push(options?.origin)
+    if (!options) state.cookies = []
+  },
+  clearCache: async () => {},
+  clearAuthCache: async () => void (state.logins = 0),
+}
+type Page = { session: unknown; url: string; reloads: number; go(url: string): void }
+const pages: Page[] = []
+const created: ((event: unknown, contents: unknown) => void)[] = []
+const open = (owner: unknown, first: string) => {
+  const heard: ((event: unknown, url: string) => void)[] = []
+  const page = {
+    session: owner,
+    url: "",
+    reloads: 0,
+    isDestroyed: () => false,
+    getURL: () => page.url,
+    reload: () => void page.reloads++,
+    on: (_name: string, fn: (event: unknown, url: string) => void) => void heard.push(fn),
+    go: (url: string) => {
+      page.url = url
+      heard.forEach((fn) => fn({}, url))
+    },
+  }
+  created.forEach((fn) => fn({}, page))
+  pages.push(page)
+  page.go(first)
+  return page
+}
+mock.module("electron", () => ({
+  app: { on: (_name: string, fn: (event: unknown, contents: unknown) => void) => void created.push(fn) },
+  webContents: { getAllWebContents: () => pages },
+  session: { fromPartition: (name: string) => (state.partitions.add(name), profile) },
+}))
+mock.module("./store", () => ({
+  getStore: () => ({ get: (key: string) => stored.get(key), set: (key: string, value: unknown) => stored.set(key, value), delete: (key: string) => stored.delete(key) }),
+}))
+const data = await import("./browser-data")
+data.watchOrigins()
+afterAll(() => mock.restore())
+
+const cookie = (domain: string, name = "id"): Cookie => ({ name, domain, path: "/", secure: true })
+beforeEach(() => {
+  stored.clear()
+  pages.length = 0
+  state.cleared = []
+  state.logins = 1
+  state.cookies = [cookie(".google.com"), cookie("www.google.com", "a"), cookie("notgoogle.com"), cookie("localhost")]
+})
+
+test("lists each site once, under the domain its cookies share", async () => {
+  expect(await data.browserSites()).toEqual({ sites: ["google.com", "localhost", "notgoogle.com"], remember: true })
+})
+
+test("clears one site and its hosts, and leaves a site with a similar name alone", async () => {
+  expect((await data.clearBrowserData("google.com")).sites).toEqual(["localhost", "notgoogle.com"])
+  expect(state.cleared).toContain("https://www.google.com")
+  expect(state.cleared.some((origin) => origin === undefined || origin.includes("notgoogle"))).toBe(false)
+})
+
+test("clearing a site reaches the hosts and ports that were opened, and loads its pages again", async () => {
+  const app = open(profile, "https://app.google.com/inbox")
+  app.go("about:blank")
+  app.go("https://app.google.com/inbox")
+  const local = open(profile, "http://localhost:3000/")
+  const other = open(profile, "https://notgoogle.com/")
+  const own = open({}, "https://google.com/")
+  expect((await data.clearBrowserData("google.com")).sites).toEqual(["localhost", "notgoogle.com"])
+  expect(state.cleared).toContain("https://app.google.com")
+  expect(state.cleared).not.toContain("http://localhost:3000")
+  expect([app.reloads, local.reloads, other.reloads, own.reloads]).toEqual([1, 0, 0, 0])
+  await data.clearBrowserData("localhost")
+  expect(state.cleared).toContain("http://localhost:3000")
+  expect(stored.get("browserOrigins")).toEqual(["https://notgoogle.com"])
+  await data.clearBrowserData()
+  expect(stored.has("browserOrigins")).toBe(false)
+  expect([app.reloads, local.reloads, other.reloads, own.reloads]).toEqual([2, 2, 1, 0])
+})
+
+test("refuses a site it did not list, and an empty name is not every site", async () => {
+  await expect(data.clearBrowserData("example.com")).rejects.toThrow("keeps nothing")
+  await expect(data.clearBrowserData("")).rejects.toThrow("keeps nothing")
+  expect(state.cookies).toHaveLength(4)
+})
+
+test("clears everything only when no site is named, in Vector's own profile only", async () => {
+  expect((await data.clearBrowserData()).sites).toEqual([])
+  expect(state.logins).toBe(0)
+  expect([...state.partitions]).toEqual(["persist:vector-browser"])
+})
+
+test("sign-ins are kept until the user turns that off, and then go at the next start", async () => {
+  await data.forgetSignIns()
+  expect(state.cookies).toHaveLength(4)
+  expect((await data.setRememberSignIns(false)).remember).toBe(false)
+  expect(state.cookies).toHaveLength(4)
+  await data.forgetSignIns()
+  expect(state.cookies).toEqual([])
+})

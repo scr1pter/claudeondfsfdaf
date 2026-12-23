@@ -55,17 +55,25 @@ export function SignatureAttachments(props: {
                       })
                 }
               >
-                <div
-                  data-slot="picture"
-                  role="img"
-                  aria-label={attachment.filename}
-                  onClick={() => picture && props.onOpen(attachment)}
+                <Show
+                  when={picture}
+                  fallback={
+                    <div data-slot="picture" role="img" aria-label={attachment.filename}>
+                      <VxsIcon name="file" size={16} />
+                      <span data-slot="name">{attachment.filename}</span>
+                    </div>
+                  }
                 >
-                  <Show when={picture} fallback={<VxsIcon name="file" size={16} />}>
+                  <button
+                    type="button"
+                    data-slot="picture"
+                    aria-label={language.t("vxs.composer.attachment.open", { name: attachment.filename })}
+                    onClick={() => props.onOpen(attachment)}
+                  >
                     <img src={attachment.dataUrl} alt="" draggable={false} />
-                  </Show>
-                  <span data-slot="name">{attachment.filename}</span>
-                </div>
+                    <span data-slot="name">{attachment.filename}</span>
+                  </button>
+                </Show>
                 <button
                   type="button"
                   data-slot="remove"
@@ -110,15 +118,9 @@ export function SignatureContextChips(props: {
     <Show when={props.items.length > 0}>
       <div data-slot="context">
         <For each={props.items}>
-          {(item) => (
-            <div
-              data-slot="chip"
-              data-active={props.active(item) ? "" : undefined}
-              data-comment={item.commentID ? "" : undefined}
-              title={item.path}
-              onClick={() => props.onOpen(item)}
-            >
-              <div data-slot="file">
+          {(item) => {
+            const label = () => (
+              <>
                 <VxsIcon name="file" size={14} />
                 <span data-slot="name" title={getFilename(item.path)}>
                   {getFilenameTruncated(item.path, 14)}
@@ -132,32 +134,54 @@ export function SignatureContextChips(props: {
                     </span>
                   )}
                 </Show>
-                <button
-                  type="button"
-                  data-slot="remove"
-                  aria-label={language.t("prompt.context.removeFile")}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    props.onRemove(item)
-                  }}
-                >
-                  <svg
-                    width="10"
-                    height="10"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.5"
-                    stroke-linecap="round"
-                    aria-hidden="true"
+              </>
+            )
+            return (
+              <div
+                data-slot="chip"
+                data-active={props.active(item) ? "" : undefined}
+                data-comment={item.commentID ? "" : undefined}
+                title={item.path}
+                onClick={() => props.onOpen(item)}
+              >
+                <div data-slot="file">
+                  {/* A press goes up to the chip, which opens from anywhere on it. Only a comment has a place to go to. */}
+                  <Show when={item.commentID} fallback={<span data-slot="open">{label()}</span>}>
+                    <button
+                      type="button"
+                      data-slot="open"
+                      aria-label={language.t("vxs.composer.context.open", { name: getFilename(item.path) })}
+                    >
+                      {label()}
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    data-slot="remove"
+                    aria-label={language.t("prompt.context.removeFile")}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      props.onRemove(item)
+                    }}
                   >
-                    <path d={CROSS} />
-                  </svg>
-                </button>
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.5"
+                      stroke-linecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d={CROSS} />
+                    </svg>
+                  </button>
+                </div>
+                <Show when={item.comment}>{(comment) => <div data-slot="comment">{comment()}</div>}</Show>
               </div>
-              <Show when={item.comment}>{(comment) => <div data-slot="comment">{comment()}</div>}</Show>
-            </div>
-          )}
+            )
+          }}
         </For>
       </div>
     </Show>
@@ -218,7 +242,9 @@ export function SignatureResearchChips(props: {
         <VxsMenuContent data-vxs-composer="research" width={220} label={language.t("vxs.composer.research.sourcesTip")}>
           <VxsMenuRadioGroup value={props.scope} onChange={(value) => props.onScope(value as Research.Scope)}>
             <VxsMenuHeading>{language.t("vxs.composer.research.sources")}</VxsMenuHeading>
-            <For each={SCOPES}>{(option) => <ChipMenuRadioItem value={option.value}>{option.label}</ChipMenuRadioItem>}</For>
+            <For each={SCOPES}>
+              {(option) => <ChipMenuRadioItem value={option.value}>{option.label}</ChipMenuRadioItem>}
+            </For>
           </VxsMenuRadioGroup>
         </VxsMenuContent>
       </VxsMenu>

@@ -8,6 +8,7 @@ export * as ComputerMainCopy from "./main-copy"
 export const labels = {
   takeOver: "Take over",
   resume: "Resume",
+  checkInput: "Check mouse and keyboard",
   stop: "Stop",
   allow: "Allow",
   allowOnce: "Allow once",
@@ -29,7 +30,8 @@ export function banner() {
   return Hands.BANNER
 }
 
-export function bannerEnd(input: { reason: "done" | "stopped" }) {
+export function bannerEnd(input: { reason: "done" | "stopped"; problem?: Computer.ComputerState["problem"] }) {
+  if (input.problem === "stop_shortcut") return "Stopped — another app may be using the Stop shortcut"
   return `${input.reason === "done" ? "Done" : "Stopped"} — your computer is yours again`
 }
 
@@ -81,6 +83,10 @@ export function notificationFinished(input: { count: number; app?: string }) {
 
 export function notificationStopped() {
   return `${Hands.NAME} stopped.`
+}
+
+export function notificationShortcut() {
+  return `${Hands.NAME} stopped. Another app may be using the Stop shortcut. Click to choose another.`
 }
 
 /** reason must be a short, fixed Vector-built failure description, never the model's explanation. */

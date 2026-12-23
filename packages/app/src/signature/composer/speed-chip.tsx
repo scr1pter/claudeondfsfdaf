@@ -42,7 +42,8 @@ export function SpeedChip(props: {
         <Show when={!dotOnly()}>
           <span data-slot="label">{props.speed.meta().label}</span>
         </Show>
-        <Show when={props.speed.value() === "research"}>
+        {/* A narrow row keeps the name whole and leaves the pill to the menu. */}
+        <Show when={props.speed.value() === "research" && !props.quiet}>
           <span data-slot="preview">{PREVIEW}</span>
         </Show>
         <span data-slot="chevron" aria-hidden="true">

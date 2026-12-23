@@ -41,6 +41,7 @@ function context(patch: Partial<FrameContext> = {}): FrameContext & { calls: str
     calls,
     navigate: (href) => calls.push(`navigate ${href}`),
     openPlace: (id, rest) => calls.push(`place ${id} ${rest ?? ""}`.trim()),
+    openPanel: (id) => calls.push(`panel ${id}`) > 0,
     trigger: (id) => calls.push(`trigger ${id}`),
     has: () => true,
     sidebar: { mode: () => mode, setMode: (next) => (mode = next), toggle: () => calls.push("toggle") },
@@ -113,6 +114,8 @@ describe("places", () => {
     expect(parsePlacePath("/place/settings/models/codium")).toEqual({ id: "settings", rest: "models/codium" })
     expect(parsePlacePath("/place/oncall")).toEqual({ id: "oncall", rest: "" })
     expect(parsePlacePath("/server/x/session/y")).toBeUndefined()
+    // A broken address is that of no place; it never throws while the window is drawn.
+    expect(parsePlacePath("/place/%E0%A4%A")).toEqual({ id: "", rest: "" })
   })
 
   test("list, lookup, selection groups and matching", () => {

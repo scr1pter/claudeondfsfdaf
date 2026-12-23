@@ -6,7 +6,7 @@ import "@vectordevai/ui/signature/styles"
 import "@/signature/styles.css"
 import * as Sentry from "@sentry/solid"
 import { I18nProvider } from "@vectordevai/ui/context"
-import { DialogProvider } from "@vectordevai/ui/context/dialog"
+import { DialogProvider, useDialog } from "@vectordevai/ui/context/dialog"
 import { FileComponentProvider } from "@vectordevai/ui/context/file"
 import { MarkedProvider } from "@vectordevai/ui/context/marked"
 import { File } from "@vectordevai/session-ui/file"
@@ -42,6 +42,8 @@ import { ServerSyncProvider } from "@/context/server-sync"
 import { GlobalProvider, useGlobal } from "@/context/global"
 import { HighlightsProvider } from "@/context/highlights"
 import { LanguageProvider, type Locale, useLanguage } from "@/context/language"
+import { showToast } from "@/utils/toast"
+import { Hands } from "@vectordevai/schema/hands"
 import { LayoutProvider } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { NotificationProvider } from "@/context/notification"
@@ -65,6 +67,8 @@ import { LaunchAttach, LaunchReadyProbe, LaunchSettingsMirror } from "@/features
 import { LaunchYield, yieldLaunchScreen } from "@/features/launch/launch-yield"
 import { EngineStoppedGate } from "@/components/engine-stopped"
 import { createComputerMotionMirror } from "@/features/computer/motion-mirror"
+import { openComputerInputCheck, openComputerShortcut } from "@/features/computer/open-setup"
+import { listenForSetup } from "@/features/computer/setup-requests"
 import { useCheckServerHealth } from "./utils/server-health"
 import { afterFirstRun } from "./utils/desktop-local"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
@@ -117,6 +121,11 @@ const TargetSessionRoute = () => {
   const global = useGlobal()
   const language = useLanguage()
   const conn = createMemo(() => resolveRouteServer(global.servers.list(), requireServerKey(params.serverKey)))
+  // The key, not the connection: a new password or name for the server leaves the open chat alone.
+  const key = createMemo(() => {
+    const target = conn()
+    return target && ServerConnection.key(target)
+  })
 
   return (
     // Owns the server-identity remount. Session changes must NOT remount this
@@ -124,7 +133,7 @@ const TargetSessionRoute = () => {
     // re-resolves reactively instead); both rely on this key for server changes.
     // A link to a server that is not in the user's list never connects to it; it says so instead.
     <Show
-      when={conn()}
+      when={key()}
       keyed
       fallback={
         <div class="flex h-full items-center justify-center p-6 text-center text-14-regular text-text-weak">
@@ -132,13 +141,11 @@ const TargetSessionRoute = () => {
         </div>
       }
     >
-      {(target) => (
-        <ServerSDKProvider server={() => target}>
-          <ServerSyncProvider server={() => target}>
-            <TargetSessionRouteContent />
-          </ServerSyncProvider>
-        </ServerSDKProvider>
-      )}
+      <ServerSDKProvider server={conn}>
+        <ServerSyncProvider server={conn}>
+          <TargetSessionRouteContent />
+        </ServerSyncProvider>
+      </ServerSDKProvider>
     </Show>
   )
 }
@@ -167,12 +174,15 @@ function LegacyServerLayout(props: ParentProps) {
 function DraftRoute() {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
+  const signature = useSignature()
+  // Back to a draft that was sent from a place over it: its session, not Home.
+  const gone = () => (signature() ? tabs.sentTo(search.draftId) : undefined) ?? "/"
   return (
     <Show when={tabs.ready()}>
       <Show
         when={tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === search.draftId)}
         keyed
-        fallback={<Navigate href="/" />}
+        fallback={<Navigate href={gone()} />}
       >
         {(draft) => <ResolvedDraftRoute draft={draft} />}
       </Show>
@@ -584,6 +594,7 @@ function NewAppLayout(props: ParentProps) {
       <ServerScopedProviders>
         <NewLayout>{props.children}</NewLayout>
         <LaunchReadyProbe />
+        <ComputerSetupRequests />
       </ServerScopedProviders>
     </SelectedServerProviders>
   )
@@ -621,6 +632,38 @@ function ComputerMotionMirror() {
     if (!settings.ready()) return
     void mirror.push(settings.appearance.reduceAnimations() || settings.appearance.animationSpeed() === "off")
   })
+  return null
+}
+
+// A banner button or a notification opens its fix in Vector's own window; a run it belongs to waits for the person.
+// It stands with the layout: a dialog lives under whoever opens it, and the pages of Settings need the router, the
+// commands and the server's contexts.
+// Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
+const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
+function ComputerSetupRequests() {
+  const computer = usePlatform().computer
+  if (!computer?.supported) return null
+  const dialog = useDialog()
+  const language = useLanguage()
+  const openShortcut = () => openComputerShortcut(dialog)
+  setupNotice.open = openShortcut
+  onCleanup(
+    listenForSetup(
+      computer,
+      {
+        checkInput: () => void openComputerInputCheck(dialog, computer),
+        openShortcut,
+        shortcutTaken: () =>
+          showToast({
+            title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
+            description: language.t("computer.stopShortcut.taken"),
+            persistent: true,
+            actions: [{ label: language.t("computer.action.changeShortcut"), onClick: () => setupNotice.open?.() }],
+          }),
+      },
+      setupNotice,
+    ),
+  )
   return null
 }
 

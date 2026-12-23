@@ -183,8 +183,9 @@ function pinSidebar(selector: string) {
 /**
  * Keeps a pane docked beside the chat in the window. Where the 383 px sidebar leaves too little room for both, the
  * board's row wraps and draws the pane below the chat; the app never wraps that row.
+ * The pane keeps the width the board gives it (its flex-basis), as in the app: the chat gives way, not the pane.
  */
-function keepPaneBeside(selector: string) {
+export function keepPaneBeside(selector: string) {
   const inFlow = (item: Element) => ["static", "relative"].includes(getComputedStyle(item).position)
   for (const pane of document.querySelector(selector)?.querySelectorAll<HTMLElement>("aside") ?? []) {
     const row = pane.parentElement
@@ -196,7 +197,9 @@ function keepPaneBeside(selector: string) {
       const box = item.getBoundingClientRect()
       return item !== pane && inFlow(item) && box.height > 0 && box.width > 0 && top >= box.bottom
     })
-    if (wrapped) row.style.flexWrap = "nowrap"
+    if (!wrapped) continue
+    row.style.flexWrap = "nowrap"
+    if (getComputedStyle(pane).flexBasis.endsWith("px")) pane.style.flexShrink = "0"
   }
 }
 

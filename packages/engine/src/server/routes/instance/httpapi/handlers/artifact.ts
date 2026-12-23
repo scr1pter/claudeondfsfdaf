@@ -1,0 +1,235 @@
+import { InstanceState } from "@/effect/instance-state"
+import { Git } from "@/git"
+import { Session } from "@/session/session"
+import type { SessionID } from "@/session/schema"
+import { PrivateAccess } from "@/tool/private-access"
+import { Database } from "@vectordevai/core/database/database"
+import { FSUtil } from "@vectordevai/core/fs-util"
+import { NonNegativeInt } from "@vectordevai/core/schema"
+import { SessionArtifacts } from "@vectordevai/core/session/artifacts"
+import { SessionAudience } from "@vectordevai/core/session/audience"
+import { SessionTable } from "@vectordevai/core/session/sql"
+import { ForbiddenError } from "@vectordevai/protocol/errors"
+import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
+import type { Artifact } from "@vectordevai/schema/artifact"
+import { RequestOwner } from "@vectordevai/server/request-owner"
+import { and, desc, eq, isNull, sql } from "drizzle-orm"
+import { Effect, Option, Schema } from "effect"
+import { HttpApiBuilder } from "effect/unstable/httpapi"
+import path from "path"
+import { InstanceHttpApi } from "../api"
+import { notFound } from "../errors"
+import type { ArtifactListQuery } from "../groups/artifact"
+import { allowsSessionID } from "./session-access"
+import { mapStorageNotFound } from "./session-errors"
+
+const MAX_SESSIONS = 50
+const MAX_ITEMS = 200
+
+export const artifactHandlers = HttpApiBuilder.group(InstanceHttpApi, "artifact", (handlers) =>
+  Effect.gen(function* () {
+    const session = yield* Session.Service
+    const database = yield* Database.Service
+    const audience = yield* SessionAudience.Service
+    const git = yield* Git.Service
+    const fs = yield* FSUtil.Service
+
+    const one = Effect.fnUntraced(function* (sessionID: SessionID) {
+      if (!(yield* allowsSessionID(session, yield* RequestPrincipal, sessionID)))
+        return yield* new ForbiddenError({ message: "This session is outside your authorized sessions" })
+      const instance = yield* InstanceState.context
+      const info = yield* mapStorageNotFound(session.get(sessionID))
+      if (info.projectID !== instance.project.id || info.directory !== instance.directory)
+        return yield* notFound(`Session not found in this directory: ${sessionID}`)
+      return [{ id: info.id, title: info.title, updated: info.time.updated }]
+    })
+
+    // One more than the limit, which tells the caller that there are others. Artifact paths are relative to the
+    // directory, so only its own sessions count.
+    const recent = Effect.fnUntraced(function* () {
+      if (!(yield* RequestOwner.owner))
+        return yield* new ForbiddenError({ message: "Only the server owner can list a whole project's artifacts" })
+      const instance = yield* InstanceState.context
+      const principal = yield* RequestPrincipal
+      const rows = yield* database.db
+        .select({ id: SessionTable.id, title: SessionTable.title, updated: SessionTable.time_updated })
+        .from(SessionTable)
+        .where(
+          and(
+            eq(SessionTable.project_id, instance.project.id),
+            eq(SessionTable.directory, instance.directory),
+            isNull(SessionTable.parent_id),
+            isNull(SessionTable.internal),
+            isNull(SessionTable.time_archived),
+          ),
+        )
+        .orderBy(desc(SessionTable.time_updated), desc(SessionTable.id))
+        .limit(MAX_SESSIONS + 1)
+        .all()
+        .pipe(Effect.orDie)
+      return yield* Effect.filter(rows, (row) => allowsSessionID(session, principal, row.id))
+    })
+
+    // The sessions and every helper below them, each with the session it is listed under and its pending undo.
+    const families = Effect.fnUntraced(function* (roots: readonly string[]) {
+      const instance = yield* InstanceState.context
+      const principal = yield* RequestPrincipal
+      const rows = yield* database.db
+        .all<{ id: SessionID; root: string; messageID: string | null; partID: string | null }>(
+          sql`WITH RECURSIVE family(id, root) AS (
+            SELECT value, value FROM json_each(${JSON.stringify(roots)})
+            UNION SELECT session.id, family.root FROM family JOIN session ON session.parent_id = family.id
+          )
+          SELECT session.id AS id, family.root AS root,
+            CASE WHEN json_valid(session.revert) THEN json_extract(session.revert, '$.messageID') END AS messageID,
+            CASE WHEN json_valid(session.revert) THEN json_extract(session.revert, '$.partID') END AS partID
+          FROM family JOIN session ON session.id = family.id
+          WHERE session.project_id = ${instance.project.id}`,
+        )
+        .pipe(Effect.orDie)
+      return yield* Effect.filter(rows, (row) => allowsSessionID(session, principal, row.id))
+    })
+
+    // The size without the content, under the rules /file/content reads by. A file that may not be read is left out,
+    // name included; one that is gone stays, marked as missing.
+    const inspect = Effect.fnUntraced(function* (item: Artifact.Info) {
+      if (item.source.type !== "file") return Option.some(item)
+      const instance = yield* InstanceState.context
+      const source = item.source
+      const file = path.resolve(instance.directory, source.path)
+      const allowed = yield* PrivateAccess.make({
+        guest: !(yield* RequestOwner.owner),
+        audience,
+        git,
+        instance,
+      })
+        .read([file])
+        .pipe(Effect.option)
+      if (Option.isNone(allowed) || !FSUtil.contains(instance.directory, file)) return Option.none<Artifact.Info>()
+      const real = yield* Effect.try({
+        try: () => ({ root: FSUtil.realpath(instance.directory), file: FSUtil.realpath(file) }),
+        catch: () => "unresolved" as const,
+      }).pipe(Effect.option)
+      if (Option.isNone(real) || !FSUtil.contains(real.value.root, real.value.file)) return Option.none<Artifact.Info>()
+      const info = yield* fs.stat(real.value.file).pipe(Effect.option)
+      if (Option.isNone(info) || info.value.type !== "File")
+        return Option.some<Artifact.Info>({ ...item, source: { ...source, exists: false } })
+      return Option.some<Artifact.Info>({
+        ...item,
+        source: { ...source, exists: true, size: NonNegativeInt.make(Number(info.value.size)) },
+      })
+    })
+
+    const list = Effect.fn("ArtifactHttpApi.list")(function* (ctx: { query: typeof ArtifactListQuery.Type }) {
+      const instance = yield* InstanceState.context
+      const found = yield* ctx.query.sessionID ? one(ctx.query.sessionID) : recent()
+      const roots = found.slice(0, MAX_SESSIONS)
+      const members = yield* families(roots.map((item) => item.id))
+      // One session at a time, with a pause in between: SQLite reads on the main thread, and a busy project can hold a
+      // gigabyte of parts.
+      const rows = yield* Effect.forEach(members, (member) =>
+        database.db.all(partsQuery(member.id)).pipe(
+          Effect.orDie,
+          Effect.map((parts) => parts.flatMap(toPartRow).filter((row) => !undone(row, member))),
+          Effect.tap(() => Effect.yieldNow),
+        ),
+      )
+      const items = SessionArtifacts.collect(
+        rows.flat().toSorted((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)),
+        {
+          root: instance.directory,
+          parent: Object.fromEntries(
+            members.flatMap((member) => (member.id === member.root ? [] : [[member.id, member.root]])),
+          ),
+        },
+      ).toSorted((a, b) => b.updated - a.updated || (a.id < b.id ? 1 : -1))
+      const kept = (yield* Effect.forEach(items.slice(0, MAX_ITEMS), inspect, { concurrency: 8 })).flatMap(
+        Option.toArray,
+      )
+      const listed = new Set(kept.map((item) => item.sessionID))
+      return {
+        items: kept,
+        sessions: roots.filter((item) => listed.has(item.id)),
+        more: found.length > MAX_SESSIONS || items.length > MAX_ITEMS,
+      }
+    })
+
+    return handlers.handle("list", list)
+  }),
+)
+
+// Named fields only: a part can hold a whole file or a screenshot's bytes, and neither may leave the database. CASE
+// keeps SQLite from reading into a row that is not JSON, which would fail the whole query. json_extract with several
+// paths answers one JSON array, so booleans stay booleans.
+function partsQuery(sessionID: string) {
+  return sql`SELECT part.id AS id, part.message_id AS messageID, part.session_id AS sessionID,
+      json_extract(part.data, '$.tool', '$.state.title', '$.state.time.end', '$.state.input.action',
+        '$.state.metadata.filepath', '$.state.metadata.exists', '$.state.metadata.filediff.file',
+        '$.state.metadata.url', '$.state.metadata.runID', '$.state.metadata.version',
+        '$.state.metadata.refused') AS fields,
+      CASE WHEN json_type(part.data, '$.state.metadata.files') = 'array' THEN (
+        SELECT json_group_array(json_object(
+          'type', json_extract(file.value, '$.type'),
+          'filePath', json_extract(file.value, '$.filePath'),
+          'movePath', json_extract(file.value, '$.movePath')))
+        FROM json_each(part.data, '$.state.metadata.files') AS file
+        WHERE file.type = 'object' AND file.key < ${MAX_ITEMS}
+      ) END AS files,
+      coalesce(json_array_length(part.data, '$.state.attachments'), 0) AS attachments
+    FROM part
+    WHERE part.session_id = ${sessionID}
+      AND CASE WHEN json_valid(part.data) THEN json_extract(part.data, '$.type') = 'tool'
+        AND json_extract(part.data, '$.tool') IN (SELECT value FROM json_each(${JSON.stringify(SessionArtifacts.TOOLS)}))
+        AND json_extract(part.data, '$.state.status') = 'completed' ELSE 0 END`
+}
+
+const decodeRow = Schema.decodeUnknownOption(
+  Schema.Struct({
+    id: Schema.String,
+    messageID: Schema.String,
+    sessionID: Schema.String,
+    fields: Schema.fromJsonString(
+      Schema.Tuple([
+        Schema.String,
+        Schema.NullOr(Schema.String),
+        NonNegativeInt,
+        Schema.Unknown,
+        Schema.Unknown,
+        Schema.Unknown,
+        Schema.Unknown,
+        Schema.Unknown,
+        Schema.Unknown,
+        Schema.Unknown,
+        Schema.Unknown,
+      ]),
+    ),
+    files: Schema.NullOr(Schema.fromJsonString(Schema.Array(Schema.Unknown))),
+    attachments: Schema.Number,
+  }),
+)
+
+function toPartRow(value: unknown): SessionArtifacts.PartRow[] {
+  const row = Option.getOrUndefined(decodeRow(value))
+  if (!row) return []
+  const [tool, title, at, action, filepath, exists, file, url, runID, version, refused] = row.fields
+  return [
+    {
+      id: row.id,
+      messageID: row.messageID,
+      sessionID: row.sessionID,
+      tool,
+      input: { action },
+      metadata: { filepath, exists, filediff: { file }, url, runID, version, refused, files: row.files },
+      title: title ?? "",
+      at,
+      image: row.attachments > 0,
+    },
+  ]
+}
+
+// An undo hides its messages at once and deletes them at the next prompt (SessionRevert.cleanup). The same rule here:
+// everything after the named message, and that message itself, from the named part on when there is one.
+function undone(row: SessionArtifacts.PartRow, revert: { messageID: string | null; partID: string | null }) {
+  if (!revert.messageID || row.messageID < revert.messageID) return false
+  return row.messageID > revert.messageID || !revert.partID || row.id >= revert.partID
+}

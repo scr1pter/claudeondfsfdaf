@@ -1,0 +1,369 @@
+// The Signature Tasks pane (U19): today's pane, same id and hooks, drawn the board's way. Docked, popped out and
+// expanded keep one element; Hands, a cloud computer and a subagent's question are acted on from their cards; Escape
+// closes and hands focus back. With the flag off, today's pane shows untouched.
+// Run: bunx playwright test e2e/signature/tasks.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, { tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
+import { calls } from "../utils/fake-computer"
+import { seedSignature } from "./flag"
+
+type Layout = { open?: boolean; floating?: boolean; expanded?: boolean }
+
+async function open(
+  page: Page,
+  input: TasksOptions & {
+    on?: boolean
+    layout?: Layout
+    width?: number
+    sidebar?: number
+    cloud?: Parameters<typeof tasksSample>[0]
+    /** Milliseconds before the account and the cloud service answer. */
+    delay?: number
+    /** The question arrives once this is done. */
+    questions?: Promise<void>
+  } = {},
+) {
+  const setup = scenario(input)
+  const sample = tasksSample(input.cloud ?? "off", input.empty)
+  await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (input.questions)
+    await page.route(/\/question(?:\?|$)/, async (route) => {
+      await input.questions
+      await route.fallback()
+    })
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      "vector.signature.sample.v1": JSON.stringify({
+        tasks: {
+          ...sample,
+          ...(input.delay && sample.hosted ? { hosted: { ...sample.hosted, delay: input.delay } } : {}),
+        },
+      }),
+      "vector.backgroundTasks.pane.v2": JSON.stringify({
+        open: true,
+        floating: false,
+        expanded: false,
+        ...input.layout,
+      }),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const pane = page.locator("#vector-bg-tasks")
+  if (input.layout?.open !== false) await expect(pane).toBeVisible()
+  return pane
+}
+
+const card = (page: Page, title: string) => page.locator(".vxs-tasks-card", { hasText: title })
+
+test("flag on: sections in the board's order, and a restart's helper is listed once", async ({ page }) => {
+  const pane = await open(page)
+  await expect(card(page, "Release checklist")).toBeVisible()
+  expect(
+    (await pane.locator(".vxs-tasks-section-head h3").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
+  ).toEqual(["Running", "Background commands", "Interrupted when Vector restarted", "Finished 3"])
+  await pane.getByRole("button", { name: "Finished 3" }).click()
+  await expect(pane.locator("#vector-bg-tasks-finished .vxs-tasks-card")).toHaveCount(3)
+  await expect(card(page, "Swarm worker 3")).toHaveCount(1)
+})
+
+test("flag on: dock, expand and pop out move one pane and keep what is open", async ({ page }) => {
+  const pane = await open(page)
+  expect((await pane.boundingBox())?.width).toBe(320)
+  const phase = pane.getByRole("button", { name: /^Double-check/ })
+  await phase.click()
+  await expect(phase).toHaveAttribute("aria-expanded", "true")
+
+  await pane.getByRole("button", { name: "Expand panel" }).click()
+  await expect.poll(async () => (await pane.boundingBox())?.width).toBe(699)
+  await pane.getByRole("button", { name: "Pop out background tasks" }).click()
+  await expect(pane).toHaveAttribute("data-floating", "")
+  await expect.poll(async () => (await pane.boundingBox())?.width).toBe(320)
+  await expect(pane.getByRole("button", { name: "Expand panel" })).toHaveCount(0)
+  await expect(phase).toHaveAttribute("aria-expanded", "true")
+  await pane.getByRole("button", { name: "Dock background tasks" }).click()
+  await expect(pane).toHaveAttribute("data-docked", "")
+})
+
+for (const sidebar of [228, 460])
+  test(`flag on: the docked pane stays whole beside a ${sidebar} px sidebar`, async ({ page }) => {
+    const pane = await open(page, { sidebar, width: 1280 })
+    await expect(card(page, "Release checklist")).toBeVisible()
+    const box = (await pane.boundingBox())!
+    expect(box.x + box.width).toBe(1280)
+    expect(box.width).toBe(320)
+    expect(await pane.locator(".vxs-tasks-scroll").evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  })
+
+test("flag on: Escape closes the pane and gives focus back to its button", async ({ page }) => {
+  const pane = await open(page)
+  await pane.getByRole("button", { name: "Close background tasks" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(pane).toHaveCount(0)
+  await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
+})
+
+// Who has the focus when a question arrives, and whether the question takes it.
+const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<Locator> }[] = [
+  {
+    from: "the Tasks button after Escape",
+    takes: false,
+    focus: async (page) => {
+      await page.locator("#vector-bg-tasks").getByRole("button", { name: "Close background tasks" }).focus()
+      await page.keyboard.press("Escape")
+      return page.locator('[data-vxs-tool="tasks"]')
+    },
+  },
+  {
+    from: "the Tasks pane",
+    takes: false,
+    focus: async (page) => {
+      const button = page.locator("#vector-bg-tasks").getByRole("button", { name: "Expand panel" })
+      await button.focus()
+      return button
+    },
+  },
+  {
+    from: "a sidebar row",
+    takes: false,
+    focus: async (page) => {
+      const row = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Search" })
+      await row.focus()
+      return row
+    },
+  },
+  {
+    from: "an open menu",
+    takes: false,
+    focus: async (page) => {
+      await page.getByRole("button", { name: "More options" }).focus()
+      await page.keyboard.press("Enter")
+      return page.getByRole("menuitem").first()
+    },
+  },
+  {
+    from: "the message box",
+    takes: true,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
+      await page.keyboard.type("Half a sen")
+      return box
+    },
+  },
+  {
+    from: "the transcript",
+    takes: true,
+    focus: async (page) => {
+      const transcript = page.locator("[data-vector-session-conversation] .scroll-view__viewport").first()
+      await transcript.focus()
+      return transcript
+    },
+  },
+]
+
+for (const { from, takes, focus } of arrivals)
+  test(`flag on: a question that arrives ${takes ? "takes the focus from" : "is announced and leaves the focus on"} ${from}`, async ({
+    page,
+  }) => {
+    const late = Promise.withResolvers<void>()
+    await open(page, { questions: late.promise })
+    const place = await focus(page)
+    await expect(place).toBeFocused()
+    late.resolve()
+    const option = page.locator('[data-slot="question-option"]').first()
+    await expect(option).toBeVisible()
+    if (takes) return expect(option).toBeFocused()
+    // It is said once the card has looked at the focus, so nothing takes it later.
+    await expect(page.locator('[data-component="session-prompt-dock"] [role="status"].sr-only')).toContainText(
+      "Should the list include",
+    )
+    await expect(place).toBeFocused()
+  })
+
+test("flag on: a plain question is answered on the card", async ({ page }) => {
+  const pane = await open(page)
+  const sent: unknown[] = []
+  await page.route(/\/question\/que_sub\/reply/, (route) => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ status: 200, contentType: "application/json", body: "true" })
+  })
+  const answer = pane.locator(".vxs-tasks-answer").getByRole("button", { name: "Answer" })
+  await answer.click()
+  await expect(answer).toHaveAttribute("aria-expanded", "true")
+  await pane.getByRole("button", { name: "Desktop app only" }).click()
+  await expect.poll(() => sent).toEqual([{ answers: [["Desktop app only"]] }])
+  await expect(pane.locator(".vxs-tasks-question")).toHaveCount(0)
+  // The pressed option is gone; the keyboard stays on its row, not on the page.
+  await expect(pane.locator(".vxs-tasks-answer-box").filter({ has: page.locator(".vxs-tasks-answer") })).toBeFocused()
+})
+
+test("flag on: Hands in another conversation is named, and its card's controls reach the computer", async ({
+  page,
+}) => {
+  const pane = await open(page)
+  const hands = pane.locator('[data-computer-card="holder"]')
+  await expect(hands).toContainText("From Recheck keyboard focus across menu reads")
+  await hands.getByRole("button", { name: "Take over" }).click()
+  await hands.getByRole("button", { name: "Stop", exact: true }).click()
+  expect((await calls(page)).filter((call) => call.method === "command")).toEqual([
+    { method: "command", command: "takeover" },
+    { method: "command", command: "stop" },
+  ])
+  await hands.getByRole("button", { name: "Open that task" }).click()
+  await expect(page).toHaveURL(/ses_recheck/)
+})
+
+test("flag on: Allow once waits, then answers this app ask once", async ({ page }) => {
+  const sent: unknown[] = []
+  await page.addInitScript(() => {
+    // Notes when the button first shows and when it can first be pressed.
+    new MutationObserver(() => {
+      const button = document.querySelector<HTMLButtonElement>("[data-arm]")
+      if (!button) return
+      const notes = document.documentElement.dataset
+      notes.shown ??= String(performance.now())
+      if (!button.disabled) notes.armed ??= String(performance.now())
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] })
+  })
+  const pane = await open(page, { hands: "needs" })
+  await page.route(/\/permission\/per_hands\/reply/, (route) => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ status: 200, contentType: "application/json", body: "true" })
+  })
+  const allow = pane.getByRole("button", { name: "Allow once" })
+  // How long the permission lasts is in view.
+  await expect(pane.locator("[data-computer-ask]")).toContainText("until this task is done")
+  await expect(allow).toBeEnabled()
+  const waited = await page.evaluate(() => {
+    const notes = document.documentElement.dataset
+    return Number(notes.armed) - Number(notes.shown)
+  })
+  expect(waited).toBeGreaterThan(600)
+  await allow.click()
+  await expect(allow).toBeDisabled()
+  await expect.poll(() => sent).toEqual([{ reply: "once" }])
+})
+
+for (const how of ["mouse", "keyboard"] as const)
+  test(`flag on: Stop ends the run while Hands waits for an answer, by ${how}`, async ({ page }) => {
+    const pane = await open(page, { hands: "needs" })
+    const answered: string[] = []
+    page.on(
+      "request",
+      (request) =>
+        request.url().includes("/permission/") && request.method() === "POST" && answered.push(request.url()),
+    )
+    const stop = pane.locator("[data-computer-ask]").getByRole("button", { name: "Stop", exact: true })
+    if (how === "mouse") await stop.click()
+    if (how === "keyboard") {
+      await stop.focus()
+      await page.keyboard.press("Enter")
+    }
+    await expect
+      .poll(async () => (await calls(page)).filter((call) => call.method === "command"))
+      .toEqual([{ method: "command", command: "stop" }])
+    // Stop is not an answer to the ask.
+    expect(answered).toEqual([])
+  })
+
+test("flag on: a cloud computer stops only on the second press", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  const cloud = pane.locator('[data-component="vxs-tasks-cloud"]')
+  await expect(cloud).toContainText("Cloud computer 1")
+  await cloud.getByRole("button", { name: "Stop", exact: true }).click()
+  const sure = cloud.getByRole("button", { name: "Stop now" })
+  await expect(sure).toBeFocused()
+  await cloud.getByRole("button", { name: "Files" }).focus()
+  await expect(sure).toHaveCount(0)
+  await cloud.getByRole("button", { name: "Stop", exact: true }).click()
+  await sure.click()
+  await expect(cloud).toContainText("saving the computer's disk")
+})
+
+test("flag on: a slow account answer never takes the conversation off the screen", async ({ page }) => {
+  const pane = await open(page, { cloud: "working", delay: 1500, layout: { open: false } })
+  await page.evaluate(() => {
+    const conversation = document.querySelector("[data-vector-session-conversation]")!
+    const watch = () => {
+      if (!conversation.isConnected) document.documentElement.dataset.blanked = ""
+      requestAnimationFrame(watch)
+    }
+    watch()
+  })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await expect(pane).toBeVisible({ timeout: 1000 })
+  await expect(pane.locator(".vxs-tasks-computer-jobs")).toBeVisible()
+  expect(await page.evaluate(() => "blanked" in document.documentElement.dataset)).toBe(false)
+})
+
+test("flag on: an interrupted helper keeps its details and actions", async ({ page }) => {
+  const pane = await open(page)
+  const mark = pane.getByRole("button", { name: "Show details of Swarm worker 3" })
+  await mark.focus()
+  await page.keyboard.press("Enter")
+  await expect(mark).toHaveAttribute("aria-expanded", "true")
+  await expect(card(page, "Swarm worker 3").locator(".vector-bg-tasks-detail")).toContainText("Talk to this subagent")
+  await expect(card(page, "Swarm worker 3").getByRole("button", { name: "Resume" })).toBeVisible()
+})
+
+test("flag on: every control takes presses from at least 24 px", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  await pane.getByRole("button", { name: "Finished 3" }).click()
+  await expect(pane.locator(".vxs-tasks-computer-jobs")).toBeVisible()
+  const small = await pane.locator("button:enabled:visible").evaluateAll((buttons) =>
+    buttons.flatMap((button) => {
+      button.scrollIntoView({ block: "center" })
+      const box = button.getBoundingClientRect()
+      const hit = (y: number) => button.contains(document.elementFromPoint(box.left + box.width / 2, y))
+      const middle = box.top + box.height / 2
+      const reach = (step: number) =>
+        Array.from({ length: 30 }, (_, i) => i + 1).findIndex((i) => !hit(middle + i * step))
+      // Nothing found within 30 px either way: a tall button.
+      const height = [reach(1), reach(-1)].reduce((sum, value) => sum + (value < 0 ? 30 : value), 1)
+      return height < 24
+        ? [
+            `${button.getAttribute("aria-label") ?? button.textContent}: ${height}, at its middle ${document.elementFromPoint(box.left + box.width / 2, middle)?.outerHTML.slice(0, 120)}`,
+          ]
+        : []
+    }),
+  )
+  expect(small).toEqual([])
+})
+
+test("flag on: nothing running says so", async ({ page }) => {
+  const pane = await open(page, { empty: true })
+  await expect(pane.getByRole("status")).toContainText("No background tasks")
+  await expect(pane.locator(".vxs-tasks-limits")).toHaveCount(0)
+})
+
+test("flag off: today's pane, and none of the Signature one", async ({ page }) => {
+  const pane = await open(page, { on: false })
+  await expect(pane).toHaveClass(/vector-bg-tasks/)
+  await expect(pane.locator(".vector-bg-tasks-card").first()).toBeVisible()
+  await expect(page.locator("[data-vxs-tasks], .vxs-tasks-card")).toHaveCount(0)
+})
+
+test("flag on: Details shows what a subagent did, in a phase and on an interrupted helper", async ({ page }) => {
+  const pane = await open(page)
+  const step = "Read packages/core/src/review.render.ts"
+  await pane.getByRole("button", { name: /^Review 1\/1/ }).click()
+  await pane.getByRole("button", { name: "Details", exact: true }).first().click()
+  await expect(pane.getByText(step)).toBeVisible()
+  await pane.getByRole("button", { name: "Show details of Swarm worker 3" }).click()
+  await pane.getByRole("button", { name: "Details", exact: true }).last().click()
+  await expect(pane.getByText(step)).toHaveCount(2)
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})
+
+test("flag on: the Morning line opens its jobs", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  await pane.getByRole("button", { name: /^Done by Morning/ }).click()
+  await expect(page.getByRole("dialog")).toContainText("Upgrade the site’s framework on vectordev.ai")
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})

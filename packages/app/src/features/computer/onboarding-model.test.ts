@@ -267,6 +267,14 @@ describe("computer setup readiness", () => {
         "computer.availability.elevated",
       ],
       [
+        view({
+          backend: "local-windows",
+          status: { available: false, reason: "helper_missing", problem: "elevation_unchecked", backend: "fake" },
+        }),
+        true,
+        "computer.availability.elevationUnchecked",
+      ],
+      [
         view({ status: { available: false, reason: "unsupported_os", backend: "fake" } }),
         true,
         "computer.availability.macos",
@@ -324,6 +332,15 @@ describe("computer probe-only blockers", () => {
     expect(ComputerOnboarding.probeBlocked(mac)).toBeUndefined()
     expect(ComputerOnboarding.probeBlocked(windows)).toBeUndefined()
     expect(ComputerOnboarding.probeBlocked({ ...mac, helperStart: "failed" })).toBe("computer.onboarding.helperFailed")
+    expect(ComputerOnboarding.probeBlocked({ ...mac, stopShortcut: "taken" })).toBe("computer.stopShortcut.taken")
+    expect(ComputerOnboarding.probeBlocked({ ...mac, stopShortcut: "ok" })).toBeUndefined()
+    expect(ComputerOnboarding.canFinish({ ...mac, stopShortcut: "taken" }, 1)).toBe(false)
+    expect(ComputerOnboarding.canFinish({ ...mac, stopShortcut: "ok" }, 1)).toBe(true)
+    expect(ComputerOnboarding.rowsFor({ ...mac, stopShortcut: "taken" }, {})[0]).toEqual({
+      id: "stop-shortcut",
+      title: "computer.stopShortcut.taken",
+      settings: true,
+    })
     expect(
       ComputerOnboarding.probeBlocked({
         ...windows,
