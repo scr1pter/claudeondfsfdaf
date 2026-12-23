@@ -21,56 +21,56 @@ export const setHelpDraft = (text: string) => setConversation("draft", text)
 export async function askHelp(input: {
   question: string
   context: string
-  /** The engine whose zero data retention counts. */
-  engine: VectorClient
-  words: { noAnswer: string; unread: string }
+  /** Asked right before the question goes out: why it is held, in words, or undefined to send it. */
+  hold: () => Promise<string | undefined>
+  noAnswer: string
 }) {
   const question = input.question.trim()
   if (!question || conversation.busy) return
   const before = conversation.turns
   const turns = [...before, { role: "user" as const, content: question }]
   setConversation({ turns, draft: "", busy: true, error: undefined })
-  const zdr = await readRetention(input.engine)
+  const held = await input.hold()
   // A question that was never sent leaves the conversation, or the next one would take it along. It goes back to the
   // box, before whatever was typed since.
-  if (!zdr || zdr.enabled)
+  if (held)
     return setConversation({
       turns: before,
       draft: [question, conversation.draft].filter(Boolean).join("\n"),
       busy: false,
-      error: zdr ? ZDR_REFUSAL : input.words.unread,
+      error: held,
     })
   const result = await askAssistant(turns, input.context, undefined).catch(
     (): { reply?: string; error?: string } => ({}),
   )
   batch(() => {
     setConversation("busy", false)
-    if (!result.reply) return setConversation("error", result.error ?? input.words.noAnswer)
+    if (!result.reply) return setConversation("error", result.error ?? input.noAnswer)
     setConversation("turns", (items) => [...items, { role: "assistant" as const, content: result.reply! }])
   })
 }
 
 /**
- * Whether zero data retention is on, read from the engine at the moment of every question: the assistant is a model no
- * agreement covers. Undefined when the engine cannot be asked or does not say, which counts as on.
+ * Holds a question while zero data retention is on, or while the engine does not say (`unread`), which counts as on: the
+ * assistant is a model no agreement covers. The engine is read at the moment of every question.
  *
  * Only two answers mean an engine that has none to be on: flags that leave it out, and no such route. An empty answer
  * reaches here as `{}` and is no flags; a web server in front of the engine can answer 404 too, so GET /zdr must be
  * missing as well.
  */
-async function readRetention(engine: VectorClient) {
+export const retentionHold = (engine: VectorClient, unread: string) => async () => {
   const options = () => ({ throwOnError: false as const, signal: AbortSignal.timeout(30_000) })
   const flags = await engine.experimental.capabilities.get(undefined, options()).catch(() => undefined)
   const missing = flags?.response?.status === 404
-  if (!missing && !(flags?.response?.ok && saysFlags(flags.data))) return undefined
-  if (!missing && !parseCapabilities(flags.data).zeroDataRetention) return { enabled: false }
+  if (!missing && !(flags?.response?.ok && saysFlags(flags.data))) return unread
+  if (!missing && !parseCapabilities(flags.data).zeroDataRetention) return undefined
   const zdr = await engine.zdr.get(undefined, options()).catch(() => undefined)
-  if (!zdr) return undefined
-  if (missing && zdr.response?.status === 404) return { enabled: false }
-  const outcome = outcomeOf(zdr)
-  if (!("status" in outcome)) return undefined
+  if (missing && zdr?.response?.status === 404) return undefined
+  const outcome = zdr && outcomeOf(zdr)
+  if (!outcome || !("status" in outcome)) return unread
+  if (outcome.status.enabled) return ZDR_REFUSAL
   // Flags that are missing beside a status that is there: something in between answers, so only "on" is believed.
-  return missing && !outcome.status.enabled ? undefined : outcome.status
+  return missing ? unread : undefined
 }
 
 const saysFlags = (data: unknown) =>

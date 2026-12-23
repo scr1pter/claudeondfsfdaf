@@ -11,7 +11,7 @@ import { useFrameContext } from "../frame/frame-context"
 import { closeSignatureOverlay } from "../frame/overlays"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { hideBrowserPages, returnFocus, takeFocus } from "../screens/dialogs/borrow"
-import { askHelp, conversation, setHelpDraft } from "../screens/help-drawer/conversation"
+import { askHelp, conversation, retentionHold, setHelpDraft } from "../screens/help-drawer/conversation"
 import { contextFor, drawerDocs } from "../screens/help-drawer/docs"
 import { FreeModels } from "../screens/help-drawer/free-models"
 
@@ -51,8 +51,8 @@ function HelpDrawer(props: OverlayProps) {
     void askHelp({
       question,
       context: contextFor(question, docs()),
-      engine: serverSDK().client,
-      words: { noAnswer: ctx.t("vxs.help.noAnswer"), unread: ctx.t("vxs.help.unread") },
+      hold: retentionHold(serverSDK().client, ctx.t("vxs.help.unread")),
+      noAnswer: ctx.t("vxs.help.noAnswer"),
     })
     // The suggestion that was pressed is gone, and the send button is off until the answer is there.
     field?.focus({ preventScroll: true })
