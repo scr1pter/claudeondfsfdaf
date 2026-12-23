@@ -1,4 +1,5 @@
 import type { GithubAgentsAPI } from "../../../app/src/features/github-agents/agents-model"
+import type { ImportSigninsAPI } from "../../../app/src/features/browser-agent/import-signins"
 import type { RemoteReviewAsk } from "../../../app/src/context/remote-review-ask"
 import type { VectorAccountPlatform } from "@vectordevai/app/vector-account"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
@@ -1237,4 +1238,6 @@ export type ElectronAPI = {
   }
   exportDebugLogs: () => Promise<string>
   recordFatalRendererError: (error: FatalRendererError) => Promise<void>
+  /** Sign-ins from Chrome for Vector's own browser, on a Mac. */
+  importSignins: ImportSigninsAPI
 }

@@ -34,7 +34,9 @@ app
     console.log(
       `cookies ${JSON.stringify({
         read: Object.fromEntries(read.map((cookie) => [cookie.name, cookie.value])),
-        stored: Object.fromEntries(stored.map((row) => [row.name, { value: row.value, sealed: Number(row.sealed) > 0 }])),
+        stored: Object.fromEntries(
+          stored.map((row) => [row.name, { value: row.value, sealed: Number(row.sealed) > 0 }]),
+        ),
       })}`,
     )
     app.exit(0)

@@ -93,6 +93,7 @@ import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
 import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
+import { registerSigninImport } from "./cookie-import/electron"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
@@ -1193,6 +1194,7 @@ export function registerIpcHandlers(deps: Deps) {
       relaunch: deps.relaunch,
     })
   })
+  registerSigninImport(handle, deps.awaitInitialization)
 }
 
 function requireRendererStore(name: unknown) {

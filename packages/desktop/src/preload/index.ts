@@ -510,6 +510,17 @@ const api: ElectronAPI = {
   },
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  importSignins: {
+    imported: () => ipcRenderer.invoke("import-signins-imported"),
+    listProfiles: () => ipcRenderer.invoke("import-signins-profiles"),
+    listSites: (profile) => ipcRenderer.invoke("import-signins-sites", profile),
+    // Chromium's own record of a click or key press, which a script cannot make: no code in the page starts an import.
+    importSites: async (input) =>
+      navigator.userActivation.isActive
+        ? ipcRenderer.invoke("import-signins-import", input)
+        : { ok: false, reason: "failed" },
+    removeImported: () => ipcRenderer.invoke("import-signins-remove"),
+  },
 }
 
 contextBridge.exposeInMainWorld("api", api)

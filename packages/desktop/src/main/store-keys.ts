@@ -5,6 +5,8 @@ export const PINCH_ZOOM_ENABLED_KEY = "pinchZoomEnabled"
 export const WINDOW_IDS_KEY = "windowIds"
 export const ALONGSIDE_KEY = "computerAlongside"
 export const GITHUB_CLONE_PARENT_KEY = "githubCloneParent"
+// The sites whose sign-ins were imported from Chrome: names only.
+export const IMPORTED_SIGNINS_KEY = "importedSignIns"
 // Main-process store for the usage check-in: its random install ID, the last counts sent and the sharing switch.
 export const USAGE_STORE = "usage"
 
