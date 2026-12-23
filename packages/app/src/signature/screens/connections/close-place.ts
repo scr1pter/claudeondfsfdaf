@@ -1,6 +1,7 @@
 // Leaving a stage place that has addresses of its own (/place/connections/mcp). Close and Esc go back past every one
 // that was opened, one step of the app's history at a time, so Back and Forward stay in step with it. A place opened by
 // its address has nothing before it: Home. Then the focus goes back to what had it, or to the message box.
+import { useIsRouting } from "@solidjs/router"
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import type { FrameContext } from "../../registry/context"
 import { parsePlacePath } from "../../registry/places"
@@ -13,12 +14,18 @@ export function createPlaceClose(ctx: FrameContext, id: string) {
   const opener = document.activeElement
   const [closing, setClosing] = createSignal(false)
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
+  const routing = useIsRouting()
   const home = () => ctx.navigate("/")
-  // A step that goes nowhere ends at Home too, or the closed place would stay on screen.
+  // A step that goes nowhere ends at Home too, or the closed place would stay on screen. While the router is routing,
+  // the step did lead somewhere: this place stays until that page has loaded, however slowly the engine answers.
+  const arrive = () => {
+    if (!routing()) return home()
+    stuck.timer = setTimeout(arrive, 100)
+  }
   const step = () => {
     clearTimeout(stuck.timer)
     if (!canBack()) return home()
-    stuck.timer = setTimeout(home, 500)
+    stuck.timer = setTimeout(arrive, 500)
     historyBack(ctx.trigger)
   }
   const close = () => {

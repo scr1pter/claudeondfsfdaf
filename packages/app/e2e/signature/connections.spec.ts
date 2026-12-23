@@ -134,6 +134,25 @@ test("opens from More, filters by place and by text, and Escape clears the text 
   await expect(page).toHaveURL(/\/session\/ses_warn/)
 })
 
+test("Close goes back to the session however slowly the engine answers", async ({ page }) => {
+  await open(page)
+  const session = page.url()
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
+  await page.getByRole("menuitem", { name: /^Connected tools/ }).click()
+  await expect(screen(page)).toBeVisible()
+  const visited: string[] = []
+  page.on("framenavigated", (frame) => frame === page.mainFrame() && visited.push(new URL(frame.url()).pathname))
+  await page.route(/^http:\/\/127\.0\.0\.1:4096\//, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await route.fallback()
+  })
+  await screen(page).getByRole("button", { name: "Close Connected tools" }).click()
+  await expect(screen(page)).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  await expect(page).toHaveURL(session)
+  expect(visited).not.toContain("/")
+})
+
 test("a row opens its details with the mouse and the keyboard, one at a time", async ({ page }) => {
   await open(page, { path: "/place/connections" })
   await expect(head(page, "vectorscope")).toHaveAttribute("aria-expanded", "true")
