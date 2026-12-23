@@ -50,7 +50,7 @@ test("nothing names a page the redesign does not have, and nothing says project"
 test("a question gets the entries that match it, and an unknown one gets none", () => {
   const docs = drawerDocs(ctx())
   expect(contextFor("Where is the code editor?", docs)).toContain("The Agent | Editor switch at the top of the sidebar")
-  expect(contextFor("How do I run agents in parallel?", docs)).toContain("then choose Delegate")
+  expect(contextFor("How do I run agents in parallel?", docs)).toContain("choose Delegate")
   expect(contextFor("How do I connect a model provider?", docs)).toContain("## Settings")
   expect(contextFor("What is the weather in Paris?", docs)).toBe("")
 })

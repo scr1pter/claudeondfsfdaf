@@ -41,7 +41,7 @@ export const gettingHelp = {
   "vxs.where.newSession": "New session",
   "vxs.where.newSession.at": "Sidebar › New session, or {{keys}}",
   "vxs.where.agents": "Several agents at once",
-  "vxs.where.agents.at": "Write “in parallel” and number the tasks, then choose Delegate",
+  "vxs.where.agents.at": "Number the tasks, add “in parallel”, choose Delegate",
   "vxs.where.editor": "Code it yourself",
   "vxs.where.editor.at": "The Agent | Editor switch at the top of the sidebar",
   "vxs.where.panels": "Browser, plan and artifacts",
@@ -83,7 +83,7 @@ export const gettingHelp = {
   "vxs.help.free.pending": "Finish signing in in your browser, then return to Vector.",
   "vxs.help.free.failed": "Vector couldn’t start signing in. Try again in Settings › Account.",
   "vxs.help.intro":
-    "Ask about anything in Vector: where a control lives, how a feature works, or what to do next. Your questions go to Vector’s servers.",
+    "Ask about anything in Vector: where a control lives, how a feature works, or what to do next. Sent to Vector’s servers.",
   "vxs.help.suggest.parallel": "How do I run agents in parallel?",
   "vxs.help.suggest.editor": "Where is the code editor?",
   "vxs.help.suggest.provider": "How do I connect a model provider?",
@@ -114,7 +114,7 @@ export const gettingHelp = {
   "vxs.feedback.closeTip": "Close  Esc",
   "vxs.feedback.description": "Review the report and remove private details before sending.",
   "vxs.feedback.description.desktop":
-    "Review the report and remove private details before sending. Vector adds its version and release channel, your system and processor type and, when you are signed in, your account.",
+    "Review the report and remove private details before sending. Vector adds its version, channel, system, processor type and, if signed in, your account.",
   "vxs.feedback.field": "Bug report",
   "vxs.feedback.placeholder": "What happened? What did you expect instead?",
   "vxs.feedback.follow": "Settings › Account shows what becomes of your report.",

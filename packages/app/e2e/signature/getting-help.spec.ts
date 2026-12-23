@@ -725,7 +725,7 @@ test.describe("the Help drawer", () => {
   test("says that questions leave this computer", async ({ page }) => {
     await open(page)
     await openHelp(page)
-    await expect(help(page)).toContainText("Your questions go to Vector’s servers.")
+    await expect(help(page)).toContainText("Sent to Vector’s servers.")
   })
 
   test("says why a question has no answer", async ({ page }) => {
@@ -879,7 +879,7 @@ test.describe("Send feedback", () => {
     })
     await fromHelp(page, "Send feedback")
     await expect(feedback(page)).toContainText(
-      "Vector adds its version and release channel, your system and processor type and, when you are signed in, your account.",
+      "Vector adds its version, channel, system, processor type and, if signed in, your account.",
     )
     await expect(feedback(page)).toContainText("Settings › Account shows what becomes of your report.")
     await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("From the desktop")
