@@ -74,7 +74,7 @@ function McpBody(props: DialogProps) {
       <VxsDialogHeader
         title={props.t("vxs.connections.mcps")}
         description={props.t("vxs.connections.mcps.count", {
-          connected: list().filter((server) => server.status === "connected").length,
+          connected: list().filter((server) => server.status === "connected" && server.refused === undefined).length,
           total: list().length,
         })}
         closeLabel={props.t("vxs.connections.mcps.close")}
@@ -212,7 +212,8 @@ function McpBody(props: DialogProps) {
                       onRemove={() => servers.remove.mutate(name, { onSuccess: () => setRemoving(undefined) })}
                       t={props.t}
                     />
-                    {/* Turning on what Vector Local refuses does nothing: Allow… above the list does. */}
+                    {/* Turning on what Vector Local refuses does nothing. Allow… does: above the list, or on the server's row on
+                        the screen when what is allowed names other hosts only. */}
                     <Show when={server().refused === undefined}>
                       <VxsSwitch
                         ariaLabel={props.t("vxs.connections.switch", { name })}

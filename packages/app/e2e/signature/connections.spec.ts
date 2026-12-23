@@ -767,7 +767,12 @@ test("with Vector Local on, only the servers the engine refused are off", async 
   await open(page, {
     path: "/place/connections",
     local: true,
-    servers: { mine: { status: "needs_auth", config: { type: "remote", url: "http://127.0.0.1:9911/mcp" } } },
+    catalog: true,
+    servers: {
+      mine: { status: "needs_auth", config: { type: "remote", url: "http://127.0.0.1:9911/mcp" } },
+      feed: { status: "connected", config: { type: "remote", url: "https://mcp.example.com/mcp" } },
+      github: { status: "failed", config: { type: "remote", url: "https://mcp.example.com/github" } },
+    },
   })
   await expect(tool(page, "mcp:docs")).toContainText("Off in Vector Local")
   await expect(tool(page, "mcp:docs").getByRole("switch")).toHaveCount(0)
@@ -779,6 +784,15 @@ test("with Vector Local on, only the servers the engine refused are off", async 
   await expect(docs).toContainText("Off in Vector Local")
   await expect(docs).toContainText("Vector Local blocks this service unless you list its host or allow it.")
   await expect(dialog(page, "MCPs").locator('[data-server="mine"]')).toContainText("Needs authorization")
+  // What is refused is not counted as connected, whatever the engine last said of it.
+  await expect(dialog(page, "MCPs").locator('[data-server="feed"]')).toContainText("Off in Vector Local")
+  await expect(dialog(page, "MCPs")).toContainText("2 of 7 connected")
+  await page.keyboard.press("Escape")
+  // A new token cannot help a plugin that is refused.
+  await screen(page).getByRole("button", { name: "Browse plugins" }).click()
+  const github = dialog(page, "Plugins").locator('[data-plugin="github"]')
+  await expect(github).toContainText("Off in Vector Local")
+  await expect(github.getByRole("button")).toHaveText(["Remove"])
 })
 
 test("an engine without the connected workspace still opens the screen, without the review settings", async ({

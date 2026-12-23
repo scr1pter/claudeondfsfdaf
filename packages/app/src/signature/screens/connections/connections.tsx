@@ -128,7 +128,8 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       : ctx.t("vxs.connections.subtitle", { repository, count })
   }
 
-  // The dialogs have addresses, so More › MCP opens one also while this screen is already there, and Back closes it.
+  // The dialogs have addresses, so More › MCP opens one also while this screen is already there. Closing one goes back a
+  // step when it was opened from here (closeDialog).
   const address = createMemo((): ManageDialog | undefined => (props.rest === "mcp" || props.rest === "plugins" ? props.rest : undefined))
   const [open, setOpen] = createSignal<ManageDialog | undefined>(address())
   const opener: {

@@ -105,7 +105,9 @@ function Card(props: {
   const refused = () => source()?.refused
   const copy = createMemo(() => plugins.copy(props.plugin))
   const token = () => (props.plugin.auth.kind === "token" ? props.plugin.auth : undefined)
-  const form = () => plugins.openForm() === props.plugin.id && (!status() || status() === "failed") ? token() : undefined
+  // A new token does not help a server that Vector Local refuses.
+  const fixes = () => !refused() && status() === "failed" && !!token()
+  const form = () => (plugins.openForm() === props.plugin.id && (!status() || fixes()) ? token() : undefined)
   const formID = `ct-plugin-${props.plugin.id}`
   const start = () => {
     if (!plugins.add.isPending) plugins.startConnect(props.plugin)
@@ -168,7 +170,7 @@ function Card(props: {
                 </button>
               }
             >
-              <Show when={status() === "failed" && token()}>
+              <Show when={fixes()}>
                 <button
                   type="button"
                   data-ct="button"
