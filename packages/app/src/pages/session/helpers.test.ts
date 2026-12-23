@@ -7,6 +7,7 @@ import {
   createSessionTabs,
   focusTerminalById,
   getTabReorderIndex,
+  localDirectory,
   shouldFocusTerminalOnKeyDown,
   shouldShowFileTree,
   userTyping,
@@ -16,6 +17,19 @@ describe("shouldShowFileTree", () => {
   test("does not reserve space for a disabled file tree", () => {
     expect(shouldShowFileTree({ visible: false, opened: true })).toBe(false)
     expect(shouldShowFileTree({ visible: true, opened: true })).toBe(true)
+  })
+})
+
+describe("localDirectory", () => {
+  test("a project's session runs in its worktree, also from one of its workspaces", () => {
+    expect(localDirectory({ id: "project", worktree: "/repo" }, "/repo")).toBe("/repo")
+    expect(localDirectory({ id: "project", worktree: "/repo" }, "/workspaces/one")).toBe("/repo")
+  })
+
+  test("a folder without Git runs its own, whatever folder the shared project names", () => {
+    expect(localDirectory({ id: "global", worktree: "/" }, "/notes")).toBe("/notes")
+    expect(localDirectory({ id: "global", worktree: "/other" }, "/notes")).toBe("/notes")
+    expect(localDirectory(undefined, "/notes")).toBe("/notes")
   })
 })
 

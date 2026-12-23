@@ -21,6 +21,16 @@ type TabsInput = {
 
 export const getSessionKey = (dir: string | undefined, id: string | undefined) => `${dir ?? ""}${id ? `/${id}` : ""}`
 
+/**
+ * The folder a session of the project runs in when no workspace is chosen. All folders without a Git history of their
+ * own share the engine's "global" project, whose worktree is the disk's root or the last such folder opened, so a folder
+ * of that project is its own.
+ */
+export function localDirectory(project: { id: string; worktree: string } | undefined, directory: string) {
+  if (!project || project.id === "global") return directory
+  return project.worktree
+}
+
 export function shouldShowFileTree(input: { visible: boolean; opened: boolean }) {
   return input.opened && input.visible
 }

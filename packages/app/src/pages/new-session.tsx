@@ -16,6 +16,7 @@ import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
+import { localDirectory } from "@/pages/session/helpers"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { NEW_SESSION_CONTENT_WIDTH } from "@/pages/session/new-session-layout"
@@ -63,17 +64,13 @@ export default function NewSessionPage() {
 
   const [store, setStore] = createStore<{ worktree?: string }>({})
 
+  const projectRoot = createMemo(() => localDirectory(sync().project, sdk().directory))
   const newSessionWorktree = createMemo(() => {
     if (store.worktree) return store.worktree
-    const project = sync().project
-    if (project && sdk().directory !== project.worktree) return sdk().directory
+    if (sdk().directory !== projectRoot()) return sdk().directory
     return "main"
   })
-  const projectRoot = createMemo(() => sync().project?.worktree ?? sdk().directory)
-  // A folder without git has no branch, and its project's root is the file system's: asking would load the whole disk.
-  const localBranch = createMemo(() =>
-    sync().project?.vcs === "git" ? serverSync().child(projectRoot())[0].vcs?.branch : undefined,
-  )
+  const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
   const selectedBranch = createMemo(() => {
     const worktree = newSessionWorktree()
     if (worktree === "main" || worktree === "create") return localBranch()
@@ -181,9 +178,7 @@ export default function NewSessionPage() {
                             onChange={(value) =>
                               setStore(
                                 "worktree",
-                                value === "main" && sync().project?.worktree !== sdk().directory
-                                  ? sync().project?.worktree
-                                  : value,
+                                value === "main" && projectRoot() !== sdk().directory ? projectRoot() : value,
                               )
                             }
                             onReset={(workspace) =>

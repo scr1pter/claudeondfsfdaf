@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
-import { engineJSON, git, toast } from "./support"
+import { engineJSON, git, openSessionID, toast } from "./support"
 
 // Feature 72: git in a session. The session header's branch chip lists the project's branches, switches to one and
 // creates one from the current commit; the review panel shows uncommitted changes and the branch's changes against
@@ -206,4 +206,26 @@ test("a folder without git offers Create Git repository, which makes it a git re
   await expect(page.getByRole("option", { name: "Git changes" })).toBeVisible()
   await page.getByRole("option", { name: "Git changes" }).click()
   await expect(row(page, "README.md")).toBeVisible()
+})
+
+test("a folder without git runs its session there, also after Local repository is chosen", async ({ page, model }) => {
+  const project = await newProject("no-git-local")
+  await rm(path.join(project, ".git"), { recursive: true, force: true })
+  const asked: string[] = []
+  page.on("request", (request) => asked.push(new URL(request.url()).searchParams.get("directory") ?? ""))
+  await openProject(page, project)
+  await newSession(page)
+
+  // Run session in: the folder is the local one from the start, and choosing it again keeps it.
+  const menu = page.getByRole("button", { name: "Local", exact: true }).and(page.locator("[aria-haspopup]"))
+  await menu.click()
+  await page.getByRole("menuitem", { name: "Local repository", exact: true }).click()
+  await expect(menu).toBeVisible()
+  await model.text("Working in the folder.")
+  await sendPrompt(page, "Work in this folder")
+  await waitForReply(page, "Working in the folder.")
+  const session = await engineJSON<{ directory: string }>(`/session/${await openSessionID(page)}`)
+  expect(session.directory).toBe(project)
+  expect(asked).toContain(project)
+  expect(asked).not.toContain("/")
 })
