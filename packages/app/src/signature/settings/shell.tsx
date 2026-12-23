@@ -26,7 +26,11 @@ export function SettingsShell(props: { rest: string }) {
   const ctx = useFrameContext()
   const hairline = createScrolledHairline()
   const target = () => parseSettingsRest(props.rest)
-  const page = () => target().page
+  // An address with a page that does not exist opens General.
+  const page = () => {
+    const id = target().page
+    return settingsPages.get(id) || settingsCatalogue.some((entry) => entry.id === id) ? id : "general"
+  }
   const definition = () => settingsPages.get(page())
   const row = () => {
     const id = settingsRow(page())
