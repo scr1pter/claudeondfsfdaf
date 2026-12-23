@@ -290,9 +290,12 @@ const layer = Layer.effect(
     })
 
     const settle = Effect.fn("Permission.settle")(function* (rules: ReadonlyArray<PermissionV1.Rule>) {
-      const replaced = (item: PermissionV1.Rule) =>
-        rules.some((rule) => rule.permission === item.permission && rule.pattern === item.pattern)
-      settled.splice(0, settled.length, ...settled.filter((item) => !replaced(item)), ...rules)
+      const key = (rule: PermissionV1.Rule) => `${rule.permission} ${rule.pattern}`
+      const replaced = new Set(rules.map(key))
+      const kept = settled.filter((item) => !replaced.has(key(item)))
+      settled.length = 0
+      // One by one: thousands are too many arguments for one call.
+      kept.concat(rules).forEach((rule) => settled.push(rule))
       const tighter = rules.filter((rule) => rule.action !== "allow")
       // Each array is changed in place: a loaded folder's state holds the same one.
       for (const approved of approvals.values())

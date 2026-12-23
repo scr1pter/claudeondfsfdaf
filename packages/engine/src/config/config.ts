@@ -13,7 +13,7 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
-import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from "jsonc-parser"
+import { applyEdits, findNodeAtLocation, format, modify, parse, parseTree } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
@@ -681,16 +681,50 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
     if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
   }
   if (!isRecord(patch)) {
-    const edits = modify(input, path, patch, {
-      formattingOptions: {
-        insertSpaces: true,
-        tabSize: 2,
-      },
-    })
+    const edits = modify(input, path, patch, { formattingOptions: JSONC_FORMAT })
     return applyEdits(input, edits)
   }
+  // One word for a permission, or for all of them, stands for every pattern: as a list it starts with that.
+  if (path[0] === "permission") {
+    const root = parseTree(input)
+    const word = root && findNodeAtLocation(root, path)
+    if (word?.type === "string") {
+      const list = applyEdits(input, modify(input, path, { "*": word.value }, { formattingOptions: JSONC_FORMAT }))
+      return patchJsonc(list, patch, path)
+    }
+  }
+  if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
+    return patchWords(input, patch, path)
 
   return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
+}
+
+const JSONC_FORMAT = { insertSpaces: true, tabSize: 2 }
+
+/**
+ * Many keys of one word each, such as the rules of imported sites: hundreds of them, which one by one would each parse
+ * and format the whole file again. What says so already stays, what says something else changes in its place, and the
+ * new ones go in together at the end.
+ */
+function patchWords(input: string, patch: Record<string, unknown>, path: string[]) {
+  const root = parseTree(input)
+  const object = root && findNodeAtLocation(root, path)
+  // No list yet, or one word where the list goes.
+  if (object?.type !== "object")
+    return applyEdits(input, modify(input, path, patch, { formattingOptions: JSONC_FORMAT }))
+  const known = new Map(object.children?.map((item) => [item.children?.[0]?.value, item.children?.[1]?.value]))
+  const changed = Object.entries(patch).reduce(
+    (result, [key, value]) =>
+      known.has(key) && known.get(key) !== value ? patchJsonc(result, value, [...path, key]) : result,
+    input,
+  )
+  const added = Object.entries(patch).filter(([key]) => !known.has(key))
+  const last = findNodeAtLocation(parseTree(changed)!, path)?.children?.at(-1)
+  if (!last) return added.reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), changed)
+  const at = last.offset + last.length
+  const text = added.map(([key, value]) => `,${JSON.stringify(key)}:${JSON.stringify(value)}`).join("")
+  const grown = changed.slice(0, at) + text + changed.slice(at)
+  return applyEdits(grown, format(grown, { offset: at, length: text.length }, JSONC_FORMAT))
 }
 
 function writable(info: Info) {

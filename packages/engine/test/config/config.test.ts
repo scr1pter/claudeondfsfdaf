@@ -567,6 +567,73 @@ it.effect("updates global jsonc config with an unset field under a key the file 
   ),
 )
 
+it.effect("adds many rules to a jsonc config at once, in order, and keeps the comments and what is there", () =>
+  withGlobalConfig({ config: {}, name: "vector.jsonc" }, ({ dir }) =>
+    Effect.gen(function* () {
+      const file = path.join(dir, "vector.jsonc")
+      const write = (text: string) => FSUtil.use.writeFileString(file, text)
+      const read = FSUtil.use.readFileString(file)
+      const rules = { "https://a.test": "ask", "https://b.test": "ask", "https://c.test": "ask" } as const
+      yield* write(`{
+  "$schema": "https://vectordev.ai/config.json",
+  // Mine.
+  "permission": {
+    "browser_external": {
+      "*": "allow",
+      "https://b.test": "allow", // By hand.
+      "https://c.test": "ask" // The last one.
+    },
+    "browser_interact": "allow"
+  }
+}
+`)
+      yield* Config.use.updateGlobal({
+        permission: {
+          browser_external: { ...rules, "https://d.test": "deny" },
+          browser_interact: rules,
+        },
+      })
+      expect(yield* read).toBe(`{
+  "$schema": "https://vectordev.ai/config.json",
+  // Mine.
+  "permission": {
+    "browser_external": {
+      "*": "allow",
+      "https://b.test": "ask", // By hand.
+      "https://c.test": "ask",
+      "https://a.test": "ask",
+      "https://d.test": "deny" // The last one.
+    },
+    "browser_interact": {
+      "*": "allow",
+      "https://a.test": "ask",
+      "https://b.test": "ask",
+      "https://c.test": "ask"
+    }
+  }
+}
+`)
+      const before = yield* read
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(yield* read).toBe(before)
+
+      yield* write(`{ "model": "test/model" }`)
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(ConfigParse.jsonc(yield* read, file)).toMatchObject({
+        model: "test/model",
+        permission: { browser_external: rules },
+      })
+
+      // One word for all permissions stays in force for the others.
+      yield* write(`{ "permission": "allow" }`)
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(ConfigParse.jsonc(yield* read, file)).toMatchObject({
+        permission: { "*": "allow", browser_external: rules },
+      })
+    }),
+  ),
+)
+
 it.instance(
   "loads formatter boolean config",
   Effect.gen(function* () {

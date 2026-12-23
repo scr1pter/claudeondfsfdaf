@@ -4,6 +4,7 @@ import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { EventV2 } from "@vectordevai/core/event"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
@@ -46,13 +47,24 @@ function parseBody(body: string) {
 const SITE_PERMISSIONS = ["browser_external", "browser_interact"] as const
 
 // What a config says about single sites in Vector's browser, without a rule that a later, wider one undoes.
-const siteRules = (config: { readonly permission?: ConfigPermissionV1.Info }) =>
-  Permission.fromConfig(config.permission ?? {}).filter(
-    (rule, _index, all) =>
+function siteRules(config: { readonly permission?: ConfigPermissionV1.Info }) {
+  const all = Permission.fromConfig(config.permission ?? {})
+  // Only a rule that says something else can undo one. Imported sites are hundreds of rules that all say "ask".
+  const others = new Map(
+    (["ask", "allow", "deny"] as const).map((action) => [action, all.filter((rule) => rule.action !== action)]),
+  )
+  return all.filter(
+    (rule) =>
       SITE_PERMISSIONS.some((name) => name === rule.permission) &&
       rule.pattern !== "*" &&
-      Permission.evaluate(rule.permission, rule.pattern, all).action === rule.action,
+      (!others
+        .get(rule.action)
+        ?.some(
+          (other) => Wildcard.match(rule.permission, other.permission) && Wildcard.match(rule.pattern, other.pattern),
+        ) ||
+        Permission.evaluate(rule.permission, rule.pattern, all).action === rule.action),
   )
+}
 
 export function globalEventResponse(principal: Principal) {
   return Effect.gen(function* () {
