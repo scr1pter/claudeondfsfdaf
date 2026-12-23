@@ -1,0 +1,200 @@
+import type { PtyFailure } from "@vectordevai/sdk/v2/client"
+import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { Icon } from "@vectordevai/ui/icon"
+import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
+import { useCommand } from "@/context/command"
+import { useLanguage } from "@/context/language"
+import { usePrompt } from "@/context/prompt"
+import { useSDK } from "@/context/sdk"
+import { useServerSDK } from "@/context/server-sdk"
+import { useTerminal } from "@/context/terminal"
+import { focusTerminalById } from "@/pages/session/helpers"
+import { formatServerError } from "@/utils/server-errors"
+import { showToast } from "@/utils/toast"
+import { commandLabel, failureAttachment, SEND_FAILURE_ID } from "./terminal-failure-model"
+import "./terminal-failure.css"
+
+const CLEAR_DELAY = 250
+
+/**
+ * The bar under the active terminal once a command the user ran there failed. It attaches the command and the end of
+ * its output to the message box, and sends nothing itself. The engine keeps the failure until the next command or a
+ * dismissal, so the bar is there again after a reload and gone in every window at once.
+ */
+export function TerminalFailureBar() {
+  const terminal = useTerminal()
+  const sdk = useSDK()
+  const serverSDK = useServerSDK()
+  const prompt = usePrompt()
+  const command = useCommand()
+  const language = useLanguage()
+  const [failures, setFailures] = createSignal<ReadonlyMap<string, PtyFailure>>(new Map())
+  const [sending, setSending] = createSignal(false)
+
+  const note = (id: string, failure: PtyFailure | undefined) =>
+    setFailures((known) => {
+      if (known.get(id)?.id === failure?.id) return known
+      const next = new Map(known)
+      if (failure) next.set(id, failure)
+      if (!failure) next.delete(id)
+      return next
+    })
+
+  createEffect(() => {
+    const directory = sdk()
+    // Terminals an event told of since the last request: the event is newer than the answer.
+    const told = new Set<string>()
+    const clearing = new Map<string, ReturnType<typeof setTimeout>>()
+    const state = { disposed: false }
+    const load = () => {
+      told.clear()
+      void directory.client.pty
+        .list()
+        .then((result) => {
+          if (state.disposed || !Array.isArray(result.data)) return
+          for (const info of result.data) if (!told.has(info.id)) note(info.id, info.failure)
+        })
+        // The bar only offers something extra, so a list that cannot be read leaves it out.
+        .catch((error: unknown) => console.error("Failed to read the terminals' failed commands", error))
+    }
+    // From the server, not from the folder's own SDK: that one's events end with the first page that held it.
+    const stops = [
+      serverSDK().event.on(directory.directory, (event) => {
+        if (event.type === "pty.exited" || event.type === "pty.deleted") return note(event.properties.id, undefined)
+        if (event.type !== "pty.updated") return
+        const info = event.properties.info
+        told.add(info.id)
+        clearTimeout(clearing.get(info.id))
+        if (info.failure || !failures().has(info.id)) return note(info.id, info.failure)
+        // The next command started. Its own failure may follow at once, and the terminal would resize for the bar
+        // leaving and again for it coming back.
+        clearing.set(
+          info.id,
+          setTimeout(() => note(info.id, undefined), CLEAR_DELAY),
+        )
+      }),
+      serverSDK().event.on("global", (event) => {
+        if (event.type === "global.disposed" || event.type === "server.connected") load()
+      }),
+    ]
+    setFailures(new Map())
+    load()
+    onCleanup(() => {
+      state.disposed = true
+      stops.forEach((stop) => stop())
+      clearing.forEach((timer) => clearTimeout(timer))
+    })
+  })
+
+  const current = createMemo(() => {
+    const id = terminal.active()
+    const failure = id ? failures().get(id) : undefined
+    return id && failure ? { id, failure } : undefined
+  })
+  const name = (failure: PtyFailure) => commandLabel(failure.command) || language.t("terminal.failure.unnamed")
+
+  const dismiss = (item: { id: string; failure: PtyFailure }) => {
+    note(item.id, undefined)
+    return sdk()
+      .client.pty.update({ ptyID: item.id, dismissedFailure: item.failure.id })
+      .catch((error: unknown) => console.error("Failed to dismiss a failed command", error))
+  }
+
+  const send = async () => {
+    const item = current()
+    if (!item || sending()) return
+    // The message being written now is the one it is for, wherever the user goes while the output is read.
+    const target = prompt.capture()
+    setSending(true)
+    const result = await sdk()
+      .client.pty.failure({ ptyID: item.id })
+      .catch((error: unknown) => ({ data: undefined, error }))
+    setSending(false)
+    if (!result.data || result.data.id !== item.failure.id) {
+      showToast({
+        variant: "error",
+        title: language.t("terminal.failure.unavailable"),
+        ...(result.data || !result.error ? {} : { description: formatServerError(result.error, language.t) }),
+      })
+      return
+    }
+    target.set([...target.current(), failureAttachment(result.data)], target.cursor())
+    void dismiss(item)
+    // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
+    command.trigger("prompt.mode.normal")
+    command.trigger("input.focus")
+  }
+
+  command.register("terminal-failure", () => [
+    {
+      id: SEND_FAILURE_ID,
+      title: language.t("command.terminal.sendFailure"),
+      description: language.t("command.terminal.sendFailure.description"),
+      category: language.t("command.category.terminal"),
+      keybind: "mod+shift+y",
+      disabled: !current(),
+      onSelect: () => void send(),
+    },
+  ])
+
+  return (
+    <>
+      {/* Present before there is anything to say, so a screen reader announces the text when it comes. */}
+      <div role="status" class="sr-only">
+        <Show when={current()}>
+          {(item) =>
+            language.t("terminal.failure.announce", {
+              command: name(item().failure),
+              code: item().failure.exitCode,
+            })
+          }
+        </Show>
+      </div>
+      <Show when={current()}>
+        {(item) => (
+          <div data-component="terminal-failure-bar" role="group" aria-label={language.t("terminal.failure.title")}>
+            <Icon name="warning" size="small" />
+            <div data-slot="terminal-failure-summary">
+              <span data-slot="terminal-failure-command" title={item().failure.command || undefined}>
+                {name(item().failure)}
+              </span>
+              <span data-slot="terminal-failure-code">
+                {language.t("terminal.failure.code", { code: item().failure.exitCode })}
+              </span>
+            </div>
+            <ButtonV2
+              size="small"
+              variant="outline"
+              data-action="terminal-failure-send"
+              disabled={sending()}
+              aria-busy={sending()}
+              onClick={() => void send()}
+            >
+              {language.t("terminal.failure.send")}
+              <Show when={command.keybind(SEND_FAILURE_ID)}>
+                {(keybind) => (
+                  <kbd aria-hidden="true" data-slot="terminal-failure-keybind">
+                    {keybind()}
+                  </kbd>
+                )}
+              </Show>
+            </ButtonV2>
+            <button
+              type="button"
+              data-action="terminal-failure-dismiss"
+              aria-label={language.t("common.dismiss")}
+              title={language.t("common.dismiss")}
+              onClick={() => {
+                const id = item().id
+                void dismiss(item())
+                focusTerminalById(id)
+              }}
+            >
+              <Icon name="close-small" size="small" />
+            </button>
+          </div>
+        )}
+      </Show>
+    </>
+  )
+}

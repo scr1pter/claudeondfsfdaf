@@ -98,6 +98,7 @@ import { registerConnectFindingsCard } from "@/features/connect/findings-card"
 import { registerLearnedChip } from "@/features/memory/learned-chip"
 import { registerWorkflowChip } from "@/features/memory/workflow-chip"
 import { OPEN_SOURCES, researched, type OpenSources } from "@/features/research/research-model"
+import { escapeInPreview } from "@/features/preview-inspect/preview-inspect-model"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 
@@ -4525,10 +4526,12 @@ export function SessionSidePanel(props: {
       return
     // This capture listener runs before everything else's Esc. Leave it to the
     // surfaces that close on their own: the diff find bar (portalled to the body),
-    // the Background tasks pane, and a field in the panel (the Changes filter clears
-    // first; once it is empty, Esc there leaves the field and the next one closes).
+    // the Background tasks pane, Preview's picking and its list of page errors, and a
+    // field in the panel (the Changes filter clears first; once it is empty, Esc there
+    // leaves the field and the next one closes).
     const target = event.target
     if (target instanceof Element && target.closest('[data-component="file-search"], .vector-bg-tasks')) return
+    if (escapeInPreview(target)) return
     if (
       target instanceof HTMLElement &&
       target.closest("#review-panel") &&
@@ -4830,6 +4833,7 @@ export function SessionSidePanel(props: {
                           sessionKey={sessionKey()}
                           contextId={params.id ?? sessionKey()}
                           directory={sdk().directory}
+                          composer
                           onClose={() => {
                             tabs().close("preview")
                             view().reviewPanel.close()

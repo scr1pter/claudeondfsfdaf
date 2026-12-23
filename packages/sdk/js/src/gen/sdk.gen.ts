@@ -579,6 +579,9 @@ import type {
   PtyCreateData,
   PtyCreateErrors,
   PtyCreateResponses,
+  PtyFailureData,
+  PtyFailureErrors,
+  PtyFailureResponses,
   PtyGetData,
   PtyGetErrors,
   PtyGetResponses,
@@ -891,6 +894,9 @@ import type {
   V2PtyCreateData,
   V2PtyCreateErrors,
   V2PtyCreateResponses,
+  V2PtyFailureData,
+  V2PtyFailureErrors,
+  V2PtyFailureResponses,
   V2PtyGetData,
   V2PtyGetErrors,
   V2PtyGetResponses,
@@ -2862,7 +2868,7 @@ export class Egress extends HeyApiClient {
   /**
    * List what Vector sent
    *
-   * The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.
+   * The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.
    */
   public list<ThrowOnError extends boolean = false>(options?: Options<LocalEgressListData, ThrowOnError>) {
     return (options?.client ?? this.client).get<LocalEgressListResponses, LocalEgressListErrors, ThrowOnError>({
@@ -2874,7 +2880,7 @@ export class Egress extends HeyApiClient {
   /**
    * Summarize what Vector sent
    *
-   * Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.
+   * While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.
    */
   public summary<ThrowOnError extends boolean = false>(options?: Options<LocalEgressSummaryData, ThrowOnError>) {
     return (options?.client ?? this.client).get<LocalEgressSummaryResponses, LocalEgressSummaryErrors, ThrowOnError>({
@@ -2898,7 +2904,7 @@ export class Egress extends HeyApiClient {
   /**
    * Add events to the network log
    *
-   * Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.
+   * Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.
    */
   public report<ThrowOnError extends boolean = false>(options?: Options<LocalEgressReportData, ThrowOnError>) {
     return (options?.client ?? this.client).post<LocalEgressReportResponses, LocalEgressReportErrors, ThrowOnError>({
@@ -4262,6 +4268,18 @@ export class Pty extends HeyApiClient {
         "Content-Type": "application/json",
         ...options.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(options: Options<PtyFailureData, ThrowOnError>) {
+    return (options.client ?? this.client).get<PtyFailureResponses, PtyFailureErrors, ThrowOnError>({
+      url: "/pty/{id}/failure",
+      ...options,
     })
   }
 
@@ -6342,7 +6360,7 @@ export class Pty2 extends HeyApiClient {
   /**
    * Update PTY session
    *
-   * Update the title or viewport size of one PTY session.
+   * Update the title or viewport size of one PTY session, or dismiss its failed command.
    */
   public update<ThrowOnError extends boolean = false>(options: Options<V2PtyUpdateData, ThrowOnError>) {
     return (options.client ?? this.client).put<V2PtyUpdateResponses, V2PtyUpdateErrors, ThrowOnError>({
@@ -6352,6 +6370,18 @@ export class Pty2 extends HeyApiClient {
         "Content-Type": "application/json",
         ...options.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(options: Options<V2PtyFailureData, ThrowOnError>) {
+    return (options.client ?? this.client).get<V2PtyFailureResponses, V2PtyFailureErrors, ThrowOnError>({
+      url: "/api/pty/{ptyID}/failure",
+      ...options,
     })
   }
 

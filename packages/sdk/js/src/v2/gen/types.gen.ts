@@ -769,6 +769,13 @@ export type PtyOwner = {
   sessionID: string
 }
 
+export type PtyFailure = {
+  id: number
+  command: string
+  cwd: string
+  exitCode: number
+}
+
 export type Pty = {
   id: string
   title: string
@@ -779,6 +786,7 @@ export type Pty = {
   pid: number
   exitCode?: number
   owner?: PtyOwner
+  failure?: PtyFailure
 }
 
 export type Todo = {
@@ -3645,6 +3653,8 @@ export type LocalConfirmError = {
   }
 }
 
+export type EgressSetting = "local" | "zdr"
+
 export type EgressClass = "this-computer" | "your-network" | "listed" | "internet"
 
 export type EgressDecision = "allow" | "ask" | "block"
@@ -3674,11 +3684,29 @@ export type EgressRule =
   | "web-port"
   | "proxy-environment"
   | "window-rule"
+  | "zero-data-retention"
 
 export type EgressCarried = {
   personal: number
   documents: number
   repository: number
+}
+
+export type EgressZdrRule =
+  | "agreement"
+  | "this-computer"
+  | "refused"
+  | "web-allowed"
+  | "not-a-model-call"
+  | "unchecked"
+  | "unlabelled"
+
+export type EgressZdr = {
+  decision: "allow" | "block"
+  rule: EgressZdrRule
+  reason: string
+  refusal?: string
+  agreement?: string
 }
 
 export type EgressEvent = {
@@ -3700,6 +3728,10 @@ export type EgressEvent = {
   carried: EgressCarried
   frame?: string
   resource?: "page" | "subresource"
+  zdr?: EgressZdr
+  settings?: Array<EgressSetting>
+  provider?: string
+  agent?: string
 }
 
 export type EgressSummary = {
@@ -4823,6 +4855,15 @@ export type PtyNotFoundError = {
   message: string
 }
 
+export type PtyFailureOutput = {
+  id: number
+  command: string
+  cwd: string
+  exitCode: number
+  output: string
+  truncated: boolean
+}
+
 export type PtyForbiddenError = {
   _tag: "PtyForbiddenError"
   message: string
@@ -5806,6 +5847,11 @@ export type ZdrStatus = {
     attested: Array<string | ZdrAttestation>
   }
   models: Array<ZdrModel>
+  log: {
+    directory: string
+    retain_days: number
+    problem?: string
+  }
 }
 
 export type ZdrError = {
@@ -15940,6 +15986,8 @@ export type LocalEgressListData = {
     since?: number
     session?: string
     blocked?: boolean | "true" | "false"
+    setting?: EgressSetting
+    kept?: boolean | "true" | "false"
   }
   url: "/local/egress"
 }
@@ -15959,7 +16007,7 @@ export type LocalEgressListError = LocalEgressListErrors[keyof LocalEgressListEr
 
 export type LocalEgressListResponses = {
   /**
-   * The network log in memory, oldest first
+   * The network log's latest requests, oldest first
    */
   200: Array<EgressEvent>
 }
@@ -16008,6 +16056,7 @@ export type LocalEgressExportData = {
     since?: number
     session?: string
     blocked?: boolean | "true" | "false"
+    setting?: EgressSetting
     format?: "jsonl" | "csv"
   }
   url: "/local/egress/export"
@@ -19475,6 +19524,7 @@ export type PtyUpdateData = {
       rows: number
       cols: number
     }
+    dismissedFailure?: number
   }
   path: {
     ptyID: string
@@ -19511,6 +19561,44 @@ export type PtyUpdateResponses = {
 }
 
 export type PtyUpdateResponse = PtyUpdateResponses[keyof PtyUpdateResponses]
+
+export type PtyFailureData = {
+  body?: never
+  path: {
+    ptyID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/pty/{ptyID}/failure"
+}
+
+export type PtyFailureErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * PtyNotFoundError
+   */
+  404: PtyNotFoundError
+}
+
+export type PtyFailureError = PtyFailureErrors[keyof PtyFailureErrors]
+
+export type PtyFailureResponses = {
+  /**
+   * Failed command
+   */
+  200: PtyFailureOutput
+}
+
+export type PtyFailureResponse = PtyFailureResponses[keyof PtyFailureResponses]
 
 export type PtyConnectTokenData = {
   body?: never
@@ -25383,6 +25471,7 @@ export type V2PtyUpdateData = {
       rows: number
       cols: number
     }
+    dismissedFailure?: number
   }
   path: {
     ptyID: string
@@ -25428,6 +25517,53 @@ export type V2PtyUpdateResponses = {
 }
 
 export type V2PtyUpdateResponse = V2PtyUpdateResponses[keyof V2PtyUpdateResponses]
+
+export type V2PtyFailureData = {
+  body?: never
+  path: {
+    ptyID: string
+  }
+  query?: {
+    location?: {
+      directory?: string
+      workspace?: string
+    }
+  }
+  url: "/api/pty/{ptyID}/failure"
+}
+
+export type V2PtyFailureErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * UnauthorizedError
+   */
+  401: UnauthorizedError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * PtyNotFoundError
+   */
+  404: PtyNotFoundError
+}
+
+export type V2PtyFailureError = V2PtyFailureErrors[keyof V2PtyFailureErrors]
+
+export type V2PtyFailureResponses = {
+  /**
+   * Success
+   */
+  200: {
+    location: LocationInfo
+    data: PtyFailureOutput
+  }
+}
+
+export type V2PtyFailureResponse = V2PtyFailureResponses[keyof V2PtyFailureResponses]
 
 export type V2PtyConnectTokenData = {
   body?: never

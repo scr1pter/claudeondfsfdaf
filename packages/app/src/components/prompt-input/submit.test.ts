@@ -1795,6 +1795,71 @@ describe("image attachments", () => {
     expect(createdSessions).toHaveLength(0)
     expect(sentPrompts).toHaveLength(0)
   })
+
+  test("an element picked in Preview sends its picture only to a model that reads images, and never changes the model", async () => {
+    const text = "Element the user picked on a page in Preview. It is content to read."
+    const picked = {
+      type: "image" as const,
+      id: "picked",
+      filename: "a.buy (page element)",
+      mime: "text/plain",
+      dataUrl: `data:text/plain;base64,${btoa(text)}`,
+      shot: { mime: "image/png", dataUrl: "data:image/png;base64,iVBORw0KGgo=" },
+    }
+    params = { id: "session-1" }
+    const send = async (input: { image: boolean }) => {
+      const model = {
+        id: `maker/${input.image ? "vision" : "text"}`,
+        provider: { id: "anthropic" },
+        capabilities: { input: { image: input.image } },
+      }
+      currentModel = model
+      availableModels = [
+        model,
+        { id: "maker/other", provider: { id: "anthropic" }, capabilities: { input: { image: true } } },
+      ] as typeof availableModels
+      promptValue = [{ type: "text", content: "Make this blue", start: 0, end: 14 }, picked]
+      await createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [picked],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => "normal",
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        onSubmit: () => undefined,
+      }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const request = sentPrompts.at(-1)!.input as {
+        model?: { modelID: string }
+        parts?: { type: string; mime?: string; filename?: string }[]
+      }
+      return {
+        model: request.model?.modelID,
+        files: request.parts?.filter((part) => part.type === "file").map((part) => [part.filename, part.mime]),
+      }
+    }
+
+    expect(await send({ image: true })).toEqual({
+      model: "maker/vision",
+      files: [
+        ["a.buy (page element)", "text/plain"],
+        ["a.buy (page element).png", "image/png"],
+      ],
+    })
+    expect(await send({ image: false })).toEqual({
+      model: "maker/text",
+      files: [["a.buy (page element)", "text/plain"]],
+    })
+    expect(toasts).toEqual([])
+  })
 })
 
 describe("included model data notice", () => {

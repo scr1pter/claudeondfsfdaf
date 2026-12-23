@@ -305,6 +305,12 @@ const api: ElectronAPI = {
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
   },
+  previewInspect: (input) => ipcRenderer.invoke("preview-inspect-command", input),
+  onPreviewInspect: (cb) => {
+    const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+    ipcRenderer.on("preview-inspect-event", handler)
+    return () => ipcRenderer.removeListener("preview-inspect-event", handler)
+  },
   parallelWorkspaces: {
     list: (scope) => ipcRenderer.invoke("parallel-workspaces-list", scope),
     create: (input) => ipcRenderer.invoke("parallel-workspaces-create", input),

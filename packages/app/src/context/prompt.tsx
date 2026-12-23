@@ -53,6 +53,8 @@ export interface ImageAttachmentPart {
   dataUrl: string
   /** The file's size, which decides whether the composer suggests remembering it instead of sending it. */
   bytes?: number
+  /** The picture of an element picked in Preview: it goes out after the element's text, to a model that reads images. */
+  shot?: { mime: string; dataUrl: string }
   /**
    * Whether Vector keeps this document in memory: "keep" also sends it, "instead" sends its outline and cards in its
    * place, "send" is the user's "Send anyway". Unset until the user chooses, except for office files.

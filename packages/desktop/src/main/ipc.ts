@@ -27,6 +27,7 @@ import { write } from "./logging"
 import { listReports, reportStatuses, sendBugReport } from "./bug-report"
 import { REMOTE_STARTING, refreshEverywhereJobs, remoteLink, remoteNotify } from "./remote-runtime"
 import { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import { READ_EVERYWHERE_PREFERENCES, updateEverywherePreferences } from "./everywhere-preference-control"
 import { broadcastRendererStatus } from "./renderer-status"
 import type { SidecarListener } from "./server"
@@ -92,7 +93,7 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { runBrowserAgent } from "./browser-agent"
+import { runBrowserAgent, runPreviewInspect } from "./browser-agent"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
@@ -613,6 +614,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("set-background-color", (_event: IpcMainInvokeEvent, color: string) => deps.setBackgroundColor(color))
   handle("browser-agent-command", (event: IpcMainInvokeEvent, input: BrowserAgentInput) =>
     runBrowserAgent(event, input),
+  )
+  handle("preview-inspect-command", (event: IpcMainInvokeEvent, input: PreviewReport.Input) =>
+    runPreviewInspect(event, input),
   )
   handle("agent-task-prepare", (_event: IpcMainInvokeEvent, root: string, task: string) => prepareAgentTask(root, task))
   handle(

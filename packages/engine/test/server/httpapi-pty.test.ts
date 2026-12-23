@@ -429,4 +429,76 @@ describe("pty HttpApi bridge", () => {
         expect((yield* get(agent.id)).status).toBe(404)
       }),
   )
+  // macOS ships a bash too old to say what its commands did.
+  ;(process.platform === "linux" && Bun.which("bash") ? effectIt.live : effectIt.live.skip)(
+    "serves the command that failed in the user's terminal until it is dismissed",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped({
+          trusted: true,
+          git: true,
+          config: { formatter: false, lsp: false, shell: Bun.which("bash")! },
+        })
+        const locations = yield* LocationServiceMap.Service
+        const created = yield* HttpClientRequest.post(PtyPaths.create).pipe(
+          directoryHeader(dir),
+          HttpClientRequest.bodyJson({ title: "Terminal 1", env: { HOME: dir } }),
+          Effect.flatMap(HttpClient.execute),
+        )
+        expect(created.status).toBe(200)
+        const info = yield* Schema.decodeUnknownEffect(Pty.Info)(yield* created.json)
+        const failure = HttpClientRequest.get(PtyPaths.failure.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClient.execute,
+        )
+        expect((yield* failure).status).toBe(404)
+
+        yield* Pty.Service.use((service) => service.write(info.id, "printf 'one\\ntwo\\n'; ls /no-such-folder\r")).pipe(
+          Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(dir) }))),
+        )
+        const get = HttpClientRequest.get(PtyPaths.get.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClient.execute,
+          Effect.flatMap((response) => response.json),
+          Effect.flatMap(Schema.decodeUnknownEffect(Pty.Info)),
+        )
+        const failed = yield* Effect.gen(function* () {
+          while (true) {
+            const found = (yield* get).failure
+            if (found) return found
+            yield* Effect.sleep("20 millis")
+          }
+        }).pipe(Effect.timeout("20 seconds"))
+        expect(failed).toEqual({
+          id: 1,
+          command: "printf 'one\\ntwo\\n'; ls /no-such-folder",
+          cwd: dir,
+          exitCode: 2,
+        })
+        const found = yield* failure
+        expect(found.status).toBe(200)
+        const report = yield* Schema.decodeUnknownEffect(Pty.FailureOutput)(yield* found.json)
+        expect(report).toMatchObject({ ...failed, truncated: false })
+        expect(report.output).toMatch(/^one\ntwo\nls: .*no-such-folder/)
+
+        const dismissed = yield* HttpClientRequest.put(PtyPaths.update.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClientRequest.bodyJson({ dismissedFailure: failed.id }),
+          Effect.flatMap(HttpClient.execute),
+        )
+        expect(dismissed.status).toBe(200)
+        expect((yield* get).failure).toBeUndefined()
+        const gone = yield* failure
+        expect(gone.status).toBe(404)
+        expect(yield* gone.json).toEqual({
+          _tag: "PtyNotFoundError",
+          ptyID: info.id,
+          message: `PTY session has no failed command: ${info.id}`,
+        })
+        yield* HttpClientRequest.delete(PtyPaths.remove.replace(":ptyID", info.id)).pipe(
+          directoryHeader(dir),
+          HttpClient.execute,
+        )
+      }),
+  )
 })

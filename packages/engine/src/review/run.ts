@@ -168,6 +168,7 @@ import { ReviewMcpSnapshot } from "./mcp-snapshot"
 import { InstanceState } from "@/effect/instance-state"
 import { readAuthority, type ReadAuthority } from "./read-authority"
 import type { ResolvedModel } from "./model"
+import { ZdrLog } from "@/zdr/log"
 import { ReviewRoutes } from "./route"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ReviewTrivial } from "./trivial"
@@ -2527,6 +2528,12 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     // reported: no review that finished stands behind it (I-7). Nor does it assess risk or keep earlier findings'
     // bookkeeping, so its selection is the empty one the CLI gives a model refused before Review.run.
     const refused = state.refused
+    // The review's one line on the network log for the model it could not send to.
+    if (refused)
+      yield* ZdrLog.refusedModel(provider, Provider.parseModel(refused.model), {
+        refusal: refused.refusal,
+        ...(input.parentID ? { session: { sessionID: input.parentID } } : {}),
+      })
     // A partial run records the files no finished specialist saw, so the next run reviews them. A run where no
     // specialist finished, or one the route rules stopped, leaves every file unreviewed.
     const noRequestSent =

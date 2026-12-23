@@ -1045,10 +1045,11 @@ export function remoteAddress(remote: string) {
 
 /**
  * Why Vector Local blocks one of Vector's own git requests to `remote` (a URL, as git would use it), or undefined when
- * it may run. Each decision is logged while Vector Local is on; nothing is decided with it off.
+ * it may run. Each request is logged while Vector Local or zero data retention is on; zero data retention alone
+ * refuses none.
  */
 export function remoteRefusal(remote: string) {
-  if (!Egress.policy().enabled) return undefined
+  if (!Egress.recording()) return undefined
   const address = remoteAddress(remote)
   if (address === undefined) return undefined
   const decided = Egress.decide({ source: "git-remote", url: address })
@@ -1065,13 +1066,13 @@ export function remoteRefusal(remote: string) {
  * through `ls-remote --get-url`, so url.insteadOf (an alias such as `gh:org/repo`) applies. A command that names no
  * remote is decided on every remote the repository has, and a fetch or pull that may recurse into submodules on their
  * URLs too. `query` runs a git command that does not connect in the same directory and returns what it printed, or ""
- * when it failed. Nothing is decided with Vector Local off.
+ * when it failed. While only zero data retention is on, the requests are logged and every command runs.
  */
 export const refusal = Effect.fnUntraced(function* (
   args: readonly string[],
   query: (args: string[]) => Effect.Effect<string>,
 ) {
-  if (!Egress.policy().enabled) return undefined
+  if (!Egress.recording()) return undefined
   const command = connects(args)
   if (!command) return undefined
   // The options before the subcommand (-C, -c), so the queries read the same repository and config.

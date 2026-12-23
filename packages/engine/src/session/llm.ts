@@ -47,6 +47,7 @@ import { ReviewMemoryFence } from "@vectordevai/core/review/memory-fence"
 import { ComputerNative } from "@/computer/native"
 import { ComputerModels } from "@/computer/models"
 import { ComputerGeneric } from "@/computer/generic"
+import { ZdrLog } from "@/zdr/log"
 import { ReviewRoutes } from "@/review/route"
 
 export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
@@ -182,11 +183,12 @@ const live: Layer.Layer<
           )
         : Effect.succeed(session)
 
-    // Who a model call is for, for Vector Local's network log: the session, the root of its chain (so a subagent, a title,
+    // Who a model call is for, for the network log: the session, the root of its chain (so a subagent, a title,
     // a compaction, the judge and Vectorscope's helpers count in the session that started them), the agent, or a helper
-    // session's internal name, and what the call carried out of the brain. It is read only while Vector Local is on.
+    // session's internal name, and what the call carried out of the brain. It is read only while Vector Local or zero data
+    // retention is on.
     const attribution = Effect.fnUntraced(function* (input: StreamRequest) {
-      if (!Egress.policy().enabled) return undefined
+      if (!Egress.recording()) return undefined
       const session = yield* sessions.get(SessionID.make(input.sessionID)).pipe(Effect.option)
       const root = Option.isSome(session) ? yield* rootOf(session.value) : undefined
       return {
@@ -220,7 +222,15 @@ const live: Layer.Layer<
         agent: input.agent.name,
         small: input.small,
       })
-      if (zdr && "refusal" in zdr) return yield* Effect.fail(new ReviewRoutes.Refused(zdr.refusal, "session"))
+      if (zdr && "refusal" in zdr) {
+        ZdrLog.refusedCall({
+          providerID: input.model.providerID,
+          refusal: zdr.refusal,
+          reason: "A review under zero data retention sends only its own turns.",
+          session: yield* attribution(input),
+        })
+        return yield* Effect.fail(new ReviewRoutes.Refused(zdr.refusal, "session"))
+      }
 
       // A small request is a title or a name: on a model server someone hosts, its reply stays short.
       const laned = input.small ? Provider.brief(input.model) : input.model
@@ -257,12 +267,19 @@ const live: Layer.Layer<
       // A workflow model sends over a connection of its own (the GitLab Duo workflow service's), which provider.ts's
       // fetch never sees, so a "zdr" review session never sends on one, nor does anything while zero data retention is
       // on for this computer.
-      if (zdr && isWorkflow)
+      if (zdr && isWorkflow) {
+        ZdrLog.refusedCall({
+          providerID: input.model.providerID,
+          refusal: "forwarding-provider",
+          url: input.model.api.url,
+          session: yield* attribution(input),
+        })
         return yield* Effect.fail(
           zdr.site === "global"
             ? new ReviewRoutes.Refused("forwarding-provider", "global", { provider: input.model.providerID })
             : new ReviewRoutes.Refused("unknown-destination", "session"),
         )
+      }
       const prepared = yield* LLMRequestPrep.prepare({
         ...input,
         provider: item,

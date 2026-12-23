@@ -8188,11 +8188,35 @@
               ]
             },
             "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
+            },
+            "required": false
+          },
+          {
+            "name": "kept",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
           "200": {
-            "description": "The network log in memory, oldest first",
+            "description": "The network log's latest requests, oldest first",
             "content": {
               "application/json": {
                 "schema": {
@@ -8200,7 +8224,7 @@
                   "items": {
                     "$ref": "#/components/schemas/EgressEvent"
                   },
-                  "description": "The network log in memory, oldest first"
+                  "description": "The network log's latest requests, oldest first"
                 }
               }
             }
@@ -8226,7 +8250,7 @@
             }
           }
         },
-        "description": "The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.",
+        "description": "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.",
         "summary": "List what Vector sent",
         "x-codeSamples": [
           {
@@ -8368,7 +8392,7 @@
             }
           }
         },
-        "description": "Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
+        "description": "While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
         "summary": "Summarize what Vector sent",
         "x-codeSamples": [
           {
@@ -8429,6 +8453,14 @@
                   "enum": ["true", "false"]
                 }
               ]
+            },
+            "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
             },
             "required": false
           },
@@ -8539,7 +8571,7 @@
             }
           }
         },
-        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.",
+        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.",
         "summary": "Add events to the network log",
         "requestBody": {
           "content": {
@@ -16954,6 +16986,10 @@
                     },
                     "required": ["rows", "cols"],
                     "additionalProperties": false
+                  },
+                  "dismissedFailure": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   }
                 },
                 "additionalProperties": false
@@ -17047,6 +17083,89 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.pty.remove({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/pty/{ptyID}/failure": {
+      "get": {
+        "tags": ["pty"],
+        "operationId": "pty.failure",
+        "parameters": [
+          {
+            "name": "ptyID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^pty"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Failed command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyFailureOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PtyNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyNotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.",
+        "summary": "Get a terminal's failed command",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.pty.failure({\n  ...\n})"
           }
         ]
       }
@@ -31308,7 +31427,7 @@
             }
           }
         },
-        "description": "Update the title or viewport size of one PTY session.",
+        "description": "Update the title or viewport size of one PTY session, or dismiss its failed command.",
         "summary": "Update PTY session",
         "requestBody": {
           "content": {
@@ -31333,6 +31452,10 @@
                     },
                     "required": ["rows", "cols"],
                     "additionalProperties": false
+                  },
+                  "dismissedFailure": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   }
                 },
                 "additionalProperties": false
@@ -31433,6 +31556,113 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.v2.pty.remove({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/api/pty/{ptyID}/failure": {
+      "get": {
+        "tags": ["pty"],
+        "operationId": "v2.pty.failure",
+        "parameters": [
+          {
+            "name": "ptyID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^pty"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "type": "string"
+                },
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/LocationInfo"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PtyFailureOutput"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PtyNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyNotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.",
+        "summary": "Get a terminal's failed command",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.v2.pty.failure({\n  ...\n})"
           }
         ]
       }
@@ -34821,6 +35051,26 @@
         "required": ["kind", "sessionID"],
         "additionalProperties": false
       },
+      "PtyFailure": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          }
+        },
+        "required": ["id", "command", "cwd", "exitCode"],
+        "additionalProperties": false
+      },
       "Pty": {
         "type": "object",
         "properties": {
@@ -34857,6 +35107,9 @@
           },
           "owner": {
             "$ref": "#/components/schemas/PtyOwner"
+          },
+          "failure": {
+            "$ref": "#/components/schemas/PtyFailure"
           }
         },
         "required": ["id", "title", "command", "args", "cwd", "status", "pid"],
@@ -43878,6 +44131,10 @@
         "required": ["name", "data"],
         "additionalProperties": false
       },
+      "EgressSetting": {
+        "type": "string",
+        "enum": ["local", "zdr"]
+      },
       "EgressClass": {
         "type": "string",
         "enum": ["this-computer", "your-network", "listed", "internet"]
@@ -43912,7 +44169,8 @@
           "private-destination",
           "web-port",
           "proxy-environment",
-          "window-rule"
+          "window-rule",
+          "zero-data-retention"
         ]
       },
       "EgressCarried": {
@@ -43932,6 +44190,33 @@
           }
         },
         "required": ["personal", "documents", "repository"],
+        "additionalProperties": false
+      },
+      "EgressZdrRule": {
+        "type": "string",
+        "enum": ["agreement", "this-computer", "refused", "web-allowed", "not-a-model-call", "unchecked", "unlabelled"]
+      },
+      "EgressZdr": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": ["allow", "block"]
+          },
+          "rule": {
+            "$ref": "#/components/schemas/EgressZdrRule"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refusal": {
+            "type": "string"
+          },
+          "agreement": {
+            "type": "string"
+          }
+        },
+        "required": ["decision", "rule", "reason"],
         "additionalProperties": false
       },
       "EgressEvent": {
@@ -43994,6 +44279,21 @@
           "resource": {
             "type": "string",
             "enum": ["page", "subresource"]
+          },
+          "zdr": {
+            "$ref": "#/components/schemas/EgressZdr"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EgressSetting"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
           }
         },
         "required": [
@@ -47507,6 +47807,32 @@
         "required": ["_tag", "ptyID", "message"],
         "additionalProperties": false
       },
+      "PtyFailureOutput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "command", "cwd", "exitCode", "output", "truncated"],
+        "additionalProperties": false
+      },
       "PtyForbiddenError": {
         "type": "object",
         "properties": {
@@ -50473,6 +50799,22 @@
             "items": {
               "$ref": "#/components/schemas/ZdrModel"
             }
+          },
+          "log": {
+            "type": "object",
+            "properties": {
+              "directory": {
+                "type": "string"
+              },
+              "retain_days": {
+                "type": "number"
+              },
+              "problem": {
+                "type": "string"
+              }
+            },
+            "required": ["directory", "retain_days"],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -50486,7 +50828,8 @@
           "unreadable",
           "legacy",
           "review",
-          "models"
+          "models",
+          "log"
         ],
         "additionalProperties": false
       },

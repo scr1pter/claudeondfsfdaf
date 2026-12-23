@@ -271,6 +271,7 @@ describe("server authentication", () => {
         ["GET", `${base}/:ptyID`],
         ["PUT", `${base}/:ptyID`],
         ["DELETE", `${base}/:ptyID`],
+        ["GET", `${base}/:ptyID/failure`],
         ["GET", `${base}/:ptyID/connect-token`],
         ["POST", `${base}/:ptyID/connect-token`],
         ["GET", `${base}/:ptyID/connect`],
