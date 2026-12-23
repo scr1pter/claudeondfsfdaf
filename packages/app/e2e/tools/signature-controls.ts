@@ -2619,7 +2619,17 @@ export async function checkControls(input: CheckInput): Promise<Report> {
           pair && depth === 0 && input.board
             ? await opens(input.board, board!.controls.find((control) => control === pair.board)!)
             : undefined
-        if (drawn?.length) compare(drawn, fresh, ` (in what ${opener} opens)`)
+        // Not what it opens: the button itself under its new name, and what a use changes elsewhere in the window (a
+        // row in the sidebar that now says "Done"). Menus and dialogs count wherever they are drawn.
+        const inside = (control: Control, itself: string) =>
+          control.path !== itself && (!!control.layer || inRegion(control, input.region))
+        const there = fresh.filter((control) => inside(control, item.control.path))
+        const asked = drawn?.filter((control) => inside(control, pair!.board.path))
+        if (asked && drawn!.length + fresh.length > asked.length + there.length && !input.names?.length)
+          notes.push(
+            `${opener} also changes ${Math.max(drawn!.length - asked.length, fresh.length - there.length)} controls that it does not open (its own new name, or something elsewhere in the window): not compared.`,
+          )
+        if (drawn?.length) compare(asked!, there, ` (in what ${opener} opens)`)
         else if (input.board && !input.names?.length)
           notes.push(
             `${opener} brings up ${fresh.length} controls that this board state does not draw: used, not compared.`,
