@@ -36,11 +36,13 @@ import { SessionSummary } from "../../src/session/summary"
 import { SessionTaskSize } from "../../src/session/task-size"
 import { TaskLimits } from "../../src/task/limits"
 import { isRecord } from "@/util/record"
+import { ZdrState } from "@/zdr/state"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { resetDatabase } from "../fixture/db"
 import { seen } from "../lib/file-state"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { reply, TestLLMServer } from "../lib/llm-server"
+import { confirmZdr } from "../lib/zdr"
 
 // Code review after each task, end to end on the fake model server: the real prompt loop, judge and idle, then
 // SessionCodeReview's admission. Most cases record what reaches VectorScope's owner; one runs VectorScope itself.
@@ -364,6 +366,14 @@ const settled = (f: Setup, sessionID: SessionID) =>
     "The conversation did not go idle.",
   ).pipe(Effect.andThen(Effect.sleep("300 millis")))
 
+// Idle schedules admission, which can take longer than settled's pause on a busy computer. Waits until this many reviews
+// have started; settled after it still leaves the pause in which one too many would show.
+const started = (count: number) =>
+  pollWithTimeout(
+    Effect.sync(() => (recorded.starts.length >= count ? true : undefined)),
+    `Review ${count} never started.`,
+  )
+
 const lastAssistant = (messages: readonly SessionV1.WithParts[]) =>
   messages.findLast((message) => message.info.role === "assistant")!.info.id
 
@@ -476,6 +486,7 @@ describe("code review after each task", () => {
         const f = yield* setup()
         const chat = yield* f.sessions.create({ title: "Pinned" })
         yield* task(f, chat.id, { file: "first.ts" })
+        yield* started(1)
         yield* settled(f, chat.id)
         expect(recorded.starts).toHaveLength(1)
         // A duplicate idle for the same run.
@@ -485,12 +496,14 @@ describe("code review after each task", () => {
         expect(recorded.starts).toHaveLength(1)
         // A follow-up task with new edits.
         yield* task(f, chat.id, { file: "second.ts" })
+        yield* started(2)
         yield* settled(f, chat.id)
         expect(recorded.starts).toHaveLength(2)
         expect(new Set(recorded.starts.map((start) => start.requestID)).size).toBe(2)
         // A task that finishes while its review still runs is reviewed when that review ends.
         recorded.hold = true
         yield* task(f, chat.id, { file: "third.ts" })
+        yield* started(3)
         yield* settled(f, chat.id)
         expect(recorded.starts).toHaveLength(3)
         yield* task(f, chat.id, { file: "fourth.ts" })
@@ -509,6 +522,58 @@ describe("code review after each task", () => {
       }),
     { git: true },
     60_000,
+  )
+
+  it.instance(
+    "while zero data retention keeps the review model off, the conversation is told once that the review did not run",
+    () =>
+      Effect.gen(function* () {
+        // Once setup has put the owner's config files back, the owner confirms zero data retention off again.
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            ZdrState.refresh()
+            confirmZdr()
+          }),
+        )
+        // The work runs on the model server on this computer; the review model is a remote one with no agreement.
+        const f = yield* setup({
+          global: {
+            agent: { vectorscope: { model: "remote/review-model" } },
+            provider: {
+              remote: {
+                name: "Remote",
+                id: "remote",
+                env: [],
+                npm: "@ai-sdk/openai-compatible",
+                models: { "review-model": { id: "review-model", name: "Review Model", tool_call: true } },
+                options: { apiKey: "test-key", baseURL: "https://models.example.invalid/v1" },
+              },
+            },
+            zdr: { enabled: true },
+          },
+        })
+        ZdrState.refresh()
+        expect(ZdrState.current().enabled).toBe(true)
+        const chat = yield* f.sessions.create({ title: "Held" })
+        yield* task(f, chat.id, { file: "held.ts" })
+        const told = yield* pollWithTimeout(
+          f.sessions
+            .messages({ sessionID: chat.id })
+            .pipe(Effect.map((messages) => (notes(messages).length > 0 ? notes(messages) : undefined))),
+          "The conversation was not told the review did not run.",
+        )
+        expect(recorded.starts).toEqual([])
+        expect(told).toHaveLength(1)
+        expect(told[0]!.text).toContain("did not run")
+        expect(told[0]!.text).toContain("remote/review-model cannot review")
+        // A duplicate idle for the same work tells it nothing more.
+        yield* f.status.set(chat.id, { type: "busy" })
+        yield* f.status.set(chat.id, { type: "idle" })
+        yield* Effect.sleep("600 millis")
+        expect(notes(yield* f.sessions.messages({ sessionID: chat.id }))).toHaveLength(1)
+      }),
+    { git: true },
+    30_000,
   )
 
   it.instance(
@@ -534,6 +599,7 @@ describe("code review after each task", () => {
         yield* git(f.directory, "commit", "-qam", "own model")
         const own = yield* f.sessions.create({ title: "Own" })
         yield* task(f, own.id, { file: "own.ts" })
+        yield* started(1)
         yield* settled(f, own.id)
         expect(recorded.starts).toHaveLength(1)
       }),
@@ -552,6 +618,7 @@ describe("code review after each task", () => {
         expect(recorded.starts).toEqual([])
         const roomy = yield* f.sessions.create({ title: "Roomy" })
         yield* task(f, roomy.id, { file: "roomy.ts", extra: { budget: { usd: 1 } } })
+        yield* started(1)
         yield* settled(f, roomy.id)
         expect(recorded.starts.map((start) => start.maxCost)).toEqual([1])
       }),
