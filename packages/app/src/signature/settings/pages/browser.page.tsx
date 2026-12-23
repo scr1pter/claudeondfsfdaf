@@ -301,9 +301,10 @@ function Links() {
         <SettingsRow
           title={ctx.t("vxs.settings.browser.open")}
           description={ctx.t(
-            platform.os === "windows" || platform.os === "linux"
-              ? "vxs.settings.browser.open.other"
-              : "vxs.settings.browser.open.mac",
+            // A browser build names no system, so the keyboard the page runs on decides.
+            (platform.os ? platform.os === "macos" : /Mac|iPhone|iPad/.test(navigator.platform))
+              ? "vxs.settings.browser.open.mac"
+              : "vxs.settings.browser.open.other",
           )}
         >
           {(row) => (

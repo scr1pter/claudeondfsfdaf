@@ -3,6 +3,7 @@
 import { useShellAppearance, useShellDensity, useShellSidebar } from "../../frame/stores"
 import { useShellSessionTabs } from "../../frame/tabs-store"
 import { useShellWindowFrame } from "../../frame/window-store"
+import { useCommand } from "@/context/command"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSegmented, SettingsSelect, SettingsSwitch } from "../parts"
@@ -10,6 +11,7 @@ import { settingsEntry } from "../search-index"
 
 function AppearancePage() {
   const ctx = useFrameContext()
+  const command = useCommand()
   const appearance = useShellAppearance()
   const view = useShellWindowFrame()
   const rows = useShellDensity()
@@ -59,7 +61,11 @@ function AppearancePage() {
       </SettingsSection>
       <SettingsSection
         title="vxs.settings.appearance.sidebar"
-        description={ctx.t("vxs.settings.appearance.sidebar.text")}
+        description={
+          command.keybind("sidebar.toggle")
+            ? ctx.t("vxs.settings.appearance.sidebar.text", { keys: command.keybind("sidebar.toggle") })
+            : ctx.t("vxs.settings.appearance.sidebar.noKey")
+        }
       >
         <SettingsRow
           title={ctx.t("vxs.settings.appearance.hidden")}

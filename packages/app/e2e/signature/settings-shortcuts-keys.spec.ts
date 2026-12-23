@@ -72,3 +72,10 @@ test("New task and Close tab have rows, so their keys can be freed", async ({ pa
   await record(page, "settings.open", "Meta+t")
   await expect(key(page, "settings.open")).toHaveText("⌘T")
 })
+
+test("Appearance names the key the person gave the sidebar, not a fixed one", async ({ page }) => {
+  await open(page)
+  await record(page, "sidebar.toggle", "Meta+Shift+Y")
+  await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Appearance", exact: true }).click()
+  await expect(content(page)).toContainText("⇧⌘Y hides and shows it.")
+})
