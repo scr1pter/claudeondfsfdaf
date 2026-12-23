@@ -47,7 +47,11 @@ async function open(
         ...(record.id === "ws_swarm2" && options.agent ? { agentSessionId: options.agentID } : {}),
         ...(record.id === "ws_swarm2" && options.external ? { runtime: options.runtime } : {}),
       })
-      api.list = async () => (options.workspaces === "none" ? [] : (await list()).map(changed))
+      api.list = async () => {
+        const counter = window as unknown as { listed?: number }
+        counter.listed = (counter.listed ?? 0) + 1
+        return options.workspaces === "none" ? [] : (await list()).map(changed)
+      }
       api.refresh = async (id) => changed(await refresh(id))
     },
     { ...input, agentID: AGENT_ID, runtime: READY_AGENT.id },
@@ -209,4 +213,16 @@ test("⌘O on the new-session page keeps the draft and its text", async ({ page 
   await expect(picker).toHaveCount(0)
   await expect(page.getByText("Keep this")).toBeVisible()
   expect(new URL(page.url()).searchParams.get("draftId")).toBe(draft)
+})
+
+test("a merged agent's session opens to be read, without Review & merge", async ({ page }) => {
+  await open(page, { agent: true, workspaces: "merged" })
+  // Its records are in once the desktop has answered; until then nothing could send the person away.
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { listed?: number }).listed ?? 0))
+    .toBeGreaterThan(1)
+  await page.getByRole("button", { name: "More options" }).click()
+  await expect(page.getByRole("menuitem", { name: "Share publicly…" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Review & merge…" })).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(AGENT_ID))
 })

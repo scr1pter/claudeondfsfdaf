@@ -1384,10 +1384,16 @@ export default function NewLayout(props: ParentProps) {
     if (surfaces.review.open()) return parallelSelectedID()
     return undefined
   })
+  let openAgentWorkspace = ""
   createEffect(() => {
     const record = activeAgentWorkspace()
     if (!record) return
-    if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) return
+    if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) {
+      openAgentWorkspace = record.id
+      return
+    }
+    // Opened from the sidebar or Search after its work was merged, its conversation is there to read.
+    if (routeAgentScope() && openAgentWorkspace !== record.id) return
     // Over a place the sheet closes and the place stays.
     if (onPlace()) return surfaces.review.hide()
     void openMainAgent()
@@ -3726,6 +3732,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     if (cloudRoute()) {
+      launcherAfterNavigation = false
       setBrowserAgentOpen(false)
       setParallelOpen(false)
       surfaces.launcher.hide()
