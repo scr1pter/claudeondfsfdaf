@@ -47,4 +47,14 @@ const states: BoardStates = {
   // are 52 px lower there (y 537), and a pair cannot have a mask of its own.
 }
 
+/** Wanted differences for the button check (U57). */
+export const controls = [
+  {
+    problem: "extra",
+    role: "button",
+    name: "Clear search",
+    reason: "Today's picker has it, and nothing today's screen can do may get lost.",
+  },
+]
+
 export default states
