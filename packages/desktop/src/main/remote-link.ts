@@ -24,6 +24,7 @@ import {
   createRemoteRoutes,
   createRemoteTurns,
   projectDirectories,
+  withoutScreen,
   type EngineAnswer,
   type EngineRequest,
 } from "./remote-routes"
@@ -436,7 +437,12 @@ export function createRemoteLink(deps: LinkDependencies) {
 
   const queueEvent = async (event: EngineEvent) => {
     if (!event.directory || !(await directories()).has(event.directory)) return
-    const entry = { directory: event.directory, type: event.payload.type, properties: event.payload.properties }
+    const { type, properties } = event.payload
+    const entry = {
+      directory: event.directory,
+      type,
+      properties: type === "permission.asked" ? withoutScreen(properties) : properties,
+    }
     const text = JSON.stringify(entry)
     const value =
       new TextEncoder().encode(text).byteLength <= EVENT_BYTES

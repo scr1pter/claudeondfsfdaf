@@ -22,7 +22,10 @@ const branchPages = ["roadmap", "remote", "production", "hands"]
 const rows = (board: SettingsBoard) => ({
   account: true,
   spend: true,
+  // No board draws these three.
   everywhere: false,
+  permissions: false,
+  zdr: false,
   github: board === "more",
   ...Object.fromEntries(branchPages.map((id) => [id, board !== "general"])),
 })
