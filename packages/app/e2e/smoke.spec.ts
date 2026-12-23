@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "./utils/test"
 import { mockVectorServer } from "./utils/mock-server"
 
 // First launch: the short activation checklist appears on Home without taking
