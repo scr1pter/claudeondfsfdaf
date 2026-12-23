@@ -721,6 +721,13 @@ describe("mergeReviewConfig", () => {
     const hosts = mergeReviewConfig({ surface: "local", global: { zdrAttested: [flagged, "api.openai.com"] } })
     expect(hosts.config.zdrAttested).toEqual([flagged, "api.openai.com"])
     expect(hosts.warnings).toEqual([])
+    // A region is checked only on OpenRouter, so the note says that another provider's entry covers nothing.
+    const region = { id: "anthropic", operator: "Anthropic", region: "eu" as const }
+    const useless = mergeReviewConfig({ surface: "local", global: { zdrAttested: [region, eu] } })
+    expect(useless.config.zdrAttested).toEqual([region, eu])
+    expect(useless.warnings).toEqual([
+      `${label}: the entry for "anthropic" names a region, which Vector can check only on OpenRouter, so it covers no request to another provider.`,
+    ])
     // Text alone keeps today's notes: a repeated name is not one.
     const repeated = mergeReviewConfig({ surface: "local", global: { zdrAttested: ["openai", " openai "] } })
     expect(repeated.config.zdrAttested).toEqual(["openai", "openai"])

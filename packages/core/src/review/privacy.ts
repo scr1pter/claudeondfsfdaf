@@ -557,6 +557,17 @@ const FILTERING_SINCE = "20260209"
 // The keys of an OpenAI-style function tool, which Vertex's OpenAI-compatible endpoint takes.
 const FUNCTION_TOOL_KEYS: readonly string[] = ["type", "function", "name", "description", "parameters", "strict"]
 const FUNCTION_DECLARATIONS: readonly string[] = ["functionDeclarations", "function_declarations"]
+/**
+ * Why an agreement that can be read still covers nothing, as a phrase that follows its name: decideRoute can check a
+ * region only in OpenRouter's address, so one on any other provider's agreement attests no route. Whoever records an
+ * agreement refuses it with this, and whoever lists them says it. A provider of the owner's own that sends to OpenRouter
+ * may still pin one in the config file, which is why reading keeps the entry.
+ */
+export function regionProblem(entry: Pick<ZdrAttestation, "id" | "region">): string | undefined {
+  if (entry.region === undefined || entry.id === "openrouter") return undefined
+  return "names a region, which Vector can check only on OpenRouter, so it covers no request to another provider"
+}
+
 // No request nests its content this deep; a body that does is read as unreadable rather than walked.
 const MAX_NESTING = 16
 

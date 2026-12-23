@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { omit } from "remeda"
 import { mergeReviewConfig } from "@vectordevai/core/review/config"
-import { readZdrAttestation } from "@vectordevai/core/review/privacy"
+import { readZdrAttestation, regionProblem } from "@vectordevai/core/review/privacy"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
@@ -44,8 +44,13 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
         held: [...state.held],
         problems: [...state.problems],
         unreadable: [...state.unreadable],
+        // One that covers nothing is not offered for copying: recording it is refused (addAttestations).
         legacy: (review.zdrAttested ?? []).flatMap((entry) =>
-          typeof entry === "string" || covered.has(JSON.stringify(omit(entry, ["attestedAt"]))) ? [] : [entry],
+          typeof entry === "string" ||
+          covered.has(JSON.stringify(omit(entry, ["attestedAt"]))) ||
+          regionProblem(entry) !== undefined
+            ? []
+            : [entry],
         ),
         review: { privacy: policy.privacy, attested: [...policy.attested] },
         models: routes.map((route) => ({
@@ -119,6 +124,12 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
           `The agreement${problem.id === undefined ? "" : ` with ${problem.id}`} ${problem.problem}, so nothing was added.`,
         )
       const added = read.flatMap((item) => ("attestation" in item ? [item.attestation] : []))
+      const useless = added.find((entry) => regionProblem(entry) !== undefined)
+      if (useless)
+        return yield* failure(
+          "invalid",
+          `The agreement with ${useless.id} ${regionProblem(useless)}. Nothing was added. If it covers every region you use, add it without the region.`,
+        )
       // An agreement already recorded, on any day, keeps the day it was first added and is not added again.
       const key = (entry: (typeof added)[number]) => JSON.stringify(omit(entry, ["attestedAt"]))
       return yield* settle(

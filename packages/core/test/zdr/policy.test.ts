@@ -85,6 +85,18 @@ describe("ZdrPolicy.read", () => {
     }
     // Left out, web is off and that is no problem: it is off unless the owner turns it on.
     expect(ZdrPolicy.read({ enabled: true })).toStrictEqual({ policy: ON, problems: [] })
+    // A region is checked only on OpenRouter: elsewhere the agreement covers nothing, stays listed and says why.
+    const eu = { operator: "Operator", region: "eu", attestedAt: "2026-12-04" } as const
+    const regions = [
+      { id: "openrouter", ...eu },
+      { id: "anthropic", ...eu },
+    ]
+    expect(ZdrPolicy.read({ enabled: true, attested: regions })).toStrictEqual({
+      policy: { ...ON, attested: regions },
+      problems: [
+        'Agreement 2 ("anthropic") in "zdr.attested" names a region, which Vector can check only on OpenRouter, so it covers no request to another provider. If it covers every region you use, remove it and add it again without the region.',
+      ],
+    })
   })
 
   test("reads only the block's own keys, never inherited ones", () => {

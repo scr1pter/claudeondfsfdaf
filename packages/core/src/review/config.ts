@@ -4,7 +4,7 @@
 
 import { minimatch } from "minimatch"
 export { instructionPathExcluded } from "./instruction-path"
-import { NOT_A_NAME, readZdrAttestation } from "./privacy"
+import { NOT_A_NAME, readZdrAttestation, regionProblem } from "./privacy"
 import {
   DEFAULT_REVIEW_CONFIG,
   OPTIONAL_REVIEW_DEFAULT_OF,
@@ -120,6 +120,10 @@ const attestations: Field = {
         ? `${named.map((item) => JSON.stringify(item)).join(", ")} ${named.length === 1 ? "names" : "name"} neither a provider ID nor a host, so ${named.length === 1 ? "it was" : "they were"} dropped; write a server as its host, such as "gpu-box:8080"`
         : undefined,
       ...read.flatMap((item) => item.problem ?? []),
+      ...kept.flatMap((entry) => {
+        const problem = typeof entry === "string" ? undefined : regionProblem(entry)
+        return typeof entry !== "string" && problem ? [`the entry for ${JSON.stringify(entry.id)} ${problem}`] : []
+      }),
       ...shared.map((id) =>
         kept.includes(id)
           ? `${JSON.stringify(id)} is also listed as text, which accepts no "extendedCache", and ${STRICTEST}`
@@ -539,7 +543,11 @@ function settle(
   }
   if (github || trigger === "desktop") {
     if (config.cards === "brain")
-      warnings.push(github ? "Brain context cards are available in local CLI reviews. GitHub reviews omit them." : DESKTOP_CARDS_NOTICE)
+      warnings.push(
+        github
+          ? "Brain context cards are available in local CLI reviews. GitHub reviews omit them."
+          : DESKTOP_CARDS_NOTICE,
+      )
     delete config.cards
   }
   if (config.largeChanges === "batch" && (github || trigger === "desktop"))

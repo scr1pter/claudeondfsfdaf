@@ -123,7 +123,7 @@ export const ZdrAttestCommand = effectCmd({
           "the Google Cloud project ID (Vertex), the Azure resource name, or the AWS account ID (Bedrock, recorded, not checked on each request)",
         type: "string",
       })
-      .option("region", { describe: "the region your agreement covers", choices: ["eu", "us"] as const })
+      .option("region", { describe: "the OpenRouter region your agreement covers", choices: ["eu", "us"] as const })
       .option("extended-cache", {
         describe: "your agreement also covers OpenAI's 24-hour prompt cache",
         type: "boolean",
@@ -139,7 +139,9 @@ export const ZdrAttestCommand = effectCmd({
       )
     if (!args.operator?.trim())
       return yield* fail(`Say who processes the data with --operator, such as --operator "Anthropic".`)
-    const { readZdrAttestation } = yield* Effect.promise(() => import("@vectordevai/core/review/privacy"))
+    const { readZdrAttestation, regionProblem } = yield* Effect.promise(
+      () => import("@vectordevai/core/review/privacy"),
+    )
     // An agreement is the owner's own statement, which Vector cannot check: it is read as the config file's are, and
     // recorded with today's date.
     const read = readZdrAttestation({
@@ -156,6 +158,11 @@ export const ZdrAttestCommand = effectCmd({
         `The agreement with ${args.provider} ${read.problem.replace(/"(project|operator|region|extendedCache)"/, (_, key: string) => `--${key === "extendedCache" ? "extended-cache" : key}`)}, so nothing was added.`,
       )
     const added = read.attestation
+    const region = regionProblem(added)
+    if (region)
+      return yield* fail(
+        `The agreement with ${args.provider} ${region}. Nothing was added. If it covers every region you use, add it without --region.`,
+      )
     const key = (entry: typeof added) => JSON.stringify(omit(entry, ["attestedAt"]))
     describe(
       yield* change(

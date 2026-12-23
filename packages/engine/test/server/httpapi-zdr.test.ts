@@ -320,6 +320,17 @@ describe("the zero data retention API", () => {
     )
     expect([badCode, bad.name, bad.data.code]).toEqual([400, "ZdrError", "invalid"])
     expect(bad.data.message).toContain('has no "project"')
+    // Nor does one with a region Vector can't check, which would cover nothing without saying so.
+    const [regionCode, region] = await answer<Refusal>(
+      await send("POST", "/zdr/attestations", {
+        attestations: [{ id: "groq", operator: "Groq", region: "eu" }],
+        confirm: true,
+      }),
+    )
+    expect([regionCode, region.data.code]).toEqual([400, "invalid"])
+    expect(region.data.message).toContain(
+      "The agreement with groq names a region, which Vector can check only on OpenRouter",
+    )
     expect(written()?.attested).toEqual([{ ...ANTHROPIC, attestedAt: today }])
 
     const [removed, after] = await answer<Status>(await send("DELETE", "/zdr/attestations/Anthropic"))
@@ -384,6 +395,11 @@ describe("the zero data retention API", () => {
     // As the app's review settings write them.
     expect((await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC] } })).status).toBe(200)
     expect((await status()).legacy).toEqual([ANTHROPIC])
+    // One that covers nothing is not offered, since copying it is refused.
+    const region = { id: "groq", operator: "Groq", region: "eu" }
+    await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC, region] } })
+    expect((await status()).legacy).toEqual([ANTHROPIC])
+    await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC] } })
     await send("POST", "/zdr/attestations", { attestations: [ANTHROPIC], confirm: true })
     const body = await status()
     expect([body.legacy, body.review.privacy]).toEqual([[], "standard"])

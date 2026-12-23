@@ -1,6 +1,6 @@
 export * as ZdrPolicy from "./policy"
 
-import { readZdrAttestation } from "../review/privacy"
+import { readZdrAttestation, regionProblem } from "../review/privacy"
 import type { ZdrAttestation } from "../review/types"
 
 // Zero data retention's switch as the user config states it (the top-level `zdr` key), and how a change to it applies.
@@ -181,8 +181,12 @@ function readAttested(value: unknown): { entries: ZdrAttestation[]; problems: st
   }
 }
 
-// One `attested` entry: an attestation object, which must also say when it was added.
-function readAgreement(item: unknown, index: number): { attestation: ZdrAttestation } | { problem: string } {
+// One `attested` entry: an attestation object, which must also say when it was added. One whose region Vector cannot
+// check covers nothing, but it is kept beside its problem, so the owner still sees it and can remove it.
+function readAgreement(
+  item: unknown,
+  index: number,
+): { attestation: ZdrAttestation } | { problem: string } | { attestation: ZdrAttestation; problem: string } {
   const read = readZdrAttestation(item)
   const id = "attestation" in read ? read.attestation.id : read.id
   const subject = `Agreement ${index + 1}${id === undefined ? "" : ` (${JSON.stringify(id)})`} in "zdr.attested"`
@@ -191,7 +195,12 @@ function readAgreement(item: unknown, index: number): { attestation: ZdrAttestat
     return {
       problem: `${subject} has no "attestedAt", the day the agreement was added, such as "2026-12-04", so it doesn't apply.`,
     }
-  return read
+  const region = regionProblem(read.attestation)
+  if (region === undefined) return read
+  return {
+    attestation: read.attestation,
+    problem: `${subject} ${region}. If it covers every region you use, remove it and add it again without the region.`,
+  }
 }
 
 // An agreement as a whole, whatever order its keys were written in: any change to it makes a different one.

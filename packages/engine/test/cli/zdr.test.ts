@@ -224,6 +224,12 @@ describe("vector zdr", () => {
           "The agreement with google-vertex has no --project, the Google Cloud project ID",
         )
         expect(vertex.stderr).toContain("so nothing was added.")
+        const attest = ["zdr", "attest", "anthropic", "--operator", "Anthropic"]
+        const region = yield* vector.spawn([...attest, "--region", "eu"])
+        vector.expectExit(region, 1)
+        expect(region.stderr).toContain(
+          "The agreement with anthropic names a region, which Vector can check only on OpenRouter, so it covers no request to another provider. Nothing was added.",
+        )
         const unnamed = yield* vector.spawn(["zdr", "attest", "anthropic"])
         vector.expectExit(unnamed, 1)
         expect(unnamed.stderr).toContain("Say who processes the data with --operator")
