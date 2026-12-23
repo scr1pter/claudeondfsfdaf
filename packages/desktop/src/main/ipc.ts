@@ -227,6 +227,7 @@ import {
   saveServerCredential,
   type ServerCredential,
 } from "./server-credentials"
+import { captureArtifact } from "./artifact-capture"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -1187,6 +1188,8 @@ export function registerIpcHandlers(deps: Deps) {
       relaunch: deps.relaunch,
     })
   })
+  // The Artifacts pane's picture of an HTML file: its text goes in, checked there, and only a PNG comes back.
+  handle("artifact-capture", (_event, input: unknown) => captureArtifact(input))
 }
 
 function requireRendererStore(name: unknown) {

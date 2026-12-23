@@ -508,6 +508,7 @@ const api: ElectronAPI = {
   },
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  captureArtifact: (input) => ipcRenderer.invoke("artifact-capture", input),
 }
 
 contextBridge.exposeInMainWorld("api", api)

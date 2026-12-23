@@ -1224,4 +1224,13 @@ export type ElectronAPI = {
   }
   exportDebugLogs: () => Promise<string>
   recordFatalRendererError: (error: FatalRendererError) => Promise<void>
+  /**
+   * A PNG data URL of an HTML page drawn out of sight, with no network. `assets` are the files it names, by the path
+   * they have from the page's own folder (no `..`). `{ ok: false }` when it cannot be drawn, without saying why.
+   */
+  captureArtifact: (input: {
+    html: string
+    width: number
+    assets: Record<string, { mime: string; base64: string }>
+  }) => Promise<{ ok: true; png: string; height: number } | { ok: false }>
 }
