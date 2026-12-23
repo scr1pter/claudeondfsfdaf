@@ -8,9 +8,20 @@ html[data-shell="signature"] [data-slot="session-review-v2-directory-slash"] {
 
 /* A new file has nothing removed to count. */
 html[data-shell="signature"]
-  [data-slot="session-review-v2-file-row"][data-status="added"]
+  :is([data-slot="session-review-v2-file-row"], [data-slot="session-review-v2-next"])[data-status="added"]
   [data-slot="session-review-v2-del"] {
   display: none;
+}
+
+html[data-shell="signature"]
+  [data-slot="session-review-v2-diff-scroll"]
+  [data-slot="session-review-v2-next"] {
+  gap: 10px;
+}
+
+/* The list keeps a little room under its last row, clear of the footer. */
+html[data-shell="signature"] [data-slot="session-review-v2-list"] [data-slot="session-review-v2-files"] {
+  padding-bottom: 12px;
 }
 
 /* The shell's own type, as the rest of the new window sets it and as the board is drawn. Today's panel asks for a
@@ -47,8 +58,21 @@ html[data-shell="signature"]
   [data-component="session-review-v2"]
   [data-slot="session-review-v2-summary-label"]
   > [data-component="select-v2-root"] {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: -6px;
+}
+
+/* The mode button lights up under the pointer and while its menu is open. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary-label"]
+  [data-component="select-v2"][data-appearance="inline"].session-review-v2-mode:not([data-disabled]):is(
+    :hover,
+    [data-expanded]
+  ) {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--vcx-text);
 }
 
 /* The board's line under a snippet is 15px tall. */

@@ -509,6 +509,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
                 <button
                   type="button"
                   data-slot="session-review-v2-next"
+                  data-status={next().status}
                   onClick={() => props.onSelectFile?.(next().file)}
                 >
                   <span data-slot="session-review-v2-next-name">

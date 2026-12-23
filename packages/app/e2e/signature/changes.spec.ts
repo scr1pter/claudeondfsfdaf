@@ -60,3 +60,16 @@ for (const sidebar of [228, 460]) {
     await expect(page.locator('[data-slot="session-review-v2-snippet"]')).toBeInViewport({ ratio: 1 })
   })
 }
+
+test("flag on: a long summary is cut short of the counts in a narrow panel", async ({ page }) => {
+  await open(page, { on: true })
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await page.locator(".session-review-v2-mode").click()
+  await page.getByRole("option", { name: "Branch changes" }).click()
+  const label = page.locator(".session-review-v2-mode")
+  await expect(label).toContainText("on this branch")
+  const counts = page.locator('[data-slot="session-review-v2-summary"] [data-slot="session-review-v2-add"]')
+  const gap = async () => (await counts.boundingBox())!.x - (await label.boundingBox())!.x - (await label.boundingBox())!.width
+  await expect.poll(gap).toBeGreaterThanOrEqual(0)
+})
