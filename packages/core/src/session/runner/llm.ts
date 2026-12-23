@@ -563,13 +563,14 @@ const layer = Layer.effect(
       // it, so only the root begins and ends one: a subagent would otherwise hold an empty run of its own and push
       // a stray finished run into the guard's bounded history.
       const owner = (yield* guard.rootOf(input.sessionID)) === input.sessionID
-      // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps the stopped run's cap
-      // unless a new budget was armed. That drain often starts at once: a prompt admitted during the stopped turn
-      // wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed stays the
-      // owner's in the successor, so research's default caps do not replace it. A run with neither starts under the
-      // user's budget.run.
+      // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps a cap the owner armed for
+      // the stopped run unless a new budget was armed. That drain often starts at once: a prompt admitted during the
+      // stopped turn wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed
+      // stays the owner's in the successor, so research's default caps do not replace it. Any other run starts under
+      // the user's budget.run as it is now, none included.
       const previous = owner ? yield* guard.snapshot(input.sessionID) : undefined
-      if (owner) yield* guard.begin(input.sessionID, yield* ownBudget(), previous?.stopped ? previous : undefined)
+      if (owner)
+        yield* guard.begin(input.sessionID, (yield* ownBudget()) ?? {}, previous?.stopped ? previous : undefined)
       yield* Effect.gen(function* () {
         let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
         let shouldRun = input.force || hasSteer || hasQueue

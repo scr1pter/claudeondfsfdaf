@@ -39,6 +39,7 @@ import { SessionRunner } from "@vectordevai/core/session/runner"
 import * as SessionRunnerLLM from "@vectordevai/core/session/runner/llm"
 import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
+import type { RunBudget } from "@vectordevai/schema/run-budget"
 import { SessionStatusEvent } from "@vectordevai/schema/session-status-event"
 import { ToolRegistry } from "@vectordevai/core/tool/registry"
 import { ApplicationTools } from "@vectordevai/core/tool/application-tools"
@@ -214,14 +215,17 @@ const skillGuidance = Layer.mock(SkillGuidance.Service, {
     ),
 })
 const referenceGuidance = Layer.mock(ReferenceGuidance.Service, { load: () => Effect.succeed(SystemContext.empty) })
+/** The user's budget.run, as Settings has it now. */
+let budgetRun: RunBudget.Info | undefined
 const config = Layer.succeed(
   Config.Service,
   Config.Service.of({
     entries: () =>
-      Effect.succeed([
+      Effect.sync(() => [
         new Config.Document({
           type: "document",
           info: new Config.Info({
+            ...(budgetRun ? { budget: { run: budgetRun } } : {}),
             compaction: new ConfigCompaction.Info({
               buffer: 3_000,
               keep: new ConfigCompaction.Keep({ tokens: 1_000 }),
@@ -5159,6 +5163,44 @@ describe("SessionRunnerLLM", () => {
       expect(next?.stopped).toBeUndefined()
       const db = (yield* Database.Service).db
       expect(yield* SessionInput.hasPending(db, sessionID, "steer")).toBe(false)
+    }),
+  )
+
+  it.effect("starts the run after a stop under the budget.run of now, and keeps a cap armed for the stopped run", () =>
+    Effect.gen(function* () {
+      yield* setup
+      currentModel = pricedModel()
+      const session = yield* SessionV2.Service
+      const guard = yield* SpendGuard.Service
+      // Each prompt costs $0.50, more than the cap it starts under.
+      const ask = (text: string) =>
+        Effect.gen(function* () {
+          response = pricedTurn({ inputTokens: 1_000, outputTokens: 50_000 })
+          yield* session.prompt({ sessionID, prompt: Prompt.make({ text }), resume: false })
+          yield* session.resume(sessionID)
+          return yield* guard.snapshot(sessionID)
+        })
+      yield* Effect.addFinalizer(() => Effect.sync(() => (budgetRun = undefined)))
+
+      budgetRun = { usd: 0.1 }
+      expect(yield* ask("Stops at the cap")).toMatchObject({ budget: { usd: 0.1 }, stopped: { reason: "cap" } })
+      budgetRun = { usd: 0.3, steps: 20 }
+      expect(yield* ask("After raising it")).toMatchObject({
+        budget: { usd: 0.3, steps: 20 },
+        stopped: { reason: "cap" },
+      })
+      budgetRun = { usd: 0.2 }
+      expect((yield* ask("After lowering it"))?.budget).toEqual({ usd: 0.2 })
+      budgetRun = undefined
+      const free = yield* ask("After removing it")
+      expect(free?.budget).toEqual({})
+      expect(free?.stopped).toBeUndefined()
+
+      // A cap armed for the run itself is not the setting's to change.
+      yield* guard.arm(sessionID, { usd: 0.4 })
+      expect(yield* ask("Under a cap of its own")).toMatchObject({ budget: { usd: 0.4 }, stopped: { reason: "cap" } })
+      budgetRun = { usd: 5 }
+      expect((yield* ask("Still under it"))?.budget).toEqual({ usd: 0.4 })
     }),
   )
 
