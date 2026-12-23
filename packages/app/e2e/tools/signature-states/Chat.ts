@@ -17,8 +17,7 @@ const TWEAKS_KEY = "vector.signature.tweaks.v1"
 const APPEARANCE_KEY = "vector.global.dat:shell.appearance"
 // The board's sample values for the sidebar parts with no real feed in a web build (signature/data/sample.ts, dev builds
 // only): the account, the verb counts, Live's review and cloud run, and the Cloud computer's sessions (More.ts). The
-// app draws six verbs and this board five (no On-call, FRAME 14 item 1), so below Automations the app's sidebar sits
-// 30 px lower.
+// app draws five verbs, as this board does: On-call comes after the release. Boards that draw it have six.
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
   account: { name: "You", plan: "Max" },
