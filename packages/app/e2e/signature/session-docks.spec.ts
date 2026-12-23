@@ -341,7 +341,11 @@ test("under a question, a model that zero data retention refuses gets no message
   await page.keyboard.type("Then update the changelog")
   await expect(page.locator('[data-action="prompt-submit"]')).toBeDisabled()
   await page.keyboard.press("Enter")
-  await expect(page.getByText("Zero data retention is on", { exact: true })).toBeVisible()
+  const notice = page.getByText("Zero data retention is on", { exact: true })
+  await expect(notice).toBeVisible()
+  // A notice stands clear of the ask: what is asked and its answers stay in sight.
+  const dock = (await page.getByRole("region", { name: "Question from Vector" }).boundingBox())!
+  await expect.poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(dock.y)
   await expect(app.editor).toHaveText("Then update the changelog")
   await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
   expect(app.posts).toEqual([])
