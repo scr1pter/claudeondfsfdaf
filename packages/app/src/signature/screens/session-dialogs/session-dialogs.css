@@ -127,12 +127,36 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="status"] {
 html[data-shell="signature"] [data-vxs-session-dialog] [data-part="status"] svg {
   color: var(--vxs-ready);
 }
-/* What the board draws as a one-of-two switch, with the one choice there is. */
-html[data-shell="signature"] [data-vxs-session-dialog] [data-part="value"] {
-  font: 400 13px/26px var(--vxs-font-ui);
+/* Whole session or up to a message. */
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] {
+  box-sizing: border-box;
+  display: inline-flex;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] button {
+  height: 22px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+  cursor: default;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] button[aria-checked="true"] {
+  background: var(--vxs-seg-active);
   color: var(--vxs-text);
 }
-html[data-shell="signature"] [data-vxs-session-dialog] [data-part="value"] + [data-part="note"] {
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] button:disabled {
+  opacity: 0.4;
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="scope"] + [data-part="note"] {
   min-height: 16px;
   margin-top: 6px;
 }
@@ -423,13 +447,16 @@ html[data-shell="signature"] [data-vxs-status-popover] [data-part="dot"] {
   border-radius: 50%;
   background: var(--vxs-text-3);
 }
-html[data-shell="signature"] [data-part="dot"][data-tone="ready"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
+html[data-shell="signature"]
+  [data-part="dot"][data-tone="ready"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
   background: var(--vxs-ready);
 }
-html[data-shell="signature"] [data-part="dot"][data-tone="needs"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
+html[data-shell="signature"]
+  [data-part="dot"][data-tone="needs"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
   background: var(--vxs-needs);
 }
-html[data-shell="signature"] [data-part="dot"][data-tone="failed"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
+html[data-shell="signature"]
+  [data-part="dot"][data-tone="failed"]:is([data-vxs-session-dialog] *, [data-vxs-status-popover] *) {
   background: var(--vxs-failed);
 }
 html[data-shell="signature"] [data-vxs-session-dialog] [data-part="destination"] {
@@ -755,7 +782,10 @@ html[data-shell="signature"] [data-tone="working"] [data-part="hands-status"] sv
 html[data-shell="signature"] [data-tone="needs"] [data-part="hands-status"] svg {
   color: var(--vxs-needs);
 }
-html[data-shell="signature"] [data-part="hands"]:is([data-tone="stopped"], [data-tone="done"]) [data-part="hands-status"] svg {
+html[data-shell="signature"]
+  [data-part="hands"]:is([data-tone="stopped"], [data-tone="done"])
+  [data-part="hands-status"]
+  svg {
   color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-part="hands-from"] {

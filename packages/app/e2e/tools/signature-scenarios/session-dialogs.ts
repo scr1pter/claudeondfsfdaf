@@ -58,6 +58,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   repeats?: string[] | "fails"
   /** A public copy that already exists. */
   shared?: boolean
+  /** A server from before a share could end at a message: it answers with the whole session. */
+  wholeOnly?: boolean
   /** Links an earlier release shared: deleting asks to save them first. */
   oldLinks?: string[]
   /** The Vector Hands run the Watch dialog shows, held by the "Recheck keyboard focus" conversation. */
@@ -68,6 +70,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   plugins?: string[]
   /** What the engine says about a plugin that did not start. */
   pluginError?: string
+  /** The last message runs over many screens, with this word on its first and its last line only. */
+  long?: string
 }
 
 const open = projects[0]!
@@ -90,9 +94,12 @@ const ANSWERS = [
   "A finding with no timestamp now counts as missing evidence.",
 ]
 
+const tall = (first: string, word: string) =>
+  [`${first} ${word}`, ...Array.from({ length: 160 }, (_, index) => `Line ${index + 1}`), word].join("\n")
+
 type Item = { info: Record<string, unknown>; parts: Record<string, unknown>[] }
 
-function transcript(items: Item[]): Item[] {
+function transcript(items: Item[], long?: string): Item[] {
   const [user, reply] = items
   if (!user || !reply) return items
   return ASKED.flatMap((asked, index) => {
@@ -109,7 +116,9 @@ function transcript(items: Item[]): Item[] {
     return [
       {
         info: { ...user.info, id: userID, time: { created: time } },
-        parts: asked.text ? [text(`t${index}_user`, userID, asked.text)] : user.parts,
+        parts: asked.text
+          ? [text(`t${index}_user`, userID, long && index === ASKED.length - 1 ? tall(asked.text, long) : asked.text)]
+          : user.parts,
       },
       {
         info: { ...reply.info, id: replyID, parentID: userID, time: { created: time + 500, completed: time + 60_000 } },
@@ -131,6 +140,24 @@ export const archive = {
     parts: [{ type: "text", text: `Message ${index + 1}` }],
   })),
 }
+
+/** The engine's answer for a share that ends at a message: the board's nine messages up to 11:58, then the notice. */
+const archiveUntil = (id: string | null) =>
+  id
+    ? {
+        ...archive,
+        messages: [
+          ...archive.messages.slice(0, 8),
+          { ...archive.messages[8], id, createdAt: at("11:58") },
+          {
+            id: "share-end",
+            role: "notice",
+            createdAt: at("11:58"),
+            parts: [{ type: "text", text: "This shared session ends here." }],
+          },
+        ],
+      }
+    : archive
 
 const hours = (count: number) => new Date(NOW - count * 3_600_000).toISOString()
 const repository = (name: string, when: number, secret = false) => ({
@@ -404,7 +431,7 @@ export default function scenario(options: Options = {}): Scenario {
       pageMessages: (id, limit, before) => {
         if (options.hands && id === holder) return { items: hands(holder, options.hands) }
         const page = messages(id, limit, before) as { items: Item[] }
-        return id === WARN_ID ? { ...page, items: transcript(page.items) } : page
+        return id === WARN_ID ? { ...page, items: transcript(page.items, options.long) } : page
       },
     },
     storage: {
@@ -444,7 +471,14 @@ export default function scenario(options: Options = {}): Scenario {
           : route.fallback(),
       )
       await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) =>
-        data(route) ? json(route, archive) : route.fallback(),
+        data(route)
+          ? json(
+              route,
+              options.wholeOnly
+                ? archive
+                : archiveUntil(new URL(route.request().url()).searchParams.get("untilMessageID")),
+            )
+          : route.fallback(),
       )
       const session = inner.mock.sessions.find((row) => row.id === WARN_ID)
       await page.route(new RegExp(`/session/${WARN_ID}/share(?:\\?|$)`), (route) => {

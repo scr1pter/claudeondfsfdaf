@@ -20,6 +20,7 @@ export function FindBar(props: { onClose: () => void }) {
   const [hits, setHits] = createSignal<Range[]>([])
   const [place, setPlace] = createSignal({ top: 84, right: 16 })
   const before = document.activeElement
+  let bar: HTMLDivElement | undefined
   let input: HTMLInputElement | undefined
   let current: Range | undefined
   let frame = 0
@@ -45,7 +46,7 @@ export function FindBar(props: { onClose: () => void }) {
   const show = (range: Range | undefined) => {
     if (!range) return
     current = range
-    range.startContainer.parentElement?.scrollIntoView({ block: "center" })
+    center(range)
     paint()
   }
   const step = (by: 1 | -1) => {
@@ -120,11 +121,15 @@ export function FindBar(props: { onClose: () => void }) {
     })
   })
   onCleanup(() => {
+    // A reader who went on in the message box stays there.
+    const active = document.activeElement
+    if (active && active !== document.body && !bar?.contains(active)) return
     if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
   })
 
   return (
     <div
+      ref={bar}
       role="search"
       aria-label={language.t("vxs.dialogs.find.title")}
       data-vxs-find
@@ -182,6 +187,26 @@ export function FindBar(props: { onClose: () => void }) {
     </div>
   )
 }
+
+/**
+ * Brings the match itself into the middle of the transcript, and of every box in between that scrolls, such as a long
+ * code block. Its element may be many screens tall.
+ */
+function center(range: Range) {
+  const column = document.querySelector(COLUMN)
+  for (let box = range.startContainer.parentElement; box && box !== column; box = box.parentElement) {
+    const style = getComputedStyle(box)
+    const hit = range.getBoundingClientRect()
+    const view = box.getBoundingClientRect()
+    const beside = hit.left < view.left || hit.right > view.right
+    box.scrollBy({
+      top: scrolls(style.overflowY) ? hit.top + hit.height / 2 - (view.top + view.height / 2) : 0,
+      left: beside && scrolls(style.overflowX) ? hit.left + hit.width / 2 - (view.left + view.width / 2) : 0,
+      behavior: "instant",
+    })
+  }
+}
+const scrolls = (overflow: string) => overflow === "auto" || overflow === "scroll"
 
 /** The board's own 14 px glyphs; the icon set's search and chevrons are drawn in another weight. */
 const Glyph = (props: { d: string }) => (

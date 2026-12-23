@@ -25,7 +25,12 @@ export function createClock(running: () => boolean) {
   return now
 }
 
-export function createHolder(props: { card: HolderCard; run?: () => Part[] | undefined }) {
+export function createHolder(props: {
+  card: HolderCard
+  run?: () => Part[] | undefined
+  /** Stop reaches a holder in another folder too. Today's card asks this folder's server only. */
+  anyFolder?: boolean
+}) {
   const language = useLanguage()
   const sdk = useSDK()
   const sync = useSync()
@@ -56,8 +61,8 @@ export function createHolder(props: { card: HolderCard; run?: () => Part[] | und
   // shows only when that abort fails too.
   const stop = () => {
     const holder = props.card.holder
-    // A holder in another folder is stopped there; one in this folder is the usual request.
-    const elsewhere = holder.directory && holder.directory !== sdk().directory ? { directory: holder.directory } : {}
+    const elsewhere =
+      props.anyFolder && holder.directory && holder.directory !== sdk().directory ? { directory: holder.directory } : {}
     const abort = () => sdk().client.session.abort({ sessionID: holder.sessionID, ...elsewhere })
     run(() =>
       desktop

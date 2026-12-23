@@ -5,7 +5,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
@@ -55,12 +55,15 @@ type CommitMessage = { commitMessage: () => string; setCommitMessage: (value: st
 
 /**
  * Asks before a commit message that repeats what Vector knows about the owner goes out, as the Editor's own commit
- * does. `go` runs at once when the message is clean, or when the owner says to commit it as it is.
+ * does. `go` runs at once when the message is clean, or when the owner says to commit it as it is. A dialog that was
+ * closed meanwhile sends nothing.
  */
 export function createCommitCheck(input: { projectPath: string; message: () => string; go: () => Promise<void> }) {
   const server = useServerSDK()
   const [warned, setWarned] = createSignal<{ message: string; warning: ReturnType<typeof commitWarning> }>()
   const [checking, setChecking] = createSignal(false)
+  const closed = new AbortController()
+  onCleanup(() => closed.abort())
   const submit = async () => {
     if (checking()) return
     const message = input.message().trim()
@@ -70,6 +73,7 @@ export function createCommitCheck(input: { projectPath: string; message: () => s
     setChecking(true)
     const client = server().ensureDirSdkContext(input.projectPath).client
     const answer = await checkCommitMessage(message, (payload) => client.memory.posting.check(payload))
+    if (closed.signal.aborted) return
     setChecking(false)
     // The message was edited while the check ran: what was checked is not what would go out.
     if (message !== input.message().trim()) return
@@ -254,7 +258,8 @@ export function PushForm(props: { source: PushSource }) {
   const check = createCommitCheck({ projectPath: source.projectPath, message: source.commitMessage, go: source.push })
   const [group, setGroup] = createSignal<HTMLDivElement>()
   const busy = () => source.pushing() || check.checking()
-  const none = () => !source.creating() && !source.repos()?.some((repo) => repo.id === source.selected())
+  // One answer for every row: a long list is not searched again for each of them.
+  const none = createMemo(() => !source.creating() && !source.repos()?.some((repo) => repo.id === source.selected()))
   const word = (name: HostWord<VxsKey>) => language.t(pushKey(source.host, name))
 
   return (

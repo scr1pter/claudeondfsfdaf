@@ -4,6 +4,10 @@ import type { Notification } from "@/context/notification"
 
 export type PluginFailure = { plugin: string; message: string; time: number }
 
+/** Whether this is the plugin the configuration names. The engine adds `@latest` to one without a version. */
+export const isPlugin = (failure: PluginFailure, name: string) =>
+  failure.plugin === name || failure.plugin === `${name}@latest`
+
 const FAILURE = /^(?:Failed to (?:install|load) plugin|Plugin) (\S+?)(?: skipped)?: /
 
 /** The failures in this folder since `since`, the last one of each plugin, oldest first. */

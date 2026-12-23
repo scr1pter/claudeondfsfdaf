@@ -21,7 +21,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody } from "@vectordevai/ui/signature/recipes/dialog"
 import { useParams } from "@solidjs/router"
-import { createMemo, For, Index, Match, Show, Switch } from "solid-js"
+import { createMemo, For, Index, Match, mergeProps, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { cardModel, type HolderCard, type QueuedCard } from "@/features/background-tasks/computer-card-model"
@@ -79,7 +79,7 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
   const sync = useSync()
   const params = useParams<{ id?: string }>()
   const computer = useComputerState()
-  const holder = createHolder(props)
+  const holder = createHolder(mergeProps(props, { anyFolder: true }))
   // The open conversation or one of its subagents: then there is no other task to open.
   const elsewhere = () => {
     const open = params.id && sync().session.get(params.id)

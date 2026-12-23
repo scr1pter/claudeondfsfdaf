@@ -7,11 +7,34 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
+import { onCleanup, onMount, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
 
 /** Where the focus goes when what opened the dialog is gone: a menu row closes with its menu. */
 const OPENER = '[data-vxs-part="session-menu-trigger"]'
+
+/**
+ * Keeps the keyboard inside a panel whose content changes. A control that goes away or is disabled while it has the
+ * focus would leave it on the page behind: the panel holds it instead, and gives it back once the control can take it.
+ */
+export function keepFocus(panel: HTMLElement) {
+  let last: HTMLElement | undefined
+  let held = false
+  makeEventListener(panel, "focusin", (event) => {
+    if (event.target === panel || !(event.target instanceof HTMLElement)) return
+    last = event.target
+    held = false
+  })
+  const changed = new MutationObserver(() => {
+    const active = document.activeElement
+    if (active && active !== document.body && !active.matches(":disabled") && !(held && active === panel)) return
+    const target = last?.isConnected && !last.matches(":disabled") ? last : panel
+    held = target === panel
+    target.focus({ preventScroll: true })
+  })
+  changed.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] })
+  onCleanup(() => changed.disconnect())
+}
 
 export function SessionDialog(
   props: ParentProps<{
@@ -59,6 +82,7 @@ export function SessionDialog(
   )
   return (
     <Dialog.Content
+      ref={(el: HTMLElement) => onMount(() => keepFocus(el))}
       data-vxs="dialog"
       data-vxs-session-dialog={props.name}
       data-ready={props.ready === false ? undefined : ""}
@@ -158,7 +182,7 @@ export function RadioMark() {
 }
 
 /**
- * Arrow keys, Home and End in a group of radio rows: the next row is chosen and takes the focus. Rows carry
+ * Arrow keys, Home and End in a group of radios: the next one is chosen and takes the focus. They carry
  * `role="radio"`; `focus: false` leaves the focus where it is, for a search field above the rows.
  */
 export function moveRadio(event: KeyboardEvent, group: HTMLElement | undefined, focus = true) {
@@ -168,8 +192,15 @@ export function moveRadio(event: KeyboardEvent, group: HTMLElement | undefined, 
   const next = {
     ArrowDown: rows[(at + 1) % rows.length],
     ArrowUp: rows[at <= 0 ? rows.length - 1 : at - 1],
-    // In a text field these two move the caret.
-    ...(focus ? { Home: rows[0], End: rows.at(-1) } : {}),
+    // In a text field these move the caret.
+    ...(focus
+      ? {
+          ArrowRight: rows[(at + 1) % rows.length],
+          ArrowLeft: rows[at <= 0 ? rows.length - 1 : at - 1],
+          Home: rows[0],
+          End: rows.at(-1),
+        }
+      : {}),
   }[event.key]
   if (!next) return
   event.preventDefault()

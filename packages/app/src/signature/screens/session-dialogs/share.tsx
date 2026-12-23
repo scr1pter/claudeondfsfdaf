@@ -1,7 +1,8 @@
 // Share publicly… (SessionTools board, overlay=share): what is included, how long the copy lives, then the review and
 // consent today's dialog asks for, then the link. The logic is today's (components/session/share-session.ts).
 //
-// The board's second scope, "Up to this message", is not here: the engine publishes whole sessions only.
+// "This message" is the user's message being read in the transcript, the one the previous and next message keys start
+// from. The engine cuts the copy there; it is a one-time copy, so the review offers no future updates for it.
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Hands } from "@vectordevai/schema/hands"
 import { useDialog } from "@vectordevai/ui/context/dialog"
@@ -19,7 +20,8 @@ import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js
 import { createShareSession } from "@/components/session/share-session"
 import { useLanguage } from "@/context/language"
 import { OffInLocal } from "@/features/local/off-in-local"
-import { Check, CloseButton, SessionDialog } from "./frame"
+import { messageAtCursor } from "@/pages/session/message-cursor"
+import { Check, CloseButton, moveRadio, SessionDialog } from "./frame"
 
 const DAYS = [1, 7, 30]
 
@@ -28,21 +30,41 @@ export function ShareDialog(props: { sessionID: string }) {
   const language = useLanguage()
   const share = createShareSession(props)
   const [reviewing, setReviewing] = createSignal(false)
+  // What the public copy holds is known here when it was made in this dialog, or when it follows the conversation. An
+  // earlier one-time copy may hold something else: its link shows it.
+  const [published, setPublished] = createSignal(false)
+  const [transcript, setTranscript] = createSignal(false)
+  const [choosing, setChoosing] = createSignal(false)
   const included = createUniqueId()
   const expiry = createUniqueId()
   const link = createUniqueId()
   const screenshots = () => language.t("computer.share.includeScreenshots", { name: Hands.NAME })
   const days = (count: number) =>
     language.t(count === 1 ? "vxs.dialogs.share.days.one" : "vxs.dialogs.share.days.other", { count })
-  const count = () => share.state.preview?.messages.length ?? 0
+  // The notice that closes a shorter copy is not one of the conversation's messages.
+  const messages = () => share.state.preview?.messages.filter((message) => message.id !== PublicSession.END_ID) ?? []
+  const count = () => messages().length
+  const clock = (at: number) =>
+    new Date(at).toLocaleTimeString(language.intl(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+  const root = document.querySelector("[data-message-id]")?.closest<HTMLElement>(".scroll-view__viewport")
+  const reading = root ? messageAtCursor(root) : undefined
+  const scopes = [
+    { label: "vxs.dialogs.share.whole", until: undefined, disabled: false },
+    { label: "vxs.dialogs.share.until.label", until: reading, disabled: !reading },
+  ] as const
   const until = (at: number) =>
     language.t("vxs.dialogs.share.until", {
       date: new Date(at).toLocaleDateString(language.intl(), { month: "short", day: "numeric" }),
-      time: new Date(at).toLocaleTimeString(language.intl(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+      time: clock(at),
     })
+  const publish = async () => {
+    await share.publish()
+    setPublished(!!share.state.info)
+  }
   const remove = () => {
     share.setState("confirmUnshare", true)
     setReviewing(false)
+    setTranscript(false)
     void share.unshare()
   }
 
@@ -83,6 +105,29 @@ export function ShareDialog(props: { sessionID: string }) {
                   <VxsButton onClick={() => void share.copy(info().url)}>{language.t("vxs.dialogs.copy")}</VxsButton>
                 </div>
                 <p data-part="note">{language.t("vxs.dialogs.share.removeNote")}</p>
+                <Show when={info().updates || published()}>
+                  <div data-part="included">
+                    <VxsButton
+                      kind="ghost"
+                      size={20}
+                      aria-expanded={transcript()}
+                      onClick={() => {
+                        setTranscript(!transcript())
+                        if (transcript() && info().updates) share.refresh()
+                      }}
+                    >
+                      {language.t(
+                        transcript() ? "vxs.dialogs.share.transcript.hide" : "vxs.dialogs.share.transcript.show",
+                      )}
+                    </VxsButton>
+                    <Show when={transcript()}>
+                      <label for={included} data-part="hidden-label">
+                        {language.t("vxs.dialogs.share.included")}
+                      </label>
+                      <Transcript id={included} value={share.previewText()} />
+                    </Show>
+                  </div>
+                </Show>
               </>
             )}
           </Match>
@@ -106,14 +151,7 @@ export function ShareDialog(props: { sessionID: string }) {
                   {language.t("vxs.dialogs.share.review.refresh")}
                 </VxsButton>
               </div>
-              <textarea
-                id={included}
-                readOnly
-                data-component="vxs-dialog-field"
-                data-mono=""
-                data-part="transcript"
-                value={share.previewText()}
-              />
+              <Transcript id={included} value={share.previewText()} />
               <p data-part="note">{language.t("vxs.dialogs.share.review.attachments")}</p>
             </div>
             <div data-part="checks">
@@ -132,29 +170,31 @@ export function ShareDialog(props: { sessionID: string }) {
                   {screenshots()}
                 </Check>
               </Show>
-              <Check
-                checked={share.state.updates}
-                disabled={share.state.busy}
-                onChange={(value) => share.setState({ updates: value, remember: value && share.state.remember })}
-              >
-                {language.t("vxs.dialogs.share.review.updates")}
-              </Check>
-              <Check
-                checked={share.state.remember}
-                disabled={share.state.busy || !share.state.updates}
-                note={
-                  <Switch>
-                    <Match when={!share.state.updates}>{language.t("vxs.dialogs.share.review.rememberNeeds")}</Match>
-                    <Match when={share.state.remember}>
-                      {language.t("vxs.dialogs.share.review.rememberNote")}{" "}
-                      {language.t("computer.share.automatic", { name: Hands.NAME })}
-                    </Match>
-                  </Switch>
-                }
-                onChange={(value) => share.setState("remember", share.state.updates && value)}
-              >
-                {language.t("vxs.dialogs.share.review.remember")}
-              </Check>
+              <Show when={!share.state.previewUntil}>
+                <Check
+                  checked={share.state.updates}
+                  disabled={share.state.busy}
+                  onChange={(value) => share.setState({ updates: value, remember: value && share.state.remember })}
+                >
+                  {language.t("vxs.dialogs.share.review.updates")}
+                </Check>
+                <Check
+                  checked={share.state.remember}
+                  disabled={share.state.busy || !share.state.updates}
+                  note={
+                    <Switch>
+                      <Match when={!share.state.updates}>{language.t("vxs.dialogs.share.review.rememberNeeds")}</Match>
+                      <Match when={share.state.remember}>
+                        {language.t("vxs.dialogs.share.review.rememberNote")}{" "}
+                        {language.t("computer.share.automatic", { name: Hands.NAME })}
+                      </Match>
+                    </Switch>
+                  }
+                  onChange={(value) => share.setState("remember", share.state.updates && value)}
+                >
+                  {language.t("vxs.dialogs.share.review.remember")}
+                </Check>
+              </Show>
               <Check
                 checked={share.state.acknowledged}
                 disabled={share.state.busy || share.state.loading || !share.state.previewHash || share.state.tooLarge}
@@ -175,20 +215,59 @@ export function ShareDialog(props: { sessionID: string }) {
           </Match>
           <Match when={true}>
             <div>
-              <div data-part="label">{language.t("vxs.dialogs.share.included")}</div>
-              <div data-part="value">{language.t("vxs.dialogs.share.whole")}</div>
+              <div id={included} data-part="label">
+                {language.t("vxs.dialogs.share.included")}
+              </div>
+              <div
+                role="radiogroup"
+                aria-labelledby={included}
+                data-part="scope"
+                onKeyDown={(event) => moveRadio(event, event.currentTarget)}
+              >
+                <For each={scopes}>
+                  {(scope) => (
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={share.state.until === scope.until && !scope.disabled}
+                      disabled={scope.disabled}
+                      tabIndex={share.state.until === scope.until ? 0 : -1}
+                      onClick={() => {
+                        if (share.state.until === scope.until) return
+                        share.setState("until", scope.until)
+                        share.refresh()
+                      }}
+                    >
+                      {language.t(scope.label)}
+                    </button>
+                  )}
+                </For>
+              </div>
               <div data-part="note">
                 <Show
                   when={share.state.preview && !share.state.loading}
                   fallback={
                     <Show when={share.state.loading}>
-                      <span role="status">{language.t("vxs.dialogs.share.preparing")}</span>
+                      <span role="status">
+                        {language.t(
+                          share.state.until ? "vxs.dialogs.share.until.preparing" : "vxs.dialogs.share.preparing",
+                        )}
+                      </span>
                     </Show>
                   }
                 >
-                  {language.t(count() === 1 ? "vxs.dialogs.share.wholeNote.one" : "vxs.dialogs.share.wholeNote.other", {
-                    count: count(),
-                  })}
+                  <Show
+                    when={share.state.previewUntil}
+                    fallback={language.t(
+                      count() === 1 ? "vxs.dialogs.share.wholeNote.one" : "vxs.dialogs.share.wholeNote.other",
+                      { count: count() },
+                    )}
+                  >
+                    {language.t(
+                      count() === 1 ? "vxs.dialogs.share.until.note.one" : "vxs.dialogs.share.until.note.other",
+                      { count: count(), time: clock(messages().at(-1)?.createdAt ?? 0) },
+                    )}
+                  </Show>
                 </Show>
               </div>
             </div>
@@ -196,12 +275,17 @@ export function ShareDialog(props: { sessionID: string }) {
               <div id={expiry} data-part="label">
                 {language.t("vxs.dialogs.share.expiry")}
               </div>
-              <VxsMenu placement="bottom-start" gutter={4}>
-                <VxsMenuTrigger data-component="vxs-dialog-select" aria-labelledby={`${expiry} ${expiry}-value`}>
+              {/* The marks keep Escape for the menu: the dialog stack hears the key first and would close it all. The
+                  trigger has one too, for the moment before the open menu takes the focus. */}
+              <VxsMenu placement="bottom-start" gutter={4} onOpenChange={setChoosing}>
+                <VxsMenuTrigger
+                  data-component="vxs-dialog-select"
+                  data-dialog-keys={choosing() ? "capture" : undefined}
+                  aria-labelledby={`${expiry} ${expiry}-value`}
+                >
                   <span id={`${expiry}-value`}>{days(share.state.days)}</span>
                   <VxsIcon name="chevron-down" size={12} />
                 </VxsMenuTrigger>
-                {/* The mark keeps Escape for the menu: the dialog stack hears the key first and would close it all. */}
                 <VxsMenuContent
                   width={160}
                   label={language.t("vxs.dialogs.share.expiry")}
@@ -281,7 +365,7 @@ export function ShareDialog(props: { sessionID: string }) {
                   !share.state.previewHash ||
                   share.state.tooLarge
                 }
-                onClick={() => void share.publish()}
+                onClick={() => void publish()}
               >
                 {language.t(share.state.busy ? "vxs.dialogs.share.creating" : "vxs.dialogs.share.create")}
               </VxsButton>
@@ -299,3 +383,14 @@ export function ShareDialog(props: { sessionID: string }) {
     </SessionDialog>
   )
 }
+
+const Transcript = (props: { id: string; value: string }) => (
+  <textarea
+    id={props.id}
+    readOnly
+    data-component="vxs-dialog-field"
+    data-mono=""
+    data-part="transcript"
+    value={props.value}
+  />
+)

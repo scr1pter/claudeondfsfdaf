@@ -6,7 +6,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { useMutation } from "@tanstack/solid-query"
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onMount, Show, Switch } from "solid-js"
 import { listServersByHealth, useDefaultServerKey } from "@/components/status-servers"
 import { useSessionHeaderState } from "@/components/session/use-session-header-state"
 import { useGlobal } from "@/context/global"
@@ -21,7 +21,8 @@ import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 import { useHostName } from "../../composer/where-chips"
 import { LiveOrbit } from "../../header/live-popover"
-import { pluginFailures, type PluginFailure } from "./plugin-failures"
+import { keepFocus } from "./frame"
+import { isPlugin, pluginFailures, type PluginFailure } from "./plugin-failures"
 
 type Tab = "servers" | "mcp" | "lsp" | "plugins"
 
@@ -83,13 +84,12 @@ function StatusBody(props: { failures: PluginFailure[]; onDone: () => void }) {
   const sync = useSync()
   const id = createUniqueId()
   const [tab, setTab] = createSignal<Tab>("mcp")
-  const plugins = createMemo(() => [
-    ...new Set([
-      ...(sync().data.config.plugin ?? []).map((item) => (typeof item === "string" ? item : item[0])),
-      ...props.failures.map((item) => item.plugin),
-    ]),
-  ])
-  const failure = (plugin: string) => props.failures.find((item) => item.plugin === plugin)
+  const plugins = createMemo(() => {
+    const configured = (sync().data.config.plugin ?? []).map((item) => (typeof item === "string" ? item : item[0]))
+    const others = props.failures.filter((failure) => !configured.some((name) => isPlugin(failure, name)))
+    return [...new Set([...configured, ...others.map((failure) => failure.plugin)])]
+  })
+  const failure = (plugin: string) => props.failures.find((item) => isPlugin(item, plugin))
   // The board draws three tabs. Plugins, which it does not draw, come fourth for a project that has any.
   const tabs = (): Tab[] => ["servers", "mcp", "lsp", ...(plugins().length ? (["plugins"] as const) : [])]
   const step = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
@@ -108,7 +108,13 @@ function StatusBody(props: { failures: PluginFailure[]; onDone: () => void }) {
   }
   return (
     <>
-      <div role="tablist" aria-label={language.t("status.popover.ariaLabel")} data-part="tabs" onKeyDown={step}>
+      <div
+        ref={(el) => onMount(() => el.parentElement && keepFocus(el.parentElement))}
+        role="tablist"
+        aria-label={language.t("status.popover.ariaLabel")}
+        data-part="tabs"
+        onKeyDown={step}
+      >
         <For each={tabs()}>
           {(item) => (
             <button

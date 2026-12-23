@@ -71,20 +71,24 @@ export function ForkDialog() {
         data-part="fork-list"
         onKeyDown={(event) => moveRadio(event, list)}
       >
-        <For each={shown()} fallback={<div data-part="fork-empty">{language.t("vxs.dialogs.fork.empty")}</div>}>
-          {(message, index) => (
+        {/* By id: the session makes new message objects while it works, and a row that keeps its id keeps the focus. */}
+        <For
+          each={shown().map((message) => message.id)}
+          fallback={<div data-part="fork-empty">{language.t("vxs.dialogs.fork.empty")}</div>}
+        >
+          {(id, index) => (
             <button
               type="button"
               role="radio"
               data-component="vxs-dialog-row"
-              aria-checked={message === chosen()}
-              tabIndex={radioStop(message === chosen(), !chosen(), index())}
-              onClick={() => setPicked(message.id)}
+              aria-checked={id === chosen()?.id}
+              tabIndex={radioStop(id === chosen()?.id, !chosen(), index())}
+              onClick={() => setPicked(id)}
               onDblClick={() => void fork()}
             >
-              <span data-part="text">{message.text}</span>
+              <span data-part="text">{shown()[index()]?.text}</span>
               <span data-part="time">
-                {new Date(message.created).toLocaleTimeString(language.intl(), {
+                {new Date(shown()[index()]?.created ?? 0).toLocaleTimeString(language.intl(), {
                   hour: "2-digit",
                   minute: "2-digit",
                   hourCycle: "h23",

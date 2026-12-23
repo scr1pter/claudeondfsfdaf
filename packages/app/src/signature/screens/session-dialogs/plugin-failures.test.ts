@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Notification } from "@/context/notification"
-import { pluginFailures } from "./plugin-failures"
+import { isPlugin, pluginFailures } from "./plugin-failures"
 
 const failure = (message: string, time: number, directory = "/work/vector"): Notification => ({
   type: "error",
@@ -40,4 +40,12 @@ test("leaves out other folders, earlier runs, other errors and finished turns", 
     { type: "error", directory: "/work/vector", time: 20, viewed: true, error: undefined },
   ]
   expect(pluginFailures(list, "/work/vector", 10)).toEqual([])
+})
+
+test("knows the plugin a configuration names without a version", () => {
+  const [found] = pluginFailures([failure("Failed to install plugin vector-notify@latest: no", 10)], "/work/vector", 0)
+  expect(isPlugin(found!, "vector-notify")).toBe(true)
+  expect(isPlugin(found!, "vector-notify@latest")).toBe(true)
+  expect(isPlugin(found!, "vector-notify@1.2.0")).toBe(false)
+  expect(isPlugin(found!, "vector")).toBe(false)
 })

@@ -87,6 +87,10 @@ test("share: nothing is public before the reader has reviewed it, and removing t
   await share.getByRole("checkbox", { name: "I have reviewed the included content and want to make it public" }).check()
   await create.click()
   await expect(share.getByRole("textbox")).toHaveValue(SHARE_URL)
+  // What was made public can still be read here.
+  await share.getByRole("button", { name: "Show included transcript" }).click()
+  await expect(share.getByRole("textbox", { name: "Included transcript" })).toHaveValue(/Message 14$/)
+  await share.getByRole("button", { name: "Hide included transcript" }).click()
   expect(requests).toHaveLength(1)
   const body = requests[0]!.body as { expiresAt: number; consent: { updates: boolean } }
   expect(Math.round((body.expiresAt - Date.now()) / 86_400_000)).toBe(30)
@@ -95,6 +99,58 @@ test("share: nothing is public before the reader has reviewed it, and removing t
   await share.getByRole("button", { name: "Remove public copy" }).click()
   await expect(share.getByText("All 14 messages, with reasoning and tool output.")).toBeVisible()
   expect(requests.map((request) => request.method)).toEqual(["POST", "DELETE"])
+})
+
+test("share: a copy can end at the message being read, and then never promises updates", async ({ page }) => {
+  await open(page)
+  const requests = sent(page, ["POST"], /\/share$/)
+  const previews: (string | null)[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith("/share/preview")) previews.push(url.searchParams.get("untilMessageID"))
+  })
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  const whole = share.getByRole("radio", { name: "Whole session" })
+  const until = share.getByRole("radio", { name: "Up to this message" })
+  await expect(whole).toBeChecked()
+  await expect(share.getByText("All 14 messages, with reasoning and tool output.")).toBeVisible()
+
+  // The arrow keys move the choice, as in any group of radios.
+  await whole.press("ArrowRight")
+  await expect(until).toBeFocused()
+  await expect(until).toBeChecked()
+  await expect(share.getByText("The 9 messages up to 11:58, with reasoning and tool output.")).toBeVisible()
+  const chosen = previews.at(-1)
+  expect(chosen).toBeTruthy()
+  await expect(page.locator(`[data-message-id="${chosen}"]`).first()).toBeAttached()
+
+  await share.getByRole("button", { name: "Create public copy" }).click()
+  await expect(share.getByText("Included transcript, 9 messages")).toBeVisible()
+  await expect(share.getByRole("textbox")).toHaveValue(/This shared session ends here\.$/)
+  await expect(share.getByRole("checkbox")).toHaveCount(1)
+  await share.getByRole("checkbox", { name: "I have reviewed the included content and want to make it public" }).check()
+  await share.getByRole("button", { name: "Create public copy" }).click()
+  await expect(share.getByRole("textbox")).toHaveValue(SHARE_URL)
+  expect(requests).toHaveLength(1)
+  expect(requests[0]!.body).toMatchObject({ untilMessageID: chosen, consent: { updates: false }, remember: false })
+})
+
+test("share: a server that cannot end a copy at a message is never allowed to share the whole one instead", async ({
+  page,
+}) => {
+  await open(page, { wholeOnly: true })
+  const requests = sent(page, ["POST"], /\/share$/)
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  await expect(share.getByText("All 14 messages, with reasoning and tool output.")).toBeVisible()
+  await share.getByRole("radio", { name: "Up to this message" }).click()
+  await expect(share.getByRole("alert")).toContainText("This server cannot end a share at a message yet.")
+  await expect(share.getByRole("button", { name: "Create public copy" })).toBeDisabled()
+  await share.getByRole("radio", { name: "Whole session" }).click()
+  await expect(share.getByRole("alert")).toHaveCount(0)
+  await expect(share.getByRole("button", { name: "Create public copy" })).toBeEnabled()
+  expect(requests).toEqual([])
 })
 
 test("fork: the newest message is chosen, the search narrows the list and Enter forks", async ({ page }) => {
@@ -122,6 +178,34 @@ test("fork: the newest message is chosen, the search narrows the list and Enter 
   await fork.getByRole("searchbox").fill("nothing like this")
   await expect(fork.getByText("No messages to fork from")).toBeVisible()
   await expect(fork.getByRole("button", { name: "Fork", exact: true })).toBeDisabled()
+})
+
+test("fork: a new session opens with the message in its box, and the list keeps the focus while work goes on", async ({
+  page,
+}) => {
+  await open(page)
+  await page.route(/\/session\/ses_warn\/fork(?:\?|$)/, async (route) => {
+    const session = await page.evaluate(
+      async (url) => (await fetch(url)).json(),
+      new URL("/session/ses_installer", route.request().url()).href,
+    )
+    return route.fulfill({ json: session })
+  })
+  await pick(page, "Fork…")
+  const fork = dialog(page, "fork")
+  const row = fork.getByRole("radio").nth(1)
+  await row.click()
+  await expect(row).toBeFocused()
+  await row.press("ArrowDown")
+  await expect(fork.getByRole("radio").nth(2)).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await expect(row).toBeFocused()
+  await fork.getByRole("button", { name: "Fork", exact: true }).click()
+  await expect(page).toHaveURL(/\/session\/ses_installer/)
+  await expect(fork).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText(
+    "Run the full app test suite and fix what fails.",
+  )
 })
 
 test("/fork opens the same dialog", async ({ page }) => {
@@ -159,6 +243,91 @@ test("push: a message that repeats what Vector knows waits for the person's word
   })
   await push.getByRole("button", { name: "Command log" }).click()
   await expect(push.getByRole("log")).toContainText("git push")
+})
+
+for (const [kind, repeats, close] of [
+  ["clean", undefined, "Escape"],
+  ["one that repeats what Vector knows", [KNOWN], "Close"],
+] as const) {
+  test(`push: nothing goes out once the dialog was closed during the check (${kind})`, async ({ page }) => {
+    await open(page, { github: { state: "repos" }, repeats: repeats && [...repeats] })
+    const checked = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    await page.route(/\/memory\/posting-check(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      checked.resolve()
+      await release.promise
+      return route.fallback()
+    })
+    await pick(page, "Push to GitHub…")
+    const push = dialog(page, "push")
+    await push.getByRole("radio").first().click()
+    await push.getByRole("textbox", { name: "Commit message" }).fill(KNOWN)
+    await push.getByRole("button", { name: "Commit & push" }).click()
+    await checked.promise
+    if (close === "Escape") await page.keyboard.press("Escape")
+    if (close === "Close") await push.locator('[data-slot="close"], [aria-label="Close"]').first().click()
+    await expect(push).toHaveCount(0)
+    const answered = page.waitForResponse(/\/memory\/posting-check/)
+    release.resolve()
+    await answered
+    await page.waitForTimeout(300)
+    expect((await seen(page)).pushed).toEqual([])
+  })
+}
+
+test("push: a check that cannot run says so and holds the push", async ({ page }) => {
+  await open(page, { github: { state: "repos" }, repeats: "fails" })
+  await pick(page, "Push to GitHub…")
+  const push = dialog(page, "push")
+  await push.getByRole("radio").first().click()
+  await push.getByRole("textbox", { name: "Commit message" }).fill("Warn on stale review evidence")
+  await push.getByRole("button", { name: "Commit & push" }).click()
+  const anyway = push.getByRole("button", { name: "Commit anyway" })
+  await expect(anyway).toBeVisible()
+  expect((await seen(page)).pushed).toEqual([])
+  await anyway.click()
+  await expect(push.getByText("Repository is up to date")).toBeVisible()
+  expect((await seen(page)).pushed).toHaveLength(1)
+})
+
+test("a dialog whose content changes under the keyboard keeps it", async ({ page }) => {
+  await open(page, { github: { state: "repos" }, repeats: [KNOWN], oldLinks: OLD_LINKS })
+  const inside = (name: string) =>
+    page.evaluate(
+      (name) =>
+        !!document.activeElement?.closest(`[data-vxs-session-dialog="${name}"]`) &&
+        document.activeElement !== document.body,
+      name,
+    )
+  // The button that starts the review goes away with the first page.
+  await pick(page, "Share publicly…")
+  await dialog(page, "share").getByRole("button", { name: "Create public copy" }).press("Enter")
+  await expect(dialog(page, "share").getByRole("button", { name: "Back" })).toBeVisible()
+  for (const _ of Array.from({ length: 6 })) {
+    expect(await inside("share")).toBe(true)
+    await page.keyboard.press("Tab")
+  }
+  await page.keyboard.press("Escape")
+  await expect(dialog(page, "share")).toHaveCount(0)
+
+  // Commit & push is off while the check runs and while its warning waits.
+  await pick(page, "Push to GitHub…")
+  const push = dialog(page, "push")
+  await push.getByRole("radio").first().click()
+  await push.getByRole("textbox", { name: "Commit message" }).fill(KNOWN)
+  await push.getByRole("button", { name: "Commit & push" }).press("Enter")
+  await expect(push.getByRole("alert")).toContainText(KNOWN)
+  expect(await inside("push")).toBe(true)
+  await push.getByRole("button", { name: "Commit as is" }).press("Enter")
+  await expect(push.getByText("Repository is up to date")).toBeVisible()
+  expect(await inside("push")).toBe(true)
+  await page.keyboard.press("Escape")
+
+  // The same button asks twice: it has the focus again once the links are on show.
+  await pick(page, "Delete…")
+  await dialog(page, "delete").getByRole("button", { name: "Delete session" }).press("Enter")
+  await expect(dialog(page, "delete").getByRole("button", { name: "Delete local session only" })).toBeFocused()
 })
 
 test("push: both hosts are in the palette, and GitLab gets the choice made", async ({ page }) => {
@@ -266,7 +435,9 @@ test("watch: the run's steps, its picture over the window, and the controls", as
     watch.getByText("The agent: Checking that focus moves through every row in Default models."),
   ).toBeVisible()
   await expect(watch.getByRole("listitem")).toHaveCount(5)
-  await expect(watch.getByRole("listitem").nth(1)).toContainText("Clicked “Settings” in Vector Dev")
+  await expect(watch.getByRole("listitem").nth(1)).toContainText("Clicked “Settings”")
+  // One app: its name stands in the heading once, not on every step.
+  await expect(watch.getByRole("listitem").nth(1)).not.toContainText("in Vector Dev")
   await expect(watch.getByRole("listitem").nth(1)).toContainText("0:09")
   await expect(watch.getByRole("listitem").last()).toContainText("now")
 
@@ -384,6 +555,31 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
   expect((await lit()).all).toBe(0)
 })
 
+test("find: a match inside a very long message comes on screen itself", async ({ page }) => {
+  await open(page, { long: "zebra" })
+  const box = page.locator('[data-component="prompt-input"]')
+  await page.keyboard.press("ControlOrMeta+f")
+  const find = page.getByRole("search", { name: "Find in chat" })
+  await find.getByRole("searchbox").fill("zebra")
+  const shown = () =>
+    page.evaluate(() => {
+      const range = [...(CSS.highlights.get("vxs-find-current") ?? [])][0] as Range | undefined
+      const rect = range?.getBoundingClientRect()
+      const chat = document.querySelector("[data-vector-session-conversation]")!.getBoundingClientRect()
+      return !!rect && rect.top >= chat.top && rect.bottom <= chat.bottom
+    })
+  for (const key of ["Enter", "Enter", "Shift+Enter", "Enter"]) {
+    await page.keyboard.press(key)
+    await expect.poll(shown).toBe(true)
+  }
+  // A reader who went on in the message box stays there when the bar closes.
+  await box.click()
+  await page.keyboard.type("next")
+  await page.keyboard.press("Escape")
+  await expect(find).toHaveCount(0)
+  await expect(box).toBeFocused()
+})
+
 test("a narrow window holds every dialog, and the find bar stays in the chat", async ({ page }) => {
   await open(page, { github: { state: "repos" } }, { width: 480 })
   for (const [row, name] of [
@@ -414,6 +610,20 @@ test("flag off: today's dialogs, find bar and header stay", async ({ page }) => 
   await expect(page.getByRole("dialog")).toContainText("Warn on review model evidence")
   await expect(page.locator("[data-vxs-session-dialog]")).toHaveCount(0)
   await page.keyboard.press("Escape")
+  const box = page.locator('[data-component="prompt-input"]')
+  for (const [command, words] of [
+    ["fork", "Run the full app test suite and fix what fails."],
+    ["share", "Included transcript"],
+  ] as const) {
+    await box.click()
+    await page.keyboard.type(`/${command}`)
+    await expect(page.locator(`[data-slash-id="session.${command}"]`).first()).toBeVisible()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog")).toContainText(words, { ignoreCase: true })
+    await expect(page.locator("[data-vxs-session-dialog]")).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  }
   await page.keyboard.press("ControlOrMeta+f")
   await expect(page.getByPlaceholder("Search chat")).toBeFocused()
   await expect(page.locator("[data-vxs-find], [data-vxs-part='header-status']")).toHaveCount(0)
