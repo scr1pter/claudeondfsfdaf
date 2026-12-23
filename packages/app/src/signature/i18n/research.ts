@@ -17,6 +17,8 @@ export const research = {
   "vxs.research.plan.reply.hide": "Hide reply",
   "vxs.research.plan.reply.placeholder": "Tell Vector what to change in this plan",
   "vxs.research.plan.reply.send": "Send reply",
+  "vxs.research.plan.reply.long":
+    "This reply is over 2,000 characters. Shorten it, or send it from the message box below.",
   "vxs.research.plan.start": "Start research",
   "vxs.research.plan.avoids": "Avoids {{sites}}",
   "vxs.research.plan.closed": "Research plan closed. Nothing was searched.",
