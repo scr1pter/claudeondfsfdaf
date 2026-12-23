@@ -66,6 +66,8 @@ export type BoardShot = {
   text?: string
   /** The sidebar's width in the shot, in whole pixels (clip "window" only; undefined when the board draws none). */
   sidebar?: number
+  /** The docked side pane was moved to whole pixels: where it was drawn, and its width after (see pinPane). */
+  pane?: { from: { x: number; width: number }; width: number }
   /** How far the longest scrolling area outside the sidebar still runs past its fold, in pixels (clip "window"). */
   overflow?: number
   /** `dock` was asked for and this board state needed it. */
@@ -143,6 +145,38 @@ function pinSidebar(selector: string) {
   nav.style.display = display
   for (const entry of scrolled) entry.item.scrollTop = entry.top
   return whole
+}
+
+/**
+ * Pins the docked side pane (an `aside` that ends at the window's right edge) to whole pixels. On some boards it shares
+ * the row's spare room and lands between two pixels (Tasks: 320.34 wide from 1199.66), so all its text is drawn a third
+ * of a pixel off, which no app layout repeats. It is only rounded, by less than a pixel: a pane that is a pixel or more
+ * from where the app puts it still is afterwards, and the app's side is never touched. A pane already on whole pixels,
+ * floating, or wrapped below the chat is left alone.
+ */
+export function pinPane(selector: string) {
+  const window = document.querySelector(selector)
+  if (!window) return undefined
+  const edge = window.getBoundingClientRect()
+  const pane = Array.from(window.querySelectorAll<HTMLElement>("aside")).find((item) => {
+    const box = item.getBoundingClientRect()
+    const position = getComputedStyle(item).position
+    return box.height >= 500 && Math.abs(box.right - edge.right) < 1 && position !== "absolute" && position !== "fixed"
+  })
+  if (!pane) return undefined
+  const box = pane.getBoundingClientRect()
+  const whole = Math.round(box.width)
+  if (Math.abs(box.width - whole) < 0.01) return undefined
+  const flex = pane.style.flex
+  pane.style.flex = `0 0 ${whole}px`
+  const after = pane.getBoundingClientRect()
+  // The row gave the pane another place than its own width says: this is no rounding, so it is taken back.
+  if (Math.abs(after.left - box.left) >= 1 || Math.abs(after.top - box.top) >= 1 || Math.abs(after.width - whole) > 0.01) {
+    pane.style.flex = flex
+    return undefined
+  }
+  const round = (value: number) => Math.round(value * 100) / 100
+  return { from: { x: round(box.left - edge.left), width: round(box.width) }, width: whole }
 }
 
 async function act(tab: Page, action: Action) {
@@ -292,8 +326,10 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
       }
       let text: string | undefined
       let sidebar: number | undefined
+      let pane: BoardShot["pane"]
       if (request.clip === "window") {
         sidebar = await tab.evaluate(pinSidebar, WINDOW)
+        pane = await tab.evaluate(pinPane, WINDOW)
         text = await tab.evaluate(pageVisibleText, {
           root: WINDOW,
           masks: request.masks ?? [],
@@ -315,7 +351,7 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
           .evaluate((node) => ((node as HTMLElement).style.visibility = "hidden"))
         await tab.screenshot({ path: wall, animations: "disabled", clip: rect })
       }
-      shots.push({ out: request.out, rect, errors, text, sidebar, wall, overflow, docked })
+      shots.push({ out: request.out, rect, errors, text, sidebar, pane, wall, overflow, docked })
       await tab.close()
     }
     await context.close()
