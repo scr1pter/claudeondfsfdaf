@@ -13,7 +13,7 @@ import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
-import { overrideKeymap } from "./override-keys"
+import { keyStays, overrideKeymap, recordedKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
 
@@ -44,6 +44,7 @@ export function useSignatureCommands() {
     if (command.suspended() || dialog.active) return
     const target = keydownCommand(event, { palette: new Set(), keymap: overrides() })
     if (!target || target === "palette") return
+    if (keyStays(event) && recordedKeys(target, settings.current.keybinds) === undefined) return
     event.preventDefault()
     event.stopImmediatePropagation()
     target.onSelect?.("keybind")

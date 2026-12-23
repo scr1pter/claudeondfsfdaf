@@ -1211,5 +1211,12 @@ export function MonacoCodeEditor(props: {
     paintCursors()
   })
 
-  return <div ref={host} class="vector-neon-editor relative h-full min-h-0 w-full overflow-hidden" />
+  return (
+    <div
+      ref={host}
+      class="vector-neon-editor relative h-full min-h-0 w-full overflow-hidden"
+      data-read-only={props.readOnly ? "" : undefined}
+      data-inline-edit={props.onInlineEdit ? "" : undefined}
+    />
+  )
 }
