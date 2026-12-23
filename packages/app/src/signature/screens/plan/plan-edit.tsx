@@ -4,7 +4,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
-import { createSignal, For, onCleanup, Show } from "solid-js"
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import { CrossGlyph, HandleGlyph, TrashGlyph } from "./plan-glyphs"
 import { dragPlace } from "./plan-model"
@@ -268,6 +268,12 @@ function AddFile(props: {
   onDone(): void
 }) {
   const ctx = useFrameContext()
+  // Closing the field moves the rows below it up, away from under a click that has only begun.
+  let pressed = false
+  const press = (event: PointerEvent) => (pressed = event.type === "pointerdown")
+  const events = ["pointerdown", "pointerup", "pointercancel"] as const
+  onMount(() => events.forEach((name) => window.addEventListener(name, press, true)))
+  onCleanup(() => events.forEach((name) => window.removeEventListener(name, press, true)))
   return (
     <div data-slot="add-file">
       <input
@@ -291,7 +297,15 @@ function AddFile(props: {
         }}
         onBlur={(event) => {
           // Another window took the focus: the person may still be typing.
-          if (document.activeElement !== event.currentTarget) props.onAdd()
+          if (document.activeElement === event.currentTarget) return
+          if (!pressed) return void props.onAdd()
+          const landed = new AbortController()
+          const add = () => {
+            landed.abort()
+            setTimeout(() => props.onAdd())
+          }
+          window.addEventListener("pointerup", add, { signal: landed.signal })
+          window.addEventListener("pointercancel", add, { signal: landed.signal })
         }}
       />
       <Show when={props.path.problem}>

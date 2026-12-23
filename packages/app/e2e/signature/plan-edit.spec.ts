@@ -272,6 +272,20 @@ test("a typed file is added when the field is left, by Enter too, and Escape dro
   await expect(files).toHaveCount(3)
 })
 
+test("a click below an open file field lands, though the field closes and the rows move up", async ({ page }) => {
+  await open(page, { comments: {} })
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await pane(page).getByRole("button", { name: "+ file", exact: true }).first().click()
+  await path(page).fill("src/below.ts")
+  await pane(page).getByRole("button", { name: "Remove step 2", exact: true }).click()
+  await expect(title(page, 2)).toHaveValue(PLAN.steps[2]!.title)
+  await expect(pane(page).locator('[data-step="find"] [data-component="vxs-plan-file"]')).toContainText([
+    "ai-review.ts",
+    "below.ts",
+  ])
+  await expect(path(page)).toHaveCount(0)
+})
+
 test("Save with nothing changed closes the edit and sends nothing", async ({ page }) => {
   const app = await open(page)
   await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
