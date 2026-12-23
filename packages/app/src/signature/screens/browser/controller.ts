@@ -18,6 +18,7 @@ import {
   browserAgentApi,
   type BrowserAgentInput,
   type BrowserAgentTab,
+  isLocalBrowserUrl,
   type BrowserAutomationRun,
 } from "@/features/browser-agent/types"
 import { setOnboardingFlag } from "@/features/onboarding/onboarding-progress"
@@ -81,7 +82,10 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     forward: false,
     loading: false,
     attached: false,
-    covers: 0,
+    /** The browser was closed by hand or by Vector: nothing opens on its own after that. */
+    closed: false,
+    /** What stands over the page now: the pane's own menus, the screenshots, another menu of the app. */
+    covers: {} as Record<string, boolean>,
     film: -1,
   })
   // Kept by id, so a tab the user has focused stays the same element when the list is read again.
@@ -200,7 +204,10 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
       description: typeof error === "string" ? error : error ? formatServerError(error) : undefined,
     })
 
-  const go = (url: string, external: boolean, told: boolean) => {
+  const go = async (url: string, external: boolean, told: boolean) => {
+    // No page can be shown here without the desktop app, so a server's row opens it where it can be seen.
+    if (!api) return void globalThis.window?.open(url, "_blank", "noopener")
+    const count = open().length
     const beside = state.blank && open().length > 0
     batch(() => {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
@@ -208,7 +215,14 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     })
     save(storageKey, url)
     requestAnimationFrame(syncBounds)
-    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external })
+    await send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external })
+      // The desktop holds a new tab to the origin that was asked for, as it holds Vector, and refuses a site's redirect
+      // (google.com to www.google.com). In the tab that is now there the address is the user's own navigation.
+      .then((report) =>
+        beside && external && report?.ok === false && (report.tabs?.length ?? 0) > count
+          ? send({ command: "openUrl", url, allowExternal: true })
+          : report,
+      )
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
       })
@@ -236,11 +250,14 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
 
   // The engine has no pause: taking over stops the run and keeps the page, and "Give back" starts Vector again from
   // the page as the user leaves it.
+  const [taking, setTaking] = createSignal(false)
   const takeOver = async () => {
     const under = turn().user?.id
     if (!under) return false
+    setTaking(true)
     setTakenOver(input.sessionKey, under)
     const stopped = await abort()
+    setTaking(false)
     if (!stopped) setTakenOver(input.sessionKey, undefined)
     return stopped
   }
@@ -249,7 +266,8 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
 
   const [giving, setGiving] = createSignal(false)
   const giveBack = async () => {
-    if (giving()) return
+    // A prompt sent while the run is still being stopped could be stopped with it.
+    if (giving() || taking()) return
     setGiving(true)
     const question = handoff()
     const user = turn().user
@@ -299,15 +317,18 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
       .catch((error: unknown) => failed("vxs.browser.shot.failed", error))
 
   // ---- Life ----
-  const cover = (on: boolean) => setState("covers", (count) => Math.max(0, count + (on ? 1 : -1)))
+  const cover = (what: string, on: boolean) => setState("covers", what, on)
+  const covered = createMemo(() => Object.values(state.covers).some(Boolean))
   const setCovered = (covered: boolean) =>
     void api?.runBrowserAgent({ contextId: "modal", command: "setVisible", visible: !covered }).catch(() => undefined)
   createEffect(
     on(
-      () => state.covers > 0,
-      (covered) => {
-        // An open dialog hides the page itself (layout-new.tsx) and shows it again when it closes.
-        if (covered || !dialog.active) setCovered(covered)
+      () => [covered(), !!dialog.active] as const,
+      ([hidden, modal]) => {
+        // An open dialog hides the page itself (layout-new.tsx) and shows it again when it closes, also over the
+        // screenshots: that has to be said after it.
+        if (!modal) queueMicrotask(() => setCovered(covered()))
+        else if (hidden) setCovered(true)
       },
       { defer: true },
     ),
@@ -322,14 +343,27 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
   })
 
   // The app that is running opens on its own: the page this session showed last, then the one dev server that answers.
+  // Only this computer's own pages: another site opens when the user or Vector asks for it. Each address is opened once,
+  // so a page that was closed, or that the desktop refused, stays closed.
+  let disposed = false
+  const opened = new Set<string>()
+  const openOnce = (url: string) => {
+    if (open().length > 0 || disposed || opened.has(url)) return
+    opened.add(url)
+    void go(url, false, false)
+  }
   const detect = async () => {
-    if (open().length > 0) return
+    if (open().length > 0 || state.closed) return
     const saved = readSaved(storageKey)
     const own = globalThis.location
-    if (saved && URL.canParse(saved) && new URL(saved).origin !== own?.origin && (await probePreviewUrl(saved))) {
-      if (open().length === 0) void go(saved, false, false)
-      return
-    }
+    if (
+      URL.canParse(saved) &&
+      isLocalBrowserUrl(saved) &&
+      new URL(saved).origin !== own?.origin &&
+      !opened.has(saved) &&
+      (await probePreviewUrl(saved))
+    )
+      return openOnce(saved)
     const results = await Promise.all(
       PREVIEW_PROBE_PORTS.filter((port) => String(port) !== own?.port).map(async (port) => ({
         candidate: `http://localhost:${port}`,
@@ -337,25 +371,28 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
       })),
     )
     const hit = selectUnambiguousPreviewUrl(results)
-    if (hit && open().length === 0) void go(hit, false, false)
+    if (hit) openOnce(hit)
   }
 
-  let disposed = false
   const release = () => {
     if (!openPanels.has(input.contextId)) void quiet({ command: "detach" })
   }
+  const attachPage = () =>
+    send({ command: "attach" }).then(
+      () => {
+        // Closed while the attach was in flight: the desktop may have taken the detach first, so detach again.
+        if (disposed) return release()
+        if (state.blank && open().length > 0) return void quiet({ command: "detach" })
+        setState("attached", true)
+        syncBounds()
+      },
+      () => undefined,
+    )
   onMount(() => {
     setOnboardingFlag("preview")
     if (!api) return
     openPanels.set(input.contextId, (openPanels.get(input.contextId) ?? 0) + 1)
-    void send({ command: "attach" })
-      .then(() => {
-        // Closed while the attach was in flight: the desktop may have taken the detach first, so detach again.
-        if (disposed) return release()
-        setState("attached", true)
-        return detect()
-      })
-      .catch(() => undefined)
+    void attachPage().then(detect)
     const stopPage = api.onBrowserAgentPageEvent?.((event) => {
       if (event.contextId !== input.contextId) return
       batch(() => {
@@ -370,7 +407,11 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     // also takes the page's answered dialogs from Vector's next one, so the list is read only when a tab came or went.
     const stopActivity = api.onBrowserAgentActivity?.((event) => {
       if (event.contextId !== input.contextId) return
-      if (event.closed) return setState({ tabs: [], blank: false, back: false, forward: false, loading: false })
+      if (event.closed) {
+        setState({ tabs: [], blank: false, back: false, forward: false, loading: false, attached: false, closed: true })
+        // The desktop forgot this panel with the browser. Without a new attach the next page would open out of sight.
+        return void attachPage()
+      }
       if (event.tabs !== state.tabs.length) return void quiet({ command: "listTabs" })
       if (event.url && !state.attached)
         setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.busy }))
@@ -386,7 +427,7 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
       stopPage?.()
       stopActivity?.()
       stopZoom?.()
-      if (state.covers > 0 && !dialog.active) setCovered(false)
+      if (covered() && !dialog.active) setCovered(false)
       void quiet({ command: "detach" })
     })
   })
@@ -401,12 +442,7 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
           setState("attached", false)
           return void quiet({ command: "detach" })
         }
-        void quiet({ command: "attach" }).then(() => {
-          if (disposed) return release()
-          if (state.blank) return void quiet({ command: "detach" })
-          setState("attached", true)
-          syncBounds()
-        })
+        void attachPage()
       },
       { defer: true },
     ),
@@ -424,11 +460,17 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     requestAnimationFrame(syncBounds)
   })
 
+  const history = async (command: "goBack" | "goForward" | "reload") => {
+    if (await mine()) await quiet({ command })
+  }
+  let opener: Element | null = null
+
   const servers = createDevServers({
     ctx: input.ctx,
-    watch: () => state.covers > 0 || blank(),
+    watch: () => covered() || blank(),
     open: (url) => void mine().then((ok) => (ok ? go(url, false, true) : undefined)),
-    blank,
+    // A server that answers a minute later must not take the page from Vector: its row says so, and the user opens it.
+    ready: () => !!api && blank() && phase() !== "driving",
   })
 
   return {
@@ -468,13 +510,14 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     navigate: async (value: string) => {
       if (await mine()) await go(resolveBrowserAddress(value), true, true)
     },
-    goBack: () => void quiet({ command: "goBack" }),
-    goForward: () => void quiet({ command: "goForward" }),
-    reload: () => void quiet({ command: "reload" }),
+    goBack: () => void history("goBack"),
+    goForward: () => void history("goForward"),
+    reload: () => void history("reload"),
     // Control
     takeOver: () => void takeOver(),
     giveBack: () => void giveBack(),
-    giving,
+    /** The page is changing hands, so it cannot be given back yet. */
+    giving: () => giving() || taking(),
     showAgentTab: () => setState("blank", false),
     stop,
     // Steps
@@ -483,16 +526,21 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     stepTime: time,
     film: () => state.film,
     openFilm: (index: number) => {
-      if (state.film < 0) cover(true)
+      if (state.film < 0) opener = document.activeElement
+      cover("film", true)
       setState("film", index)
     },
     closeFilm: () => {
-      if (state.film >= 0) cover(false)
+      cover("film", false)
       setState("film", -1)
     },
+    /** Back to the step the screenshots were opened from. */
+    leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
     attach,
     screenshot: () => void screenshot(),
     cover,
+    /** Where the page is drawn, for what must know whether it lies over it. */
+    viewport,
     servers,
   }
 }

@@ -119,6 +119,7 @@ describe("steps", () => {
       turn(
         done("a", { action: "open_url", url: "http://localhost:4321/" }, { url: "http://localhost:4321/" }),
         done("b", { action: "click", selector: "#pay" }, { title: "Not done" }),
+        done("e", { action: "screenshot" }, { title: "No screenshot" }),
         tool("c", { status: "error", input: { action: "click" }, error: "aborted", time: { start: START, end: START } }),
         running("d", { action: "open_tab", url: "https://vectordev.ai/" }),
       ),

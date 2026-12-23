@@ -138,7 +138,7 @@ function targetOf(part: ToolPart, before: readonly ToolPart[]) {
 /** A call that ended without doing what it was asked: refused, failed, or stopped with the run. */
 function undone(part: ToolPart) {
   if (part.state.status === "error" || part.state.status === "pending") return true
-  return part.state.status === "completed" && /^Not /.test(part.state.title)
+  return part.state.status === "completed" && /^(Not |No screenshot)/.test(part.state.title)
 }
 
 function whereOf(part: ToolPart) {

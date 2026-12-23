@@ -21,5 +21,9 @@ export const setBrowserView = (key: string, view: BrowserViewMode) =>
 
 /** Servers started here, by directory and script: the terminal tab each runs in. */
 const [started, setStarted] = createStore<Record<string, string | undefined>>({})
+/** When each start was asked for, and whether its page opens here once it answers. A session switch must not lose it. */
+const [begun, setBegun] = createStore<Record<string, { at: number; open: boolean } | undefined>>({})
+export const beginningServer = (key: string) => begun[key]
+export const setBeginningServer = (key: string, start: { at: number; open: boolean } | undefined) => setBegun(key, start)
 export const startedServer = (key: string) => started[key]
 export const setStartedServer = (key: string, terminal: string | undefined) => setStarted(key, terminal)

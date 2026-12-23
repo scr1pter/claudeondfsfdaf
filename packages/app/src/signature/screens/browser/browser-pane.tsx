@@ -63,13 +63,72 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
     sessionKey: props.sessionKey,
   })
   let section: HTMLElement | undefined
-  // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing.
+  // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The closing
+  // menu holds the focus for a moment after this pane is drawn, so it is looked at again until something has it.
   onMount(() => {
-    const frame = requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return
-      section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+    const looks = [0, 100, 250].map((after) =>
+      setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return
+        section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+      }, after),
+    )
+    onCleanup(() => looks.forEach(clearTimeout))
+  })
+  // Taking over, giving back, stopping and closing a tab remove the button that was pressed: the focus goes to what
+  // took its place, or to the front tab.
+  let pressed: Element | null = null
+  let inRun = false
+  // In the capture phase: by the time the click has bubbled up, the button may be out of the page.
+  onMount(() =>
+    section?.addEventListener(
+      "click",
+      (event) => {
+        pressed = event.target instanceof Element ? event.target.closest("button") : null
+        inRun = !!pressed?.closest('[data-vxs-part="browser-run"]')
+      },
+      { capture: true },
+    ),
+  )
+  createEffect(
+    on(
+      [browser.phase, browser.blank, () => browser.tabs().length, browser.giving],
+      () => {
+        const frame = requestAnimationFrame(() => {
+          if (!pressed || pressed.isConnected || document.activeElement !== document.body) return
+          const next = inRun
+            ? section?.querySelector<HTMLButtonElement>('[data-vxs-part="browser-run"] button')
+            : undefined
+          // It takes the focus once it can be pressed: this runs again then.
+          if (next?.disabled) return
+          const target = next ?? section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+          target?.focus({ preventScroll: true })
+          pressed = null
+        })
+        onCleanup(() => cancelAnimationFrame(frame))
+      },
+      { defer: true },
+    ),
+  )
+  onMount(() => {
+    if (!browser.desktop) return
+    // Menus and popovers of the rest of the app (the header's Panels menu lies over this panel) would open under the
+    // page. Each is a child of the body for as long as it is open.
+    const look = () => {
+      const page = browser.viewport()?.getBoundingClientRect()
+      if (!page) return
+      const over = [...document.querySelectorAll("body > * [data-popper-positioner], body > [data-popper-positioner]")]
+        .filter((node) => !node.querySelector('[role="tooltip"]'))
+        .map((node) => node.getBoundingClientRect())
+        .some((box) => box.width > 0 && box.right > page.left && box.left < page.right && box.bottom > page.top && box.top < page.bottom)
+      browser.cover("other", over)
+    }
+    // A popover is placed a moment after it is added.
+    const observer = new MutationObserver(() => {
+      requestAnimationFrame(look)
+      setTimeout(look, 120)
     })
-    onCleanup(() => cancelAnimationFrame(frame))
+    observer.observe(document.body, { childList: true })
+    onCleanup(() => observer.disconnect())
   })
   return (
     <section ref={section} data-vxs-browser data-phase={browser.phase()} aria-label={browser.t("vxs.browser.label")}>
@@ -122,13 +181,8 @@ function TabRow(props: { browser: BrowserController; onClose(): void }) {
   const t = props.browser.t
   const [servers, setServers] = createSignal(false)
   const [menu, setMenu] = createSignal(false)
-  createEffect(
-    on(
-      () => servers() || menu(),
-      (open) => props.browser.cover(open),
-      { defer: true },
-    ),
-  )
+  createEffect(on(servers, (open) => props.browser.cover("servers", open), { defer: true }))
+  createEffect(on(menu, (open) => props.browser.cover("menu", open), { defer: true }))
   const several = () => props.browser.tabs().length + (props.browser.showBlank() ? 1 : 0) > 1
 
   // A narrow panel can cut the front tab down to a letter: the row then scrolls to it. A tab that shows half of itself
@@ -218,7 +272,11 @@ function TabRow(props: { browser: BrowserController; onClose(): void }) {
             <div data-slot="heading">{t("vxs.browser.servers.in", { project: props.browser.project() })}</div>
             <For
               each={props.browser.servers.rows()}
-              fallback={<div data-slot="none">{t("vxs.browser.servers.none")}</div>}
+              fallback={
+                <Show when={!props.browser.servers.loading()}>
+                  <div data-slot="none">{t("vxs.browser.servers.none")}</div>
+                </Show>
+              }
             >
               {(server) => <ServerRow browser={props.browser} server={server} onOpen={() => setServers(false)} />}
             </For>
@@ -430,6 +488,7 @@ function Address(props: { browser: BrowserController }) {
           placeholder={t("vxs.browser.address.placeholder")}
           spellcheck={false}
           autocomplete="off"
+          disabled={!props.browser.desktop}
           value={value()}
           onFocus={(event) => event.currentTarget.select()}
           onInput={(event) => setDraft(event.currentTarget.value)}
@@ -552,6 +611,11 @@ function BlankPage(props: { browser: BrowserController }) {
             {(server) => <ServerRow card browser={props.browser} server={server} />}
           </For>
         </div>
+        <Show when={!props.browser.desktop}>
+          <div data-slot="wait">
+            <span>{t("vxs.browser.desktopOnly")}</span>
+          </div>
+        </Show>
       </Show>
     </div>
   )
@@ -565,7 +629,8 @@ function ServerRow(props: { browser: BrowserController; server: Server; card?: b
     const opens = props.card || props.browser.blank()
     if (status === "starting")
       return { label: t("vxs.browser.servers.startingNamed", { name: name() }), glyph: "spin", run: () => {} }
-    if (status === "running" && props.server.ours() && !props.card)
+    // Also one that never answered: it still runs in its terminal tab.
+    if (props.server.ours() && (status === "stopped" || !props.card))
       return { label: t("vxs.browser.servers.stop", { name: name() }), glyph: "stop", run: props.server.stop }
     if (status === "running")
       return {
@@ -584,6 +649,11 @@ function ServerRow(props: { browser: BrowserController; server: Server; card?: b
       run: () => props.server.start(opens),
     }
   }
+  // Any program can hold the port, so only a server started here is said to run.
+  const answering = () =>
+    props.server.ours()
+      ? t("vxs.browser.servers.running")
+      : t("vxs.browser.servers.answering", { address: props.server.address })
   return (
     <div data-slot="server">
       <span data-slot="glyph">
@@ -597,7 +667,7 @@ function ServerRow(props: { browser: BrowserController; server: Server; card?: b
         </span>
       </Show>
       <Show when={props.server.status() === "running"}>
-        <span role="img" data-slot="running" aria-label={t("vxs.browser.servers.running")} title={t("vxs.browser.servers.running")} />
+        <span role="img" data-slot="running" aria-label={answering()} title={answering()} />
       </Show>
       <span data-slot="port">{props.server.port}</span>
       <button

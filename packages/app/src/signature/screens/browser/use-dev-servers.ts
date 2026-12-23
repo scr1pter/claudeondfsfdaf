@@ -7,7 +7,7 @@ import { useTerminal } from "@/context/terminal"
 import { probePreviewUrl } from "@/pages/session/preview-panel"
 import { showToast } from "@/utils/toast"
 import type { PanelContext } from "../../registry/context"
-import { setStartedServer, startedServer } from "./control-store"
+import { beginningServer, setBeginningServer, setStartedServer, startedServer } from "./control-store"
 import { devServers, packageManager, type DevServer } from "./dev-servers"
 
 const POLL_MS = 1_000
@@ -18,14 +18,13 @@ export function createDevServers(input: {
   /** The rows are on screen, so their dots must be right. */
   watch(): boolean
   open(url: string): void
-  blank(): boolean
+  /** The page may open here by itself once its server answers. */
+  ready(): boolean
 }) {
   const sdk = useSDK()
   const terminal = useTerminal()
   const [state, setState] = createStore({
     up: {} as Record<string, boolean>,
-    /** When each start was asked for, and whether its page opens here once it answers. */
-    starting: {} as Record<string, { at: number; open: boolean } | undefined>,
   })
   const [project] = createResource(
     () => sdk().directory,
@@ -48,15 +47,15 @@ export function createDevServers(input: {
       void probePreviewUrl(`http://${address(server)}`).then((up) => {
         const id = key(server)
         setState("up", id, up)
-        const begun = state.starting[id]
+        const begun = beginningServer(id)
         if (!begun) return
         if (up) {
-          setState("starting", id, undefined)
-          if (begun.open && input.blank()) input.open(`http://${address(server)}`)
+          setBeginningServer(id, undefined)
+          if (begun.open && input.ready()) input.open(`http://${address(server)}`)
           return
         }
         if (Date.now() - begun.at < SLOW_MS) return
-        setState("starting", id, undefined)
+        setBeginningServer(id, undefined)
         showToast({
           title: input.ctx.t("vxs.browser.servers.slow", { name: server.name }),
           description: input.ctx.t("vxs.browser.servers.slow.detail"),
@@ -65,16 +64,19 @@ export function createDevServers(input: {
     })
   createEffect(() => {
     if (list().length === 0) return
-    if (!input.watch() && !Object.values(state.starting).some(Boolean)) return
+    if (!input.watch() && !list().some((server) => beginningServer(key(server)))) return
     check()
     const timer = setInterval(check, POLL_MS)
     onCleanup(() => clearInterval(timer))
   })
 
+  const notStarted = (server: DevServer) =>
+    showToast({ variant: "error", title: input.ctx.t("vxs.browser.servers.startFailed", { name: server.name }) })
+
   const start = async (server: DevServer, open: boolean) => {
     const id = key(server)
-    if (state.starting[id]) return
-    setState("starting", id, { at: Date.now(), open })
+    if (beginningServer(id) || startedServer(id)) return
+    setBeginningServer(id, { at: Date.now(), open })
     const tab = await terminal.run(
       {
         title: server.name,
@@ -83,13 +85,16 @@ export function createDevServers(input: {
         cwd: sdk().directory,
       },
       () => {
+        // It ended before it ever answered, and nobody stopped it.
+        const failed = !!beginningServer(id)
         setStartedServer(id, undefined)
-        setState("starting", id, undefined)
+        setBeginningServer(id, undefined)
+        if (failed) notStarted(server)
       },
     )
     if (tab) return setStartedServer(id, tab)
-    setState("starting", id, undefined)
-    showToast({ variant: "error", title: input.ctx.t("vxs.browser.servers.startFailed", { name: server.name }) })
+    setBeginningServer(id, undefined)
+    notStarted(server)
   }
 
   return {
@@ -100,7 +105,7 @@ export function createDevServers(input: {
           name: server.name,
           port: `:${server.port}`,
           address: address(server),
-          status: () => (state.starting[id] ? "starting" : state.up[id] ? "running" : "stopped"),
+          status: () => (beginningServer(id) ? "starting" : state.up[id] ? "running" : "stopped"),
           /** Started from here, so it can be stopped from here. */
           ours: () => !!startedServer(id),
           start: (open: boolean) => void start(server, open),
@@ -108,6 +113,7 @@ export function createDevServers(input: {
             const tab = startedServer(id)
             if (!tab) return
             setStartedServer(id, undefined)
+            setBeginningServer(id, undefined)
             void terminal.close(tab).then(check)
           },
           open: () => input.open(`http://${address(server)}`),

@@ -33,6 +33,10 @@ export function BrowserFilm(props: { browser: BrowserController }) {
               aria-label={t("vxs.browser.film")}
               aria-labelledby=""
               style={place()}
+              onCloseAutoFocus={(event: Event) => {
+                event.preventDefault()
+                props.browser.leaveFilm()
+              }}
               onKeyDown={(event: KeyboardEvent) => {
                 if (event.key === "ArrowLeft") move(-1)
                 if (event.key === "ArrowRight") move(1)

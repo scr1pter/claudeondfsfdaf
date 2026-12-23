@@ -4,7 +4,7 @@
 // Run: bunx playwright test e2e/signature/browser.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import scenario, { REDIRECTS, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
 import { seedSignature } from "./flag"
 
 type FakeDesktop = {
@@ -89,6 +89,8 @@ test("taking over stops the run once and keeps the page; giving back sends Vecto
   await expect.poll(() => posts(/\/abort$/).length).toBe(1)
   expect((await view(page)).shown).toBe(true)
   await expect(steps(page).getByRole("note")).toBeVisible()
+  // The button that was pressed is gone; the one in its place has the focus.
+  await expect(run(page).getByRole("button", { name: "Give back" })).toBeFocused()
   await run(page).getByRole("button", { name: "Give back" }).click()
   await expect.poll(() => posts(/\/prompt_async$/).length).toBe(1)
   expect(posts(/\/prompt_async$/)[0]!.postDataJSON()).toMatchObject({
@@ -155,6 +157,85 @@ test("the page steps aside for a menu and for the screenshots, and comes back", 
   await page.keyboard.press("Escape")
   await expect(film).toHaveCount(0)
   await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await expect(steps(page).getByRole("button", { name: /^Step 1:/ })).toBeFocused()
+})
+
+test("the header's Panels menu is not left under the page", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await expect(page.locator("[data-vxs-panels-menu]")).toBeVisible()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await page.keyboard.press("Escape")
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("the palette closed over the screenshots does not bring the page back over them", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await steps(page).getByRole("button", { name: /^Step 1:/ }).click()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  // By attribute: the one below is hidden from the accessibility tree while another is open.
+  const dialogs = page.locator('[role="dialog"]')
+  await expect(dialogs).toHaveCount(1)
+  await page.keyboard.press("Control+k")
+  await expect(dialogs).toHaveCount(2)
+  await page.keyboard.press("Escape")
+  await expect(dialogs).toHaveCount(1)
+  // The app shows the page again when a dialog closes; this pane then hides it again.
+  await expect
+    .poll(async () => (await sent(page, "setVisible")).slice(-2).map((item) => item.visible))
+    .toEqual([true, false])
+  await expect(page.locator("[data-vxs-browser-film]")).toBeVisible()
+})
+
+test("a page opened after Vector closed the browser is in the panel", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await agent(page, { command: "closeTab", tabId: "tab_1" })
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toBeVisible()
+  await expect.poll(() => sent(page, "attach").then((list) => list.length)).toBe(2)
+  // The dev server still answers: a page that was closed stays closed.
+  await page.waitForTimeout(3_000)
+  expect(await sent(page, "openUrl")).toHaveLength(0)
+  await agent(page, { command: "openUrl", url: "http://localhost:4321/codium" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("only this computer's pages open again on their own", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false })
+  // The key the app itself saves the page under.
+  const key = await page.waitForFunction(() =>
+    Object.keys(localStorage).find((name) => name.startsWith("vector.preview.url.v1:")),
+  )
+  const reopen = async (url: string) => {
+    // A new start of the app: its browser has no page yet.
+    await page.addInitScript(
+      (input) => {
+        localStorage.setItem(input.key, input.url)
+        const desktop = (window as unknown as { __browser: FakeDesktop }).__browser
+        desktop.agent({ command: "closeTab", tabId: "tab_1" })
+      },
+      { key: (await key.jsonValue())!, url },
+    )
+    await page.reload()
+    await expect(browser(page)).toBeVisible()
+  }
+  await reopen("https://vectordev.ai/docs/browser")
+  // Two rounds of looking for a page to open.
+  await page.waitForTimeout(5_500)
+  expect((await sent(page, "openUrl")).filter((item) => item.url?.includes("vectordev.ai"))).toHaveLength(0)
+  await reopen("http://localhost:4321/codium")
+  await expect.poll(() => sent(page, "openUrl")).toMatchObject([{ url: "http://localhost:4321/codium" }])
+})
+
+test("an address that redirects to another site still opens in a new tab", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false })
+  await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
+  const address = browser(page).getByRole("textbox", { name: "Browser address" })
+  await address.fill(REDIRECTS)
+  await address.press("Enter")
+  await expect.poll(() => sent(page, "openUrl")).toMatchObject([{ url: REDIRECTS, allowExternal: true }])
+  await expect(browser(page).getByRole("tab", { name: /redirects.test/ })).toHaveAttribute("aria-selected", "true")
 })
 
 test("a step's picture goes into the chat", async ({ page }) => {
@@ -191,15 +272,25 @@ test("the project's dev server starts from the empty page and opens once it answ
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
-test("Browser picked from the strip's + by keyboard takes the focus the strip had", async ({ page }) => {
+test("Browser picked from the strip's + by keyboard leaves the focus on a control in view", async ({ page }) => {
   await open(page, { browser: "idle", pane: "Context" })
+  await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
   await page.locator('#review-panel [data-vxs-part="panel-add"]').focus()
   await page.keyboard.press("Enter")
-  await page.getByRole("menuitemradio", { name: "Browser" }).focus()
+  const row = page.getByRole("menuitemradio", { name: "Browser" })
+  await expect(page.getByRole("menuitemradio").first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(row).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(browser(page)).toBeVisible()
+  await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
   await expect
-    .poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-browser]")))
+    .poll(() =>
+      page.evaluate(() => {
+        const on = document.activeElement
+        return on instanceof HTMLButtonElement && on.checkVisibility() && on.getAttribute("role") !== "menuitemradio"
+      }),
+    )
     .toBe(true)
 })
 
@@ -210,7 +301,9 @@ test("a waiting ask names the site and leads to its prompt", async ({ page }) =>
   // The call that waits is not told as something Vector did.
   await expect(steps(page).getByRole("listitem")).toHaveCount(5)
   await run(page).getByRole("button", { name: "Review" }).click()
-  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-component="session-prompt-dock"]'))).toBe(true)
+  await expect
+    .poll(() => page.evaluate(() => !!document.activeElement?.matches('[data-component="dock-prompt"][data-kind="permission"] button')))
+    .toBe(true)
 })
 
 test("Vector closing the browser empties the panel, and closing the panel gives the page back", async ({ page }) => {

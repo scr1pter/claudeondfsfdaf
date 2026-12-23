@@ -14,6 +14,8 @@ export const TABLET_ID = "ses_tablet"
 export const DEV_SERVER = "http://localhost:4321"
 const CODIUM = `${DEV_SERVER}/codium`
 const DOCS = "https://vectordev.ai/docs/browser"
+/** A site that sends its visitors on to another origin. Never opened: the stand-in only knows its address. */
+export const REDIRECTS = "https://redirects.test/"
 const SITE = projects.find((item) => item.id === "proj_site")!
 
 export type BrowserState = "empty" | "idle" | "driving" | "control" | "waiting"
@@ -31,6 +33,7 @@ export type FakeCommand = {
   url?: string
   tabId?: string
   visible?: boolean
+  allowExternal?: boolean
   bounds?: { x: number; y: number; width: number; height: number }
 }
 
@@ -217,7 +220,7 @@ const openTabs = (state: BrowserState, both: boolean): FakeTab[] => {
 // ---- The desktop ----
 
 /** Runs in the page before the app: `window.api`'s browser half, over an element that stands in for the native view. */
-function fakeDesktop(seed: { context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
+function fakeDesktop(seed: { redirects: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
   type Listener<T> = (event: T) => void
   const pageListeners = new Set<Listener<unknown>>()
   const activityListeners = new Set<Listener<unknown>>()
@@ -281,25 +284,38 @@ function fakeDesktop(seed: { context: string; tabs: FakeTab[]; active: string; p
     }
     if (input.command === "detach") now.attached = false
     if (input.command === "setVisible") now.visible = input.visible !== false
-    if (input.command === "setBounds" && input.bounds) {
+    if (input.command === "setBounds" && input.bounds && now.attached) {
       const { x, y, width, height } = input.bounds
       Object.assign(view().style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` })
     }
-    if (input.command === "openUrl" && input.url)
-      now.tabs = now.tabs.map((tab) => (tab.id === now.active ? { ...tab, url: input.url!, title: "" } : tab))
-    if (input.command === "openTab" && input.url) {
+    // As the desktop: another site only when it is allowed, and a new tab stays on the origin it was asked for.
+    const refused =
+      !!input.url &&
+      !["localhost", "127.0.0.1"].includes(new URL(input.url).hostname) &&
+      !input.allowExternal
+    const redirects = input.command === "openTab" && input.url === seed.redirects
+    if (input.command === "openUrl" && now.tabs.length === 0) {
       now.active = `tab_${now.next++}`
-      now.tabs = [...now.tabs, { id: now.active, url: input.url, title: "" }]
+      now.tabs = [{ id: now.active, url: "", title: "" }]
+    }
+    if (input.command === "openUrl" && input.url && !refused)
+      now.tabs = now.tabs.map((tab) => (tab.id === now.active ? { ...tab, url: input.url!, title: "" } : tab))
+    if (input.command === "openTab" && input.url && !refused) {
+      now.active = `tab_${now.next++}`
+      now.tabs = [...now.tabs, { id: now.active, url: redirects ? "" : input.url, title: "" }]
     }
     if (input.command === "switchTab" && input.tabId) now.active = input.tabId
     if (input.command === "closeTab") {
       now.tabs = now.tabs.filter((tab) => tab.id !== input.tabId)
       if (!front()) now.active = now.tabs.at(-1)?.id ?? ""
+      // With its last tab the browser is gone, and with it the panel it was drawn in.
+      if (now.tabs.length === 0) now.attached = false
     }
     draw()
-    if (["attach", "openUrl", "openTab", "switchTab", "closeTab", "reload"].includes(input.command ?? ""))
+    if (["attach", "openUrl", "openTab", "switchTab", "closeTab", "reload"].includes(input.command ?? "") && !refused)
       // Told a moment later, as over IPC.
       setTimeout(tell, 0)
+    return !refused && !redirects
   }
   Object.assign(window, {
     __browser: {
@@ -315,10 +331,10 @@ function fakeDesktop(seed: { context: string; tabs: FakeTab[]; active: string; p
       ...(window as { api?: object }).api,
       runBrowserAgent: async (input: FakeCommand) => {
         sent.push(input)
-        act(input)
+        const ok = act(input)
         const tab = front()
         return {
-          ok: true,
+          ok,
           finalUrl: tab?.url ?? "",
           url: tab?.url ?? "",
           title: tab?.title ?? "",
@@ -432,6 +448,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
         return url.origin === DEV_SERVER && server.up ? route.fulfill({ status: 200, body: "" }) : route.abort()
       })
       await page.addInitScript(fakeDesktop, {
+        redirects: REDIRECTS,
         context: TABLET_ID,
         tabs,
         active: (state === "idle" ? tabs[0] : tabs.at(-1))?.id ?? "",
