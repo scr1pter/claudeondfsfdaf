@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import path from "node:path"
 import nodeFs from "node:fs/promises"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, type Duration, Effect, Exit } from "effect"
 import { systemError } from "effect/PlatformError"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -553,6 +553,78 @@ it.live("does not overwrite active Vector settings or import unrelated and crede
   }),
 )
 
+// Root reads every file, so only the emulated denial says anything there.
+for (const permissionMode of process.platform === "win32" || process.getuid?.() === 0
+  ? ["denied"]
+  : ["posix", "denied"]) {
+  it.live(
+    `a Vector file that cannot be read stops the import, also where nothing else is found (${permissionMode})`,
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tmpdirScoped()
+        const fs = yield* FSUtil.Service
+        const permissions = readPermissions(fs, permissionMode === "denied")
+        for (const [name, files] of [
+          ["json", ["vector.json"]],
+          ["jsonc", ["vector.jsonc"]],
+          ["beside", ["vector.json", "tsconfig.json"]],
+        ] as const) {
+          const directory = path.join(root, name)
+          for (const file of files)
+            yield* fs.writeWithDirs(path.join(directory, file), '{"permission":{"bash":"deny"}}')
+          const input = {
+            directory,
+            worktree: directory,
+            home: path.join(root, "home"),
+            global: path.join(root, "global"),
+          }
+          const discover = ConfigMigration.discover(input).pipe(Effect.provideService(FSUtil.Service, permissions.fs))
+          expect(yield* discover).toEqual([])
+          yield* permissions.change(path.join(directory, files[0]), 0o000)
+          const exit = yield* discover.pipe(Effect.exit)
+          expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : `${name} opened`).toContain("PermissionDenied")
+        }
+      }),
+  )
+}
+
+it.live("only a folder that holds settings to import waits for another process that is importing them", () =>
+  Effect.gen(function* () {
+    const root = yield* tmpdirScoped()
+    const fs = yield* FSUtil.Service
+    const flock = yield* EffectFlock.Service
+    const settings = '{"permission":{"bash":"deny"}}'
+    // What an import answers within the limit while another one holds the folder's lock.
+    const wait = (name: string, files: Record<string, string>, limit: Duration.Input) =>
+      Effect.gen(function* () {
+        const directory = path.join(root, name)
+        yield* fs.ensureDir(directory)
+        for (const [file, text] of Object.entries(files)) yield* fs.writeFileString(path.join(directory, file), text)
+        return yield* flock.withLock(
+          ConfigMigration.run(directory).pipe(
+            Effect.map((imported) => imported?.sources ?? "nothing"),
+            Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.succeed("still waiting") }),
+          ),
+          `config-import:${directory}:false`,
+        )
+      })
+    const never = { "package.json": settings, "auth.json": settings, "a.local.json": settings, a: settings }
+    const other = { "tsconfig.json": '{"compilerOptions":{"strict":true}}', "data.json": "[1]", "broken.json": "{" }
+    expect(yield* wait("empty", {}, "4 seconds")).toBe("nothing")
+    expect(yield* wait("project", { ...never, ...other }, "4 seconds")).toBe("nothing")
+    expect(yield* wait("current", { "vector.json": settings, "config.json": settings }, "4 seconds")).toBe("nothing")
+    expect(yield* wait("earlier", { ...never, ...other, "config.json": settings }, "200 millis")).toBe("still waiting")
+    // All of these see the settings before any of them has the lock, and only the first to have it imports them.
+    const imported = yield* Effect.all(
+      Array.from({ length: 4 }, () => ConfigMigration.run(path.join(root, "earlier"))),
+      { concurrency: "unbounded" },
+    )
+    expect(imported.filter((item) => item !== undefined)).toMatchObject([
+      { sources: [path.join(root, "earlier", "config.json")] },
+    ])
+  }),
+)
+
 it.live("an unrelated extensionless file above a non-git workspace neither stops the import nor is imported", () =>
   Effect.gen(function* () {
     const root = yield* tmpdirScoped()
@@ -691,6 +763,8 @@ function readPermissions(fs: FSUtil.Interface, emulateDenials: boolean) {
             readable(file) ? fs.readDirectoryEntries(file) : fail("readDirectoryEntries", file),
           readFileString: (file, encoding) =>
             readable(file) ? fs.readFileString(file, encoding) : fail("readFileString", file),
+          readFileStringSafe: (file) =>
+            readable(file) ? fs.readFileStringSafe(file) : fail("readFileStringSafe", file),
           access: (file, options) =>
             options?.readable && !readable(file) ? fail("access", file) : fs.access(file, options),
         }),

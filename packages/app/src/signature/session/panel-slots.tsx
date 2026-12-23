@@ -24,7 +24,7 @@ const [facts, setFacts] = createStore({
   review: false,
   /** The session has a research run, so Sources has something to list. */
   research: false,
-  /** The changed files Changes counts; undefined draws no count. The strip passes it on from the side panel. */
+  /** The changed files Changes counts; undefined draws no count. */
   changes: undefined as number | undefined,
 })
 

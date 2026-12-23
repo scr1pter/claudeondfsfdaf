@@ -5,6 +5,7 @@ import { For, Match, Show, Switch } from "solid-js"
 import { sidebarFacts } from "../data/sidebar-facts"
 import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
+import { handFocus, SIDEBAR_TOGGLE } from "../frame/hand-focus"
 import { accountWords, useAccountRow } from "./footer/account"
 import { DiamondGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "./glyphs"
 import { shortcut } from "./keys"
@@ -14,13 +15,16 @@ import { useTree } from "./tree/use-tree"
 
 export function SidebarRail() {
   const ctx = useFrameContext()
-  const tree = useTree()
+  const tree = useTree({ archived: false })
   const account = useAccountRow().row
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {
     const row = account()
     if (row.kind !== "account") return undefined
-    return { ...row, plan: row.plan && row.subscribed ? ctx.t("vxs.sidebar.account.plan", { plan: row.plan }) : row.plan }
+    return {
+      ...row,
+      plan: row.plan && row.subscribed ? ctx.t("vxs.sidebar.account.plan", { plan: row.plan }) : row.plan,
+    }
   }
 
   return (
@@ -34,7 +38,7 @@ export function SidebarRail() {
           data-rail="show"
           aria-label={ctx.t("vxs.frame.sidebar.show")}
           title={`${ctx.t("vxs.frame.sidebar.show")}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
-          onClick={() => ctx.sidebar.toggle()}
+          onClick={() => handFocus(ctx.sidebar.toggle, SIDEBAR_TOGGLE)}
         >
           <ShowSidebarGlyph />
         </button>

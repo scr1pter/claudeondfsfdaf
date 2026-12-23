@@ -29,6 +29,8 @@ export type BrowserOptions = ScenarioOptions & {
   stage?: boolean
   /** The desktop has a window for the browser and keeps site data. Default true. */
   desktopParts?: boolean
+  /** The turn edited a file, so its reply ends with the edited-files card. */
+  edited?: boolean
 }
 export type FakeTab = { id: string; url: string; title: string; private?: boolean }
 
@@ -99,6 +101,14 @@ function picture(kind: Shot, typed: string) {
 
 // ---- The run ----
 
+const EDITED = {
+  file: "src/plans.ts",
+  additions: 1,
+  deletions: 1,
+  status: "modified",
+  patch: "--- a/src/plans.ts\n+++ b/src/plans.ts\n@@ -1 +1 @@\n-export const wide = 720\n+export const wide = 768\n",
+}
+
 /** The board's seven steps, with the time each one ended after the prompt. */
 const calls = (state: BrowserState) => {
   const type = {
@@ -122,7 +132,7 @@ const calls = (state: BrowserState) => {
 
 const START = NOW - 4 * 60_000
 
-function transcript(state: BrowserState, interacting = false) {
+function transcript(state: BrowserState, interacting = false, edited = false) {
   const user = "msg_3000_user"
   const assistant = "msg_3001_assistant"
   const model = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
@@ -182,7 +192,7 @@ function transcript(state: BrowserState, interacting = false) {
   }
   return [
     {
-      info: { id: user, sessionID: TABLET_ID, role: "user", time: { created: START }, summary: { diffs: [] }, agent: "build", model },
+      info: { id: user, sessionID: TABLET_ID, role: "user", time: { created: START }, summary: { diffs: edited ? [EDITED] : [] }, agent: "build", model },
       parts: [
         text(
           "prt_b_user",
@@ -487,7 +497,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
           : []),
       ],
       pageMessages: (id, limit, before) =>
-        id === TABLET_ID ? { items: transcript(state, interacting) } : messages(id, limit, before),
+        id === TABLET_ID ? { items: transcript(state, interacting, options.edited) } : messages(id, limit, before),
       fileList: () => [{ name: "pnpm-lock.yaml", path: "pnpm-lock.yaml", absolute: `${SITE.directory}/pnpm-lock.yaml`, type: "file", ignored: false }],
       fileContent: (path) => ({
         type: "text",

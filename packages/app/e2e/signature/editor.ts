@@ -4,7 +4,13 @@ import type { Scenario } from "../tools/signature-scenarios/base"
 
 /** The scenario with one readable file, README.md. */
 export function withReadme<T extends Scenario>(setup: T): T {
-  const file = { name: "README.md", path: "README.md", absolute: `${setup.directory}/README.md`, type: "file", ignored: false }
+  const file = {
+    name: "README.md",
+    path: "README.md",
+    absolute: `${setup.directory}/README.md`,
+    type: "file",
+    ignored: false,
+  }
   return {
     ...setup,
     mock: {
@@ -16,8 +22,8 @@ export function withReadme<T extends Scenario>(setup: T): T {
 }
 
 /**
- * Opens the editor with README.md in it, and returns it: from the message box, or from the sidebar's switch where
- * the chat has no box, as in a helper's session.
+ * Opens the editor with README.md in it, and returns it, in either design: from the message box, or from the
+ * sidebar's switch where the chat has no box, as in a helper's session.
  */
 export async function openEditor(page: Page, from: "box" | "sidebar" = "box") {
   // No language server here: its lists are empty.
@@ -38,11 +44,13 @@ export async function openEditor(page: Page, from: "box" | "sidebar" = "box") {
     await expect(page.getByText("/codespace", { exact: true }).last()).toBeVisible()
     await page.keyboard.press("Enter")
   }
-  const editor = page.locator("[data-vector-codespace]")
-  await editor
-    .getByRole("button", { name: /README\.md/ })
-    .first()
-    .click()
+  const editor = page.locator("[data-vxs-code-editor], [data-vector-codespace]")
+  const file = { name: /README\.md/ }
+  await editor.getByRole("treeitem", file).or(editor.getByRole("button", file)).first().click()
   await expect(editor.locator(".view-line", { hasText: "Hello" })).toBeVisible()
   return editor
 }
+
+/** The message box beside the code: the session's own conversation, not a second one (new design). */
+export const editorBox = (page: Page) =>
+  page.locator('[data-vector-session-conversation] [data-component="prompt-input"]')
