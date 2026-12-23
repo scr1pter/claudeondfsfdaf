@@ -777,3 +777,30 @@ test("a run opens in the look the app chose, keeps it to its end, and the next r
   expect(f.banner().bounds.width).toBe(560)
   expect(view()).toMatchObject({ hint: "Resume when you’re done" })
 })
+
+test("a long question makes the Signature banner taller away from the screen's edge, and today's stays one row", async () => {
+  const title = "Vector Hands wants to click “Send message to everyone in the company” in Notes"
+  const asking = state({ phase: "asking", ask: { ...ask(), title } })
+  const classic = fixture()
+  await classic.open(asking)
+  expect(classic.banner().bounds.height).toBe(40)
+
+  const f = fixture(1, "darwin", undefined, () => "signature")
+  await f.open(asking)
+  const view = () => f.banner().webContents.messages.at(-1)!.view
+  const top = f.banner().bounds
+  expect(top).toMatchObject({ x: 240, y: 32, width: 640 })
+  expect(top.height).toBe(ComputerOverlayPage.bannerHeight(asking, 640, "signature"))
+  expect(top.height).toBeGreaterThan(40)
+  expect(view()).not.toHaveProperty("up")
+
+  // At the bottom it grows up, and the page puts the buttons in the last row, where one row has them.
+  f.overlay.step({ x: 500, y: 40 })
+  await f.finish(f.overlay.update(asking))
+  expect(f.banner().bounds).toMatchObject({ height: top.height, y: 800 - 8 - top.height })
+  expect(view()).toMatchObject({ up: true })
+
+  await f.finish(f.overlay.update(state()))
+  expect(f.banner().bounds).toMatchObject({ height: 40, y: 800 - 8 - 40 })
+  expect(view()).not.toHaveProperty("up")
+})
