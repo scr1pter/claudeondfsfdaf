@@ -3,6 +3,7 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuSeparator, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
+import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLocation } from "@solidjs/router"
 import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js"
 import type { BrowserAgentTab } from "@/features/browser-agent/types"
@@ -16,6 +17,7 @@ import { inOwnWindow } from "./browser-stage"
 import { createBrowserController, type BrowserController } from "./controller"
 import { askCopies, browserRuns, setBrowserView, setRunCard, surface } from "./control-store"
 import { browserDataApi, browserWindowApi } from "./desktop-window"
+import { onEscape } from "./escape"
 import { BrowserFilm } from "./film"
 import { focusAsk } from "./focus-ask"
 import {
@@ -113,6 +115,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
     contextId: props.contextId,
     sessionKey: props.sessionKey,
   })
+  const dialog = useDialog()
   let section: HTMLElement | undefined
   // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
   // was picked in still holds the focus while it closes, for as long as that takes, so this waits for the menu to go.
@@ -182,6 +185,13 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
     observer.observe(document.body, { childList: true })
     onCleanup(() => observer.disconnect())
   })
+  onCleanup(
+    onEscape({
+      panel: () => section,
+      active: () => browser.phase() === "driving" && !browser.covered() && !dialog.active,
+      stop: browser.stop,
+    }),
+  )
   return (
     <section
       ref={section}
@@ -516,7 +526,7 @@ function ControlRow(props: { browser: BrowserController }) {
   const t = props.browser.t
   const none = () => props.browser.blank()
   const phase = () => props.browser.phase()
-  const line = () => (phase() === "driving" ? "drive" : ["control", "waiting"].includes(phase()) ? "control" : undefined)
+  const line = () => (phase() === "driving" && !props.browser.held() ? "drive" : ["driving", "control", "waiting"].includes(phase()) ? "control" : undefined)
   return (
     <div role="toolbar" aria-label={t("vxs.browser.controls")} data-vxs-part="browser-controls" data-line={line()}>
       <Tool
@@ -625,14 +635,25 @@ function Address(props: { browser: BrowserController }) {
         </span>
       </span>
       <Show when={!props.browser.blank()}>
-        <span data-slot="shared" title={t("vxs.browser.shared.title")}>
+        <button
+          type="button"
+          data-slot="shared"
+          aria-label={t("vxs.browser.shared.label")}
+          aria-pressed={!props.browser.private()}
+          title={t(props.browser.private() ? "vxs.browser.private.title" : "vxs.browser.shared.title")}
+          disabled={!props.browser.desktop}
+          onClick={() => props.browser.share(props.browser.private())}
+        >
           <span aria-hidden="true" />
-          <span>{t("vxs.browser.shared")}</span>
-        </span>
+          <span>{t(props.browser.private() ? "vxs.browser.private" : "vxs.browser.shared")}</span>
+        </button>
       </Show>
     </form>
   )
 }
+
+const stopTitle = (browser: BrowserController) =>
+  browser.t(browser.phase() === "driving" ? "vxs.browser.stop.key" : "vxs.browser.stop")
 
 /** Brings the user to the question, wherever the chat is: this window, the card over the page, or the main window. */
 function review(browser: BrowserController) {
@@ -654,14 +675,14 @@ function RunPill(props: { browser: BrowserController }) {
       aria-label={t("vxs.browser.who")}
       title={props.browser.who()}
       data-vxs-part="browser-run"
-      data-pill={phase()}
+      data-pill={props.browser.held() ? "control" : phase()}
     >
       <span data-slot="glyph">
         <Switch fallback={<OrbitGlyph />}>
           <Match when={phase() === "waiting"}>
             <NeedsGlyph />
           </Match>
-          <Match when={phase() === "control"}>
+          <Match when={phase() === "control" || props.browser.held()}>
             <PausedGlyph />
           </Match>
         </Switch>
@@ -672,7 +693,9 @@ function RunPill(props: { browser: BrowserController }) {
             ? "vxs.browser.run.waiting"
             : phase() === "control"
               ? "vxs.browser.run.control"
-              : "vxs.browser.run.driving",
+              : props.browser.held()
+                ? "vxs.browser.run.private"
+                : "vxs.browser.run.driving",
         )}
       </span>
       <Switch>
@@ -699,7 +722,7 @@ function RunPill(props: { browser: BrowserController }) {
         </Match>
       </Switch>
       <Show when={phase() !== "waiting"}>
-        <Tool slot="end" label={t("vxs.browser.stop")} onClick={props.browser.stop}>
+        <Tool slot="end" label={t("vxs.browser.stop")} title={stopTitle(props.browser)} onClick={props.browser.stop}>
           <span data-slot="stop" />
         </Tool>
       </Show>
@@ -765,7 +788,7 @@ function RunControls(props: { browser: BrowserController }) {
         </Match>
       </Switch>
       <Show when={phase() !== "waiting"}>
-        <Tool label={t("vxs.browser.stop")} onClick={props.browser.stop}>
+        <Tool label={t("vxs.browser.stop")} title={stopTitle(props.browser)} onClick={props.browser.stop}>
           <span data-slot="stop" />
         </Tool>
       </Show>

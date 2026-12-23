@@ -30,7 +30,7 @@ export type BrowserOptions = ScenarioOptions & {
   /** The desktop has a window for the browser and keeps site data. Default true. */
   desktopParts?: boolean
 }
-export type FakeTab = { id: string; url: string; title: string }
+export type FakeTab = { id: string; url: string; title: string; private?: boolean }
 
 /** What the panel sends the desktop, as far as the stand-in reads it. */
 export type FakeCommand = {
@@ -38,6 +38,7 @@ export type FakeCommand = {
   command?: string
   url?: string
   tabId?: string
+  shared?: boolean
   visible?: boolean
   allowExternal?: boolean
   site?: string
@@ -325,6 +326,10 @@ function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; l
       now.tabs = [...now.tabs, { id: now.active, url: redirects ? seed.landed : input.url, title: "" }]
     }
     if (input.command === "switchTab" && input.tabId) now.active = input.tabId
+    if (input.command === "setShared")
+      now.tabs = now.tabs.map((tab) =>
+        tab.id === (input.tabId ?? now.active) ? { ...tab, private: input.shared === false } : tab,
+      )
     if (input.command === "closeTab") {
       now.tabs = now.tabs.filter((tab) => tab.id !== input.tabId)
       if (!front()) now.active = now.tabs.at(-1)?.id ?? ""

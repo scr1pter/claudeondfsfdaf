@@ -16,6 +16,8 @@ type Shared = {
   /** The user message the page was taken over under. A newer message, a "Give back" included, ends the control. */
   takenOver?: string
   card?: RunCard
+  /** The page Vector works on is private: the chat card's own copy has no other way to know. */
+  held?: boolean
 }
 /** Each window's own: a browser in its own window is not the main window's full view. */
 type Control = Shared & { view?: BrowserViewMode }
@@ -55,7 +57,11 @@ const actors = new Set<(key: string, act: BrowserAct) => void>()
 export const surface = () =>
   typeof document === "undefined" ? undefined : (document.documentElement.dataset.vxsSurface as "browser" | "chat" | undefined)
 
-const shared = (control: Control): Shared => ({ takenOver: control.takenOver, card: control.card && { ...control.card } })
+const shared = (control: Control): Shared => ({
+  takenOver: control.takenOver,
+  card: control.card && { ...control.card },
+  held: control.held,
+})
 const peers = { any: !!surface() }
 const channel =
   typeof document === "undefined" || typeof BroadcastChannel === "undefined"
@@ -84,7 +90,12 @@ channel?.addEventListener("message", (event: MessageEvent<Message>) => {
     peers.any = true
     // Only what this copy does not know yet: two main windows may both answer, each for its own tasks.
     Object.entries(message.snapshot.shared).forEach(([key, value]) =>
-      setSessions(key, (now) => ({ ...now, takenOver: now?.takenOver ?? value.takenOver, card: now?.card ?? value.card })),
+      setSessions(key, (now) => ({
+        ...now,
+        takenOver: now?.takenOver ?? value.takenOver,
+        card: now?.card ?? value.card,
+        held: now?.held ?? value.held,
+      })),
     )
     setStarted((now) => ({ ...message.snapshot.started, ...now }))
     return setBegun((now) => ({ ...message.snapshot.begun, ...now }))
@@ -102,6 +113,7 @@ const share = (key: string, change: Shared) => {
   tell({ type: "shared", key, shared: shared(browserControl(key)) })
 }
 export const setTakenOver = (key: string, messageID: string | undefined) => share(key, { takenOver: messageID })
+export const setHeld = (key: string, held: boolean) => share(key, { held })
 export const setBrowserView = (key: string, view: BrowserViewMode) =>
   setSessions(key, (current) => ({ ...current, view }))
 /** The full view is up: the page has the stage and the chat floats over it. */

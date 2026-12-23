@@ -37,7 +37,7 @@ import { uuid } from "@/utils/uuid"
 import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
-import { askCopies, browserControl, setTakenOver } from "./control-store"
+import { askCopies, browserControl, setHeld, setTakenOver } from "./control-store"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { createDevServers } from "./use-dev-servers"
 
@@ -143,7 +143,12 @@ export function createBrowserController(input: {
       handedOff: !!handoff(),
     })
   })
-  const drivingFront = () => phase() === "driving" && !blank()
+  /** Vector's page is private, so the desktop refuses its commands there and the run stands still. */
+  const held = () =>
+    phase() === "driving" && !!(input.watching ? browserControl(input.sessionKey).held : agentTab()?.private)
+  const drivingFront = () => phase() === "driving" && !blank() && !held()
+  if (!input.watching)
+    createEffect(on(() => !!agentTab()?.private, (now) => setHeld(input.sessionKey, now)))
 
   // ---- Steps ----
   // Kept by id too: the session's parts change many times a second while Vector writes.
@@ -167,6 +172,7 @@ export function createBrowserController(input: {
       })
     }
     if (now !== "driving") return ""
+    if (held()) return t("vxs.browser.who.private")
     const tab = agentTab()
     if (blank() && tab) return t("vxs.browser.who.other", { title: tabTitle(tab) })
     const typing = typingNow(turn())
@@ -190,6 +196,7 @@ export function createBrowserController(input: {
           : t("vxs.browser.run.waiting"),
       }
     }
+    if (held()) return { tone: "paused" as const, step: "", text: t("vxs.browser.pill.private") }
     const last = steps().at(-1)
     if (now !== "driving" || !last) return undefined
     const typing = typingNow(turn())
@@ -505,6 +512,7 @@ export function createBrowserController(input: {
     phase,
     who,
     pill,
+    held,
     typing: () => !!typingNow(turn()),
     working,
     // Tabs and the address
@@ -513,7 +521,7 @@ export function createBrowserController(input: {
     blank,
     /** A blank tab stands beside the pages, or is all there is. */
     showBlank: blank,
-    using: (tab: BrowserAgentTab) => phase() === "driving" && tab === agentTab(),
+    using: (tab: BrowserAgentTab) => phase() === "driving" && !held() && tab === agentTab(),
     title: tabTitle,
     back: () => state.back,
     forward: () => state.forward,
@@ -540,6 +548,16 @@ export function createBrowserController(input: {
     goBack: () => void history("goBack"),
     goForward: () => void history("goForward"),
     reload: () => void history("reload"),
+    private: () => !!front()?.private,
+    /** Only the user's own switch: the desktop takes it from this panel and from nobody else. */
+    share: (on: boolean) => {
+      const tab = front()
+      if (!tab) return
+      void send({ command: "setShared", shared: on, ...(tab.id ? { tabId: tab.id } : {}) }).then(
+        (report) => (report?.ok === false ? failed("vxs.browser.shared.failed", report.error) : undefined),
+        (error: unknown) => failed("vxs.browser.shared.failed", error),
+      )
+    },
     // Control
     takeOver: () => void takeOver(),
     giveBack: () => void giveBack(),
@@ -568,6 +586,8 @@ export function createBrowserController(input: {
     attach,
     screenshot: () => void screenshot(),
     cover,
+    /** Something of the app stands over the page. */
+    covered,
     /** Where the page is drawn, for what must know whether it lies over it. */
     viewport,
     servers,

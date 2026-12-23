@@ -179,6 +179,7 @@ function Minimized(props: { browser: BrowserController }) {
   const t = props.browser.t
   const phase = () => props.browser.phase()
   const label = () => {
+    if (props.browser.held()) return t("vxs.browser.card.private")
     if (phase() === "driving")
       return props.browser.typing() ? t("vxs.browser.card.typing") : (props.browser.pill()?.text ?? t("vxs.browser.run.driving"))
     if (phase() === "control") return t("vxs.browser.card.control")
@@ -188,12 +189,12 @@ function Minimized(props: { browser: BrowserController }) {
   }
   return (
     <div data-vxs-part="card-pill">
-      <span data-slot="glyph" data-tone={phase()}>
+      <span data-slot="glyph" data-tone={props.browser.held() ? "control" : phase()}>
         <Switch fallback={<DoneGlyph />}>
-          <Match when={phase() === "driving"}>
+          <Match when={phase() === "driving" && !props.browser.held()}>
             <OrbitGlyph />
           </Match>
-          <Match when={phase() === "control"}>
+          <Match when={phase() === "control" || props.browser.held()}>
             <PausedGlyph />
           </Match>
           <Match when={phase() === "waiting"}>

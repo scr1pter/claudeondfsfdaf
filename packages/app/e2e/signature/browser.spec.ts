@@ -110,6 +110,45 @@ test("picking another tab while Vector drives takes the page over first", async 
   await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
 })
 
+test("a page made private pauses Vector on it, until it is shared again", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  const share = browser(page).getByRole("button", { name: "Share this page with Vector" })
+  await expect(share).toHaveAttribute("aria-pressed", "true")
+  await expect(share).toHaveText("Shared")
+  await share.click()
+  await expect(share).toHaveAttribute("aria-pressed", "false")
+  await expect(share).toHaveText("Private")
+  expect(await sent(page, "setShared")).toMatchObject([{ shared: false }])
+  await expect(run(page).getByRole("status")).toHaveText("Vector is paused: this page is private")
+  // The switch is not a stop: the run goes on and hears from the desktop that the page is closed to it.
+  expect(posts(/\/abort$/)).toHaveLength(0)
+  await share.press("Enter")
+  await expect(share).toHaveAttribute("aria-pressed", "true")
+  await expect(run(page).getByRole("status")).toHaveText(/Vector is using this tab/)
+})
+
+test("Esc stops the run from the panel, but not from a field or over the screenshots", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  await browser(page).getByLabel("Browser address").focus()
+  await page.keyboard.press("Escape")
+  await steps(page).getByRole("button", { name: /^Step 1/ }).click()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog", { name: "Screenshots" })).toHaveCount(0)
+  expect(posts(/\/abort$/)).toHaveLength(0)
+  await browser(page).getByRole("tab", { selected: true }).focus()
+  await page.keyboard.press("Escape")
+  await expect.poll(() => posts(/\/abort$/).length).toBe(1)
+  await expect(browser(page)).toBeVisible()
+})
+
+test("Esc in the composer stops the run and leaves the panel open", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  await page.locator('[data-component="prompt-input"]').first().click()
+  await page.keyboard.press("Escape")
+  await expect.poll(() => posts(/\/abort$/).length).toBe(1)
+  await expect(browser(page)).toBeVisible()
+})
+
 test("a new tab leaves Vector's page alone and says where it is", async ({ page }) => {
   const { posts } = await open(page, { browser: "driving" })
   await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
