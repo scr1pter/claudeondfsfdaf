@@ -566,6 +566,60 @@ test("the test workflow runs the client and SDK suites on both unit lanes", asyn
   expect(step?.run).toContain("exit $status")
 })
 
+// turbo has no test task for packages/cli either, so the unit job runs its suite itself, on both systems. Without
+// this step its tests ran only on a branch that changed one of them.
+test("the test workflow runs the CLI suite on both unit lanes", async () => {
+  const workflow = Bun.YAML.parse(await read(".github/workflows/test.yml")) as {
+    jobs: {
+      unit: {
+        steps: Array<{
+          name?: string
+          if?: string
+          run?: string
+          "timeout-minutes"?: number
+          "working-directory"?: string
+        }>
+      }
+    }
+  }
+  const turbo = (await Bun.file(`${root}/turbo.json`).json()) as { tasks: Record<string, unknown> }
+  const cli = (await Bun.file(`${root}/packages/cli/package.json`).json()) as { name: string }
+  expect(Object.keys(turbo.tasks).filter((task) => task === "test" || task === `${cli.name}#test`)).toEqual([])
+  expect(workflow.jobs.unit.steps.find((item) => item.name === "Run CLI tests")).toEqual({
+    name: "Run CLI tests",
+    if: "${{ !cancelled() }}",
+    "timeout-minutes": 10,
+    "working-directory": "packages/cli",
+    run: "GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000",
+  })
+})
+
+// The legacy SDK and packages/sdk/openapi.json are generated from the engine. Both CI lanes that check the generated
+// client also regenerate the legacy SDK and fail when the committed copy differs.
+test("CI fails when the legacy SDK or its OpenAPI document is not regenerated", async () => {
+  const sdk = (await Bun.file(`${root}/packages/sdk/js/package.json`).json()) as { scripts: Record<string, string> }
+  expect(sdk.scripts["check:generated"]).toBe(
+    "bun ./script/build.ts && git diff --exit-code -- ../openapi.json src/gen src/v2/gen",
+  )
+  type Step = { name?: string; if?: string; run?: string; "working-directory"?: string }
+  type Steps = { jobs: Record<string, { steps: Step[] }> }
+  const tests = Bun.YAML.parse(await read(".github/workflows/test.yml")) as Steps
+  const codium = Bun.YAML.parse(await read(".github/workflows/vector-codium.yml")) as Steps
+  for (const [job, condition] of [
+    [tests.jobs.unit, "runner.os == 'Linux'"],
+    [codium.jobs.tests, "${{ !cancelled() && matrix.shard == 1 }}"],
+  ] as const) {
+    const names = job?.steps.map((step) => step.name) ?? []
+    expect(names.indexOf("Check generated legacy SDK")).toBe(names.indexOf("Check generated client") + 1)
+    expect(job?.steps.find((step) => step.name === "Check generated legacy SDK")).toEqual({
+      name: "Check generated legacy SDK",
+      if: condition,
+      "working-directory": "packages/sdk/js",
+      run: "bun run check:generated",
+    })
+  }
+})
+
 // OCR needs native tools, so the Linux unit lane installs them and runs the OCR cases in their own step, which fails
 // when any case skips.
 test("the Linux unit lane runs the document OCR cases with the tools installed and no skip", async () => {
@@ -599,6 +653,33 @@ test("the Linux unit lane runs the document OCR cases with the tools installed a
   expect(steps[run]?.run).toContain("bun test --timeout 30000 test/brain/document-ocr.test.ts")
   expect(steps[run]?.run).toContain("if grep -Eq '^ *[0-9]+ skip'")
   expect(steps.find((item) => item.name === "Run unit tests")?.env).not.toHaveProperty("VECTOR_OCR_TESSERACT")
+})
+
+// packages/web has no test script, so turbo skips its tests; a script would also run them on Windows and macOS. The
+// Linux unit lane runs every website test file in its own Bun process, except the ones that need Redis, valkey or
+// Postgres, and each of those must be named, by path or glob, in a workflow that starts the service.
+test("the Linux unit lane runs every website test file a service workflow does not", async () => {
+  const workflow = Bun.YAML.parse(await read(".github/workflows/test.yml")) as {
+    jobs: { unit: { steps: Array<{ name?: string; if?: string; run?: string; "working-directory"?: string }> } }
+  }
+  const step = workflow.jobs.unit.steps.find((item) => item.name === "Run all website tests")
+  expect(step?.if).toBe("runner.os == 'Linux'")
+  expect(step?.["working-directory"]).toBe("packages/web")
+  expect(step?.run).toContain("for file in test/*.test.ts $(find src -name '*.test.ts' | sort); do")
+  expect(step?.run).toContain('GITHUB_ACTIONS=false bun test --timeout 30000 "$file" || {')
+  expect(step?.run).toContain("exit $status")
+  const skipped = [...(step?.run ?? "").matchAll(/test\/[\w-]+\.test\.ts/g)].map((match) => match[0])
+  expect(skipped.length).toBeGreaterThan(0)
+  const others = await Promise.all(
+    [...new Bun.Glob("*.yml").scanSync(`${root}/.github/workflows`)]
+      .filter((file) => file !== "test.yml")
+      .map((file) => read(`.github/workflows/${file}`)),
+  )
+  const named = others.flatMap((text) => [...text.matchAll(/test\/[\w*-]+\.test\.ts/g)].map((match) => match[0]))
+  for (const file of skipped) {
+    expect(existsSync(`${root}/packages/web/${file}`)).toBe(true)
+    expect(named.some((pattern) => new Bun.Glob(pattern).match(file))).toBe(true)
+  }
 })
 
 // Chocolatey's community feed answered 504 and 503 with nothing installed and exit 0 (jobs 133556510297 and

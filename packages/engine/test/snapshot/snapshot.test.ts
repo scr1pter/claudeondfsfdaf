@@ -1738,7 +1738,11 @@ it.instance(
   withTrackedSnapshot(({ tmp, snapshot, before }) =>
     Effect.gen(function* () {
       const gitdir = yield* shadowGitdirFor(tmp.path)
-      const anchor = (hash: string) => gitOutput(gitdir!, ["rev-parse", `refs/vector/snapshot/${hash}`])
+      // Each database pins its snapshots under its own prefix below refs/vector/snapshot/.
+      const anchor = (hash: string) =>
+        gitOutput(gitdir!, ["for-each-ref", "--format=%(objectname)", `refs/vector/snapshot/*/${hash}`]).pipe(
+          Effect.map((text) => text || undefined),
+        )
       const first = yield* anchor(before)
       expect(first).toBeTruthy()
 

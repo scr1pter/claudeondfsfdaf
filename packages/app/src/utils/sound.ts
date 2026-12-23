@@ -100,3 +100,28 @@ export function playSound(src: string | undefined) {
 export function playSoundById(id: string | undefined) {
   return soundSrc(id).then((src) => playSound(src))
 }
+
+const preview = {
+  run: 0,
+  timeout: undefined as ReturnType<typeof setTimeout> | undefined,
+  stop: undefined as (() => void) | undefined,
+}
+
+/**
+ * Plays a sound as a sample while someone picks one in Settings. It waits 100ms, so moving quickly through a list plays
+ * only where it settles, and each call, or none (undefined), stops the sample before it.
+ */
+export function previewSound(id: string | undefined) {
+  preview.run += 1
+  preview.stop?.()
+  preview.stop = undefined
+  clearTimeout(preview.timeout)
+  if (!id) return
+  const run = preview.run
+  preview.timeout = setTimeout(() => {
+    void playSoundById(id).then((stop) => {
+      if (preview.run !== run) return stop?.()
+      preview.stop = stop
+    })
+  }, 100)
+}
