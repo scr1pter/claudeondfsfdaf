@@ -90,7 +90,10 @@ export function MemoryFile(props: { path?: string }) {
   onMount(() => void editor.refresh())
   onCleanup(editor.cancelEdit)
   // The bridge edits this computer's file, which only the built-in server reads.
-  const mine = () => !brain.server.current || ServerConnection.builtin(brain.server.current) || import.meta.env.DEV
+  const mine = () =>
+    !brain.server.current ||
+    ServerConnection.builtin(brain.server.current) ||
+    (import.meta.env.DEV && !!window.__vectorBrainVault)
   return (
     <section data-brain="panel" aria-label={t("vxs.brain.file.title")}>
       <div data-part="title">
