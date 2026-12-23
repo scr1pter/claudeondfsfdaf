@@ -117,10 +117,21 @@ test("a row that shows its buttons under the pointer, and something that opens",
     id: "traps",
     app: fileStage(browser, file("traps")),
     region,
-    names: ["In row", "Filled alive"],
+    names: ["In row", "Full alive"],
   })
   expect(report.results).toHaveLength(6)
-  expect(working(report)).toEqual(["Filled alive, keyboard", "Filled alive, mouse", "In row alive, mouse"])
+  expect(working(report)).toEqual(["Full alive, keyboard", "Full alive, mouse", "In row alive, mouse"])
+})
+
+test("rows led by a search field", async ({ browser }) => {
+  const report = await checkControls({
+    id: "traps",
+    app: fileStage(browser, file("traps")),
+    region,
+    names: ["Led alive", "Led dead"],
+  })
+  expect(report.results).toHaveLength(4)
+  expect(working(report)).toEqual(["Led alive, keyboard", "Led alive, mouse"])
 })
 
 test("two menus with equal items, one of them dead", async ({ browser }) => {

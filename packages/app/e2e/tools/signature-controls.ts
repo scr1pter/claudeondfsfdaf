@@ -2410,6 +2410,17 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
         sure: true,
       })
     if (way.chose) return done(way.chose)
+    // A search field can lead a list and keep the focus: Space then types into the field and says nothing of the row.
+    const leads = await page.evaluate(() => {
+      const now = document.activeElement
+      return (
+        now instanceof HTMLTextAreaElement ||
+        (now instanceof HTMLInputElement && /^(text|search|email|url|tel|password|number)$/.test(now.type)) ||
+        (now instanceof HTMLElement && now.isContentEditable)
+      )
+    })
+    if (leads && !typed && input.key === "Space")
+      return void (outcome = { blocked: "Space only types into the field that leads its list", sure: true })
     if (input.decoy) {
       await page.evaluate((input) => window.__controls!.decoy(input), index)
       await page.evaluate((input) => window.__controls!.focus(input), index)
