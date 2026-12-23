@@ -75,16 +75,16 @@ html[data-shell="signature"] [data-vxs-help] [data-part="header"] > [data-vxs="d
   margin: 0;
 }
 
+/* Both pages lie in one place and the one that is not chosen only goes out of sight, so each keeps its scroll. */
 html[data-shell="signature"] [data-vxs-help] > [data-part="tabs"] {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
 }
 
 html[data-shell="signature"] [data-vxs-help] [data-part="tablist"] {
-  flex: none;
-  align-self: flex-start;
+  justify-self: start;
   display: flex;
   height: 26px;
   margin: 0 16px 12px;
@@ -113,11 +113,15 @@ html[data-shell="signature"] [data-vxs-help] [data-part="tab"][data-selected] {
 }
 
 html[data-shell="signature"] [data-vxs-help] [data-part="page"] {
-  flex: 1;
+  grid-area: 2 / 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-help] [data-part="page"]:not([data-selected]) {
+  visibility: hidden;
 }
 
 html[data-shell="signature"] [data-vxs-help] [data-part="scroll"] {

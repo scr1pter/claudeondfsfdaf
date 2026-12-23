@@ -2,7 +2,8 @@
 // control by mouse and by keyboard, where the focus goes and comes back to, and the first start against the quick tour.
 // Nothing leaves this machine: reports and questions are answered here, and every other host is refused.
 // Run: bunx playwright test e2e/signature/getting-help.spec.ts (CI only).
-import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_TITLE } from "../tools/signature-scenarios/base"
 import scenario, { NOTES, routeNotes } from "../tools/signature-scenarios/getting-help"
 import newSession from "../tools/signature-scenarios/new-session"
@@ -26,6 +27,8 @@ type Input = {
   answer?: Promise<unknown>
   /** A computer where nothing was ever connected or opened. */
   first?: boolean
+  /** The engine has zero data retention, and answers GET /zdr this way. */
+  zdr?: (route: Route) => Promise<unknown>
   before?: (page: Page) => Promise<unknown>
 }
 
@@ -37,9 +40,17 @@ async function open(page: Page, input: Input = {}) {
     .route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => route.abort())
   await installScenario(
     page,
-    input.agents === 0 ? { ...setup, mock: { ...setup.mock, sessionStatus: {} } } : setup,
+    {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        ...(input.agents === 0 ? { sessionStatus: {} } : {}),
+        ...(input.zdr ? { capabilities: { zeroDataRetention: true } } : {}),
+      },
+    },
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
+  if (input.zdr) await page.route(/\/zdr(?:\?|$)/, input.zdr)
   if (input.notes) await routeNotes(page, input.notes, () => input.answer ?? Promise.resolve())
   await input.before?.(page)
   await seedSignature(page, {
@@ -60,7 +71,7 @@ const verbs = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"]')
 const moreButton = (page: Page) => verbs(page).getByRole("button", { name: "More" })
 const helpButton = (page: Page) => page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true })
 const starting = (page: Page) => page.getByRole("dialog", { name: "Getting started" })
-const help = (page: Page) => page.getByRole("dialog", { name: "Help", exact: true })
+const help = (page: Page) => page.getByRole("complementary", { name: "Help", exact: true })
 const feedback = (page: Page) => page.locator('[data-vxs-dialog="feedback"]')
 const notes = (page: Page) => page.locator('[data-vxs-dialog="release-notes"]')
 const update = (page: Page) => page.locator('[data-vxs-dialog="update"]')
@@ -396,6 +407,184 @@ test.describe("the Help drawer", () => {
     await expect(log).toContainText("Answer 3")
   })
 
+  // Zero data retention: the assistant is a model no agreement covers, so nothing may leave before the engine has said
+  // that it is off.
+  const CORS = { "access-control-allow-origin": "*" }
+  const status = (enabled: boolean): ZdrStatus => ({
+    enabled,
+    web: false,
+    attested: [],
+    forced: false,
+    locked: false,
+    held: [],
+    problems: [],
+    unreadable: [],
+    legacy: [],
+    review: { privacy: "standard", attested: [] },
+    models: [],
+  })
+  const noteQuestions = async (page: Page) => {
+    const asked: { messages: { content: string }[] }[] = []
+    await page.route("**/api/help/chat", (route) => {
+      asked.push(route.request().postDataJSON())
+      return route.fulfill({ json: { reply: `Answer ${asked.length}` } })
+    })
+    return asked
+  }
+  const field = (page: Page) => help(page).getByRole("textbox", { name: "Ask about Vector" })
+
+  test("a question waits until the engine has said that zero data retention is off", async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    const asked = await noteQuestions(page)
+    await open(page, {
+      zdr: async (route) => {
+        await gate.promise
+        await route.fulfill({ json: status(false), headers: CORS })
+      },
+    })
+    await openHelp(page)
+    const read = page.waitForRequest(/\/zdr(?:\?|$)/)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    await read
+    await wait(page)
+    expect(asked).toHaveLength(0)
+    await expect(help(page).getByRole("log")).toContainText("Thinking…")
+    gate.resolve()
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("nothing is sent while zero data retention is on, however fast the question comes", async ({ page }) => {
+    const engine = { enabled: true, slow: Promise.withResolvers<void>() }
+    const asked = await noteQuestions(page)
+    await open(page, {
+      zdr: async (route) => {
+        await engine.slow.promise
+        await route.fulfill({ json: status(engine.enabled), headers: CORS })
+      },
+    })
+    await openHelp(page)
+    await help(page).getByRole("button", { name: "Where is the code editor?" }).click()
+    engine.slow.resolve()
+    await expect(help(page).getByRole("alert")).toContainText("off while zero data retention is on")
+    expect(asked).toHaveLength(0)
+    // The question is back in the box, and not in the conversation that goes with the next one.
+    await expect(field(page)).toHaveValue("Where is the code editor?")
+    await expect(help(page).getByRole("log")).not.toContainText("code editor")
+    await field(page).fill("Where is Settings?")
+    engine.enabled = false
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked.map((item) => item.messages.map((message) => message.content))).toEqual([["Where is Settings?"]])
+  })
+
+  test("zero data retention turned on while a question stands in the box keeps it there", async ({ page }) => {
+    const engine = { enabled: false }
+    const asked = await noteQuestions(page)
+    await open(page, { zdr: (route) => route.fulfill({ json: status(engine.enabled), headers: CORS }) })
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    await page.keyboard.type("And the terminal?")
+    engine.enabled = true
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("alert")).toContainText("off while zero data retention is on")
+    await expect(field(page)).toHaveValue("And the terminal?")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("nothing is sent when the engine does not say whether zero data retention is on", async ({ page }) => {
+    const engine = { fails: true }
+    const asked = await noteQuestions(page)
+    await open(page, {
+      zdr: (route) =>
+        engine.fails
+          ? route.fulfill({ status: 500, json: { name: "UnknownError", data: {} }, headers: CORS })
+          : route.fulfill({ json: status(false), headers: CORS }),
+    })
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    const alert = help(page).getByRole("alert")
+    await expect(alert).toContainText("Your question was not sent. Vector could not check whether zero data retention is on")
+    await expect(field(page)).toHaveValue("Where is Settings?")
+    // The engine cannot say whether it has zero data retention, or cannot be reached at all: the same.
+    for (const fail of [(route: Route) => route.fulfill({ status: 500, json: {}, headers: CORS }), (route: Route) => route.abort()]) {
+      await page.route(/\/experimental\/capabilities(?:\?|$)/, (route) => (engine.fails ? fail(route) : route.fallback()))
+      const failed = page.waitForRequest(/\/experimental\/capabilities(?:\?|$)/)
+      await page.keyboard.press("Enter")
+      await failed
+      await expect(alert).toContainText("Your question was not sent.")
+      await expect(field(page)).toHaveValue("Where is Settings?")
+    }
+    expect(asked).toHaveLength(0)
+    engine.fails = false
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    await expect(alert).toHaveCount(0)
+    expect(asked).toHaveLength(1)
+  })
+
+  test("Escape still works beside it: in the Changes panel and in Settings", async ({ page }) => {
+    await open(page)
+    const changes = page.locator('[data-vxs-tool="changes"]')
+    await changes.click()
+    await expect(changes).toHaveAttribute("aria-pressed", "true")
+    await openHelp(page)
+    // Inside the drawer it closes the drawer alone.
+    await page.keyboard.press("Escape")
+    await expect(help(page)).toHaveCount(0)
+    await expect(changes).toHaveAttribute("aria-pressed", "true")
+    await openHelp(page)
+    await prompt(page).click({ position: { x: 20, y: 8 } })
+    await page.keyboard.press("Escape")
+    await expect(changes).toHaveAttribute("aria-pressed", "false")
+    await expect(help(page)).toBeVisible()
+
+    await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Settings" }).click()
+    await expect(page).toHaveURL(/\/place\/settings/)
+    await openHelp(page)
+    await page.keyboard.press("Escape")
+    await expect(help(page)).toHaveCount(0)
+    await expect(page).toHaveURL(/\/place\/settings/)
+    await openHelp(page)
+    await page.locator('[data-vxs="route-header"]').click({ position: { x: 300, y: 10 } })
+    await page.keyboard.press("Escape")
+    await expect(page).not.toHaveURL(/\/place\/settings/)
+  })
+
+  test("the conversation stays where it was while the documentation shows", async ({ page }) => {
+    await page.route("**/api/help/chat", (route) =>
+      route.fulfill({ json: { reply: Array.from({ length: 60 }, (_, line) => `Line ${line}`).join("\n") } }),
+    )
+    await open(page)
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Line 59")
+    const scroll = help(page).getByRole("tabpanel").locator('[data-part="scroll"]')
+    const top = () => scroll.evaluate((node) => Math.round(node.scrollTop))
+    const bottom = await scroll.evaluate((node) => node.scrollHeight - node.clientHeight)
+    expect(bottom).toBeGreaterThan(300)
+    await expect.poll(top).toBe(bottom)
+    await scroll.evaluate((node) => node.scrollTo({ top: 240 }))
+    await expect.poll(top).toBe(240)
+    await help(page).getByRole("tab", { name: "Documentation" }).click()
+    await expect(help(page).getByRole("button", { name: /^New session/ })).toBeVisible()
+    await help(page).getByRole("tab", { name: "Assistant" }).click()
+    await expect(help(page).getByRole("log")).toContainText("Line 59")
+    await expect.poll(top).toBe(240)
+  })
+
+  test("says that questions leave this computer", async ({ page }) => {
+    await open(page)
+    await openHelp(page)
+    await expect(help(page)).toContainText("Your questions go to Vector’s servers.")
+  })
+
   test("says why a question has no answer", async ({ page }) => {
     await page.route("**/api/help/chat", (route) =>
       route.fulfill({ status: 503, json: { error: { message: "The assistant is resting." } } }),
@@ -531,7 +720,9 @@ test.describe("Send feedback", () => {
         }),
     })
     await fromHelp(page, "Send feedback")
-    await expect(feedback(page)).toContainText("Vector adds its version, its platform and, when you are signed in, your account.")
+    await expect(feedback(page)).toContainText(
+      "Vector adds its version and release channel, your system and processor type and, when you are signed in, your account.",
+    )
     await expect(feedback(page)).toContainText("Settings › Account shows what becomes of your report.")
     await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("From the desktop")
     await feedback(page).getByRole("button", { name: "Send report" }).click()

@@ -83,13 +83,16 @@ export const gettingHelp = {
   "vxs.help.free.signInDetail": "Sign in to Vector to use free models.",
   "vxs.help.free.pending": "Finish signing in in your browser, then return to Vector.",
   "vxs.help.free.failed": "Vector couldn’t start signing in. Try again in Settings › Account.",
-  "vxs.help.intro": "Ask about anything in Vector: where a control lives, how a feature works, or what to do next.",
+  "vxs.help.intro":
+    "Ask about anything in Vector: where a control lives, how a feature works, or what to do next. Your questions go to Vector’s servers.",
   "vxs.help.suggest.parallel": "How do I run agents in parallel?",
   "vxs.help.suggest.editor": "Where is the code editor?",
   "vxs.help.suggest.provider": "How do I connect a model provider?",
   "vxs.help.conversation": "Conversation",
   "vxs.help.thinking": "Thinking…",
   "vxs.help.noAnswer": "The help assistant returned nothing.",
+  "vxs.help.unread":
+    "Your question was not sent. Vector could not check whether zero data retention is on, and the help assistant is off while it is.",
   "vxs.help.field": "Ask about Vector",
   "vxs.help.placeholder": "Ask about Vector…",
   "vxs.help.ask": "Ask",
@@ -110,7 +113,7 @@ export const gettingHelp = {
   "vxs.feedback.closeTip": "Close  Esc",
   "vxs.feedback.description": "Review the report and remove private details before sending.",
   "vxs.feedback.description.desktop":
-    "Review the report and remove private details before sending. Vector adds its version, its platform and, when you are signed in, your account.",
+    "Review the report and remove private details before sending. Vector adds its version and release channel, your system and processor type and, when you are signed in, your account.",
   "vxs.feedback.field": "Bug report",
   "vxs.feedback.placeholder": "What happened? What did you expect instead?",
   "vxs.feedback.follow": "Settings › Account shows what becomes of your report.",

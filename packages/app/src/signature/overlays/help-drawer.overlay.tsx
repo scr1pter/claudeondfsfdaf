@@ -1,12 +1,14 @@
 // The Help drawer (More board, menu=help): the help assistant with the Free models card, and the documentation it
-// answers from. It lies over the right of the main column and leaves the rest of the app in use. Questions, answers and
-// their limits are today's (features/help).
+// answers from. It lies over the right of the main column and leaves the rest of the app in use, so it is a landmark
+// and not a dialog: anything marked as a dialog takes Escape from the panels and pages beside it. Questions, answers
+// and their limits are today's (features/help).
 import { Tabs } from "@kobalte/core/tabs"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js"
 import { usePlatform } from "@/context/platform"
-import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { useServerSDK } from "@/context/server-sdk"
 import { useFrameContext } from "../frame/frame-context"
+import { closeSignatureOverlay } from "../frame/overlays"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { hideBrowserPages, returnFocus, takeFocus } from "../screens/dialogs/borrow"
 import { askHelp, conversation, setHelpDraft } from "../screens/help-drawer/conversation"
@@ -16,10 +18,24 @@ import { FreeModels } from "../screens/help-drawer/free-models"
 const SITE = "https://vectordev.ai/docs"
 const SUGGESTIONS = ["vxs.help.suggest.parallel", "vxs.help.suggest.editor", "vxs.help.suggest.provider"] as const
 
+// From inside the drawer Escape closes the drawer and nothing else. The side panel takes Escape on the window ahead of
+// everything (session-side-panel.tsx); this listener is there first, since the module loads before any panel is drawn.
+globalThis.window?.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+    if (!(event.target instanceof Element) || !event.target.closest("[data-vxs-help]")) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    closeSignatureOverlay("help-drawer")
+  },
+  { capture: true },
+)
+
 function HelpDrawer(props: OverlayProps) {
   const ctx = useFrameContext()
   const platform = usePlatform()
-  const zdr = useZdrStatus()
+  const serverSDK = useServerSDK()
   const id = createUniqueId()
   const docs = createMemo(() => drawerDocs(ctx))
   const [opened, setOpened] = createSignal<string>()
@@ -35,8 +51,8 @@ function HelpDrawer(props: OverlayProps) {
     void askHelp({
       question,
       context: contextFor(question, docs()),
-      zdr: zdr.status(),
-      noAnswer: ctx.t("vxs.help.noAnswer"),
+      engine: serverSDK().client,
+      words: { noAnswer: ctx.t("vxs.help.noAnswer"), unread: ctx.t("vxs.help.unread") },
     })
     // The suggestion that was pressed is gone, and the send button is off until the answer is there.
     field?.focus({ preventScroll: true })
@@ -51,19 +67,12 @@ function HelpDrawer(props: OverlayProps) {
   return (
     <aside
       ref={drawer}
-      role="dialog"
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-about`}
       data-vxs-help
       data-find-scope
       data-prevent-autofocus
       tabIndex={-1}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return
-        event.preventDefault()
-        event.stopPropagation()
-        props.close()
-      }}
     >
       <div data-part="header">
         <div data-part="titles">
@@ -91,7 +100,7 @@ function HelpDrawer(props: OverlayProps) {
             {ctx.t("vxs.help.docs")}
           </Tabs.Trigger>
         </Tabs.List>
-        <Tabs.Content data-part="page" value="assistant">
+        <Tabs.Content data-part="page" value="assistant" forceMount>
           <div data-part="scroll" ref={scroller}>
             <FreeModels />
             <p data-part="intro">{ctx.t("vxs.help.intro")}</p>
@@ -157,7 +166,7 @@ function HelpDrawer(props: OverlayProps) {
             </div>
           </div>
         </Tabs.Content>
-        <Tabs.Content data-part="page" value="docs">
+        <Tabs.Content data-part="page" value="docs" forceMount>
           <div data-part="scroll">
             <For each={docs()}>
               {(doc) => (
