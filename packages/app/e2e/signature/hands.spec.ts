@@ -146,6 +146,20 @@ test("Reset asks the system again for the one permission, after an update broke 
   await expect.poll(async () => (await calls(page)).filter((call) => call.method === "reset")).toHaveLength(2)
 })
 
+test("a warning that comes up on the last step is shown there", async ({ page }) => {
+  const view = permissions("granted")
+  await open(page, {
+    computer: { permissions: { ...view, adhoc: true, vectorHoldsGrant: { screen: true, accessibility: false } } },
+  })
+  await ask(page)
+  await setup(page, "Let Vector use your apps").getByRole("button", { name: "Turn on Vector Hands" }).click()
+  await setup(page, "Permissions").getByRole("button", { name: "Continue" }).click()
+  const dialog = setup(page, "Try it")
+  await expect(dialog.getByRole("listitem")).toHaveCount(2)
+  await expect(dialog.locator('[data-onboarding-row="main-screen"]')).toBeVisible()
+  await expect(dialog.locator('[data-onboarding-row="preview"]')).toBeVisible()
+})
+
 test("from Settings, the picked example goes into the message box and is not sent", async ({ page }) => {
   await open(page, { granted: true })
   await page.getByRole("button", { name: "Settings", exact: true }).click()

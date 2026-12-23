@@ -91,14 +91,23 @@ export function configureComputerOverlayWindow(window: BrowserWindow, platform: 
   window.setIgnoreMouseEvents(true)
 }
 
+/** A run keeps the look it started with: its glow, its banner and whether Vector's window moves aside. */
+export function createRunSkin(current: () => Computer.Appearance) {
+  const run: { lease?: number; skin: Computer.Appearance } = { skin: "classic" }
+  return (lease: number) => {
+    if (run.lease !== lease) Object.assign(run, { lease, skin: current() })
+    return run.skin
+  }
+}
+
 /** Local overlays only. Tests inject windows/screen/clock; importing this module never starts Electron. */
 export function createComputerOverlay(options: {
   platform: NodeJS.Platform
   preloadPath?: string
   electron?: OverlayElectron
   clock?: OverlayClock
-  /** Read once when a run's overlays open, so a run never changes its look half way. */
-  skin?(): Computer.Appearance
+  /** The look of the run with this lease, read when its overlays open. */
+  skin?(lease: number): Computer.Appearance
 }) {
   const time = options.clock ?? clock
   const windows = new Map<string, OverlayWindow>()
@@ -484,7 +493,7 @@ export function createComputerOverlay(options: {
       return Promise.resolve()
     }
     if (state.current && state.current.lease !== current.lease) close()
-    if (!state.current) state.skin = options.skin?.() ?? "classic"
+    if (!state.current) state.skin = options.skin?.(current.lease) ?? "classic"
     if (state.fadeTimer !== undefined) {
       time.clearTimeout(state.fadeTimer)
       state.fadeTimer = undefined

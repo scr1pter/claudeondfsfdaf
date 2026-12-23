@@ -19,7 +19,7 @@ import { createComputerGrants } from "./computer-grants"
 import { ComputerHelper, HelperUnavailableError } from "./computer-helper"
 import { broadcastComputerState, broadcastScreenshotsRemoved, type ComputerIpcService } from "./computer-ipc"
 import { createComputerNotify, type ComputerNotification, type ComputerNotifyTarget } from "./computer-notify"
-import { createComputerOverlay } from "./computer-overlay"
+import { createComputerOverlay, createRunSkin } from "./computer-overlay"
 import { createAlongside } from "./alongside"
 import { setComputerOverlayControls } from "./computer-overlay-ipc"
 import { createComputerPermissions } from "./computer-permissions"
@@ -718,9 +718,10 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       connection.engine ? connection.engine.rootOf(sessionID, directory) : Promise.resolve(undefined),
   })
   const look: { skin: Computer.Appearance } = { skin: "classic" }
+  const runSkin = createRunSkin(() => look.skin)
   const overlay = createComputerOverlay({
     platform,
-    skin: () => look.skin,
+    skin: runSkin,
     ...(deps.overlayPreload ? { preloadPath: deps.overlayPreload } : {}),
   })
   const keepAwake = createComputerKeepAwake({ blocker: deps.displayBlocker })
@@ -822,7 +823,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     deps.alongside &&
     createAlongside({
       ...deps.alongside,
-      skin: () => look.skin,
+      skin: runSkin,
       async target(state) {
         const key = state.apps.at(-1)?.key
         const window = (await backend.apps())
@@ -859,8 +860,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     notify.state(state)
     mirror.state(state)
     retention.observe(state)
-    alongside?.state(state)
     changed()
+    // Last: it writes to disk, and a disk that cannot take it must not keep the state from the app's window.
+    alongside?.state(state)
   })
   const power = POWER_EVENTS.map((name) => {
     const callback = () => controller.powerEvent(name)

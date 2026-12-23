@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Computer } from "@vectordevai/schema/computer"
+import { createRunSkin } from "./computer-overlay"
 import { createAlongside, readAlongside, reopenedBounds, type AlongsideSaved } from "./alongside"
 
 const BEFORE = { x: 100, y: 60, width: 1400, height: 900 }
@@ -68,20 +69,22 @@ function fixture(patch: Partial<Parameters<typeof createAlongside>[0]> = {}) {
 
 describe("createAlongside", () => {
   test("docks once on the first background work, stays through a pause and goes back when the run ends", async () => {
-    for (const phase of ["done", "stopped", "handoff", "ready", "off"] as const) {
+    for (const phase of ["done", "stopped", "ready", "off"] as const) {
       const f = fixture()
       await f.state()
       expect(f.window.bounds).toEqual(DOCKED)
       await f.state({ step: "Typing in Notes" })
       await f.state({ phase: "paused", pause: "button" })
       await f.state({ phase: "asking" })
+      // The person signs in in the other app: Vector's window stays off it.
+      await f.state({ phase: "handoff" })
       await f.state({ apps: [{ key: "app:macos:com.apple.mail", name: "Mail" }] })
       expect(f.asked).toHaveLength(1)
       expect(f.window.bounds).toEqual(DOCKED)
       await f.state({ phase })
       expect(f.window.bounds, phase).toEqual(BEFORE)
       expect(f.store.value).toBeUndefined()
-      // After a handoff the same run goes on, and the window stays where the person has it.
+      // A late word from the same run moves nothing any more.
       await f.state()
       expect(f.window.moves, phase).toBe(2)
     }
@@ -107,6 +110,17 @@ describe("createAlongside", () => {
     for (const f of [foreground, classic, early]) expect([f.asked, f.window.moves]).toEqual([[], 0])
     await early.state()
     expect(early.window.bounds).toEqual(DOCKED)
+  })
+
+  test("a look that changes during a run waits for the next one", async () => {
+    const look: { skin: Computer.Appearance } = { skin: "classic" }
+    const f = fixture({ skin: createRunSkin(() => look.skin) })
+    await f.state()
+    look.skin = "signature"
+    await f.state({ step: "Typing in Notes" })
+    expect(f.window.moves).toBe(0)
+    await f.state({ lease: 2 })
+    expect(f.window.bounds).toEqual(DOCKED)
   })
 
   test("a window the person moved stays theirs", async () => {

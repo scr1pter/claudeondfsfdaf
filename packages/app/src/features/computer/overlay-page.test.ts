@@ -402,7 +402,7 @@ describe("the Signature skin", () => {
     expect(parse(ComputerOverlayPage.bannerPage("signature")).querySelector(".title")!.textContent).toBe(Hands.BANNER)
   })
 
-  test("only a pause the person made says what to do next; nothing else in the view differs", () => {
+  test("a pause the person made says what to do next, and a wait takes two lines; nothing else in the view differs", () => {
     for (const phase of PHASES)
       for (const pause of [undefined, "input", "button", "away", "pointer", "secure_input", "locked"] as const)
         for (const open of [undefined, ask("app"), ask("pointer")]) {
@@ -415,7 +415,7 @@ describe("the Signature skin", () => {
             expect(view!.buttons.map((button) => button.label)).toEqual(["Resume", "Stop"])
             continue
           }
-          expect(view, `${phase} ${pause}`).toEqual(classic)
+          expect(view, `${phase} ${pause}`).toEqual(phase === "waiting" ? { ...classic!, tone: "ask" } : classic)
         }
   })
 })
@@ -427,6 +427,8 @@ test("the Signature banner narrows only where its words fit", () => {
   expect(width({ phase: "paused", pause: "button" }, "signature")).toBe(560)
   expect(width({ phase: "asking", ask: ask("sensitive") }, "signature")).toBe(640)
   expect(width({ mode: "background" }, "signature")).toBe(640)
+  expect(width({ phase: "waiting" }, "signature")).toBe(640)
+  expect(width({ queue: [{ sessionID: "ses_other" }] as never }, "signature")).toBe(640)
   expect(width({ phase: "paused", pause: "away" }, "signature")).toBe(640)
   for (const phase of PHASES) expect(width({ phase })).toBe(640)
 })

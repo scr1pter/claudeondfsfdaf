@@ -205,6 +205,12 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
                   </Index>
                 </div>
               </Show>
+              {/* Warnings that ask for something still show; the reminder was read one step earlier. */}
+              <Index each={rows().filter((row) => !row.status && row.id !== "recording-reminder")}>
+                {(row) => (
+                  <PermissionRow row={row()} t={t} busy={busy()} controller={props.controller} state={store.state} />
+                )}
+              </Index>
             </Show>
           </Show>
           <Show when={step() === "try"}>

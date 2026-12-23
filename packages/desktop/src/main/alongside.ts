@@ -25,8 +25,11 @@ export type AlongsideStore = {
   write(windowID: string, value: AlongsideSaved | undefined): void
 }
 
-/** The phases a docked window stays docked in. Anything else ends the run or hands the screen to the person. */
-const STAYS = new Set<Computer.ComputerPhase>(["working", "asking", "paused", "waiting"])
+/**
+ * The phases a docked window stays docked in. Anything else ends the run. A handoff keeps it too: the person is about
+ * to act in the other app, and Vector's window must neither move under the pointer nor cover that app again.
+ */
+const STAYS = new Set<Computer.ComputerPhase>(["working", "asking", "handoff", "paused", "waiting"])
 
 /**
  * Sets Vector's window beside the app that computer use works in, once per run, and puts it back when the run ends. It
@@ -37,7 +40,8 @@ export function createAlongside(deps: {
   /** The window of the app in use, in screen points. */
   target(state: Computer.ComputerState): Promise<Rect | undefined>
   workArea(target: Rect): Rect
-  skin(): Computer.Appearance
+  /** The look the run with this lease has. */
+  skin(lease: number): Computer.Appearance
   saved: AlongsideStore
 }) {
   const run: {
@@ -98,7 +102,7 @@ export function createAlongside(deps: {
   }
 
   function docks(state: Computer.ComputerState) {
-    return state.phase === "working" && state.mode === "background" && deps.skin() === "signature"
+    return state.phase === "working" && state.mode === "background" && deps.skin(state.lease) === "signature"
   }
 
   return {
@@ -107,7 +111,7 @@ export function createAlongside(deps: {
       run.state = state
       if (run.lease !== state.lease || !STAYS.has(state.phase)) restore()
       if (run.lease !== state.lease) Object.assign(run, { lease: state.lease, asked: undefined, measured: false })
-      // A run that handed over or ended does not dock again.
+      // A run that ended does not dock again.
       if (!STAYS.has(state.phase)) run.measured = true
       const app = state.apps.at(-1)?.key
       if (run.measured || !docks(state) || !app || run.asked === app) return

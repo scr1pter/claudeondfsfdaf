@@ -158,7 +158,8 @@ export function bannerView(state: Computer.ComputerState, skin?: Computer.Appear
   const ask = state.phase === "asking" || state.phase === "handoff" || state.phase === "paused" ? state.ask : undefined
   return {
     type: "banner",
-    tone: ask ? "ask" : tone,
+    // Signature draws a wait on two lines, as a question, because its reason is what the person looks for.
+    tone: ask || (skin === "signature" && state.phase === "waiting") ? "ask" : tone,
     line: statusLine(state, ask),
     key: keyHint(state),
     waiting: state.queue.length ? ComputerMainCopy.queued({ count: state.queue.length }) : "",
@@ -175,13 +176,15 @@ export function bannerView(state: Computer.ComputerState, skin?: Computer.Appear
 }
 
 /**
- * How wide the banner asks to be. Signature draws 560 px, which fits its own words; an ask, work behind other windows
- * and a pause with a longer reason keep the full width, so what the person decides on is never cut shorter than today.
+ * How wide the banner asks to be. Signature draws 560 px, which fits its own words; an ask, a wait, a queue, work
+ * behind other windows and a pause with a longer reason keep the full width, so no reason or question loses room.
  */
 export function bannerWidth(state: Computer.ComputerState, skin?: Computer.Appearance) {
   const short =
     skin === "signature" &&
     !state.ask &&
+    !state.queue.length &&
+    state.phase !== "waiting" &&
     state.mode === "foreground" &&
     (state.phase !== "paused" || state.pause === "input" || state.pause === "button")
   return short ? ComputerOverlayLayout.BANNER.signature : ComputerOverlayLayout.BANNER.max
@@ -389,6 +392,9 @@ const SIGNATURE_GLOW_STYLE = [
 
 // One row: the fixed sentence, then the step. An open ask keeps today's two rows, because its sentence has to stay
 // readable beside Deny, Allow once and Stop. In a pause the reason takes the sentence's place and the hint the step's.
+// Every width but the drawn 560 and the full 640 comes from a screen that has no room for them.
+const NARROW = `@media (max-width: ${ComputerOverlayLayout.BANNER.signature - 1}px), (min-width: ${ComputerOverlayLayout.BANNER.signature + 1}px) and (max-width: ${ComputerOverlayLayout.BANNER.max - 1}px)`
+
 const SIGNATURE_BANNER_STYLE = [
   `.banner { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100vw; height: 40px; padding: 0 6px 0 14px; border: 1px solid rgb(184 146 255 / 55%); border-radius: 20px; background: rgb(18 13 29 / 92%); color: #ecebef; user-select: none; -webkit-user-select: none; }`,
   `.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #b892ff; animation: vector-breath 1.6s ease-in-out infinite; }`,
@@ -407,9 +413,17 @@ const SIGNATURE_BANNER_STYLE = [
   `[data-tone="ask"] .title { line-height: 16px; }`,
   `[data-tone="ask"] .line { flex: none; line-height: 15px; }`,
   `.waiting { flex: none; font: 400 11px/14px ${FONT}; color: #a9a7b0; white-space: nowrap; }`,
+  // With a queue the reason goes under the title, as a question does, so both can be read.
+  `[data-tone="working"] .banner:has(.waiting:not([hidden])) .text { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; }`,
+  `[data-tone="working"] .banner:has(.waiting:not([hidden])) .title { line-height: 16px; }`,
+  `[data-tone="working"] .banner:has(.waiting:not([hidden])) .line { flex: none; line-height: 15px; }`,
   `.key { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border: 1px solid rgb(255 255 255 / 16%); border-radius: 4px; font: 400 11px/14px ${FONT}; color: #a9a7b0; white-space: nowrap; }`,
   `[data-tone="paused"] .key { display: none; }`,
   `@media (max-width: ${ComputerOverlayLayout.BANNER.signature - 1}px) { .waiting, .key { display: none; } }`,
+  // On a screen too narrow for the drawn width or for the full one, both lines get the room.
+  `${NARROW} { [data-tone="working"] .text { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; } [data-tone="working"] .title { line-height: 16px; } [data-tone="working"] .line { flex: none; line-height: 15px; } [data-tone="paused"] .line { font-size: 12px; } .hint { display: none; } }`,
+  // Where the screen is too narrow for the full width, a question keeps the room of the count and the key, as today.
+  `@media (max-width: ${ComputerOverlayLayout.BANNER.max - 1}px) { [data-tone="ask"] .waiting, [data-tone="ask"] .key { display: none; } }`,
   `[hidden] { display: none !important; }`,
   `.buttons { flex: none; display: flex; gap: 10px; }`,
   `[data-tone="ask"] .buttons { gap: 6px; }`,
