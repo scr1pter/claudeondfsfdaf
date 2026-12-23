@@ -11,3 +11,16 @@ html[data-shell="signature"] [data-vxs-quiet] [data-vxs-settings="row"] > [data-
 html[data-shell="signature"] [data-vxs-quiet] [data-vxs-settings="select"] {
   font-variant-numeric: tabular-nums;
 }
+
+html[data-shell="signature"] [data-vxs-sounds-off] {
+  padding: 12px 0;
+  color: var(--vxs-text-muted);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+/* A list longer than the window (the sounds, the quiet-hours times) scrolls inside it. The shared select menu sets no
+   height, and only lists this long are affected. */
+html[data-shell="signature"] [data-vxs-settings="select-menu"] {
+  max-height: var(--kb-popper-content-available-height);
+  overflow-y: auto;
+}

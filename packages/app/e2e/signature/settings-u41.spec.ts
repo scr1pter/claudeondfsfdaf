@@ -138,6 +138,16 @@ test("notification switches and quiet hours write today's settings", async ({ pa
   await toggle(page, "Quiet hours").press(" ")
   await expect.poll(async () => (await stored(page)).notifications?.quietHours).toBeNull()
   await expect(content(page).getByRole("button", { name: /From/ })).toHaveCount(0)
+  // Sound effects went off above, so the sound choices give way to today's note; back on, they can be chosen.
+  await expect(content(page).locator("[data-vxs-sounds-off]")).toBeVisible()
+  await toggle(page, "Sound effects").press(" ")
+  await content(page)
+    .getByRole("button", { name: /Agent sound/ })
+    .click()
+  await page.getByRole("menuitemradio", { name: "None" }).click()
+  await expect.poll(async () => (await stored(page)).sounds?.agentEnabled).toBe(false)
+  await toggle(page, "Permission notifications").press(" ")
+  await expect.poll(async () => (await stored(page)).notifications?.permissions).toBe(false)
 })
 
 test("the scaling slider and the switches change the app at once", async ({ page }) => {

@@ -8,6 +8,8 @@ import {
   QUIET_TIMES,
   timeLabel,
 } from "@/components/settings-v2/notifications-model"
+import { useSoundChoices } from "@/components/settings-v2/notifications"
+import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
@@ -17,6 +19,53 @@ import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
 import { settingsEntry } from "../search-index"
 import "./notifications.page.css"
+
+// Today's choices the board does not draw: they come last, so what the board draws stays where it is.
+function Advanced() {
+  const language = useLanguage()
+  const settings = useSettings()
+  const { sounds, categories, choose } = useSoundChoices()
+  return (
+    <SettingsSection
+      title="vxs.settings.notifications.advanced"
+      description={language.t("settings.notifications.advanced.description")}
+    >
+      <SettingsRow
+        title={language.t("settings.notifications.advanced.permissions.title")}
+        description={language.t("settings.general.notifications.permissions.description")}
+      >
+        {(row) => (
+          <SettingsSwitch
+            {...row}
+            checked={settings.notifications.permissions()}
+            onChange={settings.notifications.setPermissions}
+          />
+        )}
+      </SettingsRow>
+      {/* Sound effects gates every sound below (context/settings.tsx), so with it off they would all read None. */}
+      <Show
+        when={settings.notifications.soundEffects()}
+        fallback={<p data-vxs-sounds-off>{language.t("settings.notifications.advanced.soundsOff")}</p>}
+      >
+        <For each={categories}>
+          {(category) => (
+            <SettingsRow title={category.title} description={category.description}>
+              {(row) => (
+                <SettingsSelect
+                  {...row}
+                  options={sounds()}
+                  menuWidth={200}
+                  value={category.enabled() ? category.sound() : "none"}
+                  onChange={(id) => choose(category, id)}
+                />
+              )}
+            </SettingsRow>
+          )}
+        </For>
+      </Show>
+    </SettingsSection>
+  )
+}
 
 function NotificationsPage() {
   const ctx = useFrameContext()
@@ -142,6 +191,7 @@ function NotificationsPage() {
           </Show>
         </SettingsSection>
       </Show>
+      <Advanced />
     </SettingsPage>
   )
 }
@@ -152,5 +202,6 @@ export default defineSettingsPage({
   search: [
     { section: "vxs.settings.notifications.here", keywords: ["sound", "desktop", "errors"] },
     { section: "vxs.settings.notifications.phone", keywords: ["phone", "push", "quiet hours", "alerts"] },
+    { section: "vxs.settings.notifications.advanced", keywords: ["permission notifications", "agent sound"] },
   ],
 })

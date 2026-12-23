@@ -26,4 +26,5 @@ export const settingsNotifications = {
   "vxs.settings.notifications.quiet.text": "No phone alerts from this computer between these times.",
   "vxs.settings.notifications.from": "From",
   "vxs.settings.notifications.until": "Until",
+  "vxs.settings.notifications.advanced": "Advanced",
 }

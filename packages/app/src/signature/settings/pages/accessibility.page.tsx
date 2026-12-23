@@ -1,5 +1,9 @@
 // Settings › Accessibility (Settings-More page=a11y). The values and what they change are today's
 // (context/settings.tsx; today's page is the accessibility half of settings-v2/general.tsx).
+import { Show } from "solid-js"
+import { createPinchZoom } from "@/components/settings-v2/general"
+import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
@@ -10,9 +14,24 @@ import "./accessibility.page.css"
 const MIN = 0.85
 const MAX = 1.35
 
+// Its own component so the desktop is asked only where the row is offered.
+function PinchZoom() {
+  const language = useLanguage()
+  const zoom = createPinchZoom()
+  return (
+    <SettingsRow
+      title={language.t("settings.general.row.pinchZoom.title")}
+      description={language.t("settings.general.row.pinchZoom.description")}
+    >
+      {(row) => <SettingsSwitch {...row} checked={zoom.enabled()} onChange={zoom.set} />}
+    </SettingsRow>
+  )
+}
+
 function AccessibilityPage() {
   const ctx = useFrameContext()
   const settings = useSettings()
+  const platform = usePlatform()
   const scale = () => settings.accessibility.uiScale()
   const percent = () => `${Math.round(scale() * 100)}%`
   const fraction = () => Math.min(1, Math.max(0, (scale() - MIN) / (MAX - MIN)))
@@ -51,6 +70,9 @@ function AccessibilityPage() {
             </div>
           )}
         </SettingsRow>
+        <Show when={platform.platform === "desktop" && platform.getPinchZoomEnabled && platform.setPinchZoomEnabled}>
+          <PinchZoom />
+        </Show>
         <SettingsRow title={ctx.t("vxs.settings.accessibility.contrast")}>
           {(row) => (
             <SettingsSwitch
