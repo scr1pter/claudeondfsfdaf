@@ -82,6 +82,8 @@ export type BrowserTab = {
   navigations: number
   /** Whether the debugger holds every file chooser its page opens (interceptFileChoosers); it is not driven otherwise. */
   chooser: boolean
+  /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
+  private?: boolean
 }
 
 export type BrowserContext = {
@@ -116,7 +118,7 @@ export type BrowserContext = {
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
-type Turn = { context: BrowserContext; user: boolean; userTabs: number }
+type Turn = { context: BrowserContext; user: boolean; agent: boolean; userTabs: number }
 
 // The agent drives a WebContentsView embedded in the main Vector window, so
 // the user always watches the same live page the agent is acting on and can
@@ -174,11 +176,15 @@ export const MAX_TABS = 8
 const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible"])
 // The Preview's own buttons, sent from the panel with an IPC event: the user's navigation and tabs never wait behind
 // the agent's command either. Close never waits, from anyone, and ends whatever the page is still running.
-const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload", "openTab", "switchTab", "closeTab"])
+const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload", "openTab", "switchTab", "closeTab", "setShared"])
 export const TAB_TAKEN =
   "The user put another tab in front while this command ran, so Vector stopped it. List the tabs before going on."
+export const PAGE_PRIVATE =
+  "The user made this page private, so Vector cannot read, capture or use it. Do not look for a way around that: work in another tab, or ask the user to share the page again."
+// What the agent may still do while a private page is in front: none of these reads or touches that page.
+const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", "closeBrowser", "detach", "setBounds", "setVisible"])
 // Commands that start no browser for a context that has none.
-const PASSIVE_COMMANDS = new Set(["detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
+const PASSIVE_COMMANDS = new Set(["setShared", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
 const NO_PAGE_COMMANDS = new Set([...PASSIVE_COMMANDS, "openTab", "switchTab", "closeTab", "readLogs"])
 // Commands after which Vector waits for the page to settle (settled in the report), unless the caller says not to.
@@ -419,6 +425,8 @@ function now() {
 }
 
 function pushAction(label: string, ok = true, error?: unknown, result?: unknown, context = currentContext()) {
+  // The timeline goes out with the agent's reports, and what happens on a private page is not for them.
+  if (activeTab(context)?.private) return
   context.actionTimeline = [
     {
       label,
@@ -558,8 +566,9 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   const blockNavigation = (url: string) => {
     const shown = redactText(url)
     const message = `Browser Agent did not follow ${shown}: ${browserOrigin(url) ?? "that address"} is not approved for this task. Open it with open_url to ask the user.`
-    context.blockedNavigationError = message
+    if (!tab.private) context.blockedNavigationError = message
     tab.networkErrors = [...tab.networkErrors, { url: shown, error: message }].slice(-50)
+    if (tab.private) return
     pushAction("Blocked unapproved external navigation", false, message, undefined, context)
   }
   // Automation only reaches approved origins. A link the user follows with their own click or
@@ -588,6 +597,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
       return { action: "deny" }
     }
     const opened = createTab(context)
+    opened.private = tab.private
     activate(context, opened)
     void opened.view.webContents.loadURL(url).catch(() => undefined)
     return { action: "deny" }
@@ -1015,7 +1025,26 @@ function ensureTab() {
   if (!tab || tab.view.webContents.isDestroyed()) {
     throw new Error("The controlled browser is unavailable for this task.")
   }
+  // Asked before every step, so a command already on the page stops as soon as the user makes it private.
+  if (tab.private && contextStorage.getStore()?.agent) throw new Error(PAGE_PRIVATE)
   return tab
+}
+
+/** The user's Shared switch. What the page logged while it was private is dropped when they share it again. */
+function setShared(tabId: string | undefined, shared: boolean) {
+  const context = currentContext()
+  const tab = tabId ? findTab(tabId) : activeTab(context)
+  if (!tab) return
+  // The list of what was done names the page, and the agent may not have read it yet.
+  if (!shared) context.actionTimeline = []
+  if (tab.private && shared) {
+    tab.consoleLogs = []
+    tab.pageErrors = []
+    tab.networkErrors = []
+    tab.requests = []
+    tab.dialogs = []
+  }
+  tab.private = !shared
 }
 
 function ensureView() {
@@ -1068,6 +1097,7 @@ function findTab(tabId: string | undefined) {
   pruneTabs(context)
   const tab = context.tabs.find((item) => item.id === tabId)
   if (!tab) throw new Error(`This browser has no ${tabId}. List the tabs again.`)
+  if (tab.private && contextStorage.getStore()?.agent) throw new Error(PAGE_PRIVATE)
   return tab
 }
 
@@ -1786,6 +1816,7 @@ export async function runBrowserAgent(
 ): Promise<BrowserAutomationRun> {
   const contextId = input.contextId.trim()
   if (!contextId) throw new Error("The controlled browser needs an active Vector task context.")
+  if (input.command === "setShared" && !event) throw new Error("Only the user can share a page or make it private.")
   // The app's dialogs hide and restore every browser view in their own window, whichever task each one belongs to.
   if (input.command === "setVisible" && event) {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -1799,11 +1830,15 @@ export async function runBrowserAgent(
   // is theirs to follow, as one after their own click on a link is.
   const user = event !== undefined && USER_COMMANDS.has(command)
   const automation = automationTurn(context.intent)
+  const agent = event === undefined
+  // The page the command started on. The user can make it private, or put a private one in front, at any moment.
+  const started: { tab?: BrowserTab } = {}
   const run = async () => {
+    started.tab = activeTab(context)
     if (user && DRIVING_COMMANDS.has(command)) context.intent.userInputAt = Date.now()
     if (!user && DRIVING_COMMANDS.has(command)) automation.begin()
     try {
-      return await contextStorage.run({ context, user, userTabs: context.userTabs }, () => runBrowserAgentInContext(event, input))
+      return await contextStorage.run({ context, user, agent, userTabs: context.userTabs }, () => runBrowserAgentInContext(event, input))
     } finally {
       automation.end(Date.now())
     }
@@ -1823,13 +1858,41 @@ export async function runBrowserAgent(
         automation.end(Date.now())
         return reason === "closed" ? closedReport(command) : timedOutReport(context, command)
       })
-  return report.finally(() => {
+  const told = agent ? report.then((result) => withoutPrivate(context, command, started.tab, result)) : report
+  return told.finally(() => {
     context.busy--
     if (announced && contexts.get(context.id) === context) emitActivity(context)
     // Its last tab closed, the browser is closed, as closeBrowser closes it.
     if (command === "closeTab" && context.tabs.length === 0 && contexts.get(context.id) === context)
       destroyContext(context)
   })
+}
+
+/**
+ * The agent's report without anything of a page the user keeps private: read once the command has ended, however it
+ * ended, so a page made private while it ran is left out too.
+ */
+function withoutPrivate(
+  context: BrowserContext,
+  command: string,
+  started: BrowserTab | undefined,
+  report: BrowserAutomationRun,
+): BrowserAutomationRun {
+  const beside = BESIDE_PRIVATE.has(command)
+  const tabs = report.tabs?.map((item) =>
+    context.tabs.find((tab) => tab.id === item.id)?.private ? { ...item, url: "", title: "Private page" } : item,
+  )
+  if (!activeTab(context)?.private && (beside || !started?.private)) return tabs ? { ...report, tabs } : report
+  return {
+    ...stoppedReport(),
+    ok: beside && report.ok,
+    status: beside ? report.status : 409,
+    ...(beside ? { error: report.error } : { error: PAGE_PRIVATE }),
+    browserStatus: report.browserStatus,
+    currentPage: "Private page",
+    ...(tabs ? { tabs } : {}),
+    ...(report.activeTab ? { activeTab: report.activeTab } : {}),
+  }
 }
 
 async function runBrowserAgentInContext(
@@ -1862,6 +1925,8 @@ async function runBrowserAgentInContext(
       }
       return stoppedReport()
     }
+    if (contextStorage.getStore()?.agent && activeTab(currentContext())?.private && !BESIDE_PRIVATE.has(command))
+      throw new Error(PAGE_PRIVATE)
     if (!NO_PAGE_COMMANDS.has(command)) ensureBrowserView()
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
@@ -1898,6 +1963,9 @@ async function runBrowserAgentInContext(
         await openTab(input.url, input.allowExternal)
         break
       case "listTabs":
+        break
+      case "setShared":
+        setShared(input.tabId, input.shared !== false)
         break
       case "switchTab":
         await switchTab(input.tabId)
@@ -2027,7 +2095,9 @@ async function runBrowserAgentInContext(
     interactives: [],
     inputs: [],
   }
-  if (alive && contents!.getURL()) {
+  // A private page is not even looked at for the agent's report.
+  const sealed = tab?.private === true && contextStorage.getStore()?.agent === true
+  if (alive && contents!.getURL() && !sealed) {
     await drainInjectedIssues()
     try {
       dom = await inspectDom()
@@ -2037,7 +2107,7 @@ async function runBrowserAgentInContext(
   }
   // Dialogs are reported once, by the report after them.
   const dialogs = tab?.dialogs ?? []
-  if (tab) tab.dialogs = []
+  if (tab && !sealed) tab.dialogs = []
   const consoleLogs = tab?.consoleLogs ?? []
   const pageErrors = tab?.pageErrors ?? []
   const networkErrors = tab?.networkErrors ?? []
@@ -2099,6 +2169,7 @@ function tabList(context: BrowserContext): BrowserAgentTab[] {
       title: tab.view.webContents.getTitle() || tab.title,
       active: tab.id === context.active,
       loading: tab.view.webContents.isLoading(),
+      ...(tab.private ? { private: true } : {}),
     }))
 }
 

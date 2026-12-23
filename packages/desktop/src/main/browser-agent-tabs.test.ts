@@ -1,5 +1,6 @@
 import { describe, expect, jest, mock, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
+import { parseBrowserAgentInput } from "./browser-bridge-input"
 
 // The agent browser's hosting, tabs, request log, settling and navigation rules, against a stand-in for Electron's
 // windows, views, pages and sessions. What only a real Electron run shows (a page painting and being captured in the
@@ -404,6 +405,68 @@ describe("tabs", () => {
     // One that had not started yet acts on the tab in front when its turn comes, as it always has.
     expect(await typing).toMatchObject({ ok: true, activeTab: "tab_1" })
     await run({ contextId: "ses_mine", command: "closeBrowser" })
+  })
+
+  test("a page the user made private gives the agent nothing, whatever it asks", async () => {
+    const { event } = panel()
+    const contextId = "ses_private"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/secret" })
+    const page = latest().webContents
+    page.title = "Secret title"
+    const kept = await run({ contextId, command: "setShared", shared: false }, event)
+    // The user's own panel still sees its page, and that it is private.
+    expect(kept.tabs).toMatchObject([{ id: "tab_1", url: "http://localhost:3000/secret", private: true }])
+    page.emit("console-message", { level: "info", message: "secret line", lineNumber: 1, sourceId: "" })
+    const commands: BrowserAgentInput[] = [
+      { contextId, command: "takeScreenshot" },
+      { contextId, command: "readPage" },
+      { contextId, command: "observePage" },
+      { contextId, command: "inspectDom" },
+      { contextId, command: "inspectPageHtml" },
+      { contextId, command: "readLogs" },
+      { contextId, command: "clickRef", ref: "ref_1" },
+      { contextId, command: "press", key: "Enter" },
+      { contextId, command: "wait", milliseconds: 0 },
+      { contextId, command: "reload" },
+      { contextId, command: "openUrl", url: "http://localhost:3000/away" },
+      { contextId, command: "switchTab", tabId: "tab_1" },
+      { contextId, command: "closeTab", tabId: "tab_1" },
+      { contextId, command: "listTabs" },
+    ]
+    for (const command of commands) {
+      const report = await run(command)
+      expect(report.ok).toBe(command.command === "listTabs")
+      if (!report.ok) expect(report.error).toBe(agent.PAGE_PRIVATE)
+      expect(JSON.stringify(report)).not.toMatch(/secret/i)
+    }
+    expect(page.url).toBe("http://localhost:3000/secret")
+    // Another tab is the agent's to use, and tells it nothing of the private one.
+    const beside = await run({ contextId, command: "openTab", url: "http://localhost:3000/open" })
+    expect(beside).toMatchObject({ ok: true, activeTab: "tab_2" })
+    expect(JSON.stringify(beside)).not.toMatch(/secret/i)
+    await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
+    // Shared again, it is readable, without what it logged in between.
+    await run({ contextId, command: "setShared", shared: true }, event)
+    const shared = await run({ contextId, command: "readLogs" })
+    expect(shared).toMatchObject({ ok: true, url: "http://localhost:3000/secret", console: [] })
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a page made private under a running command ends it with nothing, and only the user can switch it", async () => {
+    const { event } = panel()
+    const contextId = "ses_midway"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/secret" })
+    const waiting = run({ contextId, command: "wait", milliseconds: 150 })
+    await Bun.sleep(20)
+    await run({ contextId, command: "setShared", shared: false }, event)
+    const report = await waiting
+    expect(report).toMatchObject({ ok: false, error: agent.PAGE_PRIVATE, url: "" })
+    expect(JSON.stringify(report)).not.toMatch(/secret/i)
+    await expect(run({ contextId, command: "setShared", shared: true })).rejects.toThrow("Only the user")
+    expect(() => parseBrowserAgentInput({ contextId, command: "setShared", shared: true })).toThrow("Unknown browser command")
+    await run({ contextId, command: "closeBrowser" })
   })
 
   test("a tab the user closes behind the one in front stops nothing", async () => {

@@ -55,6 +55,7 @@ export type BrowserAgentCommand =
   | "openTab"
   | "switchTab"
   | "closeTab"
+  | "setShared"
   | "readLogs"
 
 export type BrowserAgentInput = {
@@ -74,8 +75,10 @@ export type BrowserAgentInput = {
   deltaY?: number
   bounds?: BrowserAgentBounds
   visible?: boolean
-  /** A tab handle from listTabs (tab_N), for switchTab and closeTab. */
+  /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string
+  /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
+  shared?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */
@@ -90,7 +93,15 @@ export type BrowserAgentInput = {
   settle?: boolean
 }
 
-export type BrowserAgentTab = { id: string; url: string; title: string; active: boolean; loading: boolean }
+export type BrowserAgentTab = {
+  id: string
+  url: string
+  title: string
+  active: boolean
+  loading: boolean
+  /** The user keeps this page from Vector (setShared). */
+  private?: boolean
+}
 
 export type BrowserAgentDialog = {
   type: "alert" | "confirm" | "prompt" | "beforeunload"
