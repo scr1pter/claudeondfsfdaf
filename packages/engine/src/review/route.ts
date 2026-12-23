@@ -657,9 +657,11 @@ function reviewHold(input: HoldInput): Held | undefined {
  *   search or fetch the web is "web-access-off";
  * - any other: the Batch and Files paths (zdrPathRefusal) and body (zdrBatchBodyRefusal), runner-wiring R1, and a Google
  *   request's tools, cache, file references and API path (zdrFeatureRefusal);
- * - a request in a ZdrBody format (Mistral, Groq, xAI, Cohere, Bedrock Converse, OpenAI-compatible) off this computer:
- *   its path and every top-level key against the format's allowlist (ZdrBody.check), and an xAI one is sent with
- *   `store: false`. A server on this computer keeps the rules above alone, as before.
+ * - a request in a ZdrBody format (OpenAI's Responses and Chat Completions on its own SDK, Azure's and Bedrock's Mantle
+ *   one, OpenAI-compatible, Mistral, Groq, xAI, Cohere, Bedrock Converse) off this computer: its path and every
+ *   top-level key against the format's allowlist (ZdrBody.check), and an xAI one is sent with `store: false`;
+ * - an Anthropic or Google request off this computer: every top-level key, and a Google one's path, against what Vector
+ *   sends (ZdrBody.fieldRefusal). A server on this computer keeps the rules above these two alone, as before.
  * Held direct OpenAI-family requests enforce the storage and cache policy after provider options are merged.
  */
 export function sendBody(input: {
@@ -685,15 +687,22 @@ export function sendBody(input: {
     if (!sent) return { refusal: zdrBodyRefusal(parsed, input.modelID) ?? "unreadable-body" }
     return { body: JSON.stringify(sent) }
   }
-  const refusal = ANTHROPIC_FORMAT.includes(input.npm)
-    ? zdrFeatureRefusal({ format: "anthropic", body: parsed, path: input.url, web: input.web })
-    : (zdrPathRefusal(input.url) ??
-      zdrBatchBodyRefusal(parsed) ??
-      (GOOGLE_FORMAT.includes(input.npm)
-        ? zdrFeatureRefusal({ format: "google", body: parsed, path: input.url })
-        : undefined))
+  const own = ANTHROPIC_FORMAT.includes(input.npm)
+    ? "anthropic"
+    : GOOGLE_FORMAT.includes(input.npm)
+      ? "google"
+      : undefined
+  const refusal =
+    own === "anthropic"
+      ? zdrFeatureRefusal({ format: own, body: parsed, path: input.url, web: input.web })
+      : (zdrPathRefusal(input.url) ??
+        zdrBatchBodyRefusal(parsed) ??
+        (own ? zdrFeatureRefusal({ format: own, body: parsed, path: input.url }) : undefined))
   if (refusal) return { refusal }
-  const format = input.kind === "standard" || input.kind === "loopback" ? undefined : ZdrBody.formatOf(input.npm)
+  const leaves = input.kind !== "standard" && input.kind !== "loopback"
+  const unknown = leaves && own ? ZdrBody.fieldRefusal(own, input.url, parsed) : undefined
+  if (unknown) return { refusal: unknown }
+  const format = leaves ? ZdrBody.formatOf(input.npm, input.url) : undefined
   const checked = format ? ZdrBody.check({ format, path: input.url, body: parsed, modelID: input.modelID }) : undefined
   if (checked?.refusal) return { refusal: checked.refusal }
   if (input.kind !== "standard" && OPENAI_FORMAT.includes(input.npm)) {

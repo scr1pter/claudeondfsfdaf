@@ -24,9 +24,11 @@
 // Batch, Files, explicit cache resources and file references (SF-35).
 //
 // Zero data retention for everything adds the formats of core zdr/body.ts (ZdrBody): OpenAI-compatible Chat
-// Completions, Bedrock Converse, Mistral, Cohere, Groq and xAI Responses. zdrFeatureRefusal and zdrPathRefusal check
-// a request in one of them against its allowlist only when the caller names that format, so every route they checked
-// before decides as it did; a caller that passes `web: false` also refuses Anthropic's web search and web fetch.
+// Completions, OpenAI's own Responses and Chat Completions, Bedrock Converse, Mistral, Cohere, Groq and xAI Responses.
+// zdrFeatureRefusal and zdrPathRefusal check a request in one of them against its allowlist only when the caller names
+// that format, so every route they checked before decides as it did; a caller that passes `web: false` also refuses
+// Anthropic's web search and web fetch. The top-level keys of an Anthropic or Google request are ZdrBody.fieldRefusal's,
+// which the transport asks after zdrFeatureRefusal for a request that leaves this computer.
 //
 // ZDR reduces retention; it cannot rule it out (invariant I-3). A provider may keep content its safety systems flag
 // (Anthropic up to two years), legal holds override any agreement, and account settings Vector cannot see, such as
