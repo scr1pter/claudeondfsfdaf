@@ -7,7 +7,9 @@ import { unwrap } from "solid-js/store"
 import { mergeReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/config"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { getFilename } from "@vectordevai/core/util/path"
+import { useLayout } from "@/context/layout"
 import { useModels } from "@/context/models"
+import { isInternalProjectPath, isUsableProjectPath } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useLocalStatus } from "@/features/local/use-local"
@@ -73,8 +75,17 @@ export function createVectorscope(ctx: FrameContext) {
   const providers = useProviders()
   const models = useModels()
   const local = useLocalStatus()
+  const layout = useLayout()
   const runs = createRunsStore()
   const review = () => ctx.bridge.review
+
+  // The folder a review reads: the bridge picks it (activeWorkspaceScope in pages/layout-new.tsx) and does not say which
+  // one it was, so this picks it the same way. `bridge.repository` is not it: with no task open it names none, and for a
+  // task in a worktree it names the repository the worktree is of.
+  const openRepository = () =>
+    [ctx.bridge.sessionDirectory(), layout.projects.list().find((item) => item.worktree)?.worktree].find(
+      (path) => isUsableProjectPath(path) && !isInternalProjectPath(path),
+    ) ?? ctx.bridge.lastRepository()
 
   // Where the window is, taken once a move to another address is over: a screen opens in a transition, and what is
   // worked out from the address in the middle of one can stay on screen after it. The repository is the last one the
@@ -82,7 +93,7 @@ export function createVectorscope(ctx: FrameContext) {
   const [place, setPlace] = createSignal<{ open: boolean; repository?: string }>({ open: false })
   createEffect(() => {
     const open = parsePlacePath(ctx.pathname())?.id === PLACE
-    const directory = ctx.bridge.repository()
+    const directory = openRepository()
     setPlace((last) => ({ open, repository: open ? directory : last.repository }))
   })
   const onScreen = createMemo(() => place().open)
@@ -139,7 +150,7 @@ export function createVectorscope(ctx: FrameContext) {
     const directory = repository()
     historyBack(ctx.trigger)
     await until(() => !onScreen() && document.querySelector('[data-component="prompt-input"]') !== null)
-    if (ctx.bridge.repository() !== directory) {
+    if (openRepository() !== directory) {
       historyForward(ctx.trigger)
       await until(onScreen)
     }
@@ -193,7 +204,7 @@ export function createVectorscope(ctx: FrameContext) {
     const sends = choice().sends
     const names = (name: string) => displayName(name, lookup().providers)
     const after = request.previous ? shownId() : undefined
-    const away = () => ctx.bridge.repository() !== directory
+    const away = () => openRepository() !== directory
     let sent = false
     // The bridge reviews in the repository that is open now. A pull request's diff is read first, and the person may
     // have opened another repository since: its rules, model and files are not this review's.
@@ -578,7 +589,7 @@ export function createVectorscope(ctx: FrameContext) {
     ),
   )
   createEffect(() => {
-    const directory = ctx.bridge.repository()
+    const directory = openRepository()
     if (!directory || onScreen() || asked.has(directory)) return
     asked.add(directory)
     void countOpenPullRequests(directory).then((count) => {
@@ -586,7 +597,7 @@ export function createVectorscope(ctx: FrameContext) {
     })
   })
   const openCount = () => {
-    const directory = ctx.bridge.repository()
+    const directory = openRepository()
     return directory === undefined ? undefined : counts()[directory]
   }
 

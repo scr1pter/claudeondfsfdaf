@@ -330,3 +330,19 @@ test("Change opens the default models, and the page stays usable in a narrow win
   await expect(page.getByRole("tab", { name: "Default models" })).toHaveAttribute("aria-selected", "true")
   await expect(page.getByRole("tabpanel", { name: "Default models" })).toBeVisible()
 })
+
+test("with no task open, the repository it names is the one a review reads", async ({ page }) => {
+  await open(page, { reports: [first], noRuns: true })
+  await page.goto("/")
+  await expect(page.locator('[data-vxs-part="sidebar-verbs"]')).toBeVisible({ timeout: 30_000 })
+  const read = page.waitForRequest((request) => /\/vcs\/diff\/raw(?:\?|$)/.test(request.url()))
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^Vectorscope/ })
+    .click()
+  await expect(screen(page).getByText("vector · 3 open pull requests")).toBeVisible()
+  await expect(card(page).getByText("3 uncommitted files")).toBeVisible()
+  await card(page).getByRole("button", { name: "Review my changes" }).click()
+  expect(new URL((await read).url()).searchParams.get("directory")).toMatch(/\/vector$/)
+  await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+})
