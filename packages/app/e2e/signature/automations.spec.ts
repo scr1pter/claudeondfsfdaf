@@ -94,7 +94,8 @@ test("opened from a link, Close goes to Home", async ({ page }) => {
   await expect(root(page)).toBeFocused()
   await button(page, "Close automations").click()
   await expect(root(page)).toHaveCount(0)
-  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/)
+  // Home is a new session.
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
 })
 
 test("each card says what it does, when it runs next and how its last run went", async ({ page }) => {
@@ -316,7 +317,8 @@ test("a suggestion fills the form, and fills it again; Cancel and Escape leave i
   await expect(button(page, "New automation")).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(root(page)).toHaveCount(0)
-  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/)
+  // Home is a new session.
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
 })
 
 test("pause, resume, and delete after asking", async ({ page }) => {

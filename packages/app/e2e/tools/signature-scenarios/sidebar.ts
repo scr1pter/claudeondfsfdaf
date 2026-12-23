@@ -14,6 +14,8 @@ import { withPanels } from "./panels"
 import { SIM_ID, SIM_TITLE, withSimulator } from "./simulator"
 
 type Options = ScenarioOptions & {
+  /** What the browser calls its system; the boards show a Mac. */
+  platform?: string
   /** Also the header's data (Chat board states). */
   header?: boolean
   /** Also the composer's data while the agent works (Chat board view=running and view=permission). */
@@ -142,9 +144,9 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
     },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
-      await page.addInitScript(() => {
-        Object.defineProperty(navigator, "platform", { get: () => "MacIntel" })
-      })
+      await page.addInitScript((platform) => {
+        Object.defineProperty(navigator, "platform", { get: () => platform })
+      }, options.platform ?? "MacIntel")
       await page.route(/\/session(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
         const directory = new URL(route.request().url()).searchParams.get("directory")
