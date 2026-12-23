@@ -104,11 +104,11 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
       .locator('[data-vxs-panels-menu] [role="menuitemradio"] [data-part="glyph"]')
       .evaluateAll((nodes) => nodes.map((node) => node.innerHTML))
   const drawn = await glyphs()
-  expect(drawn).toHaveLength(3)
+  expect(drawn).toHaveLength(4)
   await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
   await expect(strip(page)).toHaveAttribute("data-kind", "panes")
   // The strip's chip draws that glyph too.
-  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[2])
+  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[3])
 
   const add = strip(page).getByRole("button", { name: "Open a panel" })
   await add.focus()
