@@ -7,6 +7,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario } from "../tools/signature-scenarios/base"
+import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
 type Options = NonNullable<Parameters<typeof scenario>[0]>
@@ -509,6 +510,8 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
 
 test("Settings › Shortcuts sees a clash by the key pressed, and a free one works at once", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
+  // Without the new General page, Settings is today's dialog, which has the shortcuts until their own page is built.
+  await installDoorFixtures(page, { unbuilt: ["general"] })
   await open(page)
   const settings = page.locator(".settings-v2-workspace")
   // The shortcuts' own page is not built yet, so its row opens today's dialog there.
