@@ -218,6 +218,8 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
             : [current],
         variant: { [`${current.providerID}/${current.modelID}`]: "medium" },
       }),
+      // The composer's ring is a Codium subscriber's only.
+      ...(account === "codium" ? {} : { "vector.signature.fake.codium.v1": "" }),
       // The web build has no account bridge: in development the picker reads who is signed in, and on what plan, here.
       [SAMPLE]: JSON.stringify(
         account === "keys"

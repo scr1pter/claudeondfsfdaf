@@ -624,6 +624,40 @@ test("flag on: on the New session page the picker opens above the box, and below
   await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
 })
 
+test("flag on: the Codium ring stays beside a local model, and an account without a plan has none", async ({ page }) => {
+  await open(page, { local: true })
+  await expect(chipOf(page)).toContainText("coder-medium")
+  await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()
+  await open(page, { account: "free" })
+  await expect(chipOf(page)).toBeVisible()
+  await expect(page.locator('[data-chip="ring"]')).toHaveCount(0)
+})
+
+test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
+  await open(page, { account: "free" })
+  const row = page.locator('[data-component="vxs-chip-row"]')
+  const label = chipOf(page).locator('[data-slot="label"]')
+  await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
+  const steps = new Set<number>()
+  for (let width = 900; width >= 760; width -= 10) {
+    await page.setViewportSize({ width, height: 900 })
+    // Two frames: the row's observer, then what it draws.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    const drawn = await row.evaluate((el) => {
+      const how = el.querySelector('[data-part="how"]')!
+      return {
+        step: Number(el.getAttribute("data-step")),
+        name: how.querySelector('[data-chip="model"] [data-slot="label"]')?.getBoundingClientRect().width,
+        cut: how.scrollWidth - how.clientWidth,
+      }
+    })
+    steps.add(drawn.step)
+    expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: 0 })
+  }
+  // The sweep went all the way from whole chips to the glyph alone.
+  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 5])
+})
+
 test("flag off: the model button opens today's picker", async ({ page }) => {
   await open(page, {}, { on: false })
   await page.locator('[data-action="prompt-model"]').click()

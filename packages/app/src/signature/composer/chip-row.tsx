@@ -10,7 +10,8 @@ import { createChipFit, type ChipFit, type ChipLabels } from "./chip-fit"
 import { EffortChip } from "./effort-chip"
 import { ModeChip } from "./mode-chip"
 import { ModelChip } from "./model-chip"
-import { RingChip, useRing } from "./ring-chip"
+import { useRing } from "./ring"
+import { RingChip } from "./ring-chip"
 import { SpeedChip } from "./speed-chip"
 
 type WhereLabels = { project?: string; branch?: string }
@@ -31,6 +32,7 @@ export function SignatureChipRow(props: {
     name: string
     title: string
     keys: string
+    /** Not read here: the ring belongs to the account, whatever the model. */
     providerID: string | undefined
     selection: ModelSelectorModelState
     /** The providers are still loading: the model and effort chips wait. */
@@ -52,7 +54,7 @@ export function SignatureChipRow(props: {
 }) {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
-  const account = useRing(() => props.model.providerID)
+  const account = useRing()
   const ring = () => (props.compact ? undefined : account())
   const effort = () => !props.model.loading && props.effort.visible()
   const labels = createMemo<ChipLabels>(() => ({

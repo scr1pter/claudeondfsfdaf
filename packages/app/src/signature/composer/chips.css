@@ -108,6 +108,8 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][aria
   opacity: 1;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="label"] {
+  /* The narrowest the name gets, a short one included (MODEL_MIN in chip-fit.ts counts the same). */
+  min-width: 72px;
   max-width: 200px;
   text-overflow: clip;
   white-space: nowrap;
