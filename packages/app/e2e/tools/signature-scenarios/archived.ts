@@ -48,6 +48,8 @@ export function archiveServer() {
   /** What the windows sent: `archive` or `unarchive`, and the session. */
   const writes: string[] = []
   const held: (() => void)[] = []
+  // The open questions of vector's sessions, for a window that is opened or reloaded.
+  const questions: { sessionID: string }[] = []
   const state = { fail: false, hold: false, holdList: false, failList: false, quiet: false, missing: "" }
   const send = (type: string, directory: string, properties: object) =>
     log.push({ directory, payload: { type, properties } })
@@ -83,8 +85,10 @@ export function archiveServer() {
       send("session.updated", info.directory, { sessionID: id, info: { ...info } })
     },
     /** What an agent of the vector repository says: its status, an approval or a question. Helpers are told of only here. */
-    tell: (type: string, properties: { sessionID: string } & Record<string, unknown>) =>
-      send(type, projects[0]!.directory, properties),
+    tell: (type: string, properties: { sessionID: string } & Record<string, unknown>) => {
+      if (type === "question.asked") questions.push(properties)
+      send(type, projects[0]!.directory, properties)
+    },
     forget: (id: string) => sessions.delete(id),
     reconnected: () => send("server.connected", "global", {}),
     async install(page: Page, baseURL: string) {
@@ -110,11 +114,18 @@ export function archiveServer() {
           .slice(0, Number(url.searchParams.get("limit") ?? 100))
         return state.holdList ? wait().then(() => json(route, body)) : json(route, body)
       })
+      await page.route(/\/question(?:\?|$)/, (route) => {
+        if (!request(route)) return route.fallback()
+        const directory = new URL(route.request().url()).searchParams.get("directory")
+        return json(route, !directory || directory === projects[0]!.directory ? questions : [])
+      })
       // The palette also searches files, which the mock does not know.
       await page.route(/\/find\/file(?:\?|$)/, (route) => (request(route) ? json(route, []) : route.fallback()))
       await page.route(/\/session\/ses_[^/?]+(?:\?|$)/, async (route) => {
         if (!request(route)) return route.fallback()
         const id = new URL(route.request().url()).pathname.split("/").pop()!
+        const helper = (setup.mock.sessions as unknown as Info[]).find((row) => row.id === id && row.parentID)
+        if (helper && route.request().method() === "GET") return json(route, helper)
         if (!sessions.has(id)) return json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
         if (route.request().method() !== "PATCH") return json(route, sessions.get(id))
         const { time } = route.request().postDataJSON() as { time: { archived: number | null } }

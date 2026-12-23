@@ -323,6 +323,21 @@ describe("applyDirectoryEvent", () => {
     expect(store.sessionTotal).toBe(1)
   })
 
+  test("a new session does not push out an old helper that has an open question", () => {
+    const helper = rootSession({ id: "ses_helper", parentID: "ses_archived" })
+    const [store, setStore] = createStore(baseState({ session: [helper] }))
+    applyDirectoryEvent({
+      event: { type: "session.created", properties: { info: rootSession({ id: "ses_new" }) } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+      question: { ses_helper: [{ id: "question", sessionID: "ses_helper", questions: [] }] },
+    })
+    expect(store.session.map((item) => item.id)).toEqual(["ses_helper", "ses_new"])
+  })
+
   test("says when sessionTotal still counts a session archived while the list held it", () => {
     // The list shares its objects with the session store, which has applied the event already.
     const [store, setStore] = createStore(

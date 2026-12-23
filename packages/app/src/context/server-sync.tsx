@@ -9,8 +9,9 @@ import type {
   ProviderAuthResponse,
 } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
+import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
-import { type Accessor, batch, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
@@ -28,6 +29,7 @@ import {
   loadReferencesQuery,
 } from "./global-sync/bootstrap"
 import { createChildStoreManager } from "./global-sync/child-store"
+import { askingHelpers } from "./global-sync/asking-helpers"
 import { applyDirectoryEvent, applyGlobalEvent } from "./global-sync/event-reducer"
 import { estimateRootSessionTotal, loadRootSessionsWithFallback } from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
@@ -264,6 +266,32 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     global: {
       provider: globalStore.provider,
     },
+  })
+
+  // Lists a helper that waits for an answer, also when this window opened after it was started.
+  const looked = new Set<string>()
+  createEffect(() => {
+    const found = askingHelpers(session.data)
+    untrack(() => {
+      found.helpers.forEach((helper) => {
+        looked.add(helper.id)
+        const child = children.children[directoryKey(helper.directory)]
+        if (!child) return
+        const at = Binary.search(child[0].session, helper.id, (item) => item.id)
+        if (at.found) return
+        child[1](
+          "session",
+          produce((draft) => void draft.splice(at.index, 0, helper)),
+        )
+      })
+      // Once each: the server may no longer have it.
+      found.unknown
+        .filter((id) => !looked.has(id))
+        .forEach((id) => {
+          looked.add(id)
+          void session.resolve(id).catch(() => {})
+        })
+    })
   })
 
   async function loadSessions(directory: string, options?: { limit?: number }) {

@@ -32,18 +32,23 @@ export function sessionTreeIDs(sessions: readonly { id: string; parentID?: strin
 /**
  * What leaves the list when a session is archived: the session and its helpers, except a helper that still works or
  * waits for an answer (`busy`) and the helpers between it and the session. The chat finds a helper's request by walking
- * down the list, so without them an open question would be lost until the next reload.
+ * down the list, so without them it would not find an open question once the session is back.
  */
 export function archivedTreeIDs(
   sessions: readonly { id: string; parentID?: string }[],
   sessionID: string,
   busy: (id: string) => boolean,
 ) {
-  return new Set(
-    [...sessionTreeIDs(sessions, sessionID)].filter(
-      (id) => id === sessionID || ![...sessionTreeIDs(sessions, id)].some(busy),
-    ),
-  )
+  const tree = [...sessionTreeIDs(sessions, sessionID)]
+  const parents = new Map(sessions.map((item) => [item.id, item.parentID]))
+  const stays = new Set<string>()
+  const stay = (id: string | undefined): void => {
+    if (!id || id === sessionID || stays.has(id)) return
+    stays.add(id)
+    stay(parents.get(id))
+  }
+  tree.filter(busy).forEach((id) => stay(id))
+  return new Set(tree.filter((id) => !stays.has(id)))
 }
 
 /** The session to show after one leaves the list: the next one, else the one before it. */

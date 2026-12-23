@@ -379,6 +379,28 @@ test("a helper's open question is there again after Archive and Unarchive", asyn
   await expect(dock(page, "question")).toContainText("Which menu first?")
 })
 
+test("a helper's open question is found after a reload, also when its session was archived meanwhile", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  await page.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  server.tell("question.asked", {
+    id: "que_swarm2",
+    sessionID: "ses_swarm2",
+    questions: [{ question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] }],
+  })
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  await page.reload()
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  server.archive("ses_recheck")
+  await page.waitForTimeout(500)
+  await page.reload()
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  server.unarchive("ses_recheck")
+  await page.waitForTimeout(500)
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+})
+
 test("a session archived again before Unarchive's answer arrives stays archived", async ({ page }) => {
   const server = archiveServer()
   server.state.hold = true

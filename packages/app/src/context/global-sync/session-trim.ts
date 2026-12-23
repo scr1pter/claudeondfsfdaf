@@ -35,7 +35,7 @@ export function trimSessions(
   options: {
     limit: number
     permission: Record<string, PermissionRequest[]>
-    question?: Record<string, QuestionRequest[]>
+    question: Record<string, QuestionRequest[]>
     now?: number
   },
 ) {
@@ -52,21 +52,21 @@ export function trimSessions(
   const recent = takeRecentSessions(roots.slice(limit), SESSION_RECENT_LIMIT, cutoff)
   const keepRoots = [...base, ...recent]
   const keepRootIds = new Set(keepRoots.map((s) => s.id))
-  // The chat finds a helper's request by walking down the list, so the helpers above one that waits stay with it.
+  // The chat finds a helper's request by walking down the list, so the helpers above one that is kept stay with it.
   const parents = new Map(children.map((s) => [s.id, s.parentID]))
-  const waiting = new Set<string>()
-  const keepWithParents = (id: string | undefined): void => {
-    if (!id || waiting.has(id) || !parents.has(id)) return
-    waiting.add(id)
-    keepWithParents(parents.get(id))
+  const kept = new Set<string>()
+  const keep = (id: string | undefined): void => {
+    if (!id || kept.has(id) || !parents.has(id)) return
+    kept.add(id)
+    keep(parents.get(id))
   }
   children
-    .filter((s) => !!options.permission[s.id]?.length || !!options.question?.[s.id]?.length)
-    .forEach((s) => keepWithParents(s.id))
-  const keepChildren = children.filter((s) => {
-    if (s.parentID && keepRootIds.has(s.parentID)) return true
-    if (waiting.has(s.id)) return true
-    return sessionUpdatedAt(s) > cutoff
-  })
+    .filter((s) => {
+      if (s.parentID && keepRootIds.has(s.parentID)) return true
+      if (options.permission[s.id]?.length || options.question[s.id]?.length) return true
+      return sessionUpdatedAt(s) > cutoff
+    })
+    .forEach((s) => keep(s.id))
+  const keepChildren = children.filter((s) => kept.has(s.id))
   return [...keepRoots, ...keepChildren].sort((a, b) => cmp(a.id, b.id))
 }

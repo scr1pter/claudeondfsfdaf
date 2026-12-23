@@ -24,7 +24,7 @@ describe("trimSessions", () => {
       session({ id: "e", created: now - 60_000, archived: now - 10 }),
     ]
 
-    const result = trimSessions(list, { limit: 2, permission: {}, now })
+    const result = trimSessions(list, { limit: 2, permission: {}, question: {}, now })
     expect(result.map((x) => x.id)).toEqual(["a", "b", "c", "d"])
   })
 
@@ -45,6 +45,7 @@ describe("trimSessions", () => {
       permission: {
         "child-kept-by-permission": [{ id: "perm-1" } as PermissionRequest],
       },
+      question: {},
       now,
     })
 
@@ -71,6 +72,20 @@ describe("trimSessions", () => {
     expect(trimSessions(list, { limit: 2, permission: {}, question, now }).map((x) => x.id)).toEqual([
       "helper",
       "helper-asks",
+    ])
+  })
+
+  test("keeps the old helper above one that is at work", () => {
+    const now = 1_000_000_000
+    const old = now - 20_000_000
+    const list = [
+      session({ id: "root", created: old, archived: now - 10 }),
+      session({ id: "helper", parentID: "root", created: old }),
+      session({ id: "helper-works", parentID: "helper", created: old, updated: now - 10 }),
+    ]
+    expect(trimSessions(list, { limit: 2, permission: {}, question: {}, now }).map((x) => x.id)).toEqual([
+      "helper",
+      "helper-works",
     ])
   })
 })
