@@ -1,5 +1,5 @@
 diff --git a/packages/app/src/signature/sidebar/tree/use-tree.ts b/packages/app/src/signature/sidebar/tree/use-tree.ts
-index 2b8db243..cb05c454 100644
+index 58fbd893..622b8fd4 100644
 --- a/packages/app/src/signature/sidebar/tree/use-tree.ts
 +++ b/packages/app/src/signature/sidebar/tree/use-tree.ts
 @@ -1,8 +1,8 @@
@@ -14,12 +14,9 @@ index 2b8db243..cb05c454 100644
  import { useLocation } from "@solidjs/router"
  import { base64Encode } from "@vectordevai/core/util/encode"
  import { getFilename } from "@vectordevai/core/util/path"
-@@ -15,8 +15,9 @@ import { useLayout, type LocalProject } from "@/context/layout"
- import { useNotification } from "@/context/notification"
- import { usePermission } from "@/context/permission"
+@@ -17,6 +17,7 @@ import { usePermission } from "@/context/permission"
  import { usePlatform } from "@/context/platform"
--import { isLoopbackServerUrl, serverName, useServer } from "@/context/server"
-+import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
+ import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
  import { useServerSync } from "@/context/server-sync"
 +import { decode64 } from "@/utils/base64"
  import { isInternalSession } from "@/utils/internal-sessions"
@@ -51,25 +48,35 @@ index 2b8db243..cb05c454 100644
  
  const errorMessage = (error: unknown) => {
    if (!error || typeof error !== "object" || !("data" in error)) return
-@@ -100,7 +104,16 @@ export function useTree() {
+@@ -93,10 +97,11 @@ export function useTree() {
+   const live = useLiveItems()
+   const [state, setState] = useShellTree()
+   const view = (): ViewOptions => ({ ...defaultView(), ...state.view })
++  // The connection may have fallen back to the first server, when the chosen one is no longer in the list.
++  const home = () => (server.current ? ServerConnection.key(server.current) : server.key)
+   // The marks of the server whose rows these are. useNotification() follows the server in the address, which may be
+   // another one, or one outside the server list.
+-  const marks = () =>
+-    notification.ensureServerState(server.current ? ServerConnection.key(server.current) : server.key).session
++  const marks = () => notification.ensureServerState(home()).session
+   // A state saved before hosts could collapse has no list.
+   const collapsed = () => state.collapsed ?? []
+ 
+@@ -104,7 +109,12 @@ export function useTree() {
    const timer = setInterval(() => setNow(Date.now()), 30_000)
    onCleanup(() => clearInterval(timer))
  
 -  const selected = createMemo(() => sessionInPath(location.pathname))
-+  // The connection may have fallen back to the first server, when the chosen one is no longer in the list.
-+  const home = () => (server.current ? ServerConnection.key(server.current) : server.key)
 +  const selected = createMemo(() => {
 +    const id = sessionInPath(location.pathname)
 +    const routed = decode64(/^\/server\/([^/]+)/.exec(location.pathname)?.[1])
 +    const other = global.servers.list().map(ServerConnection.key).find((key) => key === routed && key !== home())
 +    return id && other ? onServer(other, id) : id
 +  })
-+  // This host's marks, also while a session of another server is on screen.
-+  const marks = () => (server.current ? notification.ensureServerState(home()).session : notification.session)
    // Opening a session reads it.
    createEffect(() => {
      const id = selected()
-@@ -109,14 +122,11 @@ export function useTree() {
+@@ -113,9 +123,6 @@ export function useTree() {
  
    const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
  
@@ -79,13 +86,7 @@ index 2b8db243..cb05c454 100644
    const entry = (session: Session, directory: string): TreeSession => {
      const sync = serverSync()
      const ask = sync.session.data.permission[session.id]?.find((item) => !permission.autoResponds(item, directory))
-     const question = sync.session.data.question[session.id]?.[0]
--    const unseen = notification.session.unseen(session.id)
-+    const unseen = marks().unseen(session.id)
-     const failure = unseen.find((item) => item.type === "error")
-     return {
-       id: session.id,
-@@ -184,14 +194,17 @@ export function useTree() {
+@@ -188,14 +195,17 @@ export function useTree() {
      groups.reduce((total, group) => total + group.sessions.filter((item) => rowState(item) === value).length, 0)
    const counts = (groups: TreeGroup[]) => hostCounts(groups.flatMap((group) => group.sessions))
  
@@ -105,7 +106,7 @@ index 2b8db243..cb05c454 100644
      const samples = sampled.map((host, at): TreeHost => {
        const listed = (host.groups ?? []).map((group, index): TreeGroup => {
          const key = `sample:${at}:${index}`
-@@ -230,12 +243,12 @@ export function useTree() {
+@@ -234,12 +244,12 @@ export function useTree() {
      })
      return [
        {
@@ -121,7 +122,7 @@ index 2b8db243..cb05c454 100644
          groups,
          // A review Vectorscope runs here works on this host too, though it is not a session of the tree.
          running:
-@@ -243,6 +256,7 @@ export function useTree() {
+@@ -247,6 +257,7 @@ export function useTree() {
          needs: count(groups, "needs"),
          counts: counts(groups),
        },
@@ -129,7 +130,7 @@ index 2b8db243..cb05c454 100644
        ...samples,
      ]
    })
-@@ -258,7 +272,8 @@ export function useTree() {
+@@ -262,7 +273,8 @@ export function useTree() {
      return hosts().filter((host) => host.key === hostChoice())
    })
  
@@ -139,7 +140,7 @@ index 2b8db243..cb05c454 100644
    const input = () => ({ now: now(), selected: selected(), view: view(), word })
    const lists = createMemo(() =>
      hosts().flatMap((host) => {
-@@ -386,6 +401,12 @@ export function useTree() {
+@@ -390,6 +402,12 @@ export function useTree() {
      /** "Show N more": lists every row, and reads the repository's older sessions too. */
      unfold: async (group: TreeGroup) => {
        setUnfolded((list) => [...list, group.key])
@@ -152,24 +153,3 @@ index 2b8db243..cb05c454 100644
        const conn = server.current
        if (!group.project || !group.beyond || !conn) return
        const result = await global
-@@ -405,16 +426,16 @@ export function useTree() {
-     isPinned: (id: string) => pinnedIDs().includes(id),
-     /** Takes the pin away under every name the server has, so the row leaves Pinned whichever route pinned it. */
-     unpin: (id: string) => pinServers().forEach((name) => pinned.unpin(name, id)),
--    isUnread: (id: string) => notification.session.unseenCount(id) > 0 || state.unread.includes(id),
-+    isUnread: (id: string) => marks().unseenCount(id) > 0 || state.unread.includes(id),
-     markUnread: (id: string) => setState("unread", (list) => (list.includes(id) ? list : [...list, id])),
-     markRead: (id: string) => {
--      if (notification.session.unseenCount(id) > 0) notification.session.markViewed(id)
-+      if (marks().unseenCount(id) > 0) marks().markViewed(id)
-       setState("unread", (list) => list.filter((item) => item !== id))
-     },
-     markAllRead: () => {
-       everySession()
--        .filter((item) => notification.session.unseenCount(item.id) > 0)
--        .forEach((item) => notification.session.markViewed(item.id))
-+        .filter((item) => marks().unseenCount(item.id) > 0)
-+        .forEach((item) => marks().markViewed(item.id))
-       setState("unread", [])
-     },
-   }

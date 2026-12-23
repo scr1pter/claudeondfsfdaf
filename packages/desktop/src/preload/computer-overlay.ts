@@ -5,6 +5,7 @@ const actions = [
   "stop",
   "takeover",
   "resume",
+  "check-input",
   "allow",
   "deny",
   "continue",
