@@ -365,7 +365,12 @@ test("the branch menu switches the branch or starts in a new worktree", async ({
 })
 
 test("a draft that asks for a new worktree starts with it chosen", async ({ page }) => {
-  const draft = { type: "draft", draftID: "from-the-tree", server: "http://127.0.0.1:4096", directory: `${HOME}/vector` }
+  const draft = {
+    type: "draft",
+    draftID: "from-the-tree",
+    server: "http://127.0.0.1:4096",
+    directory: `${HOME}/vector`,
+  }
   await open(
     page,
     {},
@@ -386,6 +391,102 @@ test("a draft that asks for a new worktree starts with it chosen", async ({ page
   await expect(chip(page, "branch")).toHaveText("codium")
   await chip(page, "branch").click()
   await expect(place).toHaveAttribute("aria-checked", "false")
+})
+
+test("the first message makes one worktree, however often it is sent; after a failure the next send uses it", async ({
+  page,
+}) => {
+  const made = `${HOME}/vector-worktrees/calm-river`
+  const worktrees: string[] = []
+  const gate = Promise.withResolvers<void>()
+  const failing = { on: true }
+  const headers = { "access-control-allow-origin": "*" }
+  const sent = await open(page)
+  await page.route(/\/experimental\/worktree(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    worktrees.push(new URL(route.request().url()).searchParams.get("directory") ?? "")
+    await gate.promise
+    return route.fulfill({ json: { name: "calm-river", branch: "calm-river", directory: made }, headers })
+  })
+  await page.route(/\/session(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST" || !failing.on) return route.fallback()
+    return route.fulfill({ status: 500, json: { name: "UnknownError", data: { message: "No room" } }, headers })
+  })
+  await chip(page, "branch").click()
+  await page.getByRole("menu").getByRole("menuitemradio", { name: "New worktree…" }).click()
+  await editor(page).click()
+  await page.keyboard.type("Rename the sync helpers")
+  const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+  await expect(button).toBeEnabled()
+  await page.keyboard.press("Enter")
+  await expect(button).toHaveAttribute("aria-busy", "true")
+  await expect(button).toBeDisabled()
+  await page.keyboard.press("Enter")
+  gate.resolve()
+  await expect(toast(page).filter({ hasText: "No room" })).toBeVisible()
+  await expect(button).toBeEnabled()
+  expect(sent.created).toEqual([])
+  await expect(editor(page)).toHaveText("Rename the sync helpers")
+
+  failing.on = false
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_new/)
+  expect(worktrees).toEqual([`${HOME}/vector`])
+  expect(sent.created).toEqual([made])
+})
+
+test("a draft moved to another repository during a failed start does not take the worktree that was made", async ({
+  page,
+}) => {
+  const gate = Promise.withResolvers<void>()
+  const failing = { on: true }
+  const headers = { "access-control-allow-origin": "*" }
+  const sent = await open(page, {}, { path: "/" })
+  await page.route(/\/experimental\/worktree(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    await gate.promise
+    return route.fulfill({ json: { name: "calm-river", directory: `${HOME}/vector-worktrees/calm-river` }, headers })
+  })
+  await page.route(/\/session(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST" || !failing.on) return route.fallback()
+    return route.fulfill({ status: 500, json: { name: "UnknownError", data: { message: "No room" } }, headers })
+  })
+  await chip(page, "branch").click()
+  const place = (name: string) => page.getByRole("menu").getByRole("menuitemradio", { name })
+  await place("New worktree…").click()
+  await editor(page).click()
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+  await expect(button).toHaveAttribute("aria-busy", "true")
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "branch")).toHaveText("codium")
+  // It is the same message, so it is still on its way.
+  await expect(button).toBeDisabled()
+  gate.resolve()
+  await expect(toast(page).filter({ hasText: "No room" })).toBeVisible()
+  await expect(button).toBeEnabled()
+  await chip(page, "branch").click()
+  await expect(place("New worktree…")).toHaveAttribute("aria-checked", "true")
+  await place("Local checkout").click()
+  failing.on = false
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vector-codium`])
+})
+
+test("the choice of a new worktree is still there after another page", async ({ page }) => {
+  await open(page, {}, { path: "/" })
+  await chip(page, "branch").click()
+  const place = page.getByRole("menu").getByRole("menuitemradio", { name: "New worktree…" })
+  await place.click()
+  await page.locator("[data-vxs-sidebar]").getByText("Release 1.99.114 checklist").click()
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await page.goBack()
+  await expect(editor(page)).toBeVisible()
+  await chip(page, "branch").click()
+  await expect(place).toHaveAttribute("aria-checked", "true")
 })
 
 test("the terminal opens under the screen from the header and from the keyboard", async ({ page }) => {

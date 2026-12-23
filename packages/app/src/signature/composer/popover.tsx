@@ -92,6 +92,10 @@ function mention(item: AtOption, t: (key: string) => string) {
 
 /** A row's element id, which the editor names in `aria-activedescendant` while it keeps the focus. */
 export const slashOptionID = (list: string | undefined, row: string) => `${list}-${row}`
+/** The same for a mention. A path may hold spaces, which an id may not. */
+export const atOptionID = (list: string | undefined, key: string) => `${list}-${encodeURIComponent(key)}`
+/** The mentions drawn, of all that match. */
+export const AT_ROWS = 10
 
 export function SignaturePromptPopover(props: PromptPopoverProps) {
   const language = useLanguage()
@@ -121,7 +125,7 @@ export function SignaturePromptPopover(props: PromptPopoverProps) {
               when={props.atFlat.length > 0}
               fallback={<div data-slot="empty">{language.t("vxs.composer.popover.noResults")}</div>}
             >
-              <For each={props.atFlat.slice(0, 10)}>
+              <For each={props.atFlat.slice(0, AT_ROWS)}>
                 {(item) => {
                   const key = props.atKey(item)
                   const row = mention(item, props.t)
@@ -131,6 +135,8 @@ export function SignaturePromptPopover(props: PromptPopoverProps) {
                     <button
                       type="button"
                       role="option"
+                      tabIndex={-1}
+                      id={atOptionID(props.id, key)}
                       aria-selected={props.atActive === key}
                       aria-disabled={disabled}
                       disabled={disabled}

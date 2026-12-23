@@ -7,6 +7,7 @@ import { createSignal, onCleanup, Show } from "solid-js"
 import { stopWorkDescription } from "@/components/settings-v2/subagent-switches"
 import type { StopWorkQuestion } from "@/components/settings-v2/use-agent-switches"
 import { useLanguage } from "@/context/language"
+import { giveFocusBack } from "./give-focus-back"
 import "./stop-work.css"
 
 /**
@@ -21,9 +22,7 @@ export function useStopWorkQuestion() {
     setQuestions((all) => all.slice(1))
     if (questions().length) return
     // A second question opens where the first one's button was, so it cannot give the focus back itself.
-    requestAnimationFrame(() => {
-      if (document.activeElement === document.body && from instanceof HTMLElement) from.focus()
-    })
+    requestAnimationFrame(() => giveFocusBack(from))
   }
   /** The second click of a double-click must not answer a question that has only just come up. */
   const once = (answer: () => void) => (event: MouseEvent) => {

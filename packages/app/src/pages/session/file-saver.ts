@@ -1,4 +1,4 @@
-// Saves what the user types in the Signature code editor, one queue per file. The disk also changes from outside (an
+// Saves what the user types in the code editor, one queue per file. The disk also changes from outside (an
 // agent, git, another program), so every save reads the file first and writes only over the text the edit was made on.
 // Anything else is a conflict: the draft is kept, nothing is written, and the user's next key decides for the draft.
 
@@ -7,8 +7,8 @@ export type FileDisk = {
   key: string
   read: () => Promise<string>
   write: (text: string) => Promise<void>
-  /** The text is on disk. */
-  saved: () => void
+  /** The text is on disk. Settles when the app has read it again. */
+  saved: () => Promise<unknown> | void
 }
 
 export type FileState = {
@@ -98,20 +98,28 @@ function save(path: string, entry: Entry): Promise<void> {
     if (!dirty(entry) || entry.conflict !== undefined) return
     const owner = entry.owner
     owner.busy(true)
-    try {
-      meet(path, entry, await entry.disk.read())
-      if (!dirty(entry) || entry.conflict !== undefined) return
-      const text = entry.draft
-      await entry.disk.write(text)
-      entry.base = text
-      report(path, entry)
-      entry.disk.saved()
-      // Typed on meanwhile.
-      if (dirty(entry) && entry.timer === undefined) void save(path, entry)
-    } finally {
+    const after = await write(path, entry).catch((error: unknown) => {
       owner.busy(false)
-    }
+      throw error
+    })
+    // Still busy while the app reads the file again, but the next save does not wait for that.
+    void Promise.resolve(after?.read)
+      .catch(() => undefined)
+      .then(() => owner.busy(false))
   })
+}
+
+/** The draft to disk, unless the disk has something the user has not seen. */
+async function write(path: string, entry: Entry) {
+  meet(path, entry, await entry.disk.read())
+  if (!dirty(entry) || entry.conflict !== undefined) return
+  const text = entry.draft
+  await entry.disk.write(text)
+  entry.base = text
+  report(path, entry)
+  // Typed on meanwhile.
+  if (dirty(entry) && entry.timer === undefined) void save(path, entry)
+  return { read: entry.disk.saved() }
 }
 
 export type FileSaver = ReturnType<typeof createFileSaver>
@@ -154,7 +162,13 @@ export function createFileSaver(input: Owner) {
   const check = (path: string) => {
     const entry = entries.get(path)
     if (!entry) return Promise.resolve()
-    return enqueue(path, entry, async () => meet(path, entry, await entry.disk.read()))
+    // Not read, nothing lost: the next save reads again, and says so if it cannot.
+    return enqueue(path, entry, () =>
+      entry.disk.read().then(
+        (text) => meet(path, entry, text),
+        () => undefined,
+      ),
+    )
   }
 
   return {

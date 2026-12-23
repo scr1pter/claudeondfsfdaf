@@ -82,6 +82,7 @@ import {
   showZdrRefusal,
   type FollowupDraft,
   type ForegroundHold,
+  type NewSessionWorktreeMade,
 } from "./prompt-input/submit"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { isLive } from "@/features/background-tasks/subagent-model"
@@ -113,7 +114,7 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
-import { slashOptionID } from "@/signature/composer/popover"
+import { AT_ROWS, atOptionID, slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
 import {
   isVectors,
@@ -127,6 +128,7 @@ import {
 import { registerComposerActions } from "@/signature/commands/composer-actions"
 import { OFF_STATE, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
+import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
@@ -175,6 +177,8 @@ export type PromptInputSubmission = {
   abort: (scope?: StopScope) => Promise<void> | void
   /** `alternate`: Alt+Enter flips Steer and Queue for this one message. */
   handleSubmit: (event: Event, options?: { alternate?: boolean }) => Promise<void> | void
+  /** The first message of a new session is on its way: Send is busy and takes no other. */
+  sending?: () => boolean
 }
 
 export type PromptInputControls = {
@@ -254,7 +258,8 @@ export interface PromptInputProps {
   controls: PromptInputControls
   ref?: (el: HTMLDivElement) => void
   newSessionWorktree?: string
-  onNewSessionWorktreeReset?: () => void
+  onNewSessionWorktreeReset?: (draftID: string | undefined) => void
+  onNewSessionWorktreeMade?: NewSessionWorktreeMade
   /** Whether a message sent now queues instead of steering; `alternate` is Alt+Enter, which flips the mode. */
   shouldQueue?: (alternate: boolean) => boolean
   queueWhileBlocked?: () => boolean
@@ -1357,9 +1362,24 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   /**
    * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
-   * same rule (ZdrState.webOff). A conversation that began under it stays shut until its status is read.
+   * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on.
    */
-  const cloudShut = () => {
+  const cloudShut = async (again: () => void) => {
+    const checking =
+      zdr.known() === "read"
+        ? undefined
+        : showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
+    const read = await zdr.ensure(5_000)
+    if (checking !== undefined) toaster.dismiss(checking)
+    // Whether this conversation began under it is not known until the conversation itself is read.
+    if (!read || (props.controls.session.id && !info())) {
+      showToast({
+        title: language.t("vxs.commands.cloud.unread"),
+        variant: "error",
+        actions: [{ label: language.t("vxs.commands.cloud.again"), onClick: again }],
+      })
+      return true
+    }
     const retention = zdr.status()
     if (!(retention?.enabled || zdrSticky()) || retention?.web) return false
     showToast({
@@ -1370,12 +1390,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return true
   }
 
+  let cloudAsked = false
+  /** Runs `open` once zero data retention allows the cloud computer, if this is still the conversation it was asked in. */
+  const whenCloudOpen = async (open: () => void) => {
+    if (cloudAsked) return
+    cloudAsked = true
+    const target = prompt.capture()
+    const here = () => !computerDisposed && prompt.capture() === target
+    const shut = await cloudShut(() => {
+      if (here()) void whenCloudOpen(open)
+    })
+    cloudAsked = false
+    if (!shut && here()) open()
+  }
+
   /**
    * Opens the box that starts a cloud job. It takes words of its own, so zero data retention is asked before it opens,
    * and again at Start. `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
    */
-  const showCloud = (text: string, started?: (cut: boolean) => void) => {
-    if (cloudShut()) return
+  const showCloud = (text: string, started?: (cut: boolean) => void) =>
     dialog.show(() => (
       <DialogRunOnCloudComputer
         computer={cloudComputer}
@@ -1387,15 +1420,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         }}
       />
     ))
-  }
 
   const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
-    if (cloudShut()) return
-    const held = zdrHeld()
-    if (held) return void showZdrRefusal(held, zdrSend())
-    showCloud(text, started)
+    void whenCloudOpen(() => {
+      const held = zdrHeld()
+      if (held) return void showZdrRefusal(held, zdrSend())
+      showCloud(text, started)
+    })
   }
 
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
@@ -1965,6 +1998,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       setPopover: (popover) => setStore("popover", popover),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
+      onNewSessionWorktreeMade: props.onNewSessionWorktreeMade,
       shouldQueue: props.shouldQueue,
       queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
       onQueue: (draft) => {
@@ -2040,6 +2074,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     })
   const { abort } = submission
+  const sending = () => submission.sending?.() === true
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
     if (!needs) return submission.handleSubmit(event, options)
@@ -2313,6 +2348,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       restoreFocus()
     },
   }))
+  /** The row the arrows are on, for a screen reader: the editor keeps the focus. */
+  const activeOption = () => {
+    const at = atActive()
+    const slash = slashActive()
+    if (store.popover === "slash" && slash && slashFlat().some((item) => item.id === slash))
+      return slashOptionID(popoverID, slash)
+    if (store.popover === "at" && at && atFlat().slice(0, AT_ROWS).some((item) => atKey(item) === at))
+      return atOptionID(popoverID, at)
+  }
   return (
     <div class="relative size-full flex flex-col gap-0" data-vxs-prompt={signature() ? "" : undefined}>
       {(promptReady(), null)}
@@ -2458,11 +2502,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     aria-autocomplete="list"
                     aria-controls={store.popover ? popoverID : undefined}
                     aria-expanded={store.popover !== null}
-                    aria-activedescendant={
-                      store.popover === "slash" && slashFlat().some((item) => item.id === slashActive())
-                        ? slashOptionID(popoverID, slashActive()!)
-                        : undefined
-                    }
+                    aria-activedescendant={activeOption()}
                     contenteditable="true"
                     autocapitalize={store.mode === "normal" ? "sentences" : "off"}
                     autocorrect={store.mode === "normal" ? "on" : "off"}
@@ -2491,6 +2531,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 {/* An empty listbox says nothing to a screen reader, and the editor keeps the focus. */}
                 <span role="status" class="sr-only">
                   {store.popover === "slash" && slashFlat().length === 0 ? language.t("vxs.commands.none") : ""}
+                  {store.popover === "at" && atFlat().length === 0
+                    ? language.t("vxs.composer.popover.noResults")
+                    : ""}
                 </span>
               </div>
             }
@@ -2533,7 +2576,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
             send={{
               kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
-              disabled: (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              disabled: sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              busy: sending(),
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
             }}
@@ -2927,7 +2971,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onStop={() => dictation?.stop()}
                   />
                 </Show>
-                <HostedRunButton computer={cloudComputer} onRun={() => showCloud(delegationPromptText())} />
+                <HostedRunButton computer={cloudComputer} onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))} />
                 <button
                   data-action="prompt-attach"
                   type="button"
@@ -2958,7 +3002,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={(!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    aria-busy={sending() || undefined}
                     tabIndex={store.mode === "normal" ? undefined : -1}
                     icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                     variant="primary"
@@ -3136,7 +3181,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       onStop={() => dictation?.stop()}
                     />
                   </Show>
-                  <HostedRunButton computer={cloudComputer} onRun={() => showCloud(delegationPromptText())} />
+                  <HostedRunButton computer={cloudComputer} onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))} />
                   <button
                     data-action="prompt-attach"
                     type="button"
@@ -3167,7 +3212,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={(!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      aria-busy={sending() || undefined}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                       variant="primary"

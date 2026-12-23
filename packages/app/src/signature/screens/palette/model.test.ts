@@ -124,6 +124,15 @@ test("Settings: pages by name, then by subject, then their sections, each with i
   expect(search("hotkeys")).toEqual([
     [t("vxs.settings.page.shortcuts"), `Settings › ${t("vxs.settings.group.workspace")}`, "shortcuts"],
   ])
+  // A page whose one section has its own name is listed once.
+  const shortcuts: SettingsPageDefinition = {
+    ...settingsEntry("shortcuts"),
+    component: () => null,
+    search: [{ section: "vxs.settings.page.shortcuts", keywords: ["hotkeys", "chords"] }],
+  }
+  const rests = (query: string) => findSettings(shown, [shortcuts], query, t).map((row) => row.rest)
+  expect(rests("hotkeys")).toEqual(["shortcuts"])
+  expect(rests("chords")).toEqual(["shortcuts/vxs.settings.page.shortcuts"])
   // A page this account does not have is not offered.
   expect(search("spend").some((row) => row[2] === "spend")).toBe(false)
 })
