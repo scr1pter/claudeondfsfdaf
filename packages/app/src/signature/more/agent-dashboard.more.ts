@@ -1,4 +1,4 @@
-// More › Agent Dashboard. Opens today's dashboard overlay until the Agent Dashboard screen unit takes this file over.
+// More › Agent Dashboard: the place in signature/places/agent-dashboard.place.tsx.
 import { defineMoreRow } from "../registry/more"
 
 export default defineMoreRow({
@@ -7,5 +7,5 @@ export default defineMoreRow({
   glyph: "dashboard",
   order: 10,
   visible: () => true,
-  open: (ctx) => ctx.bridge.open.agentDashboard(),
+  open: (ctx) => ctx.openPlace("agent-dashboard"),
 })

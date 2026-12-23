@@ -13,7 +13,8 @@ import {
   type DirectoryReviewTarget,
 } from "./directory-review-controller"
 
-export function DirectoryReview(props: DirectoryReviewTarget) {
+/** The review of one isolated checkout: its state and what a person can do with it. Both shells draw it. */
+export function useDirectoryReview(props: DirectoryReviewTarget) {
   const sdk = useServerSDK()
   const sync = useServerSync()
   const [authority, setAuthority] = createStore({ epoch: Symbol() })
@@ -145,9 +146,22 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
     })
   })
 
-  const available = () => state.epoch === binding().epoch && scope() && state.phase !== "unavailable"
+  return {
+    state,
+    available: () => Boolean(state.epoch === binding().epoch && scope() && state.phase !== "unavailable"),
+    start: (retry?: boolean) => void controller?.start(retry),
+    reply: (id: string, answer: "once" | "reject") => void controller?.reply(id, answer),
+    cancel: () => void controller?.cancel(),
+    refresh: () => void controller?.refresh(),
+    retryWarning: () => reservation()?.retryWarning(),
+  }
+}
+
+export function DirectoryReview(props: DirectoryReviewTarget) {
+  const review = useDirectoryReview(props)
+  const state = review.state
   return (
-    <Show when={available()}>
+    <Show when={review.available()}>
       <section
         data-component="directory-review"
         data-workspace-id={props.workspaceID}
@@ -206,14 +220,14 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
                 <button
                   type="button"
                   disabled={state.busy || state.phase !== "ready"}
-                  onClick={() => void controller?.reply(request().id, "once")}
+                  onClick={() => review.reply(request().id, "once")}
                 >
                   Allow once
                 </button>
                 <button
                   type="button"
                   disabled={state.busy || state.phase !== "ready"}
-                  onClick={() => void controller?.reply(request().id, "reject")}
+                  onClick={() => review.reply(request().id, "reject")}
                 >
                   Reject
                 </button>
@@ -235,7 +249,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
                 ? "This view can no longer track its saved review request. Reopen the workspace to continue."
                 : "The review start is unconfirmed. Refresh to inspect existing reviews, or retry the same saved request. Starting a different review remains blocked."}
           </p>
-          <Show when={state.admissionAnswer?.code !== "consumed" && reservation()?.retryWarning()}>
+          <Show when={state.admissionAnswer?.code !== "consumed" && review.retryWarning()}>
             {(warning) => (
               <p role="status" data-component="directory-review-retry-warning">
                 {warning()}
@@ -247,7 +261,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
             <button
               type="button"
               disabled={state.busy || state.phase !== "ready"}
-              onClick={() => void controller?.start(true)}
+              onClick={() => review.start(true)}
             >
               Retry review start
             </button>
@@ -260,7 +274,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
               <button
                 type="button"
                 disabled={state.busy || state.phase !== "ready"}
-                onClick={() => void controller?.cancel()}
+                onClick={() => review.cancel()}
               >
                 Cancel review
               </button>
@@ -269,7 +283,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
             <button
               type="button"
               disabled={state.busy || state.phase !== "ready" || state.admissionUncertain}
-              onClick={() => void controller?.start()}
+              onClick={() => review.start()}
             >
               {state.busy
                 ? "Starting review…"
@@ -278,7 +292,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
                   : "Review with VectorScope"}
             </button>
           </Show>
-          <button type="button" disabled={state.busy} onClick={() => void controller?.refresh()}>
+          <button type="button" disabled={state.busy} onClick={() => review.refresh()}>
             Refresh review
           </button>
         </div>
