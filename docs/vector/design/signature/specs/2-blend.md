@@ -1508,7 +1508,7 @@ The selected row differs per board (stated below).
 10. **Testing colour.** Today's Testing chip is amber; the blend keeps it violet (faster orbit plus a centre dot), because amber means "needs you" in Signature.
 11. **Chips row below step 4.** At the narrowest composers (Chat 363, Changes 216) the four steps in section 4.4 still don't fit. Chat adds a fifth step (the model chip shows only its glyph), and since the 383 sidebar so do the boards whose composer is 417 wide. Changes and Tasks let the "how" group scroll under a fade. Approve one of these, or choose another, such as an overflow chip.
 12. **Browser chrome details the reference leaves open** (6.G, "Left open"). Above all: one placement for the run controls in A, B and C; the loaded-page field (status dot and go arrow); and the no-servers card.
-13. **What gives way to the wider sidebar when a side panel is open.** The decision of 2026-12-22 says the panel keeps its width and the chat gets narrower; most boards draw that (chat 481, panel 656). The app has one rule for all panels, from before the redesign: the chat keeps its width and the panel shrinks, as the Changes board draws it (chat 600, panel 537). Either the app and the Changes board change, or the other boards do.
+13. **Decided 2026-12-23: how wide the side panel opens.** It opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change; the chat takes the rest. Once a person drags it, their width wins. Until U07B builds this, the app keeps the chat at 600 px and the panel takes the rest.
 
 ## 11. Review notes
 

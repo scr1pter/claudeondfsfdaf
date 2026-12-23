@@ -51,7 +51,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **M2A** | Bring pull requests #191, #192 and #193 into `redesign` ([how](build/features/new-screens.md)) | no board | now, on a trial branch | S |
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 
-The lead also makes each running session show once in the sidebar, and sets the sidebar to 383 px, in the app and on the boards.
+The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
 ### Builder A
 
@@ -187,6 +187,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - More has: Agent Dashboard, Coordinated runs, MCP, Plugins, Connected tools, Getting started. Ignore older lists on some boards.
 - The boards' alternate looks (`pickers=inside`, `attach=right`, `active=neutral`) are not built.
 - After launch, the old design stays one release as a hidden fallback.
+- The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.
 - Plan files are ignored by git. Delete in Artifacts removes the list entry, never the file. Public links leave pictures out.
