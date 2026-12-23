@@ -184,9 +184,9 @@ test("a job the form or the service refuses says why and keeps every word", asyn
   expect(await calls(page, "queue")).toHaveLength(1)
 })
 
-test("a job refused after the form was closed is said all the same", async ({ page }) => {
-  await open(page, { refuse: { queue: { status: 409, message: "The queue is full tonight. Try again tomorrow." } } })
-  await page.evaluate(() => {
+/** Has the service take its time over a queued job, so that the form can be closed first. */
+const slowQueue = (page: Page) =>
+  page.evaluate(() => {
     const hosted = (window as unknown as { __hostedPlatform: { hosted: { request(input: object): Promise<object> } } })
       .__hostedPlatform.hosted
     const request = hosted.request
@@ -195,17 +195,41 @@ test("a job refused after the form was closed is said all the same", async ({ pa
       return request(input)
     }
   })
-  await openForm(page)
-  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
-  await form(page)
-    .getByLabel(/Success criteria/)
-    .fill("It builds")
-  await form(page).getByRole("button", { name: "Queue it" }).click()
-  await page.keyboard.press("Escape")
-  await expect(form(page)).toHaveCount(0)
-  await expect(toast(page)).toContainText("The job was not queued")
-  await expect(toast(page)).toContainText("The queue is full tonight. Try again tomorrow.")
-})
+
+for (const answer of [
+  {
+    name: "a job refused after the form was closed is said all the same",
+    refusal: { status: 409, message: "The queue is full tonight. Try again tomorrow." },
+    says: ["The job was not queued", "The queue is full tonight. Try again tomorrow."],
+  },
+  {
+    // The service may hold the job: queueing it again could spend twice.
+    name: "a job whose answer was lost is never called not queued",
+    refusal: { message: "Vector could not reach vectordev.ai." },
+    says: [
+      "Vector could not tell whether the job was queued",
+      "Look under Queued jobs and reports before you queue it again.",
+    ],
+  },
+])
+  test(answer.name, async ({ page }) => {
+    await open(page, { refuse: { queue: answer.refusal } })
+    await slowQueue(page)
+    await openForm(page)
+    await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+    await form(page)
+      .getByLabel(/Success criteria/)
+      .fill("It builds")
+    const queue = form(page).getByRole("button", { name: "Queue it" })
+    // In the open form first: beside the words, and no toast.
+    await queue.click()
+    await expect(form(page).getByRole("alert")).toContainText(answer.says[1]!)
+    await expect(toast(page)).not.toContainText("queued")
+    await queue.click()
+    await page.keyboard.press("Escape")
+    await expect(form(page)).toHaveCount(0)
+    for (const words of answer.says) await expect(toast(page)).toContainText(words)
+  })
 
 test("while the form or the jobs are open, the app behind them stays as it is", async ({ page }) => {
   await page.addInitScript(() => {
@@ -225,8 +249,8 @@ test("while the form or the jobs are open, the app behind them stays as it is", 
   const url = page.url()
   const untouched = async () => {
     await expect.poll(visible).toBe(false)
-    // The next chat, the palette and Settings: the page's own shortcuts.
-    for (const key of ["Alt+ArrowDown", "Control+k", "Control+Comma"]) await page.keyboard.press(key)
+    // The next chat, Settings and the palette: the page's own shortcuts (the scenario is a Mac).
+    for (const key of ["Alt+ArrowDown", "Meta+Comma", "Meta+k"]) await page.keyboard.press(key)
     await page.waitForTimeout(300)
     expect(page.url()).toBe(url)
     await expect(page.getByRole("dialog")).toHaveCount(1)
@@ -244,6 +268,8 @@ test("while the form or the jobs are open, the app behind them stays as it is", 
   await expect(form(page)).toHaveCount(0)
   await page.keyboard.press("Alt+ArrowDown")
   await expect(page).not.toHaveURL(url)
+  await page.keyboard.press("Meta+Comma")
+  await expect(page).toHaveURL(/\/place\/settings/)
 })
 
 test("a key held down opens the jobs or the form once, and types nothing", async ({ page }) => {
@@ -277,6 +303,27 @@ test("a key held down opens the jobs or the form once, and types nothing", async
   await page.keyboard.press("End")
   await page.keyboard.type(" today")
   await expect(what).toHaveValue("Upgrade the site today")
+})
+
+test("Escape held down closes the form and leaves the work in the chat alone", async ({ page }) => {
+  await open(page, { status: "busy" })
+  const stopped: string[] = []
+  page.on("request", (request) => {
+    if (/\/abort(\?|$)/.test(request.url())) stopped.push(request.url())
+  })
+  await openForm(page)
+  await page.keyboard.down("Escape")
+  for (const _ of Array.from({ length: 14 })) {
+    await page.waitForTimeout(60)
+    await page.keyboard.down("Escape")
+  }
+  await page.keyboard.up("Escape")
+  await expect(form(page)).toHaveCount(0)
+  await expect(composer(page)).toBeFocused()
+  expect(stopped).toEqual([])
+  // A press of its own still stops it, as ever.
+  await page.keyboard.press("Escape")
+  await expect.poll(() => stopped.length).toBeGreaterThan(0)
 })
 
 test("a job that would take more than the month cannot be queued", async ({ page }) => {
@@ -528,6 +575,17 @@ test("news of the same account leaves the card and its keyboard alone", async ({
   await page.evaluate(() => (window as unknown as CodiumWindow).__codium.account({ left: 0 }))
   await page.waitForTimeout(500)
   await expect(change).toBeFocused()
+})
+
+test("someone else's sign-in takes the card before their own month is read", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  await expect(limit(page)).toBeVisible()
+  await page.evaluate(() => {
+    const page = window as unknown as CodiumWindow & { __hostedPlatform: { vectorAccount: { codium: unknown } } }
+    page.__hostedPlatform.vectorAccount.codium = () => new Promise(() => {})
+    page.__codium.account({ left: 0 }, "other")
+  })
+  await expect(limit(page)).toHaveCount(0)
 })
 
 test("a planned move to a smaller plan is named, not a renewal", async ({ page }) => {

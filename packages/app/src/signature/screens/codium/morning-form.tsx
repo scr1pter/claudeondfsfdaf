@@ -71,6 +71,11 @@ export default function MorningForm(props: {
     if (job.estimate.loading) return language.t("vxs.codium.morning.estimating")
     return typeset(ceilingLine(estimate()?.band) ?? estimate()?.error ?? "")
   }
+  const problem = () => {
+    const text = job.problem()
+    if (!text) return
+    return typeset(job.unsure() ? language.t("vxs.codium.morning.look", { problem: text }) : text)
+  }
   const ready = () =>
     canStart(status()) && Boolean(job.prompt().trim()) && estimate()?.band?.share !== "more than your month"
 
@@ -173,14 +178,14 @@ export default function MorningForm(props: {
           <button type="button" data-slot="link" onClick={() => openDoor("cloud-jobs", { computer: props.computer })}>
             {language.t("vxs.codium.morning.jobs")}
           </button>
-          <Show when={job.problem()}>
+          <Show when={problem()}>
             {(text) => (
               <p
                 role="alert"
                 data-slot="problem"
                 ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: "nearest" }))}
               >
-                {typeset(text())}
+                {text()}
               </p>
             )}
           </Show>
@@ -196,13 +201,9 @@ export default function MorningForm(props: {
             onKeyDown={onePress}
             onClick={() =>
               void job.start().then(() => {
-                const problem = job.problem()
-                if (life.shown || !problem) return
-                showToast({
-                  variant: "error",
-                  title: language.t("vxs.codium.morning.refused"),
-                  description: typeset(problem),
-                })
+                if (life.shown || !problem()) return
+                const title = language.t(job.unsure() ? "vxs.codium.morning.unsure" : "vxs.codium.morning.refused")
+                showToast({ variant: "error", title, description: problem() })
               })
             }
           >

@@ -633,6 +633,8 @@ export function useHostedStart(
   const [criteria, setCriteria] = createSignal("")
   const [deliverAt, setDeliverAt] = createSignal(timeInputValue(defaultDeliverBy(Date.now())))
   const [problem, setProblem] = createSignal<string>()
+  // The service may hold the job all the same: it gave no answer, or an error of its own.
+  const [unsure, setUnsure] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
 
   // Keep the choices inside what the plan allows.
@@ -658,6 +660,7 @@ export function useHostedStart(
   const start = async () => {
     if (busy()) return
     setProblem(undefined)
+    setUnsure(false)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
     setBusy(true)
@@ -693,7 +696,10 @@ export function useHostedStart(
           jobMinutes: minutes(),
           ...(title() ? { title: title() } : {}),
         })
-        if (!answer.ok) return setProblem(hostedErrorText(answer))
+        if (!answer.ok) {
+          setUnsure(answer.status === undefined ? !answer.code : answer.status >= 500)
+          return setProblem(hostedErrorText(answer))
+        }
         const job = decodeJobAnswer(answer.body)?.job
         if (job) {
           try {
@@ -729,6 +735,7 @@ export function useHostedStart(
     setDeliverAt,
     estimate,
     problem,
+    unsure,
     busy,
     start,
   }

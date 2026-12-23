@@ -12,14 +12,8 @@ const opened: { from?: HTMLElement } = {}
 export function useModal() {
   useDialog().hold()
 
-  // The key that opened it may still be down. Its repeats would press whatever has the keyboard now, or type there.
-  const held = (event: KeyboardEvent) => {
-    if (!event.repeat) return window.removeEventListener("keydown", held, true)
-    event.preventDefault()
-    event.stopPropagation()
-  }
-  window.addEventListener("keydown", held, true)
-  onCleanup(() => window.removeEventListener("keydown", held, true))
+  dropRepeats()
+  onCleanup(dropRepeats)
 
   const from = document.activeElement
   // From the form to the jobs: the form is gone when the jobs close, so what opened the form stays. A control of any
@@ -35,4 +29,17 @@ export function useModal() {
       target?.focus({ preventScroll: true })
     }),
   )
+}
+
+/**
+ * The key that opens or closes an overlay may stay down. Its repeats would press whatever has the keyboard next, or type
+ * there: Escape would go on to stop Vector's work. They go nowhere until a key is pressed anew.
+ */
+function dropRepeats() {
+  const drop = (event: KeyboardEvent) => {
+    if (!event.repeat) return window.removeEventListener("keydown", drop, true)
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  window.addEventListener("keydown", drop, true)
 }

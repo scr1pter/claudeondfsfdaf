@@ -53,8 +53,8 @@ export type CodiumWindow = CloudWindow & {
     notices: { title: string; body?: string }[]
     /** Sets the account's plan, which the app hears of only when it reads. */
     plan(plan: Partial<Plan> | null): void
-    /** Sets it and has every open view read it again, as the desktop's account change does. */
-    account(plan: Partial<Plan> | null): void
+    /** Sets it and has every open view read it again, as the desktop's account change does. `email`: someone else. */
+    account(plan: Partial<Plan> | null, email?: string): void
     reads: number
   }
 }
@@ -113,8 +113,9 @@ function fakeCodium(options: Install) {
     notices: [],
     reads: 0,
     plan: (plan) => void (options.plan = plan && ({ ...options.plan, ...plan } as Plan)),
-    account: (plan) => {
+    account: (plan, email) => {
       codium.plan(plan)
+      if (email) signedIn.email = email
       accounts.forEach((listener) => listener(signedIn))
     },
   }

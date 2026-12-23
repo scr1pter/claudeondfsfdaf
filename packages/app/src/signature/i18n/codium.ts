@@ -16,6 +16,8 @@ export const codium = {
   "vxs.codium.morning.cancel": "Cancel",
   "vxs.codium.morning.queue": "Queue it",
   "vxs.codium.morning.refused": "The job was not queued",
+  "vxs.codium.morning.unsure": "Vector could not tell whether the job was queued",
+  "vxs.codium.morning.look": "{{problem}} Look under Queued jobs and reports before you queue it again.",
   "vxs.codium.close": "Close",
   "vxs.codium.dismiss": "Dismiss",
   "vxs.codium.jobs.about": "Jobs your cloud computer runs while you are away, and their reports.",

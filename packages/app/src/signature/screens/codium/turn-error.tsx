@@ -13,7 +13,7 @@ import { monthRefused, usedMonth } from "./codium-model"
 
 // The account's status as last read, for every card: a row that mounts again as the timeline scrolls starts with the
 // answer it had. A signal and not a resource: a pending resource would blank the session page (codium-error.tsx).
-const [status, setStatus] = createSignal<ModelPlanStatus.Status>()
+const [known, setKnown] = createSignal<{ status?: ModelPlanStatus.Status; email?: string }>({})
 const reads = newestRead()
 
 export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.Action }) {
@@ -24,21 +24,34 @@ export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.A
   const read = () => {
     if (!refused()) return
     const newest = reads()
-    void codiumStatus(platform.vectorAccount, Date.now(), true).then((next) => {
-      if (newest()) setStatus(next)
+    const account = platform.vectorAccount
+    void Promise.all([
+      codiumStatus(account, Date.now(), true),
+      account?.status().then(
+        (next) => next.email,
+        () => undefined,
+      ),
+    ]).then(([status, email]) => {
+      if (newest()) setKnown({ status, email })
     })
   }
   onMount(() => {
     onCleanup(onCodiumChange(read))
     // A turn that did run says the month has renewed: the card must not go on claiming it is used up.
     onCleanup(onCodiumTurnEnd(read))
-    // A notice can be only the profile's daily refresh, so the card keeps what it says until the answer is here.
-    if (platform.vectorAccount) onCleanup(platform.vectorAccount.onChange(read))
+    // Someone else's month goes at once. Any other notice (the profile's daily refresh) leaves the card until the answer.
+    if (platform.vectorAccount)
+      onCleanup(
+        platform.vectorAccount.onChange((next) => {
+          if (next.email !== known().email) setKnown({})
+          read()
+        }),
+      )
     read()
   })
   return (
     <Show
-      when={refused() ? usedMonth(status(), now()) : undefined}
+      when={refused() ? usedMonth(known().status, now()) : undefined}
       fallback={<CodiumError text={props.text} action={props.action} />}
     >
       {(month) => (

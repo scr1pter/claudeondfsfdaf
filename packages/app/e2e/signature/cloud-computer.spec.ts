@@ -2,7 +2,7 @@
 // which of the two windows shows it. Fakes only (e2e/tools/signature-scenarios/cloud.ts): the native view is a still
 // picture drawn where the pane reports its bounds, and no computer starts.
 // Run: bunx playwright test e2e/signature/cloud-computer.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
   CLOUD_TITLE,
@@ -427,20 +427,29 @@ test("signing out takes the bar at once with the pane closed too", async ({ page
   await expect(bar(page)).toHaveCount(0, { timeout: 3_000 })
 })
 
+async function hold(page: Page, target: Locator) {
+  await target.focus()
+  await page.keyboard.down("Enter")
+  for (const _ of Array.from({ length: 8 })) {
+    await page.waitForTimeout(60)
+    await page.keyboard.down("Enter")
+  }
+  await page.keyboard.up("Enter")
+}
+
 test("Files held down asks once, in the bar and in the pane", async ({ page }) => {
   await open(page)
   await watch(page)
-  const asked = async () => (await calls(page, "files")).length
-  for (const [index, files] of [button(page, "Files"), pane(page).getByRole("button", { name: "Files" })].entries()) {
-    await files.focus()
-    await page.keyboard.down("Enter")
-    for (const _ of Array.from({ length: 8 })) {
-      await page.waitForTimeout(60)
-      await page.keyboard.down("Enter")
-    }
-    await page.keyboard.up("Enter")
-    expect(await asked()).toBe(index + 1)
-  }
+  await hold(page, button(page, "Files"))
+  expect(await calls(page, "files")).toHaveLength(1)
+  await hold(page, pane(page).getByRole("button", { name: "Files" }))
+  expect(await calls(page, "files")).toHaveLength(2)
+})
+
+test("Watch held down opens one window where the screen has its own", async ({ page }) => {
+  await open(page, { pane: false })
+  await hold(page, button(page, "Watch"))
+  expect(await calls(page, "window")).toHaveLength(1)
 })
 
 test("signing out, and turning Vector Local on, close a live screen and leave nothing to press", async ({ page }) => {

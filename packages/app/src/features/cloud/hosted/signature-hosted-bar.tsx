@@ -160,6 +160,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               data-slot="watch"
               aria-pressed={paned(run.session) ? shown() : undefined}
               title={tip()}
+              onKeyDown={onePress}
               onClick={() => {
                 if (shown()) return layout.view().reviewPanel.close()
                 if (!beside(run.session)) void actions.watch(run.session, control() ? "control" : "view")
