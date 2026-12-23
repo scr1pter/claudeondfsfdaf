@@ -237,6 +237,17 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   await page.keyboard.press("Enter")
   await expect(density("Comfortable")).toHaveAttribute("aria-pressed", "true")
   await keyboardPick(page, "When the sidebar is hidden", "Hide completely")
+
+  const tabs = toggle(page, "Show open sessions as tabs")
+  const strip = page.getByRole("navigation", { name: "Open sessions" })
+  await expect(strip).toHaveCount(0)
+  await tabs.press("Space")
+  await expect(strip.getByRole("button", { name: /^Close / })).not.toHaveCount(0)
+  await app.reload()
+  await expect(tabs).toBeChecked()
+  await expect(strip).toBeVisible()
+  await tabs.locator("xpath=..").click()
+  await expect(strip).toHaveCount(0)
 })
 
 test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {

@@ -69,6 +69,12 @@ export const settingsGeneral = {
   "vxs.settings.appearance.translucent": "Translucent sidebar",
   "vxs.settings.appearance.translucent.text":
     "Let the desktop show softly through the sidebar. Off draws it solid, which also helps with reduced transparency.",
+  "vxs.frame.tabs": "Open sessions",
+  "vxs.frame.tabs.close": "Close {{title}}",
+  "vxs.frame.tabs.untitled": "Session",
+  "vxs.settings.appearance.tabs": "Show open sessions as tabs",
+  "vxs.settings.appearance.tabs.text":
+    "Adds a tab strip above the stage for the sessions you have open. The sidebar stays the main way to move between them.",
   "vxs.settings.appearance.sidebar": "Sidebar",
   "vxs.settings.appearance.sidebar.text": "⌘B hides and shows it. Live work moves to a pill in the header while it is hidden.",
   "vxs.settings.appearance.hidden": "When the sidebar is hidden",

@@ -1,6 +1,7 @@
 // Settings › Appearance: the Settings-General board's page=appearance. Translucent sidebar is the frame's own setting
 // (useShellAppearance); Frame is frame/window-store.ts; Density and the hidden sidebar are the sidebar's own. Reduced motion, contrast and UI scale are on Accessibility.
 import { useShellAppearance, useShellDensity, useShellSidebar } from "../../frame/stores"
+import { useShellSessionTabs } from "../../frame/tabs-store"
 import { useShellWindowFrame } from "../../frame/window-store"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
@@ -13,6 +14,7 @@ function AppearancePage() {
   const view = useShellWindowFrame()
   const rows = useShellDensity()
   const sidebar = useShellSidebar()
+  const strip = useShellSessionTabs()
   return (
     <SettingsPage title={ctx.t("vxs.settings.appearance.title")} subtitle={ctx.t("vxs.settings.appearance.subtitle")}>
       <SettingsSection
@@ -75,6 +77,12 @@ function AppearancePage() {
             />
           )}
         </SettingsRow>
+        <SettingsRow
+          title={ctx.t("vxs.settings.appearance.tabs")}
+          description={ctx.t("vxs.settings.appearance.tabs.text")}
+        >
+          {(row) => <SettingsSwitch {...row} checked={strip.shown()} onChange={strip.setShown} />}
+        </SettingsRow>
       </SettingsSection>
     </SettingsPage>
   )
@@ -85,6 +93,6 @@ export default defineSettingsPage({
   component: AppearancePage,
   search: [
     { section: "vxs.settings.appearance.window", keywords: ["frame", "inset", "density", "translucent", "glass"] },
-    { section: "vxs.settings.appearance.sidebar", keywords: ["sidebar", "rail", "hide"] },
+    { section: "vxs.settings.appearance.sidebar", keywords: ["sidebar", "rail", "hide", "tabs"] },
   ],
 })
