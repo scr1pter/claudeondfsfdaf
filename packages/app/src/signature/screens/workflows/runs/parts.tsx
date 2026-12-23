@@ -9,25 +9,51 @@ import type { Tone } from "./model"
 
 const MORE = '[data-vxs-part="sidebar-verbs"] [aria-haspopup]'
 
-const [kept, setKept] = createSignal("")
+/** Failures by what they are about: a run's id, or "launcher". */
+const [kept, setKept] = createSignal<Record<string, string>>({})
+
+export const forgetErrors = () => setKept({})
 
 /**
- * What went wrong, for the drawer and the launcher. NewLayout reloads the workspaces every 1.5 s and empties its error
- * first, so what the person's own action answered is kept here until they act again.
+ * What went wrong with `about`, for the drawer and the launcher. NewLayout has one error for everything and empties it
+ * at each reload, every 1.5 s. So what the person's own action answered is taken over here, kept with its run, and shown
+ * there only, until they act on it again.
  */
-export function useWorkspaceError() {
+export function useWorkspaceError(about: () => string | undefined) {
   const workspaces = useFrameContext().bridge.workspaces
-  const clear = () => {
-    setKept("")
+  const forget = (id: string | undefined) => {
+    if (id) setKept((all) => ({ ...all, [id]: "" }))
     workspaces.clearError()
   }
   return {
-    text: () => workspaces.error() || kept(),
-    clear,
+    text: () => workspaces.error() || kept()[about() ?? ""],
+    clear: () => forget(about()),
     during: async (action: () => Promise<void>) => {
-      clear()
+      const id = about()
+      forget(id)
       await action()
-      setKept(workspaces.error())
+      const text = workspaces.error()
+      forget(id)
+      if (id && text) setKept((all) => ({ ...all, [id]: text }))
+    },
+  }
+}
+
+export type RunAction = "resume" | "discard" | "merge" | "part"
+
+const [acting, setActing] = createSignal<Record<string, RunAction | undefined>>({})
+
+/** What the desktop is still doing to a run. Kept by run, so neither another run nor a closed drawer forgets it. */
+export function useRunAction(id: () => string) {
+  const error = useWorkspaceError(id)
+  return {
+    now: () => acting()[id()],
+    act: async (name: RunAction | "stop", action: (id: string) => Promise<void>) => {
+      const run = id()
+      if (acting()[run]) return
+      if (name === "stop") return error.during(() => action(run))
+      setActing((all) => ({ ...all, [run]: name }))
+      await error.during(() => action(run)).finally(() => setActing((all) => ({ ...all, [run]: undefined })))
     },
   }
 }

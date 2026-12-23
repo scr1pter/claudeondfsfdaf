@@ -12,6 +12,11 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
   const form = () => ctx.bridge.launcher
   const model = useLauncherModel()
   const name = () => model.current()?.name ?? ctx.t("vxs.launcher.model.none")
+  // Saved while typing, since Escape closes the box before the field says it changed. A number not finished yet (none,
+  // or one below the least) waits, and leaving the field puts back the one that counts.
+  const amount = (field: HTMLInputElement, least: number, set: (value: number) => void) => {
+    if (field.valueAsNumber >= least) set(field.valueAsNumber)
+  }
   const atOnce = () => Math.min(form().concurrency.get(), form().maxAgents.get())
   return (
     <>
@@ -63,8 +68,8 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
                   min="1"
                   max={form().maxAgents.get()}
                   value={atOnce()}
+                  onInput={(event) => amount(event.currentTarget, 1, form().concurrency.set)}
                   onChange={(event) => {
-                    form().concurrency.set(Number(event.currentTarget.value))
                     event.currentTarget.value = String(atOnce())
                   }}
                 />
@@ -75,8 +80,8 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
                   type="number"
                   min="2"
                   value={form().maxAgents.get()}
+                  onInput={(event) => amount(event.currentTarget, 2, form().maxAgents.set)}
                   onChange={(event) => {
-                    form().maxAgents.set(Number(event.currentTarget.value))
                     event.currentTarget.value = String(form().maxAgents.get())
                   }}
                 />

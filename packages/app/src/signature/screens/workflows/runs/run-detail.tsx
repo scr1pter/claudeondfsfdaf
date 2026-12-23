@@ -1,6 +1,6 @@
 // One coordinated run in the drawer: its state, objective, progress and tasks, and what can be done with it.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createEffect, createSignal, Match, on, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from "solid-js"
 import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import type { SwarmRunRecord } from "@/pages/layout-new"
 import { hasDoor, type DoorID } from "../../../frame/doors"
@@ -17,7 +17,7 @@ import {
   workerName,
   type Phrase,
 } from "./model"
-import { FailedGlyph, Keyed, RunGlyph, useWorkspaceError } from "./parts"
+import { FailedGlyph, Keyed, RunGlyph, useRunAction } from "./parts"
 
 const CONFIRM = 3500
 
@@ -26,6 +26,7 @@ const SELECTIVE_REVIEW: string = "selective-review"
 
 export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: () => void }) {
   const ctx = useFrameContext()
+  const action = useRunAction(() => props.run.id)
   const say = (phrase: Phrase) => ctx.t(phrase.key, phrase.params)
   const line = () => {
     const when = runWhen(props.run)
@@ -64,7 +65,10 @@ export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: (
               fallback={
                 <ParallelDiffReview
                   diff={diff()}
-                  onMergeSelection={(selection) => ctx.bridge.runs.mergeSelection(props.run.id, selection)}
+                  disabled={Boolean(action.now())}
+                  onMergeSelection={(selection) =>
+                    action.act("part", (id) => ctx.bridge.runs.mergeSelection(id, selection))
+                  }
                 />
               }
             >
@@ -139,50 +143,76 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
     setArmed(undefined)
   }
   onCleanup(() => clearTimeout(timer))
-  createEffect(on([() => props.run.id, () => props.run.status], disarm, { defer: true }))
+  // A memo, since every reload brings a new record of the same run: only another run or state takes the question back.
+  const question = createMemo(() => `${props.run.id} ${props.run.status}`)
+  createEffect(on(question, disarm, { defer: true }))
 
-  const error = useWorkspaceError()
-  const act = (action: (id: string) => Promise<void>) => error.during(() => action(props.run.id))
-  const twice = (name: "discard" | "merge", action: () => void) => {
+  const action = useRunAction(() => props.run.id)
+  const stopping = () => runs().stopping(props.run.id)
+  const review = () => props.run.status === "needs review"
+  // One thing at a time for a run. Not `disabled`: a disabled button drops the keyboard, and the page behind the drawer
+  // would take it.
+  const busy = () => stopping() || Boolean(action.now())
+  const twice = (name: "discard" | "merge", run: () => void) => {
+    if (busy()) return
     if (armed() === name) {
       disarm()
-      action()
+      run()
       return
     }
     disarm()
     setArmed(name)
     timer = setTimeout(disarm, CONFIRM)
   }
-  const stopping = () => runs().stopping(props.run.id)
-  const review = () => props.run.status === "needs review"
+  const discardLabel = () => {
+    if (action.now() === "discard") return ctx.t("vxs.runs.discarding")
+    return ctx.t(armed() === "discard" ? "vxs.runs.discardConfirm" : "vxs.runs.discard")
+  }
+  const mergeLabel = () => {
+    if (action.now() === "merge") return ctx.t("vxs.runs.merging")
+    return ctx.t(armed() === "merge" ? "vxs.runs.mergeConfirm" : "vxs.runs.merge")
+  }
 
   return (
     <div data-part="run-actions">
       <Show when={runWorking(props.run)}>
-        {/* Not `disabled`: a disabled button drops the keyboard, and the page behind the drawer would take it. */}
         <VxsButton
           kind="danger"
-          aria-disabled={stopping()}
+          aria-disabled={busy()}
           aria-busy={stopping()}
-          onClick={() => !stopping() && void act(runs().stop)}
+          onClick={() => !busy() && void action.act("stop", runs().stop)}
         >
           {ctx.t(stopping() ? "vxs.runs.stopping" : "vxs.runs.stop")}
         </VxsButton>
       </Show>
       <Show when={runResumable(props.run)}>
-        <VxsButton onClick={() => void act(runs().resume)}>{ctx.t("vxs.runs.resume")}</VxsButton>
+        <VxsButton
+          aria-disabled={busy()}
+          aria-busy={action.now() === "resume"}
+          onClick={() => !busy() && void action.act("resume", runs().resume)}
+        >
+          {ctx.t(action.now() === "resume" ? "vxs.runs.resuming" : "vxs.runs.resume")}
+        </VxsButton>
       </Show>
       <span data-part="space" />
       <VxsButton
         kind={armed() === "discard" ? "danger" : "ghost"}
-        onClick={() => twice("discard", () => void act(runs().discard).then(props.onGone))}
+        aria-disabled={busy()}
+        aria-busy={action.now() === "discard"}
+        onClick={() => twice("discard", () => void action.act("discard", runs().discard).then(props.onGone))}
       >
-        {ctx.t(armed() === "discard" ? "vxs.runs.discardConfirm" : "vxs.runs.discard")}
+        {discardLabel()}
       </VxsButton>
       <Show when={runWorking(props.run) || review()}>
         <span title={ctx.t(review() ? "vxs.runs.mergeTip" : "vxs.runs.mergeWait")}>
-          <VxsButton kind="primary" disabled={!review()} onClick={() => twice("merge", () => void act(runs().merge))}>
-            {ctx.t(armed() === "merge" ? "vxs.runs.mergeConfirm" : "vxs.runs.merge")}
+          <VxsButton
+            kind="primary"
+            disabled={!review()}
+            aria-disabled={busy() || !review()}
+            aria-busy={action.now() === "merge"}
+            onClick={() => twice("merge", () => void action.act("merge", runs().merge))}
+          >
+            {mergeLabel()}
           </VxsButton>
         </span>
       </Show>

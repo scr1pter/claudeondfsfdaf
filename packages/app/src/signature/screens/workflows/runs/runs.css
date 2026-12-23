@@ -978,7 +978,9 @@ html[data-shell="signature"] .vxs-launcher [data-part="switch"][aria-checked="tr
 html[data-shell="signature"] .vxs-launcher [data-part="switch"][aria-checked="true"] [data-part="thumb"] {
   left: 16px;
 }
-html[data-shell="signature"] .vxs-launcher :is([data-part="switch"], [data-part="check"]):disabled {
+html[data-shell="signature"]
+  .vxs-launcher
+  :is([data-part="switch"]:disabled, [data-part="check"]:disabled, [data-part="check"][aria-disabled="true"]) {
   opacity: 0.4;
 }
 

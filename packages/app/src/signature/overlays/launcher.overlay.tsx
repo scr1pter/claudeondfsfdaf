@@ -3,7 +3,8 @@
 // "New coordinated run" in the runs drawer).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
-import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
+import type { AgentRuntime } from "@/features/agents/agent-runtime-copy"
 import { isExternalRuntime } from "@/features/agents/external-runtimes"
 import { canStart } from "@/features/agents/host-locally-model"
 import { showToast } from "@/utils/toast"
@@ -26,12 +27,14 @@ import {
   useWorkspaceError,
 } from "../screens/workflows/runs/parts"
 
+const LAUNCHER = "launcher"
+
 function LauncherOverlay(props: OverlayProps) {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
   const [page, setPage] = createSignal<"form" | "installed">("form")
   const [panel, setPanel] = createSignal<HTMLElement>()
-  const error = useWorkspaceError()
+  const error = useWorkspaceError(() => LAUNCHER)
   let root: HTMLFormElement | undefined
   let launching = false
   const focus = (selector: string) =>
@@ -67,7 +70,15 @@ function LauncherOverlay(props: OverlayProps) {
     ctx.bridge.workspaces.clearError()
   })
 
-  const openInstalled = () => {
+  // What was chosen before Change opened the list and chose its first ready agent. A person who only looked gets it back.
+  let before: AgentRuntime | undefined
+  const picked = () => (before = undefined)
+  const undo = () => {
+    if (before) form().runtime.set(before)
+    before = undefined
+  }
+  onCleanup(undo)
+  const openInstalled = (looking: boolean) => {
     setPage("installed")
     focus("[data-search]")
     if (form().compare.get() || isExternalRuntime(form().runtime.get())) return
@@ -75,13 +86,28 @@ function LauncherOverlay(props: OverlayProps) {
       .hosts()
       .flatMap((row) => (row.agent.tier === "chat" && canStart(row) ? [row.agent.id] : []))
       .find(isExternalRuntime)
-    if (ready) form().runtime.set(ready)
+    if (!ready) return
+    if (looking) before = form().runtime.get()
+    form().runtime.set(ready)
   }
   const back = () => {
+    undo()
     setPage("form")
     focus('[data-part="change"]')
   }
   createEffect(on(run, () => setPage("form"), { defer: true }))
+  // Under Together the row goes when Compare is turned off, and the switch with the keyboard on it.
+  const comparable = createMemo(() => !together() || form().compare.get())
+  createEffect(
+    on(
+      comparable,
+      (shown) => {
+        if (shown || root?.contains(document.activeElement)) return
+        focus(installed() ? "[data-search]" : '[data-part="runtime-pick"][tabindex="0"]')
+      },
+      { defer: true },
+    ),
+  )
 
   const blocked = () => {
     if (ctx.bridge.workspaces.busy()) return true
@@ -92,6 +118,7 @@ function LauncherOverlay(props: OverlayProps) {
   }
   const launch = async () => {
     if (blocked()) return
+    picked()
     const empty = !form().prompt.get().trim()
     if (empty) setPage("form")
     launching = true
@@ -143,8 +170,8 @@ function LauncherOverlay(props: OverlayProps) {
           </Show>
           <Switch>
             <Match when={installed()}>
-              <LauncherInstalled mount={panel()} onBack={back} />
-              <Show when={!together() || form().compare.get()}>
+              <LauncherInstalled mount={panel()} onBack={back} onPick={picked} />
+              <Show when={comparable()}>
                 <LauncherCompare />
               </Show>
             </Match>
@@ -158,7 +185,7 @@ function LauncherOverlay(props: OverlayProps) {
                 <LauncherGroup />
               </Show>
               <LauncherRuntime mount={panel()} onInstalled={openInstalled} />
-              <Show when={!together() || form().compare.get()}>
+              <Show when={comparable()}>
                 <LauncherCompare />
               </Show>
               <Mission />

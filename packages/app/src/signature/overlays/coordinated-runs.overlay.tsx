@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { openWorkspaces, runStatus, shownRuns, workspaceTone } from "../screens/workflows/runs/model"
-import { focusMore, Keyed, useKeepFocus, useWorkspaceError } from "../screens/workflows/runs/parts"
+import { focusMore, forgetErrors, Keyed, useKeepFocus, useWorkspaceError } from "../screens/workflows/runs/parts"
 import { RunActionsBar, RunDetail } from "../screens/workflows/runs/run-detail"
 
 function CoordinatedRunsOverlay(props: OverlayProps) {
@@ -14,19 +14,29 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
   const [now, setNow] = createSignal(Date.now())
   const clock = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(clock))
-  const error = useWorkspaceError()
   let panel: HTMLDivElement | undefined
   // The launcher or a review takes this one's place: it has the keyboard, so the drawer does not hand it back.
   let replaced = false
   onCleanup(focusMore)
   useKeepFocus(() => panel)
-  onCleanup(error.clear)
+  onCleanup(forgetErrors)
 
   const runs = () => shownRuns(ctx.bridge.swarmRuns())
   const selected = () => {
     const run = ctx.bridge.runs.selected()
     return run && runs().find((item) => item.id === run.id)
   }
+  const error = useWorkspaceError(() => selected()?.id)
+  onCleanup(error.clear)
+  // NewLayout may choose no run, or a discarded one that is not listed: then the drawer opens on the first it shows.
+  // It chooses right after it opened this, so the look waits for that.
+  let opened = false
+  createEffect(() => {
+    const first = runs()[0]
+    if (opened || !first) return
+    opened = true
+    queueMicrotask(() => !selected() && ctx.bridge.runs.select(first.id))
+  })
   const workspaces = () => openWorkspaces(ctx.bridge.workspaceItems(), ctx.bridge.parallelRecords())
   // Pressing Stop, Resume or a second Discard takes the pressed button away: the drawer keeps the keyboard.
   createEffect(

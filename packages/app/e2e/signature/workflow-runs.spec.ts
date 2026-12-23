@@ -33,6 +33,12 @@ const calls = (page: Page, method: string) =>
 const release = (page: Page) =>
   page.evaluate(() => (window as unknown as { workflowRuns: FakeRuns }).workflowRuns.release())
 
+const change = (page: Page, id: string, patch: { progress?: number }) =>
+  page.evaluate(
+    (input) => (window as unknown as { workflowRuns: FakeRuns }).workflowRuns.change(input.id, input.patch),
+    { id, patch },
+  )
+
 async function openRuns(page: Page, options: WorkflowRunsOptions = {}) {
   await open(page, options)
   await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
@@ -151,6 +157,95 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
   await expect(drawer.getByRole("status")).toContainText("Merged · 4 of 4 tasks done")
   expect(await calls(page, "run.merge")).toEqual(["run_windows"])
   await expect(drawer.getByRole("button", { name: "Discard" })).toHaveCount(0)
+})
+
+test("progress on another run leaves Confirm merge and Confirm discard armed", async ({ page }) => {
+  const drawer = await openRuns(page)
+  await run(drawer, "Windows packaging limit").click()
+  await drawer.getByRole("button", { name: "Merge result" }).click()
+  await change(page, "run_menu", { progress: 71 })
+  await expect(run(drawer, "Menu keyboard pass")).toContainText("71%")
+  await drawer.getByRole("button", { name: "Confirm merge" }).click({ timeout: 1000 })
+  await expect.poll(() => calls(page, "run.merge")).toEqual(["run_windows"])
+
+  await run(drawer, "Settings search fix").click()
+  await drawer.getByRole("button", { name: "Discard" }).click()
+  await change(page, "run_menu", { progress: 74 })
+  await expect(run(drawer, "Menu keyboard pass")).toContainText("74%")
+  await drawer.getByRole("button", { name: "Confirm discard" }).click({ timeout: 1000 })
+  await expect.poll(() => calls(page, "run.discard")).toEqual(["run_search"])
+})
+
+test("a run does one thing at a time, and says which", async ({ page }) => {
+  const drawer = await openRuns(page, { hold: true })
+  await run(drawer, "Windows packaging limit").click()
+  await drawer.getByRole("button", { name: "Merge result" }).click()
+  await drawer.getByRole("button", { name: "Confirm merge" }).press("Enter")
+  const merging = drawer.getByRole("button", { name: "Merging…" })
+  await expect(merging).toHaveAttribute("aria-busy", "true")
+  await expect(merging).toBeDisabled()
+  await expect(merging).toBeFocused()
+  await merging.press("Enter")
+  await expect(drawer.getByRole("button", { name: "Discard" })).toBeDisabled()
+  await drawer.getByRole("button", { name: "Discard" }).press("Enter")
+  await expect(drawer.getByRole("button", { name: "Confirm discard" })).toHaveCount(0)
+
+  // Another run is free meanwhile, and coming back still says what the first one does.
+  await run(drawer, "Settings search fix").click()
+  await drawer.getByRole("button", { name: "Resume" }).press("Enter")
+  await expect(drawer.getByRole("button", { name: "Resuming…" })).toBeDisabled()
+  await drawer.getByRole("button", { name: "Resuming…" }).press("Enter")
+  await expect(drawer.getByRole("button", { name: "Discard" })).toBeDisabled()
+  await run(drawer, "Windows packaging limit").click()
+  await expect(merging).toBeDisabled()
+  await release(page)
+  await expect(drawer.getByRole("status")).toContainText("Merged")
+  expect(await calls(page, "run.merge")).toEqual(["run_windows"])
+  expect(await calls(page, "run.resume")).toEqual(["run_search"])
+  expect(await calls(page, "run.discard")).toEqual([])
+})
+
+test("Discarding says so and is asked for once", async ({ page }) => {
+  const drawer = await openRuns(page, { hold: true })
+  await run(drawer, "Settings search fix").click()
+  await drawer.getByRole("button", { name: "Discard" }).click()
+  await drawer.getByRole("button", { name: "Confirm discard" }).press("Enter")
+  const discarding = drawer.getByRole("button", { name: "Discarding…" })
+  await expect(discarding).toBeDisabled()
+  await discarding.press("Enter")
+  await expect(drawer.getByRole("button", { name: "Resume" })).toBeDisabled()
+  await release(page)
+  await expect(run(drawer, "Settings search fix")).toHaveCount(0)
+  expect(await calls(page, "run.discard")).toEqual(["run_search"])
+})
+
+test("a failure shows with its own run only, and not at the next opening", async ({ page }) => {
+  const drawer = await openRuns(page, { refuseRun: "The worktree is locked." })
+  await run(drawer, "Settings search fix").click()
+  await drawer.getByRole("button", { name: "Resume" }).click()
+  const failure = drawer.getByRole("alert").filter({ hasText: "The worktree is locked." })
+  await expect(failure).toBeVisible()
+  await expect(drawer.getByRole("button", { name: "Resume" })).toBeEnabled()
+  await run(drawer, "Menu keyboard pass").click()
+  await expect(run(drawer, "Menu keyboard pass")).toHaveAttribute("aria-current", "true")
+  await expect(failure).toHaveCount(0, { timeout: 500 })
+  await run(drawer, "Settings search fix").click()
+  await expect(failure).toBeVisible()
+
+  await page.keyboard.press("Escape")
+  await expect(drawer).toHaveCount(0)
+  await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
+  await page.locator("[data-vector-nav-coordinated-runs]").click()
+  await run(drawer, "Settings search fix").click()
+  await expect(run(drawer, "Settings search fix")).toHaveAttribute("aria-current", "true")
+  await expect(failure).toHaveCount(0, { timeout: 500 })
+})
+
+test("the drawer opens on the first run it shows when the newest one was discarded", async ({ page }) => {
+  const drawer = await openRuns(page, { runs: "over" })
+  await expect(run(drawer, "Windows packaging limit")).toHaveCount(0)
+  await expect(run(drawer, "Settings search fix")).toHaveAttribute("aria-current", "true")
+  await expect(drawer.getByRole("button", { name: "Resume" })).toBeVisible()
 })
 
 test("a finished run still shows its diff, to merge a part of it", async ({ page }) => {
@@ -394,6 +489,65 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   await launcher.getByRole("button", { name: "Launch agent" }).click()
   await expect(launcher).toHaveCount(0)
   expect(await calls(page, "workspace.create")).toMatchObject([{ runtime: READY_AGENT.id }])
+})
+
+test("Check this computer again keeps the keyboard while it checks", async ({ page }) => {
+  const launcher = await openLauncher(page, { hold: true })
+  await launcher.getByRole("button", { name: "Change the installed runtime" }).click()
+  await launcher.getByRole("button", { name: "Check this computer again" }).press("Enter")
+  const checking = launcher.locator('[data-part="check"]')
+  await expect(checking).toHaveAttribute("aria-busy", "true")
+  await expect(checking).toBeDisabled()
+  const before = (await calls(page, "agents.detect")).length
+  await checking.press("Enter")
+  expect((await calls(page, "agents.detect")).length).toBe(before)
+  await release(page)
+  await expect(checking).toBeEnabled()
+  await expect(checking).toBeFocused()
+})
+
+test("Change and Back gives the runtime from before back, unless an agent was picked", async ({ page }) => {
+  const launcher = await openLauncher(page)
+  const vector = launcher.getByRole("radio", { name: /^Vector/ })
+  const ready = launcher.getByRole("radio", { name: `${READY_AGENT.name}, Ready · your installed command line` })
+  const change = launcher.getByRole("button", { name: "Change the installed runtime" })
+  await change.click()
+  await expect(ready).toHaveAttribute("aria-checked", "true")
+  await launcher.getByRole("button", { name: "Back to the agent launcher" }).click()
+  await expect(vector).toHaveAttribute("aria-checked", "true")
+  await change.click()
+  await ready.click()
+  await launcher.getByRole("button", { name: "Back to the agent launcher" }).click()
+  await expect(vector).toHaveAttribute("aria-checked", "false")
+  await expect(launcher.getByRole("radio", { name: /^Host locally/ })).toHaveAttribute("aria-checked", "true")
+})
+
+test("the amounts are saved while typing, also when Escape closes them", async ({ page }) => {
+  const launcher = await openRunLauncher(page)
+  await launcher.getByRole("button", { name: "Concurrent agents: 4" }).click()
+  await page.getByRole("spinbutton", { name: "Concurrent agents" }).press("ControlOrMeta+a")
+  await page.keyboard.type("3")
+  // Before the field is left: Escape can close the box without the field saying it changed.
+  await expect(launcher.locator('[data-part="count"]')).toHaveText("3")
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("spinbutton")).toHaveCount(0)
+  await launcher.getByRole("button", { name: "Concurrent agents: 3" }).click()
+  await page.getByRole("spinbutton", { name: "Max agents" }).press("ControlOrMeta+a")
+  await page.keyboard.type("12")
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("spinbutton")).toHaveCount(0)
+  await launcher.getByRole("button", { name: "Concurrent agents: 3" }).click()
+  await expect(page.getByRole("spinbutton", { name: "Max agents" })).toHaveValue("12")
+})
+
+test("Compare turned off under Together leaves the keyboard in the launcher", async ({ page }) => {
+  const launcher = await openLauncher(page)
+  const compare = launcher.getByRole("switch", { name: "Compare ready runtimes" })
+  await compare.click()
+  await launcher.getByRole("radio", { name: /^Together/ }).click()
+  await compare.press("Enter")
+  await expect(compare).toHaveCount(0)
+  await expect(launcher.getByRole("radio", { name: /^Vector/ })).toBeFocused()
 })
 
 test("the ready agent's model list and its Options open by keyboard", async ({ page }) => {

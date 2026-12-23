@@ -8,16 +8,18 @@ import baseScenario, { minutes, projects, WARN_ID, type Scenario, type ScenarioO
 import { withHeader } from "./header"
 
 export type WorkflowRunsOptions = ScenarioOptions & {
-  /** "none" has the workspaces and no run. */
-  runs?: "all" | "none"
+  /** "none" has the workspaces and no run; "over" a discarded run, which the drawer does not list, and a failed one. */
+  runs?: "all" | "none" | "over"
   /** The groups an agent can join: one named after the first run, or none. */
   groups?: "one" | "none"
   /** This desktop has no way to share a checkout. */
   alone?: boolean
-  /** Stop, create and launch wait until `window.workflowRuns.release()`. */
+  /** Every run action, create, launch and the check for agents wait until `window.workflowRuns.release()`. */
   hold?: boolean
   /** Creating an agent or a run fails with this. */
   refuse?: string
+  /** Stop, Resume, Discard and Merge fail with this. */
+  refuseRun?: string
   /** Saving who may message whom fails. */
   refusePairing?: boolean
   cores?: number
@@ -317,7 +319,20 @@ const detections = [
 export const READY_AGENT = chat[0]!
 export const SIGNED_OUT_AGENT = chat[1]!
 
-export type FakeRuns = { calls: () => { method: string; input?: unknown }[]; release: () => void }
+export type FakeRuns = {
+  calls: () => { method: string; input?: unknown }[]
+  release: () => void
+  change: (id: string, patch: { progress?: number }) => void
+}
+
+const given = (options: WorkflowRunsOptions) => {
+  if (options.runs === "none") return []
+  if (options.runs !== "over") return runs()
+  return runs().flatMap((item) => {
+    if (item.id === "run_windows") return [{ ...item, status: "discarded" as const }]
+    return item.id === "run_search" ? [item] : []
+  })
+}
 
 /** Puts the fake desktop bridge on the page, before the app loads. */
 export async function installRuns(page: Page, options: WorkflowRunsOptions = {}) {
@@ -346,6 +361,11 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         Object.assign(space, patch, { updatedAt: new Date().toISOString() })
         return structuredClone(space)
       }
+      const act = async (method: string, id: string, patch: Parameters<typeof change>[1], value: unknown = id) => {
+        await note(`run.${method}`, value, true)
+        if (input.refuseRun) throw new Error(input.refuseRun)
+        return change(id, patch)
+      }
       const swarmOrchestrator = {
         list: async () => structuredClone(runs),
         create: async (value: { name?: string; prompt?: string; objective?: string }) => {
@@ -363,26 +383,12 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
           runs.unshift(run)
           return structuredClone(run)
         },
-        stop: async (id: string) => {
-          await note("run.stop", id, true)
-          return change(id, { status: "canceled", currentStep: "Stopped by you" })
-        },
-        resume: async (id: string) => {
-          await note("run.resume", id)
-          return change(id, { status: "running", currentStep: "Running again" })
-        },
-        merge: async (id: string) => {
-          await note("run.merge", id)
-          return change(id, { status: "merged", currentStep: "Merged" })
-        },
-        mergeSelection: async (id: string, selection: unknown) => {
-          await note("run.mergeSelection", { id, selection })
-          return change(id, { status: "merged", currentStep: "Merged" })
-        },
-        discard: async (id: string) => {
-          await note("run.discard", id)
-          return change(id, { status: "discarded", currentStep: "Discarded" })
-        },
+        stop: (id: string) => act("stop", id, { status: "canceled", currentStep: "Stopped by you" }),
+        resume: (id: string) => act("resume", id, { status: "running", currentStep: "Running again" }),
+        merge: (id: string) => act("merge", id, { status: "merged", currentStep: "Merged" }),
+        mergeSelection: (id: string, selection: unknown) =>
+          act("mergeSelection", id, { status: "merged", currentStep: "Merged" }, { id, selection }),
+        discard: (id: string) => act("discard", id, { status: "discarded", currentStep: "Discarded" }),
       }
       const parallelWorkspaces = {
         // As the desktop: a task's own workspaces, or one run's workers for the scope `swarm:<run>`.
@@ -441,7 +447,7 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
       }
       const externalAgents = {
         detect: async (value?: unknown) => {
-          await note("agents.detect", value)
+          await note("agents.detect", value, (value as { refresh?: boolean } | undefined)?.refresh === true)
           return structuredClone(input.detections)
         },
         commands: async (id: string) => ({
@@ -462,11 +468,11 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
       })
       Object.defineProperty(window, "workflowRuns", {
         configurable: true,
-        value: { calls: () => calls, release: () => held.resolve() },
+        value: { calls: () => calls, release: () => held.resolve(), change },
       })
     },
     {
-      runs: options.runs === "none" ? [] : runs(),
+      runs: given(options),
       template: runs()[0]!,
       workspaces: workspaces(),
       groups: options.groups === "none" ? [] : [group()],
@@ -475,6 +481,7 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
       alone: options.alone === true,
       hold: options.hold === true,
       refuse: options.refuse ?? "",
+      refuseRun: options.refuseRun ?? "",
       refusePairing: options.refusePairing === true,
       cores: options.cores ?? 12,
     },
