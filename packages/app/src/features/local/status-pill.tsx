@@ -5,6 +5,8 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { DialogEgressLog } from "./egress-log"
 import { DialogLocalCovers, EgressPopover } from "./egress-popover"
 import { blockedNotice, pillText, pillTitle } from "./local-model"
+import { SignatureSent } from "@/signature/composer/model-picker/sent"
+import { useSignature } from "@/signature/flag"
 import { showToast } from "@/utils/toast"
 import type { LocalStatusReader } from "./use-local"
 import "./local.css"
@@ -42,6 +44,7 @@ export function LocalStatusPill(props: {
     })
     onCleanup(stop)
   })
+  const signature = useSignature()
   const [open, setOpen] = createSignal(false)
   const show = async (view: "log" | "covers" | "settings") => {
     setOpen(false)
@@ -64,39 +67,53 @@ export function LocalStatusPill(props: {
   return (
     <Show when={props.reader.status()?.policy.enabled ? props.reader.status() : undefined}>
       {(status) => (
-        <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
-          <MenuV2.Trigger
-            as={ButtonV2}
-            data-action="prompt-local-pill"
-            data-locked={status().policy.lock ? "" : undefined}
-            variant="ghost-muted"
-            size="normal"
-            class="max-w-[200px] shrink-0 justify-start"
-            title={pillTitle(status().policy)}
-            aria-label={pillTitle(status().policy)}
-          >
-            <Show when={status().policy.lock}>
-              <svg viewBox="0 0 16 16" class="size-3.5 shrink-0" aria-hidden="true" data-slot="local-lock">
-                <path
-                  d="M5 7V5.2a3 3 0 0 1 6 0V7M4.2 7h7.6v6H4.2z"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.2"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </Show>
-            <span class="truncate">{pillText(status().policy, props.reader.remote())}</span>
-            <Show when={status().held}>
-              <span data-slot="local-pill-dot" aria-label="A change waits for you" />
-            </Show>
-          </MenuV2.Trigger>
-          <MenuV2.Portal>
-            <MenuV2.Content>
-              <EgressPopover reader={props.reader} sessionID={props.sessionID} onOpen={(view) => void show(view)} />
-            </MenuV2.Content>
-          </MenuV2.Portal>
-        </MenuV2>
+        <Show
+          when={signature()}
+          fallback={
+            <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
+              <MenuV2.Trigger
+                as={ButtonV2}
+                data-action="prompt-local-pill"
+                data-locked={status().policy.lock ? "" : undefined}
+                variant="ghost-muted"
+                size="normal"
+                class="max-w-[200px] shrink-0 justify-start"
+                title={pillTitle(status().policy)}
+                aria-label={pillTitle(status().policy)}
+              >
+                <Show when={status().policy.lock}>
+                  <svg viewBox="0 0 16 16" class="size-3.5 shrink-0" aria-hidden="true" data-slot="local-lock">
+                    <path
+                      d="M5 7V5.2a3 3 0 0 1 6 0V7M4.2 7h7.6v6H4.2z"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.2"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </Show>
+                <span class="truncate">{pillText(status().policy, props.reader.remote())}</span>
+                <Show when={status().held}>
+                  <span data-slot="local-pill-dot" aria-label="A change waits for you" />
+                </Show>
+              </MenuV2.Trigger>
+              <MenuV2.Portal>
+                <MenuV2.Content>
+                  <EgressPopover reader={props.reader} sessionID={props.sessionID} onOpen={(view) => void show(view)} />
+                </MenuV2.Content>
+              </MenuV2.Portal>
+            </MenuV2>
+          }
+        >
+          <SignatureSent
+            reader={props.reader}
+            status={status()}
+            sessionID={props.sessionID}
+            open={open()}
+            onOpenChange={setOpen}
+            onOpen={(view) => void show(view)}
+          />
+        </Show>
       )}
     </Show>
   )
