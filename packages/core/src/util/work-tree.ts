@@ -1,6 +1,6 @@
 export * as WorkTree from "./work-tree"
 
-import { readFileSync, realpathSync, statSync } from "node:fs"
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
 
 /**
@@ -19,8 +19,17 @@ export function root(folder: string): string | undefined {
 export function gitFolder(top: string) {
   const marker = path.join(top, ".git")
   if (stat(marker)?.isDirectory()) return real(marker)
-  const named = read(marker)?.match(/^gitdir:\s*(.+?)\s*$/m)?.[1]
+  const named = read(marker)?.match(/^gitdir: ([^]+?)[\r\n]*$/)?.[1]
   return named === undefined ? undefined : real(path.resolve(top, named))
+}
+
+/**
+ * Whether `folder` is laid out as a Git folder, so that git, started in it or below, takes it for a repository although it
+ * holds no `.git`: a bare one, or a Git folder itself. Its HEAD may be a link that leads nowhere.
+ */
+export function laidOut(folder: string) {
+  const holds = (name: string) => stat(path.join(folder, name)) !== undefined
+  return entry(path.join(folder, "HEAD")) !== undefined && (holds("refs") || holds("commondir"))
 }
 
 /** The Git folder a linked checkout's own Git folder shares, as its `commondir` file names it. */
@@ -57,6 +66,15 @@ export function real(file: string) {
 export function stat(file: string) {
   try {
     return statSync(file)
+  } catch {
+    return undefined
+  }
+}
+
+/** What lies at `file` itself: a link is not followed. */
+export function entry(file: string) {
+  try {
+    return lstatSync(file)
   } catch {
     return undefined
   }

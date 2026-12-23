@@ -1,6 +1,6 @@
 export * as GitGuard from "./git-guard"
 
-import { lstatSync, readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { GitState } from "./git-state"
@@ -94,15 +94,16 @@ export function start(command: readonly string[], cwd: string, env: NodeJS.Proce
 /**
  * Notes, before a command runs that may write `writable`, what repository each of `folders` and each folder around it is
  * the top of, or that it is of none. git takes the nearest one, so a command could make one there, with settings that
- * run its programs. What a sandbox keeps as it is needs no note: a `.git` that is there and is no link. Throws where a
- * note cannot be kept, and then the command may not run.
+ * run its programs. What a sandbox keeps as it is needs no note: a `.git` that is there and is no link, or a bare
+ * repository's settings. Throws where a note cannot be kept, and then the command may not run.
  */
 export function remember(folders: readonly string[], writable: readonly string[]) {
   const around = (folder: string): string[] =>
     writable.some((place) => WorkTree.within(folder, place)) ? [folder, ...outside(folder).flatMap(around)] : []
   new Set(folders.flatMap((folder) => around(WorkTree.real(folder)))).forEach((place) => {
     const settings = settingsAt(place)
-    if (settings === undefined || lstatSync(path.join(place, ".git")).isSymbolicLink()) GitState.note(place, settings)
+    if (settings === undefined || WorkTree.entry(path.join(place, ".git"))?.isSymbolicLink())
+      GitState.note(place, settings)
   })
 }
 
@@ -192,20 +193,31 @@ function repository(command: readonly string[], cwd: string, env: NodeJS.Process
   const work = place(named("--work-tree").at(-1) ?? env.GIT_WORK_TREE)
   if (git && chosen) {
     const marker = path.resolve(start, git)
-    const kept = path.basename(marker) === ".git" && WorkTree.stat(path.join(chosen, "HEAD"))
+    const kept = path.basename(marker) === ".git" && WorkTree.entry(path.join(chosen, "HEAD"))
     return { folder: chosen, top: work, at: kept ? WorkTree.real(path.dirname(marker)) : undefined, below: false }
   }
   const from = WorkTree.real(start)
   const found = checkout(from)
-  // Started inside a Git folder, git takes the innermost one there, a submodule's say, for the repository.
-  if (!found || (from !== found.folder && WorkTree.within(from, found.folder))) return undefined
+  if (!found) return undefined
   return { folder: found.folder, top: work ?? found.top, at: found.top, below: from !== found.top }
 }
 
 // The settings folder of the repository `place` is the top of.
 function settingsAt(place: string) {
-  const git = WorkTree.gitFolder(place)
-  return git && WorkTree.stat(path.join(git, "HEAD")) ? settingsOf(git) : undefined
+  const git = gitFolderAt(place)
+  return git && settingsOf(git)
+}
+
+// The Git folder git finds in `place`: its `.git`, or `place` itself where that is laid out as one. It passes over a
+// `.git` folder that is none, an empty one say, but not a `.git` file: one that names nothing Vector can read, a name of
+// other bytes than UTF-8 say, stands for itself.
+function gitFolderAt(place: string) {
+  const marker = path.join(place, ".git")
+  const lies = WorkTree.stat(marker)
+  if (lies?.isDirectory() && WorkTree.entry(path.join(marker, "HEAD"))) return WorkTree.real(marker)
+  if (!lies || lies.isDirectory()) return WorkTree.laidOut(place) ? place : undefined
+  const named = WorkTree.gitFolder(place)
+  return named && WorkTree.entry(path.join(named, "HEAD")) ? named : marker
 }
 
 function outside(folder: string) {
@@ -213,13 +225,11 @@ function outside(folder: string) {
   return parent === folder ? [] : [parent]
 }
 
-// As git looks for it: a `.git` that is no Git folder, an empty one say, is passed over for the checkout around it.
+// As git looks for it: the nearest one, at `folder` or around it. Inside a Git folder that is the innermost one there.
 function checkout(folder: string): { top: string; folder: string } | undefined {
-  const top = WorkTree.root(folder)
-  if (top === undefined) return undefined
-  const git = WorkTree.gitFolder(top)
-  if (git && WorkTree.stat(path.join(git, "HEAD"))) return { top, folder: git }
-  return path.dirname(top) === top ? undefined : checkout(path.dirname(top))
+  const git = gitFolderAt(folder)
+  if (git) return { top: git === folder && path.basename(git) === ".git" ? path.dirname(git) : folder, folder: git }
+  return outside(folder).map(checkout).at(0)
 }
 
 // The folder a Git folder's config and hooks lie in: its own, or for a linked checkout's, the repository that holds it.

@@ -978,6 +978,29 @@ test.skipIf(!bubblewrap && !darwin)(
   },
 )
 
+test.skipIf(!bubblewrap && !darwin)("a command in a bare repository cannot write its settings", () => {
+  const base = scratch("sbx-git-")
+  try {
+    filtered(path.join(base, "source"), path.join(base, "tools"))
+    git(base, ["clone", "-q", "--bare", "source", "store"])
+    fs.mkdirSync(path.join(base, "home"))
+    const root = path.join(base, "store")
+    const before = fs.readFileSync(path.join(root, "config"), "utf8")
+    const result = runLocal({
+      command: "echo '[x]' >> config; touch hooks/pre-commit; git branch next && echo done",
+      root,
+      fakeHome: path.join(base, "home"),
+      searchPath: "/usr/bin:/bin",
+    })
+    expect(result.stdout).toBe("done\n")
+    expect(fs.readFileSync(path.join(root, "config"), "utf8")).toBe(before)
+    expect(fs.existsSync(path.join(root, "hooks", "pre-commit"))).toBe(false)
+    expect(git(root, ["branch", "--list", "next"])).toContain("next")
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
 // Outside the temporary folder, which is a grant of its own, so only the caches inside the fake home are writable there.
 function scratch(prefix: string) {
   return fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync("/var/tmp") ? "/var/tmp" : os.tmpdir(), prefix)))

@@ -19,6 +19,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { lazy } from "@/util/lazy"
 import { UnattendedSeccomp } from "./unattended-seccomp"
 
@@ -1338,6 +1339,8 @@ function checkoutSettings(input: {
         // A linked checkout's file, or a submodule's, which names its Git folder.
         ...reached.filter((item) => item.marker).map((item) => item.file),
         ...pinned.map(canonical).flatMap(repository),
+        // A folder that is a bare repository itself.
+        ...input.writable.filter(WorkTree.laidOut).flatMap(repository),
         ...linked.flatMap((folder) => [
           ...checkoutConfig(folder, path.join(folder, "..", ".."), input.make),
           ...submoduleFolders(folder).flatMap(repository),

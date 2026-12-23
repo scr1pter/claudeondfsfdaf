@@ -494,6 +494,78 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     expect((await git(folder, "log", "--format=%s")).text).toBe("initial\n")
   })
 
+  // The forms in which git takes a folder for a repository although its `.git` is no plain Git folder.
+  const forms: Record<string, (folder: string, marker: string) => Promise<unknown>> = {
+    "the folder laid out as a Git folder itself": async (folder, marker) => {
+      await $`git config core.worktree ${folder}`.cwd(folder).quiet()
+      await plant(path.join(folder, ".git"), marker)
+      for (const name of await fs.readdir(path.join(folder, ".git")))
+        await fs.rename(path.join(folder, ".git", name), path.join(folder, name))
+      await fs.rmdir(path.join(folder, ".git"))
+    },
+    "a HEAD that is a link to nothing": async (folder, marker) => {
+      await $`git pack-refs --all`.cwd(folder).quiet()
+      await plant(path.join(folder, ".git"), marker)
+      await fs.rm(path.join(folder, ".git", "HEAD"))
+      await fs.symlink("refs/heads/main", path.join(folder, ".git", "HEAD"))
+    },
+    "a Git folder whose name ends in a space": async (folder, marker) => {
+      await plant(path.join(folder, ".git"), marker)
+      await fs.rename(path.join(folder, ".git"), path.join(folder, "store "))
+      await fs.writeFile(path.join(folder, ".git"), "gitdir: store \n")
+    },
+    "a Git folder whose name is no UTF-8": async (folder, marker) => {
+      const store = Buffer.concat([Buffer.from(path.join(folder, "store")), Buffer.of(0xff)])
+      await plant(path.join(folder, ".git"), marker)
+      await fs.rename(path.join(folder, ".git"), store)
+      await fs.writeFile(path.join(folder, ".git"), Buffer.concat([Buffer.from("gitdir: "), store]))
+    },
+  }
+  // macOS keeps no name that is not UTF-8.
+  for (const [form, make] of Object.entries(forms))
+    test.skipIf(process.platform === "darwin" && form.includes("UTF-8"))(
+      `refuses one a command made in another form: ${form}`,
+      async () => {
+        await using tmp = await tmpdir()
+        const folder = path.join(tmp.path, "plain")
+        const below = path.join(folder, "below")
+        const marker = path.join(tmp.path, "planted-ran")
+        await state(path.join(tmp.path, "state"))
+        await fs.mkdir(below, { recursive: true })
+        local(true)
+        GitGuard.remember([folder], [folder])
+        await repository(folder)
+        await make(folder, marker)
+        for (const start of [folder, below]) {
+          await fs.writeFile(path.join(folder, "f"), "1111\n")
+          local(true)
+          expect((await git(start, "status", "--porcelain")).error).toContain(
+            `The repository in ${folder} was made after`,
+          )
+          expect(existsSync(marker)).toBe(false)
+          // What this is about: git takes it for one, and runs the command's program.
+          local(false)
+          expect((await git(start, "status", "--porcelain")).text).toContain(" M ")
+          expect(existsSync(marker)).toBe(true)
+          await fs.rm(marker)
+        }
+      },
+    )
+
+  test("works in a bare repository it found, and in a checkout that one holds", async () => {
+    await using tmp = await tmpdir()
+    const bare = path.join(tmp.path, "store")
+    const checkout = path.join(tmp.path, "checkout")
+    await state(path.join(tmp.path, "state"))
+    await repository(path.join(tmp.path, "source"))
+    await $`git clone -q --bare source store && git -C store worktree add -q ../checkout`.cwd(tmp.path).quiet()
+    local(true)
+    GitGuard.remember([bare, checkout], [bare, checkout])
+    expect((await git(bare, "log", "--format=%s")).text).toBe("initial\n")
+    expect((await git(bare, "worktree", "list")).text).toContain("(bare)")
+    expect((await git(checkout, "status", "--porcelain")).text).toBe("")
+  })
+
   test("refuses another repository in place of one whose .git is a link", async () => {
     await using tmp = await tmpdir()
     const checkout = path.join(tmp.path, "checkout")
