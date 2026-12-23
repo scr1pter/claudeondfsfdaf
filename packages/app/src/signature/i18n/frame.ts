@@ -19,5 +19,6 @@ export const frame = {
   "vxs.frame.command.agentEditor": "Agent or Editor",
   "vxs.frame.command.live": "Live",
   "vxs.frame.command.signatureToggle": "Signature: toggle (dev)",
+  "vxs.frame.toasts": "Notifications",
   "vxs.frame.place.missing": "This page is not available.",
 }

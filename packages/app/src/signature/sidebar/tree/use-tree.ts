@@ -21,6 +21,7 @@ import { isInternalSession } from "@/utils/internal-sessions"
 import { Persist, persisted } from "@/utils/persist"
 import { legacySessionHref } from "@/utils/session-route"
 import { useLiveItems } from "../../data/live-items"
+import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { useShellPinned } from "../../frame/stores"
 import { createHold } from "./hold"
@@ -147,6 +148,7 @@ export function useTree() {
         : undefined,
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
+      mark: liveMark(session.id),
       href: legacySessionHref(session.directory, session.id),
       directory: session.directory,
     }
