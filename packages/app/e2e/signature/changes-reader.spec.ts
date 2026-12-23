@@ -289,6 +289,26 @@ test("flag off: a file written elsewhere leaves a half-typed comment alone", asy
   await expect(draft(page)).toBeFocused()
   await page.keyboard.type("Half a ")
   await server.write()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("comment")
+  await server.write()
+  await page.keyboard.type(" and more")
+  await expect(draft(page)).toHaveValue("Half a comment and more")
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+})
+
+test("flag on: a comment typed on a line that a bar had hidden stays when the open file is written", async ({
+  page,
+}) => {
+  const server = await openWritten(page, true)
+  await bar(page, 38).click()
+  await page.locator('[data-column-number="170"]').click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  await server.write("severity: raw.level,")
+  await expect(line(page, "severity: raw.level,")).toBeVisible()
+  await expect(draft(page)).toBeVisible()
+  await expect(draft(page)).toBeFocused()
   await page.keyboard.type("comment")
   await expect(draft(page)).toHaveValue("Half a comment")
   await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")

@@ -543,16 +543,21 @@ function preserve(viewer: Viewer) {
 }
 
 /** Drawing takes an open comment editor out of the page until its annotation is put back, a frame or two later. The
- * keyboard goes back to it then, unless something else has taken it. */
+ * viewer has the keyboard meanwhile, since a key typed on the page itself goes to the message box, and the editor gets it
+ * back once it shows, unless something else has taken it. Returns what to do right after drawing. */
 function keepFocus(viewer: Viewer) {
   const held = document.activeElement
-  if (!(held instanceof HTMLElement) || !viewer.container.contains(held)) return
+  if (!(held instanceof HTMLElement) || !viewer.container.contains(held)) return () => {}
   const giveBack = (frames: number) => {
-    if (document.activeElement !== document.body) return
-    if (held.isConnected) return held.focus({ preventScroll: true })
-    if (frames > 0) requestAnimationFrame(() => giveBack(frames - 1))
+    if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
+    if (document.activeElement !== viewer.wrapper) return
+    if (held.isConnected) held.focus({ preventScroll: true })
+    if (document.activeElement !== held && frames > 0) requestAnimationFrame(() => giveBack(frames - 1))
   }
-  requestAnimationFrame(() => giveBack(60))
+  return () => {
+    if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
+    requestAnimationFrame(() => giveBack(60))
+  }
 }
 
 function scrollParent(el: HTMLElement): HTMLElement | undefined {
@@ -1145,7 +1150,7 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
 
     const done = preserve(viewer)
     onCleanup(done)
-    keepFocus(viewer)
+    const giveBack = keepFocus(viewer)
 
     renderViewer({
       viewer,
@@ -1188,6 +1193,7 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
       },
       onReady: () => notify(done),
     })
+    giveBack()
   })
 
   useAnnotationRerender<DiffLineAnnotation<T>>({
