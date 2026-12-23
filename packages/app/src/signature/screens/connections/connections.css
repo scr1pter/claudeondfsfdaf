@@ -317,6 +317,7 @@ html[data-shell="signature"] [data-vxs-connections="scroll"] {
 }
 
 html[data-shell="signature"] [data-vxs-connections="column"] {
+  box-sizing: content-box;
   max-width: 1040px;
   margin: 0 auto;
   padding: 24px 32px 48px;
@@ -839,7 +840,7 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="note"][d
   color: var(--vxs-text-3);
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-part="heading"] {
+html[data-shell="signature"] [data-vxs-connections="table"] [data-row="detail"] [data-part="heading"] {
   padding: 4px 0 2px;
 }
 
@@ -866,6 +867,35 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="loop"] [
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
   overflow-wrap: anywhere;
+}
+
+/* The reviews that ran, under the loops and the two buttons. */
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="runs"] {
+  margin-top: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="run"] {
+  padding: 6px 0;
+}
+
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="run"] + [data-part="run"] {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="run"] > [data-part="title"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="run"] > [data-part="text"] {
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="run"] > [data-part="buttons"] {
+  margin-top: 6px;
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-part="select"] {
@@ -1167,6 +1197,32 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="control
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* A card's quiet Remove, at the right of its status line. */
+html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="card"]:has(> [data-part="late"]) {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="late"] {
+  position: absolute;
+  right: 12px;
+  bottom: 7px;
+  opacity: 0;
+}
+
+html[data-shell="signature"]
+  [data-vxs-connections="dialog"]
+  [data-part="card"]:is(:hover, :focus-within)
+  > [data-part="late"],
+html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="late"][data-kept] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="late"] {
+    opacity: 1;
+  }
 }
 
 html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="card"] > [data-part="status"] {

@@ -93,10 +93,13 @@ export const connections = {
 }
 
 const row = (id: string) => `[data-vxs-connections="table"] [data-tool="${id}"] button[data-cell="tool"]`
-const place = (name: string): Action => ({
-  do: "click",
-  selector: `[data-vxs-connections="places"] button:has-text("${name}")`,
-})
+// The board has no pointer over it, so the pointer rests on the title after a press.
+const rest: Action = { do: "hover", selector: '[data-vxs-connections="header"] h1' }
+const press = (id: string): Action[] => [{ do: "click", selector: row(id) }, rest]
+const place = (name: string): Action[] => [
+  { do: "click", selector: `[data-vxs-connections="places"] button:has-text("${name}")` },
+  rest,
+]
 
 const states: BoardStates = {
   board: "Connections",
@@ -115,43 +118,42 @@ const states: BoardStates = {
         connections,
       }),
     },
-    // The last rows to arrive: the learned skills and the workflow's run. Then a press on the heading, so nothing has
-    // the focus.
+    // The last rows to arrive.
     actions: [
       { do: "wait", selector: '[data-tool="skills"]' },
-      { do: "wait", selector: '[data-tool="workflow:release-checklist"] [data-state="busy"]' },
+      { do: "wait", selector: '[data-tool="workflow:release-checklist"]' },
       { do: "wait", selector: '[data-tool="research"]' },
+      { do: "wait", selector: '[data-tool="vectorscope"] + [data-row="detail"] [data-part="loops"]' },
     ],
     masks: [],
   },
   tweaks: {
     filter: {
       all: {},
-      computer: { actions: [place("This computer")] },
-      actions: { actions: [place("GitHub Actions")] },
-      vectorcloud: { actions: [place("Vector cloud")] },
-      remote: { actions: [place("Remote")] },
+      computer: { actions: place("This computer") },
+      actions: { actions: place("GitHub Actions") },
+      vectorcloud: { actions: place("Vector cloud") },
+      remote: { actions: place("Remote") },
     },
     selected: {
       vectorscope: {},
-      hands: { actions: [{ do: "click", selector: row("hands") }] },
-      cloud: { actions: [{ do: "click", selector: row("cloud") }] },
-      none: { actions: [{ do: "click", selector: row("vectorscope") }] },
+      hands: { actions: press("hands") },
+      // Closing the open row first brings this one into view: a press on a row under the edge would scroll the list.
+      cloud: { actions: [...press("vectorscope"), ...press("cloud")] },
+      none: { actions: press("vectorscope") },
     },
     local: { false: {}, true: { scenarioOptions: { local: true } } },
     dialog: {
       none: {},
+      // Each dialog has an address of its own; the buttons that open them are in e2e/signature/connections.spec.ts.
+      // Opened that way the keyboard's ring is on Close; a press on the title takes it off, as the board has none.
       mcp: {
-        actions: [
-          { do: "click", selector: '[data-vxs-connections="table"] button:has-text("Manage MCP servers")' },
-          { do: "wait", selector: '[data-dialog="mcp"]' },
-        ],
+        route: "/place/connections/mcp",
+        actions: [{ do: "click", selector: '[data-dialog="mcp"] h2' }],
       },
       plugins: {
-        actions: [
-          { do: "click", selector: '[data-vxs-connections="table"] button:has-text("Browse plugins")' },
-          { do: "wait", selector: '[data-dialog="plugins"]' },
-        ],
+        route: "/place/connections/plugins",
+        actions: [{ do: "click", selector: '[data-dialog="plugins"] h2' }],
       },
     },
   },

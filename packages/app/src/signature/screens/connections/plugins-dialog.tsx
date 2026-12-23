@@ -98,6 +98,17 @@ function Card(props: {
   const form = () => plugins.openForm() === props.plugin.id && (!status() || status() === "failed") ? token() : undefined
   const formID = `ct-plugin-${props.plugin.id}`
   const asks = () => status() === "needs_auth" || status() === "needs_client_registration"
+  const Remove = () => (
+    <RemoveButton
+      name={props.plugin.name}
+      question={props.t("vxs.connections.remove.plugin")}
+      confirming={props.removing}
+      pending={plugins.remove.isPending}
+      onAsk={() => props.onRemoving(true)}
+      onRemove={() => plugins.remove.mutate(server(), { onSuccess: () => props.onRemoving(false) })}
+      t={props.t}
+    />
+  )
   return (
     <div data-part="card" data-plugin={props.plugin.id} data-soon={props.plugin.soon ? "" : undefined}>
       <div data-part="card-top">
@@ -171,16 +182,8 @@ function Card(props: {
                   {props.t("vxs.connections.action.authorize")}
                 </button>
               </Show>
-              <RemoveButton
-                name={props.plugin.name}
-                question={props.t("vxs.connections.remove.plugin")}
-                confirming={props.removing}
-                pending={plugins.remove.isPending}
-                onAsk={() => props.onRemoving(true)}
-                onRemove={() => plugins.remove.mutate(server(), { onSuccess: () => props.onRemoving(false) })}
-                t={props.t}
-              />
               <Show when={!asks()}>
+                <Remove />
                 <VxsSwitch
                   ariaLabel={props.t("vxs.connections.switch", { name: props.plugin.name })}
                   checked={status() === "connected"}
@@ -210,6 +213,12 @@ function Card(props: {
             {value() === "disabled" ? props.t("vxs.connections.state.off") : statusWord(value(), props.t)}
           </Status>
         )}
+      </Show>
+      {/* A plugin that waits for a sign-in shows Authorize alone; pointing at its card, or Tab, brings up its Remove. */}
+      <Show when={asks()}>
+        <div data-part="late" data-kept={props.removing ? "" : undefined}>
+          <Remove />
+        </div>
       </Show>
       <Show when={plugins.statusError(props.plugin)}>{(text) => <div data-part="reason">{text()}</div>}</Show>
       <Show when={form()}>

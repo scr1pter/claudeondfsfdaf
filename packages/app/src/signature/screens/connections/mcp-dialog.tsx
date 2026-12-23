@@ -2,7 +2,7 @@
 // today's dialog's own state; a plugin's server is managed in the Plugins dialog.
 import { VxsDialog, VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createSignal, For, onCleanup, Show, Suspense, type JSX } from "solid-js"
+import { createEffect, createSignal, For, onCleanup, Show, Suspense, type JSX } from "solid-js"
 import { OffInLocal } from "@/features/local/off-in-local"
 import type { McpSource, Translate } from "./connections-model"
 import { ChevronDown, Drawing } from "./glyphs"
@@ -46,8 +46,13 @@ export function McpDialog(props: DialogProps) {
 function McpBody(props: DialogProps) {
   const servers = props.repository.servers
   const list = () => props.repository.mcp().filter((server) => !server.plugin)
-  // Open at once when there is nothing yet, so the way to add the first one is in sight.
-  const [adding, setAdding] = createSignal(list().length === 0)
+  // Open at once when there is no server yet, so the way to add the first one is in sight, until the person chooses.
+  const [chosen, setChosen] = createSignal<boolean>()
+  const [startsEmpty, setStartsEmpty] = createSignal<boolean>()
+  createEffect(() => {
+    if (startsEmpty() === undefined && props.repository.mcpReady()) setStartsEmpty(list().length === 0)
+  })
+  const adding = () => chosen() ?? startsEmpty() === true
   const [query, setQuery] = createSignal("")
   const [removing, setRemoving] = createSignal<string>()
   const shown = () => {
@@ -77,7 +82,7 @@ function McpBody(props: DialogProps) {
           data-part="add"
           data-h=""
           aria-expanded={adding()}
-          onClick={() => setAdding((open) => !open)}
+          onClick={() => setChosen(!adding())}
         >
           <Drawing box={24} size={14} stroke={1.75}>
             <path d="M12 5.5v13M5.5 12h13" />
@@ -189,7 +194,7 @@ function McpBody(props: DialogProps) {
               </Show>
             )}
           </For>
-          <Show when={!shown().length}>
+          <Show when={props.repository.mcpReady() && !shown().length}>
             <div data-part="empty">
               {props.t(list().length ? "vxs.connections.mcps.noMatch" : "vxs.connections.mcps.empty")}
             </div>

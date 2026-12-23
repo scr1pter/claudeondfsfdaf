@@ -125,17 +125,22 @@ export function useRepositoryTools() {
       )
       .finally(() => setStopping(undefined))
   }
+  // In the order the repository's config lists them, which is the order they were added in.
   const mcp = createMemo(() =>
-    servers.items().map((item): McpSource => {
+    Object.keys(sync().data.mcp ?? {}).flatMap((name): McpSource[] => {
+      const item = servers.items().find((entry) => entry.name === name)
+      if (!item) return []
       const plugin = catalog().find((entry) => pluginServerName(entry) === item.name)
       const config = sync().data.config.mcp?.[item.name]
-      return {
-        name: item.name,
-        status: item.status,
-        error: servers.error(item.name),
-        type: config && "type" in config ? config.type : undefined,
-        plugin: plugin && { name: plugin.name, token: plugin.auth.kind === "token" },
-      }
+      return [
+        {
+          name: item.name,
+          status: item.status,
+          error: servers.error(item.name),
+          type: config && "type" in config ? config.type : undefined,
+          plugin: plugin && { name: plugin.name, token: plugin.auth.kind === "token" },
+        },
+      ]
     }),
   )
 
@@ -218,6 +223,8 @@ export function useRepositoryTools() {
     switching: () => stopping() ?? (servers.toggle.isPending ? servers.toggle.variables : undefined),
     hosted,
     mcp,
+    /** The engine has answered, so an empty list means that there is no server. */
+    mcpReady: () => sync().data.mcp_ready,
     workflows: workflowSources,
     skills: skills.value,
     cloud,
