@@ -417,6 +417,25 @@ test("renaming an archived session keeps its repository's older sessions on offe
   await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveText("Show 7 more")
 })
 
+test("a session that is archived, comes back and is archived again does not leave a false Show more", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(more).toHaveText("Show 7 more")
+  for (const id of ["ses_installer", WARN_ID]) {
+    server.archive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+    server.unarchive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length)
+    server.archive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+    await page.waitForTimeout(300)
+    await expect(more).toHaveText("Show 7 more")
+    server.unarchive(id)
+    await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length)
+  }
+})
+
 test("a failed read is said when the switch is pressed", async ({ page }) => {
   const server = archiveServer()
   server.state.failList = true

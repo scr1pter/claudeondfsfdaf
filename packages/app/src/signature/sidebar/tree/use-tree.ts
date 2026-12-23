@@ -42,7 +42,16 @@ import {
   type ViewOptions,
 } from "./model"
 import { createPointed } from "./pointed"
-import { dropActive, mergeFolder, mergeOlder, mergeUpdate, READ_PAGE, readPages, type ReadPatch } from "./read-sessions"
+import {
+  copySession,
+  dropActive,
+  mergeFolder,
+  mergeOlder,
+  mergeUpdate,
+  READ_PAGE,
+  readPages,
+  type ReadPatch,
+} from "./read-sessions"
 
 export type TreeGroup = {
   key: string
@@ -197,7 +206,7 @@ export function useTree(options: { archived?: boolean } = {}) {
   const restore = (session: Session) =>
     batch(() => {
       reading.forEach((changed) => changed.add(session.id))
-      patch({ [session.id]: session })
+      patch({ [session.id]: copySession(session) })
       setRestored((ids) => new Set([...ids, session.id]))
     })
 
@@ -321,7 +330,10 @@ export function useTree(options: { archived?: boolean } = {}) {
         sessions: [...sessions, ...own.map((session) => entry(session, session.directory))],
         beyond: complete().includes(project.worktree)
           ? 0
-          : Math.max(0, root.sessionTotal + (repeats[project.worktree] ?? 0) - known.length),
+          : Math.max(
+              0,
+              root.sessionTotal - (root.sessionTotalArchived ?? 0) + (repeats[project.worktree] ?? 0) - known.length,
+            ),
       }
     })
   })

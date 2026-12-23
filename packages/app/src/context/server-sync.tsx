@@ -323,6 +323,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                     limited: x.limited,
                   }),
                 )
+                setStore("sessionTotalArchived", 0)
                 setStore("session", reconcile(next, { key: "id" }))
               })
               sessionMeta.set(key, { limit })
@@ -399,6 +400,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const key = directoryKey(directory)
     const event = e.details
     const recent = bootingRoot || Date.now() - bootedAt < 1500
+    const updated = event.type === "session.updated" ? event.properties.info.id : undefined
+    // Read before the session store writes the event into the objects the list holds too.
+    const wasActive =
+      !!updated &&
+      !!children.children[key]?.[0].session.some((item) => item.id === updated && !item.time.archived)
 
     session.apply(event)
 
@@ -443,6 +449,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       sessionContent: false,
       permission: session.data.permission,
       question: session.data.question,
+      wasActive,
       vcsCache: children.vcsCache.get(key),
       loadLsp: () => {
         void queryClient.fetchQuery(queryOptionsApi.lsp(key))
