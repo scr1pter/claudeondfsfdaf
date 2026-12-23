@@ -6,6 +6,8 @@ import { panels } from "./panels"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { settings } from "./settings"
+import { settingsGithub } from "./settings-github"
+import { settingsPlaybooks } from "./settings-playbooks"
 
 export const signature = {
   ...frame,
@@ -15,6 +17,8 @@ export const signature = {
   ...panels,
   ...tree,
   ...settings,
+  ...settingsGithub,
+  ...settingsPlaybooks,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */
