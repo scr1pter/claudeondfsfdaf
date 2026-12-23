@@ -28,6 +28,7 @@ export function createRace(props: RaceProps, panel?: OwnPanel) {
     } catch (error) { setState("error", workflowFailure(error).message) }
     finally { setState("checking", false) }
   }
+  /** Says what went wrong, for a panel that is closed by then. */
   const start = async () => {
     if (!state.spec || state.starting) return
     const spec = state.spec
@@ -37,7 +38,11 @@ export function createRace(props: RaceProps, panel?: OwnPanel) {
       if (!result.data) throw new Error("The race could not start.")
       backgroundTasksPane.open()
       ;(panel ?? dialog).close()
-    } catch (error) { setState("error", workflowFailure(error).message) }
+    } catch (error) {
+      const failure = workflowFailure(error)
+      setState("error", failure.message)
+      return failure
+    }
     // A panel that closes on this answer stays at "Starting…" while it fades out.
     finally { if (!panel || state.error) setState("starting", false) }
   }

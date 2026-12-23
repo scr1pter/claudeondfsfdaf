@@ -38,6 +38,8 @@ export function createSavedWorkflow(
     started: (title: string) => void
     /** The session works, so the request went to the composer. */
     composed: () => void
+    /** The start failed after its own panel was closed. Without a reason, the session was working. */
+    missed?: (reason?: string) => void
   },
   panel?: OwnPanel,
 ) {
@@ -118,6 +120,8 @@ export function createSavedWorkflow(
       name: item.name,
       inputs: parsed.inputs,
     })
+    if (!result.ok && panel && !panel.isOpen())
+      return tell.missed?.(result.kind === "busy" ? undefined : result.message)
     // A panel that closes on this answer stays at "Starting…" while it fades out.
     if (!panel || !(result.ok || result.kind === "busy")) setState("starting", false)
     if (result.ok) {

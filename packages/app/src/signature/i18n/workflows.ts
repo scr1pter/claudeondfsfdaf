@@ -28,7 +28,9 @@ export const workflows = {
   "vxs.workflows.saved.composed": "Vector is working",
   "vxs.workflows.saved.composed.text":
     "The request to run this workflow is in the composer. Send it, and the agent runs it.",
+  "vxs.workflows.saved.missed": "The workflow did not start",
 
+  "vxs.workflows.missed.busy": "The session was working. Run it again once Vector has finished.",
   "vxs.workflows.checking": "Checking…",
   "vxs.workflows.starting": "Starting…",
 
@@ -64,6 +66,7 @@ export const workflows = {
   "vxs.workflows.race.note":
     "Use your configured models. Existing model permissions, spend limits and workflow approvals apply.",
   "vxs.workflows.race.missing": "Choose a model for both lanes and for the judge.",
+  "vxs.workflows.race.missed": "The race did not start",
   "vxs.workflows.race.compare": "Compare both reports",
   "vxs.workflows.race.worktree": "its own worktree",
   "vxs.workflows.race.preview": "Preview race",

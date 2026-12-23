@@ -1,5 +1,6 @@
 // Race models (Workflows board, surface=race): one request, two lanes and a judge from three labs. Checking and starting
 // are today's (features/race/create-race.ts); the models come from the app's own picker.
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
@@ -9,6 +10,7 @@ import { useLanguage } from "@/context/language"
 import { useModels } from "@/context/models"
 import type { PlanStage } from "@/features/background-tasks/workflow-model"
 import { createRace, type RaceLane, type RaceProps } from "@/features/race/create-race"
+import { showToast } from "@/utils/toast"
 import { SessionDialog } from "../../session-dialogs/frame"
 import { stageDetail } from "./model"
 import { useModelName } from "./model-name"
@@ -29,7 +31,8 @@ const STAGES = ["vxs.workflows.race.first", "vxs.workflows.race.second", "vxs.wo
 export function RaceDialog(props: RaceProps) {
   const language = useLanguage()
   const modelName = useModelName()
-  const race = createRace(props, useOwnPanel())
+  const panel = useOwnPanel()
+  const race = createRace(props, panel)
   const id = createUniqueId()
   const [missing, setMissing] = createSignal(false)
   const [host, setHost] = createSignal<HTMLElement>()
@@ -39,12 +42,13 @@ export function RaceDialog(props: RaceProps) {
   const working = () => race.state.checking || race.state.starting
 
   const draft = raceDraft.read(props.sessionID)
-  for (const field of ["prompt", "first", "second", "judge"] as const) if (draft[field]) race.edit(field, draft[field])
+  if (draft) for (const field of ["prompt", "first", "second", "judge"] as const) race.edit(field, draft[field])
   const edit = (field: "prompt" | RaceLane, value: string) => {
     if (working()) return
     setMissing(false)
     race.edit(field, value)
-    raceDraft.edit(props.sessionID, field, value)
+    const { prompt, first, second, judge } = race.state
+    raceDraft.edit(props.sessionID, { prompt, first, second, judge })
   }
   const check = () => {
     setMissing(!race.state.first || !race.state.second || !race.state.judge)
@@ -52,12 +56,32 @@ export function RaceDialog(props: RaceProps) {
   }
   const start = async () => {
     const giveBack = raceDraft.take(props.sessionID)
-    await race.start()
-    if (race.state.error) giveBack()
+    const failure = await race.start()
+    if (!failure) return
+    giveBack()
+    if (panel.isOpen()) return
+    showToast({
+      variant: "error",
+      title: language.t("vxs.workflows.race.missed"),
+      description: failure.kind === "busy" ? language.t("vxs.workflows.missed.busy") : failure.message,
+    })
   }
+
+  // The last press was beside an open list. It closes the list and no pick follows, so it may land on Preview or Run.
+  let beside = false
+  for (const name of ["pointerdown", "click", "keydown"] as const)
+    makeEventListener(
+      window,
+      name,
+      (event) => {
+        beside = name !== "keydown" && event.target instanceof Node && !host()?.contains(event.target)
+      },
+      { capture: true },
+    )
 
   /** The list's own order: it is off the page, two frames pass, then it tells the pick. This waits one more. */
   const left = () => {
+    if (beside) return
     setLeaving((count) => count + 1)
     const wait = (frames: number) =>
       requestAnimationFrame(() => {

@@ -39,6 +39,12 @@ export function WorkflowDialog(props: SavedWorkflowProps) {
           title: language.t("vxs.workflows.saved.composed"),
           description: language.t("vxs.workflows.saved.composed.text"),
         }),
+      missed: (reason) =>
+        showToast({
+          variant: "error",
+          title: language.t("vxs.workflows.saved.missed"),
+          description: reason ?? language.t("vxs.workflows.missed.busy"),
+        }),
     },
     useOwnPanel(),
   )
