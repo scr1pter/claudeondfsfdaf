@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { createServer, type AddressInfo } from "node:net"
-import { BrowserWindow, session, type OnBeforeRequestListenerDetails, type Session, type WebContents } from "electron"
+import {
+  app,
+  BrowserWindow,
+  session,
+  type OnBeforeRequestListenerDetails,
+  type Session,
+  type WebContents,
+} from "electron"
 import { egressFilter } from "./egress-filter"
 
 // A picture of an HTML file for the Artifacts pane. The file may have been written under the influence of a hostile web
@@ -10,10 +17,10 @@ import { egressFilter } from "./egress-filter"
 // - Each capture has a hidden window and an in-memory session of its own, under a random name, so no capture meets
 //   another's storage, service workers or cache. Electron has no call that frees a session, so an emptied one stays
 //   until Vector quits. The window is sandboxed, with no preload, no Node and no dialogs.
-// - The page is served as oc://artifact/, by a handler on that session alone. A page needs a "standard" scheme for its
-//   relative addresses. Electron takes the list of those once, before the app is ready, and windows.ts gives it `oc`;
-//   Vector Local also knows `oc` as a scheme that stays on this computer. Only the app's own host, oc://renderer, is
-//   trusted by the IPC handlers, and this session's handler serves no file.
+// - The page is served as vector-artifact://artifact/, by a handler on that session alone, which serves no file. Its
+//   relative addresses need a "standard" scheme and its fonts and module scripts one with CORS; Electron takes that
+//   list once, before the app is ready, so windows.ts names it. It is not a "secure" one, which keeps service workers,
+//   WebTransport and device access from the page. Vector Local knows it as a scheme that stays on this computer.
 // - The dispatcher step refuses every request but the page, once, and the files it was given. The Content-Security-
 //   Policy refuses the same things earlier, in the renderer.
 // - Chromium looks up names and connects below both. The session's proxy is a listener of Vector's own that hangs up
@@ -23,6 +30,10 @@ import { egressFilter } from "./egress-filter"
 //   x-dns-prefetch-control header, so the renderer is started with name prefetching off. A WebRTC TURN server's name is
 //   looked up whatever the UDP policy is, so RTCPeerConnection is taken from every document and frame before its own
 //   scripts, through the debugging protocol. A capture that cannot set that up draws nothing.
+//   Neither reaches a second renderer process, and an <iframe sandbox srcdoc> of an ordinary page gets one, whatever
+//   `frame-src` says. So the page itself is sandboxed without an origin of its own: its frames are then no more
+//   confined than it is, and share its renderer. A capture that still comes to have two renderers is ended.
+// - A page could fill this computer's memory well within its time, so its renderer is measured as it runs.
 // - The page's height is Chromium's own layout measure, asked over the debugging protocol, which runs no script in the
 //   page, so nothing the page redefines answers. The page still chooses how tall it is, so the number is clamped.
 
@@ -38,13 +49,16 @@ export const MAX_HTML_BYTES = 5 * 1024 * 1024
 export const MAX_BYTES = 10 * 1024 * 1024
 export const WIDTH = { min: 320, max: 1_600 } as const
 export const HEIGHT = { min: 100, max: 8_000 } as const
-export const ORIGIN = "oc://artifact"
+/** The most memory the page's renderer may hold. */
+export const MAX_MEMORY_BYTES = 1024 * 1024 * 1024
+export const SCHEME = "vector-artifact"
+export const ORIGIN = `${SCHEME}://artifact`
 export const PAGE = `${ORIGIN}/`
 
-const SCHEME = "oc"
 const MAX_PATH = 1_024
 // How long each step of taking a finished capture down may hold the next one.
 const CLEAN_MS = 500
+const WATCH_MS = 100
 const FAILED = { ok: false } as const
 const MIMES = new Set([
   "text/css",
@@ -81,9 +95,12 @@ export const HEADERS = {
     "object-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",
-    // No pop-ups, dialogs, printing, forms or downloads. Its own origin stays, or its fonts would not load.
-    "sandbox allow-scripts allow-same-origin",
+    // No pop-ups, dialogs, printing, forms or downloads, and no origin: allow-same-origin would give a sandboxed frame
+    // a renderer of its own, where names are looked up again (above).
+    "sandbox allow-scripts",
   ].join("; "),
+  // A page with no origin asks for its own fonts and module scripts as a stranger would.
+  "access-control-allow-origin": "*",
   "x-dns-prefetch-control": "off",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
@@ -214,16 +231,23 @@ async function render(capture: Capture, ending: AbortController, undo: (() => un
 
   const window = hiddenWindow(partition, capture.width)
   const contents = window.webContents
+  const watch = setInterval(() => {
+    if (!window.isDestroyed() && !withinBounds(contents)) ending.abort()
+  }, WATCH_MS)
   undo.push(() => {
+    clearInterval(watch)
     if (window.isDestroyed()) return
     // Destroying the window alone can leave its renderer running. The session is this capture's alone, so the renderer
     // is too. Killed rather than crashed: forcefullyCrashRenderer writes a crash report of the page's memory.
-    const renderer = contents.getOSProcessId()
+    const running = renderers(contents)
     window.destroy()
-    if (renderer > 0) process.kill(renderer, "SIGKILL")
+    running.forEach((pid) => void attempt(() => process.kill(pid, "SIGKILL")))
   })
   confine(contents, () => ending.abort())
   window.once("closed", () => ending.abort())
+  contents.on("did-frame-navigate", () => {
+    if (renderers(contents).length > 1) ending.abort()
+  })
   // A new window is cut to the screen; one resized is not, and the page must be laid out at the width asked for.
   window.setContentSize(capture.width, viewportHeight(capture.width))
 
@@ -308,6 +332,7 @@ function hiddenWindow(partition: Session, width: number) {
       plugins: false,
       disableDialogs: true,
       devTools: false,
+      webgl: false,
       spellcheck: false,
       backgroundThrottling: false,
       navigateOnDragDrop: false,
@@ -317,6 +342,27 @@ function hiddenWindow(partition: Session, width: number) {
       additionalArguments: [NO_NAME_PREFETCH],
     },
   })
+}
+
+// The processes that run the page and its frames. Electron throws for the frames of a renderer that just died, which
+// must not keep the window from being taken down.
+function renderers(contents: WebContents) {
+  try {
+    const frames = contents.mainFrame.framesInSubtree.filter((frame) => !frame.isDestroyed())
+    return [...new Set(frames.map((frame) => frame.osProcessId))].filter((pid) => pid > 0)
+  } catch {
+    return [contents.getOSProcessId()].filter((pid) => pid > 0)
+  }
+}
+
+// One renderer, holding no more than it may.
+function withinBounds(contents: WebContents) {
+  const running = renderers(contents)
+  if (running.length > 1) return false
+  // Electron counts in kilobytes.
+  return app
+    .getAppMetrics()
+    .every((item) => !running.includes(item.pid) || item.memory.workingSetSize * 1024 <= MAX_MEMORY_BYTES)
 }
 
 // The screen the page believes it is on until its own height is known: a phone's or a laptop's.

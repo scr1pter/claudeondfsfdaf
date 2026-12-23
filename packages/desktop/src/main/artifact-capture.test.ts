@@ -11,7 +11,15 @@ import { NetworkGuard } from "../../../core/test/lib/network-guard"
 // show (that a hostile page reaches no listener, and that a looping renderer dies) needs the real Electron.
 NetworkGuard.use()
 
-type Page = { load?: () => Promise<void> | void; height?: unknown; attach?: () => void; shot?: () => Promise<unknown> }
+type Frame = { osProcessId: number; isDestroyed: () => boolean }
+type Page = {
+  frames?: () => Frame[]
+  memory?: number
+  load?: () => Promise<void> | void
+  height?: unknown
+  attach?: () => void
+  shot?: () => Promise<unknown>
+}
 const page: { current: Page } = { current: {} }
 const made: { sessions: FakeSession[]; windows: FakeWindow[]; order: string[] } = {
   sessions: [],
@@ -39,7 +47,7 @@ class FakeSession extends EventEmitter {
   }
   readonly protocol = {
     handle: (scheme: string, handler: NonNullable<FakeSession["handler"]>) => {
-      expect(scheme).toBe("oc")
+      expect(scheme).toBe("vector-artifact")
       this.handler = handler
     },
     unhandle: () => {
@@ -121,6 +129,9 @@ class FakeContents extends EventEmitter {
   getOSProcessId() {
     return PID
   }
+  get mainFrame() {
+    return { framesInSubtree: page.current.frames?.() ?? [frame(PID)] }
+  }
   async loadURL(url: string) {
     this.urls.push(url)
     made.order.push(url)
@@ -157,6 +168,8 @@ class FakeWindow extends EventEmitter {
   }
 }
 
+const frame = (osProcessId: number): Frame => ({ osProcessId, isDestroyed: () => false })
+
 function image(size: { width: number; height: number }, options: { empty?: boolean; url?: string } = {}) {
   return {
     isEmpty: () => options.empty === true,
@@ -167,6 +180,13 @@ function image(size: { width: number; height: number }, options: { empty?: boole
 }
 
 mock.module("electron", () => ({
+  app: {
+    getAppMetrics: () => [
+      // Vector's own process may hold as much as it likes.
+      { pid: 1, memory: { workingSetSize: 9 * 1024 * 1024 } },
+      { pid: PID, memory: { workingSetSize: page.current.memory ?? 80 * 1024 } },
+    ],
+  },
   BrowserWindow: FakeWindow,
   session: { fromPartition: (name: string, options: unknown) => new FakeSession(name, options) },
 }))
@@ -299,13 +319,13 @@ describe("what the page may reach", () => {
       "ws://a.example/",
       "wss://a.example/",
       "file:///etc/passwd",
-      "blob:oc://artifact/1",
+      "blob:vector-artifact://artifact/1",
       "about:blank",
       "ftp://a.example/",
       "devtools://devtools/",
       "oc://renderer/index.html",
-      "oc://artifact.example/",
-      "oc://artifact@renderer/",
+      "vector-artifact://artifact.example/",
+      "vector-artifact://artifact@renderer/",
     ])
       for (const kind of ["mainFrame", "subFrame", "script", "image", "font", "xhr", "ping", "webSocket", "other"])
         expect(allows(url, kind, { started: false })).toBe(false)
@@ -338,6 +358,7 @@ describe("what the page may reach", () => {
       get(`${capture.PAGE}__proto__`),
       get(`${capture.PAGE}..%2f..%2fetc%2fpasswd`),
       get("oc://renderer/"),
+      get("vector-artifact://renderer/"),
       get(capture.PAGE, "POST"),
       get("nonsense"),
     ]
@@ -350,7 +371,12 @@ describe("what the page may reach", () => {
       for (const rule of ["default-src", "connect-src", "worker-src", "frame-src", "object-src", "form-action"])
         expect(policy).toContain(`${rule} 'none'`)
       expect(policy).toContain("base-uri 'none'")
-      expect(policy.join()).not.toMatch(/https?:|\*|unsafe-eval|allow-(?:popups|modals|forms|downloads|top)/)
+      // Sandboxed with no origin, so a sandboxed frame shares the page's renderer, where names are not looked up.
+      expect(policy).toContain("sandbox allow-scripts")
+      expect(response.headers.get("access-control-allow-origin")).toBe("*")
+      expect(policy.join()).not.toMatch(
+        /https?:|\*|unsafe-eval|allow-(?:same-origin|popups|modals|forms|downloads|top)/,
+      )
     }
   })
 })
@@ -379,6 +405,7 @@ describe("one capture", () => {
       plugins: false,
       disableDialogs: true,
       devTools: false,
+      webgl: false,
       spellcheck: false,
       additionalArguments: ["--blink-settings=dnsPrefetchingEnabled=false"],
     })
@@ -517,6 +544,48 @@ describe("taking it down", () => {
     }
     expect(await capture.captureArtifact(INPUT)).toEqual({ ok: false })
     await expectGone()
+  })
+
+  test("when the renderer dies and Electron throws for its frames", async () => {
+    page.current.load = () => {
+      page.current.frames = () => {
+        throw new Error("Render frame was disposed before WebFrameMain could be accessed")
+      }
+      made.windows[0]!.webContents.emit("render-process-gone", {}, { reason: "crashed" })
+      return new Promise(() => {})
+    }
+    expect(await capture.captureArtifact(INPUT)).toEqual({ ok: false })
+    await expectGone()
+  })
+
+  test("when the page's renderer holds more than a gigabyte", async () => {
+    // Electron counts in kilobytes: exactly the limit is allowed.
+    page.current.memory = capture.MAX_MEMORY_BYTES / 1024
+    expect(await capture.captureArtifact(INPUT)).toMatchObject({ ok: true })
+    await settled()
+    made.order = []
+    made.sessions = []
+    const started = performance.now()
+    page.current.load = () => {
+      page.current.memory = capture.MAX_MEMORY_BYTES / 1024 + 1
+      return new Promise(() => {})
+    }
+    expect(await capture.captureArtifact(INPUT)).toEqual({ ok: false })
+    expect(performance.now() - started).toBeLessThan(1_000)
+    await expectGone()
+  })
+
+  test("when a frame gets a renderer of its own, which is ended too", async () => {
+    page.current.load = () => {
+      page.current.frames = () => [frame(PID), frame(PID), frame(PID + 1)]
+      made.windows[0]!.webContents.emit("did-frame-navigate")
+      return new Promise(() => {})
+    }
+    expect(await capture.captureArtifact(INPUT)).toEqual({ ok: false })
+    expect(kill.mock.calls).toEqual([
+      [PID, "SIGKILL"],
+      [PID + 1, "SIGKILL"],
+    ])
   })
 
   test("when the debugger is lost or never attaches, so the page would keep its peer connections", async () => {

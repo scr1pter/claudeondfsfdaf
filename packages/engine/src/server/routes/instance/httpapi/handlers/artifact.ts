@@ -169,10 +169,11 @@ function partsQuery(sessionID: string) {
         '$.state.metadata.refused') AS fields,
       CASE WHEN json_type(part.data, '$.state.metadata.files') = 'array' THEN (
         SELECT json_group_array(json_object(
-          'type', json_extract(part.data, file.fullkey || '.type'),
-          'filePath', json_extract(part.data, file.fullkey || '.filePath'),
-          'movePath', json_extract(part.data, file.fullkey || '.movePath')))
+          'type', json_extract(file.value, '$.type'),
+          'filePath', json_extract(file.value, '$.filePath'),
+          'movePath', json_extract(file.value, '$.movePath')))
         FROM json_each(part.data, '$.state.metadata.files') AS file
+        WHERE file.type = 'object' AND file.key < ${MAX_ITEMS}
       ) END AS files,
       coalesce(json_array_length(part.data, '$.state.attachments'), 0) AS attachments
     FROM part

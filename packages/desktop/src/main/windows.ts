@@ -37,6 +37,8 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
     },
   },
+  // The hidden window that draws an HTML file (artifact-capture.ts), which handles it on its own session only.
+  { scheme: "vector-artifact", privileges: { standard: true, corsEnabled: true } },
 ])
 
 let backgroundColor: string | undefined
