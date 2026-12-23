@@ -2408,7 +2408,8 @@ export default function Page() {
                   max={typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)}
                   onResize={(width) => {
                     size.touch()
-                    layout.session.resize(width)
+                    // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
+                    layout.session.resize(signature() && width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
                   }}
                 />
               </div>

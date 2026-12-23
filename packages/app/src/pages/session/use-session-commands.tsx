@@ -19,6 +19,7 @@ import { extractPromptFromParts } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
+import { openDoor } from "@/signature/frame/doors"
 import { requireServerKey } from "@/utils/session-route"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
@@ -267,19 +268,21 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     }),
   ]
 
-  const chooseMcp = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-mcp"),
-      (x) => dialog.show(() => <x.DialogSelectMcp />),
-    )
-  }
+  const chooseMcp = () =>
+    openDoor("connections", { rest: "mcp" }, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-mcp"),
+        (x) => dialog.show(() => <x.DialogSelectMcp />),
+      )
+    })
 
-  const choosePlugins = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-plugins"),
-      (x) => dialog.show(() => <x.DialogSelectPlugins />),
-    )
-  }
+  const choosePlugins = () =>
+    openDoor("connections", { rest: "plugins" }, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-plugins"),
+        (x) => dialog.show(() => <x.DialogSelectPlugins />),
+      )
+    })
 
   const toggleAutoAccept = () => {
     const sessionID = params.id
@@ -711,25 +714,26 @@ export const useSessionTaskCommands = () => {
     const sessionID = root()
     if (!sessionID || !tasks?.capabilities().workflows) return
     const client = sdk().client
-    void import("@/features/background-tasks/workflow-dialog").then((x) =>
-      dialog.show(() => (
-        <x.DialogWorkflow
-          client={client}
-          sessionID={sessionID}
-          name={name}
-          busy={() => sync().data.session_working(sessionID)}
-          compose={(text) => {
-            const target = prompt.capture()
-            const next = appendWorkflowRequest(target.current(), text)
-            target.set(
-              next,
-              next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
-            )
-            requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
-          }}
-        />
-      )),
-    )
+    const props = {
+      client,
+      sessionID,
+      name,
+      busy: () => sync().data.session_working(sessionID),
+      compose: (text: string) => {
+        const target = prompt.capture()
+        const next = appendWorkflowRequest(target.current(), text)
+        target.set(
+          next,
+          next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
+        )
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
+      },
+    }
+    openDoor("workflow", props, () => {
+      void import("@/features/background-tasks/workflow-dialog").then((x) =>
+        dialog.show(() => <x.DialogWorkflow {...props} />),
+      )
+    })
   }
 
   // `/workflow <name>` sent from the composer (submit.ts) opens the form for that saved workflow.

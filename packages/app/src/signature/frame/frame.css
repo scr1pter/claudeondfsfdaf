@@ -180,6 +180,11 @@ html[data-shell="signature"] [data-vxs-place] {
   background: var(--vxs-main);
 }
 
+/* Today's drawers, sheets and dialogs stand as high as 165; the toasts stay above them, as today's region does. */
+html[data-shell="signature"] body [data-vxs="toast-region"] {
+  z-index: 1000;
+}
+
 html[data-shell="signature"] [data-vxs-part="new-session-body"],
 html[data-shell="signature"] [data-vxs-part="home-body"],
 html[data-shell="signature"] [data-vxs-part="place-body"] {

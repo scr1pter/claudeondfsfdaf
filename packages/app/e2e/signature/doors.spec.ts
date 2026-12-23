@@ -3,7 +3,8 @@
 // openers are the app's own. Also: feeds run once, one toast region, the pane commands and the panel's opening width.
 // Run: bunx playwright test e2e/signature/doors.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario, { installScenario } from "../tools/signature-scenarios/base"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import scenario, { installScenario, projects } from "../tools/signature-scenarios/base"
 import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
@@ -138,6 +139,29 @@ test("flag off: registered places and overlays change nothing", async ({ page })
   expect(await page.evaluate(() => document.documentElement.dataset.feed)).toBeUndefined()
 })
 
+test("flag on: a place opened over a draft keeps acting on the draft's repository", async ({ page }) => {
+  await open(page, { places: ["vectorscope"] })
+  // The last project of the list, so neither the first one nor a default can stand in for it.
+  const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
+  await page.goto(`/${base64Encode(directory)}/session`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page).toHaveURL(/draftId=/)
+  await verb(page, "Vectorscope").click()
+  await expect(door(page, "place:vectorscope")).toBeVisible()
+  // Today's MCP dialog asks for the servers of the repository in front.
+  const asked = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/mcp"))
+  await more(page, "MCP")
+  const request = await asked
+  const sent = request.headers()["x-vector-directory"] ?? new URL(request.url()).searchParams.get("directory") ?? ""
+  expect(decodeURIComponent(sent)).toBe(directory)
+})
+
+test("flag on: the /mcp command reaches the same place as the More menu", async ({ page }) => {
+  await open(page, { places: ["connections"] })
+  await page.keyboard.press(`${await mod(page)}+Semicolon`)
+  await expect(door(page, "place:connections")).toHaveAttribute("data-rest", "mcp")
+})
+
 test("flag on: feeds run while their screen is closed", async ({ page }) => {
   await open(page, { places: ["oncall"] })
   await expect(page.locator("html")).toHaveAttribute("data-feed", "ran")
@@ -155,9 +179,8 @@ test("flag on: today's toasts land in the redesign's one region and can be close
   )
   const toast = page.locator('[data-vxs="toast-region"] li')
   await expect(toast).toContainText("Open a repository first")
-  // Today's launcher opens over it all the same.
-  await page.keyboard.press("Escape")
-  await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
+  // Today's launcher opens all the same; the toast stays above it.
+  await expect(page.locator("[data-vector-agent-launcher-overlay]")).toBeVisible()
   await toast.getByRole("button").first().click()
   await expect(toast).toHaveCount(0)
 })

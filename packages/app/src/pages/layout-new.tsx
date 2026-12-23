@@ -1047,7 +1047,14 @@ export default function NewLayout(props: ParentProps) {
     if (browserAgentRoute() || parallelWorkspacesRoute()) return routeContextSessionID()
     return sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
   }
-  const activeDraftID = () => new URLSearchParams(location.search).get("draftId") ?? undefined
+  // A place (Settings, Vectorscope, the Agent Dashboard) covers the task the person came from; it does not leave it.
+  // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
+  const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
+  const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
+  const activeDraftID = () =>
+    new URLSearchParams(location.search).get("draftId") ??
+    (onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : null) ??
+    undefined
   const activeDraftDirectory = () => {
     const draftID = activeDraftID()
     if (!draftID) return ""
@@ -1056,10 +1063,6 @@ export default function NewLayout(props: ParentProps) {
     return draft.worktree || draft.directory
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
-  // A place (Settings, Vectorscope, the Agent Dashboard) covers the task the person came from; it does not leave it.
-  // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
-  const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
-  const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
   const coveredSessionID = () =>
     onPlace()
       ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
@@ -1341,6 +1344,8 @@ export default function NewLayout(props: ParentProps) {
     const record = activeAgentWorkspace()
     if (!record) return
     if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) return
+    // Over a place the sheet closes and the place stays.
+    if (onPlace()) return surfaces.review.hide()
     void openMainAgent()
   })
   let loadedAgentTabOrderScope = ""
@@ -2050,7 +2055,7 @@ export default function NewLayout(props: ParentProps) {
       !parallelWorkspaceComposerAvailable({
         projectPath: activeProjectPath(),
         taskOpen: taskRoute(),
-        draftOpen: taskDraftRoute(),
+        draftOpen: taskDraftRoute() || (onPlace() && Boolean(activeDraftID())),
         returnTaskOpen: targetIsTask,
       })
     ) {
