@@ -4,7 +4,7 @@
 
 **Built by:** U44
 
-**Size:** 1600 x 1000, chat 600 | panel 655. Sidebar: "Warn on review model evidence".
+**Size:** 1600 x 1000, chat 481 | panel 656. Sidebar: "Warn on review model evidence".
 
 **Tweaks:** `state` ready | drafting | running | done | stopped | empty (ready); `edit` boolean (false; only in ready).
 

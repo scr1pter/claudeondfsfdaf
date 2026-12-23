@@ -10,10 +10,17 @@ More
 Live
 5
 Fix Codium P8 CI
+Wants to run pnpm install --frozen-lockfile
 Review
 Warn on review model evidence
+Wants to edit .vector/agents/review.md
 Review
 Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
 12m
 Vectorscope review · PR #2184
 1m
@@ -26,17 +33,6 @@ vector
 5
 Check Remote’s Sessions screen on iPhone
 25m
-Recheck keyboard focus across menu reads
-12m
-Swarm worker 2
-+142
-−18
-Review: Hands Windows fixes
-12m
-Warn on review model evidence
-+318
-−32
-Wants to edit .vector/agents/review.md
 Give the packaging dry-run a Windows-sized limit
 2h
 Checks failed · 3
@@ -46,12 +42,12 @@ Show 7 more
 vector-codium
 codium
 1
-Fix Codium P8 CI
-2m
-Wants to run pnpm install --frozen-lockfile
+1 in Live
 vector-hands
 hands
 5
+vectordev.ai
+2
 Y
 You · Codium Max
 Settings

@@ -10,11 +10,17 @@ More
 Live
 5
 Fix Codium P8 CI
+Wants to run pnpm install --frozen-lockfile
 Review
-Check Remote’s Sessions screen on iPhone
-1m
 Recheck keyboard focus across menu reads
 12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Check Remote’s Sessions screen on iPhone
+1m
 Vectorscope review · PR #2184
 1m
 +1 more
@@ -23,16 +29,7 @@ Release 1.99.114 checklist
 1d
 This Mac
 vector
-5
-Check Remote’s Sessions screen on iPhone
-1m
-Recheck keyboard focus across menu reads
-12m
-Swarm worker 2
-+142
-−18
-Review: Hands Windows fixes
-12m
+4
 Warn on review model evidence
 +318
 −32
@@ -45,9 +42,10 @@ Show 7 more
 vector-codium
 codium
 1
-Fix Codium P8 CI
-2m
-Wants to run pnpm install --frozen-lockfile
+1 in Live
+vector-hands
+hands
+5
 Y
 You · Codium Max
 Check Remote’s Sessions screen on iPhone
@@ -64,10 +62,8 @@ I’ll build Remote, open Sessions in the simulator and tap through the tabs.
 
 8s · Codium · Using the iOS Simulator
 vector
-Codium Auto
 Manual
 Balanced
-Normal
 iOS Simulator
 iPhone 17 Pro
 No iOS app

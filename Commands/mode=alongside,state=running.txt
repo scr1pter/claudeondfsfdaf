@@ -10,10 +10,16 @@ More
 Live
 5
 Fix Codium P8 CI
+Wants to run pnpm install --frozen-lockfile
 Review
 Put the Codium bugs in a note
 2m
 Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
 12m
 Vectorscope review · PR #2184
 1m
@@ -24,15 +30,6 @@ Release 1.99.114 checklist
 This Mac
 vector
 5
-Put the Codium bugs in a note
-2m
-Recheck keyboard focus across menu reads
-12m
-Swarm worker 2
-+142
-−18
-Review: Hands Windows fixes
-12m
 Warn on review model evidence
 +318
 −32
@@ -45,9 +42,10 @@ Show 7 more
 vector-codium
 codium
 1
-Fix Codium P8 CI
-2m
-Wants to run pnpm install --frozen-lockfile
+1 in Live
+vector-hands
+hands
+5
 Y
 You · Codium Max
 Put the Codium bugs in a note
@@ -71,10 +69,8 @@ Typing in Codium bugs · Notes
 9 actions
 1m 48s · Codium · Using Notes
 vector
-Codium Auto
 Manual
 Balanced
-Normal
 Background tasks
 1 running
 Computers

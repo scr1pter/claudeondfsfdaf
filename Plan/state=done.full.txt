@@ -10,8 +10,14 @@ More
 Live
 4
 Fix Codium P8 CI
+Wants to run pnpm install --frozen-lockfile
 Review
 Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
 12m
 Vectorscope review · PR #2184
 1m
@@ -23,13 +29,6 @@ Release 1.99.114 checklist
 This Mac
 vector
 4
-Recheck keyboard focus across menu reads
-12m
-Swarm worker 2
-+142
-−18
-Review: Hands Windows fixes
-12m
 Warn on review model evidence
 +318
 −32
@@ -42,9 +41,7 @@ Show 7 more
 vector-codium
 codium
 1
-Fix Codium P8 CI
-2m
-Wants to run pnpm install --frozen-lockfile
+1 in Live
 vector-hands
 hands
 5
@@ -57,8 +54,7 @@ Upgrade the site’s framework on vectordev.ai
 6:00
 vector
 1
-Reproduce Windows packaging limit
-4m
+1 in Live
 Y
 You · Codium Max
 Warn on review model evidence
@@ -88,7 +84,7 @@ That path moved; findings are built in ai-review.ts.
 Edited 2 files
 +131 −20
 Review
-packages/app/src/features/pull-requests/ai-review.ts
+packages/app/src/features/pull-requests/
 +93 −14
 Open diff ›
 packages/core/src/review/model-evidence.ts
@@ -97,10 +93,10 @@ Open diff ›
 Edited 4 files
 +187 −12
 Review
-packages/app/src/features/pull-requests/pull-requests.tsx
+packages/app/src/features/pull-requests/
 +41 −6
 Open diff ›
-packages/app/src/features/pull-requests/evidence-state.ts
+packages/app/src/features/pull-requests/
 +62 −0
 Open diff ›
 packages/core/src/review/model-evidence.test.ts
@@ -122,10 +118,8 @@ Vectorscope review
 Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.
 
 vector
-Codium Auto
 Manual
 Balanced
-Normal
 Changes
 6
 Plan

@@ -4,7 +4,7 @@
 
 **Built by:** U21
 
-**Size:** 1600 x 1000 / 1520 x 900, page 1252 wide.
+**Size:** 1600 x 1000 / 1520 x 900, page 1133 wide.
 
 **Tweaks:** `state` driving | control | waiting | idle | empty (driving); `card` chat | steps | minimized (chat); `accent`.
 

@@ -10,10 +10,16 @@ More
 Live
 5
 Fix Codium P8 CI
+Wants to run pnpm install --frozen-lockfile
 Review
 Draft the Codium FAQ
 6m
 Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
 12m
 Vectorscope review · PR #2184
 1m
@@ -27,16 +33,12 @@ vector
 vector-codium
 codium
 1
-Fix Codium P8 CI
-2m
-Wants to run pnpm install --frozen-lockfile
+1 in Live
 vector-hands
 hands
 5
 vectordev.ai
 2
-Draft the Codium FAQ
-6m
 Show 1 more
 Cloud computer
 Morning queue
@@ -80,7 +82,6 @@ vectordev.ai
 Manual
 Balanced
 Deep research
-Preview
 Artifacts
 Sources
 Research run · 3 researchers

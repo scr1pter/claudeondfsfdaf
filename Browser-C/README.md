@@ -4,7 +4,7 @@
 
 **Built by:** U22
 
-**Size:** 1600 x 1000 / 1520 x 900, chat column 560.
+**Size:** 1600 x 1000 / 1520 x 900, chat column 560, panel 577.
 
 **Tweaks:** `state` empty | idle | driving | control | waiting (idle); `device` phone | tablet | desktop | fit (phone); `drawer` console | network | server | closed (console); `pick` boolean (true; forced off while driving); `glass`; `accent`.
 

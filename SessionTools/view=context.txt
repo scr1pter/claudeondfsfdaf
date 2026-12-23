@@ -10,8 +10,14 @@ More
 Live
 4
 Fix Codium P8 CI
+Wants to run pnpm install --frozen-lockfile
 Review
 Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
 12m
 Vectorscope review · PR #2184
 1m
@@ -25,13 +31,6 @@ vector
 4
 Check Remote’s Sessions screen on iPhone
 1h
-Recheck keyboard focus across menu reads
-12m
-Swarm worker 2
-+142
-−18
-Review: Hands Windows fixes
-12m
 Warn on review model evidence
 +318
 −32
@@ -44,9 +43,10 @@ Show 7 more
 vector-codium
 codium
 1
-Fix Codium P8 CI
-2m
-Wants to run pnpm install --frozen-lockfile
+1 in Live
+vector-hands
+hands
+5
 Y
 You · Codium Max
 Warn on review model evidence
@@ -68,11 +68,11 @@ Edited 2 files
 −18
 Rewind
 Review
-packages/app/src/features/pull-requests/ai-review.ts
+packages/app/src/features/pull-requests/
 +84
 −12
 Open diff ›
-packages/app/src/features/pull-requests/pull-requests.tsx
+packages/app/src/features/pull-requests/
 +41
 −6
 Open diff ›
@@ -93,10 +93,8 @@ Fixed: evidence older than the head commit now reads ‘Evidence may be stale’
 
 Vectorscope re-checked · no open findings
 vector
-Codium Auto
 Manual
 Balanced
-Normal
 Context
 From the latest turn · Codium Auto
 38%

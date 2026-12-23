@@ -4,7 +4,7 @@
 
 **Built by:** U20
 
-**Size:** 1600 x 1000 / 1520 x 900, chat 600, panel 655.
+**Size:** 1600 x 1000 / 1520 x 900, chat 585, panel 552.
 
 **Tweaks:** `state` empty | idle | driving | control | waiting (driving); `steps` boolean (true: steps drawer open); `tabs` boolean (true: two tabs); `glass`; `accent`.
 

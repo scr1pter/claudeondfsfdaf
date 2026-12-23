@@ -1,6 +1,6 @@
 # Vector Signature boards
 
-Pictures of every state of the 30 design boards: 351 states, each a PNG of the window at 1x and a text file with its visible words. Where a screen scrolls, a `.full.png` beside the state shows all of it. Rendered from commit `3823f0f4c` of the `redesign` branch with the real canvas runtime and SF Pro.
+Pictures of every state of the 30 design boards: 351 states, each a PNG of the window at 1x and a text file with its visible words. Where a screen scrolls, a `.full.png` beside the state shows all of it. Rendered from commit `aedaf8e3e` of the `redesign` branch with the real canvas runtime and SF Pro.
 
 Some Chat session states draw the composer below the window on the board itself; here it is kept docked at the foot, which is the layout to build (commands with `--dock`).
 

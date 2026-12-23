@@ -6,7 +6,7 @@
 
 **Is:** the Changes side panel (file list, expanded hunks, reader, line comments) beside the chat.
 
-**Size:** 1600 x 1000 / 1520 x 900, chat column 600, panel 655.
+**Size:** 1600 x 1000 / 1520 x 900, chat column 600, panel 537.
 
 **Tweaks:** `view` list | expanded | reader | empty (list); `mode` git | branch | turn (git); `glass`; `accent`.
 
