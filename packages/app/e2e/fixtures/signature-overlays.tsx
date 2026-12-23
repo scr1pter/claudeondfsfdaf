@@ -35,6 +35,7 @@ import {
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
+import { setV2Toast, showToast } from "@/utils/toast"
 import { showVxsToast, VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 
@@ -157,6 +158,32 @@ function DialogDemo() {
   )
 }
 
+function QuestionDemo() {
+  const [open, setOpen] = createSignal(false)
+  const [answer, setAnswer] = createSignal("none")
+  return (
+    <>
+      <button type="button" data-testid="ask" onClick={() => setOpen(true)}>Ask</button>
+      <output data-testid="answer">{answer()}</output>
+      <VxsDialog
+        alert
+        open={open()}
+        width={440}
+        onOpenChange={(next: boolean) => {
+          setOpen(next)
+          if (!next) setAnswer("safe")
+        }}
+      >
+        <VxsDialogHeader title="Save workflow limits?" description="One agent is working." />
+        <VxsDialogFooter>
+          <button type="button" onClick={() => { setAnswer("save"); setOpen(false) }}>Save</button>
+          <button type="button" data-vxs-safe onClick={() => { setAnswer("safe"); setOpen(false) }}>Cancel</button>
+        </VxsDialogFooter>
+      </VxsDialog>
+    </>
+  )
+}
+
 function RouteDemo() {
   const hair = createScrolledHairline()
   return (
@@ -189,6 +216,23 @@ function ToastDemo() {
     })
     showVxsToast({ title: "Automation created · first run Nov 12, 2:00 AM", variant: "pill", duration: 600_000 })
   })
+  if (new URLSearchParams(location.search).has("persistent"))
+    onMount(() => {
+      showVxsToast({ title: "Stays", dismissLabel: "Close it", persistent: true, duration: 300 })
+      showVxsToast({ title: "Goes", duration: 300 })
+    })
+  if (new URLSearchParams(location.search).has("today"))
+    onMount(() => {
+      setV2Toast(true)
+      showToast({
+        title: "Update failed",
+        duration: 600_000,
+        actions: [
+          { label: "Try again", onClick() {} },
+          { label: "Not now", onClick: "dismiss" },
+        ],
+      })
+    })
   return <VxsToastRegion label="Notifications" />
 }
 
@@ -278,6 +322,7 @@ function App() {
       {demo === "view" && <ViewMenu />}
       {demo === "more" && <MoreMenu />}
       {demo === "dialog" && <DialogDemo />}
+      {demo === "question" && <QuestionDemo />}
       {demo === "route" && <RouteDemo />}
       {demo === "toast" && <ToastDemo />}
       {demo === "popover" && <PopoverDemo />}

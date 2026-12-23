@@ -231,6 +231,11 @@ test("flag on: agents launched from a place over a draft stay with the session i
     await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
     await expect(door(page, "place:vectorscope")).toBeVisible()
   }
+  // The browser's Back is the session the draft became, and Forward the place again.
+  await page.goBack()
+  await expect(page).toHaveURL(/\/session\/ses_launched/)
+  await page.goForward()
+  await expect(door(page, "place:vectorscope")).toBeVisible()
 })
 
 test("flag on: the /mcp command reaches the same place as the More menu", async ({ page }) => {

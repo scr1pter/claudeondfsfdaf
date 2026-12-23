@@ -15,17 +15,45 @@ export type VxsDialogProps = ParentProps<
     /** Render in a portal (default true). */
     portal?: boolean
     class?: string
+    /**
+     * A question that must be answered ("Restart now?"): role alertdialog. The focus starts on the safe answer, the
+     * button marked `data-vxs-safe`, and goes back to where it was. Escape and a press outside call
+     * `onOpenChange(false)`, which must be the safe answer too. The header needs no close button.
+     */
+    alert?: boolean
   }
 >
 
 export function VxsDialog(props: VxsDialogProps) {
-  const [local, root] = splitProps(props, ["width", "portal", "class", "children"])
+  const [local, root] = splitProps(props, ["width", "portal", "class", "children", "alert"])
+  let content: HTMLElement | undefined
+  let before: Element | null = null
+  const alert = {
+    role: "alertdialog" as const,
+    onOpenAutoFocus: (event: Event) => {
+      before = document.activeElement
+      const safe = content?.querySelector<HTMLElement>("[data-vxs-safe]")
+      if (!safe) return
+      event.preventDefault()
+      safe.focus()
+    },
+    // Kobalte hands the focus back to a trigger only, and a question often has none.
+    onCloseAutoFocus: () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
+    },
+  }
   // A function, so it renders inside <Dialog> and finds its context.
   const body = () => (
     <>
       <Dialog.Overlay data-vxs="scrim" />
       <div data-vxs="dialog-frame">
-        <Dialog.Content data-vxs="dialog" class={local.class} style={{ width: `${local.width ?? 560}px` }}>
+        <Dialog.Content
+          ref={(element) => (content = element)}
+          data-vxs="dialog"
+          class={local.class}
+          style={{ width: `${local.width ?? 560}px` }}
+          {...(local.alert ? alert : {})}
+        >
           {local.children}
         </Dialog.Content>
       </div>
@@ -51,8 +79,8 @@ const Cross = () => (
 export type VxsDialogHeaderProps = {
   title: JSX.Element
   description?: JSX.Element
-  /** aria-label of the close button, e.g. "Close Getting started". */
-  closeLabel: string
+  /** aria-label of the close button, e.g. "Close Getting started". Omit to draw none (a question, `alert`). */
+  closeLabel?: string
   /** Native tooltip of the close button, e.g. "Close  Esc". */
   closeTitle?: string
 }
@@ -67,9 +95,11 @@ export function VxsDialogHeader(props: VxsDialogHeaderProps) {
           <Dialog.Description data-part="description">{props.description}</Dialog.Description>
         </Show>
       </div>
-      <Dialog.CloseButton data-vxs="dialog-close" aria-label={props.closeLabel} title={props.closeTitle}>
-        <Cross />
-      </Dialog.CloseButton>
+      <Show when={props.closeLabel}>
+        <Dialog.CloseButton data-vxs="dialog-close" aria-label={props.closeLabel} title={props.closeTitle}>
+          <Cross />
+        </Dialog.CloseButton>
+      </Show>
     </div>
   )
 }

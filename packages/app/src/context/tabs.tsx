@@ -106,6 +106,9 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       if (recent.key && !next.some((tab) => tabKey(tab) === recent.key)) setRecentKey(undefined)
     })
 
+    // The sessions that this run's drafts became, for the pages of the browser's history that still name the draft.
+    const promoted = new Map<string, SessionTab>()
+
     const navigateTab = (tab: Tab) => {
       const href = tabHref(tab)
       setRecentKey(tabKey(tab))
@@ -188,11 +191,14 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           )
         })
       },
+      /** The session a draft became, or undefined when it is still a draft or was sent in an earlier run. */
+      promotedTo: (draftID: string | undefined) => (draftID ? promoted.get(draftID) : undefined),
       promoteDraft(draftID: string, session: Omit<SessionTab, "type">) {
         // Keep the replacement and navigation atomic so /new-session never renders
         // after its backing draft tab has been removed from the store.
         const active = location.pathname === "/new-session" && location.query.draftId === draftID
         const next = { type: "session" as const, ...session }
+        promoted.set(draftID, next)
         void startTransition(() => {
           setStore(
             produce((tabs) => {
