@@ -1,9 +1,9 @@
 // Computer use in the Signature app (U43B): the first-run question and its two steps, over today's controller. The
 // computer is always the fake one (features/computer/fake-platform.ts), which only records what it is asked.
 // Run: bunx playwright test e2e/signature/hands.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { ComputerOverlayPage } from "../../src/features/computer/overlay-page"
-import { calls, pushState, type ComputerTestWindow } from "../utils/fake-computer"
+import { calls, pushInputSetup, pushState, requestSetup, type ComputerTestWindow } from "../utils/fake-computer"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
   computerState,
@@ -124,10 +124,13 @@ test("every step can be done with the keyboard alone", async ({ page }) => {
   await reach("Turn on Vector Hands", consent)
   await page.keyboard.press("Enter")
   const permissions = setup(page, "Permissions")
+  // The button that was pressed is gone; the focus stays in the dialog, not on the page behind it.
+  await expect(permissions).toBeFocused()
   await reach("Check again", permissions)
   await reach("Continue", permissions)
   await page.keyboard.press("Space")
   const last = setup(page, "Try it")
+  await expect(last).toBeFocused()
   await reach("Finish", last)
   await page.keyboard.press("Enter")
   await expect(last).toHaveCount(0)
@@ -163,9 +166,10 @@ test("a warning that comes up on the last step is shown there", async ({ page })
 
 test("from Settings, the picked example goes into the message box and is not sent", async ({ page }) => {
   await open(page, { granted: true })
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  // The new Settings has no Hands page yet, so its door opens today's dialog at Hands.
+  await requestSetup(page, "stop-shortcut")
   const settings = page.locator(".settings-v2")
-  await settings.getByRole("tab", { name: "Vector Hands", exact: true }).click()
+  await expect(settingsAtHands(page)).toBeVisible()
   await settings.getByRole("switch", { name: "Use Vector Hands" }).press("Space")
   await setup(page, "Let Vector use your apps").getByRole("button", { name: "Turn on Vector Hands" }).click()
   await setup(page, "Permissions").getByRole("button", { name: "Continue" }).click()
@@ -292,6 +296,121 @@ test("with the switch off, the chat keeps today's card", async ({ page }) => {
   await expect(page.locator('[data-highlight="computer"], [data-slot^="vxs-hands"]')).toHaveCount(0)
   await expect(page.getByText("Choose a model that can see")).toHaveCount(0)
   expect(await looks(page)).not.toContain("signature")
+})
+
+/** Every way below is tried by mouse and by keyboard: Tab until the button has the focus, then Enter. */
+async function press(page: Page, button: Locator, way: "mouse" | "keyboard") {
+  if (way === "mouse") return button.click()
+  await expect(async () => {
+    await page.keyboard.press("Tab")
+    await expect(button).toBeFocused({ timeout: 50 })
+  }).toPass({ intervals: [0], timeout: 10_000 })
+  await page.keyboard.press("Enter")
+}
+
+const settingsAtHands = (page: Page) =>
+  page.locator(".settings-v2").getByRole("tab", { name: "Vector Hands", exact: true, selected: true })
+const checking = { state: "calibrating", mouse: false, keyboard: false } as const
+const windowsRun = {
+  state: { ...computerState("paused"), backend: "local-windows" as const, problem: "input_check" as const },
+  inputSetup: { state: "needs-calibration" as const, mouse: false, keyboard: false },
+}
+
+for (const way of ["mouse", "keyboard"] as const) {
+  test(`a taken Stop shortcut can be changed from the setup, by ${way}`, async ({ page }) => {
+    await open(page, { computer: { permissions: { ...permissions("granted"), stopShortcut: "taken" } } })
+    await ask(page)
+    await setup(page, "Let Vector use your apps").getByRole("button", { name: "Turn on Vector Hands" }).click()
+    const dialog = setup(page, "Permissions")
+    const row = dialog.locator('[data-onboarding-row="stop-shortcut"]')
+    await expect(row).toContainText("Another app may be using the Stop shortcut. Choose another.")
+    await expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled()
+    await press(page, row.getByRole("button", { name: "Change shortcut" }), way)
+    await expect(settingsAtHands(page)).toBeVisible()
+    await expect(dialog).toHaveCount(0)
+    await expect(editor(page)).toContainText(NOTES_DRAFT)
+  })
+
+  test(`a helper that did not start can be tried again on the first step, by ${way}`, async ({ page }) => {
+    await open(page, { computer: { status: { available: false, reason: "helper_missing" } } })
+    await ask(page)
+    const dialog = setup(page, "Let Vector use your apps")
+    await expect(dialog.getByRole("button", { name: "Turn on Vector Hands" })).toBeDisabled()
+    await press(page, dialog.getByRole("button", { name: "Check again" }), way)
+    await expect(dialog.getByRole("alert").first()).toBeVisible()
+  })
+
+  test(`the banner's button opens only the mouse and keyboard check, by ${way}`, async ({ page }) => {
+    await open(page, { status: "busy", run: "paused", computer: windowsRun })
+    await requestSetup(page, "check-input")
+    const dialog = setup(page, "Check mouse and keyboard")
+    await expect(dialog).toHaveAttribute("data-vxs", "dialog")
+    await expect(dialog).toBeFocused()
+    await expect(dialog).toContainText("Move your mouse, then tap Shift.")
+    // Moving the pointer in the page never counts: only the desktop says that it has seen both.
+    await pushInputSetup(page, { ...checking, mouse: true })
+    await expect(dialog.locator('[data-input-check="mouse"]')).toContainText("Works")
+    await expect(dialog.locator('[data-input-check="keyboard"]')).toContainText("Waiting")
+    await pushInputSetup(page, { state: "unavailable", mouse: false, keyboard: false })
+    await expect(dialog.getByRole("alert")).toHaveText("The check stopped. Try again.")
+    await press(page, dialog.getByRole("button", { name: "Try again" }), way)
+    await expect(dialog.getByRole("alert")).toHaveCount(0)
+    await expect
+      .poll(async () => (await calls(page)).filter((call) => call.method === "inputSetup" && call.action === "start"))
+      .toHaveLength(2)
+    await pushInputSetup(page, { state: "ready", mouse: true, keyboard: true })
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByText("Press Resume when you are ready.")).toBeVisible()
+    // The person resumes by themselves.
+    expect((await calls(page)).filter((call) => call.method === "command")).toEqual([])
+  })
+
+  test(`the Tasks card of a run that needs the check offers it instead of Resume, by ${way}`, async ({ page }) => {
+    await open(page, { status: "busy", run: "paused", computer: windowsRun })
+    await page.locator('[data-vxs-tool="tasks"]').click()
+    const card = page.locator('[data-computer-card="holder"]')
+    await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
+    await expect(card.getByRole("button", { name: "Resume" })).toHaveCount(0)
+    await press(page, card.getByRole("button", { name: "Check mouse and keyboard" }), way)
+    await expect(setup(page, "Check mouse and keyboard")).toHaveAttribute("data-vxs", "dialog")
+  })
+
+  test(`a run stopped for its shortcut says so until it is answered, by ${way}`, async ({ page }) => {
+    await open(page, { status: "busy", run: "screen" })
+    await expect(run(page)).toBeVisible()
+    await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
+    const toast = page.locator('[data-component="toast-v2"]')
+    await expect(toast).toContainText("Vector Hands stopped")
+    await expect(toast).toContainText("Another app may be using the Stop shortcut. Choose another.")
+    // Longer than any toast that goes by itself.
+    await page.waitForTimeout(6_000)
+    await expect(toast).toHaveCount(1)
+    await press(page, toast.getByRole("button", { name: "Change shortcut" }), way)
+    await expect(settingsAtHands(page)).toBeVisible()
+    await expect(toast).toHaveCount(0)
+  })
+}
+
+test("the check closes with Esc and its ×, and leaves the run paused", async ({ page }) => {
+  await open(page, { status: "busy", run: "paused", computer: windowsRun })
+  const dialog = setup(page, "Check mouse and keyboard")
+  for (const leave of [
+    () => page.keyboard.press("Escape"),
+    () => dialog.getByRole("button", { name: "Close" }).click(),
+  ]) {
+    await requestSetup(page, "check-input")
+    await expect(dialog).toBeVisible()
+    await leave()
+    await expect(dialog).toHaveCount(0)
+  }
+  expect((await calls(page)).filter((call) => call.method === "command")).toEqual([])
+})
+
+test("with the switch off, the check is today's dialog", async ({ page }) => {
+  await open(page, { status: "busy", run: "paused", computer: windowsRun }, { on: false })
+  await requestSetup(page, "check-input")
+  await expect(page.locator('[data-component="computer-input-check"]')).toBeVisible()
+  await expect(page.locator('[data-component="computer-input-check"] [data-vxs]')).toHaveCount(0)
 })
 
 test("with the switch off, today's dialog opens", async ({ page }) => {

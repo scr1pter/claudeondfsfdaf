@@ -3,10 +3,12 @@
 // what Finish saves are the controller's, and nothing here starts computer use.
 import {
   type ComponentProps,
+  createEffect,
   createMemo,
   For,
   Index,
   Match,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -25,6 +27,9 @@ import { ComputerInputSetup } from "@/features/computer/input-setup"
 import type { ComputerOnboardingOptions } from "@/features/computer/onboarding"
 import { createComputerOnboarding } from "@/features/computer/onboarding-controller"
 import { ComputerOnboarding } from "@/features/computer/onboarding-model"
+
+import type { InputCheckState } from "@/features/computer/input-check-controller"
+import { openComputerShortcut } from "@/features/computer/open-setup"
 
 type Controller = ReturnType<typeof createComputerOnboarding>
 type IconName = ComponentProps<typeof VxsIcon>["name"]
@@ -74,6 +79,8 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
   const windows = () => props.controller.platform(store.state) === "windows"
   const blocked = () => props.controller.blocked(store.state)
   const ready = () => props.controller.ready(store.state)
+  const retryable = () =>
+    blocked() === "computer.availability.elevationUnchecked" || blocked() === "computer.onboarding.helperFailed"
   const busy = () => store.state.loading || store.state.saving || store.finishing
   const consent = createMemo(
     () => ComputerOnboarding.steps(windows() ? "windows" : "macos", store.state.permissions)[0]!.description,
@@ -105,6 +112,18 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
     void props.controller.start()
   })
   onCleanup(props.controller.dispose)
+  // A step takes its own button away and saving disables it. With the focus gone, Tab would walk the page behind.
+  createEffect(
+    on(
+      [step, busy],
+      () => {
+        const active = document.activeElement
+        if (active === document.body || (content?.contains(active) && active?.matches(":disabled")))
+          content?.focus({ preventScroll: true })
+      },
+      { defer: true },
+    ),
+  )
 
   const close = () => {
     props.controller.dispose()
@@ -199,7 +218,7 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
                     {(row) => (
                       <div role="listitem" data-onboarding-row={row().id} data-permission={row().id}>
                         <span>{t(row().title)}</span>
-                        <Status status={row().status!} t={t} />
+                        <Status granted={row().status === "granted"}>{t(STATUS[row().status!])}</Status>
                       </div>
                     )}
                   </Index>
@@ -239,8 +258,9 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
           <VxsButton kind="ghost" onClick={close}>
             {t("computer.action.notNow")}
           </VxsButton>
-          <Show when={step() !== "consent" || store.state.error}>
-            <VxsButton disabled={busy() || store.state.checking} onClick={() => void props.controller.check()}>
+          <Show when={step() !== "consent" || store.state.error || retryable()}>
+            {/* Not disabled by the look every two seconds, which would take the focus from it; a click joins that look. */}
+            <VxsButton disabled={busy()} onClick={() => void props.controller.check()}>
               {t("computer.action.checkAgain")}
             </VxsButton>
           </Show>
@@ -271,6 +291,73 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
   )
 }
 
+/** Only "move the mouse, tap Shift", over a draft or a paused run. The opener owns the check (input-check.tsx). */
+export function HandsCheck(props: { state: InputCheckState; retry: () => void }) {
+  const language = useLanguage()
+  let content: HTMLElement | undefined
+  const t = (key: Key) => language.t(key, { name: Hands.NAME })
+  return (
+    <div data-component="computer-input-check" style={{ display: "contents" }}>
+      <Dialog.Content
+        ref={(element: HTMLElement) => {
+          content = element
+        }}
+        data-vxs="dialog"
+        data-vxs-screen="hands-setup"
+        data-step="check"
+        style={{ width: "480px" }}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          content?.focus({ preventScroll: true })
+        }}
+      >
+        <VxsDialogHeader
+          title={t("computer.action.checkInput")}
+          description={t("computer.inputCheck.instruction")}
+          closeLabel={t("vxs.commands.hands.close")}
+          closeTitle={t("vxs.commands.hands.closeTitle")}
+        />
+        <VxsDialogBody>
+          <div role="list" data-part="granted">
+            <For each={["mouse", "keyboard"] as const}>
+              {(kind) => (
+                <div role="listitem" data-input-check={kind}>
+                  <span>{t(`computer.inputCheck.${kind}`)}</span>
+                  <Status granted={props.state[kind]}>
+                    {t(props.state[kind] ? "computer.inputCheck.found" : "computer.inputCheck.pending")}
+                  </Status>
+                </div>
+              )}
+            </For>
+          </div>
+          <Show when={props.state.mouse && props.state.keyboard}>
+            <p role="status" data-part="note">
+              {t("computer.inputCheck.finishing")}
+            </p>
+          </Show>
+          <Show when={props.state.failed}>
+            <Alert>{t("computer.inputCheck.failed")}</Alert>
+          </Show>
+        </VxsDialogBody>
+        <Show when={props.state.failed}>
+          <VxsDialogFooter>
+            <VxsButton
+              kind="primary"
+              onClick={() => {
+                // The button goes away with the failure; the dialog keeps the focus.
+                content?.focus({ preventScroll: true })
+                props.retry()
+              }}
+            >
+              {t("computer.inputCheck.retry")}
+            </VxsButton>
+          </VxsDialogFooter>
+        </Show>
+      </Dialog.Content>
+    </div>
+  )
+}
+
 type Translate = (key: Key, params?: Record<string, string>) => string
 
 /** One permission with what opens or resets it; a row with neither is a plain note. */
@@ -281,6 +368,7 @@ function PermissionRow(props: {
   controller: Controller
   state: Controller["state"]
 }) {
+  const dialog = useDialog()
   const words = (key: ComputerOnboarding.CopyKey) => props.t(WORDS[key] ?? key)
   return (
     <Show
@@ -291,6 +379,13 @@ function PermissionRow(props: {
           fallback={
             <div data-onboarding-row={props.row.id}>
               <Alert>{words(props.row.title)}</Alert>
+              <Show when={props.row.settings}>
+                <div data-part="permission-actions">
+                  <VxsButton size={24} disabled={props.busy} onClick={() => openComputerShortcut(dialog)}>
+                    {props.t("computer.action.changeShortcut")}
+                  </VxsButton>
+                </div>
+              </Show>
             </div>
           }
         >
@@ -307,7 +402,9 @@ function PermissionRow(props: {
       >
         <div data-part="permission-head">
           <span>{words(props.row.title)}</span>
-          <Show when={props.row.status}>{(status) => <Status status={status()} t={props.t} />}</Show>
+          <Show when={props.row.status}>
+            {(status) => <Status granted={status() === "granted"}>{props.t(STATUS[status()])}</Status>}
+          </Show>
         </div>
         <Show when={props.row.description}>{(key) => <p>{words(key())}</p>}</Show>
         <Show when={props.row.open}>
@@ -342,10 +439,10 @@ function PermissionRow(props: {
   )
 }
 
-function Status(props: { status: keyof typeof STATUS; t: Translate }) {
+function Status(props: { granted: boolean; children: JSX.Element }) {
   return (
-    <span role="status" data-part="status" data-granted={props.status === "granted" ? "" : undefined}>
-      <Show when={props.status === "granted"} fallback={<Diamond />}>
+    <span role="status" data-part="status" data-granted={props.granted ? "" : undefined}>
+      <Show when={props.granted} fallback={<Diamond />}>
         <svg
           width="12"
           height="12"
@@ -359,7 +456,7 @@ function Status(props: { status: keyof typeof STATUS; t: Translate }) {
           <path d="M3.9 6.1l1.4 1.4 2.8-2.9" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </Show>
-      {props.t(STATUS[props.status])}
+      {props.children}
     </span>
   )
 }
