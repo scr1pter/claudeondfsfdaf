@@ -216,6 +216,9 @@ async function start(config: FullConfig, run: Run, base: Record<string, string>)
     if (survivors.length)
       throw new Error(`Processes the engine started outlived SIGKILL:\n${survivors.map(describe).join("\n")}`)
     await restoreFolder(configs, snapshot)
+    // An engine killed in the middle of a write leaves the lock it held, and the next one waits a minute for that lock
+    // to turn stale. Nobody holds one now: the engine and all it started are gone.
+    await rm(path.join(base.XDG_STATE_HOME, "vector/locks"), { recursive: true, force: true })
     const restarted = launchEngine(engine.port, change)
     current.engine = restarted.child
     await ready(`${engineURL}/global/health`, restarted, 120_000)
