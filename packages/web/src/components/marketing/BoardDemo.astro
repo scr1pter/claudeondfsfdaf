@@ -4,6 +4,8 @@
 //
 //   <BoardDemo board="Chat" story="prompt" label="From one sentence to a reviewed change" />
 //
+// What is put inside it, such as a line of words, goes in the row below the window.
+//
 // First there is a picture of the starting state, which is also what stays without JavaScript. The board comes in
 // behind it when it is near the screen, tells its story once when it is seen, and is the visitor's to click from the
 // moment they point at it, focus it or tap it. src/boards/scenes.ts names the states, the stories and the part of the
@@ -24,6 +26,8 @@ interface Props {
   states?: Record<string, string>
   /** What a phone shows first: a name from scenes.ts, or a part of the 1520 x 900 window. */
   focus?: string | Focus
+  /** Leaves the window's sidebar out, for a demo with words where the sidebar would be. */
+  main?: boolean
   /** For the first demo of a page: fetches its picture right away. */
   priority?: boolean
   /** How wide the window is on the page, for picking the picture. The default fits a demo as wide as the page. */
@@ -31,7 +35,7 @@ interface Props {
   class?: string
 }
 
-const { board, label, priority } = Astro.props
+const { board, label, priority, main } = Astro.props
 const known = boards[board]
 const fail = (what: string): never => {
   throw new Error(`<BoardDemo board="${board}">: ${what}`)
@@ -55,6 +59,9 @@ const picture = (size: string) =>
   pictures[`../../assets/boards/${board}-${state}${size}.webp`] ??
   fail(`no picture of "${state}" yet. Run: bun scripts/boards/posters.ts ${board} ${state}`)
 
+/** How much of the window's width shows where there is room for it. The sidebar is its first 383 pixels. */
+const shown = main ? 1137 : 1520
+
 const config: DemoConfig = { board, state, scenes, story, look: focus.x }
 const sizes = Astro.props.sizes ?? "(max-width: 600px) 330vw, (max-width: 942px) 942px, min(100vw, 1520px)"
 
@@ -68,7 +75,8 @@ const face = `@font-face{font-family:"Board Inter";font-style:normal;font-weight
 <board-demo
   class:list={["board-demo", Astro.props.class]}
   data-demo={JSON.stringify(config)}
-  style={`--focus-x:${focus.x};--focus-y:${focus.y};--focus-w:${focus.width};--focus-h:${focus.height}`}
+  data-main={main}
+  style={`--shown:${shown};--focus-x:${focus.x};--focus-y:${focus.y};--focus-w:${focus.width};--focus-h:${focus.height}`}
 >
   <div class="frame">
     <div
@@ -105,8 +113,9 @@ const face = `@font-face{font-family:"Board Inter";font-style:normal;font-weight
     </div>
   </div>
   {
-    (tabs.length > 0 || story.length > 0) && (
+    (tabs.length > 0 || story.length > 0 || Astro.slots.has("default")) && (
       <div class="bar">
+        <slot />
         {tabs.length > 0 && (
           <div class="tabs" role="group" aria-label={`${label}: views`}>
             {tabs.map(([name, words]) => (
@@ -145,11 +154,10 @@ const face = `@font-face{font-family:"Board Inter";font-style:normal;font-weight
     display: block;
   }
 
-  /* One pixel of the window, on the page. From 942 px up the whole window fits. Below that it keeps a readable size and
-     shows a part of itself, and on a phone that part is the demo's focus. */
+  /* One pixel of the window, on the page. Where there is room, all of what the demo shows fits. Below that it keeps a
+     readable size and shows a part of itself, and on a phone that part is the demo's focus. */
   .frame {
-    --px: calc(100cqw / 1520);
-    --left: 0;
+    --px: max(0.62px, 100cqw / var(--shown));
     --top: 0;
     --height: 900;
     position: relative;
@@ -159,13 +167,6 @@ const face = `@font-face{font-family:"Board Inter";font-style:normal;font-weight
       0 0 0 0.5px rgba(0, 0, 0, 0.65),
       0 calc(30 * var(--px)) calc(80 * var(--px)) rgba(4, 2, 16, 0.55),
       0 calc(10 * var(--px)) calc(28 * var(--px)) rgba(4, 2, 16, 0.32);
-  }
-
-  @container board-demo (max-width: 941.98px) {
-    .frame {
-      --px: 0.62px;
-      --left: var(--focus-x);
-    }
   }
 
   @container board-demo (max-width: 560px) {
@@ -188,12 +189,19 @@ const face = `@font-face{font-family:"Board Inter";font-style:normal;font-weight
     display: none;
   }
 
+  /* With all of the main part in view, the sidebar beside it stays out. */
+  @container board-demo (min-width: 705px) {
+    .board-demo[data-main] .view {
+      overflow-x: hidden;
+    }
+  }
+
   .stage {
     position: relative;
     width: calc(1520 * var(--px));
     height: calc(900 * var(--px));
     margin-top: calc(-1 * var(--top) * var(--px));
-    margin-left: calc(-1 * min(var(--left) * var(--px), 1520 * var(--px) - 100cqw));
+    margin-left: calc(-1 * min(var(--focus-x) * var(--px), 1520 * var(--px) - 100cqw));
     overflow: clip;
     background: #161519;
   }

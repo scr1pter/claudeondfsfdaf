@@ -116,6 +116,15 @@ export function release121Copy(published: string) {
 
 export const release121 = release121Copy(publishedDesktopVersion)
 
+// The home page plays the screens of Vector 2, which is not out yet, and says so in one line under the first of them.
+// The line goes away on its own when publishedDesktopVersion above is the first release of Vector 2.
+export function previewCopy(published: string) {
+  const [major = 0] = published.split(".").map(Number)
+  return major >= 2 ? undefined : "A look at the next version of Vector"
+}
+
+export const preview = previewCopy(publishedDesktopVersion)
+
 export const releaseSeries: VectorRelease[] = [
   {
     version: "1.0",
