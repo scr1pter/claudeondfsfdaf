@@ -12,8 +12,8 @@ export function BoardDialog(
     name: string
     width: number
     role?: "alertdialog"
-    /** Takes the focus first; the first control does without it. */
-    focus?: () => HTMLElement | undefined
+    /** What takes the focus first, from the dialog itself; without it, the first control. */
+    focus?: (panel: HTMLElement | undefined) => HTMLElement | undefined
     onKeyDown?: (event: KeyboardEvent) => void
     onClose(): void
   }>,
@@ -43,7 +43,7 @@ export function BoardDialog(
               if (!props.focus) return
               event.preventDefault()
               // Later than the menu that opened the dialog, which gives the focus to its button as it closes.
-              setTimeout(() => props.focus?.()?.focus({ preventScroll: true }))
+              setTimeout(() => props.focus?.(panel)?.focus({ preventScroll: true }))
             }}
           >
             {props.children}

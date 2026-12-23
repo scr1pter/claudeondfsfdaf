@@ -4,13 +4,10 @@
 import { hasDoor } from "../../frame/doors"
 import type { VxsKey } from "../../i18n"
 import type { FrameContext } from "../../registry/context"
-import { panels } from "../../registry/load.glob"
 import { shortcut } from "../../sidebar/keys"
 
-export type Spot = "newSession" | "agents" | "editor" | "panels" | "changes" | "rewind" | "terminal" | "automations" | "tools" | "push" | "host"
-
 /** The guide's order (More board; its Deploy row is not part of the app). */
-export const SPOTS: Spot[] = [
+export const SPOTS = [
   "newSession",
   "agents",
   "editor",
@@ -22,7 +19,9 @@ export const SPOTS: Spot[] = [
   "tools",
   "push",
   "host",
-]
+] as const
+
+export type Spot = (typeof SPOTS)[number]
 
 const KEYS: Partial<Record<Spot, [mac: string, other: string]>> = {
   newSession: ["⌘N", "Ctrl+N"],
@@ -30,10 +29,9 @@ const KEYS: Partial<Record<Spot, [mac: string, other: string]>> = {
   terminal: ["⌃`", "Ctrl+`"],
 }
 
-const allPanes = () => panels.get("plan") !== undefined && panels.get("artifacts") !== undefined
-
-export function spotTitle(ctx: FrameContext, spot: Spot) {
-  return ctx.t(spot === "panels" && !allPanes() ? "vxs.where.panels.today" : `vxs.where.${spot}`)
+/** `panes`: the plan and artifacts panes are there, so the Panels button offers what the board's words say. */
+export function spotTitle(ctx: FrameContext, spot: Spot, panes: boolean) {
+  return ctx.t(spot === "panels" && !panes ? "vxs.where.panels.today" : `vxs.where.${spot}`)
 }
 
 export function spotPlace(ctx: FrameContext, spot: Spot) {

@@ -7,22 +7,26 @@ import { useCommand } from "@/context/command"
 const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
 
 /**
- * The focus goes back to what had it. A menu that opened the surface is gone by then, and its closing hands the focus
- * to its own button while the surface is already up, so the last place outside the surface counts. Whatever took the
- * focus on purpose as the surface left (the tour, another dialog, a new message) keeps it.
+ * The focus goes back to what had it. A menu that opened the surface closes while the surface is already up, and its
+ * last act is to hand the focus to its own button: a drawer sees it arrive there, and a dialog's trap takes it straight
+ * back, so both ends of a move count. Whatever took the focus on purpose as the surface left (the tour, another dialog,
+ * a new message) keeps it.
  */
 export function returnFocus(surface: () => HTMLElement | undefined) {
-  const active = document.activeElement
-  const place = { back: active instanceof HTMLElement && active !== document.body ? active : undefined }
-  const note = (event: FocusEvent) => {
-    const target = event.target
-    if (!(target instanceof HTMLElement) || surface()?.contains(target)) return
+  const place = { back: undefined as HTMLElement | undefined }
+  const note = (target: EventTarget | null) => {
+    if (!(target instanceof HTMLElement) || target === document.body || surface()?.contains(target)) return
     if (target.closest('[role="menu"], [data-focus-trap]')) return
     place.back = target
   }
-  document.addEventListener("focusin", note, true)
+  const arrive = (event: FocusEvent) => note(event.target)
+  const leave = (event: FocusEvent) => note(event.relatedTarget)
+  note(document.activeElement)
+  document.addEventListener("focusin", arrive, true)
+  document.addEventListener("focusout", leave, true)
   onCleanup(() => {
-    document.removeEventListener("focusin", note, true)
+    document.removeEventListener("focusin", arrive, true)
+    document.removeEventListener("focusout", leave, true)
     // After the dialog's own clean-up, which runs in a task of its own.
     setTimeout(() => {
       const now = document.activeElement
@@ -30,6 +34,23 @@ export function returnFocus(surface: () => HTMLElement | undefined) {
       const target = place.back?.isConnected ? place.back : document.querySelector<HTMLElement>(PROMPT)
       target?.focus({ preventScroll: true })
     })
+  })
+}
+
+/** Gives the focus to a surface without a trap, once the menu that opened it has closed and handed it to its button. */
+export function takeFocus(target: () => HTMLElement | undefined) {
+  const state = { frame: 0, timer: 0 }
+  const check = () => {
+    if (document.querySelector('[role="menu"]')) {
+      state.frame = requestAnimationFrame(check)
+      return
+    }
+    state.timer = window.setTimeout(() => target()?.focus({ preventScroll: true }))
+  }
+  state.frame = requestAnimationFrame(check)
+  onCleanup(() => {
+    cancelAnimationFrame(state.frame)
+    clearTimeout(state.timer)
   })
 }
 

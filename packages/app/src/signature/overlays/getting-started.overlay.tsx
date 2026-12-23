@@ -11,6 +11,7 @@ import { useTabs } from "@/context/tabs"
 import type { ProgressStep } from "@/features/onboarding/onboarding"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useFrameContext } from "../frame/frame-context"
+import { panels } from "../registry/load.glob"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog } from "../screens/dialogs/board-dialog"
 import { markFirstStartSeen } from "../screens/getting-started/first-start"
@@ -56,6 +57,7 @@ function GettingStarted(props: OverlayProps) {
     return ctx.t("vxs.gettingStarted.provider.done")
   }
 
+  const panes = () => ["plan", "artifacts"].every((id) => panels.get(id))
   const repository = () => ctx.bridge.repository() ?? ctx.bridge.lastRepository()
   /** A new session in the repository, its message box holding the first task; an unsent message is never replaced. */
   const tryIt = (directory: string) =>
@@ -105,7 +107,8 @@ function GettingStarted(props: OverlayProps) {
   }
 
   return (
-    <BoardDialog name="getting-started" width={560} onClose={leave}>
+    // It may open by itself, so the focus starts on the dialog and no control lights up before a key is pressed.
+    <BoardDialog name="getting-started" width={560} focus={(panel) => panel} onClose={leave}>
       <VxsDialogHeader
         title={ctx.t("vxs.gettingStarted.title")}
         description={
@@ -197,7 +200,7 @@ function GettingStarted(props: OverlayProps) {
           <For each={SPOTS}>
             {(spot) => (
               <div role="listitem" data-part="where">
-                <span data-part="what">{spotTitle(ctx, spot)}</span>
+                <span data-part="what">{spotTitle(ctx, spot, panes())}</span>
                 <span data-part="place">{spotPlace(ctx, spot)}</span>
               </div>
             )}

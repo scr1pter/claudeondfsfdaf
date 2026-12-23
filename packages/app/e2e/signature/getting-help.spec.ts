@@ -1,0 +1,646 @@
+// Getting started, the Help drawer, Send feedback, release notes and the restart-to-update question (U36): every
+// control by mouse and by keyboard, where the focus goes and comes back to, and the first start against the quick tour.
+// Nothing leaves this machine: reports and questions are answered here, and every other host is refused.
+// Run: bunx playwright test e2e/signature/getting-help.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { installScenario, WARN_TITLE } from "../tools/signature-scenarios/base"
+import scenario, { NOTES, routeNotes } from "../tools/signature-scenarios/getting-help"
+import { seedSignature } from "./flag"
+
+const FLAGS_KEY = "vector.onboarding.v1"
+const SAMPLE_KEY = "vector.signature.sample.v1"
+const NOTES_KEY = "highlights.v1"
+const TASK = "Look through this repository and explain how it is organised. Don’t change any files."
+
+type Input = {
+  on?: boolean
+  route?: "session" | "home"
+  /** Onboarding flags as saved. The model step and the open repository are done, the first task is not. */
+  flags?: Record<string, unknown>
+  /** An update waits, with this many agents at work. */
+  agents?: 0 | 3
+  /** The release notes the changelog has, for a window that an older version opened last. */
+  notes?: readonly Record<string, unknown>[]
+  /** No repository was ever opened. */
+  empty?: boolean
+  before?: (page: Page) => Promise<unknown>
+}
+
+async function open(page: Page, input: Input = {}) {
+  const setup = scenario(input.agents === 3 ? { agents: 3 } : {})
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page
+    .context()
+    .route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => route.abort())
+  await installScenario(
+    page,
+    input.agents === 0 ? { ...setup, mock: { ...setup.mock, sessionStatus: {} } } : setup,
+    test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+  )
+  if (input.notes) await routeNotes(page, input.notes)
+  await input.before?.(page)
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: {
+      ...setup.storage,
+      ...(input.empty ? { "vector.global.dat:server": JSON.stringify({ projects: { local: [] } }) } : {}),
+      ...(input.notes ? { [NOTES_KEY]: JSON.stringify({ version: "0.0.1" }) } : {}),
+      ...(input.agents === undefined ? {} : { [SAMPLE_KEY]: JSON.stringify({ update: { version: "2.0.1" } }) }),
+      [FLAGS_KEY]: JSON.stringify(input.flags ?? { tour: true, providerVerified: true }),
+    },
+  })
+  await page.goto(setup.paths[input.route ?? "session"])
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page.locator(input.on === false ? "[data-vector-shell]" : '[data-vxs-part="sidebar-footer"]')).toBeVisible()
+}
+
+const verbs = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"]')
+const moreButton = (page: Page) => verbs(page).getByRole("button", { name: "More" })
+const helpButton = (page: Page) => page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true })
+const starting = (page: Page) => page.getByRole("dialog", { name: "Getting started" })
+const help = (page: Page) => page.getByRole("dialog", { name: "Help", exact: true })
+const feedback = (page: Page) => page.locator('[data-vxs-dialog="feedback"]')
+const notes = (page: Page) => page.locator('[data-vxs-dialog="release-notes"]')
+const update = (page: Page) => page.locator('[data-vxs-dialog="update"]')
+const tour = (page: Page) => page.locator('[data-vxs-tour="welcome"]')
+const prompt = (page: Page) => page.locator('[data-vxs-prompt] [data-component="prompt-input"]')
+const press = (page: Page, key: string, times = 1) =>
+  Array.from({ length: times }).reduce<Promise<void>>((last) => last.then(() => page.keyboard.press(key)), Promise.resolve())
+const flags = (page: Page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), FLAGS_KEY)
+const inside = (surface: Locator) => surface.evaluate((node) => node.contains(document.activeElement))
+const mod = (page: Page) => page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+
+async function openStarting(page: Page) {
+  await moreButton(page).click()
+  await page.getByRole("menuitem", { name: /^Getting started/ }).click()
+  await expect(starting(page)).toBeVisible()
+}
+
+async function fromHelp(page: Page, name: string) {
+  await helpButton(page).click()
+  await page.getByRole("menuitem", { name, exact: true }).click()
+}
+
+async function openHelp(page: Page) {
+  await fromHelp(page, "Docs")
+  await expect(help(page).getByRole("textbox", { name: "Ask about Vector" })).toBeFocused()
+}
+
+/** Loads the page again with what the app saved: the seed would write the first values once more. */
+async function reload(page: Page) {
+  const kept = await page.evaluate(
+    (keys) => keys.map((key) => [key, localStorage.getItem(key)] as const),
+    [FLAGS_KEY, NOTES_KEY, "settings.v3"],
+  )
+  await page.addInitScript((list) => list.forEach(([key, value]) => value && localStorage.setItem(key, value)), kept)
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page.locator('[data-vxs-part="sidebar-footer"]')).toBeVisible()
+}
+
+/** Long enough for something that should not come: a first start waits 600 ms, the notes 500. */
+const wait = (page: Page) => page.waitForTimeout(1_500)
+
+test.describe("Getting started", () => {
+  test("shows the steps as they stand and where things are", async ({ page }) => {
+    await open(page)
+    await moreButton(page).click()
+    await expect(page.getByRole("menuitem", { name: /^Getting started/ })).toContainText("2/3")
+    await page.keyboard.press("Escape")
+    await openStarting(page)
+    const dialog = starting(page)
+    await expect(dialog).toHaveAttribute("aria-modal", "true")
+    await expect(dialog).toContainText("2 of 3 first steps. Vector checks these off as you do them.")
+    await expect(dialog.getByRole("progressbar", { name: "First steps done" })).toHaveAttribute("aria-valuetext", "2 of 3")
+    const steps = dialog.getByRole("list", { name: "First steps" }).getByRole("listitem")
+    await expect(steps).toHaveCount(3)
+    await expect(steps.nth(0)).toContainText("Done: Connect a model")
+    await expect(steps.nth(1)).toContainText("Done: Open a repository")
+    await expect(steps.nth(1)).toContainText("vector is open.")
+    await expect(steps.nth(2)).toContainText("To do: Try a safe first task")
+    const places = dialog.getByRole("list", { name: "Where things are" }).getByRole("listitem")
+    await expect(places).toHaveCount(11)
+    // Places the redesign retired, and words the app does not use.
+    await expect(dialog).not.toContainText(/deploy|vector cloud|\bprojects?\b|\bteam\b/i)
+  })
+
+  test("Close, Escape and the scrim leave it, and the focus goes back to More", async ({ page }) => {
+    await open(page)
+    for (const leave of [
+      () => starting(page).getByRole("button", { name: "Close Getting started" }).click(),
+      () => page.keyboard.press("Escape"),
+      () => page.mouse.click(20, 450),
+    ]) {
+      await openStarting(page)
+      await expect(starting(page)).toBeFocused()
+      await leave()
+      await expect(starting(page)).toHaveCount(0)
+      await expect(moreButton(page)).toBeFocused()
+    }
+  })
+
+  test("the keyboard opens it, stays inside, and no shortcut of the app works behind it", async ({ page }) => {
+    await open(page)
+    await moreButton(page).focus()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("menu")).toBeVisible()
+    await page.keyboard.press("End")
+    await expect(page.getByRole("menuitem", { name: /^Getting started/ })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(starting(page)).toBeFocused()
+    await press(page, "Tab")
+    await expect(starting(page).getByRole("button", { name: "Close Getting started" })).toBeFocused()
+    await press(page, "Tab")
+    await expect(starting(page).getByRole("button", { name: "Try it" })).toBeFocused()
+    await press(page, "Tab")
+    await expect(starting(page).getByRole("button", { name: "Take the tour" })).toBeFocused()
+    await press(page, "Tab")
+    await expect(starting(page).getByRole("button", { name: "Hide Getting started" })).toBeFocused()
+    for (const key of ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
+      await press(page, key)
+      expect(await inside(starting(page))).toBe(true)
+    }
+    await page.keyboard.press(`${await mod(page)}+k`)
+    await page.keyboard.type("hello")
+    await expect(page.getByRole("dialog")).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(starting(page)).toHaveCount(0)
+    await expect(prompt(page)).toHaveText("")
+    // And they work again.
+    await page.keyboard.press(`${await mod(page)}+k`)
+    await expect(page.getByPlaceholder("Search files, commands, and sessions")).toBeVisible()
+  })
+
+  test("Try it puts the first task in a new message box and leaves an unsent message alone", async ({ page }) => {
+    await open(page)
+    const before = page.url()
+    await prompt(page).click()
+    await page.keyboard.type("half a thought")
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Try it" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    await expect(page).toHaveURL(/\/new-session/)
+    await expect(prompt(page)).toHaveText(TASK)
+    await expect(prompt(page)).toBeFocused()
+    await page.goBack()
+    await expect(page).toHaveURL(before)
+    await expect(prompt(page)).toHaveText("half a thought")
+  })
+
+  test("Take the tour starts the redesign's tour from its first card", async ({ page }) => {
+    await open(page)
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Take the tour" }).focus()
+    await page.keyboard.press("Enter")
+    await expect(tour(page)).toBeVisible()
+    await expect(starting(page)).toHaveCount(0)
+    await expect(page.locator(".vtour, [data-vector-tour]")).toHaveCount(0)
+    await expect(tour(page).getByRole("button", { name: "Start" })).toBeFocused()
+  })
+
+  test("Hide takes it out of More for good and says how to get the tour back", async ({ page }) => {
+    await open(page)
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Hide Getting started" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    await expect(page.getByText("Getting started is hidden. Help › Take the tour still works.")).toBeVisible()
+    expect(await flags(page)).toMatchObject({ dismissed: true })
+    await reload(page)
+    await moreButton(page).click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: /^Getting started/ })).toHaveCount(0)
+  })
+
+  test("a finished first task leaves nothing to do", async ({ page }) => {
+    await open(page, { flags: { tour: true, providerVerified: true, taskCompleted: true } })
+    await moreButton(page).click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: /^Getting started/ })).toHaveCount(0)
+  })
+
+  test("without a repository the second step opens one", async ({ page }) => {
+    await open(page, { route: "home", empty: true, flags: { tour: true, providerVerified: true } })
+    await openStarting(page)
+    const steps = starting(page).getByRole("list", { name: "First steps" }).getByRole("listitem")
+    await expect(steps.nth(1)).toContainText("To do: Open a repository")
+    // The task needs a repository to run in.
+    await expect(steps.nth(2).getByRole("button")).toHaveCount(0)
+    await steps.nth(1).getByRole("button", { name: "Open a folder…" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    await expect(page.getByRole("dialog")).toBeVisible()
+  })
+
+  test("without a model the first step leads to the providers, and to models you host", async ({ page }) => {
+    const none = async (target: Page) => {
+      await target.route(/\/provider(?:\?|$)/, (route) =>
+        route.fulfill({
+          json: { all: [], connected: [], default: {} },
+          headers: { "access-control-allow-origin": "*" },
+        }),
+      )
+    }
+    await open(page, { flags: { tour: true }, before: none })
+    await openStarting(page)
+    const steps = starting(page).getByRole("list", { name: "First steps" }).getByRole("listitem")
+    await expect(steps.nth(0)).toContainText("To do: Connect a model")
+    await steps.nth(1).getByRole("button", { name: "Set up" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    const wizard = page.getByRole("dialog")
+    await expect(wizard).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(wizard).toHaveCount(0)
+    await openStarting(page)
+    await steps.nth(0).getByRole("button", { name: "Use my own API key" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    await expect(page.getByText("Providers", { exact: true }).first()).toBeVisible()
+  })
+})
+
+test.describe("a first start", () => {
+  test("opens Getting started on Home once, and it stays in More", async ({ page }) => {
+    await open(page, { route: "home", flags: { providerVerified: true } })
+    await expect(starting(page)).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(starting(page)).toHaveCount(0)
+    await reload(page)
+    await wait(page)
+    await expect(starting(page)).toHaveCount(0)
+    await openStarting(page)
+  })
+
+  for (const flag of ["tour", "dismissed", "taskCompleted"])
+    test(`stays closed for someone who is past it (${flag})`, async ({ page }) => {
+      await open(page, { route: "home", flags: { [flag]: true } })
+      await wait(page)
+      await expect(starting(page)).toHaveCount(0)
+    })
+
+  test("stays closed over a session", async ({ page }) => {
+    await open(page, { flags: {} })
+    await wait(page)
+    await expect(starting(page)).toHaveCount(0)
+  })
+
+  test("waits for the tour, and comes when that is over", async ({ page }) => {
+    // Holds the 600 ms timers until the tour is up, however fast this machine is.
+    await open(page, {
+      route: "home",
+      flags: { providerVerified: true },
+      before: (target) =>
+        target.addInitScript(() => {
+          const real = window.setTimeout.bind(window)
+          const held: (() => void)[] = []
+          const hold = (run: TimerHandler, delay?: number, ...rest: unknown[]) => {
+            if (delay !== 600 || typeof run !== "function") return real(run, delay, ...rest)
+            held.push(() => run(...rest))
+            return 0
+          }
+          Object.assign(window, { setTimeout: hold, dueNow: () => held.splice(0).forEach((run) => run()) })
+        }),
+    })
+    await fromHelp(page, "Take the tour")
+    await expect(tour(page)).toBeVisible()
+    await page.evaluate(() => (window as unknown as { dueNow(): void }).dueNow())
+    await wait(page)
+    await expect(tour(page)).toBeVisible()
+    await expect(starting(page)).toHaveCount(0)
+    await tour(page).getByRole("button", { name: "Skip" }).click()
+    await expect(tour(page)).toHaveCount(0)
+    await expect(starting(page)).toBeVisible()
+  })
+})
+
+test.describe("the Help drawer", () => {
+  test("opens beside the session, keeps the app in use, and gives the focus back", async ({ page }) => {
+    await open(page)
+    await openHelp(page)
+    await expect(help(page)).toContainText("Answers only from Vector’s documentation")
+    await expect(page.locator('[data-vxs="scrim"]')).toHaveCount(0)
+    await prompt(page).click({ position: { x: 20, y: 8 } })
+    await page.keyboard.type("still here")
+    await expect(prompt(page)).toHaveText("still here")
+    await expect(help(page)).toBeVisible()
+    await help(page).getByRole("button", { name: "Close help" }).click()
+    await expect(help(page)).toHaveCount(0)
+    await expect(prompt(page)).toBeFocused()
+
+    await openHelp(page)
+    await page.keyboard.press("Escape")
+    await expect(help(page)).toHaveCount(0)
+    await expect(helpButton(page)).toBeFocused()
+  })
+
+  test("asks the assistant with what the documentation says, by keyboard and by a suggestion", async ({ page }) => {
+    const asked: { messages: { role: string; content: string }[]; context: string }[] = []
+    await page.route("**/api/help/chat", async (route) => {
+      asked.push(route.request().postDataJSON())
+      await route.fulfill({ json: { reply: `Answer ${asked.length}` } })
+    })
+    await open(page)
+    await openHelp(page)
+    const field = help(page).getByRole("textbox", { name: "Ask about Vector" })
+    const send = help(page).getByRole("button", { name: "Ask", exact: true })
+    await expect(send).toBeDisabled()
+    await page.keyboard.press("Enter")
+    expect(asked).toHaveLength(0)
+    await help(page).getByRole("button", { name: "Where is the code editor?" }).click()
+    const log = help(page).getByRole("log", { name: "Conversation" })
+    await expect(log).toContainText("Where is the code editor?")
+    await expect(log).toContainText("Answer 1")
+    await expect(field).toBeFocused()
+    // The place as this version draws it, not as today's window does.
+    expect(asked[0]!.context).toContain("The Agent | Editor switch at the top of the sidebar")
+    expect(asked[0]!.context).not.toMatch(/deploy|vector cloud/i)
+    await page.keyboard.type("And the terminal?")
+    await page.keyboard.press("Shift+Enter")
+    expect(asked).toHaveLength(1)
+    await page.keyboard.press("Backspace")
+    await page.keyboard.press("Enter")
+    await expect(log).toContainText("Answer 2")
+    await expect(field).toHaveValue("")
+    expect(asked[1]!.messages).toEqual([
+      { role: "user", content: "Where is the code editor?" },
+      { role: "assistant", content: "Answer 1" },
+      { role: "user", content: "And the terminal?" },
+    ])
+    await field.fill("One more")
+    await send.click()
+    await expect(log).toContainText("Answer 3")
+
+    // The conversation is still there the next time.
+    await page.keyboard.press("Escape")
+    await expect(help(page)).toHaveCount(0)
+    await openHelp(page)
+    await expect(log).toContainText("Answer 3")
+  })
+
+  test("says why a question has no answer", async ({ page }) => {
+    await page.route("**/api/help/chat", (route) =>
+      route.fulfill({ status: 503, json: { error: { message: "The assistant is resting." } } }),
+    )
+    await open(page)
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("alert")).toHaveText("The assistant is resting.")
+    await expect(help(page).getByRole("log")).toContainText("Where is Settings?")
+  })
+
+  test("the documentation opens by keyboard, one entry at a time, and links to the site", async ({ page }) => {
+    // Notes the address in place of opening it: no test reaches a real site.
+    await open(page, {
+      before: (target) =>
+        target.addInitScript(() => {
+          const opened: string[] = []
+          Object.assign(window, { opened, open: (url: string) => void opened.push(url) })
+        }),
+    })
+    await openHelp(page)
+    await help(page).getByRole("tab", { name: "Assistant" }).focus()
+    await page.keyboard.press("ArrowRight")
+    await expect(help(page).getByRole("tab", { name: "Documentation" })).toHaveAttribute("aria-selected", "true")
+    const entry = (name: RegExp) => help(page).getByRole("button", { name })
+    await entry(/^New session/).focus()
+    await page.keyboard.press("Enter")
+    await expect(entry(/^New session/)).toHaveAttribute("aria-expanded", "true")
+    await expect(help(page)).toContainText("Sidebar › New session, or ⌘N")
+    await entry(/^Terminal/).click()
+    await expect(entry(/^Terminal/)).toHaveAttribute("aria-expanded", "true")
+    await expect(entry(/^New session/)).toHaveAttribute("aria-expanded", "false")
+    await entry(/^Terminal/).click()
+    await expect(entry(/^Terminal/)).toHaveAttribute("aria-expanded", "false")
+    await expect(help(page).getByRole("button", { name: /Deploy|Vector Cloud/ })).toHaveCount(0)
+    await help(page).getByRole("button", { name: "Open the docs site" }).click()
+    expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
+      "https://vectordev.ai/docs",
+    ])
+  })
+
+  test("Withdraw takes the free-model acceptance back", async ({ page }) => {
+    await open(page)
+    const sent: unknown[] = []
+    await page.route(/\/provider\/free-models\/consent(?:\?|$)/, (route) => {
+      if (route.request().method() === "GET") return route.fallback()
+      if (route.request().method() !== "OPTIONS") sent.push(route.request().postDataJSON())
+      return route.fallback()
+    })
+    await openHelp(page)
+    const card = help(page).getByRole("region", { name: "Free models inside of Vector" })
+    await expect(card).toContainText("Training notice accepted")
+    await card.getByRole("button", { name: "Withdraw" }).focus()
+    await page.keyboard.press("Enter")
+    await expect(card).toContainText("Vector asks again before a model that may train gets your prompts.")
+    await expect(card.getByRole("button", { name: "Withdraw" })).toHaveCount(0)
+    expect(sent).toEqual([{ training: false }])
+    expect(await inside(help(page))).toBe(true)
+  })
+})
+
+test.describe("Send feedback", () => {
+  test("sends the text alone, says so, and gives the focus back", async ({ page }) => {
+    const reports: unknown[] = []
+    await page.route("**/api/support/bug-report", (route) => {
+      reports.push(route.request().postDataJSON())
+      return route.fulfill({ json: { delivered: true } })
+    })
+    await open(page)
+    await fromHelp(page, "Send feedback")
+    const field = feedback(page).getByRole("textbox", { name: "Bug report" })
+    const send = feedback(page).getByRole("button", { name: "Send report" })
+    await expect(field).toBeFocused()
+    await expect(feedback(page)).toHaveAccessibleName("Report a bug")
+    // This build adds nothing and keeps no number, so it does not say that it does.
+    await expect(feedback(page)).not.toContainText(/version|Settings › Account/)
+    await expect(send).toBeDisabled()
+    await page.keyboard.type("  The list jumps.  ")
+    await press(page, "Tab", 2)
+    await expect(send).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(feedback(page)).toContainText("Thanks — report sent")
+    expect(reports).toEqual([{ message: "The list jumps." }])
+    await expect(feedback(page).getByRole("button", { name: "Done" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(feedback(page)).toHaveCount(0)
+    await expect(helpButton(page)).toBeFocused()
+    expect(reports).toHaveLength(1)
+  })
+
+  test("keeps the text when the report could not go, and waits for the answer", async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    const reports: unknown[] = []
+    await page.route("**/api/support/bug-report", async (route) => {
+      reports.push(route.request().postDataJSON())
+      if (reports.length > 1) return route.fulfill({ json: { delivered: true } })
+      await gate.promise
+      return route.fulfill({ status: 503, json: { error: { message: "Support is away." } } })
+    })
+    await open(page)
+    await fromHelp(page, "Send feedback")
+    const field = feedback(page).getByRole("textbox", { name: "Bug report" })
+    await field.fill("It broke")
+    await feedback(page).getByRole("button", { name: "Send report" }).click()
+    await expect(feedback(page).getByRole("button", { name: "Sending…" })).toBeDisabled()
+    await page.keyboard.press("Escape")
+    await expect(feedback(page)).toBeVisible()
+    gate.resolve()
+    await expect(feedback(page).getByRole("alert")).toHaveText("Support is away.")
+    await expect(field).toHaveValue("It broke")
+    await expect(field).toBeFocused()
+    await feedback(page).getByRole("button", { name: "Send report" }).click()
+    await expect(feedback(page)).toContainText("Thanks — report sent")
+    expect(reports).toEqual([{ message: "It broke" }, { message: "It broke" }])
+  })
+
+  test("the desktop app sends it its own way and says what it adds", async ({ page }) => {
+    const web: string[] = []
+    await page.route("**/api/support/bug-report", (route) => {
+      web.push(route.request().url())
+      return route.abort()
+    })
+    await open(page, {
+      before: (target) =>
+        target.addInitScript(() => {
+          const reports: unknown[] = []
+          const reportBug = async (input: unknown) => {
+            reports.push(input)
+            return { delivered: true, tracked: true }
+          }
+          Object.assign(window, { reports, api: { reportBug } })
+        }),
+    })
+    await fromHelp(page, "Send feedback")
+    await expect(feedback(page)).toContainText("Vector adds its version, its platform and, when you are signed in, your account.")
+    await expect(feedback(page)).toContainText("Settings › Account shows what becomes of your report.")
+    await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("From the desktop")
+    await feedback(page).getByRole("button", { name: "Send report" }).click()
+    await expect(feedback(page)).toContainText("Settings › Account shows what becomes of it.")
+    expect(await page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toEqual([
+      { message: "From the desktop" },
+    ])
+    expect(web).toEqual([])
+  })
+
+  test("Cancel, Close and Escape send nothing", async ({ page }) => {
+    const reports: string[] = []
+    await page.route("**/api/support/bug-report", (route) => {
+      reports.push(route.request().url())
+      return route.abort()
+    })
+    await open(page)
+    for (const leave of [
+      () => feedback(page).getByRole("button", { name: "Cancel" }).click(),
+      () => feedback(page).getByRole("button", { name: "Close Report a bug" }).click(),
+      () => page.keyboard.press("Escape"),
+    ]) {
+      await fromHelp(page, "Send feedback")
+      await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("Never mind")
+      await leave()
+      await expect(feedback(page)).toHaveCount(0)
+      await expect(helpButton(page)).toBeFocused()
+    }
+    expect(reports).toEqual([])
+  })
+})
+
+test.describe("release notes", () => {
+  test("open after an update, page by mouse and arrows, and show once", async ({ page }) => {
+    await open(page, { notes: NOTES })
+    const dialog = notes(page)
+    await expect(dialog).toHaveAccessibleName(NOTES[0]!.title)
+    await expect(dialog.getByRole("button", { name: "Next" })).toBeFocused()
+    await expect(dialog.getByRole("img", { name: "Release preview: the new sidebar" })).toBeVisible()
+    await expect(dialog).toContainText("1 / 3")
+    await expect(dialog.getByRole("button", { name: "Back" })).toHaveCount(0)
+    await page.keyboard.press("Enter")
+    await expect(dialog).toContainText(NOTES[1]!.title)
+    await expect(dialog.getByRole("img", { name: "Release preview: the More menu" })).toBeVisible()
+    await page.keyboard.press("ArrowRight")
+    await expect(dialog).toContainText("3 / 3")
+    await expect(dialog.getByRole("img", { name: "Release preview: the Codium ring" })).toBeVisible()
+    await page.keyboard.press("ArrowRight")
+    await expect(dialog).toContainText("3 / 3")
+    await page.keyboard.press("ArrowLeft")
+    await dialog.getByRole("button", { name: "Back" }).click()
+    await expect(dialog).toContainText("1 / 3")
+    await expect(dialog.getByRole("button", { name: "Next" })).toBeFocused()
+    await press(page, "Enter", 2)
+    await dialog.getByRole("button", { name: "Get started" }).click()
+    await expect(dialog).toHaveCount(0)
+    await reload(page)
+    await wait(page)
+    await expect(dialog).toHaveCount(0)
+  })
+
+  test("Don’t show these in the future is kept", async ({ page }) => {
+    await open(page, { notes: NOTES })
+    await notes(page).getByRole("button", { name: "Don’t show these in the future" }).click()
+    await expect(notes(page)).toHaveCount(0)
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("settings.v3") ?? "{}").general?.releaseNotes))
+      .toBe(false)
+  })
+
+  test("Close and Escape leave them, and a note’s own picture fills the band", async ({ page }) => {
+    const picture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')}`
+    await open(page, {
+      notes: [{ title: "Faster start", description: "Vector opens sooner.", media: { type: "image", src: picture } }],
+    })
+    await expect(notes(page).getByRole("img", { name: "Faster start" })).toBeVisible()
+    await expect(notes(page)).not.toContainText("1 / 1")
+    await page.keyboard.press("Escape")
+    await expect(notes(page)).toHaveCount(0)
+  })
+})
+
+test.describe("restart to update", () => {
+  test("asks first while agents work; Later keeps them and the focus goes back", async ({ page }) => {
+    await open(page, { agents: 3 })
+    const button = page.locator("[data-vector-update]")
+    await button.click()
+    const dialog = page.getByRole("alertdialog", { name: "Restart to update to Vector 2.0.1?" })
+    await expect(dialog).toHaveAccessibleDescription("3 agents in the workspace are still running and will stop.")
+    await expect(dialog.getByRole("button", { name: "Later" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(dialog).toHaveCount(0)
+    await expect(button).toBeFocused()
+    await button.click()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(button).toBeFocused()
+    await button.click()
+    await press(page, "Tab")
+    await expect(dialog.getByRole("button", { name: "Restart now" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(dialog).toHaveCount(0)
+  })
+
+  test("asks nothing with no agent at work", async ({ page }) => {
+    await open(page, { agents: 0 })
+    await page.locator("[data-vector-update]").click()
+    await wait(page)
+    await expect(update(page)).toHaveCount(0)
+  })
+})
+
+test.describe("with the switch off", () => {
+  test("a first start opens today's checklist", async ({ page }) => {
+    await open(page, { on: false, route: "home", flags: {} })
+    await expect(page.getByRole("button", { name: "Close getting started", exact: true })).toBeVisible()
+    await expect(page.locator("[data-vxs-dialog], [data-vxs-help]")).toHaveCount(0)
+  })
+
+  test("an update opens today's notes", async ({ page }) => {
+    await open(page, { on: false, notes: NOTES })
+    await expect(page.getByRole("dialog")).toContainText(NOTES[0]!.title)
+    await expect(page.locator("[data-vxs-dialog], [data-vxs-help]")).toHaveCount(0)
+  })
+})
+
+test("a session behind the drawer keeps its title and its size", async ({ page }) => {
+  await open(page)
+  const chat = page.locator("[data-vector-session-conversation]")
+  const width = await chat.evaluate((node) => (node as HTMLElement).offsetWidth)
+  await openHelp(page)
+  await expect(page.getByText(WARN_TITLE, { exact: true }).first()).toBeAttached()
+  expect(await chat.evaluate((node) => (node as HTMLElement).offsetWidth)).toBe(width)
+})

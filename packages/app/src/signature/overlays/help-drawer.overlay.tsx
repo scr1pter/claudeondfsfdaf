@@ -3,12 +3,12 @@
 // their limits are today's (features/help).
 import { Tabs } from "@kobalte/core/tabs"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js"
 import { usePlatform } from "@/context/platform"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
-import { hideBrowserPages, returnFocus } from "../screens/dialogs/borrow"
+import { hideBrowserPages, returnFocus, takeFocus } from "../screens/dialogs/borrow"
 import { askHelp, conversation, setHelpDraft } from "../screens/help-drawer/conversation"
 import { contextFor, drawerDocs } from "../screens/help-drawer/docs"
 import { FreeModels } from "../screens/help-drawer/free-models"
@@ -27,6 +27,7 @@ function HelpDrawer(props: OverlayProps) {
   let field: HTMLTextAreaElement | undefined
   let scroller: HTMLDivElement | undefined
   returnFocus(() => drawer)
+  takeFocus(() => field)
   hideBrowserPages()
 
   const ask = (question: string) => {
@@ -41,8 +42,6 @@ function HelpDrawer(props: OverlayProps) {
     field?.focus({ preventScroll: true })
   }
 
-  // After the Help menu has given the focus back to its button.
-  onMount(() => setTimeout(() => field?.focus({ preventScroll: true })))
   createEffect(
     on([() => conversation.turns.length, () => conversation.busy, () => conversation.error], () => {
       if (scroller && conversation.turns.length > 0) scroller.scrollTop = scroller.scrollHeight
