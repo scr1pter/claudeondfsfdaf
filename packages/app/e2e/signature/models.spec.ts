@@ -18,7 +18,9 @@ async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await page.clock.setFixedTime(new Date(NOW))
   await installScenario(page, scenario, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  const sidebar = seed.sidebar && { [SIDEBAR_KEY]: JSON.stringify({ ...JSON.parse(scenario.storage[SIDEBAR_KEY] ?? "{}"), width: seed.sidebar }) }
+  const sidebar = seed.sidebar && {
+    [SIDEBAR_KEY]: JSON.stringify({ ...JSON.parse(scenario.storage[SIDEBAR_KEY] ?? "{}"), width: seed.sidebar }),
+  }
   await seedSignature(page, { on: seed.on, storage: { ...scenario.storage, ...sidebar } })
   await page.goto(scenario.paths[seed.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -32,9 +34,7 @@ const headOf = (picker: Locator, id: string) => picker.locator(`[data-slot="head
 const lines = (picker: Locator) =>
   picker
     .locator('[data-slot="list"] :is([data-slot="caption"], [data-slot="head"], [data-slot="row"], [data-slot="more"])')
-    .evaluateAll((all) =>
-      all.map((row) => (row.querySelector('[data-slot="name"]') ?? row).textContent!.trim()),
-    )
+    .evaluateAll((all) => all.map((row) => (row.querySelector('[data-slot="name"]') ?? row).textContent!.trim()))
 /** The highlighted row, read the way a screen reader does: through the search's aria-activedescendant. */
 const active = (picker: Locator) =>
   searchOf(picker).evaluate((input) =>
@@ -43,7 +43,9 @@ const active = (picker: Locator) =>
 
 /** A web build has no billing window: the plans are a page of the site, answered here so no real host is asked. */
 async function expectPlans(page: Page, press: () => Promise<void>) {
-  await page.context().route(ModelPlanStatus.MANAGE_URL, (route) => route.fulfill({ contentType: "text/html", body: "Plans" }))
+  await page
+    .context()
+    .route(ModelPlanStatus.MANAGE_URL, (route) => route.fulfill({ contentType: "text/html", body: "Plans" }))
   const popup = page.waitForEvent("popup")
   await press()
   const plans = await popup
@@ -97,7 +99,9 @@ test("flag on: the picker lists the current model, the last used and Codium, wit
   await expect(picker).not.toContainText(/\$|token/i)
   const said = await picker
     .locator("[title], [aria-label]")
-    .evaluateAll((all) => all.flatMap((node) => [node.getAttribute("title") ?? "", node.getAttribute("aria-label") ?? ""]))
+    .evaluateAll((all) =>
+      all.flatMap((node) => [node.getAttribute("title") ?? "", node.getAttribute("aria-label") ?? ""]),
+    )
   expect(said.filter((text) => /\$|token/i.test(text))).toEqual([])
   expect(said.some((text) => text.split("\n").includes("200k context"))).toBe(true)
 
@@ -110,8 +114,8 @@ test("flag on: the picker lists the current model, the last used and Codium, wit
   expect(Math.abs(at.left - chip.left)).toBeLessThan(0.1)
   expect(Math.round(box.top - at.bottom)).toBe(8)
   // Nothing in it is drawn with the old sheets' geometricPrecision (a pixel higher than the board).
-  const rendering = await picker.evaluate((el) =>
-    [el, ...el.querySelectorAll("*")].filter((node) => getComputedStyle(node).textRendering !== "auto").length,
+  const rendering = await picker.evaluate(
+    (el) => [el, ...el.querySelectorAll("*")].filter((node) => getComputedStyle(node).textRendering !== "auto").length,
   )
   expect(rendering).toBe(0)
 })
@@ -371,7 +375,13 @@ test("flag on: with zero data retention on, the models it refuses are a closed g
 }) => {
   await open(page, {
     zdr: [
-      { providerID: "vector", modelID: "openrouter/free", name: "Auto (free)", status: "not-available", refusal: "free-model" },
+      {
+        providerID: "vector",
+        modelID: "openrouter/free",
+        name: "Auto (free)",
+        status: "not-available",
+        refusal: "free-model",
+      },
       {
         providerID: "anthropic",
         modelID: "claude-sonnet-5-5",
@@ -504,7 +514,15 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
 
 test("flag on: the agent launcher's list opens over it, also with something off in Vector Local", async ({ page }) => {
   await page.addInitScript(() => {
-    const agent = { id: "claude-code", name: "Claude Code", cli: "claude", tier: "chat", state: "ready", installed: true, signedIn: true }
+    const agent = {
+      id: "claude-code",
+      name: "Claude Code",
+      cli: "claude",
+      tier: "chat",
+      state: "ready",
+      installed: true,
+      signedIn: true,
+    }
     Object.defineProperty(window, "api", {
       configurable: true,
       value: {
@@ -591,7 +609,9 @@ test("flag on: in Settings, Escape closes the picker and leaves Settings open", 
 })
 
 for (const width of [228, 460])
-  test(`flag on: the picker stays inside the window and keeps its rows with a ${width} px sidebar`, async ({ page }) => {
+  test(`flag on: the picker stays inside the window and keeps its rows with a ${width} px sidebar`, async ({
+    page,
+  }) => {
     await open(page, {}, { width: 900, height: 620, sidebar: width })
     const picker = await openPicker(page)
     const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
@@ -624,7 +644,9 @@ test("flag on: on the New session page the picker opens above the box, and below
   await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
 })
 
-test("flag on: the Codium ring stays beside a local model, and an account without a plan has none", async ({ page }) => {
+test("flag on: the Codium ring stays beside a local model, and an account without a plan has none", async ({
+  page,
+}) => {
   await open(page, { local: true })
   await expect(chipOf(page)).toContainText("coder-medium")
   await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()

@@ -64,7 +64,12 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   }
   // The composer's chip is the one that "Choose model" opens: its host holds the open state.
   const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
-  onCleanup(registerModelPickerOpener(() => change(true), () => chip() && !!trigger()?.isConnected))
+  onCleanup(
+    registerModelPickerOpener(
+      () => change(true),
+      () => chip() && !!trigger()?.isConnected,
+    ),
+  )
   return (
     <VxsPopover
       open={open()}
@@ -103,7 +108,10 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
           data-dialog-keys="capture"
           width={WIDTH}
           aria-label={language.t("vxs.models.title")}
-          style={{ "margin-left": `${nudge()}px`, "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined) }}
+          style={{
+            "margin-left": `${nudge()}px`,
+            "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined),
+          }}
           onCloseAutoFocus={() => {
             // The focus is back on the trigger first, so whatever comes next has a place to return it to.
             const run = after.run

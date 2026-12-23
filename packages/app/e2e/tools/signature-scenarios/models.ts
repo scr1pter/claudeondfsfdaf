@@ -197,7 +197,10 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
             ),
             info:
               item.info.role === "user"
-                ? { ...item.info, model: { ...current, ...(account === "free" || options.local ? {} : { variant: "medium" }) } }
+                ? {
+                    ...item.info,
+                    model: { ...current, ...(account === "free" || options.local ? {} : { variant: "medium" }) },
+                  }
                 : { ...item.info, ...current },
           })),
         }

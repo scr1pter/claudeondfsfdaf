@@ -219,9 +219,7 @@ describe("the model picker's Not zero data retention group", () => {
 describe("a refusal code this app does not know, from a newer engine", () => {
   // As it comes over the wire: the types only list the codes this app was built with.
   const newer = (refusal: string): ZdrModel =>
-    JSON.parse(
-      JSON.stringify({ providerID: "acme", modelID: "one", name: "One", status: "not-available", refusal }),
-    )
+    JSON.parse(JSON.stringify({ providerID: "acme", modelID: "one", name: "One", status: "not-available", refusal }))
 
   test("the model stays refused, in plain words", () => {
     expect(pickerRows(status({ models: [newer("new-code")] }))).toEqual([
