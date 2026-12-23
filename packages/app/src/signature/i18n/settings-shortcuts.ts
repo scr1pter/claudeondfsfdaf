@@ -22,7 +22,6 @@ export const settingsShortcuts = {
   "vxs.settings.shortcuts.command.browser": "Browser",
   "vxs.settings.shortcuts.command.plan": "Plan",
   "vxs.settings.shortcuts.command.artifacts": "Artifacts",
-  "vxs.settings.shortcuts.command.simulator": "iOS Simulator",
   "vxs.settings.shortcuts.command.files": "Files",
   "vxs.settings.shortcuts.command.addFiles": "Add files",
   "vxs.settings.shortcuts.command.model": "Choose model",

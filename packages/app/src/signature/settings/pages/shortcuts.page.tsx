@@ -41,7 +41,6 @@ const BOARD = [
       ["panels.open.preview", "browser"],
       ["panels.open.plan", "plan"],
       ["panels.open.artifacts", "artifacts"],
-      ["panels.open.simulator", "simulator"],
     ],
   },
   {
