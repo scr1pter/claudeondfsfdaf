@@ -669,12 +669,17 @@ export default function Page() {
   // The visit whose older messages could not be read. Nothing asks for them again until the connection returns, the
   // person scrolls, or the session is opened again: whatever waits for them would ask without end.
   const [historyFailed, setHistoryFailed] = createSignal<string>()
+  const retryHistory = () => {
+    if (!historyFailed()) return
+    setHistoryFailed(undefined)
+    onHistoryScroll()
+  }
   const historyMore = () => historyFailed() !== sessionOwnership.key() && timeline.history.more()
   createEffect(
     on(
       () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
       (healthy, before) => {
-        if (healthy && before === false) setHistoryFailed(undefined)
+        if (healthy && before === false) retryHistory()
       },
     ),
   )
@@ -1029,7 +1034,7 @@ export default function Page() {
     if (nested && nested !== root) return
 
     // Once per gesture, not for each of its events.
-    if (!hasScrollGesture()) setHistoryFailed(undefined)
+    if (!hasScrollGesture()) retryHistory()
     setUi("scrollGesture", Date.now())
   }
 
@@ -1812,6 +1817,9 @@ export default function Page() {
     })
   }
   const onHistoryScroll = () => {
+    // The scrollbar marks no gesture: leaving the top is what lets coming back to it ask again. With a message link in
+    // the address the page scrolls by itself, which is not the person asking.
+    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash) setHistoryFailed(undefined)
     if (
       historyRequests.has(sessionOwnership.key()) ||
       historyLoading() ||
@@ -2102,18 +2110,22 @@ export default function Page() {
     },
   )
 
+  // The read's own "loading" ends a moment before its failure is noted, which is time enough to ask once more.
+  const [linkLoading, setLinkLoading] = createSignal(false)
   const { clearMessageHash, scrollToMessage } = useSessionHashScroll({
     sessionKey,
     sessionID: () => params.id,
     messagesReady,
     visibleUserMessages,
     historyMore,
-    historyLoading,
+    historyLoading: () => linkLoading() || historyLoading(),
     loadMore: async (sessionID) => {
       const owner = sessionOwnership.capture()
+      setLinkLoading(true)
       await sync()
         .session.history.loadMore(sessionID)
         .catch(() => setHistoryFailed(owner.key))
+        .finally(() => setLinkLoading(false))
     },
     currentMessageId: () => store.messageId,
     pendingMessage: () => ui.pendingMessage,

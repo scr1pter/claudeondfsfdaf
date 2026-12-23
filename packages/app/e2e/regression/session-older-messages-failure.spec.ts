@@ -23,7 +23,7 @@ function question(id: string, text: string, created: number) {
   }
 }
 
-async function open(page: Page, flag: boolean) {
+async function open(page: Page, flag: boolean, options: { recent?: number } = {}) {
   const setup = scenario()
   const server = { failing: true, asked: 0 }
   const errors: Error[] = []
@@ -31,7 +31,10 @@ async function open(page: Page, flag: boolean) {
   setup.mock.pageMessages = (id, _limit, before) => {
     if (id !== WARN_ID) return { items: [] }
     if (before) return { items: [question("msg_1", OLDER, Date.now() - 60_000)] }
-    return { items: [question("msg_2", RECENT, Date.now() - 30_000)], cursor: "older" }
+    const recent = Array.from({ length: options.recent ?? 1 }, (_, index) =>
+      question(`msg_2${String(index).padStart(3, "0")}`, index ? `Message ${index}` : RECENT, Date.now() - 30_000 + index),
+    )
+    return { items: recent, cursor: "older" }
   }
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -44,7 +47,8 @@ async function open(page: Page, flag: boolean) {
   await seedSignature(page, { on: flag, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page.getByText(RECENT, { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(options.recent ? `Message ${options.recent - 1}` : RECENT, { exact: true }).first()).toBeVisible()
+  if (options.recent) return { server, errors }
   await expect.poll(() => server.asked).toBeGreaterThan(0)
   return { server, errors }
 }
@@ -104,6 +108,49 @@ for (const flag of [false, true]) {
       const loaded = server.asked
       await settled(page)
       expect(server.asked).toBe(loaded)
+    })
+
+    test("a long conversation asks again at its top, by the wheel and by the scrollbar", async ({ page }) => {
+      const { server } = await open(page, flag, { recent: 60 })
+      const top = async () => {
+        await expect(async () => {
+          await page.mouse.wheel(0, -3000)
+          await expect(page.getByText(RECENT, { exact: true }).first()).toBeInViewport({ timeout: 500 })
+        }).toPass()
+      }
+      await page.getByText("Message 59", { exact: true }).first().hover()
+      await top()
+      await expect.poll(() => server.asked).toBeGreaterThan(0)
+      await page.waitForTimeout(400)
+      const first = server.asked
+      // Nothing is left to scroll, so only the wheel itself can say it.
+      await page.mouse.wheel(0, -200)
+      await expect.poll(() => server.asked).toBe(first + 1)
+      server.failing = false
+      // What the scrollbar's thumb does: the place changes and no gesture is seen.
+      const place = (value: number) =>
+        page
+          .getByText(RECENT, { exact: true })
+          .first()
+          .evaluate((node, value) => {
+            const boxes: Element[] = []
+            for (let box = node.parentElement; box; box = box.parentElement) boxes.push(box)
+            boxes.find((box) => box.scrollHeight > box.clientHeight + 200 && getComputedStyle(box).overflowY !== "visible")!.scrollTop =
+              value
+          }, value)
+      await page.waitForTimeout(400)
+      await place(400)
+      await settled(page)
+      await place(0)
+      await expect(page.getByText(OLDER, { exact: true }).first()).toBeAttached()
+    })
+
+    test("a link to a message that cannot be read asks once", async ({ page }) => {
+      const { server } = await open(page, flag, { recent: 60 })
+      await page.evaluate(() => (location.hash = "#message-msg_1"))
+      await expect.poll(() => server.asked).toBeGreaterThan(0)
+      await settled(page)
+      expect(server.asked).toBe(1)
     })
   })
 }
