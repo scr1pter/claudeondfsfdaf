@@ -1081,7 +1081,8 @@ export default function NewLayout(props: ParentProps) {
     if (!draftID) return ""
     const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
     if (!draft || draft.type !== "draft") return ""
-    return draft.worktree || draft.directory
+    // The worktree can be "create" (one that is made with the first message) or "main": no folder, so the draft's own.
+    return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draft.directory
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const coveredSessionID = () =>
