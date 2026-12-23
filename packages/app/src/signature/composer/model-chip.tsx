@@ -16,6 +16,8 @@ export function ModelChip(props: {
   onConnect?: () => void
   /** The hover line: "Choose model", with the free-model note when there is one. */
   title: string
+  /** A line under it: zero data retention, while it holds here. */
+  note?: string
   /** The "Choose model" shortcut. */
   keys: string
   selection: ModelSelectorModelState
@@ -37,7 +39,16 @@ export function ModelChip(props: {
     return props.glyph ? `${props.name} · ${props.title}` : props.title
   }
   return (
-    <VxsTooltip label={label()} keys={props.onConnect ? undefined : props.keys} placement="top">
+    <VxsTooltip
+      label={
+        <>
+          {label()}
+          <Show when={props.note}>{(note) => <span data-slot="zdr">{note()}</span>}</Show>
+        </>
+      }
+      keys={props.onConnect ? undefined : props.keys}
+      placement="top"
+    >
       <ModelSelectorPopoverV2
         model={props.selection}
         open={open()}
@@ -53,6 +64,7 @@ export function ModelChip(props: {
           "data-cc": props.glyph ? "" : undefined,
           "data-missing": props.missing ? "" : undefined,
           "aria-label": props.missing ? props.name : language.t("vxs.composer.model.aria", { name: props.name }),
+          "aria-description": props.note,
         }}
         onClose={props.onClose}
       >

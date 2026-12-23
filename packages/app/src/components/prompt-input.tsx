@@ -113,6 +113,7 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
+import { SignatureZdrCard, zdrNote } from "@/signature/composer/zdr"
 import { slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
 import {
@@ -2515,6 +2516,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               missing: !props.controls.model.selection.current(),
               onConnect: needsModel() ? props.connect : undefined,
               title: modelChipTitle(),
+              note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
               providerID: props.controls.model.selection.current()?.provider?.id,
               selection: props.controls.model.selection,
@@ -3304,12 +3306,27 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       </Switch>
       <Show when={zdrHeld()}>
         {(message) => (
-          <ZdrBanner
-            message={message()}
-            ready={readyNow(zdr.status(), selectedKey())}
-            onUse={useZdrModel}
-            onSettings={() => void openZdrSettings()}
-          />
+          <Show
+            when={signature()}
+            fallback={
+              <ZdrBanner
+                message={message()}
+                ready={readyNow(zdr.status(), selectedKey())}
+                onUse={useZdrModel}
+                onSettings={() => void openZdrSettings()}
+              />
+            }
+          >
+            <SignatureZdrCard
+              message={message()}
+              ready={readyNow(zdr.status(), selectedKey())}
+              onUse={(model) => {
+                useZdrModel(model)
+                restoreFocus()
+              }}
+              onSettings={() => void openZdrSettings()}
+            />
+          </Show>
         )}
       </Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
