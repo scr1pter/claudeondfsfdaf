@@ -45,7 +45,12 @@ function ask(
     push: (_element: unknown, onClose: () => void) => today.push(onClose),
   }
   const from = document.createElement("button")
-  return { shown, today, from, answer: askMcpSignIn(dialog as never, { ...SIGN_IN, name: input.name ?? SIGN_IN.name }, from) }
+  return {
+    shown,
+    today,
+    from,
+    answer: askMcpSignIn(dialog as never, { ...SIGN_IN, name: input.name ?? SIGN_IN.name }, from),
+  }
 }
 
 test("the overlay gets the sign-in and what had the focus, and its code is the answer", async () => {
@@ -82,6 +87,27 @@ test("another server's question waits for the one on the screen, and the same se
   expect(names()).toEqual(["linear", "linear", "docs"])
   shown[2].onCode("def")
   expect(await other.answer).toBe("def")
+})
+
+test("a question that waited is asked in today's dialog when the redesign has been turned off meanwhile", async () => {
+  const input = { on: true, shown: [] as McpSignInProps[] }
+  const first = ask(input)
+  const other = ask({ ...input, name: "docs" })
+  // The frame as it is by then: off.
+  const off = ask({ on: false })
+  first.shown[0].onCancel()
+  expect(await first.answer).toBeUndefined()
+  await Bun.sleep(0)
+  expect(first.shown).toHaveLength(1)
+  expect(other.today).toHaveLength(1)
+  other.today[0]()
+  expect(await other.answer).toBeUndefined()
+  off.today[0]()
+  // And nothing holds up the next one.
+  const next = ask({ name: "errors" })
+  expect(next.shown).toHaveLength(1)
+  next.shown[0].onCancel()
+  expect(await next.answer).toBeUndefined()
 })
 
 test.each([

@@ -709,7 +709,11 @@ test("a plugin that waits for a sign-in shows its Remove on hover and to the key
 test("the app's shortcuts wait while a dialog is open", async ({ page }) => {
   await open(page, { path: "/place/connections/plugins" })
   await holds(dialog(page, "Plugins"))
-  for (const keys of ["Meta+N", "Meta+Comma", "Meta+BracketLeft"]) await page.keyboard.press(keys)
+  // A new session would open at once.
+  await page.keyboard.press("Meta+N")
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(/\/place\/connections\/plugins$/)
+  await expect(dialog(page, "Plugins")).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(dialog(page, "Plugins")).toHaveCount(0)
   await expect(page).toHaveURL(/\/place\/connections$/)

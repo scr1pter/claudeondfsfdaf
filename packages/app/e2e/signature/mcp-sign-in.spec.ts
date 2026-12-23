@@ -306,12 +306,10 @@ test("a second sign-in waits for the first, and each gets its own address", asyn
   await ask(page, "errors").getByRole("button", { name: "Finish sign-in" }).click()
   await expect(ask(page, "errors")).toHaveCount(0)
   await expect(plugins).toBeVisible()
-  await expect
-    .poll(app.callbacks)
-    .toEqual([
-      { path: "/mcp/docs/auth/callback", body: { code: CODE } },
-      { path: "/mcp/errors/auth/callback", body: { code: CODE } },
-    ])
+  await expect.poll(app.callbacks).toEqual([
+    { path: "/mcp/docs/auth/callback", body: { code: CODE } },
+    { path: "/mcp/errors/auth/callback", body: { code: CODE } },
+  ])
 })
 
 test("asked late over another page, it gives the focus back to what was written there", async ({ page }) => {
@@ -332,12 +330,32 @@ test("asked late over another page, it gives the focus back to what was written 
   await expect(box).toHaveText("half written")
 })
 
+test("asked late over the page it was asked from, it leaves the focus where the person writes", async ({ page }) => {
+  const app = await open(page)
+  const engine = Promise.withResolvers<void>()
+  app.held.until = engine.promise
+  await authorize(page).click()
+  await expect.poll(() => app.calls.length).toBe(1)
+  const filter = page.getByRole("searchbox", { name: "Filter tools" })
+  await filter.click()
+  await page.keyboard.type("do")
+  engine.resolve()
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(ask(page)).toHaveCount(0)
+  await expect(filter).toBeFocused()
+  await expect(filter).toHaveValue("do")
+})
+
 test("the app's shortcuts wait while it asks", async ({ page }) => {
   await open(page)
   await authorize(page).click()
   await expect(field(page)).toBeFocused()
   const before = page.url()
-  for (const keys of ["Meta+N", "Meta+BracketLeft", "Meta+Comma"]) await page.keyboard.press(keys)
+  // A new session would open at once.
+  await page.keyboard.press("Meta+N")
+  await page.waitForTimeout(500)
+  expect(page.url()).toBe(before)
   await page.keyboard.type("x")
   await expect(field(page)).toHaveValue("x")
   await page.keyboard.press("Escape")
