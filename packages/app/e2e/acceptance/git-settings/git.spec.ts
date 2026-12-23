@@ -7,7 +7,7 @@ import { engineJSON, git, toast } from "./support"
 
 // Feature 72: git in a session. The session header's branch chip lists the project's branches, switches to one and
 // creates one from the current commit; the review panel shows uncommitted changes and the branch's changes against
-// main; "Commit to main" commits the working tree to the current branch; a folder without git gets "Create Git
+// main; "Commit to <branch>" commits the working tree to the current branch; a folder without git gets "Create Git
 // repository". Each step is checked in the project's own git and through the engine's /vcs routes.
 
 type FileDiff = { file: string; additions: number; deletions: number; status?: string }
@@ -146,13 +146,13 @@ test("the review panel shows uncommitted and branch changes, and Commit commits 
   await review(page).locator('[data-slot="session-review-v2-summary-label"]').getByRole("button").click()
   await page.getByRole("option", { name: "Git changes" }).click()
   await expect(row(page, "feature.ts")).toBeVisible()
-  await page.getByRole("button", { name: "Commit to main" }).first().click()
+  await page.getByRole("button", { name: "Commit to topic" }).first().click()
   const dialog = page.getByRole("dialog").filter({ hasText: "Commit message" })
   await expect(dialog).toContainText("commits it to the current branch")
   await expect(dialog.getByRole("textbox", { name: "Commit message" })).toHaveValue("Update feature.ts")
   await dialog.getByRole("textbox", { name: "Commit message" }).fill("Add the feature flag")
-  await dialog.getByRole("button", { name: "Commit to main" }).click()
-  await expect(toast(page, "Committed to main")).toBeVisible()
+  await dialog.getByRole("button", { name: "Commit to topic" }).click()
+  await expect(toast(page, "Committed to topic")).toBeVisible()
 
   // The commit is on topic; main has not moved; the working tree is clean and the list empty.
   expect(git(project, "log", "-1", "--format=%s", "topic")).toBe("Add the feature flag")
@@ -164,14 +164,10 @@ test("the review panel shows uncommitted and branch changes, and Commit commits 
   expect(await readFile(path.join(project, "feature.ts"), "utf8")).toBe(feature)
 
   // Commit with nothing left: the dialog cannot open, since the button is gone.
-  await expect(page.getByRole("button", { name: "Commit to main" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Commit to topic" })).toHaveCount(0)
 })
 
 test("the commit button names the branch it commits to", async ({ page, model }) => {
-  // bug: on any branch but main the button, the dialog and the notice all say "Commit to main" / "Committed to main",
-  // while the commit goes to the current branch (pages/session.tsx CommitToMainDialog and commitMutation hard-code
-  // "main"). Repro: check out a branch "topic", change a file, open Toggle review: the button reads "Commit to main".
-  test.fail(true, "bug: Commit to main is named after main on every branch, though it commits to the current branch")
   const project = await newProject("commit-label")
   git(project, "checkout", "-q", "-b", "topic")
   await openSession(page, model, project)
