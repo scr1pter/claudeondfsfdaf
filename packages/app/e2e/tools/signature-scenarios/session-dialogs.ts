@@ -169,6 +169,11 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       },
       parts: [
+        part("a_note", {
+          type: "text",
+          text: "Checking that focus moves through every row in Default models.",
+          time: { start: HANDS_START, end: HANDS_START + 1_000 },
+        }),
         ...CALLS.map((call, index) =>
           part(`call${index}`, {
             type: "tool",
@@ -192,11 +197,6 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
             },
           }),
         ),
-        part("note", {
-          type: "text",
-          text: "Checking that focus moves through every row in Default models.",
-          time: { start: HANDS_START + 42_000, end: HANDS_START + 43_000 },
-        }),
         ...(live
           ? [
               part("running", {
@@ -316,6 +316,8 @@ export default function scenario(options: Options = {}): Scenario {
     },
     storage: {
       ...inner.storage,
+      // Vector's own server is the default, as after "Set as default".
+      "vector.settings.dat:defaultServerUrl": "http://127.0.0.1:4096",
       // A second server the user added, which does not answer.
       "vector.global.dat:server": JSON.stringify({
         ...JSON.parse(inner.storage["vector.global.dat:server"] ?? "{}"),

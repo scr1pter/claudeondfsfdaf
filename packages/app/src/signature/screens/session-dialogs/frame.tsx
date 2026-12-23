@@ -29,7 +29,6 @@ export function SessionDialog(
 ) {
   const language = useLanguage()
   const before = document.activeElement
-  let panel: HTMLElement | undefined
   onCleanup(() =>
     // After Kobalte's own restore, which knows only a trigger and leaves the focus on the page.
     setTimeout(() => {
@@ -43,7 +42,6 @@ export function SessionDialog(
   )
   return (
     <Dialog.Content
-      ref={(el: HTMLElement) => (panel = el)}
       data-vxs="dialog"
       data-vxs-session-dialog={props.name}
       data-ready={props.ready === false ? undefined : ""}
@@ -52,7 +50,7 @@ export function SessionDialog(
       onOpenAutoFocus={(event) => {
         if (props.alert) return
         event.preventDefault()
-        const target = props.initialFocus?.() ?? panel
+        const target = props.initialFocus?.() ?? (event.currentTarget as HTMLElement | null)
         target?.focus()
         if (target instanceof HTMLInputElement) target.select()
       }}

@@ -76,10 +76,15 @@ export const overlays: Record<string, StatePatch> = {
       settle,
     ],
   },
+  // Another conversation holds the computer, as on the board; its card is in this conversation's Tasks pane.
   watch: {
     scenario,
     scenarioOptions: { hands: "working" },
-    actions: [settle],
+    actions: [
+      { do: "click", selector: '[data-vxs-tool="tasks"]' },
+      { do: "click", selector: 'button:has-text("Watch")' },
+      settle,
+    ],
   },
 }
 

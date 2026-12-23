@@ -23,6 +23,7 @@ import { formatDuration } from "@/features/background-tasks/subagent-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { showToast } from "@/utils/toast"
 import { SessionDialog } from "./frame"
+import { RunGlyph, type RunState } from "./glyphs"
 
 /** The step picture's inside, in px. The marker keeps its size whatever the screenshot's. */
 const SHOT = { width: 94, height: 58 }
@@ -52,20 +53,12 @@ export function WatchDialog(props: ComputerWatchProps) {
 }
 
 /** What the run is doing, for the card's border and the glyph beside its status. */
-function tone(card: HolderCard) {
+function tone(card: HolderCard): RunState {
   if (card.status === "computer.status.needsYou") return "needs"
   if (card.status === "computer.status.paused") return "paused"
   if (card.status === "computer.status.done") return "done"
   return card.stop ? "working" : "stopped"
 }
-
-const GLYPH = {
-  working: "orbit",
-  needs: "diamond",
-  paused: "pause-bars",
-  done: "check-ring",
-  stopped: "square-stop",
-} as const
 
 function Holder(props: ComputerWatchProps & { card: HolderCard }) {
   const language = useLanguage()
@@ -103,7 +96,7 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
         <VxsIcon name="hands" size={14} />
         <h3>{holder.t("computer.tasks.title")}</h3>
         <span role="status" data-part="hands-status">
-          <VxsIcon name={GLYPH[tone(props.card)]} size={12} />
+          <RunGlyph state={tone(props.card)} />
           {holder.t(props.card.status)}
         </span>
       </div>
@@ -389,20 +382,7 @@ function Steps(props: { parts: Part[]; startedAt?: number }) {
                 {(row) => (
                   <li data-part="step" data-state={row().state}>
                     <Shot row={row()} latest={latest()} onOpen={preview} t={t} />
-                    <VxsIcon
-                      name={
-                        (
-                          {
-                            running: "orbit",
-                            done: "check-ring",
-                            failed: "x-ring",
-                            unconfirmed: "dash-ring",
-                            stopped: "square-stop",
-                          } as const
-                        )[row().state]
-                      }
-                      size={12}
-                    />
+                    <RunGlyph state={row().state} />
                     <div data-part="step-text">
                       <div data-part="step-label" title={row().label}>
                         {row().label}
