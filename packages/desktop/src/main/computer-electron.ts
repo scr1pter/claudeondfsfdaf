@@ -121,6 +121,17 @@ export function electronComputerDeps(input: {
         `/${base64Encode(target.directory)}/session/${encodeURIComponent(target.sessionID)}`,
       )
     },
+    setup: () => {
+      const win = getMainWindow() ?? restoreMainWindows()[0]
+      if (!win) return false
+      if (process.platform === "darwin") app.focus({ steal: true })
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      // A window that is still opening takes the waiting request itself once the app is up.
+      win.webContents.send("computer-setup-request")
+      return true
+    },
     front: () => {
       const win = getMainWindow()
       if (!win) return

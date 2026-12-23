@@ -242,6 +242,16 @@ const api: ElectronAPI = {
     permissions: () => ipcRenderer.invoke("computer-permissions"),
     recheck: () => ipcRenderer.invoke("computer-recheck"),
     inputSetup: (action) => ipcRenderer.invoke("computer-input-setup", action),
+    onSetupRequest: (cb) => {
+      const handler = () =>
+        void ipcRenderer.invoke("computer-setup-take").then(
+          (request?: Parameters<typeof cb>[0]) => request && cb(request),
+          () => {},
+        )
+      ipcRenderer.on("computer-setup-request", handler)
+      handler()
+      return () => ipcRenderer.removeListener("computer-setup-request", handler)
+    },
     openPane: (id) => ipcRenderer.invoke("computer-open-pane", id),
     reset: (id) => ipcRenderer.invoke("computer-reset", id),
     apps: (query) => ipcRenderer.invoke("computer-apps", query),
