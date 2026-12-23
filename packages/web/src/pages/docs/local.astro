@@ -89,8 +89,9 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
           </p>
           <p>
             In the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and
-            cloud command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there. On
-            Linux, a program a command leaves running in the background stops when that command ends. In a linked
+            cloud command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there.
+            <code>vector pr</code> does not start the GitHub CLI either: check a pull request out in your own terminal.
+            On Linux, a program a command leaves running in the background stops when that command ends. In a linked
             working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs read-only,
             so <code>git commit</code> and new branches fail there, and Vector says so after the failed command: commit
             from your own terminal, or turn Vector Local off. The Git config and hooks of the repository you
