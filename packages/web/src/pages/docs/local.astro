@@ -93,11 +93,22 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             Linux, a program a command leaves running in the background stops when that command ends. In a linked
             working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs read-only,
             so <code>git commit</code> and new branches fail there, and Vector says so after the failed command: commit
-            from your own terminal, or turn Vector Local off. In every checkout, the repository's Git config and hooks
-            are read-only too, because Git runs the programs they name: a command there cannot run
-            <code>git remote add</code>, set a branch to track another or install a hook, and Vector says so when one
-            tries. Filters you set up yourself, such as Git LFS, keep working. A terminal the agent opened before you
-            turned Vector Local on runs outside the sandbox, so Vector asks before the agent types into it again.
+            from your own terminal, or turn Vector Local off. The Git config and hooks of the repository you
+            opened, and of its submodules, are read-only too, because Git runs the programs they name: a command there
+            cannot run <code>git remote add</code>, set a branch to track another or install a hook, and Vector says so
+            when one tries. Filters you set up yourself, such as Git LFS, keep working. A terminal the agent opened
+            before you turned Vector Local on runs outside the sandbox, so Vector asks before the agent types into it
+            again.
+          </p>
+          <p>
+            A repository that a command makes inside yours is not covered: a command can write its config and hooks.
+            While Vector Local is on, the Git behind the changes view, undo, branch switching, the Commit button and
+            agents' working trees does not look inside one. It saves only the commit that repository is at. It does not
+            run <code>git submodule</code> either, so resetting a working tree does not fetch a missing submodule. The
+            desktop app's GitHub and GitLab buttons, its parallel workspaces and Git in your own terminal do look inside,
+            so check a repository you did not make before you use them. On Linux, a Git hook of yours that works in
+            another repository must first run <code>unset $(git rev-parse --local-env-vars)</code>, because Vector's Git
+            tells hooks which repository they belong to.
           </p>
 
           <h2 id="servers">Model servers</h2>
