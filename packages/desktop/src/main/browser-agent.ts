@@ -1,4 +1,5 @@
 import { BrowserWindow, WebContentsView, session, type IpcMainInvokeEvent, type WebContents } from "electron"
+import { browserPartition } from "./browser-profile"
 import { CLIPBOARD_REFUSED, parseKeyPress } from "./browser-agent-keys"
 import { clickTargetLabel, inCookieBanner } from "./browser-click-target"
 import {
@@ -135,7 +136,6 @@ const requestFacts = new WeakMap<BrowserAgentRequest, { order: number; started: 
 const requestStarts = new Map<number, { order: number; started: number }>()
 const requestCount = { value: 0 }
 
-const PARTITION = "persist:vector-browser"
 // The park window's own page loads nothing, in a partition of its own that keeps nothing on disk.
 const PARK_PARTITION = "vector-browser-park"
 export const PARK_BOUNDS = { x: 0, y: 0, width: 1280, height: 800 }
@@ -165,7 +165,7 @@ export const MAX_TABS = 8
 const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible"])
 // The Preview's own buttons, sent from the panel with an IPC event: the user's navigation never waits behind the
 // agent's command either. Close never waits, from anyone, and ends whatever the page is still running.
-const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload"])
+const USER_COMMANDS = new Set(["openUrl", "openTab", "goBack", "goForward", "reload"])
 // Commands that start no browser for a context that has none.
 const PASSIVE_COMMANDS = new Set(["detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
@@ -795,7 +795,7 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
 
 // Every new view starts in the park window at PARK_BOUNDS, and moves into a Preview when one shows it.
 function createTab(context: BrowserContext) {
-  const partition = session.fromPartition(PARTITION)
+  const partition = session.fromPartition(browserPartition())
   hardenSession(partition)
   const view = new WebContentsView({ webPreferences: { session: partition, ...AGENT_BROWSER_PREFERENCES } })
   view.setBackgroundColor("#18181a")
@@ -929,6 +929,11 @@ function detachView() {
 
 async function closeBrowser() {
   destroyContext(currentContext())
+}
+
+/** Every task's browser, before its data is cleared: an open page could write its sign-in back. */
+export function closeAllBrowsers() {
+  contexts.forEach(destroyContext)
 }
 
 function destroyContext(context: BrowserContext) {

@@ -1,18 +1,22 @@
-// Settings › Browser: the Settings-General board's page=browser, its Access part. Every choice is a permission rule in
-// the engine's global config (browser-model.ts). The board's Profile, Links, Checks and Local servers parts have
-// nothing behind them yet (no setting exists), so they are not drawn.
+// Settings › Browser: the Settings-General board's page=browser. Access is permission rules in the engine's global
+// config (browser-model.ts), Profile is the desktop's browser-profile.ts, Links is frame/link-store.ts with
+// feeds/open-links.feed.ts. Profile and Links are about Vector's own browser, so only the desktop app draws them.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { createUniqueId, For, Show } from "solid-js"
+import { createSignal, createUniqueId, For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
 import { formatServerError } from "@/utils/server-errors"
+import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
+import { useShellLinks } from "../../frame/link-store"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import {
   SettingsCard,
   SettingsCardRow,
+  SettingsNote,
   SettingsPage,
   SettingsRow,
   SettingsSection,
@@ -40,6 +44,8 @@ function BrowserPage() {
   return (
     <SettingsPage title={ctx.t("vxs.settings.browser.title")} subtitle={ctx.t("vxs.settings.browser.subtitle")}>
       <Access />
+      <Profile />
+      <Links />
     </SettingsPage>
   )
 }
@@ -185,8 +191,127 @@ function Access() {
   )
 }
 
+const announce = (title: string) => showVxsToast({ title, variant: "pill", duration: 2400 })
+
+/** The sample stands in for the desktop app in the board comparison and the tests of the web build. */
+const desktopBrowser = () => !!signatureSample()?.settings?.desktopBrowser
+
+function Profile() {
+  const ctx = useFrameContext()
+  const platform = usePlatform()
+  const profile = platform.browserProfile
+  const [remember, setRemember] = createSignal(true)
+  const [asking, setAsking] = createSignal(false)
+  void profile?.remembers().then(setRemember)
+  return (
+    <Show when={profile || desktopBrowser()}>
+      <SettingsSection title="vxs.settings.browser.profile" description={ctx.t("vxs.settings.browser.profile.text")}>
+        <SettingsRow
+          title={ctx.t("vxs.settings.browser.remember")}
+          description={[
+            ctx.t("vxs.settings.browser.remember.text"),
+            remember() ? "" : ctx.t("vxs.settings.browser.remember.off"),
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          {(row) => (
+            <SettingsSwitch
+              {...row}
+              checked={remember()}
+              onChange={(value) => {
+                setRemember(value)
+                void profile?.setRemember(value).then(
+                  () => announce(ctx.t("vxs.settings.browser.saved")),
+                  () => {
+                    setRemember(!value)
+                    announce(ctx.t("vxs.settings.browser.failed"))
+                  },
+                )
+              }}
+            />
+          )}
+        </SettingsRow>
+        <div data-u37="actions">
+          <VxsButton kind="danger" size={28} aria-expanded={asking()} onClick={() => setAsking(!asking())}>
+            {ctx.t("vxs.settings.browser.clear")}
+          </VxsButton>
+        </div>
+        <Show when={asking()}>
+          <SettingsNote
+            kind="danger"
+            label={ctx.t("vxs.settings.browser.clear.confirm")}
+            actions={
+              <>
+                <VxsButton
+                  kind="danger"
+                  size={24}
+                  onClick={() => {
+                    setAsking(false)
+                    void profile?.clear().then(
+                      () => announce(ctx.t("vxs.settings.browser.clear.done")),
+                      () => announce(ctx.t("vxs.settings.browser.clear.failed")),
+                    )
+                  }}
+                >
+                  {ctx.t("vxs.settings.browser.clear.yes")}
+                </VxsButton>
+                <VxsButton kind="ghost" size={24} onClick={() => setAsking(false)}>
+                  {ctx.t("vxs.settings.browser.clear.no")}
+                </VxsButton>
+              </>
+            }
+          >
+            {ctx.t("vxs.settings.browser.clear.text")}
+          </SettingsNote>
+        </Show>
+      </SettingsSection>
+    </Show>
+  )
+}
+
+function Links() {
+  const ctx = useFrameContext()
+  const platform = usePlatform()
+  const links = useShellLinks()
+  return (
+    <Show when={platform.browserProfile || desktopBrowser()}>
+      <SettingsSection title="vxs.settings.browser.links" description={ctx.t("vxs.settings.browser.links.text")}>
+        <SettingsRow
+          title={ctx.t("vxs.settings.browser.open")}
+          description={ctx.t(
+            platform.os === "windows" || platform.os === "linux"
+              ? "vxs.settings.browser.open.other"
+              : "vxs.settings.browser.open.mac",
+          )}
+        >
+          {(row) => (
+            <SettingsSelect
+              {...row}
+              value={links.target()}
+              menuWidth={220}
+              options={[
+                { value: "vector", label: ctx.t("vxs.settings.browser.open.vector") },
+                { value: "system", label: ctx.t("vxs.settings.browser.open.system") },
+              ]}
+              onChange={(value) => {
+                links.setTarget(value)
+                announce(ctx.t("vxs.settings.browser.saved"))
+              }}
+            />
+          )}
+        </SettingsRow>
+      </SettingsSection>
+    </Show>
+  )
+}
+
 export default defineSettingsPage({
   ...settingsEntry("browser"),
   component: BrowserPage,
-  search: [{ section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] }],
+  search: [
+    { section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] },
+    { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data"] },
+    { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
+  ],
 })

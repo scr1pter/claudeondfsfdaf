@@ -13,7 +13,17 @@ import { registerComputerIpc } from "./computer-ipc"
 import { execFile } from "node:child_process"
 import { realpath, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
-import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, shell, systemPreferences } from "electron"
+import {
+  app,
+  BrowserWindow,
+  Notification,
+  clipboard,
+  dialog,
+  ipcMain,
+  shell,
+  systemPreferences,
+  session,
+} from "electron"
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
@@ -22,6 +32,7 @@ import type { BrowserAgentInput, FatalRendererError, ServerReadyData, TitlebarTh
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
+import { SETTINGS_STORE } from "./store-keys"
 import { isRendererStoreName } from "./store-keys"
 import { write } from "./logging"
 import { listReports, reportStatuses, sendBugReport } from "./bug-report"
@@ -79,6 +90,7 @@ import {
   parseBackgroundModePreference,
   setBackgroundModePreference,
 } from "./background-mode"
+import { clearBrowsingData, REMEMBER_KEY, remembersSignIns, setRemembersSignIns } from "./browser-profile"
 import {
   openPathApplicationCommand,
   openPathArguments,
@@ -92,7 +104,7 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
+import { readBrowserAgentLogs, runBrowserAgent, closeAllBrowsers } from "./browser-agent"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
@@ -1171,6 +1183,18 @@ export function registerIpcHandlers(deps: Deps) {
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
   // Without a tray, Vector does what it did before background mode whatever the choice (window-all-closed in index.ts),
   // so there is no choice to offer.
+  // Settings › Browser › Profile.
+  setRemembersSignIns(getStore(SETTINGS_STORE).get(REMEMBER_KEY))
+  handle("get-browser-remember", () => remembersSignIns())
+  handle("set-browser-remember", (_event: IpcMainInvokeEvent, value: unknown) => {
+    getStore(SETTINGS_STORE).set(REMEMBER_KEY, value !== false)
+    setRemembersSignIns(value)
+  })
+  handle("clear-browser-data", () => {
+    closeAllBrowsers()
+    return clearBrowsingData((name) => session.fromPartition(name))
+  })
+
   handle("get-background-mode", () => (deps.hasTray() ? getBackgroundModePreference() : undefined))
   handle("set-background-mode", async (_event: IpcMainInvokeEvent, value: unknown) => {
     const preference = parseBackgroundModePreference(value)
