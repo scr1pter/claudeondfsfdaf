@@ -60,7 +60,7 @@ function open() {
   const page: { reader?: ZdrReader } = {}
   const Page = () => {
     const reader = (page.reader = read())
-    return web.memo(() => (reader.status()?.enabled ? "ZDR is on" : "Ask anything")) as never
+    return solid.createMemo(() => (reader.status()?.enabled ? "ZDR is on" : "Ask anything")) as never
   }
   const close = web.render(
     () =>
