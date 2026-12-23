@@ -1,0 +1,522 @@
+// The docks above the message box in the Signature shell (U34C): the question, the ask before a tool, the todos, the
+// rolled back messages, the stopped subagents, and the two suggestions over the box.
+//
+// Most of it is about an answer that nobody meant to give. What was on its way to something else (an Enter that sends a
+// message, a second click, a held key, an Escape) lands on whatever has just appeared, so an ask takes no answer for
+// its first moment, and one that takes another's place starts to wait again. `pressAtOnce` is that early press: it runs
+// in the page the moment the ask is there, so a slow machine cannot make it late.
+// Run: bunx playwright test e2e/signature/session-docks.spec.ts
+import { expect, test, type Page } from "@playwright/test"
+import { Hands } from "@vectordevai/schema/hands"
+import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
+import docks, { QUESTION_ID, questions, TRIED } from "../tools/signature-scenarios/session-docks"
+import { seedSignature } from "./flag"
+
+type Options = NonNullable<Parameters<typeof docks>[0]>
+type Ask = NonNullable<Options["ask"]>
+
+const busy = { header: true, composer: true, status: "busy" } satisfies Options
+const fetchAsk: Ask = {
+  permission: "webfetch",
+  patterns: ["https://example.com/docs"],
+  always: ["https://example.com/*"],
+  metadata: {},
+}
+const commandAsk: Ask = {
+  permission: "bash",
+  patterns: ["pnpm --filter @vector/core test model-evidence"],
+  always: ["pnpm *"],
+  metadata: {},
+}
+
+/** The app on a session, with what it was asked to do and a way to tell it that something happened. */
+async function open(page: Page, options: Options, input: { on?: boolean; width?: number; sidebar?: number } = {}) {
+  const setup: Scenario = docks(options)
+  const directory = setup.mock.directory
+  const pending: unknown[] = []
+  const posts: { path: string; body: unknown }[] = []
+  const state = {
+    permissions: (setup.mock.permissions as { id: string; sessionID: string }[]).filter(
+      (item) => item.sessionID === WARN_ID,
+    ),
+    questions: (setup.mock.questions ?? []) as { id: string }[],
+  }
+  setup.mock.permissions = () => state.permissions
+  setup.mock.questions = () => state.questions
+  setup.mock.events = () => pending.splice(0)
+  setup.mock.eventRetry = 50
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return
+    const path = new URL(request.url()).pathname
+    if (!/\/(permissions?|question|prompt_async|resume|revert|unrevert|abort)(\/|$)/.test(path)) return
+    posts.push({ path, body: request.postDataJSON() })
+  })
+  await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: input.on,
+    storage: {
+      ...setup.storage,
+      ...(input.sidebar
+        ? { "vector.signature.sidebar.v1": JSON.stringify({ mode: "expanded", width: input.sidebar }) }
+        : {}),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const push = (type: string, properties: Record<string, unknown>) => pending.push({ directory, payload: { type, properties } })
+  return {
+    posts,
+    answers: () => posts.filter((item) => /permission|question/.test(item.path)),
+    ask: (id: string, ask: Ask) => {
+      const request = { id, sessionID: WARN_ID, ...ask }
+      state.permissions = [...state.permissions, request]
+      push("permission.asked", request)
+    },
+    answered: (id: string) => {
+      state.permissions = state.permissions.filter((item) => item.id !== id)
+      push("permission.replied", { sessionID: WARN_ID, requestID: id })
+    },
+    question: (id: string) => {
+      const request = { id, sessionID: WARN_ID, questions }
+      state.questions = [...state.questions, request]
+      push("question.asked", request)
+    },
+    replied: (id: string) => {
+      state.questions = state.questions.filter((item) => item.id !== id)
+      push("question.replied", { sessionID: WARN_ID, requestID: id })
+    },
+    // Todos that were there before the app knew that the turn still runs are an old turn's, which it puts away: they
+    // come once the work line is up, as the agent sends them.
+    todos: async () => {
+      await expect(page.locator('[data-vxs-composer="work"]')).toBeVisible()
+      push("todo.updated", { sessionID: WARN_ID, todos: setup.mock.todos?.(WARN_ID) })
+    },
+    editor: page.locator('[data-component="session-composer-region"] [data-component="prompt-input"]'),
+  }
+}
+
+/** Presses every way to answer an ask as soon as the next one is on screen. Says afterwards whether it did. */
+async function pressAtOnce(page: Page, text: string) {
+  await page.evaluate((text) => {
+    const target = window as unknown as { pressed?: number }
+    target.pressed = 0
+    const press = () => {
+      const dock = Array.from(document.querySelectorAll<HTMLElement>("[data-vxs-ask]")).find((item) =>
+        item.textContent?.includes(text),
+      )
+      if (!dock) return
+      observer.disconnect()
+      const buttons = Array.from(
+        dock.querySelectorAll<HTMLElement>(
+          '[data-slot="question-footer"] button, [data-slot="actions"] button, [data-slot="permission-footer-actions"] button',
+        ),
+      )
+      for (const button of buttons) {
+        button.focus()
+        for (const init of [
+          { key: "Escape" },
+          { key: "Enter" },
+          { key: " " },
+          { key: "Enter", metaKey: true },
+          { key: "Enter", ctrlKey: true },
+        ])
+          button.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }))
+        button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+        button.click()
+      }
+      target.pressed = buttons.length
+    }
+    const observer = new MutationObserver(press)
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    press()
+  }, text)
+  return () => page.evaluate(() => (window as unknown as { pressed?: number }).pressed)
+}
+
+const armed = (page: Page, text: string) =>
+  expect(page.locator("[data-vxs-ask][data-armed]").filter({ hasText: text })).toHaveCount(1)
+
+test("a question: its pages, an answer of one's own, and one reply with all of it", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  await expect(dock).toContainText("1 of 2 questions")
+  await expect(dock.getByText("Select one answer")).toBeVisible()
+  // What the agent put in backticks is code, without the backticks.
+  await expect(dock.getByRole("radio").first()).toHaveText("scope-evidence (current)")
+  await expect(dock.getByRole("radio").first()).toBeFocused()
+  await expect(dock.getByRole("button", { name: "Back" })).toHaveCount(0)
+  await armed(page, "1 of 2")
+
+  await page.keyboard.press("ArrowDown")
+  await expect(dock.getByRole("radio").nth(1)).toBeFocused()
+  await page.keyboard.press("Space")
+  await expect(dock.getByRole("radio").nth(1)).toHaveAttribute("aria-checked", "true")
+  await dock.getByRole("button", { name: "Next" }).click()
+
+  await expect(dock).toContainText("2 of 2 questions")
+  await expect(dock.getByText("Select all answers that apply")).toBeVisible()
+  await dock.getByRole("checkbox", { name: "Typecheck" }).click()
+  await dock.getByRole("checkbox", { name: "Windows packaging dry-run" }).click()
+  await dock.getByRole("checkbox", { name: "Type your own answer" }).click()
+  const field = dock.getByRole("textbox", { name: "Your own answer" })
+  await expect(field).toBeFocused()
+  await page.keyboard.type("The e2e smoke run")
+
+  // Back and forth keeps every answer.
+  await dock.getByRole("button", { name: "Back" }).click()
+  await expect(dock.getByRole("radio").nth(1)).toHaveAttribute("aria-checked", "true")
+  await dock.getByRole("button", { name: "Questions 2" }).click()
+  await expect(field).toHaveValue("The e2e smoke run")
+  await expect(dock.getByRole("checkbox", { name: "Typecheck" })).toHaveAttribute("aria-checked", "true")
+  await expect(dock.getByRole("checkbox", { name: "App tests" })).toHaveAttribute("aria-checked", "false")
+
+  await dock.getByRole("button", { name: "Submit" }).click()
+  await expect.poll(app.answers).toEqual([
+    {
+      path: `/question/${QUESTION_ID}/reply`,
+      body: { answers: [["A new branch from main"], ["Typecheck", "Windows packaging dry-run", "The e2e smoke run"]] },
+    },
+  ])
+  app.replied(QUESTION_ID)
+  await expect(dock).toHaveCount(0)
+})
+
+test("a question minimizes to its text, and Escape dismisses it", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  await dock.getByRole("button", { name: "Minimize question" }).click()
+  await expect(dock.getByRole("radio")).toHaveCount(0)
+  await expect(dock.getByText("Which branch should the fix go on?")).toBeVisible()
+  await dock.getByRole("button", { name: "Restore question" }).click()
+  await expect(dock.getByRole("radio")).toHaveCount(3)
+  await armed(page, "1 of 2")
+  expect(app.answers()).toEqual([])
+  await dock.getByRole("radio").first().focus()
+  await page.keyboard.press("Escape")
+  await expect.poll(app.answers).toEqual([{ path: `/question/${QUESTION_ID}/reject`, body: null }])
+  app.replied(QUESTION_ID)
+  await expect(dock).toHaveCount(0)
+  // The message box takes the focus back.
+  await expect(app.editor).toBeFocused()
+})
+
+test("the shortcut goes on to the next question and then sends", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  await armed(page, "1 of 2")
+  await dock.getByRole("radio").first().click()
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(dock).toContainText("2 of 2 questions")
+  expect(app.answers()).toEqual([])
+  await dock.getByRole("checkbox", { name: "App tests" }).click()
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect.poll(app.answers).toEqual([
+    { path: `/question/${QUESTION_ID}/reply`, body: { answers: [["`scope-evidence` (current)"], ["App tests"]] } },
+  ])
+})
+
+test("a question that has just come up takes no answer, and someone who is typing keeps the message box", async ({
+  page,
+}) => {
+  const app = await open(page, { ...busy })
+  await app.editor.click()
+  await page.keyboard.type("Half a thought")
+  app.question("que_live")
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  await expect(dock).toBeVisible()
+  await expect(app.editor).toBeFocused()
+  await page.keyboard.type(" and the rest")
+  await expect(app.editor).toHaveText("Half a thought and the rest")
+  // The Enter was for the message: it waits under the question instead of answering it.
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("region", { name: "Follow-up queue" })).toContainText("Half a thought and the rest")
+  await expect(dock).toContainText("1 of 2 questions")
+  expect(app.posts).toEqual([])
+
+  app.replied("que_live")
+  await expect(dock).toHaveCount(0)
+  const pressed = await pressAtOnce(page, "1 of 2 questions")
+  app.question("que_second")
+  await expect(dock).toBeVisible()
+  await expect.poll(pressed).toBe(2)
+  await armed(page, "1 of 2")
+  await expect(dock).toContainText("1 of 2 questions")
+  expect(app.answers()).toEqual([])
+})
+
+for (const item of [
+  { name: "a tool", ask: fetchAsk, text: "https://example.com/docs" },
+  { name: "a command", ask: commandAsk, text: "pnpm --filter @vector/core test model-evidence" },
+])
+  test(`the ask before ${item.name}: focus, Escape, a held key, a letter, and one answer`, async ({ page }) => {
+    const app = await open(page, { ...busy, ask: item.ask })
+    const dock = page.getByRole("region", { name: "Permission required" })
+    await expect(dock).toContainText(item.text)
+    const deny = dock.getByRole("button", { name: "Deny" })
+    const once = dock.getByRole("button", { name: "Allow once" })
+    await expect(deny).toBeFocused()
+    await armed(page, item.text)
+
+    // Escape answers nothing.
+    await page.keyboard.press("Escape")
+    await expect(dock).toBeVisible()
+    // A key held down answers nothing: only its first press is one, and that was for something else.
+    await once.focus()
+    await once.evaluate((el) => {
+      for (const key of ["Enter", " "])
+        el.dispatchEvent(new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }))
+    })
+    // What is typed at the ask is for the message box.
+    await page.keyboard.type("also check the labels")
+    await expect(app.editor).toBeFocused()
+    await expect(app.editor).toHaveText("also check the labels")
+    expect(app.answers()).toEqual([])
+
+    await once.focus()
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Enter")
+    await expect.poll(app.answers).toEqual([
+      { path: `/session/${WARN_ID}/permissions/per_tool`, body: { response: "once" } },
+    ])
+    app.answered("per_tool")
+    await expect(dock).toHaveCount(0)
+    await expect(app.editor).toBeFocused()
+  })
+
+test("Tab says that the keyboard is meant for the ask, so an answer need not wait", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  app.ask("per_live", fetchAsk)
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(page.locator("[data-vxs-ask]")).toHaveAttribute("data-armed", "")
+  await expect(dock.getByRole("button", { name: "Allow always" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(app.answers).toEqual([
+    { path: `/session/${WARN_ID}/permissions/per_live`, body: { response: "always" } },
+  ])
+})
+
+test("a second ask waits behind the first, and the click that answered the first cannot answer it", async ({
+  page,
+}) => {
+  const app = await open(page, { ...busy, ask: fetchAsk })
+  const dock = page.getByRole("region", { name: "Permission required" })
+  const once = dock.getByRole("button", { name: "Allow once" })
+  await armed(page, "https://example.com/docs")
+  await once.focus()
+  app.ask("per_two", { ...fetchAsk, patterns: ["https://example.com/other"] })
+  // The first ask stays, and so does the focus.
+  await expect(page.locator('[data-vxs-ask="permission"]')).toHaveCount(1)
+  await expect(dock).toContainText("https://example.com/docs")
+  await expect(once).toBeFocused()
+
+  const pressed = await pressAtOnce(page, "https://example.com/other")
+  await once.click()
+  await expect.poll(() => app.answers().length).toBe(1)
+  app.answered("per_tool")
+  await expect(dock).toContainText("https://example.com/other")
+  await expect.poll(pressed).toBe(3)
+  await armed(page, "https://example.com/other")
+  expect(app.answers()).toEqual([
+    { path: `/session/${WARN_ID}/permissions/per_tool`, body: { response: "once" } },
+  ])
+
+  await dock.getByRole("button", { name: "Deny" }).click()
+  await expect.poll(() => app.answers().at(-1)).toEqual({
+    path: `/session/${WARN_ID}/permissions/per_two`,
+    body: { response: "reject" },
+  })
+})
+
+test("a command ask that takes a tool ask's place starts to wait again", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: fetchAsk })
+  await armed(page, "https://example.com/docs")
+  const pressed = await pressAtOnce(page, "model-evidence")
+  app.ask("per_command", commandAsk)
+  // Answered somewhere else, in another window for example.
+  app.answered("per_tool")
+  await expect.poll(pressed).toBe(3)
+  await armed(page, "model-evidence")
+  expect(app.answers()).toEqual([])
+})
+
+test("someone answering a question keeps the focus when an ask arrives", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  const second = dock.getByRole("radio").nth(1)
+  await second.click()
+  app.ask("per_live", fetchAsk)
+  await expect(page.getByRole("region", { name: "Permission required" })).toBeVisible()
+  await expect(second).toBeFocused()
+  expect(app.answers()).toEqual([])
+})
+
+test("an ask to use the computer: Enter does what the focused button says", async ({ page }) => {
+  const app = await open(page, {
+    ...busy,
+    ask: {
+      permission: "computer_app",
+      patterns: ["app:macos:com.apple.notes"],
+      always: ["app:macos:com.apple.notes"],
+      metadata: {
+        action: "use_app",
+        level: "interact",
+        target: {
+          appName: "Notes",
+          appKey: "app:macos:com.apple.notes",
+          platform: "macos",
+          publisher: "Apple Inc.",
+          teamId: "APPLE12345",
+          verified: true,
+          category: "office",
+        },
+        canAlways: true,
+        mentioned: true,
+        reason: "Organize the notes you selected",
+      },
+    },
+  })
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Notes?` })).toBeVisible()
+  // It may come up while Vector is typing into another app, so it never takes the focus itself.
+  const deny = dock.getByRole("button", { name: "Deny", exact: true })
+  await expect(deny).not.toBeFocused()
+  await expect(dock.getByRole("button", { name: "Allow", exact: true })).toBeEnabled()
+  await deny.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(app.answers).toEqual([{ path: "/permission/per_tool/reply", body: { reply: "reject" } }])
+})
+
+test("the todo list opens and closes, and says what is done", async ({ page }) => {
+  const app = await open(page, { ...busy, todos: { done: 2 } })
+  await app.todos()
+  const dock = page.getByRole("region", { name: "Todos" })
+  const head = dock.getByRole("button")
+  await expect(head).toContainText("2 of 5 todos completed")
+  await expect(head).toContainText("Show the note in the review card")
+  await expect(head).toHaveAttribute("aria-expanded", "true")
+  await expect(dock.getByRole("listitem")).toHaveCount(5)
+  await expect(dock.locator('li[aria-current="step"]')).toHaveText("Show the note in the review card")
+  await expect(dock.locator('li[data-state="completed"]')).toHaveCount(2)
+  await head.click()
+  await expect(head).toHaveAttribute("aria-expanded", "false")
+  await expect(dock.getByRole("listitem")).toHaveCount(0)
+})
+
+test("the rolled back messages come back one at a time", async ({ page }) => {
+  const app = await open(page, { header: true, revert: true })
+  const dock = page.getByRole("region", { name: "Rolled back messages" })
+  const head = dock.getByRole("button", { name: "2 rolled back messages" })
+  await expect(head).toHaveAttribute("aria-expanded", "true")
+  await head.click()
+  await expect(dock.getByRole("button")).toHaveCount(1)
+  await expect(head).toContainText("Rename evidenceState to findingEvidence everywhere.")
+  await head.click()
+  await dock
+    .getByRole("button", { name: "Restore message: Rename evidenceState to findingEvidence everywhere." })
+    .click()
+  await expect
+    .poll(() => app.posts.filter((item) => item.path.endsWith("/revert")))
+    .toEqual([{ path: `/session/${WARN_ID}/revert`, body: { messageID: "msg_1021_user" } }])
+  await expect(dock.getByRole("button", { name: "1 rolled back message" })).toBeVisible()
+})
+
+test("the stopped subagents: resume them all, or put the notice away", async ({ page }) => {
+  const app = await open(page, { header: true, interrupted: true })
+  const dock = page.getByRole("region", { name: "Stopped subagents" })
+  await expect(dock).toContainText("1 subagent stopped when Vector restarted. Nothing resumes on its own.")
+  await dock.getByRole("button", { name: "Resume all" }).click()
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/resume")).length).toBe(1)
+  await dock.getByRole("button", { name: "Dismiss" }).click()
+  await expect(dock).toHaveCount(0)
+})
+
+test("the suggestion to delegate hands over the tasks, and Not now puts it away until the text changes", async ({
+  page,
+}) => {
+  const app = await open(page, { header: true })
+  const pill = page.locator('[data-vxs-composer="suggestion"]')
+  await expect(pill).toHaveCount(0)
+  await app.editor.click()
+  await page.keyboard.type("Run typecheck in parallel; run the app tests; run the packaging dry-run")
+  await expect(pill).toContainText("Looks like 3 independent tasks. Delegate to parallel workspaces?")
+  await pill.getByRole("button", { name: "Not now" }).click()
+  await expect(pill).toHaveCount(0)
+  await app.editor.click()
+  await page.keyboard.press("End")
+  await page.keyboard.type("; check the docs")
+  await expect(pill).toContainText("Looks like 4 independent tasks.")
+  const missions = page.evaluate(
+    () =>
+      new Promise<unknown>((resolve) =>
+        window.addEventListener("vector:delegate-parallel", (event) => resolve((event as CustomEvent).detail), {
+          once: true,
+        }),
+      ),
+  )
+  await pill.getByRole("button", { name: "Delegate" }).click()
+  expect(await missions).toEqual({
+    missions: ["Run typecheck in parallel", "run the app tests", "run the packaging dry-run", "check the docs"],
+  })
+  expect(app.posts).toEqual([])
+})
+
+test("the suggested model is taken with Use, and says what it rests on", async ({ page }) => {
+  const app = await open(page, { header: true, tried: true })
+  await app.editor.click()
+  await page.keyboard.type("Fix the crash on start")
+  const pill = page.locator('[data-vxs-composer="suggestion"]')
+  await expect(pill.locator('[data-slot="text"]')).toHaveText(`Suggested for bug fixes: ${TRIED.name} · Balanced effort`)
+  await expect(pill.locator('[data-slot="text"]')).toHaveAttribute("title", /checks passed 3\/3 runs · 3\/3 priced/)
+  await pill.getByRole("button", { name: "Use" }).click()
+  await expect(pill).toHaveCount(0)
+  await expect(page.locator('[data-component="vxs-chip-row"]')).toContainText(TRIED.name)
+})
+
+test("the run that stopped at its step limit goes on with a new one", async ({ page }) => {
+  const app = await open(page, { header: true, budget: true })
+  const card = page.locator("[data-budget-stop]")
+  await expect(card).toContainText("Step limit reached: 60 of 60 steps used for this run.")
+  await expect(card).toHaveCSS("border-top-left-radius", "10px")
+  await card.getByRole("button", { name: "Continue with a new step limit" }).click()
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/prompt_async")).length).toBe(1)
+})
+
+for (const size of [
+  { width: 1520, sidebar: 228 },
+  { width: 1520, sidebar: 383 },
+  { width: 1520, sidebar: 460 },
+  { width: 1000, sidebar: 460 },
+])
+  test(`every dock fits a ${size.width} px window with a ${size.sidebar} px sidebar`, async ({ page }) => {
+    const app = await open(
+      page,
+      { ...busy, question: true, todos: { done: 2 }, revert: true, queue: "waiting", ask: fetchAsk },
+      size,
+    )
+    await app.todos()
+    const region = page.locator('[data-component="session-composer-region"]')
+    await expect(region.locator('[data-vxs-composer="todo"]')).toBeVisible()
+    await expect(region.locator('[data-vxs-composer="question"]')).toBeVisible()
+    await expect(region.locator('[data-vxs-composer="revert"]')).toBeVisible()
+    const out = await region.evaluate((el) => {
+      const edge = el.getBoundingClientRect()
+      return Array.from(el.querySelectorAll<HTMLElement>("[data-vxs-composer], [data-vxs-composer] button"))
+        .map((item) => ({ name: item.textContent, box: item.getBoundingClientRect() }))
+        .filter((item) => item.box.width > 0 && (item.box.left < edge.left - 0.5 || item.box.right > edge.right + 0.5))
+        .map((item) => item.name)
+    })
+    expect(out).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+
+test("flag off: today's docks, and none of these", async ({ page }) => {
+  await open(page, { ...busy, question: true }, { on: false })
+  await expect(page.locator('[data-component="dock-prompt"][data-kind="question"]')).toBeVisible()
+  // A question takes the box's place there.
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveCount(0)
+  await expect(page.locator("[data-vxs-composer], [data-vxs-ask]")).toHaveCount(0)
+})
