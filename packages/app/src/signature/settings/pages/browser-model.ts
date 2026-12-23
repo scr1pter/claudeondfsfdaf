@@ -31,9 +31,18 @@ const entries = (rules: BrowserRules, permission: Permission): Entry[] =>
       return Object.entries((value ?? {}) as Record<string, Action>).map(([pattern, action]) => ({ pattern, action }))
     })
 
-/** What the engine does for one site, or for a site no rule names ("*"). */
-const effective = (rules: BrowserRules, permission: Permission, site: string) =>
-  entries(rules, permission).findLast((entry) => entry.pattern === "*" || entry.pattern === site)?.action
+/** What the engine does for one site, or for a site no rule names ("*"). Read once for a list of sites. */
+function reader(rules: BrowserRules, permission: Permission) {
+  const all = entries(rules, permission)
+  const star = all.findLastIndex((entry) => entry.pattern === "*")
+  const last = new Map(all.map((entry, at) => [entry.pattern, { at, action: entry.action }]))
+  return (site: string) => {
+    const own = last.get(site)
+    return own && own.at > star ? own.action : all[star]?.action
+  }
+}
+
+const effective = (rules: BrowserRules, permission: Permission, site: string) => reader(rules, permission)(site)
 
 const action = (rules: BrowserRules, permission: Permission, site: string) =>
   effective(rules, permission, site) ?? "ask"
@@ -104,20 +113,24 @@ export type Site = {
   asks: boolean
 }
 
-/** The rules a site got when its sign-in was imported stand for one site: they show, and are blocked, as one. */
-const together = (keys: readonly string[], key: string) => {
+/**
+ * The rules a site got when its sign-in was imported stand for one site: they show, and change, as one. So does the
+ * second rule an import leaves for an address that was blocked before (cookie-import/ask.ts), which holds the block.
+ */
+const together = (keys: ReadonlySet<string>, key: string) => {
   const all = key.startsWith("https://") ? siteAddresses(key.slice("https://".length)) : []
-  return all.length > 0 && all.every((item) => keys.includes(item)) ? all : [key]
+  return [...(all.length > 0 && all.every((item) => keys.has(item)) ? all : [key]), `*${key}`].filter(
+    (item) => item === key || keys.has(item),
+  )
 }
 
-const patterns = (rules: BrowserRules) => [
-  ...new Set(
+const patterns = (rules: BrowserRules) =>
+  new Set(
     (["browser_external", "browser_interact"] as const).flatMap((permission) => {
       const value = rules[permission]
       return typeof value === "object" && value ? Object.keys(value) : []
     }),
-  ),
-]
+  )
 
 /**
  * The sites the config decides on. While new sites are asked about, a site set to "ask" for both is what Remove
@@ -125,14 +138,23 @@ const patterns = (rules: BrowserRules) => [
  */
 export function sites(rules: BrowserRules): Site[] {
   const named = patterns(rules)
-  const grouped = new Set(named.flatMap((key) => together(named, key).slice(1)))
+  const grouped = new Set([...named].flatMap((key) => together(named, key).slice(1)))
+  const asked = newSites(rules) === "ask"
+  const external = reader(rules, "browser_external")
+  const interact = reader(rules, "browser_interact")
+  // Undefined when a site's own rules do not agree.
+  const agreed = (read: typeof external, keys: readonly string[]) => {
+    const said = new Set(keys.map((key) => read(key) ?? "ask"))
+    return said.size === 1 ? [...said][0] : undefined
+  }
   return (
-    named
+    [...named]
       // A rule the engine adds for an address the agent chose after reading the web is not a site anyone decided on.
       .filter((key) => key !== "*" && !grouped.has(key) && !key.startsWith(PermissionPolicy.AFTER_WEB))
       .map((key) => {
-        const opens = action(rules, "browser_external", key)
-        const acts = action(rules, "browser_interact", key)
+        const keys = together(named, key)
+        const opens = agreed(external, keys)
+        const acts = agreed(interact, keys)
         const url = URL.canParse(key) ? new URL(key) : undefined
         const access: SiteAccess | undefined =
           opens === "deny"
@@ -152,7 +174,7 @@ export function sites(rules: BrowserRules): Site[] {
           asks: opens === "ask" && acts === "ask",
         }
       })
-      .filter((site) => !site.asks || newSites(rules) !== "ask")
+      .filter((site) => !site.asks || !asked)
   )
 }
 
@@ -171,8 +193,8 @@ const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
  * changed later.
  */
 export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess | "removed") {
-  // Blocking an imported site blocks its subdomains too. Allowing one leaves them asking.
-  const keys = access === "blocked" ? together(patterns(rules), key) : [key]
+  // The row of an imported site stands for its subdomains too.
+  const keys = together(patterns(rules), key)
   const patch = (permission: Permission, value: Action): Record<string, Action> => ({
     ...(rules[permission] === undefined ? { "*": action(rules, permission, "*") } : {}),
     ...Object.fromEntries(keys.map((item) => [item, value])),

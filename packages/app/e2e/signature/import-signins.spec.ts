@@ -16,6 +16,8 @@ type Desktop = {
   sites?: Record<string, string[]>
   /** What `listProfiles` or `importSites` answers instead. */
   problem?: { at: "profiles" | "import"; reason: ImportSigninsProblem }
+  /** A profile that cannot be read. */
+  unreadable?: string
   results?: ImportedSite[]
 }
 type Fake = { calls: [string, unknown?][]; answer?: () => void }
@@ -55,10 +57,19 @@ function fakeDesktop(input: Desktop) {
               : { ok: true, profiles: input.profiles ?? [{ id: "Default", name: "Home" }] },
           ),
         listSites: (profile: string) =>
-          say(["sites", profile], {
-            ok: true,
-            sites: (sites[profile] ?? []).map((site) => ({ site, cookies: 1, mayAskAgain: site === "google.com" })),
-          }),
+          say(
+            ["sites", profile],
+            profile === input.unreadable
+              ? { ok: false, reason: "format" }
+              : {
+                  ok: true,
+                  sites: (sites[profile] ?? []).map((site) => ({
+                    site,
+                    cookies: 1,
+                    mayAskAgain: site === "google.com",
+                  })),
+                },
+          ),
         importSites: (request: { sites: string[] }) => {
           state.calls.push(["import", request])
           return new Promise((resolve) => {
@@ -153,6 +164,7 @@ test("imports the ticked sites only, then removes them", async ({ page }) => {
 
   // While macOS asks, the dialog says so and stays.
   await expect(dialog(page).getByText("If macOS asks to open “Chrome Safe Storage”")).toBeVisible()
+  await expect(dialog(page).locator('[data-step="running"]')).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(dialog(page)).toBeVisible()
   await answer(page)
@@ -167,6 +179,7 @@ test("imports the ticked sites only, then removes them", async ({ page }) => {
   await page.getByRole("button", { name: "Remove imported sign-ins" }).click()
   const confirm = page.getByRole("group", { name: "Confirm remove imported sign-ins" })
   await confirm.getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("button", { name: "Remove imported sign-ins" })).toBeFocused()
   expect(await calls(page, "remove")).toEqual([])
   await page.getByRole("button", { name: "Remove imported sign-ins" }).click()
   await confirm.getByRole("button", { name: "Remove" }).click()
@@ -191,10 +204,27 @@ test("another Chrome profile shows its own sites, with nothing ticked", async ({
   await expect(button(page, "Import")).toBeDisabled()
 })
 
+test("a profile that cannot be read leaves the others to choose", async ({ page }) => {
+  await openSettings(page, {
+    profiles: [
+      { id: "Default", name: "Home" },
+      { id: "Profile 1", name: "Work" },
+    ],
+    sites: { "Profile 1": ["linear.app"] },
+    unreadable: "Default",
+  })
+  await openDialog(page)
+  await expect(dialog(page).getByText("Vector could not read this version of Chrome's cookies.")).toBeVisible()
+  await dialog(page).getByRole("button", { name: "Chrome profile" }).click()
+  await page.getByRole("menuitemradio", { name: "Work" }).click()
+  await expect(dialog(page).getByRole("checkbox", { name: "linear.app" })).toBeVisible()
+})
+
 test("a site that did not work opens in the session's browser to sign in", async ({ page }) => {
   await openSettings(page, {
     results: [
       { site: "github.com", ok: true },
+      { site: "google.com", ok: false, reason: "gone" },
       { site: "vercel.com", ok: false, reason: "refused" },
     ],
   })
@@ -204,6 +234,7 @@ test("a site that did not work opens in the session's browser to sign in", async
   await button(page, "Import").click()
   await answer(page)
   await expect(dialog(page).getByText("Imported 1 site")).toBeVisible()
+  await expect(dialog(page).getByText("Sites that did not work")).toBeVisible()
   await expect(dialog(page).getByText("Vector's browser did not take its cookies.")).toBeVisible()
   await expect(dialog(page).getByRole("button", { name: "Open and sign in to github.com" })).toHaveCount(0)
   await dialog(page).getByRole("button", { name: "Open and sign in to vercel.com" }).click()
@@ -213,6 +244,13 @@ test("a site that did not work opens in the session's browser to sign in", async
       (await calls(page, "browser")).filter((call) => (call[1] as { command: string }).command === "openTab"),
     )
     .toMatchObject([["browser", { url: "https://vercel.com/", allowExternal: true }]])
+
+  // Settings opens the list again with the sites that are left.
+  await page.keyboard.press("F9")
+  await expect(dialog(page).getByText("Chrome no longer has a cookie for it.")).toBeVisible()
+  await expect(dialog(page).getByText("vercel.com")).toHaveCount(0)
+  await button(page, "Done").click()
+  await expect(dialog(page)).toHaveCount(0)
 })
 
 test("a refusal says nothing was imported, and offers to sign in or try again", async ({ page }) => {
@@ -222,16 +260,18 @@ test("a refusal says nothing was imported, and offers to sign in or try again", 
   await button(page, "Import").click()
   await answer(page)
   await expect(dialog(page).getByText("Nothing was imported")).toBeVisible()
-  await expect(dialog(page).getByText("macOS did not open “Chrome Safe Storage”.")).toBeVisible()
+  await expect(dialog(page).getByText("macOS did not open “Chrome Safe Storage”. Press Try again")).toBeVisible()
   await expect(dialog(page).getByRole("button", { name: "Open and sign in to github.com" })).toBeVisible()
+  await expect(dialog(page).getByText("Sites you picked")).toBeVisible()
   await button(page, "Try again").click()
+  await expect(dialog(page).locator('[data-step="pick"]')).toBeFocused()
   await expect(dialog(page).getByRole("checkbox", { name: "github.com" })).toBeChecked()
 })
 
 test("no Chrome on this Mac", async ({ page }) => {
   await openSettings(page, { problem: { at: "profiles", reason: "missing" } })
   await openDialog(page)
-  await expect(dialog(page).getByText("Vector did not find Chrome's cookies on this Mac.")).toBeVisible()
+  await expect(dialog(page).getByText("Vector did not find what it needs from Chrome on this Mac.")).toBeVisible()
   await expect(button(page, "Try again")).toHaveCount(0)
   await button(page, "Done").click()
   await expect(dialog(page)).toHaveCount(0)

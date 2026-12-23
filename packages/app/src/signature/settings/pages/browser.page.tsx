@@ -4,7 +4,7 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { createSignal, createUniqueId, For, Show } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
@@ -63,7 +63,9 @@ function Access() {
     return typeof permission === "object" && permission ? (permission as BrowserRules) : {}
   }
   const on = () => browserOn(rules())
-  const list = () => sites(rules())
+  const list = createMemo(() => sites(rules()))
+  const mayChange = createMemo(() => sitesWritable(rules()))
+  const mayRemove = createMemo(() => removable(rules()))
 
   const save = (permission: Record<string, unknown>, done: string) =>
     void serverSync()
@@ -157,7 +159,7 @@ function Access() {
                           site().asks ? "vxs.settings.browser.new.ask" : "vxs.settings.browser.custom",
                         )}
                         // An address of this computer never asks and is never refused, so its choice would do nothing.
-                        disabled={!loaded() || !on() || site().local || !sitesWritable(rules())}
+                        disabled={!loaded() || !on() || site().local || !mayChange()}
                         menuWidth={200}
                         options={[
                           { value: "use", label: ctx.t("vxs.settings.browser.site.use") },
@@ -173,7 +175,7 @@ function Access() {
                       kind="ghost"
                       size={24}
                       aria-label={ctx.t("vxs.settings.browser.site.removeNamed", { host: site().host })}
-                      disabled={!loaded() || !removable(rules())}
+                      disabled={!loaded() || !mayRemove()}
                       onClick={() =>
                         save(
                           sitePatch(rules(), key, "removed"),

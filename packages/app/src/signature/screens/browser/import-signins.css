@@ -12,6 +12,10 @@ html[data-shell="signature"] .vxs-import-signins [data-step] {
   min-height: 0;
 }
 
+html[data-shell="signature"] .vxs-import-signins [data-step]:focus {
+  outline: none;
+}
+
 html[data-shell="signature"] .vxs-import-signins [data-part="profile"] {
   display: flex;
   align-items: center;

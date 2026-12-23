@@ -16,7 +16,9 @@ export default defineFeed({
     // A place such as Settings has an id in its address too.
     const session = () => (parsePlacePath(location.pathname) ? undefined : params.id)
     createEffect(() => {
-      if (session()) rememberSession(location.pathname + location.search)
+      if (session()) return void rememberSession(location.pathname + location.search)
+      // Home, or where Vector goes when a session is deleted: there is no session to go back to.
+      if (!parsePlacePath(location.pathname)) rememberSession(undefined)
     })
     createEffect(() => {
       const site = wantedSite()

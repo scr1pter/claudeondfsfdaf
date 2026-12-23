@@ -90,15 +90,44 @@ describe("browser permission rules", () => {
     expect(removable(rules)).toBe(false)
   })
 
-  test("an imported site is one row that asks, and Blocked covers its subdomains", () => {
+  test("an imported site is one row that asks, and each choice covers its subdomains", () => {
     const own = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
     const rules = { browser_external: { "*": "allow", ...own }, browser_interact: { "*": "allow", ...own } }
     expect(sites(rules)).toEqual([
       { key: "https://a.example", host: "a.example", local: false, access: undefined, asks: true },
     ])
-    expect(Object.keys(sitePatch(rules, "https://a.example", "blocked").browser_external)).toEqual(Object.keys(own))
-    expect(Object.keys(sitePatch(rules, "https://a.example", "use").browser_external)).toEqual(["https://a.example"])
+    for (const access of ["use", "read", "blocked", "removed"] as const)
+      expect(Object.keys(sitePatch(rules, "https://a.example", access).browser_external)).toEqual(Object.keys(own))
+    // One of its rules changed by hand: the row does not claim to speak for all.
+    const mixed = { ...rules, browser_external: { ...rules.browser_external, "https://*.a.example": "allow" } }
+    expect(sites(mixed)).toMatchObject([{ host: "a.example", access: undefined, asks: false }])
     const byHand = { browser_external: { "*": "ask", "https://b.example": "allow", "http://b.example": "deny" } }
     expect(sites(byHand).map((site) => site.key)).toEqual(["https://b.example", "http://b.example"])
+  })
+
+  test("a subdomain blocked before its site was imported is one row, and can be allowed again", () => {
+    const site = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
+    const rules = {
+      browser_external: { "*": "ask", "https://b.a.example": "deny", ...site, "*https://b.a.example": "deny" },
+      browser_interact: { "*": "ask", ...site },
+    }
+    expect(sites(rules)).toMatchObject([{ key: "https://b.a.example", host: "b.a.example", access: "blocked" }])
+    expect(sitePatch(rules, "https://b.a.example", "use")).toEqual({
+      browser_external: { "https://b.a.example": "allow", "*https://b.a.example": "allow" },
+      browser_interact: { "https://b.a.example": "allow", "*https://b.a.example": "allow" },
+    })
+  })
+
+  test("a thousand imported sites are listed without a pause", () => {
+    const own = Object.fromEntries(
+      Array.from({ length: 1000 }, (_, at) => siteAddresses(`site${at}.example`))
+        .flat()
+        .map((key) => [key, "ask"]),
+    )
+    const started = performance.now()
+    expect(
+      sites({ browser_external: { "*": "allow", ...own }, browser_interact: { "*": "allow", ...own } }),
+    ).toHaveLength(1000)
+    expect(performance.now() - started).toBeLessThan(1_000)
   })
 })
