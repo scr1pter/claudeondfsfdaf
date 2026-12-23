@@ -160,3 +160,14 @@ const states: BoardStates = {
 }
 
 export default states
+
+/** Differences the button check (signature-controls.ts) may find here, each with its reason. */
+export const controls = [
+  {
+    problem: "extra" as const,
+    role: "button",
+    name: "Remove Error monitor",
+    state: "dialog=plugins",
+    reason: "The board gives a plugin that waits for a sign-in no way out; today's dialog has Remove. It shows on hover.",
+  },
+]
