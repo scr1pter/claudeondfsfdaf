@@ -56,6 +56,10 @@ type Commands = {
 
 type Active = {
   info: Info
+  // The location it was opened in.
+  readonly place: string
+  // Takes it out of the services that opened it.
+  readonly drop: () => void
   size: VisibleText.Size
   commands?: Commands
   process: Proc
@@ -161,6 +165,11 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Pty") {}
 
+// Every location's terminals by id. A saved setting gives a location new services, while a terminal that still runs
+// stays in the ones that opened it (PtyHold): the new ones do not list it, but reach it here by its id. Another
+// location's services do not.
+const opened = new Map<PtyID, Active>()
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -169,6 +178,7 @@ const layer = Layer.effect(
     const config = yield* Config.Service
     const context = yield* Effect.context()
     const runFork = Effect.runForkWith(context)
+    const place = JSON.stringify([location.directory, location.workspaceID])
     const sessions = new Map<PtyID, Active>()
     const exitOrder: PtyID[] = []
 
@@ -223,7 +233,10 @@ const layer = Layer.effect(
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         const ended = Array.from(sessions.values())
-        for (const session of ended) teardown(session)
+        for (const session of ended) {
+          opened.delete(session.info.id)
+          teardown(session)
+        }
         sessions.clear()
         exitOrder.length = 0
         yield* Effect.forEach(
@@ -235,25 +248,21 @@ const layer = Layer.effect(
     )
 
     const requireSession = Effect.fn("Pty.requireSession")(function* (id: PtyID) {
-      const session = sessions.get(id)
-      if (!session) return yield* new NotFoundError({ ptyID: id })
+      const session = opened.get(id)
+      if (session?.place !== place) return yield* new NotFoundError({ ptyID: id })
       return session
     })
 
-    const removeSession = Effect.fnUntraced(function* (id: PtyID) {
-      const session = sessions.get(id)
-      if (!session) return
-      sessions.delete(id)
-      const index = exitOrder.indexOf(id)
-      if (index !== -1) exitOrder.splice(index, 1)
+    const removeSession = Effect.fnUntraced(function* (session: Active) {
+      const id = session.info.id
+      session.drop()
       yield* Effect.logInfo("removing session", { id })
       teardown(session)
-      yield* events.publish(Event.Deleted, { id: session.info.id })
+      yield* events.publish(Event.Deleted, { id })
     })
 
     const remove = Effect.fn("Pty.remove")(function* (id: PtyID) {
-      yield* requireSession(id)
-      yield* removeSession(id)
+      yield* removeSession(yield* requireSession(id))
     })
 
     const list = Effect.fn("Pty.list")(function* () {
@@ -320,6 +329,13 @@ const layer = Layer.effect(
       }
       const session: Active = {
         info,
+        place,
+        drop: () => {
+          opened.delete(id)
+          sessions.delete(id)
+          const index = exitOrder.indexOf(id)
+          if (index !== -1) exitOrder.splice(index, 1)
+        },
         process: proc,
         buffer: "",
         bufferCursor: 0,
@@ -331,6 +347,7 @@ const layer = Layer.effect(
           ? { commands: { reader: CommandMarks.reader(integration.nonce), env, count: 0, prompt: 0 } }
           : {}),
       }
+      opened.set(id, session)
       sessions.set(id, session)
       session.listeners.push(
         proc.onData((chunk) => {
@@ -353,7 +370,7 @@ const layer = Layer.effect(
               yield* Effect.logInfo("session exited", { id, exitCode })
               yield* events.publish(Event.Exited, { id, exitCode })
               while (exitOrder.length > EXITED_LIMIT) {
-                const oldest = exitOrder[0]
+                const oldest = sessions.get(exitOrder[0])
                 if (!oldest) break
                 yield* removeSession(oldest)
               }
