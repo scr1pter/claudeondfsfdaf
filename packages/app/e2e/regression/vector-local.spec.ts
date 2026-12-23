@@ -184,6 +184,20 @@ async function setup(
     /\/local\/detect(?:\?|$)/,
     owner(() => [server]),
   )
+  // The wizard reads this computer's memory before it pre-fills roles: 32 GB holds either Qwen3 model but not both, so
+  // titles and summaries stay on the agent's.
+  await page.route(
+    /\/local\/recommend(?:\?|$)/,
+    owner(() => ({
+      hardware: { summary: "32 GB of unified memory", kind: "unified", total: 32e9, usable: 21e9 },
+      tier: "32",
+      summary: "Runs one 30B model",
+      label: "Vector's suggestion",
+      date: "2026-10-23",
+      roles: {},
+      alternatives: [],
+    })),
+  )
   await page.route(/\/local\/servers(?:\?|$)/, async (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>
     state.servers.push(body)

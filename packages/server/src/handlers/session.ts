@@ -30,6 +30,9 @@ import {
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { isHelperName } from "@vectordevai/core/session/helper"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { Database } from "@vectordevai/core/database/database"
+import { PublicSessionShare } from "@vectordevai/core/public-session-share"
 import {
   allowsSession,
   guestWorkspaceDirectory,
@@ -57,6 +60,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const session = yield* SessionV2.Service
     const guard = yield* SpendGuard.Service
     const audience = yield* SessionAudience.Service
+    const database = yield* Database.Service
     // The per-request audience checks use the instance these routes were built with, so a host serving them (the CLI
     // server, the embedded SDK) has nothing more to provide per request.
     const withAudience = Effect.provideService(SessionAudience.Service, audience)
@@ -81,15 +85,35 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       })
     })
 
-    // Only the engine's V1 routes hold a review session's model calls to its review's privacy; this runner sends through
-    // @vectordevai/llm, which nothing here holds. So a `vectorscope.*` session is refused while its review policy is
-    // "zdr", or when the host gives no port to read that policy, before anything is stored or sent.
-    const reviewAdmission = yield* Effect.serviceOption(ReviewSessionAdmission.Service)
-    const refuseHeldReview = Effect.fn("SessionHttpApi.refuseHeldReview")(function* (sessionID: SessionV2.ID) {
+    // Only the engine's V1 routes hold a session's model calls to a zero data retention route; this runner sends through
+    // @vectordevai/llm, which nothing here holds. So before anything is stored or sent, every session is refused while
+    // zero data retention is on, a session that has sent under it is refused after it is turned off, and a
+    // `vectorscope.*` session is refused while its review policy is "zdr". A host that gives no port to read these
+    // refuses review sessions only.
+    const zdrAdmission = yield* Effect.serviceOption(ReviewSessionAdmission.Service)
+    const heldRefusal = Effect.fn("SessionHttpApi.heldRefusal")(function* (sessionID: SessionV2.ID) {
+      if (Option.isSome(zdrAdmission) && (yield* zdrAdmission.value.everySession()))
+        return { message: ReviewSessionAdmission.GLOBAL_REFUSAL, review: false }
       const current = yield* session.get(sessionID).pipe(Effect.option)
-      if (Option.isNone(current) || !ReviewSessionAdmission.isReviewSession(current.value.internal)) return
-      if (Option.isSome(reviewAdmission) && !(yield* reviewAdmission.value.zdr(sessionID))) return
-      return yield* new ForbiddenError({ message: ReviewSessionAdmission.REFUSAL })
+      if (Option.isNone(current)) return
+      const review = ReviewSessionAdmission.isReviewSession(current.value.internal)
+      if (Option.isNone(zdrAdmission) ? !review : !(yield* zdrAdmission.value.zdr(sessionID))) return
+      return {
+        message: review ? ReviewSessionAdmission.REFUSAL : ReviewSessionAdmission.STICKY_REFUSAL,
+        review,
+      }
+    })
+    const refuseHeld = Effect.fn("SessionHttpApi.refuseHeld")(function* (sessionID: SessionV2.ID) {
+      const refusal = yield* heldRefusal(sessionID)
+      if (refusal) return yield* new ForbiddenError({ message: refusal.message })
+    })
+    // A share link stores the conversation on Vector's servers, so a session zero data retention holds is not shared.
+    // A review session's own policy leaves sharing as it was, but a review that has sent under zero data retention
+    // carries its mark, which holds it like any other session (PublicSessionShare.zdrHeld).
+    const refuseHeldShare = Effect.fn("SessionHttpApi.refuseHeldShare")(function* (sessionID: SessionV2.ID) {
+      const refusal = yield* heldRefusal(sessionID)
+      if ((refusal && !refusal.review) || (yield* PublicSessionShare.zdrHeld(database.db, sessionID)))
+        return yield* new ForbiddenError({ message: ZdrCopy.SHARE })
     })
 
     // Whether the principal may open a session by its ID; a session that cannot be read is never allowed.
@@ -116,6 +140,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.share",
         Effect.fn(function* (ctx) {
           yield* requireOwner
+          yield* refuseHeldShare(ctx.params.sessionID)
           return { data: yield* session.share({ sessionID: ctx.params.sessionID, ...ctx.payload }) }
         }),
       )
@@ -134,6 +159,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.shareFlush",
         Effect.fn(function* (ctx) {
           yield* requireOwner
+          yield* refuseHeldShare(ctx.params.sessionID)
           return { data: yield* session.shareFlush(ctx.params.sessionID) }
         }),
       )
@@ -321,7 +347,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           if (!(yield* RequestOwner.owner))
             yield* refuseTrainingFreeModel({ providerID: ProviderV2.ID.openrouter, id: ctx.payload.modelID })
           yield* requireHomePlacement(ctx.params.sessionID)
-          yield* refuseHeldReview(ctx.params.sessionID)
+          yield* refuseHeld(ctx.params.sessionID)
           yield* session.resumeFreeModels({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
             Effect.catchTag("Session.NotFoundError", (error) =>
               Effect.fail(
@@ -351,7 +377,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           const owner = yield* RequestOwner.owner
           yield* requireHomePlacement(ctx.params.sessionID)
           yield* SessionAudienceHttp.admit(ctx.params.sessionID, owner).pipe(withAudience)
-          yield* refuseHeldReview(ctx.params.sessionID)
+          yield* refuseHeld(ctx.params.sessionID)
           // A guest never accepted the free-model training notice, so the owner's acceptance must not carry a guest's
           // prompt to a model that may train. The prompt runs on the session's model, or the default without one.
           // The model is judged as the runner chooses it, so a session without one is judged by its automatic choice.
@@ -428,7 +454,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.compact",
         Effect.fn(function* (ctx) {
-          yield* refuseHeldReview(ctx.params.sessionID)
+          yield* refuseHeld(ctx.params.sessionID)
           yield* session.compact({ sessionID: ctx.params.sessionID }).pipe(
             Effect.catchTag("Session.NotFoundError", (error) =>
               Effect.fail(
@@ -459,14 +485,6 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 new SessionNotFoundError({
                   sessionID: error.sessionID,
                   message: `Session not found: ${error.sessionID}`,
-                }),
-              ),
-            ),
-            Effect.catchTag("Session.OperationUnavailableError", (error) =>
-              Effect.fail(
-                new ServiceUnavailableError({
-                  message: `Session ${error.operation} is not available yet`,
-                  service: `session.${error.operation}`,
                 }),
               ),
             ),

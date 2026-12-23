@@ -5,6 +5,7 @@ import { getStore } from "./store"
 import { nextRun, type Recurrence } from "@vectordevai/app/schedule"
 import type { SpendAllowance, SpendLedger } from "./spend-limits"
 import { measuredRun, newSpend, readSpend, type EngineSessionResponse } from "./run-usage"
+import { engineFailure } from "./engine-failure"
 
 const STORE_NAME = "scheduled-agents"
 const STORE_KEY = "records"
@@ -182,8 +183,7 @@ const engineRequest: ScheduledAgentRequest = async (engine, path, init = {}) => 
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => "")
-    throw new Error(`Vector engine request failed (${response.status})${body ? `: ${body.slice(0, 500)}` : ""}`)
+    throw engineFailure(response.status, await response.text().catch(() => ""))
   }
   if (response.status === 204) return undefined
   const text = await response.text()
@@ -478,7 +478,9 @@ export function createScheduledAgents(
         "This automation was saved without a model. Open Automations and recreate it so Vector can pin your current model before it runs.",
       )
     }
-    const sessionId = target.sessionId ?? (await openSession(engine, target.directory, model!))
+    const sessionId =
+      target.sessionId ??
+      (await openSession(engine, target.directory, model!, readRecords().find((item) => item.id === id)?.title))
     patchResult(id, index, (result) => ({ ...result, sessionId }))
     if (readRecords().find((item) => item.id === id)?.status === "canceled") {
       await abortEngineSession(engine, sessionId)
@@ -554,10 +556,12 @@ export function createScheduledAgents(
     engine: ScheduledAgentEngine,
     directory: string,
     model: NonNullable<ScheduledAgentRecord["model"]>,
+    title: string | undefined,
   ) {
+    // The task's title names its session in the session list, as a chat's first prompt names one.
     const created = await request<{ data?: { id?: string } } | undefined>(engine, "/api/session", {
       method: "POST",
-      body: { location: { directory }, model },
+      body: { location: { directory }, model, ...(title ? { title } : {}) },
     })
     const sessionId = created?.data?.id
     if (!sessionId) throw new Error("Vector's engine did not return a session ID for the scheduled agent.")

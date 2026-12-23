@@ -183,13 +183,16 @@ function lineage(
 /**
  * What this engine can promise an unattended session's commands: "offline-v1" where they run in the offline sandbox
  * (Linux, with a bubblewrap only root can change that starts here), "none" everywhere else. The start is tried once per
- * process and binary, through the spawner, which owns and signals it as it does every command.
+ * process and binary, through the spawner, which owns and signals it as it does every command. It runs outside any
+ * sandbox, so the bubblewrap tried is never one in `writable`, the folders the commands may write
+ * (Sandbox.writableFolders), where an earlier command could have put it.
  */
 export const policy = Effect.fn("UnattendedShell.policy")(function* (
   spawner: ChildProcessSpawner["Service"],
   platform: NodeJS.Platform = process.platform,
+  writable: readonly string[] = [],
 ) {
-  const binary = Sandbox.unattendedBinary(platform)
+  const binary = Sandbox.unattendedBinary(platform, writable)
   const shell = Sandbox.unattendedBootstrap()
   if (binary === undefined || shell === undefined) return "none" as const
   const works = started.get(binary) ?? (yield* selfTest(spawner, binary, shell))
@@ -222,8 +225,9 @@ export const selfTest = Effect.fn("UnattendedShell.selfTest")(function* (
 export const refusal = Effect.fn("UnattendedShell.refusal")(function* (
   spawner: ChildProcessSpawner["Service"],
   platform: NodeJS.Platform = process.platform,
+  writable: readonly string[] = [],
 ) {
-  return (yield* policy(spawner, platform)) === "offline-v1" ? undefined : Sandbox.UNATTENDED_REFUSAL
+  return (yield* policy(spawner, platform, writable)) === "offline-v1" ? undefined : Sandbox.UNATTENDED_REFUSAL
 })
 
 type Replayed = { readonly type: string; readonly data: unknown }

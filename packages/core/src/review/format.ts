@@ -623,6 +623,17 @@ const PRIVACY_REFUSAL: Record<RouteRefusal, string> = {
     "the request uses an Anthropic feature that zero data retention does not cover, or one Vector cannot tell is covered, such as the MCP connector, code execution, the Files API or message threads.",
   "attestation-unverified":
     'its `zdrAttested` entry asks Vector to check the account itself (`verify: "api"`), and Vector cannot check accounts yet.',
+  "destination-unresolved":
+    "Vector cannot tell which server its requests would go to, because a setting the address needs is not set.",
+  "forwarding-provider": "its provider sends requests through its own code, so Vector cannot tell where they go.",
+  "subscription-sign-in":
+    "its provider is signed in with a subscription, and subscriptions do not offer zero data retention.",
+  gateway: "its provider is a gateway that passes requests on to another company Vector cannot see.",
+  "unchecked-request": "Vector cannot yet check this kind of request to its provider.",
+  "account-unpinned":
+    "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one.",
+  "account-mismatch": "its requests go to a different project or resource from the one its agreement covers.",
+  "web-access-off": "the request asks the provider to search or fetch the web, and web access is off.",
 }
 
 // A review stopped by the route rules (privacy.ts) before it sent code to `model`. `attempts` counts the requests the

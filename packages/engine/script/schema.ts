@@ -66,12 +66,14 @@ function withRetired(schema: JsonSchema) {
 
 // VS-23d (SF-15): the user config's `review` block ships hidden until the owner decides it is user-facing (I-14, Q16).
 // Vector decodes it, but the published schema leaves it out, so an editor offers no completion for it. Un-hiding it is
-// deleting this step and regenerating. A generator that no longer produces either part fails here, not silently.
+// removing it here and regenerating, as zero data retention's `zdr` block was once its docs shipped (/docs/zdr). A
+// generator that no longer produces any part fails here, not silently.
 function withHidden(schema: JsonSchema) {
   const defs = schema.$defs
   const config = isRecord(defs) ? defs.Config : undefined
-  if (!isRecord(defs) || !isRecord(config) || !isRecord(config.properties) || !config.properties.review)
-    throw new Error("schema generator lost Config.review")
+  if (!isRecord(defs) || !isRecord(config) || !isRecord(config.properties))
+    throw new Error("schema generator lost Config")
+  if (!config.properties.review) throw new Error("schema generator lost Config.review")
   if (!defs.GlobalReviewConfig) throw new Error("schema generator lost GlobalReviewConfig")
   const { review: _, ...properties } = config.properties
   config.properties = properties
