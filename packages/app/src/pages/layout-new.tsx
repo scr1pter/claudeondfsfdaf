@@ -1076,6 +1076,12 @@ export default function NewLayout(props: ParentProps) {
   // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
   const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
   const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
+  // One agent's own page in the Signature dashboard: /place/agent-dashboard/<workspace id>.
+  const agentPlaceID = () => {
+    const place = signature() ? parsePlacePath(location.pathname) : undefined
+    return place?.id === "agent-dashboard" && place.rest ? decodeRouteSegment(place.rest) : undefined
+  }
+  const parallelWorkspaceIDFromRoute = () => parallelWorkspaceIDFromPath(location.pathname) ?? agentPlaceID()
   const activeDraftID = () =>
     new URLSearchParams(location.search).get("draftId") ??
     (onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : null) ??
@@ -1207,10 +1213,19 @@ export default function NewLayout(props: ParentProps) {
   const parallelWorkspacesRoute = () =>
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
   const cloudRoute = () => location.pathname === "/cloud"
+  // An agent opened by its address alone names no task: its record does. In the new design that answer is kept while the
+  // agent is open, because changing the task empties the records, and without them the task would change back.
+  const routedWorkspaceScope = createMemo<{ id: string; sourcePath: string; parentSessionId?: string } | undefined>(
+    (last) => {
+      const id = parallelWorkspaceIDFromRoute()
+      if (!id) return undefined
+      return (
+        parallelRecords().find((record) => record.id === id) ?? (signature() && last?.id === id ? last : undefined)
+      )
+    },
+  )
   const activeTaskScope = (): TaskScope => {
-    const routedWorkspace = parallelRecords().find(
-      (record) => record.id === parallelWorkspaceIDFromPath(location.pathname),
-    )
+    const routedWorkspace = routedWorkspaceScope()
     return {
       projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
       taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
@@ -1272,9 +1287,6 @@ export default function NewLayout(props: ParentProps) {
       }),
     ),
   )
-  const parallelWorkspaceIDFromRoute = () => {
-    return parallelWorkspaceIDFromPath(location.pathname)
-  }
   const parallelWorkspaceViewFromRoute = (): ParallelWorkspaceView =>
     parallelWorkspaceView(new URLSearchParams(location.search).get("view"))
   const swarmRunIDFromRoute = () => {
@@ -1371,8 +1383,12 @@ export default function NewLayout(props: ParentProps) {
     const record = activeAgentWorkspace()
     if (!record) return
     if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) return
-    // Over a place the sheet closes and the place stays.
-    if (onPlace()) return surfaces.review.hide()
+    // Over a place the sheet closes and the place stays. An agent's own page has nothing left to show.
+    if (onPlace()) {
+      surfaces.review.hide()
+      if (agentPlaceID()) navigate(placeHref("agent-dashboard"), { replace: true })
+      return
+    }
     void openMainAgent()
   })
   let loadedAgentTabOrderScope = ""
@@ -3789,7 +3805,12 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const fullscreenWorkspaceOpen =
-      browserAgentOpen() || browserAgentRoute() || parallelOpen() || parallelWorkspacesRoute() || cloudRoute()
+      browserAgentOpen() ||
+      browserAgentRoute() ||
+      parallelOpen() ||
+      parallelWorkspacesRoute() ||
+      cloudRoute() ||
+      agentPlaceID() !== undefined
     if (event.key === "Escape" && (toolsOpen() || sidePanelOpen() || fullscreenWorkspaceOpen)) {
       // First Escape inside a form field only leaves the field so drafts
       // (mission text, browser prompts, URLs) survive; a second Escape closes.
@@ -3799,6 +3820,7 @@ export default function NewLayout(props: ParentProps) {
         return
       }
       event.preventDefault()
+      if (agentPlaceID()) return navigate(placeHref("agent-dashboard"))
       if (fullscreenWorkspaceOpen) {
         closeFullscreenWorkspace()
         return
@@ -4181,6 +4203,8 @@ export default function NewLayout(props: ParentProps) {
     directory: parallelWorkspaceToolDirectory,
     view: parallelWorkspaceViewFromRoute,
     openView: (record, view) => {
+      if (agentPlaceID())
+        return navigate(`${location.pathname}${view === "chat" ? "" : `?view=${view}`}`, { replace: true })
       const destination = parallelWorkspaceNavigation({
         workspaceID: record.id,
         runtime: record.runtime,
@@ -4198,7 +4222,12 @@ export default function NewLayout(props: ParentProps) {
     stop: (id) => void stopParallelWorkspace(id),
     tryFix: (id) => void tryWorkspaceFix(id),
     recentModels: (runtime) => runtimeModels.picks[runtime],
-    setModel: (id, value) => void setWorkspaceRuntimeModel(id, value),
+    refusal: hostLocallyBlocked,
+    setModel: (id, value) => {
+      const blocked = hostLocallyBlocked()
+      if (blocked) return void showToast({ title: blocked, variant: "error" })
+      void setWorkspaceRuntimeModel(id, value)
+    },
     unavailable: (record) => {
       if (!externalOffInLocal() && !externalOffInZdr()) return undefined
       return (
@@ -4359,6 +4388,8 @@ export default function NewLayout(props: ParentProps) {
       mergeSelection: (id, selection) =>
         onWorkspace(id, (record) => mergeParallelWorkspaceSelection(record, selection)),
       discard: (id) => onWorkspace(id, discardParallelWorkspace),
+      reviewing: surfaces.review.open,
+      closeReview: surfaces.review.hide,
       remove: (id) => onWorkspace(id, removeParallelWorkspace),
       pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
       mainDiff: async (id) => {
@@ -4540,8 +4571,9 @@ export default function NewLayout(props: ParentProps) {
           <Show
             when={!signature() && parallelWorkspaceIDFromRoute()}
             fallback={
+              // The page of an agent opened from the sidebar or an old link. The dashboard's own is a place, below.
               <Show
-                when={parallelWorkspaceIDFromRoute()}
+                when={parallelWorkspaceIDFromPath(location.pathname)}
                 fallback={
                   <UpdateActionContext.Provider value={updateAction}>
                     <Suspense>{props.children}</Suspense>
@@ -4550,7 +4582,10 @@ export default function NewLayout(props: ParentProps) {
               >
                 {(workspaceID) => (
                   <Suspense>
-                    <InstalledAgentSession id={workspaceID()} onBack={closeFullscreenWorkspace} />
+                    <InstalledAgentSession
+                      id={workspaceID()}
+                      onBack={() => navigate(placeHref("agent-dashboard"), { replace: true })}
+                    />
                   </Suspense>
                 )}
               </Show>
@@ -5477,6 +5512,8 @@ export default function NewLayout(props: ParentProps) {
                     type="button"
                     class="grid size-8 place-items-center rounded-[9px] text-white/42 transition hover:bg-white/[0.07] hover:text-white"
                     onClick={() => surfaces.review.hide()}
+                    // Opened over the dashboard, the sheet takes the focus from the card under it.
+                    ref={(element) => signature() && queueMicrotask(() => element.focus())}
                     aria-label="Close review"
                     title="Close"
                   >

@@ -38,8 +38,20 @@ export function AgentTranscript(props: {
     if (!props.record.finalSummary) return []
     const turn = { state: "done" as const }
     return [
-      { ...turn, id: `${props.record.id}:prompt`, role: "user", text: props.record.taskPrompt, at: props.record.createdAt },
-      { ...turn, id: `${props.record.id}:reply`, role: "agent", text: props.record.finalSummary, at: props.record.lastActivityAt },
+      {
+        ...turn,
+        id: `${props.record.id}:prompt`,
+        role: "user",
+        text: props.record.taskPrompt,
+        at: props.record.createdAt,
+      },
+      {
+        ...turn,
+        id: `${props.record.id}:reply`,
+        role: "agent",
+        text: props.record.finalSummary,
+        at: props.record.lastActivityAt,
+      },
     ]
   })
   const checks = () => props.record.validationReport?.checks ?? []
@@ -83,7 +95,11 @@ export function AgentTranscript(props: {
       </Show>
       <Show when={failed()}>
         {(check) => (
-          <section data-vxs-agent="failed-check" data-agent-check-failed aria-label={language.t("vxs.agentSession.check.region")}>
+          <section
+            data-vxs-agent="failed-check"
+            data-agent-check-failed
+            aria-label={language.t("vxs.agentSession.check.region")}
+          >
             <div data-slot="head">
               <strong>{language.t("vxs.agentSession.check.title", { label: check().label })}</strong>
               <code>{commandLine(check())}</code>
@@ -180,9 +196,12 @@ function Turns(props: { turns: ExternalAgentTurn[]; name: string }) {
               <Show when={working()}>
                 <div data-slot="working" role="status">
                   <LiveOrbit size={12} spin />
-                  {language.t(externalAgentProgress(turn()).thinking ? "vxs.agentSession.thinking" : "vxs.agentSession.working", {
-                    name: props.name,
-                  })}
+                  {language.t(
+                    externalAgentProgress(turn()).thinking ? "vxs.agentSession.thinking" : "vxs.agentSession.working",
+                    {
+                      name: props.name,
+                    },
+                  )}
                   <span aria-hidden="true">{elapsedLabel(turn().at, now())}</span>
                 </div>
               </Show>
@@ -220,13 +239,19 @@ function Turns(props: { turns: ExternalAgentTurn[]; name: string }) {
                 </div>
               </Show>
               <Show when={turn().notices?.length}>
-                <ul data-slot="notices" data-agent-notices aria-label={language.t("vxs.agentSession.notices", { name: props.name })}>
+                <ul
+                  data-slot="notices"
+                  data-agent-notices
+                  aria-label={language.t("vxs.agentSession.notices", { name: props.name })}
+                >
                   <For each={turn().notices}>{(notice) => <li>{notice}</li>}</For>
                 </ul>
               </Show>
               <Show when={turn().state === "failed" || turn().state === "stopped"}>
                 <p data-slot="notice" role="status">
-                  {language.t(turn().state === "stopped" ? "vxs.agentSession.turn.stopped" : "vxs.agentSession.turn.failed")}
+                  {language.t(
+                    turn().state === "stopped" ? "vxs.agentSession.turn.stopped" : "vxs.agentSession.turn.failed",
+                  )}
                 </p>
               </Show>
             </Show>
@@ -243,7 +268,12 @@ function clock(at: string) {
   return time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "")
 }
 
-function EditedCard(props: { record: AgentRecord; host: InstalledAgentHost; name: string; onReview: (path?: string) => void }) {
+function EditedCard(props: {
+  record: AgentRecord
+  host: InstalledAgentHost
+  name: string
+  onReview: (path?: string) => void
+}) {
   const language = useLanguage()
   const sdk = useSDK()
   const [rewinding, setRewinding] = createSignal(false)
@@ -317,7 +347,12 @@ function EditedCard(props: { record: AgentRecord; host: InstalledAgentHost; name
             {language.t(props.host.armed(key()) ? "vxs.agentSession.rewind.confirm" : "vxs.agentSession.rewind")}
           </VxsButton>
         </Show>
-        <VxsButton kind="tint" size={24} title={language.t("vxs.agentSession.review.tip")} onClick={() => props.onReview()}>
+        <VxsButton
+          kind="tint"
+          size={24}
+          title={language.t("vxs.agentSession.review.tip")}
+          onClick={() => props.onReview()}
+        >
           {language.t("vxs.agentSession.review")}
         </VxsButton>
       </header>
@@ -376,9 +411,12 @@ function CheckRow(props: { check: Check }) {
   const command = () => commandLine(props.check)
   const result = () => {
     if (props.check.status === "skipped") return language.t("vxs.agentSession.check.skipped")
-    return language.t(props.check.status === "passed" ? "vxs.agentSession.check.passed" : "vxs.agentSession.check.failed", {
-      time: checkTime(props.check.durationMs),
-    })
+    return language.t(
+      props.check.status === "passed" ? "vxs.agentSession.check.passed" : "vxs.agentSession.check.failed",
+      {
+        time: checkTime(props.check.durationMs),
+      },
+    )
   }
   const output = () => props.check.output.trim() || props.check.reason
   return (
@@ -395,7 +433,11 @@ function CheckRow(props: { check: Check }) {
         <span>$ {command()}</span>
         {"\n"}
         {output()}
-        <CopyButton slot="copy" text={() => `$ ${command()}\n${output()}`} name={language.t("vxs.agentSession.copy.output")} />
+        <CopyButton
+          slot="copy"
+          text={() => `$ ${command()}\n${output()}`}
+          name={language.t("vxs.agentSession.copy.output")}
+        />
       </div>
     </details>
   )

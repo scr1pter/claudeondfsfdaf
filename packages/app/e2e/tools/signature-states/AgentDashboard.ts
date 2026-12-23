@@ -38,6 +38,8 @@ const open: Action[] = [
   { do: "wait", selector: '[data-vxs-sidebar-menu="more"]' },
   { do: "click", selector: '[data-tour="nav-agent-dashboard"]' },
   { do: "wait", selector: '[data-vxs-place="agent-dashboard"] [data-vxs="route-header"]' },
+  // The pointer rests where the menu's row was: move it to a part of the page that draws no hover.
+  { do: "hover", selector: '[data-vxs-place="agent-dashboard"] [data-vxs="route-header"] h1' },
 ]
 
 const states: BoardStates = {

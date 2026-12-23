@@ -6,7 +6,7 @@
 //   <InstalledAgentSession id={workspaceID} onBack={() => …} />
 //
 //   id      The agent workspace's id. A different id starts a fresh session.
-//   onBack  Where Back on the opening card leads.
+//   onBack  Where Back on the opening card leads: the dashboard.
 //
 // Everything else comes from NewLayout through provideInstalledAgentHost (host.ts), so the place passes no data. The
 // component fills its parent, which needs a height. The address keeps today's `?view=`; the host reads and writes it.

@@ -140,7 +140,11 @@ export function ChangesPane(props: {
               {label("pr", language.t("vxs.agentSession.pr.confirm"), language.t("vxs.agentSession.pr.open"))}
             </VxsButton>
           </Show>
-          <VxsButton kind="ghost" size={24} onClick={() => confirm("discard", () => props.host.finish.discard(props.record))}>
+          <VxsButton
+            kind="ghost"
+            size={24}
+            onClick={() => confirm("discard", () => props.host.finish.discard(props.record))}
+          >
             {label("discard", language.t("vxs.agentSession.discard.confirm"), language.t("vxs.agentSession.discard"))}
           </VxsButton>
           <VxsButton
@@ -221,7 +225,10 @@ export function DetailsPane(props: {
             </Show>
           </section>
         </Show>
-        <Lines title={language.t("vxs.agentSession.details.activity", { name: props.name })} lines={props.record.logs} />
+        <Lines
+          title={language.t("vxs.agentSession.details.activity", { name: props.name })}
+          lines={props.record.logs}
+        />
         <Lines title={language.t("vxs.agentSession.details.terminal")} lines={props.record.terminalOutput} />
         <Show when={props.record.browserResults.length}>
           <Lines title={language.t("vxs.agentSession.details.browser")} lines={props.record.browserResults} />

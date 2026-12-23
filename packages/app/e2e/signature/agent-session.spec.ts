@@ -3,14 +3,30 @@
 // starts, and every request that is not to this machine is refused.
 // Run: bunx playwright test e2e/signature/agent-session.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import scenario, { boardRecord, WORKTREE, type AgentSessionOptions } from "../tools/signature-scenarios/agent-session"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
-type Fake = { calls: { method: string; args: unknown[] }[]; state: string; record: { status: string; turns: unknown[] } }
+type Fake = {
+  calls: { method: string; args: unknown[] }[]
+  state: string
+  record: { status: string; turns: unknown[] }
+}
 
-async function open(page: Page, options: AgentSessionOptions = {}, more: { view?: string; side?: number; width?: number; on?: boolean } = {}) {
+type More = {
+  view?: string
+  side?: number
+  width?: number
+  on?: boolean
+  /** Another address than the link with the task in it. */
+  path?: string
+  route?: (page: Page) => Promise<unknown>
+}
+
+async function open(page: Page, options: AgentSessionOptions = {}, more: More = {}) {
   const setup = scenario(options)
   await page.setViewportSize({ width: more.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
@@ -24,7 +40,9 @@ async function open(page: Page, options: AgentSessionOptions = {}, more: { view?
     on: more.on,
     storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: more.side ?? 383 }) },
   })
-  await page.goto(`${setup.paths.session}${more.view ? `&view=${more.view}` : ""}`)
+  await more.route?.(page)
+  const path = more.path ?? setup.paths.session
+  await page.goto(more.view ? `${path}${path.includes("?") ? "&" : "?"}view=${more.view}` : path)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
@@ -36,6 +54,7 @@ const asked = (page: Page, method: string) =>
         .map((call) => call.args),
     method,
   )
+const PLACE = `/place/agent-dashboard/${boardRecord.id}`
 const session = (page: Page) => page.locator('[data-vxs-agent="session"]')
 const tool = (page: Page, name: string) => page.locator(`[data-vxs-tool="${name}"]`)
 const box = (page: Page) => session(page).locator("textarea")
@@ -46,7 +65,10 @@ test("shows the conversation, the edited files and the check, and copies a messa
   await open(page)
   const log = page.getByRole("log")
   await expect(log).toContainText("I’ll shorten each step’s copy and keep the step names.")
-  await expect(session(page).getByText("Installed agent", { exact: true })).toHaveAttribute("title", /not a Vector agent/)
+  await expect(session(page).getByText("Installed agent", { exact: true })).toHaveAttribute(
+    "title",
+    /not a Vector agent/,
+  )
   await expect(session(page).locator('[data-vxs-part="header-status"]')).toHaveText("Ready")
 
   const edited = page.getByRole("region", { name: "Edited 3 files" })
@@ -79,7 +101,10 @@ test("sends a follow-up, shows the running turn and stops it", async ({ page }) 
   // A draft can be written while the agent works; Enter does not send it.
   await box(page).fill("Next")
   await box(page).press("Enter")
-  await session(page).locator("form").getByRole("button", { name: /^Stop / }).click()
+  await session(page)
+    .locator("form")
+    .getByRole("button", { name: /^Stop / })
+    .click()
   await expect(session(page).locator('[data-vxs-part="header-status"]')).toHaveText("Stopped")
   await expect(page.getByText("Stopped. You can send another message when you’re ready.")).toBeVisible()
   expect(await asked(page, "followUp")).toHaveLength(1)
@@ -94,7 +119,9 @@ test("rewinds the edits only after a second click, with a patch the engine can a
     patches.push({
       patch: route.request().postDataJSON().patch,
       directory: decodeURIComponent(
-        route.request().headers()["x-vector-directory"] ?? new URL(route.request().url()).searchParams.get("directory") ?? "",
+        route.request().headers()["x-vector-directory"] ??
+          new URL(route.request().url()).searchParams.get("directory") ??
+          "",
       ),
     })
     return route.fulfill({
@@ -222,6 +249,30 @@ test("Add files says why it can't in a window without file paths", async ({ page
   await expect(page.getByText("Files can be added in the desktop app")).toBeVisible()
 })
 
+test("Add files puts the paths of the chosen files in the message", async ({ page }) => {
+  // The web build's platform has neither call, so they are found on the prototype it inherits from.
+  await page.addInitScript((repository) => {
+    const paths = new Map<File, string>()
+    Object.defineProperty(Object.prototype, "getPathForFile", { value: (file: File) => paths.get(file) ?? "" })
+    Object.defineProperty(Object.prototype, "openAttachmentPickerDialog", {
+      value: async (options: { defaultPath?: string }, onFile: (file: File) => Promise<unknown>) => {
+        Object.assign(window, { askedFor: options.defaultPath })
+        for (const path of [`${repository}/docs/copy.md`, "/home/dev/notes.txt"]) {
+          const file = new File(["x"], path.split("/").at(-1)!)
+          paths.set(file, path)
+          await onFile(file)
+        }
+      },
+    })
+  }, boardRecord.sourcePath)
+  await open(page)
+  await box(page).fill("Read these")
+  await page.getByRole("button", { name: "Add files" }).click()
+  await expect(box(page)).toHaveValue("Read these\ndocs/copy.md\n/home/dev/notes.txt")
+  await expect(box(page)).toBeFocused()
+  expect(await page.evaluate(() => (window as unknown as { askedFor: string }).askedFor)).toBe(boardRecord.sourcePath)
+})
+
 test("a failed check offers Try a fix, once per click", async ({ page }) => {
   const check = { ...boardRecord.validationReport!.checks[0]!, status: "failed" as const, output: "1 fail" }
   await open(page, { record: { validationReport: { hadChecks: true, passed: false, checks: [check] } } })
@@ -246,11 +297,228 @@ test("the opening card keeps the failure on show, and Retry loads the session", 
   await expect(session(page)).toBeVisible()
 })
 
-test("Back on the opening card leaves the workspace", async ({ page }) => {
-  await open(page, { workspace: "loading" })
-  await expect(page.getByRole("status").filter({ hasText: "Vector is reconnecting" })).toBeVisible()
-  await page.getByRole("button", { name: "Back", exact: true }).last().click()
-  await expect(page).not.toHaveURL(/parallel-workspaces/)
+for (const path of [undefined, PLACE])
+  test(`Back on the opening card leads to the dashboard${path ? ", from its own page" : ""}`, async ({ page }) => {
+    await open(page, { workspace: "loading" }, { path })
+    await expect(page.getByRole("status").filter({ hasText: "Vector is reconnecting" })).toBeVisible()
+    await page.locator('[data-vxs-agent="opening"]').getByRole("button", { name: "Back", exact: true }).click()
+    await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
+    await expect(page.locator('[data-vxs-agents="root"]')).toBeVisible()
+  })
+
+for (const [name, path] of [
+  ["the agent's own address", PLACE],
+  ["an old link", `/parallel-workspaces/${boardRecord.id}`],
+])
+  test(`${name} loads it once, with no task in the address`, async ({ page }) => {
+    await open(page, {}, { path })
+    await expect(session(page)).toBeVisible()
+    const before = (await asked(page, "refresh")).length
+    await page.waitForTimeout(3_000)
+    await expect(session(page)).toBeVisible()
+    expect((await asked(page, "refresh")).length).toBe(before)
+  })
+
+test("a second click opens the pull request, once", async ({ page }) => {
+  await open(page, {}, { view: "changes" })
+  await pane(page).getByRole("button", { name: "Open PR" }).click()
+  expect(await asked(page, "pullRequest")).toEqual([])
+  await pane(page).getByRole("button", { name: "Confirm GitHub PR" }).click()
+  await expect.poll(() => asked(page, "pullRequest")).toEqual([[boardRecord.id]])
+  await expect(page.getByText("Pull request ready")).toBeVisible()
+  await expect(pane(page).getByText("View PR")).toBeVisible()
+  await expect(session(page)).toBeVisible()
+})
+
+for (const [button, confirm, method] of [
+  ["Discard", "Confirm discard", "discard"],
+  ["Merge all", "Confirm merge", "merge"],
+] as const)
+  test(`a second click on ${button} does it once and leads back to the dashboard`, async ({ page }) => {
+    await open(page, {}, { path: PLACE, view: "changes" })
+    await pane(page).getByRole("button", { name: button }).click()
+    expect(await asked(page, method)).toEqual([])
+    await pane(page).getByRole("button", { name: confirm }).click()
+    await expect.poll(async () => (await asked(page, method)).map((args) => args[0])).toEqual([boardRecord.id])
+    await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
+    await expect(page.locator('[data-vxs-agents="root"]')).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(await asked(page, method)).toHaveLength(1)
+  })
+
+test.describe("Custom model ID", () => {
+  const dialog = (page: Page) => page.getByRole("dialog", { name: "Custom model ID" })
+  const field = (page: Page) => dialog(page).getByRole("textbox")
+  const chip = (page: Page) => page.locator('[data-action="external-agent-model"]')
+  const use = (page: Page) => dialog(page).getByRole("button", { name: "Use model" })
+
+  test("the last row takes an ID and hands it on as a listed model's", async ({ page }) => {
+    await open(page)
+    await chip(page).click()
+    const rows = page.getByRole("menuitemradio")
+    await expect(rows.last()).toHaveText("Custom model ID…")
+    await rows.last().click()
+    await expect(field(page)).toBeFocused()
+    await expect(use(page)).toBeDisabled()
+    await field(page).fill("  maker/model-9.1:beta ")
+    await use(page).click()
+    await expect(dialog(page)).toHaveCount(0)
+    await expect.poll(() => asked(page, "setRuntimeModel")).toEqual([[boardRecord.id, "maker/model-9.1:beta"]])
+    await expect(chip(page)).toHaveText("maker/model-9.1:beta")
+    // It stays in the list, above the row that asks for another.
+    await chip(page).click()
+    await expect(page.getByRole("menuitemradio", { name: /maker\/model-9\.1:beta/ }).first()).toBeVisible()
+    await expect(rows.last()).toHaveText("Custom model ID…")
+  })
+
+  test("an ID the agent's command can't take is refused, by click and by key", async ({ page }) => {
+    await open(page)
+    await chip(page).click()
+    await page.getByRole("menuitemradio").last().click()
+    for (const id of ["--dangerous", "two words", "a;b", "`x`"]) {
+      await field(page).fill(id)
+      await expect(dialog(page)).toContainText("starting with a letter or digit")
+      await expect(field(page)).toHaveAttribute("aria-invalid", "true")
+      await expect(use(page)).toBeDisabled()
+      await field(page).press("Enter")
+      await expect(dialog(page)).toBeVisible()
+    }
+    expect(await asked(page, "setRuntimeModel")).toEqual([])
+  })
+
+  test("works by key alone, and gives the focus back to the chip", async ({ page }) => {
+    await open(page)
+    await chip(page).focus()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("menuitemradio").last()).toBeVisible()
+    await page.keyboard.type("custom")
+    await page.keyboard.press("Enter")
+    await expect(field(page)).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(dialog(page)).toHaveCount(0)
+    await expect(chip(page)).toBeFocused()
+    await expect(session(page)).toBeVisible()
+    expect(await asked(page, "setRuntimeModel")).toEqual([])
+
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("menuitemradio").last()).toBeVisible()
+    await page.keyboard.press("ArrowUp")
+    await page.keyboard.press("Enter")
+    await expect(field(page)).toBeFocused()
+    await page.keyboard.type("model-x")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => asked(page, "setRuntimeModel")).toEqual([[boardRecord.id, "model-x"]])
+    await expect(chip(page)).toBeFocused()
+    expect(await asked(page, "followUp")).toEqual([])
+  })
+
+  test("the agent's default typed by its row's name is the default, never an ID", async ({ page }) => {
+    await open(page, { record: { runtimeModel: "model-x" } })
+    await chip(page).click()
+    await page.getByRole("menuitemradio").last().click()
+    await field(page).fill("runtime-default")
+    await field(page).press("Enter")
+    await expect.poll(() => asked(page, "setRuntimeModel")).toEqual([[boardRecord.id, undefined]])
+  })
+
+  test("an ID the agent refused before says so", async ({ page }) => {
+    await open(page, { record: { refusedRuntimeModel: { model: "model-x", at: "2026-12-09T07:50:00.000Z" } } })
+    await chip(page).click()
+    await page.getByRole("menuitemradio").last().click()
+    await field(page).fill("model-x")
+    await expect(dialog(page)).toContainText("refused this ID before")
+    await expect(use(page)).toBeEnabled()
+  })
+})
+
+const reply = (page: Page, path: string, body: () => unknown) =>
+  page.route(
+    (url) => url.pathname === path,
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+        body: JSON.stringify(body()),
+      }),
+  )
+const retention = {
+  enabled: true,
+  web: false,
+  attested: [],
+  forced: false,
+  locked: false,
+  held: [],
+  problems: [],
+  unreadable: [],
+  legacy: [],
+  review: { privacy: "standard", attested: [] },
+  models: [],
+}
+const local = {
+  policy: { ...LocalPolicy.OFF, enabled: true },
+  locked: [],
+  log: { directory: "/home/dev/.local/share/vector/local", retain_days: 30 },
+  agent: false,
+  sources: LocalSources.SOURCES.map((source) => ({
+    id: source.id,
+    purpose: source.purpose,
+    hosts: [...source.hosts],
+    sends: source.sends,
+    why: source.why,
+    local: source.local,
+    where: [...source.where],
+    ...(source.note ? { note: source.note } : {}),
+  })),
+}
+
+for (const [name, off] of [
+  ["zero data retention", (page: Page) => reply(page, "/zdr", () => retention)],
+  ["Vector Local", (page: Page) => reply(page, "/local", () => local)],
+] as const)
+  test(`under ${name} a notice stands in for the message box, and no model can be chosen`, async ({ page }) => {
+    await open(
+      page,
+      { zeroDataRetention: name !== "Vector Local", record: { runtimeModel: "model-x" } },
+      { route: off },
+    )
+    const notice = session(page).locator('div[data-vxs-agent="composer"]')
+    await expect(notice).toContainText(name === "Vector Local" ? "Vector Local" : "zero data retention", {
+      ignoreCase: true,
+    })
+    await expect(box(page)).toHaveCount(0)
+    await expect(page.locator('[data-action="external-agent-model"]')).toHaveCount(0)
+    // The shortcut that opens the model list has none to open.
+    await page.keyboard.press("Meta+'")
+    await expect(page.getByText("Custom model ID…")).toHaveCount(0)
+    expect(await asked(page, "setRuntimeModel")).toEqual([])
+    expect(await asked(page, "followUp")).toEqual([])
+  })
+
+test("zero data retention turned on while an ID is typed takes the dialog away, and the ID goes nowhere", async ({
+  page,
+}) => {
+  const engine = { enabled: false }
+  await open(
+    page,
+    {
+      zeroDataRetention: true,
+      events: () =>
+        engine.enabled
+          ? [{ directory: "global", payload: { id: "evt_1", type: "global.disposed", properties: {} } }]
+          : [],
+    },
+    { route: (page) => reply(page, "/zdr", () => ({ ...retention, enabled: engine.enabled })) },
+  )
+  await page.locator('[data-action="external-agent-model"]').click()
+  await page.getByRole("menuitemradio").last().click()
+  const dialog = page.getByRole("dialog", { name: "Custom model ID" })
+  await dialog.getByRole("textbox").fill("model-x")
+  engine.enabled = true
+  await expect(dialog).toHaveCount(0)
+  await expect(session(page).locator('div[data-vxs-agent="composer"]')).toContainText("Off with zero data retention")
+  await page.keyboard.press("Enter")
+  expect(await asked(page, "setRuntimeModel")).toEqual([])
 })
 
 for (const side of [228, 460])

@@ -31,7 +31,9 @@ export type InstalledAgentHost = {
   /** Sends a failed check to the agent as the user's message. */
   tryFix(id: string): void
   recentModels(runtime: ExternalRuntime): readonly RuntimeModelPick[] | undefined
-  /** `undefined` is the agent's own default. */
+  /** Why no installed agent may start now (Vector Local, zero data retention, a remote server), in words. */
+  refusal(): string | undefined
+  /** `undefined` is the agent's own default. Refused with those words while `refusal` has any. */
   setModel(id: string, value: string | undefined): void
   /** Shown in place of the message box while a policy keeps installed agents off. */
   unavailable(record: AgentRecord): JSX.Element | undefined

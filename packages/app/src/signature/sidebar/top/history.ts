@@ -17,6 +17,9 @@ export function followHistory(current: string, drafts?: readonly string[]) {
 export const canBack = () => history.index > 0
 export const canForward = () => history.index < history.stack.length - 1
 
+/** The page before this one that matches, however many steps back. */
+export const lastPathWhere = (match: (path: string) => boolean) => history.stack.slice(0, history.index).findLast(match)
+
 type Trigger = (commandId: string) => void
 
 export function historyBack(trigger: Trigger) {

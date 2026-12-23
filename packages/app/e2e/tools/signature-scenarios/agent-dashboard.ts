@@ -256,21 +256,43 @@ export default function scenario(options: AgentDashboardOptions = {}): Scenario 
           return json(route, new URL(route.request().url()).pathname.endsWith("/runs") ? [RUN] : RUN)
         })
       await page.addInitScript(
-        ({ records, groups }) => {
+        ({ records, groups, directory, parent }) => {
+          // A test reads the calls, changes the records and has the next removal refused through this.
+          const fake = { records, calls: [] as { method: string; id: string }[], refuse: "" }
+          Object.assign(window, { agentDashboard: fake })
           Object.defineProperty(window, "api", {
             configurable: true,
             value: {
               parallelWorkspaces: {
-                // The desktop lists the workspaces of the task that is asked about.
-                list: async (scope?: { parentSessionId?: string }) =>
-                  records.map((item) => ({ ...item, parentSessionId: scope?.parentSessionId })),
+                // The desktop lists the workspaces of the task that is asked about, and no other's.
+                list: async (scope?: { sourcePath?: string; parentSessionId?: string }) =>
+                  scope?.sourcePath === directory && scope.parentSessionId === parent
+                    ? structuredClone(fake.records)
+                    : [],
+                // As the desktop: a refusal throws, and what is removed is gone from the next list.
+                remove: async (id: string) => {
+                  fake.calls.push({ method: "remove", id })
+                  if (fake.refuse) throw new Error(fake.refuse)
+                  fake.records = fake.records.filter((item) => item.id !== id)
+                  return fake.records
+                },
+                refresh: async (id: string) => {
+                  fake.calls.push({ method: "refresh", id })
+                  const found = fake.records.find((item) => item.id === id)
+                  if (!found) throw new Error("Parallel workspace was not found.")
+                  return structuredClone(found)
+                },
               },
-              agentTeams: { list: async () => groups },
+              agentTeams: {
+                list: async (scope?: { sourcePath?: string }) => (scope?.sourcePath === directory ? groups : []),
+              },
             },
           })
         },
         {
-          records: agentRecords(options),
+          directory,
+          parent: base.sessionID,
+          records: agentRecords(options).map((item) => ({ ...item, parentSessionId: base.sessionID })),
           groups: options.empty
             ? []
             : [{ id: GROUP, name: "Menu keyboard pass", messages: options.messages === false ? [] : messages }],
