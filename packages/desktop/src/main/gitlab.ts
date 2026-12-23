@@ -1,43 +1,17 @@
-import { execFile } from "node:child_process"
 import { stat } from "node:fs/promises"
-import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { createRepo, getGitlabToken } from "./gitlab-auth"
 import { checkPost } from "./posting-check"
+import { commitStaged, execGit, stageAll, type GitResult } from "./git"
 
 // Push a Vector project straight to GitLab using Vector's built-in device-flow
 // sign-in (gitlab-auth.ts) — pushes over HTTPS with the stored OAuth token, no
 // glab CLI required. Mirrors github.ts's pushWithOauth path. The git plumbing
-// (run/prepareCommit) is duplicated rather than shared so the working GitHub
+// (prepareCommit) is duplicated rather than shared so the working GitHub
 // path stays completely untouched.
 
 export type GitlabPublishResult = { ok: boolean; url?: string; error?: string; log: string }
-
-type RunResult = { stdout: string; stderr: string; failed: boolean; code: number | null }
-
-function run(command: string, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}) {
-  return new Promise<RunResult>((resolve) => {
-    execFile(
-      command,
-      args,
-      {
-        cwd: opts.cwd,
-        env: untrustedChildEnvironment(),
-        timeout: opts.timeoutMs ?? 10_000,
-        maxBuffer: 8 * 1024 * 1024,
-      },
-      (error, stdout, stderr) => {
-        const err = error as (Error & { code?: number | string }) | null
-        resolve({
-          stdout: String(stdout ?? ""),
-          stderr: String(stderr ?? ""),
-          failed: Boolean(err),
-          code: typeof err?.code === "number" ? err.code : err ? null : 0,
-        })
-      },
-    )
-  })
-}
 
 // One push at a time per project so a double-click can't fire two runs at once.
 const activeGitlabPushes = new Set<string>()
@@ -53,14 +27,14 @@ function lastLines(text: string, count: number): string {
 
 // Only inject a throwaway identity when the repo has none, so we never override
 // the user's own git config.
-async function buildCommitArgs(projectPath: string, message: string): Promise<string[]> {
-  const email = await run("git", ["config", "user.email"], { cwd: projectPath, timeoutMs: 10_000 })
+async function buildCommitArgs(projectPath: string, commit: string[]): Promise<string[]> {
+  const email = await execGit(["config", "user.email"], { cwd: projectPath, timeoutMs: 10_000 })
   const hasEmail = !email.failed && email.stdout.trim().length > 0
   const identity = hasEmail ? [] : ["-c", "user.name=Vector", "-c", "user.email=noreply@vectordev.ai"]
-  return [...identity, "commit", "-m", message]
+  return [...identity, ...commit]
 }
 
-type RecordFn = (label: string, result: RunResult) => void
+type RecordFn = (label: string, result: GitResult) => void
 
 // Make sure the folder is a git repo with the working tree committed. Returns an
 // error string on failure, undefined when the tree is ready to push ("nothing to
@@ -70,22 +44,22 @@ async function prepareCommit(
   commitMessage: string | undefined,
   record: RecordFn,
 ): Promise<string | undefined> {
-  const insideRepo = await run("git", ["rev-parse", "--is-inside-work-tree"], {
+  const insideRepo = await execGit(["rev-parse", "--is-inside-work-tree"], {
     cwd: projectPath,
     timeoutMs: 10_000,
   })
   if (insideRepo.failed || !/true/.test(insideRepo.stdout)) {
-    const init = await run("git", ["init"], { cwd: projectPath, timeoutMs: 15_000 })
+    const init = await execGit(["init"], { cwd: projectPath, timeoutMs: 15_000 })
     record("git init", init)
     if (init.failed) return "Couldn't initialize a git repository in this folder."
   }
 
-  const add = await run("git", ["add", "-A"], { cwd: projectPath, timeoutMs: 60_000 })
+  const add = await stageAll({ cwd: projectPath, timeoutMs: 60_000 })
   record("git add -A", add)
+  if (add.failed && Egress.policy().enabled) return lastLines(add.stderr, 4) || "Git could not stage your changes."
 
-  const hasCommits = !(await run("git", ["rev-parse", "--verify", "HEAD"], { cwd: projectPath, timeoutMs: 10_000 }))
-    .failed
-  const staged = await run("git", ["diff", "--cached", "--quiet"], { cwd: projectPath, timeoutMs: 15_000 })
+  const hasCommits = !(await execGit(["rev-parse", "--verify", "HEAD"], { cwd: projectPath, timeoutMs: 10_000 })).failed
+  const staged = await execGit(["diff", "--cached", "--quiet"], { cwd: projectPath, timeoutMs: 15_000 })
   const dirty = staged.failed // `--quiet` exits non-zero when there are staged changes
   if (!hasCommits || dirty) {
     // A commit message is checked when the commit is made, since nothing posts it later. The user typed it, so the
@@ -94,10 +68,13 @@ async function prepareCommit(
     const checked = typed ? await checkPost({ cwd: projectPath, parts: [typed], typed: true }) : undefined
     if (typed && !checked) return "Nothing was committed."
     const message = checked?.[0] || (hasCommits ? "Update from Vector" : "Initial commit from Vector")
-    const commit = await run("git", await buildCommitArgs(projectPath, message), {
-      cwd: projectPath,
-      timeoutMs: 30_000,
-    })
+    const commit = await execGit(
+      await buildCommitArgs(projectPath, dirty ? commitStaged(message) : ["commit", "-m", message]),
+      {
+        cwd: projectPath,
+        timeoutMs: 30_000,
+      },
+    )
     record(`git commit -m "${message}"`, commit)
     const nothingToCommit = /nothing to commit/i.test(`${commit.stdout}${commit.stderr}`)
     if (commit.failed && !nothingToCommit && !hasCommits) {
@@ -186,7 +163,7 @@ export async function pushWithOauth(input: GitlabOauthPushInput): Promise<Gitlab
       pushUrl = input.repo.httpUrl
       htmlUrl = input.repo.webUrl ?? `https://gitlab.com/${input.repo.pathWithNamespace}`
     } else {
-      const origin = await run("git", ["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
+      const origin = await execGit(["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
       const parsed = origin.failed ? undefined : parseGitlabRemote(origin.stdout)
       if (!parsed) {
         return { ok: false, log: logs.join("\n"), error: "Choose a GitLab project to push to." }
@@ -198,22 +175,21 @@ export async function pushWithOauth(input: GitlabOauthPushInput): Promise<Gitlab
     // 3. Adopt the project as origin when the folder has no remote yet, but push
     //    explicitly to the URL either way so an unrelated origin can't hijack
     //    the push target.
-    const origin = await run("git", ["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
+    const origin = await execGit(["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
     if (origin.failed || !origin.stdout.trim()) {
-      const addRemote = await run("git", ["remote", "add", "origin", pushUrl], {
+      const addRemote = await execGit(["remote", "add", "origin", pushUrl], {
         cwd: projectPath,
         timeoutMs: 10_000,
       })
       record(`git remote add origin ${pushUrl}`, addRemote)
     }
 
-    const branchResult = await run("git", ["branch", "--show-current"], { cwd: projectPath, timeoutMs: 10_000 })
+    const branchResult = await execGit(["branch", "--show-current"], { cwd: projectPath, timeoutMs: 10_000 })
     const branch = branchResult.stdout.trim() || "main"
 
     // 4. Push. The auth header lives only in this one argv — the log label below
     //    deliberately omits the `-c` flag so the token never lands in the log.
-    const push = await run(
-      "git",
+    const push = await execGit(
       ["-c", `http.https://gitlab.com/.extraheader=${buildOauthPushHeader(token)}`, "push", pushUrl, `HEAD:${branch}`],
       { cwd: projectPath, timeoutMs: 120_000 },
     )

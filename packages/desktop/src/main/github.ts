@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process"
 import { stat } from "node:fs/promises"
 import { basename } from "node:path"
-import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { createRepo, getGithubToken } from "./github-auth"
 import { checkPost } from "./posting-check"
 import { agentEnvironment, resolveAgentPath, shimmedCommand, type AgentEnvironment } from "./external-agents"
+import { commitStaged, gitEnvironment, execGit, stageAll, type GitResult } from "./git"
 
 // Push a Vector project straight to GitHub. Two paths share the git plumbing:
 // - publishToGithub: BYOK via the USER's own `gh` CLI login (kept as fallback),
@@ -40,19 +42,15 @@ export type GithubPullRequestInput = {
 
 export type GithubPullRequestResult = { ok: boolean; url?: string; error?: string; log: string }
 
-type RunResult = { stdout: string; stderr: string; failed: boolean; code: number | null }
-
-async function run(
-  command: string,
-  args: string[],
-  opts: { cwd?: string; timeoutMs?: number; environment?: AgentEnvironment } = {},
-) {
-  const environment = command === "gh" ? (opts.environment ?? agentEnvironment()) : untrustedChildEnvironment()
-  const executable = command === "gh" ? await resolveAgentPath(command, environment) : command
+// Runs the GitHub CLI. In a project it starts git by name there itself, so it gets git's own environment (gitEnvironment),
+// and neither it nor its git is ever one from the repository. Rejects only with GitGuard.Refused.
+async function runGh(args: string[], opts: { cwd?: string; timeoutMs?: number; environment?: AgentEnvironment } = {}) {
+  const own = opts.environment ?? agentEnvironment()
+  const environment = opts.cwd === undefined ? own : gitEnvironment(opts.cwd, own)
+  const executable = await resolveAgentPath("gh", environment)
   if (!executable) return { stdout: "", stderr: "GitHub CLI was not found.", failed: true, code: null }
-  const launch =
-    command === "gh" ? shimmedCommand(executable, args) : { command: executable, args, windowsVerbatimArguments: false }
-  return new Promise<RunResult>((resolve) => {
+  const launch = shimmedCommand(executable, args)
+  return new Promise<GitResult>((resolve) => {
     execFile(
       launch.command,
       launch.args,
@@ -81,7 +79,7 @@ async function run(
 const activeGithubPublishes = new Set<string>()
 
 export async function detectGithub(environment?: AgentEnvironment): Promise<GithubStatus> {
-  const version = await run("gh", ["--version"], { timeoutMs: 10_000, environment })
+  const version = await runGh(["--version"], { timeoutMs: 10_000, environment })
   if (version.failed) {
     return {
       ghInstalled: false,
@@ -92,7 +90,7 @@ export async function detectGithub(environment?: AgentEnvironment): Promise<Gith
   // gh writes `auth status` to stderr on older releases, stdout on newer ones —
   // read both. It prints "Logged in to github.com account <login>" (newer) or
   // "Logged in to github.com as <login>" (older).
-  const status = await run("gh", ["auth", "status"], { timeoutMs: 10_000, environment })
+  const status = await runGh(["auth", "status"], { timeoutMs: 10_000, environment })
   const output = `${status.stdout}\n${status.stderr}`
   const authenticated = /logged in to/i.test(output)
   const login = output.match(/logged in to \S+ account (\S+)/i)?.[1] ?? output.match(/logged in to \S+ as (\S+)/i)?.[1]
@@ -132,15 +130,15 @@ function lastLines(text: string, count: number): string {
 
 // Only inject a throwaway identity when the repo has none, so we never override
 // the user's own git config.
-async function buildCommitArgs(projectPath: string, message: string): Promise<string[]> {
-  const email = await run("git", ["config", "user.email"], { cwd: projectPath, timeoutMs: 10_000 })
+async function buildCommitArgs(projectPath: string, commit: string[]): Promise<string[]> {
+  const email = await execGit(["config", "user.email"], { cwd: projectPath, timeoutMs: 10_000 })
   const hasEmail = !email.failed && email.stdout.trim().length > 0
   const identity = hasEmail ? [] : ["-c", "user.name=Vector", "-c", "user.email=noreply@vectordev.ai"]
-  return [...identity, "commit", "-m", message]
+  return [...identity, ...commit]
 }
 
 async function viewRepoUrl(projectPath: string): Promise<string | undefined> {
-  const view = await run("gh", ["repo", "view", "--json", "url", "-q", ".url"], {
+  const view = await runGh(["repo", "view", "--json", "url", "-q", ".url"], {
     cwd: projectPath,
     timeoutMs: 20_000,
   })
@@ -149,7 +147,7 @@ async function viewRepoUrl(projectPath: string): Promise<string | undefined> {
 }
 
 async function viewPullRequestUrl(projectPath: string): Promise<string | undefined> {
-  const view = await run("gh", ["pr", "view", "--json", "url", "-q", ".url"], {
+  const view = await runGh(["pr", "view", "--json", "url", "-q", ".url"], {
     cwd: projectPath,
     timeoutMs: 20_000,
   })
@@ -158,6 +156,15 @@ async function viewPullRequestUrl(projectPath: string): Promise<string | undefin
 }
 
 export async function createPullRequest(input: GithubPullRequestInput): Promise<GithubPullRequestResult> {
+  const logs: string[] = []
+  return openPullRequest(input, logs).catch((error: unknown) => {
+    // A git Vector may not start here says why.
+    if (error instanceof GitGuard.Refused) return { ok: false, log: logs.join("\n"), error: error.message }
+    throw error
+  })
+}
+
+async function openPullRequest(input: GithubPullRequestInput, logs: string[]): Promise<GithubPullRequestResult> {
   const stats = input.projectPath ? await stat(input.projectPath).catch(() => undefined) : undefined
   if (!stats?.isDirectory()) return { ok: false, log: "", error: "The isolated workspace no longer exists." }
   // The title becomes the commit message too, and the body carries the agent's summary and the task, so all of it is
@@ -187,26 +194,25 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     }
   }
 
-  const logs: string[] = []
-  const record = (label: string, result: RunResult) => {
+  const record = (label: string, result: GitResult) => {
     logs.push(`$ ${label}`)
     const text = `${result.stdout}${result.stderr}`.trim()
     if (text) logs.push(text)
   }
-  const origin = await run("git", ["remote", "get-url", "origin"], { cwd: input.projectPath })
+  const origin = await execGit(["remote", "get-url", "origin"], { cwd: input.projectPath, timeoutMs: 10_000 })
   record("git remote get-url origin", origin)
   if (origin.failed || !origin.stdout.trim()) {
     return { ok: false, log: logs.join("\n"), error: "Connect this repository to GitHub first." }
   }
 
-  const branchResult = await run("git", ["branch", "--show-current"], { cwd: input.projectPath })
+  const branchResult = await execGit(["branch", "--show-current"], { cwd: input.projectPath, timeoutMs: 10_000 })
   const branch = branchResult.stdout.trim()
   record("git branch --show-current", branchResult)
   if (branchResult.failed || !branch) {
     return { ok: false, log: logs.join("\n"), error: "Vector could not determine the isolated workspace branch." }
   }
 
-  const add = await run("git", ["add", "-A"], { cwd: input.projectPath, timeoutMs: 60_000 })
+  const add = await stageAll({ cwd: input.projectPath, timeoutMs: 60_000 })
   record("git add -A", add)
   if (add.failed)
     return {
@@ -215,12 +221,15 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
       error: lastLines(add.stderr, 4) || "Git could not stage the workspace changes.",
     }
 
-  const staged = await run("git", ["diff", "--cached", "--quiet"], { cwd: input.projectPath })
+  const staged = await execGit(["diff", "--cached", "--quiet"], { cwd: input.projectPath, timeoutMs: 10_000 })
   if (staged.failed) {
-    const commit = await run("git", await buildCommitArgs(input.projectPath, title || "Update from Vector"), {
-      cwd: input.projectPath,
-      timeoutMs: 30_000,
-    })
+    const commit = await execGit(
+      await buildCommitArgs(input.projectPath, commitStaged(title || "Update from Vector")),
+      {
+        cwd: input.projectPath,
+        timeoutMs: 30_000,
+      },
+    )
     record(`git commit -m "${title}"`, commit)
     if (commit.failed) {
       return {
@@ -231,7 +240,7 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     }
   }
 
-  const push = await run("git", ["push", "-u", "origin", branch], {
+  const push = await execGit(["push", "-u", "origin", branch], {
     cwd: input.projectPath,
     timeoutMs: 120_000,
   })
@@ -246,8 +255,12 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
 
   const existing = await viewPullRequestUrl(input.projectPath)
   if (existing) return { ok: true, url: existing, log: logs.join("\n") }
-  const args = ["pr", "create", "--title", title || "Vector agent workspace", "--body", body]
-  const created = await run("gh", args, { cwd: input.projectPath, timeoutMs: 120_000 })
+  // Told which branch, just pushed, the pull request is from, gh does not run `git status` here, which would look inside
+  // the repositories in this one (core git-guard.ts).
+  const owner = parseGithubRemote(origin.stdout)?.owner
+  const head = Egress.policy().enabled ? ["--head", owner ? `${owner}:${branch}` : branch] : []
+  const args = ["pr", "create", ...head, "--title", title || "Vector agent workspace", "--body", body]
+  const created = await runGh(args, { cwd: input.projectPath, timeoutMs: 120_000 })
   record(`gh pr create --title "${title}"`, created)
   const url = `${created.stdout}\n${created.stderr}`.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/)?.[0]
   if (!created.failed && url) return { ok: true, url, log: logs.join("\n") }
@@ -268,7 +281,7 @@ function remoteUrl(value: string): string | undefined {
   return `https://github.com/${ssh[1].replace(/\.git$/, "")}`
 }
 
-type RecordFn = (label: string, result: RunResult) => void
+type RecordFn = (label: string, result: GitResult) => void
 
 // Shared by both push paths: make sure the folder is a git repo with the
 // working tree committed. Returns an error string on failure, undefined when
@@ -278,22 +291,22 @@ async function prepareCommit(
   commitMessage: string | undefined,
   record: RecordFn,
 ): Promise<string | undefined> {
-  const insideRepo = await run("git", ["rev-parse", "--is-inside-work-tree"], {
+  const insideRepo = await execGit(["rev-parse", "--is-inside-work-tree"], {
     cwd: projectPath,
     timeoutMs: 10_000,
   })
   if (insideRepo.failed || !/true/.test(insideRepo.stdout)) {
-    const init = await run("git", ["init"], { cwd: projectPath, timeoutMs: 15_000 })
+    const init = await execGit(["init"], { cwd: projectPath, timeoutMs: 15_000 })
     record("git init", init)
     if (init.failed) return "Couldn't initialize a git repository in this folder."
   }
 
-  const add = await run("git", ["add", "-A"], { cwd: projectPath, timeoutMs: 60_000 })
+  const add = await stageAll({ cwd: projectPath, timeoutMs: 60_000 })
   record("git add -A", add)
+  if (add.failed && Egress.policy().enabled) return lastLines(add.stderr, 4) || "Git could not stage your changes."
 
-  const hasCommits = !(await run("git", ["rev-parse", "--verify", "HEAD"], { cwd: projectPath, timeoutMs: 10_000 }))
-    .failed
-  const staged = await run("git", ["diff", "--cached", "--quiet"], { cwd: projectPath, timeoutMs: 15_000 })
+  const hasCommits = !(await execGit(["rev-parse", "--verify", "HEAD"], { cwd: projectPath, timeoutMs: 10_000 })).failed
+  const staged = await execGit(["diff", "--cached", "--quiet"], { cwd: projectPath, timeoutMs: 15_000 })
   const dirty = staged.failed // `--quiet` exits non-zero when there are staged changes
   if (!hasCommits || dirty) {
     // A commit message is checked when the commit is made, since nothing posts it later. The user typed it, so the
@@ -302,10 +315,13 @@ async function prepareCommit(
     const checked = typed ? await checkPost({ cwd: projectPath, parts: [typed], typed: true }) : undefined
     if (typed && !checked) return "Nothing was committed."
     const message = checked?.[0] || (hasCommits ? "Update from Vector" : "Initial commit from Vector")
-    const commit = await run("git", await buildCommitArgs(projectPath, message), {
-      cwd: projectPath,
-      timeoutMs: 30_000,
-    })
+    const commit = await execGit(
+      await buildCommitArgs(projectPath, dirty ? commitStaged(message) : ["commit", "-m", message]),
+      {
+        cwd: projectPath,
+        timeoutMs: 30_000,
+      },
+    )
     record(`git commit -m "${message}"`, commit)
     const nothingToCommit = /nothing to commit/i.test(`${commit.stdout}${commit.stderr}`)
     if (commit.failed && !nothingToCommit && !hasCommits) {
@@ -328,7 +344,7 @@ export async function publishToGithub(input: GithubPublishInput): Promise<Github
   const visibility = input.private === false ? "--public" : "--private"
 
   const logs: string[] = []
-  const record = (label: string, result: RunResult) => {
+  const record = (label: string, result: GitResult) => {
     logs.push(`$ ${label}`)
     const text = `${result.stdout}${result.stderr}`.trim()
     if (text) logs.push(text)
@@ -342,17 +358,17 @@ export async function publishToGithub(input: GithubPublishInput): Promise<Github
 
     // 3. Existing repositories should behave like a normal Push button. Only
     //    create a GitHub repository when this project has no origin yet.
-    const origin = await run("git", ["remote", "get-url", "origin"], {
+    const origin = await execGit(["remote", "get-url", "origin"], {
       cwd: projectPath,
       timeoutMs: 10_000,
     })
     if (!origin.failed && origin.stdout.trim()) {
-      const branchResult = await run("git", ["branch", "--show-current"], {
+      const branchResult = await execGit(["branch", "--show-current"], {
         cwd: projectPath,
         timeoutMs: 10_000,
       })
       const branch = branchResult.stdout.trim() || "main"
-      const push = await run("git", ["push", "-u", "origin", branch], {
+      const push = await execGit(["push", "-u", "origin", branch], {
         cwd: projectPath,
         timeoutMs: 120_000,
       })
@@ -396,7 +412,7 @@ export async function publishToGithub(input: GithubPublishInput): Promise<Github
     // 5. Create the remote repo and push in one shot.
     const createArgs = ["repo", "create", name, "--source", ".", "--push", visibility]
     if (input.description?.trim()) createArgs.push("--description", input.description.trim())
-    const create = await run("gh", createArgs, { cwd: projectPath, timeoutMs: 120_000 })
+    const create = await runGh(createArgs, { cwd: projectPath, timeoutMs: 120_000 })
     record(`gh ${createArgs.join(" ")}`, create)
 
     const combined = `${create.stdout}\n${create.stderr}`
@@ -506,7 +522,7 @@ export async function pushWithOauth(input: GithubOauthPushInput): Promise<Github
       owner = input.repo.owner
       name = input.repo.name
     } else {
-      const origin = await run("git", ["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
+      const origin = await execGit(["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
       const parsed = origin.failed ? undefined : parseGithubRemote(origin.stdout)
       if (!parsed) {
         return { ok: false, log: logs.join("\n"), error: "Choose a GitHub repository to push to." }
@@ -520,23 +536,22 @@ export async function pushWithOauth(input: GithubOauthPushInput): Promise<Github
     // 3. Adopt the repo as origin when the project has no remote yet, but push
     //    explicitly to the URL either way so an unrelated origin can't hijack
     //    the push target.
-    const origin = await run("git", ["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
+    const origin = await execGit(["remote", "get-url", "origin"], { cwd: projectPath, timeoutMs: 10_000 })
     if (origin.failed || !origin.stdout.trim()) {
-      const addRemote = await run("git", ["remote", "add", "origin", pushUrl], {
+      const addRemote = await execGit(["remote", "add", "origin", pushUrl], {
         cwd: projectPath,
         timeoutMs: 10_000,
       })
       record(`git remote add origin ${pushUrl}`, addRemote)
     }
 
-    const branchResult = await run("git", ["branch", "--show-current"], { cwd: projectPath, timeoutMs: 10_000 })
+    const branchResult = await execGit(["branch", "--show-current"], { cwd: projectPath, timeoutMs: 10_000 })
     const branch = branchResult.stdout.trim() || "main"
 
     // 4. Push. The auth header lives only in this one argv — the log label
     //    below deliberately omits the `-c` flag so the token never lands in
     //    the returned log.
-    const push = await run(
-      "git",
+    const push = await execGit(
       ["-c", `http.https://github.com/.extraheader=${buildOauthPushHeader(token)}`, "push", pushUrl, `HEAD:${branch}`],
       { cwd: projectPath, timeoutMs: 120_000 },
     )
