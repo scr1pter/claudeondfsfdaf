@@ -31,7 +31,7 @@ test("the zero data retention page says what Vector checks, cannot verify and do
     expect(page).toContain(uncovered)
   expect(page).toContain("Both are off while zero data retention is on, and in a conversation that started under it.")
   expect(page).toContain(
-    "The model's reply stays here: vectordev.ai gets only the outcome, the number of files changed and the pull request link.",
+    "The model's reply stays here. vectordev.ai gets the job's progress, such as started, editing or pushing, and its result: the outcome or why it did not run here, the names of the permissions it stopped at, the number of files changed, the branch name, the commit hash and the pull request link.",
   )
   expect(page).toContain(
     "A conversation that started under zero data retention keeps the web and remote MCP servers off after you turn it off",
