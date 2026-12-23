@@ -72,6 +72,7 @@ test.describe("the plan", () => {
     await plan(page).getByLabel("Add a site to sites to prefer").fill("https://arxiv.org/list")
     await page.keyboard.press("Enter")
     await expect(plan(page).getByRole("button", { name: "Remove arxiv.org" })).toBeVisible()
+    await plan(page).getByLabel("Time window").fill("Since 2026")
     await plan(page).getByRole("button", { name: "Start research" }).click()
     await expect.poll(() => sent.length).toBe(1)
     const text = (sent[0]!.body as { answers: string[][] }).answers[0]![0]!
@@ -80,6 +81,7 @@ test.describe("the plan", () => {
       plan: {
         subquestions: ["Which limits confuse people most?", "What do they compare?", "What do they ask after buying?"],
         prefer_domains: ["vectordev.ai", "arxiv.org"],
+        time_window: "Since 2026",
       },
     })
   })
@@ -96,6 +98,10 @@ test.describe("the plan", () => {
     const sent = await open(page, { phase: "plan" })
     await plan(page).getByRole("button", { name: "Reply to the plan" }).click()
     const field = plan(page).getByRole("textbox", { name: "Reply to the plan" })
+    await expect(field).toBeFocused()
+    await plan(page).getByRole("button", { name: "Hide reply" }).click()
+    await expect(field).toHaveCount(0)
+    await plan(page).getByRole("button", { name: "Reply to the plan" }).click()
     await expect(field).toBeFocused()
     await page.keyboard.type("Look at refunds too")
     await page.keyboard.press("Enter")
@@ -359,5 +365,90 @@ test.describe("the report", () => {
     await expect(card(page).locator('li[data-source="S11"]')).toBeFocused()
     await card(page).getByRole("button", { name: "Close the report" }).click()
     await expect(card(page).getByRole("article")).toHaveCount(0)
+  })
+
+  test("every row of Export does its job", async ({ page }) => {
+    const sent = await open(page, { phase: "report", kept: false })
+    const writes: unknown[] = []
+    await page.route(/\/memory\/research\/[^/]+\/export/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/markdown",
+        headers: { "access-control-allow-origin": "*" },
+        body: "# What people ask about Codium",
+      }),
+    )
+    await page.route(/\/file\/write/, (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback()
+      writes.push(route.request().postDataJSON())
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: "true",
+      })
+    })
+    const pick = async (name: string) => {
+      await card(page).getByRole("button", { name: "Export" }).click()
+      await page.getByRole("menuitem", { name, exact: true }).click()
+    }
+    for (const [name, ending] of [
+      ["Export Markdown", ".md"],
+      ["Export JSON", ".json"],
+      ["Export Word", ".docx"],
+      ["Export PDF", ".pdf"],
+    ] as const) {
+      const download = page.waitForEvent("download")
+      await pick(name)
+      expect((await download).suggestedFilename().endsWith(ending)).toBe(true)
+      await expect(card(page).getByRole("button", { name: "Export" })).toBeEnabled()
+    }
+    await pick("Save to repository")
+    await expect.poll(() => writes).toHaveLength(1)
+    expect(writes[0]).toMatchObject({ content: "# What people ask about Codium" })
+    await expect(card(page).getByRole("button", { name: "Export" })).toBeEnabled()
+    await pick("Keep in brain")
+    await expect.poll(() => sent.map((item) => item.path)).toEqual([`POST /memory/research/${RUN_ID}/keep`])
+  })
+
+  test("a report already kept does not offer to be kept again", async ({ page }) => {
+    await open(page, { phase: "report" })
+    await card(page).getByRole("button", { name: "Export" }).click()
+    await expect(page.getByRole("menuitem", { name: "Keep this format" })).toBeVisible()
+    await expect(page.getByRole("menuitem", { name: "Keep in brain" })).toHaveCount(0)
+  })
+
+  test("a source opens its page in the browser", async ({ page }) => {
+    await open(page, { phase: "report" })
+    await openSources(page)
+    await sources(page).getByRole("button", { name: /^Codium plans/ }).click()
+    // Outside the desktop app the page opens in a tab. The address is answered here, so no test reaches a real site.
+    await page.context().route("https://vectordev.ai/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<title>Codium plans</title>" }),
+    )
+    const popup = page.waitForEvent("popup")
+    await sources(page).getByRole("button", { name: "Open in browser" }).click()
+    await expect(await popup).toHaveURL("https://vectordev.ai/page-2")
+  })
+
+  test("a run that cannot be read offers another try, and the try works", async ({ page }) => {
+    const down = { value: true }
+    await open(page, { phase: "running" })
+    await page.route(new RegExp(`/memory/research/${RUN_ID}(?:\\?|$)`), (route) =>
+      down.value && route.request().method() === "GET"
+        ? route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: "{}",
+          })
+        : route.fallback(),
+    )
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.locator('[data-vxs-panels-menu] [role="menuitemradio"]', { hasText: "Sources" }).click()
+    await expect(sources(page).getByText("Vector could not read this research.")).toBeVisible()
+    down.value = false
+    await sources(page).getByRole("button", { name: "Try again" }).click()
+    await expect(sources(page).getByRole("listitem").first()).toBeVisible()
   })
 })
