@@ -1747,6 +1747,54 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  // An automation reads this session once it is idle, and waited for hours when nothing in it said why it stopped.
+  it.effect("records a turn that had no model to run on, and one whose sign-in failed before a model was set", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const none = { providerID: "", id: "" }
+      modelResolveHook = Effect.fail(new SessionRunnerModel.ModelNotSelectedError({ sessionID }))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+      const unselected = yield* session.resume(sessionID).pipe(Effect.exit)
+      expect(Exit.isFailure(unselected) && Cause.squash(unselected.cause)).toBeInstanceOf(
+        SessionRunnerModel.ModelNotSelectedError,
+      )
+
+      modelResolveHook = Effect.fail(new Integration.AuthorizationError({ cause: new Error("Request failed: 401") }))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Second" }), resume: false })
+      expect(Exit.isFailure(yield* session.resume(sessionID).pipe(Effect.exit))).toBe(true)
+
+      expect(requests).toHaveLength(0)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "First" },
+        {
+          type: "assistant",
+          model: none,
+          content: [],
+          finish: "error",
+          error: {
+            type: "unknown",
+            message: "No model is available. Connect a provider or choose a model, then send the prompt again.",
+          },
+        },
+        { type: "user", text: "Second" },
+        {
+          type: "assistant",
+          model: none,
+          content: [],
+          finish: "error",
+          error: { type: "unknown", message: expect.stringContaining("sign in again") },
+        },
+      ])
+
+      modelResolveHook = Effect.void
+      response = []
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Third" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+    }),
+  )
+
   it.effect("admits removed context as a chronological System message", () =>
     Effect.gen(function* () {
       yield* setup

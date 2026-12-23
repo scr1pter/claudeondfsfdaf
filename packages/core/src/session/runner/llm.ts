@@ -283,16 +283,19 @@ const layer = Layer.effect(
       const model = yield* models.resolve(session).pipe(
         // Nobody awaits a woken drain, so the session itself says why its prompt got no answer. Without this step a
         // caller that reads the session once it is idle takes the turn for a finished one.
-        Effect.tapError((error) => {
-          const wanted =
-            session.model ?? ("modelID" in error ? { id: error.modelID, providerID: error.providerID } : undefined)
-          if (!wanted) return Effect.void
-          return createLLMEventPublisher(events, {
+        Effect.tapError((error) =>
+          createLLMEventPublisher(events, {
             sessionID: session.id,
             agent: agent.id,
-            model: wanted,
-          }).failAssistant(error.message)
-        }),
+            // Empty ids stand for no model, as in the classic reads of a session without one: none was chosen, or the
+            // sign-in of the one picked for this turn failed.
+            model:
+              session.model ??
+              ("modelID" in error
+                ? { id: error.modelID, providerID: error.providerID }
+                : { id: ModelV2.ID.make(""), providerID: ProviderV2.ID.make("") }),
+          }).failAssistant(error.message),
+        ),
       )
       const entries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
       const context = entries.map((entry) => entry.message)
