@@ -1,6 +1,12 @@
 // Header copy (U10): row 1, row 2, the session menu, the Panels menu, the Live pill and popover.
 // Short, plain, sentence case. Strings come from the Chat, Simulator and More boards.
 export const header = {
+  "vxs.header.presence.one": "You and 1 other person",
+  "vxs.header.presence.many": "You and {{count}} other people",
+  "vxs.header.presence.joined": "Someone joined",
+  "vxs.header.presence.left": "Someone left",
+  "vxs.header.presence.joinedName": "{{name}} joined",
+  "vxs.header.presence.leftName": "{{name}} left",
   "vxs.header.live": "Live",
   "vxs.header.live.close": "Close Live",
   "vxs.header.live.review": "Review",
