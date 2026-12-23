@@ -3,8 +3,8 @@ import type { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import type { ServerReadyData } from "../preload/types"
 
 // Zero data retention for what the main process itself sends to vectordev.ai with a person's words in it: a prompt for
-// the cloud computer, a question for the help assistant. The app's own engine holds the setting, so it is asked each
-// time, over its owner-only routes, and only its plain "off" lets anything go.
+// the cloud computer, a question for the help assistant, the reply of a Vector everywhere job. The app's own engine
+// holds the setting, so it is asked each time, over its owner-only routes, and only its plain "off" lets anything go.
 
 const TIMEOUT_MS = 10_000
 
