@@ -1,5 +1,6 @@
 // The Signature Settings frame (U17): the navigation, its search, Close and Escape, and narrow stages. The pages are
 // other units'. F9 opens Settings until the frame's own openers are merged (signature-scenarios/settings.ts).
+// Needs a development server: the account rows come from sample data, and rows without a page file show only there.
 // Run: bunx playwright test e2e/signature/settings.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
@@ -119,12 +120,16 @@ test("narrow stages: Default models has the icon rail, other pages below 744 px"
   await expect.poll(() => width(page)).toBe(224)
 
   // A typed search is never folded away with its field.
-  await search(page).fill("model")
-  await row(page, "Default models").click()
-  await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
+  await search(page).fill("default models")
+  await search(page).press("Enter")
+  await expect(page).toHaveURL(/\/models$/)
+  await expect(row(page, "Default models")).toHaveAttribute("aria-current", "page")
   expect(await width(page)).toBe(224)
-  await expect(search(page)).toBeVisible()
+  // Emptying the field does not take it away while it is in use; leaving the navigation folds it.
   await search(page).fill("")
+  await expect(search(page)).toBeFocused()
+  expect(await width(page)).toBe(224)
+  await page.locator('[data-vxs-settings="content"]').focus()
   await expect.poll(() => width(page)).toBe(40)
   await row(page, "General").click()
 
@@ -146,7 +151,33 @@ test("below 600 px the navigation sits over the page, with its search", async ({
   expect(below).toBeGreaterThanOrEqual(above)
 })
 
-test("no page overflows sideways at the sidebar's narrowest and widest", async ({ page }) => {
+test("a new list keeps the rows it still has, and the focus on them", async ({ page }) => {
+  await open(page)
+  await search(page).fill("m")
+  const memory = await row(page, "Memory").elementHandle()
+  await search(page).fill("mem")
+  expect(await memory!.evaluate((node) => node.isConnected)).toBe(true)
+})
+
+test("Close ends at a page even when a step back stays on the same Settings page", async ({ page }) => {
+  await open(page)
+  for (const query of ["1", "2"])
+    await page.evaluate((x) => {
+      history.pushState(null, "", `/place/settings/general?x=${x}`)
+      window.dispatchEvent(new PopStateEvent("popstate", { state: null }))
+    }, query)
+  await expect(page).toHaveURL(/x=2$/)
+  await root(page).getByRole("button", { name: "Close settings" }).click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).not.toHaveURL(/\/place\//)
+})
+
+test("opened with nothing focused, the page takes the focus", async ({ page }) => {
+  await open(page)
+  await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
+})
+
+test("the frame does not overflow sideways at the sidebar's narrowest and widest", async ({ page }) => {
   for (const sidebar of [228, 460]) {
     await open(page, { sidebar, width: 1100 })
     const spill = await root(page).evaluate((node) =>
