@@ -730,8 +730,8 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
   const firstRequestLimits = new Map<string, number>()
   const tracks = new Map<string, Track>()
   // `undecided` is set while a pass has no request out and may be about to give its share back: from the moment its
-  // reply is billed, or its next request refused, until it reserves again, waits for another pass or ends. Only its own
-  // bookkeeping runs in between.
+  // request is over, or its next one refused, until it reserves again, waits for another pass or ends. Only its own
+  // bookkeeping runs in between, and the pause before a retry.
   const reservations = new Map<string, { turn: number; finalize: number; undecided?: Deferred.Deferred<void> }>()
   const sessionIDs: SessionID[] = []
   const state = {
@@ -1330,12 +1330,13 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
               }
               track.context = result.complete ? result.context : Math.max(track.context, result.context)
               track.cached = result.complete ? result.cached : 0
-              // A failed attempt is retried or finalized, so it keeps its share.
+              // Undecided however the attempt went: a reply whose usage is incomplete, or that broke off, can still hold
+              // the whole report and end the pass.
               if (capped)
                 reservations.set(passKey(track), {
                   turn: 0,
                   finalize: track.finalizing ? 0 : nextCost(track),
-                  ...(result.complete ? { undecided: Deferred.makeUnsafe<void>() } : {}),
+                  undecided: Deferred.makeUnsafe<void>(),
                 })
             },
           }

@@ -565,6 +565,62 @@ for (const reason of ["error", "abort", "reduced"] as const) {
   )
 }
 
+// A reply that breaks off after its whole report, when only the usage its start reported is known. The HTTP fixtures
+// cannot report usage before a reply ends.
+const brokenOff = (pass: "review" | "security") =>
+  testEffect(
+    LayerNode.compile(root, [
+      ...replacements,
+      [
+        LLM.node,
+        Layer.succeed(
+          LLM.Service,
+          LLM.Service.of({
+            stream: (input) =>
+              Stream.suspend(() => {
+                const verify = JSON.stringify(input.messages.at(-1) ?? {}).includes(
+                  "You are checking candidate findings",
+                )
+                const broken = input.agent.name === pass && !verify
+                if (broken) input.started?.({ inputTokens: 30_000, outputTokens: 100, totalTokens: 30_100 })
+                return Stream.make(
+                  LLMEvent.stepStart({ index: 0 }),
+                  LLMEvent.textStart({ id: "answer" }),
+                  LLMEvent.textDelta({
+                    id: "answer",
+                    // In plain text a verify answer is read only when it names a finding.
+                    text: JSON.stringify(
+                      verify
+                        ? { results: [{ id: "other", verdict: "confirmed", reason: "" }] }
+                        : report(input.agent.name === "review" ? [finding()] : []),
+                    ),
+                  }),
+                  LLMEvent.textEnd({ id: "answer" }),
+                ).pipe(
+                  Stream.concat(
+                    broken
+                      ? Stream.fail(new Error("stream failed"))
+                      : Stream.make(
+                          LLMEvent.stepFinish({
+                            index: 0,
+                            reason: "stop",
+                            usage: new Usage(
+                              verify
+                                ? { inputTokens: 1_000, outputTokens: 100, totalTokens: 1_100 }
+                                : { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+                            ),
+                          }),
+                          LLMEvent.finish({ reason: "stop" }),
+                        ),
+                  ),
+                )
+              }),
+          }),
+        ),
+      ],
+    ]),
+  )
+
 describe("Review.run", () => {
   windowsInstance(
     "Windows private review admission refuses before model resolution or the actual review runner",
@@ -1254,13 +1310,19 @@ describe("Review.run", () => {
 
   // Review and security run at once, and until a pass that answered hands its report back, or gives up, it holds the
   // budget of a finalizer that never runs. The other pass's first request is held here until it lands in that moment.
-  for (const [first, other, answer] of [
-    ["security", "review", "report"],
-    ["review", "security", "report"],
-    ["security", "review", "read"],
+  // "eos" is no standard finish reason, so the reply's usage counts as incomplete although its report is whole. The
+  // same goes for a reply that breaks off after its report ("error"), which `brokenOff` sends in place of the server.
+  for (const [first, other, answer, finish] of [
+    ["security", "review", "report", "tool_calls"],
+    ["review", "security", "report", "tool_calls"],
+    ["security", "review", "read", "tool_calls"],
+    ["security", "review", "report", "eos"],
+    ["review", "security", "report", "eos"],
+    ["security", "review", "report", "error"],
+    ["review", "security", "report", "error"],
   ] as const)
-    it.instance(
-      `runs the ${other} pass and verify when the ${other} pass asks before ${first}, which answered with a ${answer}, is done`,
+    (finish === "error" ? brokenOff(first) : it).instance(
+      `runs the ${other} pass and verify when the ${other} pass asks before ${first}, which answered with a ${answer} and finish reason ${finish}, is done`,
       () =>
         Effect.gen(function* () {
           const { llm, directory } = yield* useServer(PRICE)
@@ -1293,10 +1355,12 @@ describe("Review.run", () => {
             )
           })
           const usage = (name: string) => (name === first ? { input: 30_000, output: 100 } : { input: 0, output: 0 })
+          const reason = (name: string) => (name === first ? finish : "tool_calls")
           yield* llm.pushMatch(
             REVIEW,
             reply()
               .tool("StructuredOutput", report([finding()]))
+              .finish(reason("review"))
               .usage(usage("review")),
           )
           yield* llm.pushMatch(
@@ -1304,7 +1368,9 @@ describe("Review.run", () => {
             (answer === "read"
               ? reply().tool("read", { filePath: path.join(directory, "src/list.ts") })
               : reply().tool("StructuredOutput", report())
-            ).usage(usage("security")),
+            )
+              .finish(reason("security"))
+              .usage(usage("security")),
           )
           yield* llm.pushMatch(
             VERIFY,
@@ -1351,7 +1417,13 @@ describe("Review.run", () => {
           expect(outcome.selection.inline).toHaveLength(1)
           expect(outcome.cost?.costUsd).toBeCloseTo(0.312, 6)
           expect(outcome.partial).toBe(answer === "read" ? "budget" : undefined)
-          expect(outcome.notes).toEqual([])
+          expect(outcome.notes).toEqual(
+            finish === "tool_calls"
+              ? []
+              : [
+                  "Reported cost may be incomplete; work with uncertain usage retained its estimated budget exposure for this review.",
+                ],
+          )
         }),
       TIMEOUT,
     )
