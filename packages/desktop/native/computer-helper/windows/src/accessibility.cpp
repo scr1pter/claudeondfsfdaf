@@ -196,7 +196,9 @@ void AccessibilityService::tree(const JsonObject& args, const OperationContext& 
     const auto lost = [&] { return backend_.uia.available && !backend_.uia.available(); };
     for (const auto& window : windows) {
       if (nodes.Size() >= limit || (nodes.Size() != 0 && lost()) || backend_.now() >= deadline) { truncated = true; break; }
-      auto root = backend_.uia.root(window);
+      UiaElement root;
+      try { root = backend_.uia.root(window); }
+      catch (const Failure& error) { if (error.code != L"no_ui_tree" || nodes.Size() == 0 || !lost()) throw; truncated = true; break; }
       struct Node { UiaElement element; size_t depth; };
       std::deque<Node> queue{{root, 1}}; std::set<uint64_t> visited;
       while (!queue.empty()) {

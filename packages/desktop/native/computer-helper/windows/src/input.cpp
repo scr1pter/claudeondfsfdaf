@@ -313,7 +313,8 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
   // The post was accepted, so it may still take effect and is never posted again. No input is admitted until
   // the guardian proves this flight's keys and buttons up, which a concurrent Stop may already have done.
   void late_receipt(const std::shared_ptr<Flight>& flight) {
-    { std::lock_guard lock(mutex); if (!flight->release_proven.load()) unconfirmed=true; } failed();
+    { std::lock_guard lock(mutex); if (!flight->release_proven.load()) unconfirmed=true; }
+    throw Failure{L"failed",L"The native input was not confirmed. It may have happened.",L"outcome_unknown"};
   }
   void settle_cleanup(const std::shared_ptr<Flight>& flight,bool complete) noexcept {
     std::lock_guard lock(mutex); if (cleaning) --cleaning;

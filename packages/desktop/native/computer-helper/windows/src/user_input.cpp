@@ -441,7 +441,8 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
     if(state==UserInputSetupState::ready){const auto selected=selected_locked();const auto time=now();if(!health_ready_locked(selected,time))
       state=selected && !selected->failed && !selected->revoked && !selected->pulse && time>=selected->created && time-selected->created<500?UserInputSetupState::calibrating:UserInputSetupState::unavailable;}
     const bool gone=state==UserInputSetupState::unavailable || state==UserInputSetupState::needs_calibration;
-    const auto lost=!gone?UserInputLoss::none:started && !closed && !healthy(listener) && calibration.lost==UserInputLoss::none?UserInputLoss::listener_lost:calibration.lost;
+    // A dead listener comes before the first cause: a new check cannot repair it.
+    const auto lost=!gone?UserInputLoss::none:started && !closed && !healthy(listener)?UserInputLoss::listener_lost:calibration.lost;
     return {state,calibration.mouse,calibration.keyboard,lost};
   }
   bool listener_health_ready()const {std::lock_guard lock(mutex);return health_ready_locked(selected_locked(),now());}

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <deque>
 #include <future>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <type_traits>
@@ -143,6 +144,7 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
   const UiaObservation* mutation_ = nullptr;
   std::wstring mutation_name_;
   std::function<bool()> mutation_gate_;
+  std::shared_ptr<std::atomic_bool> issued_;
 
   void note(WindowsUiaPhase phase, WindowsUiaExpiry expiry = WindowsUiaExpiry::none) const noexcept { note_uia(actor_->diagnostic, phase, expiry); }
   void note_budget_failure(const WindowsComCall& budget) const noexcept {
@@ -559,6 +561,10 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
     }
     current_mutation(window);
     require_uia_mutation_gate(mutation_gate_);
+    // The flag comes before the last look at the ticket. A caller that stopped waiting and finds it unset therefore
+    // knows that the pattern call can no longer happen.
+    if (issued_) issued_->store(true);
+    current_call();
   }
   bool set_value(const UiaElement& element, const std::wstring& text, const WindowsWindow* window = nullptr) {
     const auto state = security(element); if (state.password) throw Failure{L"secure_field", L"The native field is secure."};
@@ -604,7 +610,7 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
     return false;
   }
   bool commit(const UiaObservation& expected, const UiaName& expected_name, const std::wstring& action,
-              const std::optional<std::wstring>& text, const std::shared_ptr<std::atomic_bool>& attempted,const std::function<bool()>& metadata_gate) {
+              const std::optional<std::wstring>& text, const std::shared_ptr<std::atomic_bool>& attempted,const std::shared_ptr<std::atomic_bool>& issued,const std::function<bool()>& metadata_gate) {
     if (!windows_window_current(expected.window) || !equal(root(expected.window), expected.root) || !belongs(expected.element, expected.window))
       throw Failure{L"stale_ref", L"The native accessibility target changed."};
     const auto state = security(expected.element); const auto label = name(expected.element); const auto& old = expected.security;
@@ -616,8 +622,8 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
       if (!menu || !expected.menu || menu->path != expected.menu->path || menu->accelerator != expected.menu->accelerator || menu->access != expected.menu->access)
         throw Failure{L"stale_ref", L"The native accessibility menu changed."};
     } else if (expected.menu) throw Failure{L"stale_ref", L"The native accessibility target changed."};
-    current_call(); attempted->store(true); mutation_ = &expected; mutation_name_ = expected_name.text;mutation_gate_=metadata_gate;
-    struct Reset { const UiaObservation*& target; std::wstring& name;std::function<bool()>& gate; ~Reset() { target = nullptr; name.clear();gate={}; } } reset{mutation_, mutation_name_,mutation_gate_};
+    current_call(); attempted->store(true); mutation_ = &expected; mutation_name_ = expected_name.text;mutation_gate_=metadata_gate;issued_=issued;
+    struct Reset { const UiaObservation*& target; std::wstring& name;std::function<bool()>& gate;std::shared_ptr<std::atomic_bool>& flag; ~Reset() { target = nullptr; name.clear();gate={};flag={}; } } reset{mutation_, mutation_name_,mutation_gate_,issued_};
     return text ? set_value(expected.element, *text, &expected.window) : perform(expected.element, action, &expected.window);
   }
 };
@@ -625,6 +631,14 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
 void require_uia_mutation_gate(const std::function<bool()>& gate) {
   bool current=false;try{current=gate && gate();}catch(...){}
   if(!current)throw Failure{L"changed",L"Physical input detection no longer permits the accessibility action."};
+}
+
+std::optional<Failure> uia_commit_failure(UiaCommitStep step, bool answered) {
+  constexpr auto message = L"The native accessibility action could not be confirmed.";
+  if (step == UiaCommitStep::issued) return Failure{L"changed", message, answered ? L"outcome_unknown" : L"action_unconfirmed"};
+  // A ticket that ran out during the preparation keeps no_ui_tree: nothing was done.
+  if (step == UiaCommitStep::preparing && answered) return Failure{L"changed", message};
+  return {};
 }
 
 WindowsUiaBackend WindowsUiaBackend::system(std::shared_ptr<WindowsUiaDiagnostic> diagnostic, WindowsUiaDeadline root_deadline) {
@@ -654,9 +668,13 @@ WindowsUiaBackend WindowsUiaBackend::system(std::shared_ptr<WindowsUiaDiagnostic
   backend.owns = [native](const auto& element) { return native->owns(element); };
   backend.wait_exited = [native](WindowsUiaDeadline deadline) { return native->wait_exited(deadline); };
   backend.commit = [native](const auto& observed, const auto& name, std::wstring_view action, const std::optional<std::wstring>& text,const std::function<bool()>& metadata_gate) {
-    const auto attempted = std::make_shared<std::atomic_bool>(false);
-    try { return native->call([native, observed, name, action = std::wstring(action), text, attempted,metadata_gate] { return native->commit(observed, name, action, text, attempted,metadata_gate); }); }
-    catch (...) { if (attempted->load()) throw Failure{L"changed", L"The native accessibility action could not be confirmed."}; throw; }
+    const auto attempted = std::make_shared<std::atomic_bool>(false), issued = std::make_shared<std::atomic_bool>(false);
+    try { return native->call([native, observed, name, action = std::wstring(action), text, attempted, issued,metadata_gate] { return native->commit(observed, name, action, text, attempted, issued,metadata_gate); }); }
+    catch (...) {
+      const auto step = !attempted->load() ? UiaCommitStep::checking : !issued->load() ? UiaCommitStep::preparing : UiaCommitStep::issued;
+      if (const auto failure = uia_commit_failure(step, native->available())) throw *failure;
+      throw;
+    }
   };
   backend.menu_target = [native](const auto& element, const auto& root) -> std::optional<UiaMenuShortcut> {
     try { return native->call([native, element, root] { return native->menu_target(element, root); }); } catch (...) { return {}; }
@@ -807,6 +825,10 @@ struct RecoveringUia {
   std::vector<Worker> stuck;
   std::deque<uint64_t> replaced;
   std::wstring app;
+  // Apps whose menus were too slow to scan. They are not asked again for a minute, so that the scan does not cost a
+  // worker at every look. Without menus the caller refuses key combinations that need them.
+  std::map<DWORD, uint64_t> slow_menus;
+  DWORD process = 0;
   bool closed = false, starting = false, acted = false, unconfirmed = false;
 
   static bool alive(const WindowsUiaBackend& uia) { return !uia.available || uia.available(); }
@@ -828,8 +850,12 @@ struct RecoveringUia {
   [[noreturn]] static void unknown_result() { throw Failure{L"changed", L"The native accessibility action could not be confirmed.", L"action_unconfirmed"}; }
   template<class Body> auto ask(Body body) -> decltype(body(std::declval<const WindowsUiaBackend&>())) {
     const auto used = begin_question();
-    try { auto result = body(*used); (void)lost(used); return result; }
-    catch (...) { if (lost(used)) unknown_result(); throw; }
+    try {
+      auto result = body(*used); if (alive(*used)) return result;
+    } catch (...) { if (lost(used)) unknown_result(); throw; }
+    // The menu questions answer with nothing when they run out of time. That is not an answer either.
+    if (lost(used)) unknown_result();
+    unavailable();
   }
   template<class Body> bool act(bool refusal_proves_nothing_happened, Body body) {
     const auto used = begin_question(); if (!alive(*used)) unavailable();
@@ -858,11 +884,22 @@ struct RecoveringUia {
     if (fresh->close) fresh->close();
     unavailable();
   }
+  std::optional<std::vector<UiaMenuShortcut>> menus(const UiaElement& root) {
+    DWORD asked = 0;
+    {
+      std::lock_guard lock(mutex); asked = process; const auto time = now();
+      std::erase_if(slow_menus, [&](const auto& entry) { return time < entry.second || time - entry.second >= windows_uia_replacement_window_ms; });
+      if (slow_menus.contains(asked)) return {};
+    }
+    const auto used = begin_question();
+    try { return ask([&](const auto& uia) { owned(uia, root); return uia.menu_shortcuts(root); }); }
+    catch (...) { if (!alive(*used)) { std::lock_guard lock(mutex); slow_menus[asked] = now(); } throw; }
+  }
   UiaElement root(const WindowsWindow& window) {
     Worker dead;
     { std::lock_guard lock(mutex); if (starting && !closed && !alive(*worker)) dead = worker; starting = false; }
     if (dead) replace(dead); // It names the app that was lost, so the name changes only below.
-    { std::lock_guard lock(mutex); app = window.owner.identity.name; }
+    { std::lock_guard lock(mutex); app = window.owner.identity.name; process = window.owner.process.pid; }
     return ask([&](const auto& uia) { return uia.root(window); });
   }
 };
@@ -886,7 +923,7 @@ WindowsUiaBackend recovering_uia_backend(std::function<WindowsUiaBackend()> open
   backend.hit = [state](const auto& root, POINT point) { return state->ask([&](const auto& uia) { state->owned(uia, root); return uia.hit(root, point); }); };
   backend.equal = [state](const auto& left, const auto& right) { return state->ask([&](const auto& uia) { state->owned(uia, left); state->owned(uia, right); return uia.equal(left, right); }); };
   backend.belongs = [state](const auto& element, const auto& window) { return state->ask([&](const auto& uia) { state->owned(uia, element); return uia.belongs(element, window); }); };
-  backend.menu_shortcuts = [state](const auto& root) { return state->ask([&](const auto& uia) { state->owned(uia, root); return uia.menu_shortcuts(root); }); };
+  backend.menu_shortcuts = [state](const auto& root) { return state->menus(root); };
   backend.menu_target = [state](const auto& element, const auto& root) { return state->ask([&](const auto& uia) { state->owned(uia, element); state->owned(uia, root); return uia.menu_target(element, root); }); };
   backend.perform = [state](const auto& element, std::wstring_view action) { return state->act(false, [&](const auto& uia) { state->owned(uia, element); return uia.perform(element, action); }); };
   backend.set_value = [state](const auto& element, const auto& text) { return state->act(false, [&](const auto& uia) { state->owned(uia, element); return uia.set_value(element, text); }); };

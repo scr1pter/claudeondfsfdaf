@@ -107,9 +107,12 @@ struct SlowApp {
     backend.name = [real, ask](const auto& element) { ask("name"); return real.name(element); };
     backend.commit = [this, ask, worker = worker.get()](const auto&, const auto&, auto, const auto&, const auto&) {
       ask("prepare"); ++worker->actions;
-      if (slow.contains("act")) { worker->alive = false; throw Failure{L"changed", L"fixture action unknown"}; }
+      if (slow.contains("error")) throw *uia_commit_failure(UiaCommitStep::issued, true);
+      if (slow.contains("act")) { worker->alive = false; throw *uia_commit_failure(UiaCommitStep::issued, false); }
       return true;
     };
+    // As in production: a menu scan that runs out of time answers with nothing.
+    backend.menu_shortcuts = [ask](const auto&) -> std::optional<std::vector<UiaMenuShortcut>> { try { ask("menus"); } catch (...) { return {}; } return std::vector<UiaMenuShortcut>{}; };
     backend.available = [worker = worker.get()] { return worker->alive; };
     backend.wait_exited = [worker = worker.get()](auto) { return worker->exited; };
     backend.owns = [worker = worker.get()](const auto& element) { return element == worker->app.root || element == worker->app.element; };
@@ -602,11 +605,25 @@ size_t run_uia_native_tests() {
     require(app.workers[0]->actions == 0 && app.workers.size() == 1, "uia-native.recovery-unstarted-action-did-nothing"); (void)app.step(); require(app.workers.size() == 2, "uia-native.recovery-after-an-unstarted-action");
   });
   test([] {
+    // The app answered the action with an error. It may have happened, the step says so, and the next step looks again.
+    SlowApp app; const auto root = app.step(); app.slow = {"error"}; refusal_with(L"changed", L"outcome_unknown", [&] { (void)app.commit(root); }); app.slow.clear();
+    (void)app.step(); require(app.workers.size() == 1 && app.workers[0]->actions == 1, "uia-native.recovery-answered-error-keeps-the-worker");
+    const auto none = uia_commit_failure(UiaCommitStep::checking, true), late = uia_commit_failure(UiaCommitStep::preparing, false), prepared = uia_commit_failure(UiaCommitStep::preparing, true);
+    require(!none && !late && prepared && prepared->code == L"changed" && prepared->reason.empty(), "uia-native.commit-names-only-an-issued-action");
+  });
+  test([] {
+    // A menu scan that is always too slow costs one worker, not one at every look.
+    SlowApp app; app.slow = {"menus"}; const auto root = app.step(); refusal_with(L"no_ui_tree", L"", [&] { (void)app.uia.menu_shortcuts(root); });
+    for (int i = 0; i < 10; ++i) { const auto next = app.step(); require(!app.uia.menu_shortcuts(next) && app.uia.focused(next) == app.workers.back()->app.element, "uia-native.recovery-looks-without-slow-menus"); }
+    require(app.workers.size() == 2, "uia-native.recovery-slow-menus-cost-one-worker");
+    app.slow.clear(); app.clock += windows_uia_replacement_window_ms; require(app.uia.menu_shortcuts(app.step()).has_value(), "uia-native.recovery-asks-for-menus-again");
+  });
+  test([] {
     SlowApp app; app.slow = {"root"}; refusal([&] { (void)app.step(); }); app.slow.clear(); app.uia.close(); refusal([&] { (void)app.step(); });
     require(app.workers.size() == 1 && app.workers[0]->app.closed == 1 && !app.uia.available(), "uia-native.recovery-ends-with-close");
   });
   test([] {
-    // Two real workers never give two elements the same identity, and neither accepts the other's.
+    // Without a window there is no real element here, so this proves only that an element of no worker is refused.
     const auto first = WindowsUiaBackend::system(), second = WindowsUiaBackend::system();
     require(!first.owns({}) && !first.owns(std::make_shared<WindowsUiaElement>(1)) && !second.owns(std::make_shared<WindowsUiaElement>(1)), "uia-native.actor-owns-only-its-elements"); first.close(); second.close();
   });

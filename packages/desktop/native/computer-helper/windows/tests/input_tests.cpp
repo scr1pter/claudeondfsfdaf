@@ -1001,6 +1001,7 @@ size_t run_input_tests() {
   test([] {
     for (const int change : {0, 1, 2}) {
       Fixture fixture; fixture.guardian->late_downs = 1; failure(fixture.take(L"input.key"), L"failed");
+      check(reason(*fixture.result) == L"outcome_unknown", "input.late-receipt-says-that-it-may-have-happened");
       if (change == 0) fixture.guardian->auto_up = false;
       if (change == 1) fixture.guardian->wrong_up_tag = true;
       if (change == 2) fixture.guardian->armed = false;

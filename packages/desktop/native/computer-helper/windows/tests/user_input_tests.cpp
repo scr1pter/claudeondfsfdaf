@@ -216,6 +216,8 @@ size_t run_user_input_tests(){
       f.environment=WindowsSurfaceState::ready;f.advance(1000);check(f.lost()==name && !f.service->foreground_ready(f.session),"user-input.known-cause-never-renews-the-check");
       f.no_window=false;f.advance(100);check(f.service->setup_start() && f.lost().empty(),"user-input.new-check-forgets-the-old-cause");}
   });
+  test([]{Fixture f;f.ready();f.environment=WindowsSurfaceState::secure_desktop;f.advance(100);check(f.lost()==L"locked_or_prompt","user-input.first-cause-before-the-listener");
+    f.environment=WindowsSurfaceState::ready;f.listener.alive=false;f.advance(100);check(f.lost()==L"listener_lost" && !f.service->setup_start(),"user-input.dead-listener-comes-before-the-first-cause");});
   test([]{Fixture f;f.ready();f.service->setup_reset();f.advance(100);check(f.lost().empty() && !f.detection.empty() && !f.detection.back().alive && f.detection.back().detail.empty(),"user-input.a-requested-reset-names-no-loss");});
   test([]{const UserInputSetupStatus status{UserInputSetupState::unavailable,false,false,UserInputLoss::no_window};
     check(user_input_setup_fields(status,false).Size()==3 && user_input_setup_fields(status,true).Size()==4,"user-input.setup-reply-adds-the-loss-only-on-request");});

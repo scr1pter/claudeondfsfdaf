@@ -365,8 +365,8 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     const auto prepared = options.prepare_release_all ? options.prepare_release_all() : options.release_all_async;
     if (!prepared && options.prepare_release_all) {
       auto terminals = std::move(pending_terminals); pending_terminals.clear();
-      for (const auto& terminal : terminals) { fail(terminal.request, L"failed", L"Owned input cleanup could not be prepared."); if (ended) return; }
-      if (request) fail(*request, L"failed", L"Owned input cleanup could not be prepared."); return;
+      for (const auto& terminal : terminals) { fail(terminal.request, L"failed", L"Owned input cleanup could not be prepared.", release_unproven); if (ended) return; }
+      if (request) fail(*request, L"failed", L"Owned input cleanup could not be prepared.", release_unproven); return;
     }
     if (!prepared) {
       release_failed = false;

@@ -213,7 +213,12 @@ struct WindowsUiaBackend {
 // failed step stays failed. Only the first root lookup of the next step may start a new worker, so no worker changes
 // between an observation, the permission checks that rest on it and the action. At most four new workers start in a
 // minute; then no_ui_tree carries the reason app_not_responding and names the app. After an accessibility action
-// whose result is unknown no worker starts again: action_unconfirmed, and only a fresh helper goes on.
+// that was never answered no worker starts again: action_unconfirmed, and only a fresh helper goes on. An action that
+// the app answered with an error may have happened as well: outcome_unknown, and the caller looks before it acts.
+// Up to four threads of retired workers may still wait for an app; beyond that the limit lasts until one ends.
+enum class UiaCommitStep { checking, preparing, issued };
+// Empty keeps the failure that commit ended with. answered is false when the ticket ran out.
+std::optional<Failure> uia_commit_failure(UiaCommitStep, bool answered);
 inline constexpr size_t windows_uia_replacements = 4;
 inline constexpr uint64_t windows_uia_replacement_window_ms = 60'000;
 WindowsUiaBackend recovering_uia_backend(std::function<WindowsUiaBackend()> open = {}, std::function<uint64_t()> now = {});

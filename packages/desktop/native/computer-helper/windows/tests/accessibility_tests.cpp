@@ -211,8 +211,8 @@ struct SlowFixture {
   struct State { size_t opened = 0, asked = 0, late = 0; std::vector<std::shared_ptr<bool>> alive; bool late_action = false, late_check = false; };
   std::shared_ptr<State> state = std::make_shared<State>();
   Fixture fixture;
-  SlowFixture() : fixture(true, true, [state = state](WindowsUiaBackend app) {
-    return recovering_uia_backend([state, app] {
+  SlowFixture() : fixture(true, true, [shared = state](WindowsUiaBackend app) {
+    return recovering_uia_backend([state = shared, app] {
       ++state->opened; const auto alive = std::make_shared<bool>(true); state->alive.push_back(alive); auto backend = app;
       const auto ask = [state, alive] {
         if (!*alive) throw Failure{L"no_ui_tree", L"fixture worker spent"};
@@ -534,6 +534,11 @@ size_t run_accessibility_tests() {
       require(app.reply().GetNamedArray(L"nodes").Size() == all && next.state->opened == 2, "accessibility.next-tree-reads-again");
     }
     require(partial > 0 && partial < questions, "accessibility.both-late-outcomes-were-tried");
+    // The first question about a second window of the app is late: what was read of the first window stays.
+    SlowFixture two; auto& pair = two.fixture; auto second = pair.window; second.hwnd = second.surface = reinterpret_cast<HWND>(uintptr_t(43)); pair.inventory.push_back(second);
+    JsonObject args = pair.tree_args(); args.Remove(L"windowId"); args.Insert(L"pid", JsonValue::CreateNumberValue(pair.window.owner.process.pid));
+    two.state->late = questions + 1; pair.service->tree(args, pair.context(), pair.done());
+    require(two.state->asked == questions + 1 && pair.reply().GetNamedArray(L"nodes").Size() == all && pair.reply().GetNamedBoolean(L"truncated"), "accessibility.late-second-window-keeps-the-first");
   });
   test([] {
     for (const bool check : {false, true}) {
