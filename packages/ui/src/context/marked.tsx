@@ -61,15 +61,22 @@ export const VectorTheme = {
       },
     },
     {
+      scope: "variable.other.constant",
+      settings: {
+        foreground: "var(--syntax-variable-constant, var(--syntax-constant))",
+      },
+    },
+    {
       scope: ["entity.name", "meta.export.default", "meta.definition.variable"],
       settings: {
         foreground: "var(--syntax-type)",
       },
     },
+    // The names below fall back to their old colour; the Signature reader gives them the board's.
     {
       scope: ["meta.object.member"],
       settings: {
-        foreground: "var(--syntax-primitive)",
+        foreground: "var(--syntax-member, var(--syntax-primitive))",
       },
     },
     {
@@ -89,9 +96,15 @@ export const VectorTheme = {
       },
     },
     {
-      scope: ["entity.name.function", "support.type.primitive"],
+      scope: "support.type.primitive",
       settings: {
         foreground: "var(--syntax-primitive)",
+      },
+    },
+    {
+      scope: "entity.name.function",
+      settings: {
+        foreground: "var(--syntax-function, var(--syntax-primitive))",
       },
     },
     {

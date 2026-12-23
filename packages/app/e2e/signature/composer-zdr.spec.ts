@@ -100,3 +100,27 @@ for (const signature of [true, false]) {
     await stopped
   })
 }
+
+test("a typed command cannot carry words past zero data retention, nor do half of its work", async ({ page }) => {
+  await open(page, { signature: true, status: held })
+  await expect(page.locator('[data-component="zdr-banner"]')).toBeVisible()
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()))
+      sent.push(request.url())
+  })
+  const editor = page.locator('[data-component="prompt-input"]')
+  const mode = await page.locator('[data-chip="mode"]').innerText()
+  for (const typed of ["/plan check the dates", "/browser check the dates"]) {
+    await editor.click()
+    await page.keyboard.type(typed)
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("Zero data retention is on", { exact: true }).last()).toBeVisible()
+    await expect(editor).toHaveText(typed)
+    await editor.press("ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+  }
+  await expect(page.locator('[data-chip="mode"]')).toHaveText(mode)
+  await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toHaveCount(0)
+  expect(sent).toEqual([])
+})

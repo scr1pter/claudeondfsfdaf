@@ -1,0 +1,136 @@
+// New session's data (U14). Chat view=new: the sidebar sample with the open repository on `main`, which is what the
+// board's branch chip and tree draw on this screen. Onboarding step=welcome: `first`, a computer with no project and
+// no model yet. The states no board draws have an option each: an engine that stopped answering, and a project with a
+// very long name.
+
+import type { Route } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { NOW, projects, type Scenario, type ScenarioOptions } from "./base"
+import sidebarScenario from "./sidebar"
+import { SIM_ID } from "./simulator"
+
+export const HOME = "/Users/you"
+export const LONG = "the-quarterly-reporting-pipeline-and-everything-that-hangs-off-it"
+
+export type NewSessionOptions = ScenarioOptions & {
+  /** Nothing connected and no project: the first run. */
+  first?: boolean
+  /** The first run with a model connected and a project open: the third step is next. */
+  setup?: boolean
+  /** Projects are known, but the draft is in the home folder, so none is chosen. */
+  home?: boolean
+  /** The engine answers nothing about its health. */
+  offline?: boolean
+  /** The open project has a very long name, and five more follow it. */
+  long?: boolean
+}
+
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body),
+  })
+const data = (route: Route) =>
+  route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+const folder = (route: Route) => new URL(route.request().url()).searchParams.get("directory")
+
+export default function scenario(options: NewSessionOptions = {}): Scenario {
+  const inner = sidebarScenario({ ...options, header: true, without: [SIM_ID] })
+  const open = projects[0]!
+  const long = `${HOME}/${LONG}`
+  const directory = options.first || options.home ? HOME : options.long ? long : open.directory
+  const list = options.first
+    ? []
+    : options.long
+      ? [long, ...projects.map((item) => item.directory), `${HOME}/notes`]
+      : projects.map((item) => item.directory)
+  return {
+    ...inner,
+    directory,
+    mock: {
+      ...inner.mock,
+      directory,
+      ...(options.first
+        ? {
+            provider: { all: [], connected: [], default: {} },
+            sessions: [],
+            sessionStatus: {},
+            permissions: [],
+            events: () => [],
+          }
+        : {}),
+    },
+    storage: {
+      ...inner.storage,
+      "vector.global.dat:server": JSON.stringify({
+        projects: { local: list.map((worktree, index) => ({ worktree, expanded: index < 2 })) },
+        lastProject: list[0] ? { local: list[0] } : {},
+      }),
+      ...(options.setup ? { "vector.onboarding.v1": JSON.stringify({}) } : {}),
+      ...(options.first
+        ? {
+            // A first run: no checklist answer, no model picked before, no plan.
+            "vector.onboarding.v1": JSON.stringify({}),
+            "vector.global.dat:model": JSON.stringify({ user: [], recent: [], variant: {} }),
+            "vector.global.dat:notification": JSON.stringify({ list: [] }),
+            "vector.global.dat:shell.pinned": JSON.stringify({ keys: [] }),
+            "vector.signature.fake.codium.v1": "",
+          }
+        : {}),
+    },
+    setup: async (page, baseURL) => {
+      await inner.setup?.(page, baseURL)
+      const branch = (route: Route) => projects.find((item) => item.directory === folder(route))?.branch ?? "main"
+      await page.route(/\/vcs(?:\?|$)/, (route) =>
+        data(route) ? json(route, { branch: branch(route), default_branch: "main" }) : route.fallback(),
+      )
+      await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+        data(route)
+          ? json(route, {
+              branches: ["main", "scope-evidence", "codium", "hands"].map((name) => ({
+                name,
+                current: name === branch(route),
+              })),
+            })
+          : route.fallback(),
+      )
+      // The engine answers for the folder it is asked about; without one it answers for its own.
+      await page.route(/\/path(?:\?|$)/, (route) => {
+        const asked = folder(route) ?? directory
+        return data(route)
+          ? json(route, { state: asked, config: asked, worktree: asked, directory: asked, home: HOME })
+          : route.fallback()
+      })
+      // The folder dialog's search: the engine answers a list, here an empty one.
+      await page.route(/\/find\/file(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
+      if (options.long) {
+        const record = (worktree: string, id: string) => ({
+          id,
+          worktree,
+          vcs: "git",
+          time: { created: NOW, updated: NOW },
+          sandboxes: [],
+        })
+        const others = [record(long, "proj_long"), record(`${HOME}/notes`, "proj_notes")]
+        await page.route(/\/project\/current(?:\?|$)/, (route) => {
+          const item = others.find((project) => project.worktree === folder(route))
+          return data(route) && item ? json(route, item) : route.fallback()
+        })
+        await page.route(/\/project(?:\?|$)/, (route) =>
+          data(route)
+            ? json(route, [...projects.map((item) => record(item.directory, item.id)), ...others])
+            : route.fallback(),
+        )
+      }
+      if (options.first) {
+        await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
+        await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
+      }
+      if (options.offline)
+        await page.route(/\/global\/health(?:\?|$)/, (route) => (data(route) ? json(route, {}, 503) : route.fallback()))
+    },
+    paths: { ...inner.paths, home: "/", "new-session": options.first ? "/" : `/${base64Encode(directory)}/session` },
+  }
+}

@@ -65,7 +65,16 @@ const states: BoardStates = {
         scenarioOptions: { composer: true, status: "busy", permission: true },
         actions: [{ do: "click", selector: '[data-vxs-composer="permission"] [data-slot="title"]' }],
       },
-      new: { route: "new-session" },
+      // U14: the repository is on `main` here (signature-scenarios/new-session.ts). The composer takes the caret when
+      // the screen opens; the board draws it before that, so a click on the headline puts the caret away.
+      new: {
+        route: "new-session",
+        scenario: "new-session",
+        actions: [
+          { do: "wait", selector: '[data-vxs-part="new-dock"] [data-component="prompt-input"]' },
+          { do: "click", selector: '[data-vxs-part="new-hero"] h1' },
+        ],
+      },
     },
     sidebar: {
       expanded: {},

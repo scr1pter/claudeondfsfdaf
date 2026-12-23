@@ -1,0 +1,48 @@
+// Settings: the frame, the navigation and the shared parts (U17). A page's own words go in its unit's file
+// (i18n/settings-<page>.ts), not here.
+import { Hands } from "@vectordevai/schema/hands"
+
+export const settings = {
+  "vxs.settings.title": "Settings",
+  "vxs.settings.close": "Close settings",
+  "vxs.settings.nav": "Settings pages",
+  "vxs.settings.search": "Search settings",
+  "vxs.settings.search.clear": "Clear search",
+  "vxs.settings.search.empty": "No settings found",
+  "vxs.settings.search.hint": "Try a feature name such as model, memory, update, or notifications.",
+  "vxs.settings.version": "Vector {{version}}",
+  "vxs.settings.version.dev": "Vector Development",
+  "vxs.settings.desktop": "Desktop",
+  "vxs.settings.web": "Web",
+
+  "vxs.settings.group.personal": "Personal",
+  "vxs.settings.group.agents": "Agents & environment",
+  "vxs.settings.group.workspace": "Workspace",
+  "vxs.settings.group.more": "More",
+
+  "vxs.settings.page.account": "Account",
+  "vxs.settings.page.roadmap": "Roadmap vote",
+  "vxs.settings.page.remote": "Remote",
+  "vxs.settings.page.everywhere": "Vector everywhere",
+  "vxs.settings.page.production": "Production",
+  "vxs.settings.page.general": "General",
+  "vxs.settings.page.memory": "Memory",
+  "vxs.settings.page.local": "Vector Local",
+  "vxs.settings.page.usage": "Usage & streak",
+  "vxs.settings.page.spend": "Spend limits",
+  "vxs.settings.page.github": "GitHub",
+  "vxs.settings.page.subagents": "Agents",
+  "vxs.settings.page.playbooks": "Playbooks",
+  "vxs.settings.page.hands": Hands.NAME,
+  "vxs.settings.page.providers": "Providers & keys",
+  "vxs.settings.page.models": "Default models",
+  "vxs.settings.page.review": "Vectorscope",
+  "vxs.settings.page.servers": "Environment & servers",
+  "vxs.settings.page.trust": "Repository trust",
+  "vxs.settings.page.shortcuts": "Keyboard shortcuts",
+  "vxs.settings.page.notifications": "Notifications",
+  "vxs.settings.page.accessibility": "Accessibility",
+  "vxs.settings.page.appearance": "Appearance",
+  "vxs.settings.page.browser": "Browser",
+  "vxs.settings.page.about": "Updates & about",
+}

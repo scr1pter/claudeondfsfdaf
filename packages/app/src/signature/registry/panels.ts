@@ -2,6 +2,7 @@
 // persisted session tabs keep working; new ids are added and never renamed.
 import type { JSX } from "solid-js"
 import { collect, type Glyph, type VxsKey } from "./common"
+import type { CommandSource } from "./commands"
 import type { PanelContext } from "./context"
 
 /**
@@ -13,6 +14,9 @@ export type PanelGlyph = Glyph | (() => JSX.Element)
 /** The ids today's side panel already persists in `sessionTabs`. */
 export const LEGACY_PANEL_IDS = ["context", "review", "codespace", "preview", "sources"] as const
 
+/** What a pane's chip and menu row show beside its name. `label` says it in words for a screen reader. */
+export type PanelBadge = { text?: string; dot?: boolean; orbit?: boolean; label?: string }
+
 export type PanelDefinition = {
   id: string
   label: VxsKey
@@ -20,9 +24,20 @@ export type PanelDefinition = {
   /** Keybind string in the command format (`mod+shift+r`), shown in the Panels menu. */
   shortcut?: string
   order: number
+  /** How wide the side panel opens when this is the first pane in it (px, the board's). Default PANEL_WIDTH. */
+  width?: number
+  badge?(ctx: PanelContext): PanelBadge | undefined
+  /** Runs after the pane opens from a key, the palette, "/" or code (no source). */
+  onCommand?(ctx: PanelContext, source?: CommandSource): void
   canOpen(ctx: PanelContext): boolean
   render(ctx: PanelContext): JSX.Element
 }
+
+/** The width most boards draw the side panel at. */
+export const PANEL_WIDTH = 656
+
+/** The command that opens a pane, registered while the session view is on screen. */
+export const panelCommand = (id: string) => `panels.open.${id}`
 
 export function definePanel(def: PanelDefinition): PanelDefinition {
   return def

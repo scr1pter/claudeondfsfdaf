@@ -73,6 +73,7 @@ import { normalizeUsageSummary, usageStreakCalendar, usageTokens } from "@/utils
 import { VectorAsciiField } from "@/components/vector-ascii-field"
 import { HomeUpdate } from "@/components/home-update"
 import { useUpdateAction } from "@/components/updater-action"
+import { openDoor } from "@/signature/frame/doors"
 import {
   Automations,
   automationsApi,
@@ -711,8 +712,10 @@ export function NewHome() {
   const updateAction = useUpdateAction()
 
   function openSettings() {
-    void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
-      dialog.show(() => <module.DialogSettings repositoryPath={newSessionProject()?.worktree} />)
+    openDoor("settings", {}, () => {
+      void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
+        dialog.show(() => <module.DialogSettings repositoryPath={newSessionProject()?.worktree} />)
+      })
     })
   }
 
@@ -838,10 +841,12 @@ export function NewHome() {
           loading={usageLoad.isLoading}
           failed={usageLoad.isError}
           onOpenUsage={() => {
-            void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
-              dialog.show(() => (
-                <module.DialogSettings section="usage" repositoryPath={newSessionProject()?.worktree} />
-              ))
+            openDoor("settings", { rest: "usage" }, () => {
+              void import("@/components/settings-v2/dialog-settings-v2").then((module) => {
+                dialog.show(() => (
+                  <module.DialogSettings section="usage" repositoryPath={newSessionProject()?.worktree} />
+                ))
+              })
             })
           }}
         />
@@ -850,7 +855,7 @@ export function NewHome() {
           supported={Boolean(automationsApi())}
           records={automations()}
           error={automationsError()}
-          onOpen={() => setAutomationsOpen(true)}
+          onOpen={() => openDoor("automations", {}, () => setAutomationsOpen(true))}
         />
 
         <section class="vector-home-recents" aria-label={language.t("sidebar.project.recentSessions")}>
