@@ -7,7 +7,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario } from "../tools/signature-scenarios/base"
-import { seedSignature } from "./flag"
+import { seedSignature, SETTINGS_KEY } from "./flag"
 
 type Options = NonNullable<Parameters<typeof scenario>[0]>
 
@@ -567,17 +567,27 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
 })
 
-test("Settings › Shortcuts sees a clash by the key pressed, and a free one works at once", async ({ page }) => {
+test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a free one works at once", async ({
+  page,
+}) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
   await open(page)
-  const settings = page.locator(".settings-v2-workspace")
-  await expect(async () => {
-    await page.keyboard.press("Meta+Comma")
-    await expect(settings).toBeVisible({ timeout: 1_000 })
-  }).toPass()
-  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
-  const record = page.locator('[data-keybind-id="sidebar.toggle"]')
-  const before = await record.innerText()
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  await expect(sidebar).toBeVisible()
+  const session = page.url()
+  await page.keyboard.press("Meta+Comma")
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await settings
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Keyboard shortcuts", exact: true })
+    .click()
+  await expect(page).toHaveURL(/\/place\/settings\/shortcuts$/)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  const record = settings.locator('[data-keybind-id="sidebar.toggle"]')
+  const conflict = settings.getByRole("alert")
+  const saved = (id: string) =>
+    page.evaluate(([key, id]) => JSON.parse(localStorage.getItem(key!) ?? "{}").keybinds?.[id!], [SETTINGS_KEY, id])
+  await expect(record).toHaveText("⌘B")
   await record.click()
   // Option makes this key a "™"; Browser holds it as the 2.
   await page.evaluate(() =>
@@ -585,26 +595,34 @@ test("Settings › Shortcuts sees a clash by the key pressed, and a free one wor
       new KeyboardEvent("keydown", { key: "™", code: "Digit2", metaKey: true, altKey: true, bubbles: true }),
     ),
   )
-  await expect(page.getByText("Shortcut already in use")).toBeVisible()
-  await expect(page.getByText(/is already assigned to .*Browser/)).toBeVisible()
+  await expect(conflict).toContainText("Shortcut already in use")
+  await expect(conflict).toContainText("⌥⌘2 is already assigned to Browser.")
+  await expect(record).toHaveText("Press keys")
+  expect(await saved("sidebar.toggle")).toBeUndefined()
+  // Refused, it still records. Shift makes this key a "&"; it is shown as the 7.
   await page.keyboard.press("Control+Shift+Digit7")
-  await expect(record).not.toHaveText(before)
-  await expect(record).toContainText("7")
-  await expect(record).not.toContainText("&")
+  await expect(record).toHaveText("⌃⇧7")
+  await expect(conflict).toHaveCount(0)
+  await expect.poll(() => saved("sidebar.toggle")).toBe("ctrl+shift+7,ctrl+shift+&")
 
   // The same key for another command is a clash with the one just saved.
-  await page.locator('[data-keybind-id="terminal.toggle"]').click()
+  const terminal = settings.locator('[data-keybind-id="terminal.toggle"]')
+  const before = await terminal.innerText()
+  await terminal.click()
   await page.keyboard.press("Control+Shift+Digit7")
-  await expect(page.getByText(/is already assigned to Toggle sidebar/)).toBeVisible()
-  await page.locator('[data-keybind-id="terminal.toggle"]').click()
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(conflict).toContainText("⌃⇧7 is already assigned to Toggle sidebar.")
+  await terminal.click()
+  await expect(conflict).toHaveCount(0)
+  await expect(terminal).toHaveText(before)
+  expect(await saved("terminal.toggle")).toBeUndefined()
+
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click()
   await expect(settings).toHaveCount(0)
-  await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
-  // Shortcuts wait while Settings is still closing.
-  await expect(async () => {
-    await page.keyboard.press("Control+Shift+Digit7")
-    await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible({ timeout: 1_000 })
-  }).toPass()
+  await expect(page).toHaveURL(session)
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press("Control+Shift+Digit7")
+  await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible()
+  await expect(sidebar).toHaveCount(0)
 })
 
 test("with the switch off, a typed command is sent as it was", async ({ page }) => {

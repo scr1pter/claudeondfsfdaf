@@ -585,7 +585,10 @@ test("clearing site data names the site and asks first", async ({ page }) => {
 test("Browser settings leads to Settings", async ({ page }) => {
   await open(page, { browser: "idle" })
   await more(page, "Browser settings")
-  await expect(page.getByRole("dialog").or(page.locator("[data-vxs-settings]")).first()).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/settings\/browser$/)
+  await expect(page.locator('[data-vxs-settings="content"]')).toHaveAttribute("data-page", "browser")
+  await expect(page.locator('[data-vxs-settings="content"]').getByRole("heading", { level: 1 })).toHaveText("Browser")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 
 test("flag off: today's preview panel is the one that opens", async ({ page }) => {

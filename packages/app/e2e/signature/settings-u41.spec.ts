@@ -38,15 +38,22 @@ test("a recorded shortcut runs its command, a cleared one does not, and Reset gi
 }) => {
   await open(page, { page: "keys" })
   const settings = page.locator('[data-vxs-settings="root"]')
-  // ⌘, opens today's dialog until the frame sends it to the Settings place.
-  const opened = page.getByRole("dialog")
+  const session = /\/session\/[^/]+$/
   const leave = async () => {
     await page.keyboard.press("Escape")
     await expect(settings).toHaveCount(0)
+    await expect(page).toHaveURL(session)
   }
   const visit = async () => {
     await page.keyboard.press("F9")
     await expect(key(page, "settings.open")).toBeVisible()
+  }
+  // The command opens the Settings place at General, not today's dialog.
+  const opened = async () => {
+    await expect(settings).toBeVisible()
+    await expect(page).toHaveURL(/\/place\/settings(\/general)?$/)
+    await expect(content(page)).toHaveAttribute("data-page", "general")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
   }
 
   await key(page, "settings.open").click()
@@ -56,9 +63,12 @@ test("a recorded shortcut runs its command, a cleared one does not, and Reset gi
   await expect.poll(async () => (await stored(page)).keybinds?.["settings.open"]).toBe("ctrl+shift+y")
   await leave()
   await page.keyboard.press("Control+Shift+Y")
-  await expect(opened).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(opened).toHaveCount(0)
+  await opened()
+  await leave()
+  // The old key went with it.
+  await page.keyboard.press("Meta+Comma")
+  await page.waitForTimeout(500)
+  await expect(settings).toHaveCount(0)
 
   await visit()
   await key(page, "settings.open").click()
@@ -68,17 +78,18 @@ test("a recorded shortcut runs its command, a cleared one does not, and Reset gi
   await page.keyboard.press("Control+Shift+Y")
   await page.keyboard.press("Meta+Comma")
   await page.waitForTimeout(500)
-  await expect(opened).toHaveCount(0)
+  await expect(settings).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page).toHaveURL(session)
 
   await visit()
   await content(page).getByRole("button", { name: "Reset to defaults" }).click()
   await expect(key(page, "settings.open")).toHaveText("⌘,")
   await leave()
   await page.keyboard.press("Meta+Comma")
-  await expect(opened).toBeVisible()
+  await opened()
 })
 
-// Fails until the frame reads the person's own keys for the commands it takes for itself (U07B, frame-root.tsx).
 test("a new shortcut for the sidebar toggle replaces the old one", async ({ page }) => {
   await open(page, { page: "keys" })
   const sidebar = page.locator("[data-vxs-sidebar]")
@@ -221,7 +232,9 @@ for (const width of [228, 460]) {
   })
 }
 
-test("flag off: today's Shortcuts page still records and still refuses keys in use", async ({ page }) => {
+test("flag off: today's Shortcuts page still records, refuses keys in use, and a recorded key works", async ({
+  page,
+}) => {
   const setup = plain()
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { on: false, storage: setup.storage })
@@ -230,12 +243,32 @@ test("flag off: today's Shortcuts page still records and still refuses keys in u
   await page.locator('[data-component="prompt-input"]').waitFor()
   await page.keyboard.press("Meta+Comma")
   const dialog = page.getByRole("dialog")
+  await expect(dialog.locator(".settings-v2-workspace")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
   await dialog.getByRole("tab", { name: /shortcuts/i }).click()
-  const toggle = dialog.locator('[data-keybind-id="sidebar.toggle"]')
-  await toggle.click()
+  const row = (id: string) => dialog.locator(`[data-keybind-id="${id}"]`)
+  await row("settings.open").click()
   await page.keyboard.press("Meta+k")
   await expect(page.getByText("Shortcut already in use")).toBeVisible()
-  await expect(toggle).toHaveText("Press keys")
+  await expect(row("settings.open")).toHaveText("Press keys")
   await page.keyboard.press("Control+Shift+Y")
-  await expect(toggle).toHaveText("⌃⇧Y")
+  await expect(row("settings.open")).toHaveText("⌃⇧Y")
+  await expect.poll(async () => (await stored(page)).keybinds?.["settings.open"]).toBe("ctrl+shift+y")
+
+  // The same key for another command is a clash with the one just saved.
+  await row("sidebar.toggle").click()
+  await page.keyboard.press("Control+Shift+Y")
+  await expect(page.getByText("⌃⇧Y is already assigned to Open settings.")).toBeVisible()
+  await expect(row("sidebar.toggle")).toHaveText("Press keys")
+  await row("sidebar.toggle").click()
+  expect((await stored(page)).keybinds?.["sidebar.toggle"]).toBeUndefined()
+
+  await dialog.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  // Shortcuts wait while a dialog is still closing.
+  await expect(async () => {
+    await page.keyboard.press("Control+Shift+Y")
+    await expect(dialog).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await expect(page).not.toHaveURL(/\/place\//)
 })
