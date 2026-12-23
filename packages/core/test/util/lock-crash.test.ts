@@ -1,8 +1,12 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { spawn } from "child_process"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
+import { Effect } from "effect"
+import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
+import { Global } from "@vectordevai/core/global"
+import { EffectFlock } from "@vectordevai/core/util/effect-flock"
 import { Flock } from "@vectordevai/core/util/flock"
 import { Hash } from "@vectordevai/core/util/hash"
 import { LockFs } from "@vectordevai/core/util/lock-fs"
@@ -54,6 +58,25 @@ async function endedPid() {
 
 const lockOf = (dir: string, key: string) => path.join(dir, Hash.fast(key) + ".lock")
 
+/** The lock of a process that has ended, which held it until then. */
+async function abandon(lock: string, pid: number) {
+  await fs.mkdir(lock, { recursive: true })
+  await fs.writeFile(path.join(lock, "heartbeat"), "")
+  await fs.writeFile(path.join(lock, "meta.json"), JSON.stringify({ ...JSON.parse(LockFs.owner("left")), pid }))
+}
+
+const everywhere = Global.layerWith(
+  Object.fromEntries(["home", "data", "cache", "config", "state", "bin", "log"].map((name) => [name, os.tmpdir()])),
+)
+const withLock = {
+  flock: (key: string, dir: string, run: () => Promise<void>) => Flock.withLock(key, run, { dir }),
+  "effect-flock": (key: string, dir: string, run: () => Promise<void>) =>
+    EffectFlock.Service.use((flock) => flock.withLock(Effect.promise(run), key, dir)).pipe(
+      Effect.provide(AppNodeBuilder.build(EffectFlock.node, [[Global.node, everywhere]])),
+      Effect.runPromise,
+    ),
+}
+
 describe("a process killed while it takes, holds or gives back a lock", () => {
   for (const kind of kinds) {
     test(`${kind}: the next one gets the lock at once, wherever it was killed`, async () => {
@@ -64,11 +87,7 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
       const killedAt = async (stopAt: number) => {
         const dir = path.join(tmp.path, String(stopAt))
         const lock = lockOf(dir, key)
-        const leaveLock = async () => {
-          await fs.mkdir(lock, { recursive: true })
-          await fs.writeFile(path.join(lock, "heartbeat"), "")
-          await fs.writeFile(path.join(lock, "meta.json"), JSON.stringify({ ...JSON.parse(LockFs.owner("left")), pid }))
-        }
+        const leaveLock = () => abandon(lock, pid)
         // A lock left by an ended process is there first, so that taking it over is among the steps.
         await leaveLock()
         const first = await start({ kind, key, dir, stopAt }).ended
@@ -110,6 +129,55 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
       expect(await take(dir, key)).toBeLessThan(20_000)
       expect(await fs.readdir(dir)).toEqual([])
     }, 60_000)
+  }
+
+  for (const kind of kinds) {
+    test(`${kind}: one that comes too late for an abandoned lock never deletes the next one`, async () => {
+      await using tmp = await tmpdir()
+      const key = "crash:late"
+      const lock = lockOf(tmp.path, key)
+      const events: string[] = []
+      const third: { lease?: Flock.Lease } = {}
+      const arrived = Promise.withResolvers<void>()
+      await abandon(lock, await endedPid())
+
+      // Every file call is the real one. The late one is only held still twice, while others take the lock as other
+      // processes would: before it takes the breaker, and after it saw, holding the breaker, that there is no lock.
+      const lstat = fs.lstat
+      const looks = { breaker: 0, lock: 0, others: false }
+      const asOthers = async (run: () => Promise<void>) => {
+        looks.others = true
+        await run()
+        looks.others = false
+      }
+      const spy = spyOn(fs, "lstat").mockImplementation((async (file: string) => {
+        if (looks.others) return lstat(file)
+        if (file === lock + ".breaker" && looks.breaker++ === 0)
+          await asOthers(() => Flock.withLock(key, async () => void events.push("second"), { dir: tmp.path }))
+        const seen = await lstat(file).catch((error: unknown) => ({ error }))
+        if (file === lock && looks.lock++ === 1)
+          await asOthers(async () => {
+            third.lease = await Flock.acquire(key, { dir: tmp.path })
+            events.push("third")
+            arrived.resolve()
+          })
+        if ("error" in seen) throw seen.error
+        return seen
+      }) as never)
+      try {
+        const late = withLock[kind](key, tmp.path, async () => void events.push("late"))
+        await arrived.promise
+        // Time for the late one to do what it is about to do.
+        await Bun.sleep(300)
+        events.push("third gives back")
+        await third.lease?.release()
+        await late
+        expect(events).toEqual(["second", "third", "third gives back", "late"])
+        expect(await fs.readdir(tmp.path)).toEqual([])
+      } finally {
+        spy.mockRestore()
+      }
+    }, 30_000)
   }
 
   test("two living processes never hold it, while others are killed at random", async () => {

@@ -149,6 +149,13 @@ export namespace LockFs {
     }
   }
 
+  export interface Seen {
+    readonly ownerless: boolean
+    readonly owner: typeof Owner.Type | undefined
+    readonly heartbeat: number
+    readonly changed: number
+  }
+
   async function present<T>(run: Promise<T>) {
     return run.catch((err: unknown) => {
       if (isGone(err)) return undefined
@@ -160,13 +167,16 @@ export namespace LockFs {
    * What the lock at this path says of itself, or undefined when there is none. The owner is read last: a process that
    * writes into the folder meanwhile is seen.
    */
-  export async function inspect(target: string) {
+  export async function inspect(target: string): Promise<Seen | undefined> {
     // Not followed, so that a link whose folder is gone still counts as a lock (without an owner).
     const entry = await present(fs.lstat(target))
     if (!entry) return undefined
     const heartbeat = await present(fs.stat(path.join(target, "heartbeat")))
     const meta = await present(fs.stat(path.join(target, "meta.json")))
     const text = await present(fs.readFile(path.join(target, "meta.json"), "utf8"))
+    // A lock given back while it was read here is not one that never got an owner, nor the next one's.
+    if ((!heartbeat || text === undefined) && (await present(fs.lstat(target)))?.mtimeMs !== entry.mtimeMs)
+      return inspect(target)
     // Text that is no JSON was cut off while it was written: the owner never got the lock.
     const written = text === undefined ? Option.none() : decodeJson(text)
     return {
@@ -181,7 +191,7 @@ export namespace LockFs {
    * Whether nobody holds this lock any more: its process has ended, its heartbeat stopped staleMs ago, or it never got
    * an owner. The one rule by which a lock is taken from its owner.
    */
-  export function abandoned(seen: NonNullable<Awaited<ReturnType<typeof inspect>>>, staleMs: number) {
+  export function abandoned(seen: Seen, staleMs: number) {
     if (seen.ownerless) return wall() - seen.changed > Math.min(staleMs, OWNERLESS_MS)
     return (seen.owner !== undefined && ended(seen.owner)) || wall() - seen.heartbeat > staleMs
   }

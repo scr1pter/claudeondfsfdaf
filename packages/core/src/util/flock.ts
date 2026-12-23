@@ -203,8 +203,10 @@ export namespace Flock {
     }
 
     // Makes the target ours, taking it from an owner that is gone. Only the holder of the target's breaker may delete a
-    // target that is not its own, so a lock made meanwhile is never deleted. A breaker is taken the same way, so one
-    // left by a process that ended in here is no obstacle either.
+    // target that is not its own, and only one it finds abandoned while it holds the breaker. Where it finds none, the
+    // lock was taken over and given back meanwhile, and anyone may be making the next one, so it deletes nothing and has
+    // to make its own like everyone else. A breaker is taken the same way, so one left by a process that ended in here
+    // is no obstacle either.
     const take = async (target: string): Promise<string | undefined> => {
       const seen = await retryTransient(() => LockFs.inspect(target))
       if (!seen) return create(target)
@@ -216,7 +218,7 @@ export namespace Flock {
       try {
         const current = await retryTransient(() => LockFs.inspect(target))
         if (current && !LockFs.abandoned(current, opts.staleMs)) return
-        await removeDir(target)
+        if (current) await removeDir(target)
         const folder = await create(target)
         if (folder && target === lockDir) await LockFs.sweep(lockDir, opts.staleMs)
         return folder

@@ -238,8 +238,10 @@ export namespace EffectFlock {
           })
 
           // Makes the target ours, taking it from an owner that is gone. Only the holder of the target's breaker may
-          // delete a target that is not its own, so a lock made meanwhile is never deleted. A breaker is taken the same
-          // way, so one left by a process that ended in here is no obstacle either.
+          // delete a target that is not its own, and only one it finds abandoned while it holds the breaker. Where it
+          // finds none, the lock was taken over and given back meanwhile, and anyone may be making the next one, so it
+          // deletes nothing and has to make its own like everyone else. A breaker is taken the same way, so one left by
+          // a process that ended in here is no obstacle either.
           const take = (target: string): Effect.Effect<string | undefined, LockCompromisedError> =>
             Effect.gen(function* () {
               const seen = yield* inspect(target)
@@ -252,7 +254,7 @@ export namespace EffectFlock {
               return yield* Effect.gen(function* () {
                 const current = yield* inspect(target)
                 if (current && !LockFs.abandoned(current, STALE_MS)) return undefined
-                yield* removeDir(target).pipe(Effect.orDie)
+                if (current) yield* removeDir(target).pipe(Effect.orDie)
                 const folder = yield* create(target)
                 if (folder && target === lockDir) yield* Effect.promise(() => LockFs.sweep(lockDir, STALE_MS))
                 return folder

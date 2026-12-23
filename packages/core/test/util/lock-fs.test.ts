@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { spawn } from "child_process"
 import fs from "fs/promises"
 import os from "os"
@@ -122,6 +122,31 @@ describe("util.lock-fs", () => {
     test("ids that name no single process are never taken for an ended one", async () => {
       for (const pid of [0, -1, 1.5]) expect(await judge(JSON.stringify({ ...mine(), pid }), 0)).toBe(false)
       expect(await judge("{}", 50_000)).toBe(false)
+    })
+
+    test("a lock given back while it is read is no lock without an owner", async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lock-fs-"))
+      const lock = path.join(dir, "a.lock")
+      const held = LockFs.prepared(lock, "a")
+      const old = new Date(Date.now() - 50_000)
+      const stat = fs.stat
+      await fs.mkdir(held)
+      await fs.writeFile(path.join(held, "heartbeat"), "")
+      await fs.writeFile(path.join(held, "meta.json"), LockFs.owner("a"))
+      await LockFs.link(held, lock)
+      // Held for much longer than a lock that never got an owner is left alone.
+      await fs.lutimes(lock, old, old)
+      const spy = spyOn(fs, "stat").mockImplementation((async (file: string) => {
+        await fs.rm(lock, { force: true })
+        return stat(file)
+      }) as never)
+      try {
+        expect(await LockFs.inspect(lock)).toBeUndefined()
+        expect(spy).toHaveBeenCalled()
+      } finally {
+        spy.mockRestore()
+        await fs.rm(dir, { recursive: true, force: true })
+      }
     })
 
     test("a lock without an owner is left alone only as long as one may still be written", async () => {
