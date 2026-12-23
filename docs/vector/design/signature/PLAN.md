@@ -1,6 +1,6 @@
 # Vector v2 redesign: the plan
 
-This is the only plan. If another file disagrees with it, this one wins. Updated 2026-12-22 by the lead.
+This is the only plan. If another file disagrees with it, this one wins. Updated 2026-12-23 by the lead.
 
 ## 1. The goal
 
@@ -12,6 +12,7 @@ Vector gets a new look and seven new features, and **ships by January 1, 2027**.
 
 - **Pictures:** branch [`redesign-boards`](https://github.com/scr1pter/claudeondfsfdaf/tree/redesign-boards). 30 boards in 351 states, one folder per board.
 - **The boards themselves:** [`canvas/`](canvas). [HOW-TO.md](HOW-TO.md) has the command that draws any state.
+- **The live canvas on claude.ai,** if the owner shared it with you: good for clicking through a screen. It has not caught up yet, so where it differs from `canvas/`, build what `canvas/` shows. Ignore its sidebar (narrower, and it lists running sessions twice): the lead builds the sidebar.
 
 ## 3. The dates
 
@@ -36,7 +37,7 @@ This needs about ten agents at once, two or three per account. **Check on the ev
 | **B** | Codex (1) | Vectorscope, session tools, Agent Dashboard, Workflows, On-call, Cloud computer |
 | **C** | Codex (2) | Model picker, Changes, Search, the Settings pages |
 
-Work down your own table from the top, two or three units at once. If your next unit is waiting for another, take one from the shared table.
+Work down your own table from the top, two or three units at once. If your next unit is waiting for another, take one from the shared table. When your table is done, take any unit nobody has claimed, whoever's table it is in.
 
 ## 5. The work
 
