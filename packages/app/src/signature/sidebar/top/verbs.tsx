@@ -5,8 +5,8 @@
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { Show } from "solid-js"
 import { sidebarFacts } from "../../data/sidebar-facts"
+import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
-import { places } from "../../registry/load.glob"
 import { parsePlacePath } from "../../registry/places"
 import {
   AutomationsGlyph,
@@ -22,7 +22,6 @@ import { SidebarMoreMenu } from "../menus/more-menu"
 export function SidebarVerbs() {
   const ctx = useFrameContext()
   const onPlace = (id: string) => parsePlacePath(ctx.pathname())?.id === id
-  const openPlace = (id: string, fallback?: () => void) => (places.get(id) ? ctx.openPlace(id) : fallback?.())
   const oncall = () => sidebarFacts().oncall
   const oncallWords = () => {
     const state = oncall()
@@ -33,6 +32,13 @@ export function SidebarVerbs() {
         : []),
       ...(state.working > 0 ? [ctx.t("vxs.sidebar.verb.oncall.working", { count: state.working })] : []),
     ]
+  }
+  /** How the tooltip ends: on or off, and until when. */
+  const oncallHours = () => {
+    const state = oncall()
+    if (state?.off) return ctx.t(state.off === "setup" ? "vxs.sidebar.verb.oncall.setup" : "vxs.sidebar.verb.oncall.off")
+    if (state?.until) return ctx.t("vxs.sidebar.verb.oncall.until", { time: state.until })
+    if (state?.next) return ctx.t("vxs.sidebar.verb.oncall.offUntil", { time: state.next })
   }
   const open = () => sidebarFacts().vectorscopeOpen ?? 0
 
@@ -49,7 +55,8 @@ export function SidebarVerbs() {
         glyph={<SearchGlyph />}
         title={`${ctx.t("vxs.sidebar.verb.search")}  ${shortcut(ctx, "⌘K", "Ctrl+K")}`}
         selected={onPlace("search")}
-        onClick={() => openPlace("search", ctx.bridge.open.find)}
+        data-tour="tour-search"
+        onClick={() => openDoor("search", {}, ctx.bridge.open.find)}
       >
         {ctx.t("vxs.sidebar.verb.search")}
       </VxsRow>
@@ -62,7 +69,7 @@ export function SidebarVerbs() {
         }
         meta={sidebarFacts().automationsNext}
         selected={onPlace("automations")}
-        onClick={() => openPlace("automations")}
+        onClick={() => openDoor("automations")}
       >
         {ctx.t("vxs.sidebar.verb.automations")}
       </VxsRow>
@@ -72,10 +79,15 @@ export function SidebarVerbs() {
         title={[
           ctx.t("vxs.sidebar.verb.oncall"),
           ...oncallWords(),
-          ...(oncall()?.until ? [ctx.t("vxs.sidebar.verb.oncall.until", { time: oncall()?.until ?? "" })] : []),
-        ].join(" · ")}
+          oncallHours(),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
         meta={
-          <Show when={(oncall()?.needs ?? 0) > 0}>
+          <Show
+            when={(oncall()?.needs ?? 0) > 0}
+            fallback={oncall()?.working || oncall()?.next?.replace(/\s?[AP]M$/i, "") || undefined}
+          >
             <span data-vxs-part="verb-needs">
               <span data-slot="mark">
                 <DiamondGlyph size={10} />
@@ -85,7 +97,7 @@ export function SidebarVerbs() {
           </Show>
         }
         selected={onPlace("oncall")}
-        onClick={() => openPlace("oncall")}
+        onClick={() => openDoor("oncall")}
       >
         {ctx.t("vxs.sidebar.verb.oncall")}
       </VxsRow>
@@ -101,7 +113,7 @@ export function SidebarVerbs() {
         meta={open() > 0 ? String(open()) : undefined}
         selected={onPlace("vectorscope")}
         data-tour="nav-pull-requests"
-        onClick={() => openPlace("vectorscope", ctx.bridge.open.vectorscope)}
+        onClick={() => ctx.bridge.open.vectorscope()}
       >
         {ctx.t("vxs.sidebar.verb.vectorscope")}
       </VxsRow>

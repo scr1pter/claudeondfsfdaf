@@ -13,7 +13,7 @@ export type SidebarFacts = {
     working: number
     /** On now: when it ends, for example "6:00 PM". */
     until?: string
-    /** Outside its hours: the next start, for example "9:00". */
+    /** Outside its hours: the next start, for example "9:00 AM". The row leaves out AM and PM; the tooltip does not. */
     next?: string
     /** Not running at all: turned off, or never set up. */
     off?: "switch" | "setup"

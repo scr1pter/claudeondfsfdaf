@@ -3,7 +3,7 @@
 // draws its items with it too (Chat 166-220): an item's own row shows its kind and time or, when it needs you, Review.
 import { createSignal, Match, onCleanup, Show, Switch } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
-import { CloudGlyph, VectorscopeGlyph } from "../glyphs"
+import { CloudGlyph, HandsGlyph, OncallGlyph, VectorscopeGlyph } from "../glyphs"
 import { RowActions } from "../menus/row"
 import { StateGlyph } from "./glyphs"
 import { connector, rowHeight, rowLabel, rowTip, type TreeRow } from "./model"
@@ -74,6 +74,12 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
                   </Match>
                   <Match when={props.row.live?.kind === "cloud"}>
                     <CloudGlyph />
+                  </Match>
+                  <Match when={props.row.live?.kind === "hands"}>
+                    <HandsGlyph />
+                  </Match>
+                  <Match when={props.row.live?.kind === "oncall"}>
+                    <OncallGlyph size={12} />
                   </Match>
                 </Switch>
                 <Show when={props.row.diff}>
