@@ -63,20 +63,19 @@ const states: BoardStates = {
     account: {
       free: {
         scenarioOptions: { account: "free" },
-        masks: [{ x: 1062, y: 485, width: 304, height: 84, note: "free models 2 to 4, grey bars on the board" }],
+        masks: [{ x: 1062, y: 485, width: 304, height: 84, note: "free models 2 to 4, grey bars on the board; their tags and context sizes go with them" }],
       },
       keys: {
         scenarioOptions: { account: "keys" },
-        masks: [{ x: 947, y: 491, width: 294, height: 112, note: "the key's models 2 to 5, grey bars on the board" }],
+        masks: [{ x: 947, y: 491, width: 294, height: 112, note: "the key's models 2 to 5, grey bars on the board; their context sizes go with them" }],
       },
     },
     local: { true: { scenarioOptions: { local: true } } },
     limit: { true: { scenarioOptions: { limit: true } } },
   },
-  pairs: [
-    { account: "free", limit: "true" },
-    { local: "true", view: "sent" },
-  ],
+  pairs: [{ local: "true", view: "sent" }],
+  // Not a pair of the gate: account=free,limit=true. The limit's notice stands above the free models, so their grey bars
+  // are 52 px lower there (y 537), and a pair cannot have a mask of its own.
 }
 
 export default states

@@ -6,14 +6,18 @@ import { Dialog } from "@kobalte/core/dialog"
 import { Popover } from "@kobalte/core/popover"
 import { VxsPopover, VxsPopoverContent } from "@vectordevai/ui/signature/recipes/popover"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createSignal, type ComponentProps } from "solid-js"
+import { createMemo, createSignal, onCleanup, type ComponentProps } from "solid-js"
 import type { ModelSelectorModelState, ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
+import { useNotZdr } from "@/components/model-picker-parts"
+import { registerModelPickerOpener } from "@/components/model-picker-state"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
-import { ModelPickerBody } from "./body"
+import { ModelPickerBody, usePickerDirectory } from "./body"
 
 const WIDTH = 360
+/** The z-index a popover has by itself. */
+const LAYER = 40
 /** Under this many pixels above the composer the picker looks for room below it. */
 const ROOM = 320
 
@@ -25,10 +29,20 @@ function composerBox(trigger: HTMLElement | undefined) {
   return trigger?.closest(ROW)?.parentElement?.querySelector<HTMLElement>(BOX) ?? undefined
 }
 
+/** The highest layer the trigger lies in: the agent launcher covers the page, and the picker has to open over it. */
+function layerOf(element: HTMLElement | null | undefined): number {
+  if (!element) return 0
+  return Math.max(Number(getComputedStyle(element).zIndex) || 0, layerOf(element.parentElement))
+}
+
 export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorPopoverV2>) {
   const model = props.model ?? useLocal().model
   const language = useLanguage()
   const command = useCommand()
+  const dialog = useDialog()
+  // This belongs to the trigger, which stays, so the rows are there before the picker opens.
+  const directory = usePickerDirectory()
+  const zdr = useNotZdr(directory, { wait: false })
   const [own, setOwn] = createSignal(false)
   const [trigger, setTrigger] = createSignal<HTMLElement>()
   // Kobalte places a popover on whole pixels; the chip can start between two, and the picker's edge follows the chip's.
@@ -36,6 +50,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   // Above the box, as on the board, unless that leaves few rows and there is more room under the chip.
   const [below, setBelow] = createSignal(false)
   const open = () => props.open ?? own()
+  const layer = createMemo(() => (open() ? layerOf(trigger()) : 0))
   // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
   const after: { run?: () => void } = {}
   const change = (value: boolean) => {
@@ -49,6 +64,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   }
   // The composer's chip is the one that "Choose model" opens: its host holds the open state.
   const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
+  onCleanup(registerModelPickerOpener(() => change(true), () => chip() && !!trigger()?.isConnected))
   return (
     <VxsPopover
       open={open()}
@@ -87,7 +103,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
           data-dialog-keys="capture"
           width={WIDTH}
           aria-label={language.t("vxs.models.title")}
-          style={{ "margin-left": `${nudge()}px`, "z-index": props.overlayZIndex }}
+          style={{ "margin-left": `${nudge()}px`, "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined) }}
           onCloseAutoFocus={() => {
             // The focus is back on the trigger first, so whatever comes next has a place to return it to.
             const run = after.run
@@ -100,6 +116,10 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             provider={props.provider}
             fixed={props.fixedCatalog}
             keys={chip() ? command.keybind("model.choose") : undefined}
+            directory={directory}
+            zdr={zdr}
+            // Over a dialog that is open (Settings), so closing the new one comes back to it.
+            show={(element) => (dialog.active ? dialog.push(element) : dialog.show(element))}
             leave={leave}
             onEscape={() => (props.onClose ? leave(props.onClose) : change(false))}
             onPicked={() => props.onClose?.()}
@@ -115,6 +135,8 @@ export function SignatureModelDialog(props: { provider?: string; model?: ModelSe
   const model = props.model ?? useLocal().model
   const language = useLanguage()
   const dialog = useDialog()
+  const directory = usePickerDirectory()
+  const zdr = useNotZdr(directory, { wait: false })
   return (
     <Dialog.Content
       data-vxs="popover"
@@ -125,6 +147,9 @@ export function SignatureModelDialog(props: { provider?: string; model?: ModelSe
       <ModelPickerBody
         model={model}
         provider={props.provider}
+        directory={directory}
+        zdr={zdr}
+        show={dialog.show}
         leave={(next) => {
           dialog.close()
           next()

@@ -8,6 +8,7 @@ import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { OFF_IN_LOCAL } from "@vectordevai/schema/provider-unavailable"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { minutes, NOW, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
 import sidebarScenario from "./sidebar"
 
@@ -18,6 +19,8 @@ export type ModelsOptions = ScenarioOptions & {
   local?: boolean
   /** Today's free limit is used. */
   limit?: boolean
+  /** Zero data retention is on, and these models are not Ready under it. */
+  zdr?: ZdrStatus["models"]
   /** Extra providers in the list, for the specs. */
   extra?: Record<string, unknown>[]
   /** U24B: the engine's own answers about Vector Local, which is on. Left out, the engine has none, as before. */
@@ -235,6 +238,7 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
+      ...(options.zdr ? { capabilities: { zeroDataRetention: true } } : {}),
       provider: {
         all: providers,
         connected: options.local ? ["gpu-box", "ollama"] : providers.map((item) => item.id),
@@ -330,6 +334,29 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
       })
       if (options.sent) await answerLocal(page, options.sent)
       if (options.accepted !== undefined) await answerConsent(page, options.accepted)
+      if (!options.zdr) return
+      const status: ZdrStatus = {
+        enabled: true,
+        web: false,
+        attested: [],
+        forced: false,
+        locked: false,
+        held: [],
+        problems: [],
+        unreadable: [],
+        legacy: [],
+        review: { privacy: "standard", attested: [] },
+        models: options.zdr,
+      }
+      await page.route(/\/zdr(?:\?|$)/, (route) => {
+        if (!data(route)) return route.fallback()
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: JSON.stringify(status),
+        })
+      })
     },
   }
 }
