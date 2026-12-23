@@ -39,7 +39,14 @@ import { createStartFrom } from "./start-from"
 
 // The draft whose message waits for a project: Send opened the picker, and the message goes out once one is chosen
 // (concept 4.7). It is kept here because choosing a project opens the draft again, in that project.
-const waiting = { draft: undefined as string | undefined, settings: undefined as KeptSettings | undefined }
+const waiting = { draft: undefined as string | undefined }
+// What its chips showed. It outlives the wait: a draft left at the trust question has them again when it is opened,
+// but is then only sent by hand.
+const kept = { draft: undefined as string | undefined, settings: undefined as KeptSettings | undefined }
+const rest = () => {
+  waiting.draft = undefined
+  kept.draft = undefined
+}
 
 export function SignatureNewSessionPage(props: {
   controls: PromptInputControls
@@ -93,7 +100,7 @@ export function SignatureNewSessionPage(props: {
   const projects: PromptProjectController = {
     ...props.projects,
     setOpen: (open) => {
-      waiting.draft = undefined
+      rest()
       props.projects.setOpen(open)
     },
     // Cloning runs on this computer, so it needs the desktop app and a local server; anywhere else the button says so,
@@ -111,15 +118,15 @@ export function SignatureNewSessionPage(props: {
   const fresh: PromptProjectController = {
     ...projects,
     select: (item) => {
-      waiting.draft = undefined
+      rest()
       projects.select(item)
     },
     add: (server) => {
-      waiting.draft = undefined
+      rest()
       projects.add(server)
     },
     clone: () => {
-      waiting.draft = undefined
+      rest()
       projects.clone()
     },
   }
@@ -128,9 +135,23 @@ export function SignatureNewSessionPage(props: {
   createEffect(() => {
     if (!project() || !waiting.draft || waiting.draft !== search.draftId) return
     waiting.draft = undefined
-    setSettings(() => waiting.settings)
     setChosen(true)
   })
+  // Once for a draft on this page: after that its chips are the person's again.
+  const given = { draft: undefined as string | undefined }
+  createEffect(() => {
+    if (!project() || !kept.draft || kept.draft !== search.draftId || given.draft === kept.draft) return
+    given.draft = kept.draft
+    setSettings(() => kept.settings)
+  })
+  const settingsBack = (all: boolean) => {
+    setSettings(undefined)
+    if (all) return
+    kept.draft = undefined
+    if (!chosen()) return
+    setChosen(false)
+    showToast({ title: language.t("vxs.new.waiting.title"), description: language.t("vxs.new.waiting.detail") })
+  }
 
   // A project with settings of its own asks to be trusted first (components/project-trust-prompt.tsx): they only take
   // part in runs that start after the answer, so the waiting message waits for that too.
@@ -143,7 +164,7 @@ export function SignatureNewSessionPage(props: {
         .catch(() => undefined),
   )
   createEffect(() => {
-    if (!chosen() || status.state !== "ready" || !trust.ready()) return
+    if (!chosen() || settings() || status.state !== "ready" || !trust.ready()) return
     const current = status()
     const answer = current && projectTrustRecord(current, trust.answer(sdk().scope, current.workspace))
     if (projectTrustPrompt(current, answer)) return
@@ -193,10 +214,10 @@ export function SignatureNewSessionPage(props: {
       return {
         folder: true,
         tip: language.t("vxs.new.need.project"),
-        open: (kept: KeptSettings) => {
+        open: (settings: KeptSettings) => {
           props.projects.setOpen(true)
           waiting.draft = search.draftId
-          waiting.settings = kept
+          Object.assign(kept, { draft: search.draftId, settings })
         },
       }
     if (need === "server") return { tip: language.t("vxs.new.offline.title"), open: () => offline()?.onReconnect() }
@@ -269,14 +290,15 @@ export function SignatureNewSessionPage(props: {
           newSessionWorktree={props.worktree}
           onNewSessionWorktreeReset={props.onWorktreeUsed}
           onNewSessionWorktreeMade={props.onWorktreeMade}
-          onSubmit={() => comments.clear()}
-          autoSubmit={props.autoSubmit}
-          autoSettings={settings()}
-          before={start().switching}
-          onAutoSubmit={() => {
-            setSettings(undefined)
-            props.onAutoSubmit(undefined)
+          onSubmit={() => {
+            rest()
+            comments.clear()
           }}
+          autoSubmit={props.autoSubmit}
+          keptSettings={settings()}
+          onSettingsBack={settingsBack}
+          before={start().switching}
+          onAutoSubmit={() => props.onAutoSubmit(undefined)}
           connect={() => void connect()}
           needs={needs()}
           where={

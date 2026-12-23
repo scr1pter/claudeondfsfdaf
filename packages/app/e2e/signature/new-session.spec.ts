@@ -179,6 +179,15 @@ test("Enter in the picker keeps the repository that is chosen", async ({ page })
   await page.keyboard.press("Enter")
   await expect(picker(page)).toHaveCount(0)
   await expect(chip(page, "project")).toHaveText("vector-hands")
+  // Also after a search that was taken back.
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("v")
+  await page.keyboard.press("Backspace")
+  await expect(picker(page).locator("[data-active]")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  await expect(picker(page)).toHaveCount(0)
+  await expect(chip(page, "project")).toHaveText("vector-hands")
 })
 
 test("with no repository chosen Enter in the picker takes only a marked row", async ({ page }) => {
@@ -194,9 +203,7 @@ test("with no repository chosen Enter in the picker takes only a marked row", as
   await expect(chip(page, "project")).toHaveText("vector")
 })
 
-test("a message that waited goes out as the chips showed it: speed, access, effort and terminal mode", async ({
-  page,
-}) => {
+test("a message that waited and is a command runs as one, with the access its chips showed", async ({ page }) => {
   const sent = await open(page, { home: true })
   const shells: string[] = []
   await page.route(/\/session\/[^/]+\/shell(?:\?|$)/, (route) => {
@@ -219,6 +226,68 @@ test("a message that waited goes out as the chips showed it: speed, access, effo
   expect(sent.prompts).toEqual([])
   expect(sent.created).toEqual([`${HOME}/vector-codium`])
   await expect(page.locator('[data-chip="mode"]')).toHaveText(/Full access/)
+  // For its own session only: another one in that repository still asks.
+  const folders = await page.evaluate(() =>
+    Object.entries(localStorage).flatMap(([key, value]) => (key.includes("permission") ? [value] : [])),
+  )
+  expect(folders.join()).toContain("autoAccept")
+  expect(
+    folders.flatMap((value) => Object.keys(JSON.parse(value).autoAccept ?? {})).filter((key) => /\*$/.test(key)),
+  ).toHaveLength(1)
+})
+
+test("a second Enter before the waiting command goes out does not send it as a message", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  const shells: string[] = []
+  await page.route(/\/session\/[^/]+\/shell(?:\?|$)/, (route) => {
+    shells.push(route.request().postData() ?? "")
+    return route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/config\/trust(?:\?|$)/, async (route) => {
+    await gate.promise
+    return route.fallback()
+  })
+  await page.keyboard.type("!")
+  await page.keyboard.type("git status")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  gate.resolve()
+  await expect.poll(() => shells.length).toBe(1)
+  await page.waitForTimeout(500)
+  expect(shells).toHaveLength(1)
+  expect(sent.prompts).toEqual([])
+  expect(sent.created).toEqual([`${HOME}/vector-codium`])
+})
+
+test("a message that waited keeps its model, effort and speed", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  await chip(page, "model").click()
+  await page.getByRole("button", { name: /^Vector Codium, 6 models/ }).click()
+  await page.getByRole("menuitemradio", { name: /^Claude Sonnet 5\.5/ }).click()
+  await expect(chip(page, "model")).toHaveText(/Sonnet 5\.5/)
+  await chip(page, "effort").click()
+  await page.getByRole("radio", { name: "Extra" }).click()
+  await page.keyboard.press("Escape")
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="speed"]').click()
+  await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  const body = JSON.parse(sent.prompts[0]!.body)
+  expect(body.model.modelID).toContain("claude-sonnet-5-5")
+  expect(body.variant).toBe("high")
+  expect(body.executionMode).toBe("fast")
 })
 
 for (const noResearch of [false, true])
@@ -520,6 +589,33 @@ test("a message waits for the branch that is being switched to, and stays when t
   gates[1]!.resolve()
   await expect.poll(() => sent.created).toEqual([`${HOME}/vector`])
   expect(asked).toEqual(["scope-evidence", "scope-evidence"])
+})
+
+test("a message waits for the last of two branch switches, each in the folder it was picked for", async ({ page }) => {
+  const sent = await open(page)
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const asked: string[] = []
+  await page.route(/\/vcs\/switch(?:\?|$)/, async (route) => {
+    const branch = route.request().postDataJSON().branch
+    const turn = asked.push(branch) - 1
+    await gates[turn]!.promise
+    return route.fulfill({ json: { branch }, headers: { "access-control-allow-origin": "*" } })
+  })
+  const pick = async (name: string) => {
+    await chip(page, "branch").click()
+    await page.getByRole("menu").getByRole("menuitemradio", { name }).click()
+  }
+  await page.keyboard.type("Rename the sync helpers")
+  await pick("scope-evidence")
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await pick("hands")
+  gates[0]!.resolve()
+  await expect.poll(() => asked).toEqual(["scope-evidence", "hands"])
+  await page.waitForTimeout(300)
+  expect(sent.created).toEqual([])
+  gates[1]!.resolve()
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vector`])
 })
 
 test("a draft that asks for a new worktree starts with it chosen", async ({ page }) => {

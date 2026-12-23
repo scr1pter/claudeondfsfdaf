@@ -72,16 +72,18 @@ export function createStartFrom(input: {
   }
   const running = { switch: undefined as Promise<boolean> | undefined }
   const change = (branch: string) => {
+    // In the folder it was picked for, whichever is chosen by the time its turn comes.
+    const from = client()
     // One after the other: the branch picked last is the one the folder ends on.
-    const turn = Promise.resolve(running.switch).then(() => switchTo(branch))
+    const turn = Promise.resolve(running.switch).then(() => switchTo(from, branch))
     running.switch = turn
     void turn.finally(() => {
       if (running.switch === turn) running.switch = undefined
     })
   }
-  const switchTo = (branch: string) =>
-    client()
-      .vcs.switch({ branch, create: false })
+  const switchTo = (from: ReturnType<typeof client>, branch: string) =>
+    from.vcs
+      .switch({ branch, create: false })
       .then((result) => {
         if (result.error || !result.data) throw result.error
         showToast({

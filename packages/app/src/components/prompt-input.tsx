@@ -102,7 +102,13 @@ import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { keepSettings, restoreSettings, type KeptSettings } from "@/signature/composer/kept-settings"
-import { createComposerMode, createEffort, createSendState, createSpeed } from "./prompt-input/chip-state"
+import {
+  type ComposerMode,
+  createComposerMode,
+  createEffort,
+  createSendState,
+  createSpeed,
+} from "./prompt-input/chip-state"
 import { useSignature } from "@/signature/flag"
 import { openDoor } from "@/signature/frame/doors"
 import { sessionPermissionRequest } from "@/pages/session/composer/session-request-tree"
@@ -281,8 +287,12 @@ export interface PromptInputProps {
    * sending. `folder` means no project is chosen yet, so there are no files to mention either.
    */
   needs?: { tip: string; open: (settings: KeptSettings) => void; folder?: boolean }
-  /** What the chips showed when the message that `autoSubmit` sends was held. It goes out only with all of it back. */
-  autoSettings?: KeptSettings
+  /**
+   * What the chips showed when this message was held for want of a repository. They are set back as soon as the
+   * composer has its models and agents, and until `onSettingsBack` nothing is sent. False: one of them cannot be had.
+   */
+  keptSettings?: KeptSettings
+  onSettingsBack?: (all: boolean) => void
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -293,6 +303,13 @@ export interface PromptInputProps {
   autoSubmit?: string | true
   /** Called once when that automatic submission starts. */
   onAutoSubmit?: () => void
+}
+
+/** Waits for what a message must wait for, and for what was started meanwhile; false when one of them failed. */
+async function settled(next: () => Promise<boolean> | undefined): Promise<boolean> {
+  const running = next()
+  if (!running) return true
+  return (await running) ? settled(next) : false
 }
 
 const EXAMPLES = [
@@ -1923,9 +1940,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const effort = createEffort(props.controls.model.selection.variant)
   const [executionModeMenuOpen, setExecutionModeMenuOpen] = createSignal(false)
   // The approval modes (Manual, Plan, Full access), mapped onto Vector's real state: plan mode and auto-accept.
+  // Kept with a message from before it had a repository: for its own session only, never for the whole folder.
+  const [acceptOnce, setAcceptOnce] = createSignal<boolean>()
   const accepting = createMemo(() => {
     const id = props.controls.session.id
-    if (!id) return permission.isAutoAcceptingDirectory(sdk().directory)
+    if (!id) return acceptOnce() ?? permission.isAutoAcceptingDirectory(sdk().directory)
     return permission.isAutoAccepting(id, sdk().directory)
   })
   const access = createComposerMode({
@@ -1935,7 +1954,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     toggleAccepting: () => {
       const id = props.controls.session.id
       if (id) return permission.toggleAutoAccept(id, sdk().directory)
-      permission.toggleAutoAcceptDirectory(sdk().directory)
+      const next = !accepting()
+      setAcceptOnce(undefined)
+      if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
+        permission.toggleAutoAcceptDirectory(sdk().directory)
     },
   })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
@@ -1961,6 +1983,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       imageAttachments,
       commentCount,
       autoAccept: () => accepting(),
+      askInSession: () => acceptOnce() === false,
       mode: () => store.mode,
       working,
       editor: () => editorRef,
@@ -2052,12 +2075,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const { abort } = submission
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waitingFirst, setWaitingFirst] = createSignal(false)
-  const sending = () => waitingFirst() || submission.sending?.() === true
+  const sending = () => waitingFirst() || !!props.keptSettings || submission.sending?.() === true
   const chips = {
     controls: () => props.controls,
     shell: () => store.mode === "shell",
     setShell: (shell: boolean) => setStore("mode", shell ? "shell" : "normal"),
-    access,
+    access: access.value,
+    setAccess: (mode: ComposerMode) => {
+      planMode.setEnabled(mode === "plan")
+      setAcceptOnce(mode === "full")
+    },
     speed,
     depth: researchDepth,
     setDepth: setResearchDepth,
@@ -2067,17 +2094,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const composerGone = { value: false }
   onCleanup(() => (composerGone.value = true))
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
+    if (props.keptSettings) return event.preventDefault()
     const needs = props.needs
-    const before = needs ? undefined : props.before?.()
-    if (before) {
+    if (!needs && props.before?.()) {
       event.preventDefault()
       if (send.blank() || waitingFirst()) return
       const target = prompt.capture()
+      const words = target.current()
       setWaitingFirst(true)
-      return before
+      return settled(props.before)
         .then((done) => {
-          // Another draft or repository is open by now: the message stays in the box it was written in.
-          if (!done || composerGone.value || prompt.capture() !== target) return
+          // The message stays in its box when it was edited since, or another draft or repository is open by now.
+          if (!done || composerGone.value || prompt.capture() !== target || target.current() !== words) return
           return submission.handleSubmit(event, options)
         })
         .finally(() => setWaitingFirst(false))
@@ -2087,28 +2115,32 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!send.blank()) needs.open(keepSettings(chips))
   }
 
+  createEffect(() => {
+    const kept = props.keptSettings
+    if (!kept) return
+    // At once: a command must not stand there as a message to a model.
+    untrack(() => chips.setShell(kept.shell))
+    if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
+    untrack(() => {
+      void restoreSettings(chips, kept).then((all) => {
+        if (!composerGone.value) props.onSettingsBack?.(all)
+      })
+    })
+  })
+
   // A prompt another surface handed over to send (Fix this deploy, for example)
   // goes through the same submission as pressing Enter, so it gets the user's
   // model, agent and permissions. Without a model, that submission keeps the
   // prompt in the composer and points the user at connecting one.
   createEffect(() => {
     const text = props.autoSubmit
-    if (!text) return
+    if (!text || props.keptSettings) return
     if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
     // Wait for the default model to be chosen, unless there is none to choose.
     const selection = props.controls.model.selection
     if (!selection.current() && selection.list().length > 0) return
-    const kept = props.autoSettings
     untrack(() => {
       props.onAutoSubmit?.()
-      if (kept) {
-        void restoreSettings(chips, kept).then((restored) => {
-          if (composerGone.value || send.blank()) return
-          if (restored) return void sendDraft(new Event("submit"))
-          showToast({ title: language.t("vxs.new.waiting.title"), description: language.t("vxs.new.waiting.detail") })
-        })
-        return
-      }
       // A composer the user changed since keeps what they wrote, and an empty
       // one is never submitted, since that would stop a running turn.
       if (text === true ? send.blank() : !holdsHandoff(prompt.current(), text)) return

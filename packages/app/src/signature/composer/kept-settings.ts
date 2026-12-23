@@ -2,7 +2,7 @@
 // that repository and with its settings; the message that waited goes out with the ones it was sent with, or stays.
 import { startTransition, type Accessor } from "solid-js"
 import type { PromptInputControls } from "@/components/prompt-input"
-import type { createComposerMode, createSpeed } from "@/components/prompt-input/chip-state"
+import type { ComposerMode, createSpeed } from "@/components/prompt-input/chip-state"
 import type { Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
 
@@ -10,7 +10,9 @@ type Chips = {
   controls: Accessor<Pick<PromptInputControls, "agents" | "model">>
   shell: Accessor<boolean>
   setShell: (shell: boolean) => void
-  access: Pick<ReturnType<typeof createComposerMode>, "value" | "set">
+  access: Accessor<ComposerMode>
+  /** For the message's own session only. */
+  setAccess: (mode: ComposerMode) => void
   speed: Pick<ReturnType<typeof createSpeed>, "value" | "set" | "modes">
   depth: Accessor<Depth>
   setDepth: (depth: Depth) => void
@@ -27,7 +29,7 @@ export function keepSettings(chips: Chips) {
     agent: chips.controls().agents.current,
     model: model && { providerID: model.provider.id, modelID: model.id },
     variant: model && chips.controls().model.selection.variant.current(),
-    access: chips.access.value(),
+    access: chips.access(),
     speed: chips.speed.value(),
     depth: chips.depth(),
     scope: chips.scope(),
@@ -36,8 +38,8 @@ export function keepSettings(chips: Chips) {
 
 /** Sets every chip back that can be. False when one could not: the message must not go out then. */
 export async function restoreSettings(chips: Chips, kept: KeptSettings) {
-  // Terminal mode first and always: a command left in the box must not look like a message to a model.
-  if (chips.access.value() !== kept.access) chips.access.set(kept.access)
+  // These two always: a command left in the box must not look like a message to a model, or run with more access.
+  chips.setAccess(kept.access)
   if (chips.shell() !== kept.shell) chips.setShell(kept.shell)
   chips.setDepth(kept.depth)
   chips.setScope(kept.scope)

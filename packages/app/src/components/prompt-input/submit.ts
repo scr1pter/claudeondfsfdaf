@@ -832,6 +832,8 @@ type PromptSubmitInput = {
   resetHistoryNavigation: () => void
   setMode: (mode: "normal" | "shell") => void
   setPopover: (popover: "at" | "slash" | null) => void
+  /** The new session asks before it acts, also in a folder where new sessions do not. */
+  askInSession?: Accessor<boolean>
   newSessionWorktree?: Accessor<string | undefined>
   /** The session exists, so the choice of where it starts is used up. */
   onNewSessionWorktreeReset?: (draftID: string | undefined) => void
@@ -1424,6 +1426,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         seed(sessionDirectory, created)
         session = created
         if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
+        if (input.askInSession?.()) permission.disableAutoAccept(session.id, sessionDirectory)
         local.session.promote(sessionDirectory, session.id)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })

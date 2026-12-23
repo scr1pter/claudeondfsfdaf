@@ -1,7 +1,18 @@
 // The first run's "Get set up" card (Onboarding step=welcome): connect a model, open a project, try a safe first task.
 // It reads the same state the composer under it does, so a step done anywhere in the app is done here too. The sign-in
 // is the desktop app's; the other two ways to connect a model open the dialogs Getting started opens.
-import { createEffect, createMemo, Match, on, Show, Switch, type JSX, type ParentProps } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch,
+  type JSX,
+  type ParentProps,
+} from "solid-js"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
@@ -38,8 +49,17 @@ export function SetupCard(props: {
     const row = account()
     return row.kind === "signed-out" ? row.error : undefined
   }
-  // Signed in, and still nothing to send a message to: signing in again would not help, a key does.
-  const none = () => props.steps.model !== "done" && props.modelsRead && account().kind === "account"
+  // Signed in, and still nothing to send a message to: signing in again would not help, a key does. The engine reads the
+  // account's models once the sign-in is done, so the card says so only when they have had a moment to come.
+  const signedIn = createMemo(() => props.steps.model !== "done" && account().kind === "account")
+  const [settled, setSettled] = createSignal(false)
+  createEffect(() => {
+    setSettled(false)
+    if (!signedIn()) return
+    const timer = setTimeout(() => setSettled(true), 2_000)
+    onCleanup(() => clearTimeout(timer))
+  })
+  const none = () => signedIn() && settled() && props.modelsRead
   let card: HTMLElement | undefined
 
   // A step's buttons leave with it; the keyboard goes on to the next one instead of back to the top of the window.
@@ -90,8 +110,13 @@ export function SetupCard(props: {
               </VxsButton>
             </Match>
             <Match when={props.steps.model !== "done"}>
-              <Show when={!none()}>
-                <VxsButton kind="primary" size={24} data-action="setup-sign-in" onClick={() => signIn.start(() => !!failure())}>
+              <Show when={!signedIn()}>
+                <VxsButton
+                  kind="primary"
+                  size={24}
+                  data-action="setup-sign-in"
+                  onClick={() => signIn.start(() => !!failure())}
+                >
                   {language.t("vxs.new.setup.model.signIn")}
                 </VxsButton>
               </Show>

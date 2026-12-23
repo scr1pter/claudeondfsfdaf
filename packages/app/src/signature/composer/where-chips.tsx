@@ -224,7 +224,11 @@ export function ProjectPickerChip(props: {
   // before that it is the checked row. With no repository chosen and nothing typed there is none, and Enter does nothing.
   const list = createUniqueId()
   const [moved, setMoved] = createSignal(false)
-  const active = () => (moved() || props.controller.selected() ? props.controller.active() : "")
+  const active = () => {
+    if (moved()) return props.controller.active()
+    const selected = props.controller.selected()
+    return selected ? props.controller.projectKey(selected) : ""
+  }
   const marked = (key: string) => (moved() && active() === key ? "" : undefined)
   const rowID = (key: string) => `${list}-${key.replace(/[^\w-]/g, (char) => `_${char.charCodeAt(0)}`)}`
   createEffect(on(props.controller.open, () => setMoved(false)))
@@ -317,7 +321,7 @@ export function ProjectPickerChip(props: {
               if (event.key !== "Enter" || event.isComposing) return
               event.preventDefault()
               if (!active()) return
-              const project = props.controller.activeProject()
+              const project = moved() ? props.controller.activeProject() : props.controller.selected()
               if (project) return props.controller.select(project)
               rowsShown()
                 .find((item) => item.dataset.optionKey === active())
