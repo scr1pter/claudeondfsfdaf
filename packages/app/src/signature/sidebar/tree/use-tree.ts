@@ -93,6 +93,9 @@ export type TreeHost = {
 
 // The Live strip is open until its chevron closes it. Kept across the sidebar's own remounts (expanded, rail, hidden).
 const [stripOpen, setStripOpen] = createSignal(true)
+// The sessions that came out of the archive while this window looked, each with its server. They stay listed however old
+// they are, also once the sidebar was closed and opened.
+const [restored, setRestored] = createSignal<ReadonlyMap<string, string>>(new Map())
 
 const errorMessage = (error: unknown) => {
   if (!error || typeof error !== "object" || !("data" in error)) return
@@ -190,8 +193,6 @@ export function useTree(options: { archived?: boolean } = {}) {
   const [read, setRead] = createStore<Record<string, Session>>({})
   // The repositories whose every session is read.
   const [complete, setComplete] = createSignal<string[]>([])
-  // Out of the archive while this window looked, here or in another window.
-  const [restored, setRestored] = createSignal<ReadonlySet<string>>(new Set())
   // For each read on its way, the sessions an event spoke of since it began.
   const reading = new Set<Set<string>>()
   const patch = (value: ReadPatch) => setRead(value as Record<string, Session>)
@@ -229,7 +230,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     batch(() => {
       reading.forEach((changed) => changed.add(session.id))
       patch({ [session.id]: copySession(session) })
-      setRestored((ids) => new Set([...ids, session.id]))
+      setRestored((ids) => new Map([...ids, [session.id, server.key]]))
     })
 
   const folders = createMemo(() =>
@@ -284,6 +285,18 @@ export function useTree(options: { archived?: boolean } = {}) {
 
   createEffect(() => {
     const sdk = serverSDK()
+    // What was read goes with the sidebar. The app's list has no old session, the session store has: it hears every event.
+    const { session } = serverSync()
+    untrack(restored).forEach((key, id) => {
+      if (key !== untrack(() => server.key)) return
+      void session
+        .resolve(id)
+        .then(() => {
+          const info = session.get(id)
+          if (sdk === serverSDK() && info && !info.time.archived && !read[id]) patch({ [id]: copySession(info) })
+        })
+        .catch(() => {})
+    })
     onCleanup(
       sdk.event.listen((event) => {
         const { type, properties } = event.details

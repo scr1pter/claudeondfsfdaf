@@ -222,7 +222,7 @@ export type ListInput = RowInput & {
   all?: boolean
   archived?: boolean
   /** Just out of the archive: listed however old they are, so none seems lost under "Show N more". */
-  restored?: ReadonlySet<string>
+  restored?: Pick<ReadonlySet<string>, "has">
 }
 
 /**

@@ -102,6 +102,34 @@ test("Unarchive in the menu puts an old session back in the list, where it stays
   await expect(row(page, RELEASE.id)).toHaveCount(1)
 })
 
+test("an old session just unarchived is still listed after the sidebar was closed and opened", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const older = page.getByRole("button", { name: /^Show \d+ more$/ })
+  await row(page, RELEASE.id).hover()
+  await button(page, RELEASE.id, `Unarchive ${RELEASE.title}`).click()
+  await expect(older).toHaveText("Show 7 more")
+  // The app's own list lets old sessions go when another one updates.
+  server.update(WARN_ID)
+  for (const _ of [1, 2]) {
+    await page.keyboard.press("Meta+b")
+    await expect(page.locator('[data-vxs-part="tree-host"]')).toHaveCount(0)
+    await page.keyboard.press("Meta+b")
+    await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+      `${RELEASE.title}, Done`,
+    )
+    await expect(older).toHaveText("Show 7 more")
+  }
+  // Archived elsewhere while the sidebar is closed: it does not come back as an active one.
+  await page.keyboard.press("Meta+b")
+  await expect(page.locator('[data-vxs-part="tree-host"]')).toHaveCount(0)
+  server.archive(RELEASE.id)
+  await page.waitForTimeout(600)
+  await page.keyboard.press("Meta+b")
+  await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
+  await expect(older).toHaveText("Show 7 more")
+})
+
 test("the hover button works by keyboard, and the focus stays with the row", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)
