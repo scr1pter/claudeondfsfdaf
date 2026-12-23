@@ -35,7 +35,8 @@ export function useAgentWords() {
         group && t("vxs.agents.group", { name: group }),
         costOf(agent),
       ].filter(Boolean)
-      const action = t(whereOf(agent) === "cloud" ? "vxs.agents.watch.tip" : "vxs.agents.open.tip")
+      const cloud = agent.status === "needs review" ? "vxs.agents.cloud.tip" : "vxs.agents.watch.tip"
+      const action = t(whereOf(agent) === "cloud" ? cloud : "vxs.agents.open.tip")
       return `${action}\n${details.join(" · ")}`
     },
     /** What a search also finds an agent by. */

@@ -147,18 +147,66 @@ test.describe("the board and the list", () => {
     await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer$/)
   })
 
-  test("a card keeps the focus while the workspaces are read again", async ({ page }) => {
+  test("a card keeps the focus while other agents, and its own, move on", async ({ page }) => {
     await open(page)
     await card(page, "pw_recheck").focus()
-    await page.waitForTimeout(6_000)
-    await expect(card(page, "pw_recheck")).toBeFocused()
+    for (const line of ["Reading the first file", "Reading the second file"]) {
+      await moveOn(page, ["pw_swarm2", "pw_recheck"], line)
+      await expect(card(page, "pw_swarm2")).toContainText(line)
+      await expect(card(page, "pw_recheck")).toContainText(line)
+      await expect(card(page, "pw_recheck")).toBeFocused()
+    }
   })
+
+  for (const layout of ["Board", "List"])
+    test(`opening an agent from the ${layout} has the desktop count its changes`, async ({ page }) => {
+      await open(page)
+      await dashboard(page).getByRole("button", { name: layout, exact: true }).click()
+      // It stopped with work in its copy that no list has counted.
+      await page.evaluate(() => {
+        const fake = (window as unknown as { agentDashboard: Fake }).agentDashboard
+        fake.records = fake.records.map((item) =>
+          item.id === "pw_installer"
+            ? { ...item, revision: item.revision + 1, status: "stopped", changedFiles: [], changedFilesCount: 0 }
+            : item,
+        )
+        fake.work.pw_installer = ["docs/one.md", "docs/two.md"]
+      })
+      await expect(card(page, "pw_installer")).toHaveAccessibleName(/Stopped|Done/)
+      await card(page, "pw_installer").click()
+      await expect(page.getByRole("region", { name: "Edited 2 files" })).toBeVisible()
+      await page.locator('[data-vxs-tool="changes"]').click()
+      await expect(page.locator("#vxs-agent-pane").getByRole("button", { name: "Merge all" })).toBeEnabled()
+    })
 })
 
 type Fake = {
-  records: { id: string; revision: number; status: string; lastActivityAt: string; createdAt: string }[]
+  records: ({ id: string; revision: number; status: string } & Record<string, unknown>)[]
   calls: { method: string; id: string }[]
   refuse: string
+  work: Record<string, string[]>
+  unreadable: string
+  hold: boolean
+}
+/** These agents did something: their records come back with a new revision. */
+const moveOn = (page: Page, ids: string[], lastAction: string) =>
+  page.evaluate(
+    ({ ids, lastAction }) => {
+      const fake = (window as unknown as { agentDashboard: Fake }).agentDashboard
+      fake.records = fake.records.map((item) =>
+        ids.includes(item.id) ? { ...item, revision: item.revision + 1, lastAction } : item,
+      )
+    },
+    { ids, lastAction },
+  )
+const setFake = (page: Page, change: Partial<Fake>) =>
+  page.evaluate((change) => {
+    Object.assign((window as unknown as { agentDashboard: Fake }).agentDashboard, change)
+  }, change)
+const askRemove = async (page: Page, id: string) => {
+  await card(page, id).hover()
+  await actions(page, id).click()
+  await page.getByRole("menuitem", { name: "Remove…" }).click()
 }
 const removed = (page: Page) =>
   page.evaluate(() =>
@@ -271,6 +319,46 @@ test.describe("the menu of an agent", () => {
     await expect(question(page)).toContainText("It can’t be removed now")
     await expect(question(page).getByRole("button", { name: "Remove", exact: true })).toBeDisabled()
     expect(await removed(page)).toEqual([])
+  })
+
+  test("Remove waits for the files to be counted, and is off when some are changed", async ({ page }) => {
+    await open(page)
+    await setFake(page, { hold: true, work: { pw_packaging: ["docs/one.md", "docs/two.md"] } })
+    await askRemove(page, "pw_packaging")
+    const remove = question(page).getByRole("button", { name: "Remove", exact: true })
+    await expect(question(page)).toContainText("Checking its files")
+    await expect(remove).toBeDisabled()
+    await setFake(page, { hold: false })
+    await expect(question(page)).toContainText("it has 2 changed files. Merge or discard them first.")
+    await expect(remove).toBeDisabled()
+    expect(await removed(page)).toEqual([])
+  })
+
+  test("changes that turn up between the question and the answer stop the removal", async ({ page }) => {
+    await open(page)
+    await askRemove(page, "pw_packaging")
+    const remove = question(page).getByRole("button", { name: "Remove", exact: true })
+    await expect(remove).toBeEnabled()
+    await setFake(page, { work: { pw_packaging: ["docs/one.md"] } })
+    await remove.click()
+    await expect(question(page)).toContainText("it has 1 changed file. Merge or discard it first.")
+    await expect(remove).toBeDisabled()
+    expect(await removed(page)).toEqual([])
+  })
+
+  test("files that can't be checked are named as a risk before anything is removed", async ({ page }) => {
+    await open(page)
+    await askRemove(page, "pw_packaging")
+    const remove = question(page).getByRole("button", { name: "Remove", exact: true })
+    await expect(remove).toBeEnabled()
+    await setFake(page, { unreadable: "The folder is locked." })
+    // The question that was answered did not say so: it is asked again.
+    await remove.click()
+    await expect(question(page)).toContainText("couldn’t check its files, so work that was never merged may be deleted")
+    expect(await removed(page)).toEqual([])
+    await remove.click()
+    await expect(question(page)).toHaveCount(0)
+    expect(await removed(page)).toEqual(["pw_packaging"])
   })
 
   test("Review & merge opens the review of that agent over the dashboard, and closing it leads back", async ({
@@ -389,6 +477,8 @@ test.describe("search and filters", () => {
     await chip(page, "Status").focus()
     await page.keyboard.press("Enter")
     await expect(page.getByRole("menu", { name: "Status" })).toBeVisible()
+    // The focus follows the menu a frame later; a key pressed before that still goes to the chip.
+    await expect(page.getByRole("menuitemcheckbox").first()).toBeFocused()
     await page.keyboard.press("ArrowDown")
     await page.keyboard.press("Space")
     await page.keyboard.press("Escape")
@@ -417,6 +507,53 @@ test.describe("opening and closing", () => {
     await dashboard(page).getByRole("button", { name: "Close Agent Dashboard" }).click()
     await expect(page).toHaveURL(/\/session\/ses_warn/)
     await visit(page)
+    await page.keyboard.press("Escape")
+    await expect(page).toHaveURL(/\/session\/ses_warn/)
+  })
+
+  test("Escape closes the Coordinated runs drawer first, then the dashboard", async ({ page }) => {
+    // The menu names the drawer once a run exists.
+    const run = {
+      id: "swarm_1",
+      name: "Menu keyboard pass",
+      objective: "Make every menu work by key",
+      strategy: "balanced",
+      status: "complete",
+      currentStep: "",
+      planSummary: "",
+      riskLevel: "low",
+      summary: "",
+      diff: "",
+      progress: 100,
+      maxAgents: 2,
+      maxConcurrency: 1,
+      modelPool: [],
+      tasks: [],
+      changedFiles: [],
+      logs: [],
+      createdAt: new Date(NOW).toISOString(),
+      updatedAt: new Date(NOW).toISOString(),
+    }
+    await open(
+      page,
+      {},
+      {
+        route: (page) =>
+          page.addInitScript((run) => {
+            const list = async (scope?: { sourcePath?: string; parentSessionId?: string }) => [{ ...run, ...scope }]
+            Object.assign((window as unknown as { api: object }).api, { swarmOrchestrator: { list } })
+          }, run),
+      },
+    )
+    await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
+    await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
+    const drawer = page.getByRole("heading", { name: "Multi-agent orchestration" })
+    await expect(drawer).toBeVisible()
+    await drawer.click()
+    await page.keyboard.press("Escape")
+    await expect(drawer).toHaveCount(0)
+    await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
+    await expect(dashboard(page)).toBeFocused()
     await page.keyboard.press("Escape")
     await expect(page).toHaveURL(/\/session\/ses_warn/)
   })
@@ -457,6 +594,19 @@ test.describe("the review of a workspace", () => {
       await expect(review(page).getByRole("status")).toHaveText("Queued for Vectorscope")
       expect(sent).toEqual([[`/permission/${ASK.id}/reply`, answer]])
     })
+
+  test("Allow keeps the focus while the agents move on", async ({ page }) => {
+    await open(page, { review: "ask" })
+    const allow = review(page).getByRole("button", { name: "Allow", exact: true })
+    await allow.focus()
+    await allow.evaluate((element) => Object.assign(window, { allow: element }))
+    for (const line of ["Read one more file", "Read two more files"]) {
+      await moveOn(page, ["pw_swarm2", "pw_warn"], line)
+      await expect(card(page, "pw_swarm2")).toContainText(line)
+      await expect(allow).toBeFocused()
+      expect(await allow.evaluate((element) => element === (window as unknown as { allow: Element }).allow)).toBe(true)
+    }
+  })
 
   test("a review starts, runs, is cancelled and can be read again", async ({ page }) => {
     const calls: string[] = []
@@ -526,6 +676,86 @@ test.describe("the review of a workspace", () => {
     await review(page).getByRole("button", { name: "Retry review start" }).click()
     await expect.poll(() => bodies.length).toBe(2)
     expect(bodies[1]).toEqual(bodies[0])
+  })
+})
+
+test.describe("a cloud session that needs the person", () => {
+  const ID = `hs_${"a".repeat(26)}`
+  const asked = (page: Page) =>
+    page.evaluate(() =>
+      (window as unknown as { cloud: { calls: string[] } }).cloud.calls.filter((call) => call !== "status"),
+    )
+
+  // The web build has no account bridge, so it is found on the prototype the platform inherits from.
+  const cloud = (page: Page, handoff: boolean) =>
+    page.addInitScript(
+      ({ id, handoff }) => {
+        const now = Date.now()
+        const session = {
+          id,
+          state: "running",
+          computer: 1,
+          size: "standard",
+          title: "Order the test phones",
+          createdAt: now - 60_000,
+          runningAt: now - 60_000,
+          deadline: now + 3_600_000,
+          ...(handoff ? { handoff: { reason: "credential", since: now } } : {}),
+        } as Record<string, unknown>
+        const calls: string[] = []
+        Object.assign(window, { cloud: { calls } })
+        const hosted = {
+          request: async (input: { kind: string }) => {
+            calls.push(input.kind)
+            if (input.kind === "takeover") {
+              session.state = "takeover"
+              session.takeover = { since: now, until: now + 600_000 }
+              delete session.handoff
+            }
+            if (input.kind === "release") session.state = "running"
+            return { ok: true, body: { available: true, access: "start", onHold: false, sessions: [{ ...session }] } }
+          },
+          liveView: async (input: { mode: string }) => {
+            calls.push(input.mode)
+            return { ok: true }
+          },
+        }
+        const plan = { signedIn: true, listed: ["computer"], entitlements: { hosted: {} } }
+        Object.defineProperty(Object.prototype, "hosted", { value: hosted, writable: true })
+        Object.defineProperty(Object.prototype, "vectorAccount", {
+          value: { status: async () => ({ authenticated: false }), onChange: () => () => {}, codium: async () => plan },
+          writable: true,
+        })
+      },
+      { id: ID, handoff },
+    )
+
+  test("its card asks first; only Take over takes over, and Give back ends it", async ({ page }) => {
+    await cloud(page, true)
+    await open(page)
+    await card(page, `cloud:${ID}`).click()
+    const dialog = page.getByRole("dialog", { name: "Order the test phones needs you" })
+    await expect(dialog).toContainText("it reached a password or one-time-code field")
+    expect(await asked(page)).toEqual([])
+    await dialog.getByRole("button", { name: "Watch" }).click()
+    await expect.poll(() => asked(page)).toEqual(["view"])
+    await dialog.getByRole("button", { name: "Take over" }).click()
+    await expect.poll(() => asked(page)).toEqual(["view", "takeover", "control"])
+    const mine = page.getByRole("dialog", { name: "You have control of Order the test phones" })
+    await mine.getByRole("button", { name: "Give back" }).click()
+    await expect.poll(() => asked(page)).toEqual(["view", "takeover", "control", "release"])
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(card(page, `cloud:${ID}`)).toBeFocused()
+    await expect(dashboard(page)).toBeVisible()
+  })
+
+  test("one that needs nothing opens the live view at once", async ({ page }) => {
+    await cloud(page, false)
+    await open(page)
+    await card(page, `cloud:${ID}`).click()
+    await expect.poll(() => asked(page)).toEqual(["view"])
+    await expect(page.getByRole("dialog")).toHaveCount(0)
   })
 })
 

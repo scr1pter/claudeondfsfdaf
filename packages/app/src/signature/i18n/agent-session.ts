@@ -46,6 +46,11 @@ export const agentSession = {
   "vxs.agentSession.rewind.confirm": "Confirm rewind",
   "vxs.agentSession.rewind.tip": "Rewind these edits",
   "vxs.agentSession.rewind.copy": "Only a Git worktree can be rewound. Discard this workspace in Changes instead.",
+  "vxs.agentSession.rewind.shared":
+    "Other agents work in this folder too, so rewinding would also undo their edits. Undo single files in Changes instead.",
+  "vxs.agentSession.rewind.changed": "The edits have changed",
+  "vxs.agentSession.rewind.changed.detail":
+    "Nothing was rewound. The card now shows the files as they are. Look at them, then rewind again.",
   "vxs.agentSession.rewind.done": "Edits rewound",
   "vxs.agentSession.rewind.done.detail": "The files in this workspace are as they were before {{name}} changed them.",
   "vxs.agentSession.rewind.failed": "Couldn’t rewind these edits",
@@ -73,6 +78,9 @@ export const agentSession = {
   "vxs.agentSession.attach": "Add files",
   "vxs.agentSession.attach.unavailable": "Files can be added in the desktop app",
   "vxs.agentSession.attach.unavailable.detail": "{{name}} opens a file by its path, and this window can’t read one.",
+  "vxs.agentSession.attach.missing": "{{file}} was not added",
+  "vxs.agentSession.attach.missing.detail":
+    "{{name}} works in its own copy of the repository, and this file is not in it as you chose it. Paste the text you need into the message, or save the file in the copy first.",
   "vxs.agentSession.send": "Send",
   "vxs.agentSession.send.aria": "Send follow-up to {{name}}",
   "vxs.agentSession.stop": "Stop {{name}}",
@@ -114,8 +122,7 @@ export const agentSession = {
   "vxs.agentSession.merge.confirm": "Confirm merge",
   "vxs.agentSession.merge.busy": "Merging…",
   "vxs.agentSession.opening": "Opening isolated agent workspace",
-  "vxs.agentSession.opening.detail":
-    "Vector is reconnecting to this workspace and loading its latest activity.",
+  "vxs.agentSession.opening.detail": "Vector is reconnecting to this workspace and loading its latest activity.",
   "vxs.agentSession.opening.vector": "Opening Vector session…",
   "vxs.agentSession.opening.back": "Back",
   "vxs.agentSession.opening.back.tip": "Back to the Agent Dashboard",

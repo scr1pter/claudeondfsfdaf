@@ -49,10 +49,10 @@ export function FilterChip<T extends string>(props: {
         data-vxs-agents-filter={props.id}
         data-selected={props.selected.length ? "" : undefined}
         title={props.tip ?? props.label}
-        aria-label={language.t(
-          props.selected.length ? "vxs.agents.filter.aria.selected" : "vxs.agents.filter.aria",
-          { label: props.label, count: props.selected.length },
-        )}
+        aria-label={language.t(props.selected.length ? "vxs.agents.filter.aria.selected" : "vxs.agents.filter.aria", {
+          label: props.label,
+          count: props.selected.length,
+        })}
         trailing={
           <Show when={props.selected.length}>
             <VxsBadge>{props.selected.length}</VxsBadge>

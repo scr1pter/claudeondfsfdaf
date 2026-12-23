@@ -13,10 +13,14 @@ export type AgentRecord = ParallelWorkspaceRecord
 export type InstalledAgentHost = {
   record(id: string): AgentRecord | undefined
   running(record: AgentRecord): boolean
-  /** The last thing that went wrong with a workspace, in the desktop's words; empty when nothing did. */
+  /** The last thing that went wrong while a workspace was read; empty when nothing did. The window's poll clears it. */
   error(): string
-  /** Reads the record again, which also recomputes its diff. Failures arrive in `error`. */
-  refresh(id: string): Promise<void>
+  /** Why the person's last action on this agent failed, until their next one. */
+  problem(id: string): string | undefined
+  /** Reads the record again with its diff, which the desktop computes only then. True when that worked. */
+  read(id: string): Promise<boolean>
+  /** The same as an action of the person's, so the last `problem` goes. */
+  refresh(id: string): Promise<boolean>
   server(): ServerConnection.Key
   /** The folder the agent works in. */
   directory(record: AgentRecord): string

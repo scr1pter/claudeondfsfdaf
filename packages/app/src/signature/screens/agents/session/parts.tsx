@@ -72,3 +72,16 @@ export const RowArrow = () => (
     <path d="M9.5 6l6 6-6 6" />
   </svg>
 )
+
+/** Why the last action on the agent failed, beside the box and buttons it was taken with. */
+export function Problem(props: { text: string | undefined }) {
+  return (
+    <Show when={props.text}>
+      {(text) => (
+        <p data-vxs-agent="problem" role="alert">
+          {text()}
+        </p>
+      )}
+    </Show>
+  )
+}

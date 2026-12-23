@@ -43,6 +43,9 @@ const fromSession = (session: HostedSession, unnamed: string) =>
     createdAt: new Date(session.runningAt ?? session.createdAt).toISOString(),
   })
 
+/** The id a cloud session has among the agents. */
+export const cloudIDOf = (session: string) => cloudKey + session
+
 /** The cloud session an agent stands for, when it is one. */
 export const cloudSessionOf = (id: string) => (id.startsWith(cloudKey) ? id.slice(cloudKey.length) : undefined)
 
@@ -53,7 +56,7 @@ function createCloudAgents(unnamed: string) {
   const read = async () => {
     if (!platform.hosted || document.visibilityState === "hidden") return
     const plan = await platform.vectorAccount?.codium?.().catch(() => undefined)
-    if (!computerShown(plan)) return setSessions([])
+    if (!computerShown(plan)) return void setSessions([])
     const answer = await platform.hosted.request({ kind: "status" }).catch(() => undefined)
     const status = answer?.ok ? decodeHostedStatus(answer.body) : undefined
     // An answer that failed says nothing about the sessions: the last known ones stay.
@@ -75,7 +78,11 @@ function createCloudAgents(unnamed: string) {
       createdAt: new Date(Date.now() - item.age * 60_000).toISOString(),
     }),
   )
-  return createMemo(() => [...sessions().map((session) => fromSession(session, unnamed)), ...sample])
+  return {
+    agents: createMemo(() => [...sessions().map((session) => fromSession(session, unnamed)), ...sample]),
+    session: (id: string) => sessions().find((session) => session.id === id),
+    read,
+  }
 }
 
 export function createAgentsFeed(cloudName: string) {
@@ -85,8 +92,9 @@ export function createAgentsFeed(cloudName: string) {
   // Read when the dashboard opens, and again when the repository it is about changes.
   createEffect(on(bridge.repository, () => void bridge.conversations.refresh()))
   return {
-    agents: createMemo((): DashboardAgent[] => [...bridge.parallelRecords(), ...cloud()]),
+    agents: createMemo((): DashboardAgent[] => [...bridge.parallelRecords(), ...cloud.agents()]),
     conversations,
+    cloud,
     /** What each group is called: the run's own name, or the one its messages carry. */
     groupNames: createMemo(
       () =>

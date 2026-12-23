@@ -14,6 +14,8 @@ type Fake = {
   calls: { method: string; args: unknown[] }[]
   state: string
   record: { status: string; turns: unknown[] }
+  refuse: Record<string, string>
+  work: unknown
 }
 
 type More = {
@@ -54,6 +56,17 @@ const asked = (page: Page, method: string) =>
         .map((call) => call.args),
     method,
   )
+const setFake = (page: Page, change: Partial<Fake>) =>
+  page.evaluate((change) => {
+    Object.assign((window as unknown as { agentSession: Fake }).agentSession, change)
+  }, change)
+/** The page reads the workspace when it opens; what a test does next is counted from there. */
+const readOnOpen = async (page: Page) => {
+  await expect(session(page)).toBeVisible()
+  await expect.poll(async () => (await asked(page, "refresh")).length).toBeGreaterThan(0)
+  await page.waitForTimeout(500)
+  return (await asked(page, "refresh")).length
+}
 const PLACE = `/place/agent-dashboard/${boardRecord.id}`
 const session = (page: Page) => page.locator('[data-vxs-agent="session"]')
 const tool = (page: Page, name: string) => page.locator(`[data-vxs-tool="${name}"]`)
@@ -131,7 +144,7 @@ test("rewinds the edits only after a second click, with a patch the engine can a
       body: JSON.stringify({ applied: patches.length > 1 }),
     })
   })
-  const before = (await asked(page, "refresh")).length
+  const before = await readOnOpen(page)
   await page.getByRole("button", { name: "Rewind", exact: true }).click()
   expect(patches).toEqual([])
   await page.getByRole("button", { name: "Confirm rewind" }).click()
@@ -139,12 +152,143 @@ test("rewinds the edits only after a second click, with a patch the engine can a
   expect(patches[0]!.directory).toBe(WORKTREE)
   expect(patches[0]!.patch).toContain("@@ -1,7 +1,12 @@")
   expect(patches[0]!.patch).toContain("\n-new line 1\n")
-  expect((await asked(page, "refresh")).length).toBe(before)
+  // Read once before the patch is made, and not again after a patch that did not apply.
+  expect((await asked(page, "refresh")).length).toBe(before + 1)
 
   await page.getByRole("button", { name: "Rewind", exact: true }).click()
   await page.getByRole("button", { name: "Confirm rewind" }).click()
   await expect(page.getByText("Edits rewound")).toBeVisible()
-  await expect.poll(async () => (await asked(page, "refresh")).length).toBe(before + 1)
+  await expect.poll(async () => (await asked(page, "refresh")).length).toBe(before + 3)
+})
+
+test("edits that changed since the card was drawn are shown, not rewound", async ({ page }) => {
+  const patches: unknown[] = []
+  await open(page)
+  await page.route(/\/vcs\/apply/, (route) => {
+    patches.push(route.request().postData())
+    return route.abort()
+  })
+  await readOnOpen(page)
+  await setFake(page, {
+    work: { changedFiles: ["docs/mine.md"], changedFilesCount: 1, diff: "diff --git a/docs/mine.md b/docs/mine.md" },
+  })
+  await page.getByRole("button", { name: "Rewind", exact: true }).click()
+  await page.getByRole("button", { name: "Confirm rewind" }).click()
+  await expect(page.getByText("The edits have changed")).toBeVisible()
+  await expect(page.getByRole("region", { name: "Edited 1 file" })).toBeVisible()
+  expect(patches).toEqual([])
+})
+
+for (const [name, record] of [
+  ["a folder other agents share", { teamId: "group_1" }],
+  ["the repository itself", { isolatedPath: boardRecord.sourcePath }],
+] as const)
+  test(`edits in ${name} cannot be rewound, and it says why`, async ({ page }) => {
+    await open(page, { record })
+    const rewind = page.getByRole("button", { name: "Rewind", exact: true })
+    await expect(rewind).toBeDisabled()
+    await expect(rewind).toHaveAttribute("title", /^Other agents work in this folder too/)
+  })
+
+const NONE = { changedFiles: [], changedFilesCount: 0, diff: "" }
+const FOUND = {
+  changedFiles: boardRecord.changedFiles,
+  changedFilesCount: boardRecord.changedFilesCount,
+  diff: boardRecord.diff,
+}
+
+for (const status of ["stopped", "failed"])
+  for (const path of [PLACE, undefined])
+    test(`a ${status} agent opened ${path ? "by its address" : "with its task"} shows what it changed`, async ({
+      page,
+    }) => {
+      await open(page, { record: { ...NONE, status }, work: FOUND }, { path, view: "changes" })
+      await expect(page.getByRole("region", { name: "Edited 3 files" })).toBeVisible()
+      await expect(pane(page).getByRole("button", { name: "Merge all" })).toBeEnabled()
+      await expect(pane(page).getByRole("button", { name: "Open PR" })).toBeEnabled()
+    })
+
+for (const ending of ["Stop", "a failure"])
+  test(`after ${ending} on the page the edits of that turn show`, async ({ page }) => {
+    await open(page, { record: NONE })
+    await readOnOpen(page)
+    await box(page).fill("Go on")
+    await box(page).press("Enter")
+    await expect(session(page).locator('[data-vxs-part="header-status"]')).toHaveText("Working")
+    await setFake(page, { work: FOUND })
+    if (ending === "Stop")
+      await session(page)
+        .locator("form")
+        .getByRole("button", { name: /^Stop / })
+        .click()
+    if (ending === "a failure")
+      await page.evaluate(() => {
+        const record = (window as unknown as { agentSession: { record: { status: string; revision: number } } })
+          .agentSession.record
+        record.status = "failed"
+        record.revision += 1
+      })
+    await expect(page.getByRole("region", { name: "Edited 3 files" })).toBeVisible()
+  })
+
+for (const [name, method, act] of [
+  [
+    "message",
+    "followUp",
+    async (page: Page) => {
+      await box(page).fill("Go on")
+      await box(page).press("Enter")
+    },
+  ],
+  [
+    "discard",
+    "discard",
+    async (page: Page) => {
+      await pane(page).getByRole("button", { name: "Discard" }).click()
+      await pane(page).getByRole("button", { name: "Confirm discard" }).click()
+    },
+  ],
+] as const)
+  test(`a refused ${name} says why beside the message box, until the next action`, async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await setFake(page, { refuse: { [method]: "The folder is locked." } })
+    await act(page)
+    const reason = session(page).locator('[data-slot="chat"]').getByRole("alert")
+    await expect(reason).toHaveText("The folder is locked.")
+    // Longer than the window's poll, which clears its own error.
+    await page.waitForTimeout(4_000)
+    await expect(reason).toHaveText("The folder is locked.")
+    const [above, below] = [(await reason.boundingBox())!, (await box(page).boundingBox())!]
+    expect(below.y - (above.y + above.height)).toBeLessThan(40)
+    expect(above.y + above.height).toBeLessThanOrEqual(below.y)
+    await setFake(page, { refuse: {} })
+    await box(page).fill("Go on")
+    await box(page).press("Enter")
+    await expect(reason).toHaveCount(0)
+  })
+
+test("where the pane covers the message box, the reason for a refusal shows in the pane", async ({ page }) => {
+  await open(page, {}, { view: "changes", width: 1100 })
+  await readOnOpen(page)
+  await setFake(page, { refuse: { discard: "The folder is locked." } })
+  await pane(page).getByRole("button", { name: "Discard" }).click()
+  await pane(page).getByRole("button", { name: "Confirm discard" }).click()
+  await expect(pane(page).getByRole("alert")).toHaveText("The folder is locked.")
+  await expect(page.getByRole("alert")).toHaveCount(1)
+})
+
+test("Escape in Background tasks closes the pane and stays on the agent's page", async ({ page }) => {
+  await open(page, {}, { path: PLACE })
+  await readOnOpen(page)
+  await tool(page, "tasks").click()
+  const tasks = page.locator("#vector-bg-tasks")
+  await expect(tasks).toBeVisible()
+  await tasks.locator("button").first().focus()
+  await page.keyboard.press("Escape")
+  await expect(tasks).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(`${PLACE}$`))
+  await expect(session(page)).toBeVisible()
 })
 
 test("a managed copy cannot be rewound and says why", async ({ page }) => {
@@ -249,26 +393,38 @@ test("Add files says why it can't in a window without file paths", async ({ page
   await expect(page.getByText("Files can be added in the desktop app")).toBeVisible()
 })
 
-test("Add files puts the paths of the chosen files in the message", async ({ page }) => {
+test("Add files names only what the agent's own copy holds with the same content", async ({ page }) => {
   // The web build's platform has neither call, so they are found on the prototype it inherits from.
-  await page.addInitScript((repository) => {
-    const paths = new Map<File, string>()
-    Object.defineProperty(Object.prototype, "getPathForFile", { value: (file: File) => paths.get(file) ?? "" })
-    Object.defineProperty(Object.prototype, "openAttachmentPickerDialog", {
-      value: async (options: { defaultPath?: string }, onFile: (file: File) => Promise<unknown>) => {
-        Object.assign(window, { askedFor: options.defaultPath })
-        for (const path of [`${repository}/docs/copy.md`, "/home/dev/notes.txt"]) {
-          const file = new File(["x"], path.split("/").at(-1)!)
-          paths.set(file, path)
-          await onFile(file)
-        }
-      },
-    })
-  }, boardRecord.sourcePath)
+  await page.addInitScript(
+    ({ repository, copy }) => {
+      const paths = new Map<File, string>()
+      Object.defineProperty(Object.prototype, "getPathForFile", { value: (file: File) => paths.get(file) ?? "" })
+      Object.defineProperty(Object.prototype, "openAttachmentPickerDialog", {
+        value: async (options: { defaultPath?: string }, onFile: (file: File) => Promise<unknown>) => {
+          Object.assign(window, { askedFor: options.defaultPath })
+          // The engine answers "// Progress copy" for every file of the copy.
+          for (const [path, text] of [
+            [`${repository}/docs/copy.md`, "// Progress copy\r\n"],
+            [`${copy}/docs/new.md`, "only there"],
+            [`${repository}/docs/newer.md`, "changed since the copy was made"],
+            ["/home/dev/notes.txt", "// Progress copy\n"],
+          ] as const) {
+            const file = new File([text], path.split("/").at(-1)!)
+            paths.set(file, path)
+            await onFile(file)
+          }
+        },
+      })
+    },
+    { repository: boardRecord.sourcePath, copy: WORKTREE },
+  )
   await open(page)
   await box(page).fill("Read these")
   await page.getByRole("button", { name: "Add files" }).click()
-  await expect(box(page)).toHaveValue("Read these\ndocs/copy.md\n/home/dev/notes.txt")
+  await expect(box(page)).toHaveValue("Read these\ndocs/copy.md\ndocs/new.md")
+  // The others would be a path the agent may not be able to open, or an older file.
+  await expect(page.getByText("newer.md was not added")).toBeVisible()
+  await expect(page.getByText("notes.txt was not added")).toBeVisible()
   await expect(box(page)).toBeFocused()
   expect(await page.evaluate(() => (window as unknown as { askedFor: string }).askedFor)).toBe(boardRecord.sourcePath)
 })
@@ -310,10 +466,12 @@ for (const [name, path] of [
   ["the agent's own address", PLACE],
   ["an old link", `/parallel-workspaces/${boardRecord.id}`],
 ])
-  test(`${name} loads it once, with no task in the address`, async ({ page }) => {
+  test(`${name} loads it, with no task in the address, and does not read it over and over`, async ({ page }) => {
     await open(page, {}, { path })
     await expect(session(page)).toBeVisible()
-    const before = (await asked(page, "refresh")).length
+    const before = await readOnOpen(page)
+    // Once to find the workspace, and once for its diff when the page is there.
+    expect(before).toBeLessThanOrEqual(3)
     await page.waitForTimeout(3_000)
     await expect(session(page)).toBeVisible()
     expect((await asked(page, "refresh")).length).toBe(before)

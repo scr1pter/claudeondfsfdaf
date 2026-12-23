@@ -13,7 +13,7 @@ export function OpeningCard(props: { id: string; host: InstalledAgentHost; onBac
     if (message) setError(message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ""))
   })
   // The window starts loading before this card is on the page, and its poll can clear a failure in between.
-  onMount(() => void props.host.refresh(props.id))
+  onMount(() => void props.host.read(props.id))
   return (
     <section
       data-vxs-agent="opening"
@@ -48,7 +48,7 @@ export function OpeningCard(props: { id: string; host: InstalledAgentHost; onBac
             title={ctx.t("vxs.agentSession.opening.retry.tip")}
             onClick={() => {
               setError("")
-              void props.host.refresh(props.id)
+              void props.host.read(props.id)
             }}
           >
             {ctx.t("vxs.agentSession.opening.retry")}

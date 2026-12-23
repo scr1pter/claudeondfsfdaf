@@ -564,6 +564,26 @@ html[data-shell="signature"] [data-vxs-agent="failed-check"] > [data-slot="foot"
 
 /* ---- The message box ---- */
 
+html[data-shell="signature"] [data-vxs-agent="problem"] {
+  flex: none;
+  box-sizing: border-box;
+  width: calc(100% - 64px);
+  max-width: 720px;
+  max-height: 120px;
+  overflow: auto;
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-del-text);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-slot="pane"] > [data-vxs-agent="problem"] {
+  display: none;
+}
+
 html[data-shell="signature"] [data-vxs-agent="composer"] {
   position: relative;
   z-index: 5;
@@ -644,6 +664,15 @@ html[data-shell="signature"] [data-vxs-agent="session"] [data-slot="pane"] {
     inset: 0;
     z-index: 10;
     border-left: 0;
+  }
+
+  html[data-shell="signature"] [data-slot="pane"] > [data-vxs-agent="problem"] {
+    display: block;
+    margin-top: 8px;
+  }
+
+  html[data-shell="signature"] [data-slot="stage"]:has([data-pane="changes"]) [data-slot="chat"] [data-vxs-agent="problem"] {
+    display: none;
   }
 }
 
