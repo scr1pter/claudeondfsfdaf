@@ -74,6 +74,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
 | **U24A** | Model picker | Models view=picker, search; account=codium, free, keys; local, limit=true | now | M |
 | **U57** | Button check: a tool that compares every control on a board with the app, then clicks each one and reports those that do nothing | no board: unit tests on two small test pages | now | M |
+| **U58** | Make the sidebar smaller: drag its edge from 460 down to 228 px, on to the 52 px icon rail, and on to hidden; also by keyboard | no board changes at rest; Chat sidebar=expanded, rail, hidden stay as they are | now | M |
 
 **Settings: every page**
 
@@ -198,7 +199,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 **By the owner**
 - Match the boards exactly. Fewer controls, never clutter.
-- The sidebar starts at 383 px. Every screen must work from 228 to 460.
+- The sidebar starts at 383 px. Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U58).
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its project.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
 - Codium shows percentages only, never tokens or prices.
