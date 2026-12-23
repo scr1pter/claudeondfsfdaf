@@ -21,14 +21,15 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
-import type { PanelDefinition } from "../registry/panels"
+import type { PanelBadge, PanelDefinition } from "../registry/panels"
+import { LiveOrbit } from "./live-popover"
 import { panelsActive, panelsMenu } from "./panels-menu"
 
 /** The command that shows or hides the side panel (⌥⌘0). */
 export const PANELS_TOGGLE_KEYBIND = "mod+alt+0"
 
 export type PanelsMenuRow =
-  | { type: "panel"; id: string; label: string; glyph: PanelDefinition["glyph"]; shortcut?: string; checked: boolean }
+  | { type: "panel"; id: string; label: string; glyph: PanelDefinition["glyph"]; shortcut?: string; checked: boolean; badge?: PanelBadge }
   | { type: "separator"; id: string }
   | { type: "toggle"; label: string; shortcut?: string }
 
@@ -40,6 +41,27 @@ export function PaneGlyph(props: { glyph: PanelDefinition["glyph"] }) {
   const glyph = props.glyph
   if (typeof glyph === "string") return <VxsIcon name={glyph as ComponentProps<typeof VxsIcon>["name"]} size={14} />
   return glyph()
+}
+
+/** What a pane's chip and its menu row show beside its name: a count or a few words, a dot, an orbit. */
+export function PaneBadge(props: { badge?: PanelBadge }) {
+  return (
+    <Show when={props.badge}>
+      {(badge) => (
+        <span data-vxs-part="pane-badge" role={badge().label ? "img" : undefined} aria-label={badge().label}>
+          <Show when={badge().orbit}>
+            <LiveOrbit size={10} spin />
+          </Show>
+          <Show when={badge().dot}>
+            <span aria-hidden="true" data-slot="dot" />
+          </Show>
+          <Show when={badge().text}>
+            <span data-slot="count">{badge().text}</span>
+          </Show>
+        </span>
+      )}
+    </Show>
+  )
 }
 
 /** The side panel as the header reads it: open or not, and the registry pane on show (none for a file tab). */
@@ -72,6 +94,7 @@ export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; a
         glyph: entry.panel.glyph,
         shortcut: key(entry.panel.shortcut),
         checked: entry.checked,
+        badge: entry.panel.badge?.(ctx),
       }
     }),
   )
@@ -111,7 +134,16 @@ export function PanelsMenuContent(props: {
                   <VxsMenuRadioItem
                     value={panel().id}
                     icon={<PaneGlyph glyph={panel().glyph} />}
-                    meta={panel().shortcut ? <span data-part="key">{panel().shortcut}</span> : undefined}
+                    meta={
+                      panel().shortcut || panel().badge ? (
+                        <>
+                          <PaneBadge badge={panel().badge} />
+                          <Show when={panel().shortcut}>
+                            <span data-part="key">{panel().shortcut}</span>
+                          </Show>
+                        </>
+                      ) : undefined
+                    }
                   >
                     {panel().label}
                   </VxsMenuRadioItem>

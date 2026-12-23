@@ -3,6 +3,7 @@
 // verb counts). The gate tools seed them through localStorage (e2e/tools/signature-states). A production build never
 // reads them: there `signatureSample()` is always empty.
 import { Option, Schema } from "effect"
+import type { SidebarFacts } from "./sidebar-facts"
 
 export const SAMPLE_KEY = "vector.signature.sample.v1"
 /** The per-tweak key the board states write, for example `{ "founding": true }`. */
@@ -26,7 +27,7 @@ export type SignatureSample = {
   live?: SampleLiveItem[]
   verbs?: {
     automations?: string
-    oncall?: { needs: number; working: number; until?: string }
+    oncall?: SidebarFacts["oncall"]
     vectorscope?: number
   }
   more?: { runs?: { total: number; running: number }; connected?: boolean }
