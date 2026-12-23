@@ -3514,7 +3514,8 @@ export default function NewLayout(props: ParentProps) {
     if (flags.tour || flags.dismissed || flags.taskCompleted) return
     // Activation is short and dismissible. The exhaustive spotlight tour is
     // still available from Getting started, but never takes over first launch.
-    setTimeout(() => setOnboardingOpen(true), 600)
+    // Under the flag the first run is the new session's own card (signature/session/setup-card.tsx).
+    setTimeout(() => !signature() && setOnboardingOpen(true), 600)
   })
 
   const closeOnboarding = () => {

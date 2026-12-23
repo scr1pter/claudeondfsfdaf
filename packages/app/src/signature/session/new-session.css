@@ -401,3 +401,11 @@ html[data-shell="signature"] [data-vxs-part="setup"] [data-component="vxs-button
 html[data-shell="signature"] [data-vxs-part="setup"] [data-component="vxs-button"][data-kind="ghost"] {
   padding: 0 8px;
 }
+
+/* The first run's board draws Send a shade fainter than the Chat board does. In the layer that carries the legacy
+   button rules' own `!important` (composer/docks.css). */
+@layer base {
+  html[data-shell="signature"] [data-vxs-new-session][data-setup] [data-component="vxs-send"]:disabled {
+    background: var(--vxs-row-selected-inactive) !important;
+  }
+}

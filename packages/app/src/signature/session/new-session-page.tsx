@@ -162,6 +162,10 @@ export function SignatureNewSessionPage(props: {
   })
 
   const setup = createMemo(() => showsSetup(flags))
+  const folder = () => {
+    const chosen = project()
+    return chosen ? `${displayName(chosen)} · ${homePath(chosen.worktree, home())}` : undefined
+  }
   const host = () => {
     const server = hostName(serverSDK().server)
     if (!server.local) return server.label
@@ -193,7 +197,7 @@ export function SignatureNewSessionPage(props: {
             model: sync().data.provider_loaded && local.model.list().length > 0,
             project: !!project(),
           })}
-          project={project() && `${displayName(project()!)} · ${homePath(project()!.worktree, home())}`}
+          project={folder()}
           host={host()}
           onOwnKey={() => void connect()}
           onHost={() => void hostModels()}

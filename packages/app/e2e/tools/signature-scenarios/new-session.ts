@@ -91,14 +91,16 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
             })
           : route.fallback(),
       )
+      // The engine answers for the folder it is asked about; without one it answers for its own.
+      await page.route(/\/path(?:\?|$)/, (route) => {
+        const asked = folder(route) ?? directory
+        return data(route)
+          ? json(route, { state: asked, config: asked, worktree: asked, directory: asked, home: HOME })
+          : route.fallback()
+      })
       if (options.first) {
         await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
-        await page.route(/\/path(?:\?|$)/, (route) =>
-          data(route)
-            ? json(route, { state: HOME, config: HOME, worktree: HOME, directory: HOME, home: HOME })
-            : route.fallback(),
-        )
       }
       if (options.offline)
         await page.route(/\/global\/health(?:\?|$)/, (route) => (data(route) ? json(route, {}, 503) : route.fallback()))
