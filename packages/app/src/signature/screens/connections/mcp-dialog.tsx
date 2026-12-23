@@ -109,7 +109,7 @@ function McpBody(props: DialogProps) {
                 value={servers.form.localCommand}
                 onInput={(value) => servers.setForm("localCommand", value)}
               />
-              <Submit disabled={!servers.localReady() || servers.add.isPending}>
+              <Submit disabled={servers.add.isPending}>
                 {props.t("vxs.connections.mcps.addLocal")}
               </Submit>
             </form>
@@ -134,11 +134,12 @@ function McpBody(props: DialogProps) {
                 label={props.t("vxs.connections.mcps.token")}
                 id="ct-r-token"
                 mono
+                optional
                 placeholder="DOCS_MCP_TOKEN"
                 value={servers.form.remoteAuth}
                 onInput={(value) => servers.setForm("remoteAuth", value)}
               />
-              <Submit disabled={!servers.remoteReady() || servers.add.isPending}>
+              <Submit disabled={servers.add.isPending}>
                 {props.t("vxs.connections.mcps.addRemote")}
               </Submit>
             </form>
@@ -210,6 +211,8 @@ function Field(props: {
   id: string
   placeholder: string
   mono?: boolean
+  /** Every other field has to say something: the browser points at the first one that does not. */
+  optional?: boolean
   value: string
   onInput: (value: string) => void
 }) {
@@ -223,6 +226,8 @@ function Field(props: {
         type="text"
         autocomplete="off"
         spellcheck={false}
+        required={!props.optional}
+        pattern=".*\S.*"
         placeholder={props.placeholder}
         value={props.value}
         onInput={(event) => props.onInput(event.currentTarget.value)}

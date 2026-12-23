@@ -45,23 +45,29 @@ export async function runWorkflow(ctx: FrameContext, name: string, rootOf: (sess
   window.dispatchEvent(new CustomEvent<WorkflowOpenDetail>(WORKFLOW_EVENT, { detail: { sessionID, name } }))
 }
 
-/** Sends a review's open findings to its session's message box, as today's card does. Throws what went wrong. */
+/**
+ * Sends a review's open findings to its session's message box, as today's card does. Throws what went wrong.
+ * `signal` and `current` end it while the findings are still being checked: when the screen closes, or the engine's
+ * owner has to be verified again, nothing is sent later.
+ */
 export async function fixInSession(input: {
   ctx: FrameContext
   run: Connect.Run
   action: "fix" | "worktree"
   href: (sessionID: string) => string
   client: Pick<ReturnType<typeof createConnectClient>, "get">
+  signal: AbortSignal
+  current: () => boolean
 }) {
   const sessionID = input.run.request.requester.sessionID
   if (!sessionID) throw new Error("These findings are no longer available in this conversation.")
   const prompt = { text: "" }
   // Checked before anything moves: a run that cannot be fixed leaves the person where they are.
-  await actOnFindings(
+  const checked = await actOnFindings(
     { run: input.run.id, sessionID, action: input.action },
     {
       load: (id, session) =>
-        input.client.get(id, session, AbortSignal.timeout(30_000)).catch(() => {
+        input.client.get(id, session, AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])).catch(() => {
           throw new Error("Connected review access could not be verified.")
         }),
       send: (text) => {
@@ -72,7 +78,14 @@ export async function fixInSession(input: {
         throw new Error("A repair does not dismiss findings.")
       },
     },
+  ).then(
+    () => true,
+    (error: unknown) => {
+      if (input.current()) throw error
+      return false
+    },
   )
+  if (!checked || !input.current()) return
   input.ctx.navigate(input.href(sessionID))
   const taken = await until(
     () => sessionOf(input.ctx.pathname()) === sessionID && requestComposerPrompt({ text: prompt.text, send: true }),

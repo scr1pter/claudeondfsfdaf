@@ -299,11 +299,11 @@ html[data-shell="signature"] [data-vxs-connections] [data-component="vxs-switch"
   padding: 3px 0;
 }
 
-html[data-shell="signature"] [data-vxs-connections] [data-component="vxs-switch"] [data-slot="input"] {
+/* The switch is drawn 18 px high; it takes a press on 24. */
+html[data-shell="signature"] [data-vxs-connections] [data-component="vxs-switch"] [data-slot="control"]::after {
+  content: "";
   position: absolute;
-  inset: 0;
-  width: 32px;
-  height: 24px;
+  inset: -4px -1px;
 }
 
 /* ---- Content ---- */

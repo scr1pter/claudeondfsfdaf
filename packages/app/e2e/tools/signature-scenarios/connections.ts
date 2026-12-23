@@ -103,6 +103,9 @@ export default function scenario(options: Options = {}): Scenario {
       ...inner.mock,
       // The workflow runs in the Warn session, so that session works here; the sidebar is not part of this gate.
       sessionStatus: { ...inner.mock.sessionStatus, [WARN_ID]: { type: "busy" } },
+      // For the side panel, which opening the browser from this screen brings up.
+      vcsDiff: [],
+      fileList: () => [],
       capabilities: { connections: options.connections !== false, workflows: true },
       globalConfig: config,
       directoryConfig: { ...config, mcp },

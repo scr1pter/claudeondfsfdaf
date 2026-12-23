@@ -14,10 +14,8 @@ import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { DialogHostedJobs } from "@/features/cloud/hosted/hosted-composer"
 import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
-import { createConnectClient } from "@/features/connect/client"
 import { DialogAllowSource } from "@/features/local/allow-dialog"
 import { offInLocal } from "@/features/local/local-model"
-import { useServerSDK } from "@/context/server-sdk"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
@@ -77,7 +75,6 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   const platform = usePlatform()
   const server = useServer()
   const serverSync = useServerSync()
-  const serverSDK = useServerSDK()
   const work = useRunningWork()
   const stopWork = createStopWork(work.currentWork)
   const hairline = createScrolledHairline()
@@ -183,16 +180,26 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     }
     run[action.id]()
   }
+  const left = new AbortController()
+  onCleanup(() => left.abort())
   const fix = (run: Connect.Run, action: "fix" | "worktree") => {
-    const path = directory()
-    if (!path) return
+    const reader = connected()
+    const client = reader?.loaded()?.client
+    if (!reader || !client || reader.state.acting) return
+    const epoch = reader.state.epoch
+    const current = () => !left.signal.aborted && reader.state.epoch === epoch
+    reader.setState("acting", run.id)
     void fixInSession({
       ctx,
       run,
       action,
       href: (sessionID) => sessionHref(server.key, sessionID),
-      client: createConnectClient(serverSDK().ensureDirSdkContext(path).client),
-    }).catch(fail)
+      client,
+      signal: left.signal,
+      current,
+    })
+      .catch(fail)
+      .finally(() => current() && reader.setState("acting", ""))
   }
 
   const again = () => {
