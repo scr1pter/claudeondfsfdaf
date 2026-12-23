@@ -4,7 +4,7 @@ import { createMemo, createSignal, createUniqueId, For, Show, type JSX } from "s
 import { useLanguage } from "@/context/language"
 import type { ReviewDiffRow } from "@/utils/unified-diff"
 import { ApprovedGlyph, CheckGlyph, FileGlyph } from "./glyphs"
-import { approvalOf, reviewFiles, type ReviewFile, type ReviewPart } from "./model"
+import { approvalOf, reviewFiles, type Changes, type ReviewFile, type ReviewPart } from "./model"
 
 export function DiffStat(props: { added: number; removed: number }) {
   return (
@@ -135,7 +135,7 @@ export function SelectiveDiff(props: {
               </Show>
               <Show
                 when={shown.parts.length}
-                fallback={<div class="vxs-rv-binary">{language.t("vxs.review.binary")}</div>}
+                fallback={<div class="vxs-rv-binary">{language.t(emptyText(shown))}</div>}
               >
                 <For each={shown.parts}>
                   {(part) => (
@@ -159,10 +159,12 @@ export function SelectiveDiff(props: {
   )
 }
 
-export function ReadOnlyDiff(props: { diff: string; label: string }) {
+const emptyText = (file: ReviewFile) => (file.unseen ? "vxs.review.unseen" : "vxs.review.binary")
+
+export function ReadOnlyDiff(props: { changes: Changes; label: string }) {
   const language = useLanguage()
   const id = createUniqueId()
-  const files = createMemo(() => reviewFiles(props.diff))
+  const files = createMemo(() => reviewFiles(props.changes))
   return (
     <section class="vxs-rv-card vxs-rv-readonly" aria-labelledby={id}>
       <div class="vxs-rv-readonly-head">
@@ -180,13 +182,15 @@ export function ReadOnlyDiff(props: { diff: string; label: string }) {
                 </div>
                 <Show
                   when={file.parts.length}
-                  fallback={<div class="vxs-rv-binary">{language.t("vxs.review.binary")}</div>}
+                  fallback={<div class="vxs-rv-binary">{language.t(emptyText(file))}</div>}
                 >
                   <For each={file.parts}>
                     {(part) => (
                       <>
                         <div class="vxs-rv-hunk" data-read-only="">
-                          <code title={part.header}>{part.header || language.t("vxs.review.preview")}</code>
+                          <code title={part.header}>
+                            {part.header || language.t(file.preview ? "vxs.review.preview" : "vxs.review.wholeFile")}
+                          </code>
                         </div>
                         <Rows part={part} />
                       </>

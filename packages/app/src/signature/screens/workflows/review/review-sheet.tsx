@@ -24,7 +24,18 @@ import {
 import { Nothing, ReadOnlyDiff, SelectiveDiff } from "./diff"
 import { ApprovedGlyph, ChevronGlyph, NeedsGlyph } from "./glyphs"
 import { approvedLabel } from "./labels"
-import { comparable, costLabel, diffStats, elapsedSeconds, isClosed, isWorking, webLink } from "./model"
+import {
+  changesOf,
+  comparable,
+  costLabel,
+  diffStats,
+  elapsedSeconds,
+  isClosed,
+  isWorking,
+  sameChanges,
+  webLink,
+  type Changes,
+} from "./model"
 import { ActionButton, ReviewClose, ReviewModal, ReviewNoteLine } from "./parts"
 import { createApprovals } from "./selection"
 
@@ -96,15 +107,15 @@ function Review(props: {
     selective: createUniqueId(),
   }
   const id = createMemo(() => props.record.id)
-  const diff = createMemo(() => props.record.diff)
-  const stats = createMemo(() => diffStats(diff()))
+  const changes = createMemo(() => changesOf(props.record), undefined, { equals: sameChanges })
+  const stats = createMemo(() => diffStats(changes().diff))
   const working = createMemo(() => isWorking(props.record))
   const closed = createMemo(() => isClosed(props.record))
   const external = createMemo(() => props.record.runtime !== "vector")
   const copy = createMemo(() =>
     agentReviewCopy(props.record.runtime, { running: working(), resumable: !!props.record.externalSessionId }),
   )
-  const approvals = createApprovals(id, diff)
+  const approvals = createApprovals(id, changes)
   const step = () => pendingStep(id())
   /** Nothing can be sent for this agent now. */
   const locked = () => props.missing || closed() || working() || !!step()
@@ -117,7 +128,7 @@ function Review(props: {
   const files = (count: number) => t(count === 1 ? "vxs.review.fileOne" : "vxs.review.fileMany", { count })
 
   // Confirming: the second press counts only for the same action, agent and diff as the first.
-  const [armed, setArmed] = createSignal<{ step: Confirmed; id: string; diff: string }>()
+  const [armed, setArmed] = createSignal<{ step: Confirmed; id: string; shown: Changes }>()
   let ready = false
   let timers: ReturnType<typeof setTimeout>[] = []
   const disarm = () => {
@@ -128,7 +139,7 @@ function Review(props: {
   }
   onCleanup(disarm)
   createEffect(
-    on([id, diff], (_, before) => {
+    on([id, changes], (_, before) => {
       if (!before || !armed()) return
       if (before[0] === id()) setReviewNote(id(), { key: "vxs.review.changed", tone: "warning" })
       disarm()
@@ -140,13 +151,13 @@ function Review(props: {
     if (current?.step !== next) {
       disarm()
       setReviewNote(id())
-      setArmed({ step: next, id: id(), diff: diff() })
+      setArmed({ step: next, id: id(), shown: changes() })
       timers = [setTimeout(() => (ready = true), SECOND_PRESS_MS), setTimeout(disarm, CONFIRM_MS)]
       return
     }
     if (!ready) return
     disarm()
-    void act[next](ctx.bridge, current.id, current.diff).then(keepFocus)
+    void act[next](ctx.bridge, current.id, current.shown).then(keepFocus)
   }
   const mergeSelected = async () => {
     const owner = id()
@@ -213,7 +224,7 @@ function Review(props: {
         </Nothing>
       }
     >
-      <ReadOnlyDiff diff={main().diff} label={t("vxs.review.mainTree")} />
+      <ReadOnlyDiff changes={{ diff: main().diff, changedFiles: [] }} label={t("vxs.review.mainTree")} />
     </Show>
   )
 
@@ -377,7 +388,7 @@ function Review(props: {
         </Show>
         <Show when={mode() === "split"}>
           <div class="vxs-rv-main" data-split="">
-            <ReadOnlyDiff diff={diff()} label={t("vxs.review.agentTree")} />
+            <ReadOnlyDiff changes={changes()} label={t("vxs.review.agentTree")} />
             <Main />
           </div>
         </Show>

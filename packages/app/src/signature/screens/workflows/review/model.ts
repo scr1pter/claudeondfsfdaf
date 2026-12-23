@@ -19,9 +19,11 @@ export type ReviewFile = {
   name: string
   added: number
   removed: number
+  /** Changed, but the desktop sends nothing of it to look at (a new file that is not text). */
+  unseen: boolean
   /** Approved and merged as one piece: a new, deleted, binary or renamed file, and every file of a managed copy. */
   whole: boolean
-  /** Only the first lines of each side are known (a managed copy has no Git to diff with). */
+  /** The desktop cut it short: a merge brings more than these lines. */
   preview: boolean
   parts: ReviewPart[]
   /** What a person approves: one key a hunk, or one for the whole file. Each names its exact content. */
@@ -39,12 +41,24 @@ export function diffStats(diff: string) {
   return { added: count(lines, "+"), removed: count(lines, "-") }
 }
 
-export function reviewFiles(diff: string): ReviewFile[] {
-  return parseReviewDiff(diff).map((file) => {
+/** What an agent changed: the diff, and every changed path, as the diff leaves out new files that are not text. */
+export type Changes = Pick<ParallelWorkspaceRecord, "diff" | "changedFiles">
+
+/** Its own object: the lists replace their records on every read. */
+export const changesOf = (record?: Changes): Changes => ({
+  diff: record?.diff ?? "",
+  changedFiles: record?.changedFiles ?? [],
+})
+
+export const sameChanges = (left: Changes, right: Changes) =>
+  left.diff === right.diff && left.changedFiles.join("\n") === right.changedFiles.join("\n")
+
+export function reviewFiles(changes: Changes): ReviewFile[] {
+  const files = parseReviewDiff(changes.diff).map((file) => {
     const slash = file.path.lastIndexOf("/") + 1
     const lines = file.raw.split("\n")
     const key = wholeKey(file)
-    const copy = file.hunks.length || file.binary ? undefined : copyPreview(lines)
+    const text = file.hunks.length || file.binary ? undefined : wholeText(lines)
     return {
       path: file.path,
       dir: file.path.slice(0, slash),
@@ -52,9 +66,10 @@ export function reviewFiles(diff: string): ReviewFile[] {
       added: count(lines, "+"),
       removed: count(lines, "-"),
       whole: !file.supportsHunks,
-      preview: !!copy,
-      parts: copy
-        ? [{ header: "", rows: copy }]
+      unseen: false,
+      preview: !!text?.cut,
+      parts: text
+        ? [{ header: "", rows: text.rows }]
         : file.binary
           ? []
           : file.hunks.map((hunk) => ({
@@ -65,20 +80,56 @@ export function reviewFiles(diff: string): ReviewFile[] {
       keys: file.supportsHunks ? file.hunks.map((hunk) => hunk.id) : [key],
     }
   })
+  const shown = new Set(files.map((file) => file.path))
+  return [...files, ...changes.changedFiles.filter((path) => !shown.has(path)).map(unseenFile)]
+}
+
+function unseenFile(path: string): ReviewFile {
+  const slash = path.lastIndexOf("/") + 1
+  return {
+    path,
+    dir: path.slice(0, slash),
+    name: path.slice(slash),
+    added: 0,
+    removed: 0,
+    unseen: true,
+    whole: true,
+    preview: false,
+    parts: [],
+    keys: [path],
+  }
 }
 
 // The path alone would keep an approval after the file's content changed, so the content is part of the key.
 const wholeKey = (file: ReviewDiffFile) => `${file.path}\n${file.raw}`
 
-/** A managed copy's block has a bare "@@", then the first lines of each side as "- text" and "+ text". */
-function copyPreview(lines: string[]) {
+// Where the desktop cuts a text it writes itself (gitDiff and fallbackDiff in parallel-workspaces.ts).
+const CUT = { newFile: 300, before: 80, after: 120, characters: 40_000 }
+
+/**
+ * A block with a bare "@@", which the desktop writes itself: a new file in a worktree as "+text", and both sides of a
+ * managed copy's file as "- text" and "+ text".
+ */
+function wholeText(lines: string[]) {
   const start = lines.indexOf("@@")
   if (start < 0) return
-  const body = lines
-    .slice(start + 1)
-    .filter((line) => line !== "- <missing>" && line !== "+ <deleted>")
-    .map((line) => line.slice(0, 1) + line.slice(2))
-  return reviewRows({ id: "", filePath: "", header: "@@", lines: ["@@", ...body], oldStart: 1, newStart: 1 })
+  const copy = lines[0]!.startsWith("diff --vector ")
+  const body = lines.slice(start + 1).filter((line) => !copy || (line !== "- <missing>" && line !== "+ <deleted>"))
+  const side = (sign: string) => body.filter((line) => line.startsWith(sign)).map((line) => line.slice(copy ? 2 : 1))
+  const before = side("-")
+  const after = side("+")
+  const long = [before, after].some((side) => side.join("\n").length >= CUT.characters)
+  return {
+    cut: long || before.length >= CUT.before || after.length >= (copy ? CUT.after : CUT.newFile),
+    rows: reviewRows({
+      id: "",
+      filePath: "",
+      header: "@@",
+      lines: ["@@", ...before.map((line) => `-${line}`), ...after.map((line) => `+${line}`)],
+      oldStart: 1,
+      newStart: 1,
+    }),
+  }
 }
 
 export function approvalOf(file: ReviewFile, approved: ReadonlySet<string>): Approval {
@@ -106,8 +157,8 @@ export function approvedSelection(files: ReviewFile[], approved: ReadonlySet<str
 }
 
 /** Every approved part is in this diff, unchanged. */
-export function selectionHolds(diff: string, keys: string[]) {
-  const present = new Set(reviewFiles(diff).flatMap((file) => file.keys))
+export function selectionHolds(changes: Changes, keys: string[]) {
+  const present = new Set(reviewFiles(changes).flatMap((file) => file.keys))
   return keys.every((key) => present.has(key))
 }
 

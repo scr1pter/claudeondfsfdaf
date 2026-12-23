@@ -8,7 +8,7 @@ import { createSignal } from "solid-js"
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
 import type { MergeSelection, RunActions, ShellBridge } from "@/signature/frame/shell-bridge"
 import type { VxsKey } from "@/signature/i18n"
-import { isClosed, isWorking, selectionHolds } from "./model"
+import { isClosed, isWorking, sameChanges, selectionHolds, type Changes } from "./model"
 
 export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard"
 /** What the person is told: one of ours, or the desktop's own words. */
@@ -47,8 +47,8 @@ async function exclusively(id: string, step: ReviewStep, run: () => Promise<Revi
   return !note
 }
 
-/** Whether the agent is still the one on screen; `holds` compares its diff. */
-async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (diff: string) => boolean) {
+/** Whether the agent is still the one on screen; `holds` compares what it changed. */
+async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (changes: Changes) => boolean) {
   bridge.workspaces.clearError()
   await bridge.workspaces.refresh(id)
   const error = bridge.workspaces.error()
@@ -58,7 +58,7 @@ async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (diff:
   if (!record) return warning("vxs.review.missing")
   if (isClosed(record)) return warning("vxs.review.alreadyClosed")
   if (isWorking(record)) return warning("vxs.review.stillWorking")
-  if (!holds(record.diff)) return warning(step === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
+  if (!holds(record)) return warning(step === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
 }
 
 const done: Record<ReviewStep, (record: ParallelWorkspaceRecord) => boolean> = {
@@ -73,7 +73,7 @@ function perform(
   bridge: Bridge,
   id: string,
   step: ReviewStep,
-  holds: (diff: string) => boolean,
+  holds: (changes: Changes) => boolean,
   act: () => Promise<void>,
 ) {
   return exclusively(id, step, async () => {
@@ -89,31 +89,31 @@ function perform(
   })
 }
 
-/** Each takes the diff that was on screen when the person confirmed. All return true when it worked. */
-export const mergeAll = (bridge: Bridge, id: string, diff: string) =>
+/** Each takes the changes that were on screen when the person confirmed. All return true when it worked. */
+export const mergeAll = (bridge: Bridge, id: string, shown: Changes) =>
   perform(
     bridge,
     id,
     "merge",
-    (current) => current === diff,
+    (current) => sameChanges(current, shown),
     () => bridge.workspaces.merge(id),
   )
 
-export const openPullRequest = (bridge: Bridge, id: string, diff: string) =>
+export const openPullRequest = (bridge: Bridge, id: string, shown: Changes) =>
   perform(
     bridge,
     id,
     "pullRequest",
-    (current) => current === diff,
+    (current) => sameChanges(current, shown),
     () => bridge.workspaces.pullRequest(id),
   )
 
-export const discardAll = (bridge: Bridge, id: string, diff: string) =>
+export const discardAll = (bridge: Bridge, id: string, shown: Changes) =>
   perform(
     bridge,
     id,
     "discard",
-    (current) => current === diff,
+    (current) => sameChanges(current, shown),
     () => bridge.workspaces.discard(id),
   )
 
@@ -123,7 +123,7 @@ export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelect
     bridge,
     id,
     "selection",
-    (diff) => selectionHolds(diff, keys),
+    (changes) => selectionHolds(changes, keys),
     () => bridge.workspaces.mergeSelection(id, selection),
   )
 
@@ -141,7 +141,7 @@ export const mergeRunApproved = (
     const run = bridge.swarmRuns().find((item) => item.id === id)
     if (!run) return warning("vxs.review.missing")
     if (run.status !== "needs review") return warning("vxs.review.runClosed")
-    if (!selectionHolds(run.diff, keys)) return warning("vxs.review.changed")
+    if (!selectionHolds(run, keys)) return warning("vxs.review.changed")
     bridge.workspaces.clearError()
     await bridge.runs.mergeSelection(id, selection)
     const after = bridge.swarmRuns().find((item) => item.id === id)

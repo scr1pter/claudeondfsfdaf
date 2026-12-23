@@ -9,7 +9,7 @@ import { useFrameContext } from "@/signature/frame/frame-context"
 import type { OverlayProps } from "@/signature/registry/overlays"
 import { mergeApproved, mergeRunApproved, pendingStep, reviewRecord } from "./actions"
 import { Nothing, SelectiveDiff } from "./diff"
-import { isClosed, isWorking } from "./model"
+import { changesOf, isClosed, isWorking, sameChanges, type Changes } from "./model"
 import { ActionButton, ReviewClose, ReviewModal, ReviewNoteLine } from "./parts"
 import { createApprovals } from "./selection"
 import { approvedLabel } from "./labels"
@@ -19,20 +19,20 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
   // The one it was opened for, whatever is selected elsewhere meanwhile.
   const run = props.run
   const id = run ?? props.workspace ?? ""
-  const subject = createMemo<{ name: string; diff: string; open: boolean } | undefined>((last) => {
+  const subject = createMemo<{ name: string; changes: Changes; open: boolean } | undefined>((last) => {
     if (run) {
       const found = ctx.bridge.swarmRuns().find((item) => item.id === run)
       return found
-        ? { name: found.name, diff: found.diff, open: found.status === "needs review" }
+        ? { name: found.name, changes: changesOf(found), open: found.status === "needs review" }
         : last && { ...last, open: false }
     }
     const found = reviewRecord(ctx.bridge, id)
     return found
-      ? { name: found.name, diff: found.diff, open: !isClosed(found) && !isWorking(found) }
+      ? { name: found.name, changes: changesOf(found), open: !isClosed(found) && !isWorking(found) }
       : last && { ...last, open: false }
   })
-  const diff = createMemo(() => subject()?.diff ?? "")
-  const approvals = createApprovals(() => id, diff)
+  const changes = createMemo(() => subject()?.changes ?? changesOf(), undefined, { equals: sameChanges })
+  const approvals = createApprovals(() => id, changes)
   const merging = () => !!pendingStep(id)
   const leave = () => {
     props.close()

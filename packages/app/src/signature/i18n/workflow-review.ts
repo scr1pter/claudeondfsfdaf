@@ -69,6 +69,7 @@ export const workflowReview = {
   "vxs.review.wholeFile": "Whole file",
   "vxs.review.preview": "First lines of the file only",
   "vxs.review.binary": "Binary or non-text change. Review and approve the complete file.",
+  "vxs.review.unseen": "Vector cannot show this file. Look at it in the agent's folder before you approve it.",
   "vxs.review.before": "Before",
   "vxs.review.after": "After",
   "vxs.review.changesOf": "Changes in {{file}}",
