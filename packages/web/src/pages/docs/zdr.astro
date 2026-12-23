@@ -206,8 +206,8 @@ export const prerender = true
             <code>"web": false</code> keeps the web off in both. Any program the agent runs could write that file, so
             its agreements, <code>"web": true</code> and <code>"enabled": false</code> are not used. Settings → Zero
             data retention and <code>vector zdr status</code> say so. If you then turn zero data retention off in one,
-            Vector also sets <code>enabled</code> to <code>false</code> in that file; the other stays on until you
-            confirm the change there.
+            Vector also turns it off in that file, and removes the block when it says nothing else; the other stays on
+            until you confirm the change there.
           </p>
           <dl class="doc-rows">
             <div><dt>enabled</dt><dd>On unless it is <code>false</code>. A <code>zdr</code> block without it is on.</dd></div>

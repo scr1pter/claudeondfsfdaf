@@ -319,8 +319,25 @@ describe("a zdr block in the home's .vector folder, which the desktop app and th
       zdr: { enabled: false, web: false },
     })
     expect(ZdrState.change(() => ({ enabled: true, web: true }), true)).toEqual({ policy: { ...ON, web: true } })
-    expect(JSON.parse(fs.readFileSync(sharedFile(), "utf8"))).toEqual({ theme: "dark", zdr: { enabled: false } })
-    expect(ZdrState.status().problems).toHaveLength(1)
+    // Nothing but "enabled": false is left of the block, so it goes, and Vector's own edit is not reported.
+    expect(JSON.parse(fs.readFileSync(sharedFile(), "utf8"))).toEqual({ theme: "dark" })
+    expect(ZdrState.status().problems).toEqual([])
+  })
+
+  test("turning it off and on again leaves no warning about what Vector itself wrote in that file", () => {
+    share({ theme: "dark", zdr: { enabled: true } })
+    ZdrState.refresh()
+    expect(ZdrState.change(() => ({ enabled: false }), true)).toEqual({ policy: OFF })
+    expect(JSON.parse(fs.readFileSync(sharedFile(), "utf8"))).toEqual({ theme: "dark" })
+    expect(ZdrState.change(() => ({ enabled: true }))).toEqual({ policy: ON })
+    expect(ZdrState.status().problems).toEqual([])
+    // What else the person wrote in the block stays.
+    share({ zdr: { enabled: true, attested: [AGREEMENT] } })
+    ZdrState.refresh()
+    expect(ZdrState.change(() => ({ enabled: false }), true)).toEqual({ policy: OFF })
+    expect(JSON.parse(fs.readFileSync(sharedFile(), "utf8"))).toEqual({
+      zdr: { enabled: false, attested: [AGREEMENT] },
+    })
   })
 
   test("dropping a waiting change keeps it on when that file turned it on a moment ago", () => {

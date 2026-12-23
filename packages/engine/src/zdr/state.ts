@@ -399,7 +399,8 @@ function writeCopy(file: string, text: string) {
 
 // Writes `block` as the `zdr` block of each user config file that has one, or of the global config file when none
 // has, so the merged files state it. A block in the home's `.vector` folder would undo the owner's own change where it
-// is stricter, so that part of it goes.
+// is stricter, so that part of it goes, and the whole block once nothing but `"enabled": false` is left of it: that
+// does nothing, and Vector would report its own edit as an attempt to turn it off when it is next on.
 function writeBlock(block: ZdrPolicy.Info) {
   const files = ConfigUserFiles.files()
   const holding = files.user.filter((file) => {
@@ -411,9 +412,14 @@ function writeBlock(block: ZdrPolicy.Info) {
   files.shared.forEach((file) => {
     const value = readFile(file)
     if (!isRecord(value)) return
-    if (!block.enabled && ZdrPolicy.read(value.zdr).policy.enabled)
-      edit(file, isRecord(value.zdr) ? ["zdr", "enabled"] : ["zdr"], isRecord(value.zdr) ? false : { enabled: false })
-    if (block.web && ZdrPolicy.keepsWebOff(value.zdr)) edit(file, ["zdr", "web"], undefined)
+    const off = !block.enabled && ZdrPolicy.read(value.zdr).policy.enabled
+    const web = block.web && ZdrPolicy.keepsWebOff(value.zdr)
+    if (!off && !web) return
+    const fields = isRecord(value.zdr) ? value.zdr : {}
+    const left = Object.keys(fields).filter((key) => key !== "enabled" && !(web && key === "web"))
+    if (left.length === 0 && (off || fields.enabled === false)) return edit(file, ["zdr"], undefined)
+    if (off) edit(file, ["zdr", "enabled"], false)
+    if (web) edit(file, ["zdr", "web"], undefined)
   })
 }
 
