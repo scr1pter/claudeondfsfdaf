@@ -1,5 +1,5 @@
 // Search by meaning: the local model that searches documents. Nothing is downloaded before the user asks.
-import type { MemoryModelOption, MemoryModelPayload } from "@vectordevai/sdk/v2/client"
+import type { MemoryModelPayload } from "@vectordevai/sdk/v2/client"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import {
@@ -19,6 +19,7 @@ import {
   shortSha,
   sourceLabel,
 } from "@/components/settings-v2/memory-documents-model"
+import { modelID } from "@/components/settings-v2/memory-search-model"
 import { createRead, useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, Gate, Meter, Panel, Tag, usePolling } from "./parts"
@@ -158,9 +159,4 @@ export function SearchModel() {
       </Gate>
     </Panel>
   )
-}
-
-/** The engine takes only the models it knows by name. */
-function modelID(option: MemoryModelOption): MemoryModelPayload["model"] {
-  return option.id === "granite-small-r2-q8" ? "granite-small-r2-q8" : "arctic-embed-xs-q8"
 }
