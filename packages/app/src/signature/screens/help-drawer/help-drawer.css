@@ -52,7 +52,8 @@ html[data-shell="signature"] [data-vxs-help] [data-part="header"] {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 12px 12px 10px 16px;
+  /* On Windows the system draws its three buttons over the top right: the header starts under them. */
+  padding: max(12px, env(titlebar-area-height, 0px)) 12px 10px 16px;
 }
 
 html[data-shell="signature"] [data-vxs-help] [data-part="titles"] {

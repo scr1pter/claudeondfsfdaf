@@ -21,6 +21,8 @@ type Input = {
   agents?: 0 | 3
   /** The release notes the changelog has, for a window that an older version opened last. */
   notes?: readonly Record<string, unknown>[]
+  /** The changelog answers once this has settled. */
+  answer?: Promise<unknown>
   /** No repository was ever opened. */
   empty?: boolean
   before?: (page: Page) => Promise<unknown>
@@ -37,7 +39,7 @@ async function open(page: Page, input: Input = {}) {
     input.agents === 0 ? { ...setup, mock: { ...setup.mock, sessionStatus: {} } } : setup,
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
-  if (input.notes) await routeNotes(page, input.notes)
+  if (input.notes) await routeNotes(page, input.notes, () => input.answer ?? Promise.resolve())
   await input.before?.(page)
   await seedSignature(page, {
     on: input.on ?? true,
@@ -569,6 +571,23 @@ test.describe("release notes", () => {
     await reload(page)
     await wait(page)
     await expect(dialog).toHaveCount(0)
+  })
+
+  test("wait for a report half written", async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    await open(page, { notes: NOTES, answer: gate.promise })
+    await fromHelp(page, "Send feedback")
+    await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("Half a report")
+    gate.resolve()
+    // The version is marked as seen at the moment the notes open.
+    await expect
+      .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").version, NOTES_KEY))
+      .not.toBe("0.0.1")
+    await expect(notes(page)).toHaveCount(0)
+    await expect(feedback(page).getByRole("textbox", { name: "Bug report" })).toHaveValue("Half a report")
+    await feedback(page).getByRole("button", { name: "Cancel" }).click()
+    await expect(notes(page)).toBeVisible()
+    await expect(notes(page).getByRole("button", { name: "Next" })).toBeFocused()
   })
 
   test("Don’t show these in the future is kept", async ({ page }) => {
