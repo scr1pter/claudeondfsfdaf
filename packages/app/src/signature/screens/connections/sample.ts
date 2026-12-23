@@ -12,6 +12,8 @@ export type ConnectionsSample = {
   autoReview?: AutoReviewSource
   lastReview?: Sources["lastReview"]
   plugins?: PluginDef[]
+  /** How many plugins the catalog has, when it is more than the ones listed here. */
+  available?: number
 }
 
 export function connectionsSample(): ConnectionsSample {

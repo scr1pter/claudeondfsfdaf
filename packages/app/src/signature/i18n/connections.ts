@@ -30,6 +30,12 @@ export const connections = {
   "vxs.connections.externalFailed": "Could not check external agents on this computer. Refresh to try again.",
   "vxs.connections.noRepository": "Open a repository to see its MCP servers, plugins and workflows.",
   "vxs.connections.openRepository": "Open a repository…",
+  "vxs.connections.openRepository.title": "Open a repository first",
+  "vxs.connections.openRepository.mcp":
+    "MCP servers are scoped to a repository so their tools cannot access unrelated files.",
+  "vxs.connections.openRepository.plugins":
+    "Plugins install as repository-scoped MCP servers so their tools cannot access unrelated files.",
+  "vxs.connections.failed": "That did not work",
 
   "vxs.connections.head.tool": "Tool",
   "vxs.connections.head.runs": "Runs on",
@@ -186,7 +192,8 @@ export const connections = {
   "vxs.connections.runs.queued": "Queued",
 
   "vxs.connections.confirm.settings": "Save connected review settings?",
-  "vxs.connections.confirm.save": "Stop and save",
+  "vxs.connections.confirm.save": "Save anyway",
+  "vxs.connections.confirm.close": "Close this question",
   "vxs.connections.confirm.cancel": "Cancel",
 
   "vxs.connections.specialists": "Subagent specialists",
@@ -358,6 +365,7 @@ export const connections = {
   "vxs.connections.plugins.fix.label": "Fix the token for {{name}}",
   "vxs.connections.plugins.install": "Install",
   "vxs.connections.plugins.connecting": "Connecting…",
+  "vxs.connections.plugins.dismiss": "Dismiss",
   "vxs.connections.plugins.foot":
     "Plugins run as MCP servers scoped to this repository. Tokens stay in Vector’s encrypted credential vault.",
 }

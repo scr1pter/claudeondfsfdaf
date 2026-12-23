@@ -106,6 +106,12 @@ export const LockMark = () => (
   </Drawing>
 )
 
+export const CloseMark = () => (
+  <Drawing box={24} size={14} stroke={1.75}>
+    <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+  </Drawing>
+)
+
 export const ChevronRight = () => (
   <Drawing box={20} size={12} stroke={1.75}>
     <path d="M8 15L13 10L8 5" />

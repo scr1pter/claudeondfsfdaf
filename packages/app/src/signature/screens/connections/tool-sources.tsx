@@ -35,11 +35,13 @@ import { decodeJobs, isLive, type HostedJob } from "@/features/cloud/hosted/host
 import { agentsApi } from "@/features/github-agents/agents-model"
 import { hostedServer, offInLocal } from "@/features/local/local-model"
 import { useLocalStatus, type LocalStatusReader } from "@/features/local/use-local"
+import { useConnectedTools } from "@/features/connect/use-connected-tools"
 import { hasResearch } from "@/features/research/research-model"
 import { useProviders } from "@/hooks/use-providers"
 import { useMcpServers } from "@/components/use-mcp-servers"
 import { pluginServerName, usePlugins } from "@/components/plugins/use-plugins"
 import { desktopOwns } from "@/pages/layout-computer-notify"
+import { showToast } from "@/utils/toast"
 import type {
   AutoReviewSource,
   CloudSource,
@@ -72,7 +74,7 @@ export function createReading<K, T>(key: Accessor<K | undefined>, read: (key: K)
   return { value, again: () => setVersion((count) => count + 1) }
 }
 
-function Feed<T>(props: { use: () => T; ready: (value: T) => void }) {
+export function Feed<T>(props: { use: () => T; ready: (value: T) => void }) {
   return (
     <Suspense>
       <Run use={props.use} ready={props.ready} />
@@ -92,6 +94,7 @@ export function useRepositoryTools() {
   const sdk = useSDK()
   const sync = useSync()
   const serverSync = useServerSync()
+  const language = useLanguage()
   const servers = useMcpServers()
   const plugins = usePlugins()
   const [hosted, setHosted] = createSignal<HostedComputer>()
@@ -99,6 +102,29 @@ export function useRepositoryTools() {
   const directory = () => sdk().directory
 
   const catalog = () => sample.plugins ?? plugins.list()
+  const pluginCounts = () => ({
+    installed: new Set(catalog().flatMap((item) => (!item.soon && plugins.entry(item) ? [pluginServerName(item)] : [])))
+      .size,
+    available: sample.available ?? plugins.availableCount(),
+  })
+  // Turning a server that waits for a sign-in off has no toggle of its own: today's would open the sign-in instead.
+  const [stopping, setStopping] = createSignal<string>()
+  const turn = (name: string, on: boolean) => {
+    if (stopping() || servers.toggle.isPending) return
+    if (on || servers.status(name)?.status !== "needs_auth") return servers.toggle.mutate(name)
+    setStopping(name)
+    void sdk()
+      .client.mcp.disconnect({ name }, { throwOnError: true })
+      .then(() => sync().mcp.refresh())
+      .catch((error: unknown) =>
+        showToast({
+          variant: "error",
+          title: language.t("common.requestFailed"),
+          description: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      .finally(() => setStopping(undefined))
+  }
   const mcp = createMemo(() =>
     servers.items().map((item): McpSource => {
       const plugin = catalog().find((entry) => pluginServerName(entry) === item.name)
@@ -186,6 +212,10 @@ export function useRepositoryTools() {
     servers,
     plugins,
     catalog,
+    pluginCounts,
+    turn,
+    /** The server that is being turned on or off, or signed in to. */
+    switching: () => stopping() ?? (servers.toggle.isPending ? servers.toggle.variables : undefined),
     hosted,
     mcp,
     workflows: workflowSources,
@@ -221,6 +251,61 @@ function cloudSource(computer: HostedComputer, jobs: readonly HostedJob[], now: 
       })),
     used: computer.status()?.hoursUsed,
     overnight: computer.overnight(),
+  }
+}
+
+export type ConnectedReader = ReturnType<typeof useConnectedReader>
+
+/**
+ * Today's connected tools card's state (use-connected-tools.ts). Runs in a Feed: it reads a resource, so what the
+ * screen reads of it is kept in memos made here. No session is passed: the findings go to the run's own (see
+ * session-steps.ts), because this screen covers the session it was opened from.
+ */
+export function useConnectedReader(input: {
+  directory: Accessor<string | undefined>
+  /** Saving reloads the engine: asks first while something is working. */
+  confirm: (title: string, apply: () => void, cancel: () => void) => void
+}) {
+  const serverSync = useServerSync()
+  const reset = () => {
+    const saved = tools.saved()
+    tools.setState({
+      ...saved,
+      max_rounds: String(saved.max_rounds),
+      max_cost_usd: String(saved.max_cost_usd),
+    })
+  }
+  const tools = useConnectedTools({
+    get directory() {
+      return serverSync().capabilities().connections ? input.directory() : undefined
+    },
+    get config() {
+      return serverSync().globalConfig()
+    },
+    confirm: (title, apply) => input.confirm(title, apply, reset),
+    // A pick is saved at once, so one that could not be saved goes back to what is.
+    save: (patch) =>
+      serverSync()
+        .updateConfig(patch)
+        .then(
+          () => undefined,
+          (error: unknown) => {
+            reset()
+            throw error
+          },
+        ),
+  })
+  return {
+    state: tools.state,
+    setState: tools.setState,
+    saved: tools.saved,
+    save: tools.save,
+    cancel: tools.cancel,
+    refresh: tools.refresh,
+    loaded: createMemo(() => tools.loaded()),
+    loading: createMemo(() => tools.data.loading),
+    /** The settings are the owner's saved ones; without them there is nothing to change. */
+    editable: createMemo(() => serverSync().globalConfig() !== undefined),
   }
 }
 

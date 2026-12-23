@@ -1,0 +1,160 @@
+// Connections board states (docs/vector/design/signature/canvas/Connections.dc.html; its tweaks: `filter`, `selected`,
+// `local` and `dialog`). Gate it with the stage alone, --region 383,0,1137,900: the sidebar is the More board's.
+//
+// The rows come from the scenario's data through the screen's own model. What a web build cannot read is in the dev
+// sample under `connections` (signature/screens/connections/sample.ts): it stands in for the readers, not the rows.
+
+import { cloudHost, liveSample } from "./More"
+import type { Action, BoardStates } from "./types"
+
+const SAMPLE_KEY = "vector.signature.sample.v1"
+
+const token = { kind: "token", fields: [], docsUrl: "", docsLabel: "" }
+const plugin = (id: string, name: string, blurb: string, category: string, rest: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  blurb,
+  category,
+  logo: "github",
+  fill: "",
+  auth: { kind: "none" },
+  ...rest,
+})
+
+export const connections = {
+  hands: {
+    state: "busy",
+    app: "Vector Dev",
+    session: "ses_warn",
+    permissions: { screen: "Granted", accessibility: "Granted" },
+    mode: "Alongside me",
+    screenshots: "Until the task ends",
+    always: ["Vector Dev"],
+  },
+  cloud: {
+    running: [{ id: "cloud-packaging", title: "Reproduce Windows packaging limit", minutes: 4 }],
+    queued: [{ title: "Upgrade the site’s framework on vectordev.ai", at: "6:00" }],
+    used: 0.03,
+    overnight: true,
+  },
+  autoReview: { state: "on", path: ".github/workflows/vector.yml", url: "https://github.com/vectordevai/vector" },
+  lastReview: { verdict: "blocking", minutes: 4, about: "PR #2184", today: 3 },
+  available: 31,
+  plugins: [
+    plugin(
+      "issues",
+      "Issue tracker",
+      "Read and update issues, link them to sessions, and open new ones from findings.",
+      "Issue tracking",
+      { auth: token },
+    ),
+    plugin(
+      "board",
+      "Project board",
+      "See the cards on your board and move them as Vector finishes the work.",
+      "Issue tracking",
+    ),
+    plugin(
+      "docsearch",
+      "Docs search",
+      "Search your product docs and bring the right page into the agent’s context.",
+      "Docs and knowledge",
+    ),
+    plugin(
+      "wiki",
+      "Team wiki",
+      "Read pages from your team’s wiki so the agent follows your own conventions.",
+      "Docs and knowledge",
+      { badge: "community" },
+    ),
+    plugin(
+      "errors",
+      "Error monitor",
+      "Pull recent errors and stack traces into a session to reproduce and fix them.",
+      "Monitoring",
+      { auth: token },
+    ),
+    plugin("logs", "Log search", "Query recent logs from your services while Vector debugs a failure.", "Monitoring"),
+    plugin(
+      "designfiles",
+      "Design files",
+      "Open frames from your design files and compare them with what Vector built.",
+      "Design",
+      { soon: true },
+    ),
+    plugin(
+      "tokens",
+      "Design tokens",
+      "Keep colours and spacing in code in step with your design tokens.",
+      "Design",
+      { soon: true, badge: "community" },
+    ),
+  ],
+}
+
+const row = (id: string) => `[data-vxs-connections="table"] [data-tool="${id}"] button[data-cell="tool"]`
+const place = (name: string): Action => ({
+  do: "click",
+  selector: `[data-vxs-connections="places"] button:has-text("${name}")`,
+})
+
+const states: BoardStates = {
+  board: "Connections",
+  viewport: { width: 1520, height: 900 },
+  defaults: { filter: "all", selected: "vectorscope", local: "false", dialog: "none" },
+  base: {
+    route: "/place/connections",
+    scenario: "connections",
+    storage: {
+      [SAMPLE_KEY]: JSON.stringify({
+        account: { name: "You", plan: "Max" },
+        verbs: { automations: "2:00", vectorscope: 3 },
+        live: liveSample,
+        more: { connected: true },
+        tree: { hosts: [cloudHost] },
+        connections,
+      }),
+    },
+    // The last rows to arrive: the learned skills and the workflow's run. Then a press on the heading, so nothing has
+    // the focus.
+    actions: [
+      { do: "wait", selector: '[data-tool="skills"]' },
+      { do: "wait", selector: '[data-tool="workflow:release-checklist"] [data-state="busy"]' },
+      { do: "wait", selector: '[data-tool="research"]' },
+    ],
+    masks: [],
+  },
+  tweaks: {
+    filter: {
+      all: {},
+      computer: { actions: [place("This computer")] },
+      actions: { actions: [place("GitHub Actions")] },
+      vectorcloud: { actions: [place("Vector cloud")] },
+      remote: { actions: [place("Remote")] },
+    },
+    selected: {
+      vectorscope: {},
+      hands: { actions: [{ do: "click", selector: row("hands") }] },
+      cloud: { actions: [{ do: "click", selector: row("cloud") }] },
+      none: { actions: [{ do: "click", selector: row("vectorscope") }] },
+    },
+    local: { false: {}, true: { scenarioOptions: { local: true } } },
+    dialog: {
+      none: {},
+      mcp: {
+        actions: [
+          { do: "click", selector: '[data-vxs-connections="table"] button:has-text("Manage MCP servers")' },
+          { do: "wait", selector: '[data-dialog="mcp"]' },
+        ],
+      },
+      plugins: {
+        actions: [
+          { do: "click", selector: '[data-vxs-connections="table"] button:has-text("Browse plugins")' },
+          { do: "wait", selector: '[data-dialog="plugins"]' },
+        ],
+      },
+    },
+  },
+}
+
+export default states
