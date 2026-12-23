@@ -95,7 +95,13 @@ export const createSessionTabs = (input: TabsInput) => {
   }
 }
 
+/** Whether the user is in the name field of a terminal's tab. Losing the focus ends the rename, so a terminal that is
+    still opening, or asks for the focus again a moment later, leaves it there. */
+export const renamingTerminal = () =>
+  document.activeElement instanceof HTMLInputElement && !!document.activeElement.closest("#terminal-panel")
+
 export const focusTerminalById = (id: string) => {
+  if (renamingTerminal()) return false
   const wrapper = document.getElementById(`terminal-wrapper-${id}`)
   const terminal = wrapper?.querySelector('[data-component="terminal"]')
   if (!(terminal instanceof HTMLElement)) return false

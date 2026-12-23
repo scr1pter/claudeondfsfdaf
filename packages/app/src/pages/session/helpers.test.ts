@@ -94,6 +94,19 @@ describe("focusTerminalById", () => {
     expect(document.activeElement).toBe(terminal)
     expect(pointerDown).toBe(true)
   })
+
+  test("leaves the focus in a tab's name field while the user renames it", () => {
+    document.body.innerHTML = `<div id="terminal-panel"><input type="text" /><div id="terminal-wrapper-three"><div data-component="terminal"><textarea></textarea></div></div></div>`
+    const field = document.querySelector("input")!
+    field.focus()
+
+    expect(focusTerminalById("three")).toBe(false)
+    expect(document.activeElement).toBe(field)
+
+    field.blur()
+    expect(focusTerminalById("three")).toBe(true)
+    expect(document.activeElement?.tagName).toBe("TEXTAREA")
+  })
 })
 
 describe("shouldFocusTerminalOnKeyDown", () => {
