@@ -39,6 +39,10 @@ const fallback: Stores = {
 const [current, setCurrent] = createSignal<Stores>()
 const stores = () => current() ?? fallback
 
+/** What the resize handle shows while it is dragged. Never stored: the release does that, once. */
+type SidebarPreview = { mode: SidebarMode; width?: number }
+const [preview, setPreview] = createSignal<SidebarPreview>()
+
 /** Mount once, in app.tsx. Creates the stores, migrates the old width once, and sets html[data-vxs-glass]. */
 export function SignatureStores() {
   const sidebar = persisted(Persist.global(SIDEBAR_KEY), createStore(defaultSidebarState()))
@@ -51,7 +55,10 @@ export function SignatureStores() {
     appearance: [appearance[0], appearance[1]],
     ready,
   })
-  onCleanup(() => setCurrent(undefined))
+  onCleanup(() => {
+    setPreview(undefined)
+    setCurrent(undefined)
+  })
 
   createEffect(() => {
     if (!sidebar[3]() || sidebar[0].carried) return
@@ -77,17 +84,40 @@ export function SignatureStores() {
 
 export function useShellSidebar() {
   const store = () => stores().sidebar[0]
-  const set = (patch: Partial<SidebarState>) => stores().sidebar[1]((state) => ({ ...state, ...patch }))
+  // Any other change (⌘B, the toggle, Settings) ends a drag: what it sets is what shows.
+  const set = (patch: Partial<SidebarState>) => {
+    setPreview(undefined)
+    stores().sidebar[1]((state) => ({ ...state, ...patch }))
+  }
+  const stored = (): SidebarMode => (isSidebarMode(store().mode) ? store().mode : "expanded")
+  const mode = () => preview()?.mode ?? stored()
+  const width = () => clampSidebarWidth(preview()?.width ?? store().width)
   return {
-    mode: (): SidebarMode => (isSidebarMode(store().mode) ? store().mode : "expanded"),
-    width: () => clampSidebarWidth(store().width),
+    mode,
+    width,
     /** The column the sidebar takes, which is also the stage's left edge. */
-    column: () =>
-      sidebarColumnWidth({ mode: isSidebarMode(store().mode) ? store().mode : "expanded", width: store().width }),
+    column: () => sidebarColumnWidth({ mode: mode(), width: width() }),
     setMode: (mode: SidebarMode) => set(mode === "expanded" ? { mode } : { mode, collapsed: mode }),
     setWidth: (width: number) => set({ width: clampSidebarWidth(width) }),
     toggle: () =>
       set(toggledSidebar({ mode: store().mode, collapsed: store().collapsed === "rail" ? "rail" : "hidden" })),
+    /** True from the resize handle's press to its release or cancel. */
+    dragging: () => preview() !== undefined,
+    preview: (next: SidebarPreview) => setPreview(next),
+    cancel: () => setPreview(undefined),
+    /**
+     * Stores what a resize ended on. A full width is kept as the one to open to; a rail or hidden sidebar leaves that
+     * width alone and becomes what the toggle goes back to.
+     */
+    settle: (next: SidebarPreview) => {
+      const from = stored()
+      if (next.mode !== "expanded") return set(next.mode === from ? {} : { mode: next.mode, collapsed: next.mode })
+      set({
+        mode: next.mode,
+        ...(next.width === undefined ? {} : { width: clampSidebarWidth(next.width) }),
+        ...(from === "expanded" ? {} : { collapsed: from }),
+      })
+    },
     ready: () => stores().ready(),
   }
 }
