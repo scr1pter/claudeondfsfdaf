@@ -18,7 +18,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
-import type { BrowserAgentInput, FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
+import type { BrowserAgentBounds, BrowserAgentInput, BrowserStepPill, FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
@@ -33,7 +33,7 @@ import type { SidecarListener } from "./server"
 import { vaultBackup, vaultStarting } from "./vault-runtime"
 import { createDesktopOps } from "./ops"
 import { createHostedClient } from "./hosted-client"
-import { openLiveViewWindow } from "./hosted-window"
+import { hostedPanes, openLiveViewWindow } from "./hosted-window"
 import { resolveGithubAccess } from "./github-access"
 import { askHelpAssistant, type HelpInput } from "./help-assistant"
 import { clearLocalMemory, readLocalMemory, writeLocalMemory } from "./local-memory"
@@ -92,7 +92,17 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { runBrowserAgent } from "./browser-agent"
+import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
+import { browserSites, clearBrowserData, setRememberSignIns } from "./browser-data"
+import {
+  browserWindows,
+  closeBrowserWindow,
+  coverViews,
+  openBrowserWindow,
+  placeChatCard,
+  placeStepPill,
+  showBrowserChat,
+} from "./browser-window"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
@@ -230,6 +240,7 @@ import {
   saveServerCredential,
   type ServerCredential,
 } from "./server-credentials"
+import { captureArtifact } from "./artifact-capture"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -534,7 +545,7 @@ export function registerIpcHandlers(deps: Deps) {
   handle("ops-image", (_event, input: unknown) => desktopOps.image(input))
   handle("ops-merge", (_event, input: unknown) => desktopOps.merge(input))
   // The cloud computer (WP A56). The account token stays in the main process; the renderer gets vectordev.ai's answers,
-  // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's window.
+  // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's page.
   const hosted = createHostedClient({
     token: () => vectorAccount.token(),
     openLiveView: (target) => openLiveViewWindow(target, BrowserWindow.getFocusedWindow()),
@@ -544,6 +555,16 @@ export function registerIpcHandlers(deps: Deps) {
   handle("hosted-live-view", (_event, input: unknown) => hosted.liveView(input))
   handle("hosted-files", (_event, input: unknown) => hosted.files(input))
   handle("hosted-open", (_event, input: unknown) => hosted.open(input))
+  // The same live view beside the chat (hosted-pane.ts), as `hosted-pane-changed` events to the window that asked.
+  const hostedPane = hostedPanes()
+  handle("hosted-pane-open", (event, input: unknown) =>
+    hostedPane.open(BrowserWindow.fromWebContents(event.sender), input, (open) => hosted.paneView(input, open)),
+  )
+  on("hosted-pane-place", (event, input: unknown) =>
+    hostedPane.place(BrowserWindow.fromWebContents(event.sender), input),
+  )
+  on("hosted-pane-focus", (event, id: unknown) => hostedPane.focus(BrowserWindow.fromWebContents(event.sender), id))
+  on("hosted-pane-close", (event, id: unknown) => hostedPane.close(BrowserWindow.fromWebContents(event.sender), id))
   handle("help-assistant-ask", (_event, input: HelpInput) => askHelpAssistant(input))
   handle("agent-teams-list", (_event, scope?: { sourcePath?: string; parentSessionId?: string }) =>
     listAgentTeams(scope),
@@ -611,8 +632,27 @@ export function registerIpcHandlers(deps: Deps) {
   handle("updater-check", () => deps.updater.check())
   handle("updater-install", () => deps.updater.install())
   handle("set-background-color", (_event: IpcMainInvokeEvent, color: string) => deps.setBackgroundColor(color))
-  handle("browser-agent-command", (event: IpcMainInvokeEvent, input: BrowserAgentInput) =>
-    runBrowserAgent(event, input),
+  handle("browser-agent-command", (event: IpcMainInvokeEvent, input: BrowserAgentInput) => {
+    if (input.command === "setVisible" && !coverViews(event, input.visible !== false)) return undefined
+    return runBrowserAgent(event, input)
+  })
+  handle("browser-window-open", (event: IpcMainInvokeEvent, input: { contextId: string; route: string }) =>
+    openBrowserWindow(event, input),
+  )
+  handle("browser-window-close", (_event: IpcMainInvokeEvent, contextId: string) => closeBrowserWindow(contextId))
+  handle("browser-window-list", () => browserWindows())
+  handle("browser-window-chat", (event: IpcMainInvokeEvent, href?: string) => showBrowserChat(event, href))
+  handle(
+    "browser-chat-card",
+    (event: IpcMainInvokeEvent, input: { route: string; bounds?: BrowserAgentBounds; focus?: boolean }) =>
+      placeChatCard(event, input),
+  )
+  handle("browser-step-pill", (event: IpcMainInvokeEvent, pill?: BrowserStepPill) => placeStepPill(event, pill))
+  handle("browser-data-sites", () => browserSites())
+  handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) => clearBrowserData(site))
+  handle("browser-data-remember", (_event: IpcMainInvokeEvent, remember: boolean) => setRememberSignIns(remember))
+  handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>
+    readBrowserAgentLogs(contextId, tabId),
   )
   handle("agent-task-prepare", (_event: IpcMainInvokeEvent, root: string, task: string) => prepareAgentTask(root, task))
   handle(
@@ -1190,6 +1230,8 @@ export function registerIpcHandlers(deps: Deps) {
       relaunch: deps.relaunch,
     })
   })
+  // The Artifacts pane's picture of an HTML file: its text goes in, checked there, and only a PNG comes back.
+  handle("artifact-capture", (_event, input: unknown) => captureArtifact(input))
 }
 
 function requireRendererStore(name: unknown) {

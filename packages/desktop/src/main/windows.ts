@@ -4,17 +4,20 @@ import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, type Session } from "electron"
+import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, type Session, type WebContents } from "electron"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
+import { loggedAddress } from "./security-redaction"
 import { getStore, removeStoreFile } from "./store"
-import { PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { readAlongside, reopenedBounds, type AlongsideStore } from "./alongside"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
+import { SURFACE_PREFERENCES, surfacePage, type Surface } from "./app-surface"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -37,6 +40,8 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
     },
   },
+  // The hidden window that draws an HTML file (artifact-capture.ts), which handles it on its own session only.
+  { scheme: "vector-artifact", privileges: { standard: true, corsEnabled: true } },
 ])
 
 let backgroundColor: string | undefined
@@ -50,6 +55,8 @@ let relaunchHandler = () => {
 const titlebarThemes = new WeakMap<BrowserWindow, Partial<TitlebarTheme>>()
 const pinchZoomEnabled = new WeakMap<BrowserWindow, boolean>()
 const windowIDs = new WeakMap<BrowserWindow, string>()
+// The app's second copies (app-surface.ts), by web contents. They are Vector's own pages, but no main window.
+const surfaces = new Set<number>()
 const permissionSessions = new WeakSet<Session>()
 const registry = createWindowRegistry<BrowserWindow>({
   read: () => getStore().get(WINDOW_IDS_KEY),
@@ -67,7 +74,11 @@ export function setRelaunchHandler(handler: () => void) {
   relaunchHandler = handler
 }
 
+const leaving = { now: false }
+export const isAppQuitting = () => leaving.now
+
 export function setAppQuitting(quitting = true) {
+  leaving.now = quitting
   registry.setQuitting(quitting)
 }
 
@@ -133,13 +144,21 @@ export function getPinchZoomEnabled() {
   return getStore().get(PINCH_ZOOM_ENABLED_KEY) === true
 }
 
+/** The size a main window had before it was set beside another app; see alongside.ts. */
+export const alongsideStore: AlongsideStore = {
+  read: (id) => readAlongside(getStore().get(`${ALONGSIDE_KEY}.${id}`)),
+  write: (id, value) =>
+    value ? getStore().set(`${ALONGSIDE_KEY}.${id}`, value) : getStore().delete(`${ALONGSIDE_KEY}.${id}`),
+}
+
 export function getWindowID(win: BrowserWindow) {
   return windowIDs.get(win)
 }
 
 export function getLastFocusedWindow() {
   const focused = BrowserWindow.getFocusedWindow()
-  if (focused && !isComputerOverlay(focused)) return focused
+  // The browser's own window takes no menu command and no vector:// link: the main window behind it does.
+  if (focused && !isComputerOverlay(focused) && !surfaces.has(focused.webContents.id)) return focused
   const win = registry.lastFocused()
   if (!win || win.isDestroyed()) return null
   return win
@@ -191,12 +210,18 @@ export function createMainWindow(id: string = randomUUID()) {
     defaultHeight: 800,
   })
 
+  const before = reopenedBounds(
+    id,
+    { x: state.x, y: state.y, width: state.width, height: state.height },
+    alongsideStore,
+  )
+  const bounds = before ?? state
   const mode = tone()
   const win = new BrowserWindow({
-    x: state.x,
-    y: state.y,
-    width: state.width,
-    height: state.height,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     show: false,
     autoHideMenuBar: true,
     title: "Vector",
@@ -225,12 +250,7 @@ export function createMainWindow(id: string = randomUUID()) {
 
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
-  win.webContents.on("will-navigate", (event, url) => {
-    if (isTrustedRendererUrl(url)) return
-    event.preventDefault()
-    writeLog("window", "blocked renderer navigation", { url }, "warn")
-  })
+  keepOnRenderer(win.webContents)
 
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const { responseHeaders = {} } = details
@@ -239,6 +259,12 @@ export function createMainWindow(id: string = randomUUID()) {
   })
 
   state.manage(win)
+  // The saved state still holds the docked size until the next close, which a crash would skip. It takes sizes from a
+  // normal window only: one that opened maximized or full screen keeps the record for the next launch.
+  if (before && win.isNormal() && !win.isFullScreen()) {
+    state.saveState(win)
+    alongsideStore.write(id, undefined)
+  }
   registerWindow(win, id)
   wireZoom(win)
 
@@ -260,6 +286,47 @@ export function createMainWindow(id: string = randomUUID()) {
   return win
 }
 
+/** A window of its own for one task's browser. It is not a main window: it is never restored and keeps Vector open for nothing. */
+export function createBrowserWindow(route: string) {
+  const win = new BrowserWindow({
+    width: 1100,
+    height: 800,
+    minWidth: 420,
+    minHeight: 320,
+    show: false,
+    autoHideMenuBar: true,
+    title: "Vector",
+    icon: iconPath(),
+    backgroundColor: backgroundColor ?? defaultBackgroundColor(),
+    webPreferences: SURFACE_PREFERENCES,
+  })
+  wireWindowRecovery(win, "browser")
+  wireZoom(win)
+  win.once("ready-to-show", () => win.show())
+  // It closes after the main window it was opened from, so it can be the last one.
+  win.once("closed", () => lastWindow(win))
+  loadSurface(win.webContents, "browser", route)
+  return win
+}
+
+/** Loads a second copy of the app that shows one part of one session, guarded as a main window's page is. */
+export function loadSurface(contents: WebContents, surface: Surface, route: string) {
+  const id = contents.id
+  surfaces.add(id)
+  contents.once("destroyed", () => surfaces.delete(id))
+  keepOnRenderer(contents)
+  void contents.loadURL(rendererPage(surfacePage(surface, route)))
+}
+
+function keepOnRenderer(contents: WebContents) {
+  contents.setWindowOpenHandler(() => ({ action: "deny" }))
+  contents.on("will-navigate", (event, url) => {
+    if (isTrustedRendererUrl(url)) return
+    event.preventDefault()
+    writeLog("window", "blocked renderer navigation", { url: loggedAddress(url) }, "warn")
+  })
+}
+
 function registerWindow(win: BrowserWindow, id: string) {
   windowIDs.set(win, id)
   registry.register(id, win)
@@ -267,19 +334,23 @@ function registerWindow(win: BrowserWindow, id: string) {
   win.on("focus", () => registry.focused(id))
   // Windows never emits before-quit on OS shutdown/logoff, but each window
   // gets session-end before it closes; flag the quit so ids stay persisted.
-  win.on("session-end", () => registry.setQuitting())
+  win.on("session-end", () => setAppQuitting())
   win.on("close", () => {
     writeLog("window", "main window closing", { id })
   })
   win.on("closed", () => {
     writeLog("window", "main window closed", { id })
     registry.closed(id)
-    // Electron sends window-all-closed only once no window at all is left. A hidden helper window (the research
-    // browsers' host, a cloud browser check) must not keep Vector open behind the user's back, so the last main window
-    // closing with only hidden windows left counts as every window closed.
-    const other = BrowserWindow.getAllWindows().filter((item) => item !== win && !item.isDestroyed())
-    if (shouldEmitWindowAllClosed(registry.count(), other)) app.emit("window-all-closed")
+    lastWindow(win)
   })
+}
+
+// Electron sends window-all-closed only once no window at all is left. A hidden helper window (the research browsers'
+// host, a cloud browser check) must not keep Vector open behind the user's back, so the last window the user sees
+// closing with only hidden windows left counts as every window closed.
+function lastWindow(win: BrowserWindow) {
+  const other = BrowserWindow.getAllWindows().filter((item) => item !== win && !item.isDestroyed())
+  if (shouldEmitWindowAllClosed(registry.count(), other)) app.emit("window-all-closed")
 }
 
 function windowStateFile(id: string) {
@@ -333,14 +404,13 @@ export function registerRendererProtocol() {
 }
 
 function loadWindow(win: BrowserWindow, html: string) {
-  const devUrl = process.env.ELECTRON_RENDERER_URL
-  if (devUrl) {
-    const url = new URL(html, devUrl)
-    void win.loadURL(url.toString())
-    return
-  }
+  void win.loadURL(rendererPage(html))
+}
 
-  void win.loadURL(`${rendererProtocol}://${rendererHost}/${html}`)
+function rendererPage(html: string) {
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  if (devUrl) return new URL(html, devUrl).toString()
+  return `${rendererProtocol}://${rendererHost}/${html}`
 }
 
 function wireWindowRecovery(win: BrowserWindow, name: string) {
@@ -350,7 +420,7 @@ function wireWindowRecovery(win: BrowserWindow, name: string) {
     if (win.isDestroyed()) return "<destroyed>"
     const contents = win.webContents
     if (contents.isDestroyed()) return "<destroyed>"
-    return contents.getURL()
+    return loggedAddress(contents.getURL())
   }
 
   const handle = async (button: string | undefined, wait: boolean) => {
@@ -409,7 +479,7 @@ function wireWindowRecovery(win: BrowserWindow, name: string) {
         event,
         errorCode,
         errorDescription,
-        validatedURL,
+        validatedURL: loggedAddress(validatedURL),
         currentURL: currentURL(),
         isMainFrame,
       },
@@ -486,7 +556,7 @@ function allowRendererPermissions(win: BrowserWindow) {
 }
 
 function isMainWebContents(id: number) {
-  return getMainWindows().some((win) => win.webContents.id === id)
+  return surfaces.has(id) || getMainWindows().some((win) => win.webContents.id === id)
 }
 
 export function isTrustedRendererUrl(value?: string) {

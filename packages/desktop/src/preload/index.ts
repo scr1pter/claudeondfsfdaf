@@ -128,6 +128,17 @@ const api: ElectronAPI = {
     liveView: (input) => ipcRenderer.invoke("hosted-live-view", input),
     files: (input) => ipcRenderer.invoke("hosted-files", input),
     open: (input) => ipcRenderer.invoke("hosted-open", input),
+    pane: {
+      open: (input) => ipcRenderer.invoke("hosted-pane-open", input),
+      place: (input) => ipcRenderer.send("hosted-pane-place", input),
+      focus: (id) => ipcRenderer.send("hosted-pane-focus", id),
+      close: (id) => ipcRenderer.send("hosted-pane-close", id),
+      onChange: (callback) => {
+        const handler = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state)
+        ipcRenderer.on("hosted-pane-changed", handler)
+        return () => ipcRenderer.removeListener("hosted-pane-changed", handler)
+      },
+    },
   },
   askHelpAssistant: (input) => ipcRenderer.invoke("help-assistant-ask", input),
   agentTeams: {
@@ -231,6 +242,16 @@ const api: ElectronAPI = {
     permissions: () => ipcRenderer.invoke("computer-permissions"),
     recheck: () => ipcRenderer.invoke("computer-recheck"),
     inputSetup: (action) => ipcRenderer.invoke("computer-input-setup", action),
+    onSetupRequest: (cb) => {
+      const handler = () =>
+        void ipcRenderer.invoke("computer-setup-take").then(
+          (request?: Parameters<typeof cb>[0]) => request && cb(request),
+          () => {},
+        )
+      ipcRenderer.on("computer-setup-request", handler)
+      handler()
+      return () => ipcRenderer.removeListener("computer-setup-request", handler)
+    },
     openPane: (id) => ipcRenderer.invoke("computer-open-pane", id),
     reset: (id) => ipcRenderer.invoke("computer-reset", id),
     apps: (query) => ipcRenderer.invoke("computer-apps", query),
@@ -239,6 +260,7 @@ const api: ElectronAPI = {
     block: (app) => ipcRenderer.invoke("computer-block", { key: app.key, name: app.name }),
     unblock: (key) => ipcRenderer.invoke("computer-unblock", key),
     deleteScreenshots: () => ipcRenderer.invoke("computer-delete-screenshots"),
+    appearance: (skin) => ipcRenderer.invoke("computer-appearance", skin),
   },
   onComputerOpen: (cb) => {
     const handler = (_: unknown, href: string) => cb(href)
@@ -294,6 +316,7 @@ const api: ElectronAPI = {
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   runBrowserAgent: (input) => ipcRenderer.invoke("browser-agent-command", input),
+  readBrowserAgentLogs: (contextId, tabId) => ipcRenderer.invoke("browser-agent-logs", contextId, tabId),
   prepareAgentTask: (root, task) => ipcRenderer.invoke("agent-task-prepare", root, task),
   onBrowserAgentPageEvent: (cb) => {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
@@ -304,6 +327,29 @@ const api: ElectronAPI = {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
+  },
+  browserWindow: {
+    open: (input) => ipcRenderer.invoke("browser-window-open", input),
+    close: (contextId) => ipcRenderer.invoke("browser-window-close", contextId),
+    list: () => ipcRenderer.invoke("browser-window-list"),
+    onChange: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window", handler)
+      return () => ipcRenderer.removeListener("browser-window", handler)
+    },
+    showChat: (href) => ipcRenderer.invoke("browser-window-chat", href),
+    onShow: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window-show", handler)
+      return () => ipcRenderer.removeListener("browser-window-show", handler)
+    },
+    chatCard: (input) => ipcRenderer.invoke("browser-chat-card", input),
+    stepPill: (pill) => ipcRenderer.invoke("browser-step-pill", pill),
+  },
+  browserData: {
+    sites: () => ipcRenderer.invoke("browser-data-sites"),
+    clear: (site) => ipcRenderer.invoke("browser-data-clear", site),
+    remember: (on) => ipcRenderer.invoke("browser-data-remember", on),
   },
   parallelWorkspaces: {
     list: (scope) => ipcRenderer.invoke("parallel-workspaces-list", scope),
@@ -508,6 +554,7 @@ const api: ElectronAPI = {
   },
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  captureArtifact: (input) => ipcRenderer.invoke("artifact-capture", input),
 }
 
 contextBridge.exposeInMainWorld("api", api)

@@ -201,6 +201,7 @@ function fixture(
   count = 1,
   platform: NodeJS.Platform = "darwin",
   preloadPath: string | undefined = "/app/out/preload/computer-overlay.js",
+  skin?: () => Computer.Appearance,
 ) {
   const clock = manualClock()
   const screen = new FakeScreen(Array.from({ length: count }, (_, index) => display(index + 1)))
@@ -230,7 +231,7 @@ function fixture(
       }
     },
   }
-  const overlay = createComputerOverlay({ platform, preloadPath, electron, clock: clock.clock })
+  const overlay = createComputerOverlay({ platform, preloadPath, electron, clock: clock.clock, skin })
   return {
     clock,
     screen,
@@ -742,4 +743,64 @@ describe("computer overlay windows", () => {
     }
     f.overlay.close()
   })
+})
+
+test("a run opens in the look the app chose, keeps it to its end, and the next run takes the new one", async () => {
+  const look: { skin: Computer.Appearance } = { skin: "classic" }
+  const f = fixture(1, "darwin", undefined, () => look.skin)
+  const paused = state({ phase: "paused", pause: "button" })
+  const view = () => f.banner().webContents.messages.at(-1)!.view
+  await f.open()
+  expect(f.banner().url).toBe(ComputerOverlayPage.pageUrl(ComputerOverlayPage.bannerPage()))
+  expect(f.banner().bounds.width).toBe(640)
+  const first = f.banner()
+  look.skin = "signature"
+  await f.finish(f.overlay.update(paused))
+  expect(f.banner()).toBe(first)
+  expect(view()).not.toHaveProperty("hint")
+
+  await f.open(state({ lease: 2 }))
+  expect(f.banner()).not.toBe(first)
+  expect(f.live().map((window) => window.url)).toEqual(
+    [
+      ...(["top", "right", "bottom", "left"] as const).map((edge) =>
+        ComputerOverlayPage.glowStripPage(edge, "signature"),
+      ),
+      ComputerOverlayPage.bannerPage("signature"),
+    ].map(ComputerOverlayPage.pageUrl),
+  )
+  expect(f.banner().bounds).toEqual({ x: 320, y: 32, width: 560, height: 40 })
+  // An ask takes the full width to the left, so Stop stays where it was.
+  await f.finish(f.overlay.update(state({ lease: 2, phase: "asking", ask: ask() })))
+  expect(f.banner().bounds).toEqual({ x: 240, y: 32, width: 640, height: 40 })
+  await f.finish(f.overlay.update({ ...paused, lease: 2 }))
+  expect(f.banner().bounds.width).toBe(560)
+  expect(view()).toMatchObject({ hint: "Resume when you’re done" })
+})
+
+test("a long question makes the Signature banner taller away from the screen's edge, and today's stays one row", async () => {
+  const title = "Vector Hands wants to click “Send message to everyone in the company” in Notes"
+  const asking = state({ phase: "asking", ask: { ...ask(), title } })
+  const classic = fixture()
+  await classic.open(asking)
+  expect(classic.banner().bounds.height).toBe(40)
+
+  const f = fixture(1, "darwin", undefined, () => "signature")
+  await f.open(asking)
+  const view = () => f.banner().webContents.messages.at(-1)!.view
+  const top = f.banner().bounds
+  expect(top).toMatchObject({ x: 240, y: 32, width: 640 })
+  expect(top.height).toBe(ComputerOverlayPage.bannerHeight(asking, 640, "signature"))
+  expect(top.height).toBeGreaterThan(40)
+  expect(view()).not.toHaveProperty("up")
+
+  // At the bottom it grows up, and the page puts the buttons in the last row, where one row has them.
+  f.overlay.step({ x: 500, y: 40 })
+  await f.finish(f.overlay.update(asking))
+  expect(f.banner().bounds).toMatchObject({ height: top.height, y: 800 - 8 - top.height })
+  expect(view()).toMatchObject({ up: true })
+
+  await f.finish(f.overlay.update(state()))
+  expect(f.banner().bounds).toMatchObject({ height: 40, y: 800 - 8 - 40 })
+  expect(view()).not.toHaveProperty("up")
 })

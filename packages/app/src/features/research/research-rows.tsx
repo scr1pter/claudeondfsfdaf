@@ -1,0 +1,411 @@
+import { For, Show, Suspense, createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, type JSX } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
+import type { Part, ToolPart } from "@vectordevai/sdk/v2/client"
+import { useLanguage } from "@/context/language"
+import { useSync } from "@/context/sync"
+import { useSignature } from "@/signature/flag"
+import { planCard } from "./research-model"
+import {
+  count,
+  elapsed,
+  reportSummary,
+  researchTasks,
+  researcherLanes,
+  runGroups,
+  type Lane,
+  type RunGroup,
+  type RunTask,
+} from "./research-view"
+import { ActivityRow, Finished, Note, Orbit, Queued, Stopped } from "./signature-parts"
+import { stoppedHere } from "./use-research-browsers"
+import { useResearchRun } from "./use-research-run"
+
+/**
+ * The chat's rows of a research run in the Signature shell: the plan that started it, a lane for each researcher, the
+ * judge, and one line for them all once the report is written. Every other part, and the old shell, draws `children`.
+ */
+export function ResearchRow(props: { part: Part; children: JSX.Element }) {
+  const signature = useSignature()
+  const tool = createMemo(() => {
+    if (!signature() || props.part.type !== "tool") return undefined
+    if (props.part.tool === "research_plan" || props.part.tool === "task") return props.part
+    return undefined
+  })
+  return (
+    <Show when={tool()} fallback={props.children}>
+      {(part) => (
+        <Show when={part().tool === "task"} fallback={<PlanRow part={part()}>{props.children}</PlanRow>}>
+          <Show when={researchTasks(part()).length > 0} fallback={props.children}>
+            <TaskRows part={part()}>{props.children}</TaskRows>
+          </Show>
+        </Show>
+      )}
+    </Show>
+  )
+}
+
+/** The runs of one session, read from its messages. */
+export function useRunGroups(sessionID: () => string) {
+  const sync = useSync()
+  return createMemo(() =>
+    runGroups(
+      (sync().data.message[sessionID()] ?? []).map((message) => ({
+        parts: sync().data.part[message.id] ?? [],
+        ...(message.role === "assistant" ? { turn: message.parentID } : {}),
+        ...(message.role === "assistant" && message.error
+          ? { ending: message.error.name === "MessageAbortedError" ? ("stopped" as const) : ("failed" as const) }
+          : {}),
+      })),
+      (metadata) => planCard(metadata)?.plan,
+    ),
+  )
+}
+
+/** A run's researchers as lanes. Their own sessions are loaded so their site and their count are known. */
+export function useLanes(group: () => RunGroup | undefined, load: () => boolean = () => true) {
+  const sync = useSync()
+  createEffect(() => {
+    if (!load()) return
+    for (const task of group()?.tasks ?? []) {
+      if (task.kind === "researcher" && task.session) void sync().session.sync(task.session)
+    }
+  })
+  // Reconciled by task, so one researcher's next page does not draw every row again.
+  const [store, setStore] = createStore<{ lanes: Lane[] }>({ lanes: [] })
+  createComputed(() =>
+    setStore(
+      "lanes",
+      reconcile(
+        researcherLanes(group()?.tasks ?? [], (id) => {
+          const messages = sync().data.message[id]
+          const working = sync().data.session_working(id)
+          if (!messages) return working ? { parts: [], working, aborted: false, finished: false } : undefined
+          const last = messages.findLast((message) => message.role === "assistant")
+          return {
+            parts: messages.flatMap((message) => sync().data.part[message.id] ?? []),
+            working,
+            aborted: last?.role === "assistant" && last.error?.name === "MessageAbortedError",
+            finished: last?.role === "assistant" && !last.error && last.time.completed !== undefined,
+          }
+        }),
+        { key: "key" },
+      ),
+    ),
+  )
+  return () => store.lanes
+}
+
+const SETTLE = 10_000
+
+/**
+ * True once a run has been idle for a while. A lead that has ended its turn is woken with what its background
+ * researchers found up to five seconds after the last of them (HOLD in the engine's task/note-window.ts), and right
+ * after a reload no session's status is known, so a run that is idle now has not ended yet.
+ */
+export function useSettled(idle: () => boolean) {
+  const [settled, setSettled] = createSignal(false)
+  createEffect(
+    on(createMemo(idle), (idle) => {
+      setSettled(false)
+      if (!idle) return
+      const timer = setTimeout(() => setSettled(true), SETTLE)
+      onCleanup(() => clearTimeout(timer))
+    }),
+  )
+  return settled
+}
+
+export const atWork = (lane: Lane) => lane.state === "reading" || lane.state === "searching" || lane.state === "queued"
+
+// Nothing to draw. The row's own gap goes with it (signature.css).
+const Folded = () => <div data-vxs-research="folded" hidden />
+
+function PlanRow(props: { part: ToolPart; children: JSX.Element }) {
+  const language = useLanguage()
+  const sync = useSync()
+  const groups = useRunGroups(() => props.part.sessionID)
+  // With no researcher to say it under, the plan's own row says that the run broke.
+  const broke = () => {
+    const group = groups().find((item) => item.planID === props.part.id)
+    if (!group || group.reported || group.tasks.length > 0) return false
+    return group.ending === "failed" && !sync().data.session_working(props.part.sessionID)
+  }
+  const metadata = () => ("metadata" in props.part.state ? (props.part.state.metadata ?? {}) : {})
+  const plan = createMemo(() => planCard(metadata())?.plan)
+  // The card above the message box is the plan while it waits for an answer.
+  const waiting = () =>
+    (props.part.state.status === "running" && !!metadata().card) || props.part.state.status === "pending"
+  const started = () => metadata().approved === true && metadata().answer !== "status"
+  const cancelled = () => props.part.state.status === "completed" && metadata().answer === "cancel"
+  const at = () => (props.part.state.status === "completed" ? props.part.state.time.end : undefined)
+  return (
+    <Show when={!waiting()} fallback={<Folded />}>
+      <Show
+        when={started() && plan()}
+        fallback={
+          <Show when={cancelled()} fallback={props.children}>
+            <Note>{language.t("vxs.research.plan.closed")}</Note>
+          </Show>
+        }
+      >
+        {(plan) => (
+          <div data-vxs-research="rows">
+            <div data-vxs-research="row" title={at() ? new Date(at()!).toLocaleString(language.intl()) : undefined}>
+              <ActivityRow
+                icon="report"
+                name={language.t("vxs.research.plan.title")}
+                detail={[
+                  language.t("vxs.research.row.started"),
+                  plan().depth === "deep" ? "Deep" : "Focused",
+                  language.t(
+                    plan().subquestions.length === 1
+                      ? "vxs.research.row.subquestions.one"
+                      : "vxs.research.row.subquestions.other",
+                    { count: plan().subquestions.length },
+                  ),
+                ].join(" · ")}
+                end={at() ? clock(at()!, language.intl()) : undefined}
+              />
+            </div>
+            <Show when={broke()}>
+              <EndedRow />
+            </Show>
+          </div>
+        )}
+      </Show>
+    </Show>
+  )
+}
+
+function TaskRows(props: { part: ToolPart; children: JSX.Element }) {
+  const groups = useRunGroups(() => props.part.sessionID)
+  const group = createMemo(() => groups().find((item) => item.tasks.some((task) => task.partID === props.part.id)))
+  return (
+    <Show when={group()} fallback={props.children}>
+      {(group) => <RunRows part={props.part} group={group()} />}
+    </Show>
+  )
+}
+
+function RunRows(props: { part: ToolPart; group: RunGroup }) {
+  const language = useLanguage()
+  const sync = useSync()
+  const [open, setOpen] = createSignal(false)
+  const listID = createUniqueId()
+  const here = createMemo(() => props.group.tasks.filter((task) => task.partID === props.part.id))
+  // Its rows fold into the summary once a report was written after it. Work done after the report keeps its own rows.
+  const covered = () => here().every((task) => task.covered)
+  const lanes = useLanes(
+    () => props.group,
+    () => !covered() || open(),
+  )
+  const own = createMemo(() => lanes().filter((lane) => lane.key.startsWith(`${props.part.id}:`)))
+  const summed = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher" && task.covered))
+  const working = () => sync().data.session_working(props.part.sessionID)
+  const judge = createMemo(() => here().find((task) => task.kind === "judge"))
+  const judging = () => judgeState(judge(), working())
+  // The judge reads the report, so it comes after it. The summary says what became of it.
+  const judgeShown = () => !!judge() && (!props.group.reported || judging() === "running")
+  const researchers = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher"))
+  const last = () => !props.group.reported && researchers().at(-1)?.partID === props.part.id
+  const ending = () => (working() ? undefined : props.group.ending)
+  // A Deep plan has a judge at its end. Its row waits under the researchers until it has a session of its own.
+  const live = () => lanes().some(atWork)
+  const settled = useSettled(() => !working() && !live())
+  const expected = () =>
+    last() &&
+    props.group.plan?.depth === "deep" &&
+    !props.group.tasks.some((task) => task.kind === "judge") &&
+    (!settled() || !!ending())
+  const ended = () => last() && ending() === "failed"
+
+  return (
+    <Show
+      when={covered()}
+      fallback={
+        <Show when={own().length > 0 || judgeShown()} fallback={<Folded />}>
+          <div data-vxs-research="rows" data-live={working() || live() ? "" : undefined}>
+            <For each={own()}>{(lane) => <LaneRow lane={lane} />}</For>
+            <Show when={judgeShown()}>
+              <JudgeRow state={judging()} />
+            </Show>
+            <Show when={expected()}>
+              <JudgeRow state={ending() ? "halted" : "waiting"} />
+            </Show>
+            <Show when={ended()}>
+              <EndedRow />
+            </Show>
+          </div>
+        </Show>
+      }
+    >
+      <Show when={summed()[0]?.partID === props.part.id} fallback={<Folded />}>
+        <div data-vxs-research="rows">
+          <button
+            type="button"
+            data-vxs-research="row"
+            aria-expanded={open()}
+            aria-controls={open() ? listID : undefined}
+            title={language.t("vxs.research.row.done.show")}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <Suspense fallback={<SummaryLine group={props.group} detail={count(summed().length, "researcher")} />}>
+              <Summary sessionID={props.part.sessionID} group={props.group} lanes={summed().length} />
+            </Suspense>
+          </button>
+          <Show when={open()}>
+            <div id={listID} data-slot="lanes">
+              <For each={lanes().filter((lane) => summed().some((task) => task.key === lane.key))}>
+                {(lane) => <LaneRow lane={lane} />}
+              </For>
+            </div>
+          </Show>
+        </div>
+      </Show>
+    </Show>
+  )
+}
+
+type JudgeState = "waiting" | "running" | "done" | "halted" | "failed"
+
+function judgeState(task: RunTask | undefined, working: boolean): JudgeState {
+  if (!task || task.status === "failed" || task.status === "stopped") return task?.halted ? "halted" : "failed"
+  if (task.status === "done") return "done"
+  if (task.halted) return "halted"
+  return working ? "running" : "failed"
+}
+
+/** The run broke before its report. What was read is still in Sources. */
+function EndedRow() {
+  const language = useLanguage()
+  return (
+    <div data-vxs-research="row" role="status">
+      <ActivityRow
+        glyph={<Stopped size={12} />}
+        name={language.t("vxs.research.pane.halted")}
+        detail={language.t("vxs.research.pane.failed.text")}
+      />
+    </div>
+  )
+}
+
+function Summary(props: { sessionID: string; group: RunGroup; lanes: number }) {
+  const run = useResearchRun({ sessionID: () => props.sessionID, runID: () => props.group.runID })
+  const detail = () => {
+    const found = run.detail()
+    if (!found) return count(props.lanes, "researcher")
+    return reportSummary({ lanes: props.lanes, sources: found.sources, notes: found.notes })
+  }
+  return <SummaryLine group={props.group} detail={detail()} />
+}
+
+function SummaryLine(props: { group: RunGroup; detail: string }) {
+  const language = useLanguage()
+  const took = () =>
+    props.group.start === undefined || props.group.end === undefined
+      ? undefined
+      : elapsed(props.group.end - props.group.start)
+  return (
+    <ActivityRow
+      glyph={<Finished />}
+      tone="ready"
+      name={language.t("vxs.research.row.done.title")}
+      detail={props.detail}
+      end={took()}
+    />
+  )
+}
+
+function LaneRow(props: { lane: Lane }) {
+  const language = useLanguage()
+  const live = () => props.lane.state === "reading" || props.lane.state === "searching"
+  const over = () => props.lane.state === "stopped" || props.lane.state === "halted" || props.lane.state === "failed"
+  const detail = () => {
+    if (props.lane.state === "halted") return language.t("vxs.research.row.stoppedWithRun")
+    if (props.lane.state === "stopped")
+      return language.t(stoppedHere(props.lane.session) ? "vxs.research.row.stopped" : "vxs.research.row.stopped.other")
+    if (props.lane.state === "done") return props.lane.subquestion
+    return [
+      props.lane.state === "reading" && props.lane.host
+        ? language.t("vxs.research.row.reading", { host: props.lane.host })
+        : props.lane.state === "queued"
+          ? language.t("vxs.research.row.queued")
+          : props.lane.state === "failed"
+            ? language.t("vxs.research.row.failed")
+            : language.t("vxs.research.row.searching"),
+      props.lane.subquestion,
+    ].join(" · ")
+  }
+  const sources = () => {
+    if (props.lane.sources === 0) return undefined
+    return language.t(props.lane.sources === 1 ? "vxs.research.report.sources.one" : "vxs.research.report.sources.other", {
+      count: props.lane.sources,
+    })
+  }
+  return (
+    <div data-vxs-research="row" data-state={props.lane.state}>
+      <ActivityRow
+        glyph={
+          <Show
+            when={live()}
+            fallback={
+              <Show when={props.lane.state === "done"} fallback={over() ? <Stopped size={12} /> : <Queued />}>
+                <Finished />
+              </Show>
+            }
+          >
+            <Orbit size={12} />
+          </Show>
+        }
+        tone={live() ? "running" : props.lane.state === "done" ? "ready" : undefined}
+        name={props.lane.name}
+        detail={detail()}
+        end={sources()}
+      />
+    </div>
+  )
+}
+
+function JudgeRow(props: { state: JudgeState }) {
+  const language = useLanguage()
+  return (
+    <div data-vxs-research="row">
+      <ActivityRow
+        glyph={
+          props.state === "running" ? (
+            <Orbit size={12} />
+          ) : props.state === "done" ? (
+            <Finished />
+          ) : props.state === "halted" || props.state === "failed" ? (
+            <Stopped size={12} />
+          ) : (
+            <Queued />
+          )
+        }
+        tone={props.state === "running" ? "running" : props.state === "done" ? "ready" : undefined}
+        name={language.t("vxs.research.row.judge")}
+        detail={language.t(
+          props.state === "running"
+            ? "vxs.research.row.judge.running"
+            : props.state === "done"
+              ? "vxs.research.row.judge.done"
+              : props.state === "halted"
+                ? "vxs.research.row.stoppedWithRun"
+                : props.state === "failed"
+                  ? "vxs.research.row.failed"
+                  : "vxs.research.row.judge.waiting",
+        )}
+      />
+    </div>
+  )
+}
+
+/** "11:14". The row's tooltip has the whole date and time. */
+function clock(at: number, locale: string) {
+  return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" })
+    .formatToParts(at)
+    .filter((part) => part.type !== "dayPeriod")
+    .map((part) => part.value)
+    .join("")
+    .trim()
+}

@@ -1,0 +1,178 @@
+// Settings, GitHub and Playbooks (U39B): every step's buttons reach the same desktop calls and engine routes as today.
+// The desktop bridge is a fake (signature-scenarios/settings-github.ts); nothing here reaches GitHub. F9 opens Settings.
+// Needs a development server. Run: bunx playwright test e2e/signature/settings-github.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, { type GithubStep } from "../tools/signature-scenarios/settings-github"
+import { seedSignature } from "./flag"
+
+async function open(
+  page: Page,
+  input: {
+    settings?: "github" | "playbooks"
+    step?: GithubStep
+    working?: boolean
+    width?: number
+    sidebar?: number
+  } = {},
+) {
+  const setup = scenario({ settings: input.settings ?? "github", github: input.step, working: input.working })
+  await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: true,
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator("[data-vxs-sidebar]").waitFor()
+  await page.keyboard.press("F9")
+  await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
+}
+
+const root = (page: Page) => page.locator('[data-vxs-settings="root"]')
+const button = (page: Page, name: string) => root(page).getByRole("button", { name, exact: true })
+const calls = (page: Page, name: string) =>
+  page.evaluate(
+    (name) =>
+      (window as unknown as { githubCalls: { name: string; input: unknown }[] }).githubCalls
+        .filter((call) => call.name === name)
+        .map((call) => call.input),
+    name,
+  )
+
+test("bound repository: unbind asks first, then unbinds that binding", async ({ page }) => {
+  await open(page)
+  await button(page, "Unbind").click()
+  await button(page, "Keep binding").click()
+  expect(await calls(page, "unbind")).toHaveLength(0)
+  await button(page, "Unbind").click()
+  await button(page, "Confirm unbind").click()
+  await expect.poll(async () => (await calls(page, "unbind")).length).toBe(1)
+  expect((await calls(page, "unbind"))[0]).toMatchObject({ repositoryId: "1", authorityId: "authority-binding" })
+  // The reload starts the proposals over instead of losing them.
+  await expect(root(page).getByText("3 proposals returned from runs")).toBeVisible()
+})
+
+test("Brain proposals are read on open and imported only on the button", async ({ page }) => {
+  await open(page)
+  await expect(root(page).getByText("3 proposals returned from runs")).toBeVisible()
+  expect(await calls(page, "importReturned")).toHaveLength(0)
+  await button(page, "Preview").click()
+  await expect(root(page).getByText("Snapshot tests live next to each component").first()).toBeVisible()
+  // What the rows leave out is in the exact file under them.
+  await expect(root(page).getByLabel("Exact returned file")).toContainText("bun lint --fix")
+  await button(page, "Import as proposals").click()
+  await expect.poll(async () => (await calls(page, "importReturned")).length).toBe(1)
+  expect((await calls(page, "importReturned"))[0]).toEqual({ previewId: "returned", approvedSha256: "f".repeat(64) })
+})
+
+test("a run without proposals is silent on open and says so when asked", async ({ page }) => {
+  await open(page)
+  await expect(root(page).getByText("3 proposals returned from runs")).toBeVisible()
+  await expect(root(page).getByRole("alert")).toHaveCount(0)
+  await button(page, "Show proposals returned by Update the docs index · PR #2171").click()
+  await expect(root(page).getByRole("alert")).toContainText("Could not preview returned Brain proposals.")
+})
+
+test("a run with Brain starts only after its exact content is approved", async ({ page }) => {
+  await open(page)
+  await button(page, "Run in GitHub").click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("textbox", { name: "What should Vector do?" })).toBeFocused()
+  const start = dialog.getByRole("button", { name: "Start run" })
+  await expect(start).toBeDisabled()
+  await dialog.getByRole("textbox", { name: "What should Vector do?" }).fill("Fix the flaky test")
+  await expect(start).toBeEnabled()
+  await dialog.getByText("Include repository Brain for this run").click()
+  await expect(start).toBeDisabled()
+  await dialog.getByRole("button", { name: "Preview Brain" }).click()
+  await dialog.getByText("I approve this exact Brain content").click()
+  await start.click()
+  await expect(dialog.getByText("Run dispatched.")).toBeVisible()
+  expect(await calls(page, "run")).toHaveLength(1)
+  expect((await calls(page, "run"))[0]).toMatchObject({
+    prompt: "Fix the flaky test",
+    brain: { previewId: "brain", approvedSha256: "a".repeat(64) },
+  })
+  await dialog.getByRole("button", { name: "Done" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(button(page, "Run in GitHub")).toBeFocused()
+})
+
+test("an unbound repository binds", async ({ page }) => {
+  await open(page, { step: "bind" })
+  await button(page, "Bind repository").click()
+  await expect.poll(async () => (await calls(page, "bind")).length).toBe(1)
+  expect((await calls(page, "bind"))[0]).toMatchObject({ expectedRepositoryId: "1", authorityId: "authority" })
+})
+
+test("a repository without a workflow previews it, then opens the pull request", async ({ page }) => {
+  await open(page, { step: "workflow" })
+  expect(await calls(page, "setup")).toHaveLength(0)
+  await root(page).getByRole("textbox", { name: "Provider/model" }).fill("company/coder-large")
+  await root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" }).fill("COMPANY_API_KEY")
+  await button(page, "Preview workflow").click()
+  await expect(root(page).getByRole("heading", { name: ".github/workflows/vector.yml" })).toBeVisible()
+  await button(page, "Open setup pull request").click()
+  await expect.poll(async () => (await calls(page, "setup")).length).toBe(1)
+  await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toBeVisible()
+})
+
+test("a repository waiting for its binding can still change its setup", async ({ page }) => {
+  await open(page, { step: "bind" })
+  await button(page, "Workflow options").click()
+  await page.getByRole("menuitem", { name: "Change setup" }).click()
+  await expect(root(page).getByRole("heading", { name: "Workflow setup" })).toBeVisible()
+  await expect(button(page, "Preview workflow")).toBeVisible()
+})
+
+test("signed out, the page offers the sign-in", async ({ page }) => {
+  await open(page, { step: "signin" })
+  await button(page, "Sign in to GitHub").click()
+  await expect(root(page).getByText("Approve GitHub access to set up this repository's workflow.")).toBeVisible()
+})
+
+test("turning workflows off during work asks first", async ({ page }) => {
+  const saves: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && request.url().includes("/config")) saves.push(request.url())
+  })
+  await open(page, { settings: "playbooks", working: true })
+  const toggle = root(page).getByRole("switch", { name: "Workflows" })
+  await toggle.press("Space")
+  const dialog = page.getByRole("alertdialog")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  expect(saves).toHaveLength(0)
+  await toggle.press("Space")
+  await dialog.getByRole("button", { name: "Save anyway" }).click()
+  await expect.poll(() => saves.length).toBeGreaterThan(0)
+})
+
+test("a Playbook installs, and Connected tools has its row", async ({ page }) => {
+  await open(page, { settings: "playbooks" })
+  const request = page.waitForRequest((request) => request.url().includes("/playbooks/install"))
+  await button(page, "Install Flaky test hunt").click()
+  await request
+  await expect(root(page).getByText("14 tools")).toBeVisible()
+})
+
+for (const sidebar of [228, 460]) {
+  test(`both pages fit with the sidebar at ${sidebar} px`, async ({ page }) => {
+    for (const settings of ["github", "playbooks"] as const) {
+      await open(page, { settings, sidebar, width: 1280 })
+      // Nothing reaches past the page's column, whether or not anything would scroll to show it.
+      const overflow = await root(page).evaluate((node) => {
+        const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
+        return [...node.querySelectorAll('[data-part="column"] *')]
+          .filter((item) => !item.closest("pre") && item.getBoundingClientRect().right > column.right + 1)
+          .map((item) => item.getAttribute("data-part") ?? item.tagName)
+      })
+      expect(overflow).toEqual([])
+      await page.screenshot({ path: test.info().outputPath(`${settings}-${sidebar}.png`) })
+    }
+  })
+}

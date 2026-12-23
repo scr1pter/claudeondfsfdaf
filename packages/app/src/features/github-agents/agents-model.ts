@@ -21,6 +21,8 @@ export type AgentRun = {
   runUrl?: string
   event: string
   source: string
+  /** What the run was about. No desktop sends it yet; a run without one is named by its purpose. */
+  title?: string
   purpose: "task" | "review" | "scheduled"
   startedAt: number
   endedAt?: number

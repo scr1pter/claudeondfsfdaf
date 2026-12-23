@@ -89,6 +89,17 @@ describe("cardModel", () => {
     expect(flags({ phase: "done" })).toEqual({ takeOver: false, resume: false })
   })
 
+  test("the mouse and keyboard check takes the place of Resume until it has passed", () => {
+    const flags = (patch: Partial<Computer.ComputerState>) => {
+      const card = cardModel(state({ phase: "paused", pause: "locked", ...patch }), ROOT)
+      return card?.kind === "holder" ? { resume: card.resume, checkInput: card.checkInput } : undefined
+    }
+    expect(flags({ problem: "input_check" })).toEqual({ resume: false, checkInput: true })
+    expect(flags({ problem: "helper_restart" })).toEqual({ resume: true, checkInput: false })
+    expect(flags({})).toEqual({ resume: true, checkInput: false })
+    expect(flags({ phase: "working", problem: "input_check" })).toEqual({ resume: false, checkInput: false })
+  })
+
   test("a pointer wait offers Stop but never Resume, and every other pause reason offers both", () => {
     const pointer = cardModel(
       state({

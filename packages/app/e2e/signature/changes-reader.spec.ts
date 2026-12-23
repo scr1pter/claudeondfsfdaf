@@ -1,0 +1,211 @@
+// The Changes reader (U18): under the Signature shell, one line of context, the board's fold bars, columns and file
+// chip; with the flag off, today's reader. The diff is drawn in a shadow root, which the gate's text comparison does
+// not enter, so its words are read here line by line.
+// Run: bunx playwright test e2e/signature/changes-reader.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
+import { installScenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
+
+const slot = (page: Page, name: string) => page.locator(`[data-slot="session-review-v2-${name}"]`)
+const folds = (page: Page) => slot(page, "fold-text")
+const line = (page: Page, text: string) => page.locator("[data-line]", { hasText: text })
+const chip = (page: Page) => page.getByRole("tab", { name: "ai-review.ts" })
+
+async function open(page: Page, on: boolean, tail?: number) {
+  const setup = scenario({ tail })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on,
+    storage: { ...setup.storage, "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }) },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  if (on) await page.locator('[data-vxs-tool="changes"]').click()
+  if (!on) await page.getByRole("button", { name: "Toggle review" }).click()
+  await read(page)
+}
+
+async function read(page: Page) {
+  const row = slot(page, "file-row").filter({ hasText: "ai-review.ts" })
+  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click()
+  await slot(page, "snippet").click()
+  await expect(line(page, "const verified = ctx.verify.get(raw.id)")).toBeVisible()
+}
+
+const toTop = (page: Page) => slot(page, "diff-scroll").evaluate((node) => node.scrollTo(0, 0))
+
+/** Every row of the diff as it reads: the number beside it and its words. */
+function rows(page: Page) {
+  return page.locator(".vector-review-diff [data-code]").evaluate((code) => {
+    const numbers = [...code.querySelectorAll("[data-gutter] [data-column-number]")]
+    return [...code.querySelectorAll("[data-content] [data-line]")].map((row, index) => {
+      const kind = row.getAttribute("data-line-type")
+      const sign = kind === "change-addition" ? "+" : kind === "change-deletion" ? "−" : " "
+      return `${numbers[index]?.textContent ?? ""} ${sign} ${row.textContent?.replace(/\n$/, "")}`
+    })
+  })
+}
+
+test("flag on: the diff reads line by line as the board's", async ({ page }) => {
+  await open(page, true)
+  await expect(folds(page)).toHaveText(["141 unmodified lines", "38 unmodified lines"])
+  expect(await rows(page)).toEqual([
+    "142     const verified = ctx.verify.get(raw.id)",
+    '143 −   const evidence = verified ? "checked" : "missing"',
+    "143 +   const evidence = !verified",
+    '144 +     ? "missing"',
+    "145 +     : verified.at < ctx.head.committedAt",
+    '146 +       ? "stale"',
+    '147 +       : "checked"',
+    "148     return {",
+    "149       id: raw.id,",
+    "150       severity: raw.severity,",
+    "151 +     evidence,",
+    "152 +     evidenceAt: verified?.at,",
+    "153       title: raw.title,",
+    "192   export function summarize(findings: Finding[]) {",
+    "187 −   const checked = findings.filter((f) => f.verified).length",
+    '193 +   const checked = findings.filter((f) => f.evidence === "checked").length',
+    '194 +   const stale = findings.filter((f) => f.evidence === "stale").length',
+    "195     return { checked, stale, total: findings.length }",
+  ])
+  await expect(page.locator('[data-comment-id="cmt_line_145"]')).toContainText(
+    "Compare with the head commit time, not the branch’s first commit.",
+  )
+  await expect(slot(page, "next-label")).toHaveText("Next in Changes")
+})
+
+// The bars are slotted in the order they are drawn, not the order they stand: each is found by its words.
+const bar = (page: Page, count: number) => slot(page, "fold").filter({ hasText: `${count} unmodified lines` })
+
+test("flag on: a fold bar opens on both sides, by mouse and by keyboard", async ({ page }) => {
+  await open(page, true)
+  await expect(bar(page, 141)).toHaveAttribute("title", "Show lines 1–20, 122–141")
+  await bar(page, 141).click()
+  // The diff draws only what is near the view: read its top, then each place again.
+  await toTop(page)
+  await expect(bar(page, 101)).toBeVisible()
+  await expect.poll(async () => (await rows(page)).filter((row) => /^(1|20|122|141) /.test(row)).length).toBe(4)
+
+  // The last bar hides less than one click opens: it opens whole and goes.
+  await bar(page, 38).focus()
+  await page.keyboard.press("Enter")
+  await expect(folds(page)).toHaveText(["101 unmodified lines"])
+
+  // The keyboard stays on a bar that is drawn again.
+  await toTop(page)
+  await bar(page, 101).focus()
+  await page.keyboard.press("Space")
+  await expect(bar(page, 61)).toBeFocused()
+})
+
+test("flag on: Show full file, the change keys and the file keys", async ({ page }) => {
+  await open(page, true)
+  await page.getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitemcheckbox", { name: "Show full file" }).click()
+  await expect(folds(page)).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await toTop(page)
+  await expect.poll(async () => (await rows(page))[0]).toMatch(/^1 /)
+
+  // A key may page through the file on the way to a change: wait for the change itself, a row of which then
+  // stands near the top of the view.
+  const seek = async (key: string, words: string) => {
+    await page.keyboard.press(key)
+    await expect
+      .poll(async () => {
+        const row = await line(page, words).first().boundingBox({ timeout: 100 }).catch(() => null)
+        const view = await slot(page, "diff-scroll").boundingBox()
+        return !!row && !!view && row.y >= view.y && row.y < view.y + 120
+      })
+      .toBe(true)
+  }
+  await seek("]", "const evidence = verified")
+  await seek("]", "evidenceAt: verified?.at,")
+  await seek("[", "const evidence = verified")
+
+  await expect(slot(page, "file-position")).toHaveAttribute("aria-label", "File 1 of 6")
+  await page.keyboard.press(">")
+  await expect(slot(page, "file-name").last()).toHaveText("pull-requests.tsx")
+  await page.keyboard.press("<")
+  await expect(slot(page, "file-position")).toHaveText("1/6")
+})
+
+test("flag on: a comment on a line that shows only after unfolding stays in sight", async ({ page }) => {
+  await open(page, true)
+  await bar(page, 38).click()
+  await expect(folds(page)).toHaveText(["141 unmodified lines"])
+  await page.locator('[data-column-number="170"]').click()
+  await page.getByPlaceholder("Add context for this change").fill("Keep this line.")
+  await page.locator('[data-component="button-v2"]', { hasText: "Comment" }).click()
+  await expect(page.locator('[data-slot="line-comment-v2-text"]', { hasText: "Keep this line." })).toBeVisible()
+
+  // Read again, the reader folds as before, but not over a comment.
+  await slot(page, "back").click()
+  await read(page)
+  await expect(page.locator('[data-slot="line-comment-v2-text"]', { hasText: "Keep this line." })).toBeAttached()
+  await expect(page.locator('[data-column-number="170"]')).toBeAttached()
+})
+
+test("flag on: the open file has a chip beside Changes", async ({ page }) => {
+  await open(page, true)
+  await expect(chip(page)).toBeVisible()
+  await expect(chip(page)).toHaveAttribute("aria-current", "page")
+  await page.getByRole("button", { name: "Close ai-review.ts" }).click()
+  await expect(slot(page, "list")).toBeVisible()
+  await expect(chip(page)).toHaveCount(0)
+
+  await read(page)
+  await page.getByRole("tab", { name: /^Changes/ }).click()
+  await expect(slot(page, "list")).toBeVisible()
+  await expect(chip(page)).toHaveCount(0)
+})
+
+test("flag on: walking the strip with arrows keeps the reader open", async ({ page }) => {
+  await open(page, true)
+  await page.getByRole("tab", { name: /^Changes/ }).focus()
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ArrowLeft")
+  await expect(chip(page)).toBeVisible()
+  await expect(slot(page, "diff-scroll")).toBeVisible()
+})
+
+// The board's file ends one line after its last change, so this one reads a longer copy of it.
+test("flag on: the bar after the last change opens what its tooltip says", async ({ page }) => {
+  await open(page, true, 60)
+  const toEnd = () => slot(page, "diff-scroll").evaluate((node) => node.scrollTo(0, node.scrollHeight))
+  await toEnd()
+  await expect(bar(page, 60)).toHaveAttribute("title", "Show lines 196–235")
+  await bar(page, 60).click()
+  await toEnd()
+  await bar(page, 20).click()
+  await expect(bar(page, 20)).toHaveCount(0)
+  await toEnd()
+  await expect.poll(async () => (await rows(page)).at(-1)?.startsWith("255 ")).toBe(true)
+})
+
+test("flag on: Open in editor shows the file in a tab of its own", async ({ page }) => {
+  await open(page, true)
+  await page.getByRole("button", { name: "Open in editor" }).click()
+  await expect(page.locator('[data-component="file"], [data-mode]').filter({ hasText: AI_REVIEW }).first()).toBeVisible()
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})
+
+test("flag on: the mode control has the board's tooltip and menu width", async ({ page }) => {
+  await open(page, true)
+  await slot(page, "back").click()
+  await expect(slot(page, "summary-label")).toHaveAttribute("title", "Choose which changes to show")
+  await page.locator(".session-review-v2-mode").click()
+  await expect.poll(async () => (await page.locator('[data-slot="select-v2-content"]').boundingBox())?.width).toBe(220)
+})
+
+test("flag off: today's reader keeps four lines of context, its own bars and no chip", async ({ page }) => {
+  await open(page, false)
+  await expect(page.locator("[data-unmodified-lines]").first()).toHaveText("138 unmodified lines")
+  await expect(slot(page, "fold")).toHaveCount(0)
+  await expect(slot(page, "file-position")).not.toHaveAttribute("aria-label")
+  await expect(page.getByRole("button", { name: "Close ai-review.ts" })).toHaveCount(0)
+})
