@@ -44,7 +44,6 @@ async function open(
   return setup
 }
 
-/** Home is a new session. */
 const root = (page: Page) => page.locator('[data-vxs-auto="root"]')
 const card = (page: Page, id: string) => page.locator(`[data-automation="${id}"]`)
 const button = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true })
