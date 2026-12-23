@@ -46,7 +46,8 @@ export function SignatureCommandDock(props: {
   // The dock's first button takes the focus when the dock appears, so the keyboard can answer at once (FRAME 7.1.2).
   // SignatureAsk, around it, gives the focus back to the message box.
   onMount(() => {
-    if (focusFree()) root?.querySelector("button")?.focus({ preventScroll: true })
+    const first = root?.querySelector("button")
+    if (focusFree(first)) first?.focus({ preventScroll: true })
   })
   return (
     <section

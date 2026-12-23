@@ -34,9 +34,12 @@ import { useLanguage } from "@/context/language"
 /** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
 const WAIT_MS = 700
 
+/** Two presses this close, in pixels, are on one spot. */
+const SPOT = 8
+
 /** The buttons that answer an ask. "Deny" for an ask to use the computer works at once, as it has all along. */
 const ANSWERS = {
-  // The second is a research plan's.
+  // The second is for the redesigned card of a research plan (U33).
   question: '[data-slot="question-footer"] button, [data-slot="actions"] button',
   permission: '[data-slot="actions"] button, [data-slot="permission-footer-actions"] button',
   computer: '[data-slot="permission-footer-actions"] button:not(:first-child)',
@@ -46,8 +49,9 @@ const ANSWERS = {
  * Around every ask, so that none is answered by accident. A click, an Enter or an Escape that was meant for something
  * else lands on whatever has just appeared under it, so an ask takes no answer for its first moment. That moment
  * starts again when the ask moves (the docks stand on the bottom edge, so when one below goes the ask slides under the
- * pointer), when a question turns its page, and, for the keys, when the person comes back to the window. A key held
- * down never answers, and a letter typed at an ask goes to the message box. Each ask has a guard of its own.
+ * pointer), when a question turns its page, and, for the keys, when the person comes back to the window. The second
+ * press of a double click on a menu that lay over the ask does not count either. A key held down never answers, and a
+ * letter typed at an ask goes to the message box. Each ask has a guard of its own.
  */
 export function SignatureAsk(props: {
   kind: keyof typeof ANSWERS
@@ -65,6 +69,8 @@ export function SignatureAsk(props: {
   let held = false
   let answer: HTMLButtonElement | undefined
   let place: number[] | undefined
+  // The last press on something else: a menu over the ask that closes with it leaves an answer on that spot.
+  let other: { x: number; y: number; time: number } | undefined
 
   const wait = () => {
     setArmed(false)
@@ -74,9 +80,12 @@ export function SignatureAsk(props: {
   const settle = () => {
     const rect = root.firstElementChild?.getBoundingClientRect()
     if (!rect) return
+    const next = [rect.left, rect.right, rect.bottom]
     const last = place
-    place = [rect.left, rect.right, rect.bottom]
-    if (last && place.some((edge, index) => Math.abs(edge - last[index]!) >= 1)) wait()
+    // Measured from where it last stood still, so that a slow slide counts too.
+    if (last && next.every((edge, index) => Math.abs(edge - last[index]!) < 1)) return
+    place = next
+    if (last) wait()
   }
   const keys = () => armed() && performance.now() - back >= WAIT_MS
   const editor = () =>
@@ -108,7 +117,12 @@ export function SignatureAsk(props: {
   }
   const onPress = (event: PointerEvent) => {
     settle()
-    if (answers(event)) early = !armed()
+    if (!answers(event)) return
+    const twice =
+      !!other &&
+      performance.now() - other.time < WAIT_MS &&
+      Math.hypot(event.clientX - other.x, event.clientY - other.y) < SPOT
+    early = !armed() || twice
   }
   const onClick = (event: MouseEvent) => {
     if (!(event.target instanceof Element) || !answers(event)) return
@@ -123,6 +137,17 @@ export function SignatureAsk(props: {
   wait()
   createEffect(on(() => props.page, wait, { defer: true }))
   makeEventListener(window, "focus", () => (back = performance.now()))
+  makeEventListener(
+    window,
+    "pointerdown",
+    (event) => {
+      if (event.target instanceof Node && root.contains(event.target)) return
+      other = { x: event.clientX, y: event.clientY, time: performance.now() }
+    },
+    { capture: true },
+  )
+  // Let go somewhere else, an early press is over: no click comes of it.
+  makeEventListener(window, "pointerup", (event) => !answers(event) && (early = false), { capture: true })
   onMount(() => {
     // Before anything inside hears of it, Solid's own handlers included.
     root.addEventListener("keydown", onKey, true)
@@ -130,15 +155,20 @@ export function SignatureAsk(props: {
     root.addEventListener("click", onClick, true)
     root.addEventListener("focusin", () => (held = true))
     root.addEventListener("focusout", (event) => {
-      // A pressed button that turns disabled drops the focus: that is not the person leaving.
-      if (!(event.target instanceof HTMLButtonElement && event.target.disabled)) held = false
+      // While an answer is sent, the button or the field it came from is disabled and drops the focus: that is not
+      // the person leaving.
+      if (!(event.target instanceof Element && event.target.matches(":disabled"))) held = false
     })
     // Whatever moves the ask, one of the boxes it stands in changes its size.
     const size = new ResizeObserver(settle)
     for (let box = root.parentElement; box; box = box.parentElement) size.observe(box)
-    // An answer that could not be sent turns the buttons on again: the one that was pressed takes its focus back.
+    // An answer that could not be sent turns the buttons on again: the one that was pressed takes its focus back. One
+    // that was sent does so too, until the ask goes, so the wait keeps a second one from following it.
     const failed = new MutationObserver(() => {
-      if (held && answer?.isConnected && !answer.disabled && document.activeElement === document.body) answer.focus()
+      if (!answer?.isConnected || answer.disabled) return
+      wait()
+      if (held && document.activeElement === document.body) answer.focus()
+      answer = undefined
     })
     failed.observe(root, { subtree: true, attributeFilter: ["disabled"] })
     onCleanup(() => {
@@ -161,8 +191,17 @@ export function SignatureAsk(props: {
   )
 }
 
-/** Someone with a draft in a field, inside a dialog or a menu, or answering another ask keeps the focus. */
-export function focusFree() {
+/**
+ * Whether an ask that comes up may take the focus to its first button. Not from someone with a draft in a field,
+ * inside a dialog or a menu, or answering another ask, and not while that button is out of sight, as it is beside the
+ * Codespace: there an Enter would answer what nobody sees.
+ */
+export function focusFree(button: Element | null | undefined) {
+  const rect = button?.getBoundingClientRect()
+  if (!rect) return false
+  const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  // While the app starts, its splash screen lies over everything.
+  if (!button?.contains(top) && !top?.closest("#vector-launch")) return false
   const active = document.activeElement
   if (active?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]')) return false
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return false
@@ -207,17 +246,21 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
       return props.request
     },
     onSubmit: () => props.onSubmit(),
-    focusFirst: focusFree,
+    focusFirst: () => focusFree(root?.querySelector('[data-slot="question-option"]')),
   })
   const store = dock.store
   const textID = createUniqueId()
   const role = () => (dock.multi() ? "checkbox" : "radio")
   const placeholder = () => language.t("ui.question.custom.placeholder")
+  let root: HTMLElement | undefined
   let field: HTMLTextAreaElement | undefined
   return (
     <SignatureAsk kind="question" page={store.tab}>
       <section
-        ref={dock.setRoot}
+        ref={(el) => {
+          root = el
+          dock.setRoot(el)
+        }}
         data-component="session-question-dock"
         data-vxs-composer="question"
         data-vxs-dock=""
@@ -391,8 +434,8 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
   // The first button takes the focus (FRAME 7.1.2). An ask to use the computer never does: it may come up while Vector
   // is typing into another app.
   onMount(() => {
-    if (computer || !focusFree()) return
-    root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button')?.focus({ preventScroll: true })
+    const first = root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button')
+    if (!computer && focusFree(first)) first?.focus({ preventScroll: true })
   })
   return (
     <SignatureAsk kind={computer ? "computer" : "permission"}>
