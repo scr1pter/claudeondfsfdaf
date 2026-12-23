@@ -124,13 +124,10 @@ export function messageOf(error: unknown) {
 
 // GitHub's device flow: show a one-time code, open github.com/login/device, and wait for the user to approve it.
 // Leaving mid-flow cancels the poll in the main process.
-export function GithubDeviceSignIn(props: {
-  intro: string
+export function createGithubSignIn(props: {
   autoStart?: boolean
   workflow?: boolean // also ask for GitHub's workflow permission
-  closeLabel?: string
   onConnected: (login?: string) => void
-  onClose: () => void
 }) {
   const auth = githubApi()?.auth
   const [deviceCode, setDeviceCode] = createSignal<GithubDeviceCode>()
@@ -200,6 +197,19 @@ export function GithubDeviceSignIn(props: {
   onMount(() => {
     if (props.autoStart) void startAuth()
   })
+
+  return { deviceCode, authError, starting, startAuth, copied, copyCode, openVerification }
+}
+
+export function GithubDeviceSignIn(props: {
+  intro: string
+  autoStart?: boolean
+  workflow?: boolean
+  closeLabel?: string
+  onConnected: (login?: string) => void
+  onClose: () => void
+}) {
+  const { deviceCode, authError, starting, startAuth, copied, copyCode, openVerification } = createGithubSignIn(props)
 
   return (
     <Show

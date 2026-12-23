@@ -1,0 +1,162 @@
+// What the session dialogs share (SessionTools board): the panel, its labels and fields, and the radio rows. The panel
+// opens through today's dialog stack (useDialog().show), so Escape, the scrim, the Browser view that steps aside and
+// one dialog at a time all work as before; only the looks are the Signature recipe's.
+import { Dialog } from "@kobalte/core/dialog"
+import { useDialog } from "@vectordevai/ui/context/dialog"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
+import { onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
+import { useLanguage } from "@/context/language"
+
+/** Where the focus goes when what opened the dialog is gone: a menu row closes with its menu. */
+const OPENER = '[data-vxs-part="session-menu-trigger"]'
+
+export function SessionDialog(
+  props: ParentProps<{
+    name: string
+    width: number
+    /** Share of the window the panel may fill. Default 80%. */
+    maxHeight?: string
+    title?: JSX.Element
+    description?: JSX.Element
+    alert?: boolean
+    /** True once the dialog's own data is on show. */
+    ready?: boolean
+    /** Takes the focus on opening. Without it the panel does, or in an alert its first button. */
+    initialFocus?: () => HTMLElement | undefined
+  }>,
+) {
+  const language = useLanguage()
+  const before = document.activeElement
+  let panel: HTMLElement | undefined
+  onCleanup(() =>
+    // After Kobalte's own restore, which knows only a trigger and leaves the focus on the page.
+    setTimeout(() => {
+      if (document.activeElement && document.activeElement !== document.body) return
+      const target =
+        before instanceof HTMLElement && before !== document.body && before.isConnected && !before.closest('[role="menu"]')
+          ? before
+          : document.querySelector<HTMLElement>(OPENER)
+      target?.focus({ preventScroll: true })
+    }),
+  )
+  return (
+    <Dialog.Content
+      ref={(el: HTMLElement) => (panel = el)}
+      data-vxs="dialog"
+      data-vxs-session-dialog={props.name}
+      data-ready={props.ready === false ? undefined : ""}
+      role={props.alert ? "alertdialog" : "dialog"}
+      style={{ width: `${props.width}px`, ...(props.maxHeight ? { "max-height": props.maxHeight } : {}) }}
+      onOpenAutoFocus={(event) => {
+        if (props.alert) return
+        event.preventDefault()
+        const target = props.initialFocus?.() ?? panel
+        target?.focus()
+        if (target instanceof HTMLInputElement) target.select()
+      }}
+    >
+      <Show when={props.title}>
+        <VxsDialogHeader
+          title={props.title}
+          description={props.description}
+          closeLabel={language.t("vxs.dialogs.close")}
+          closeTitle={language.t("vxs.dialogs.close")}
+        />
+      </Show>
+      {props.children}
+    </Dialog.Content>
+  )
+}
+
+/** The dialogs' quiet footer button: Cancel, Close or Back. */
+export function CloseButton(props: ParentProps<{ onClick?: () => void; disabled?: boolean }>) {
+  const dialog = useDialog()
+  return (
+    <VxsButton kind="ghost" disabled={props.disabled} onClick={() => (props.onClick ?? dialog.close)()}>
+      {props.children}
+    </VxsButton>
+  )
+}
+
+/** A 28 px field, or a text area, with the label above it. `hideLabel` keeps the label for screen readers only. */
+export function LabelledField(
+  props: Omit<ComponentProps<"input">, "onInput" | "id"> & {
+    id: string
+    label: string
+    hideLabel?: boolean
+    mono?: boolean
+    onValue?: (value: string) => void
+  },
+) {
+  const [local, input] = splitProps(props, ["label", "hideLabel", "mono", "onValue"])
+  return (
+    <div>
+      <label for={props.id} data-part={local.hideLabel ? "hidden-label" : "label"}>
+        {local.label}
+      </label>
+      <input
+        autocomplete="off"
+        {...input}
+        data-component="vxs-dialog-field"
+        data-mono={local.mono ? "" : undefined}
+        onInput={(event) => local.onValue?.(event.currentTarget.value)}
+      />
+    </div>
+  )
+}
+
+export function Check(
+  props: ParentProps<{ checked: boolean; disabled?: boolean; note?: JSX.Element; onChange: (checked: boolean) => void }>,
+) {
+  return (
+    <label data-part="check" data-disabled={props.disabled ? "" : undefined}>
+      <span data-part="check-box">
+        <input
+          type="checkbox"
+          data-component="vxs-dialog-check"
+          checked={props.checked}
+          disabled={props.disabled}
+          onChange={(event) => props.onChange(event.currentTarget.checked)}
+        />
+        <VxsIcon name="check" size={12} />
+      </span>
+      <span>
+        {props.children}
+        <Show when={props.note}>
+          <span data-part="check-note">{props.note}</span>
+        </Show>
+      </span>
+    </label>
+  )
+}
+
+/** The 14 px radio mark in front of a repository. */
+export function RadioMark() {
+  return <span data-part="radio-mark" aria-hidden="true" />
+}
+
+/**
+ * Arrow keys, Home and End in a group of radio rows: the next row is chosen and takes the focus. Rows carry
+ * `role="radio"`; `focus: false` leaves the focus where it is, for a search field above the rows.
+ */
+export function moveRadio(event: KeyboardEvent, group: HTMLElement | undefined, focus = true) {
+  const rows = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)') ?? [])]
+  if (!rows.length || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+  const at = rows.findIndex((row) => row.getAttribute("aria-checked") === "true")
+  const next = {
+    ArrowDown: rows[(at + 1) % rows.length],
+    ArrowUp: rows[at <= 0 ? rows.length - 1 : at - 1],
+    // In a text field these two move the caret.
+    ...(focus ? { Home: rows[0], End: rows.at(-1) } : {}),
+  }[event.key]
+  if (!next) return
+  event.preventDefault()
+  next.click()
+  next.scrollIntoView({ block: "nearest" })
+  if (focus) next.focus({ preventScroll: true })
+}
+
+/** One stop for Tab in a group of radio rows: the chosen one, or the first while none is. */
+export const radioStop = (checked: boolean, none: boolean, index: number) => (checked || (none && index === 0) ? 0 : -1)

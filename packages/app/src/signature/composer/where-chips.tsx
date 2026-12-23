@@ -72,7 +72,7 @@ export function homePath(path: string, home: string | undefined) {
 }
 
 /** How a host is named: the computer the app runs on is "This Mac" (or "This computer"), any other by its own name. */
-function useHostName() {
+export function useHostName() {
   const language = useLanguage()
   const platform = usePlatform()
   return (server: ServerConnection.Any) => {

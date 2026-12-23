@@ -1,0 +1,394 @@
+// The session dialogs' data (U35), as the SessionTools board draws it in its `overlay` states: the messages the Fork
+// dialog lists, the public copy, the GitHub account and its repositories, the servers, MCP and LSP rows of the status
+// popover, a session with old public links, and a Vector Hands run held by another conversation. It wraps the sidebar
+// scenario; the shared files stay as they are.
+//
+// Fakes only: the public copy, the push, the commit check and the delete are answered here and reach no real service.
+// Each scenario keeps what the app sent in `window.__sessionDialogs`, for the specs to read back.
+
+import type { Page, Route } from "@playwright/test"
+import type { FakeComputerScript } from "../../../src/features/computer/fake-platform"
+import { NOW, projects, WARN_ID, type Scenario } from "./base"
+import sidebarScenario from "./sidebar"
+
+export type Github = {
+  /** `repos` and `empty` are signed in; `cli` has no Vector sign-in, so the GitHub CLI's own form shows. */
+  state?: "repos" | "empty" | "signed-out" | "cli"
+  /** What a push answers. Default: it works. */
+  fails?: string
+}
+
+type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
+  github?: Github
+  /** Sentences of a commit message that repeat what Vector knows about the owner; `fails` cannot check. */
+  repeats?: string[] | "fails"
+  /** A public copy that already exists. */
+  shared?: boolean
+  /** Links an earlier release shared: deleting asks to save them first. */
+  oldLinks?: string[]
+  /** The Vector Hands run the Watch dialog shows, held by the "Recheck keyboard focus" conversation. */
+  hands?: "working" | "paused" | "stopped"
+  /** The holder is the open conversation in place of another one. */
+  own?: boolean
+  mcp?: Record<string, { status: string; error?: string }>
+  plugins?: string[]
+}
+
+const open = projects[0]!
+const at = (time: string) => Date.parse(`2026-12-08T${time}:00.000Z`)
+export const SHARE_URL = "https://vectordev.ai/s/7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3"
+export const OLD_LINKS = ["https://vectordev.ai/s/k3Qm8ZtRw2", "https://vectordev.ai/s/Hw2pX9cN4v"]
+export const KNOWN = "I review every change with Vectorscope before merging."
+export const RECHECK_ID = "ses_recheck"
+export const RECHECK_TITLE = "Recheck keyboard focus across menu reads"
+
+/** The three messages the Fork dialog lists. The first is the base transcript's own, at the board's time. */
+const ASKED = [
+  { time: "11:42", text: undefined },
+  { time: "11:58", text: "Run the full app test suite and fix what fails." },
+  { time: "12:06", text: "Also treat a finding with no timestamp as missing evidence." },
+] as const
+const ANSWERS = [
+  undefined,
+  "Every test passes. I fixed two that still expected the old evidence label.",
+  "A finding with no timestamp now counts as missing evidence.",
+]
+
+type Item = { info: Record<string, unknown>; parts: Record<string, unknown>[] }
+
+function transcript(items: Item[]): Item[] {
+  const [user, reply] = items
+  if (!user || !reply) return items
+  return ASKED.flatMap((asked, index) => {
+    const userID = index ? `msg_10${index}0_user` : String(user.info.id)
+    const replyID = index ? `msg_10${index}1_assistant` : String(reply.info.id)
+    const time = at(asked.time)
+    const text = (id: string, messageID: string, value: string) => ({
+      id: `prt_${id}`,
+      sessionID: WARN_ID,
+      messageID,
+      type: "text",
+      text: value,
+    })
+    return [
+      {
+        info: { ...user.info, id: userID, time: { created: time } },
+        parts: asked.text ? [text(`t${index}_user`, userID, asked.text)] : user.parts,
+      },
+      {
+        info: { ...reply.info, id: replyID, parentID: userID, time: { created: time + 500, completed: time + 60_000 } },
+        parts: ANSWERS[index] ? [text(`t${index}_reply`, replyID, ANSWERS[index])] : reply.parts,
+      },
+    ]
+  })
+}
+
+/** What the server would publish: 14 messages. */
+export const archive = {
+  version: 1,
+  engine: "v1",
+  title: "Warn on review model evidence",
+  messages: Array.from({ length: 14 }, (_, index) => ({
+    id: `msg_${index}`,
+    role: index % 2 ? "assistant" : "user",
+    createdAt: at("11:42") + index * 60_000,
+    parts: [{ type: "text", text: `Message ${index + 1}` }],
+  })),
+}
+
+const hours = (count: number) => new Date(NOW - count * 3_600_000).toISOString()
+const repository = (name: string, when: number, secret = false) => ({
+  owner: "you",
+  name,
+  fullName: `you/${name}`,
+  private: secret,
+  pushedAt: hours(when),
+  htmlUrl: `https://github.com/you/${name}`,
+  canPush: true,
+})
+export const REPOS = [repository("vector", 2), repository("vectordev.ai", 72), repository("vector-hands", 120, true)]
+
+// The board draws each step's screenshot with plain boxes; this is the same markup as a picture.
+const box = (style: string) => `<div style="${style}"></div>`
+const bar = (width: string, height: number, color: string) =>
+  box(`height:${height}px;width:${width};border-radius:${height > 2 ? 2 : 1}px;background:${color}`)
+const picture = (width: number, height: number, body: string) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject width="${width}" height="${height}"><div xmlns="http://www.w3.org/1999/xhtml" style="position:relative;width:${width}px;height:${height}px;background:#1A191E">${body}</div></foreignObject></svg>`,
+  )}`
+const step = (focus: boolean) =>
+  picture(
+    94,
+    58,
+    `<div style="position:absolute;left:0;top:0;bottom:0;width:24px;padding:5px 4px;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;background:#222127">${["80%", "60%", "70%"].map((width) => bar(width, 2, "rgba(255,255,255,0.14)")).join("")}</div>` +
+      `<div style="position:absolute;left:30px;right:6px;top:6px;display:flex;flex-direction:column;gap:4px">${bar("50%", 4, "rgba(236,235,239,0.45)")}${bar("auto", 8, "rgba(255,255,255,0.05)")}${box(
+        `height:8px;border-radius:2px;background:${focus ? "rgba(182,159,247,0.12);box-shadow:0 0 0 1px #B69FF7" : "rgba(255,255,255,0.05)"}`,
+      )}${bar("auto", 8, "rgba(255,255,255,0.05)")}</div>`,
+  )
+
+const HANDS_START = NOW - 108_000
+/** The run's calls, with where each clicked in the 94 x 58 picture. */
+const CALLS = [
+  { after: 2, action: "open_app", focus: false, intent: "Brought its window to the front" },
+  { after: 9, action: "click", target: "Settings", focus: false, point: { x: 12, y: 48 }, intent: "Gear at the bottom of the sidebar" },
+  { after: 15, action: "click", target: "Default models", focus: false, point: { x: 14, y: 20 }, intent: "Settings navigation" },
+  { after: 41, action: "key", focus: true, intent: "Focus moved down the model rows" },
+] as const
+
+function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] {
+  const userID = "msg_2000_user"
+  const replyID = "msg_2001_assistant"
+  const model = { providerID: "vector-plan", modelID: "vector/codium-auto" }
+  const part = (id: string, rest: Record<string, unknown>) => ({ id: `prt_h_${id}`, sessionID, messageID: replyID, ...rest })
+  const file = (id: string, focus: boolean) => ({
+    id: `prt_h_${id}_image`,
+    sessionID,
+    messageID: replyID,
+    type: "file",
+    mime: "image/svg+xml",
+    url: step(focus),
+  })
+  const live = phase === "working"
+  return [
+    {
+      info: { id: userID, sessionID, role: "user", time: { created: HANDS_START - 1_000 }, agent: "build", model },
+      parts: [{ id: "prt_h_user", sessionID, messageID: userID, type: "text", text: "Recheck keyboard focus in Settings." }],
+    },
+    {
+      info: {
+        id: replyID,
+        sessionID,
+        role: "assistant",
+        time: { created: HANDS_START - 500, ...(live ? {} : { completed: NOW }) },
+        parentID: userID,
+        ...model,
+        mode: "build",
+        agent: "build",
+        path: { cwd: open.directory, root: open.directory },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      parts: [
+        ...CALLS.map((call, index) =>
+          part(`call${index}`, {
+            type: "tool",
+            callID: `call_h_${index}`,
+            tool: "computer",
+            state: {
+              status: "completed",
+              input: { action: call.action },
+              output: "",
+              title: "Computer",
+              metadata: {
+                action: call.action,
+                app: { name: "Vector Dev", key: "dev.vector.dev" },
+                intent: call.intent,
+                ...("target" in call ? { target: { name: call.target } } : {}),
+                ...("point" in call ? { point: call.point, frame: { width: 94, height: 58 } } : {}),
+                ...(call.action === "key" ? { keys: ["Tab"] } : {}),
+              },
+              time: { start: HANDS_START + call.after * 1000, end: HANDS_START + call.after * 1000 + 500 },
+              attachments: [file(`call${index}`, call.focus)],
+            },
+          }),
+        ),
+        part("note", {
+          type: "text",
+          text: "Checking that focus moves through every row in Default models.",
+          time: { start: HANDS_START + 42_000, end: HANDS_START + 43_000 },
+        }),
+        ...(live
+          ? [
+              part("running", {
+                type: "tool",
+                callID: "call_h_running",
+                tool: "computer",
+                state: {
+                  status: "running",
+                  input: { action: "key" },
+                  title: "Computer",
+                  metadata: {
+                    action: "key",
+                    app: { name: "Vector Dev", key: "dev.vector.dev" },
+                    keys: ["Tab"],
+                    intent: "Focus is on Review model",
+                  },
+                  time: { start: NOW - 2_000 },
+                },
+              }),
+            ]
+          : []),
+      ],
+    },
+  ]
+}
+
+const computer = (phase: NonNullable<Options["hands"]>, sessionID: string, title: string): FakeComputerScript => ({
+  prefs: { enabled: true, consentedAt: 1 },
+  state: {
+    phase,
+    backend: "local-macos",
+    mode: "foreground",
+    holder: { sessionID, directory: open.directory, title, startedAt: HANDS_START, actions: 9 },
+    apps: [{ key: "dev.vector.dev", name: "Vector Dev" }],
+    step: "Pressing Tab through Settings › Default models in Vector Dev",
+    ...(phase === "paused" ? { pause: "button" as const } : {}),
+  },
+})
+
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" },
+    body: JSON.stringify(body),
+  })
+const data = (route: Route) => ["fetch", "xhr"].includes(route.request().resourceType())
+const reads = (route: Route) => data(route) && route.request().method() === "GET"
+
+/** The desktop app's GitHub bridge, in the page. `window.__sessionDialogs.pushed` keeps what a push was given. */
+async function github(page: Page, options: Github) {
+  await page.addInitScript(
+    (input) => {
+      const target = window as unknown as {
+        api?: Record<string, unknown>
+        __sessionDialogs?: { pushed: unknown[]; opened: unknown[] }
+      }
+      const seen = (target.__sessionDialogs ??= { pushed: [], opened: [] })
+      const auth = { configured: input.state !== "cli", authenticated: input.state === "repos" || input.state === "empty", login: "you" }
+      const push = async (value: { repo?: { owner: string; name: string }; createNew?: { name: string } }) => {
+        seen.pushed.push(value)
+        if (input.fails) return { ok: false, error: input.fails, log: "$ git push\nremote: denied" }
+        const name = value.repo?.name ?? value.createNew?.name ?? "vector"
+        return {
+          ok: true,
+          url: `https://github.com/you/${name}`,
+          log: '$ git add -A\n$ git commit -m "Warn on stale review evidence"\n$ git push',
+        }
+      }
+      target.api = {
+        ...target.api,
+        github: {
+          detect: async () => ({ ghInstalled: true, authenticated: true, login: "you", detail: "" }),
+          publish: push,
+          pushOauth: push,
+          repos: { list: async () => input.repos, create: async () => input.repos[0] },
+          auth: {
+            status: async () => ({ ...auth }),
+            start: async () => ({ userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresIn: 900 }),
+            openVerification: async () => void seen.opened.push("github.com/login/device"),
+            complete: () =>
+              new Promise((done) => {
+                addEventListener("test:github-approved", () => done({ ok: true, login: "you" }), { once: true })
+              }),
+            cancel: async () => undefined,
+            logout: async () => void (auth.authenticated = false),
+          },
+        },
+      }
+    },
+    { ...options, state: options.state ?? "repos", repos: options.state === "empty" ? [] : REPOS },
+  )
+}
+
+export default function scenario(options: Options = {}): Scenario {
+  const inner = sidebarScenario({ ...options, header: true })
+  const holder = options.own ? WARN_ID : RECHECK_ID
+  const messages = inner.mock.pageMessages
+  let share = options.shared
+    ? { id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3", url: SHARE_URL, expiresAt: NOW + 7 * 86_400_000, updatedAt: NOW, revision: 1, updates: false }
+    : undefined
+  return {
+    ...inner,
+    mock: {
+      ...inner.mock,
+      sessionStatus:
+        options.hands && options.hands !== "stopped"
+          ? { ...(inner.mock.sessionStatus as object), [holder]: { type: "busy" } }
+          : inner.mock.sessionStatus,
+      mcpStatus: options.mcp ?? { filesystem: { status: "connected" }, docs: { status: "needs_auth" } },
+      ...(options.plugins ? { directoryConfig: { plugin: options.plugins } } : {}),
+      pageMessages: (id, limit, before) => {
+        if (options.hands && id === holder) return { items: hands(holder, options.hands) }
+        const page = messages(id, limit, before) as { items: Item[] }
+        return id === WARN_ID ? { ...page, items: transcript(page.items) } : page
+      },
+    },
+    storage: {
+      ...inner.storage,
+      // A second server the user added, which does not answer.
+      "vector.global.dat:server": JSON.stringify({
+        ...JSON.parse(inner.storage["vector.global.dat:server"] ?? "{}"),
+        list: [{ type: "http", displayName: "build-box", http: { url: "https://build-box.example" } }],
+      }),
+    },
+    setup: async (page, baseURL) => {
+      await inner.setup?.(page, baseURL)
+      await page.addInitScript(() => {
+        const target = window as unknown as { __sessionDialogs?: { pushed: unknown[]; opened: unknown[] } }
+        target.__sessionDialogs ??= { pushed: [], opened: [] }
+      })
+      if (options.github) await github(page, options.github)
+      if (options.hands)
+        await page.addInitScript(
+          (computer) => {
+            const target = window as Window & { __vectorE2E?: Record<string, unknown> }
+            target.__vectorE2E = { ...target.__vectorE2E, computer }
+          },
+          computer(options.hands, holder, options.own ? "Warn on review model evidence" : RECHECK_TITLE),
+        )
+      await page.route(/\/lsp(?:\?|$)/, (route) =>
+        reads(route)
+          ? json(route, ["typescript", "json"].map((id) => ({ id, name: id, root: open.directory, status: "connected" })))
+          : route.fallback(),
+      )
+      await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) =>
+        data(route) ? json(route, archive) : route.fallback(),
+      )
+      const session = inner.mock.sessions.find((row) => row.id === WARN_ID)
+      await page.route(new RegExp(`/session/${WARN_ID}/share(?:\\?|$)`), (route) => {
+        if (!data(route)) return route.fallback()
+        const method = route.request().method()
+        if (method === "DELETE") share = undefined
+        if (method === "POST") {
+          const sent = route.request().postDataJSON() as { expiresAt: number; consent: { updates: boolean } }
+          share = {
+            id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3",
+            url: SHARE_URL,
+            expiresAt: sent.expiresAt,
+            updatedAt: NOW,
+            revision: 1,
+            updates: sent.consent.updates,
+          }
+          return json(route, share)
+        }
+        return json(route, method === "DELETE" ? { ...session, share: undefined } : session)
+      })
+      await page.route(new RegExp(`/session/${WARN_ID}(?:\\?|$)`), (route) => {
+        if (!data(route)) return route.fallback()
+        const method = route.request().method()
+        if (method === "GET") return json(route, { ...session, ...(share ? { share } : {}) })
+        if (method !== "DELETE") return route.fallback()
+        const acknowledged = new URL(route.request().url()).searchParams.get("acknowledgePublicShares") === "true"
+        if (options.oldLinks && !acknowledged)
+          return json(
+            route,
+            { _tag: "PublicShareRemovalError", links: options.oldLinks, message: "Shared with an earlier release." },
+            409,
+          )
+        return json(route, true)
+      })
+      await page.route(/\/memory\/posting-check(?:\?|$)/, (route) => {
+        if (!data(route)) return route.fallback()
+        if (options.repeats === "fails") return json(route, { message: "Not now" }, 500)
+        const text = (route.request().postDataJSON() as { parts: string[] }).parts.join("\n")
+        const dropped = (options.repeats ?? []).filter((sentence) => text.includes(sentence))
+        return json(route, {
+          status: dropped.length ? "dropped" : "clean",
+          parts: [text],
+          dropped: dropped.map((sentence) => ({ part: 0, text: sentence })),
+        })
+      })
+    },
+  }
+}

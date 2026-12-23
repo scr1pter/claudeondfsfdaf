@@ -1,5 +1,6 @@
-// The session "…" menu on header row 2 (BLEND 4.2 item 3): today's Share, Rename and Delete plus Pin, Copy link,
-// Open in, Transcript view and Archive. Every row calls the shared actions (components/session/session-actions.ts).
+// The session "…" menu on header row 2 (BLEND 4.2 item 3, SessionTools board): today's Share, Rename and Delete plus
+// Fork, Push to GitHub, Pin, Copy link, Open in, Transcript view and Archive. Every row calls the shared actions
+// (components/session/session-actions.ts).
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import {
   VxsMenu,
@@ -37,6 +38,10 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
       <VxsMenuContent width={220} label={language.t("vxs.header.menu.label")} data-vxs-header-surface>
         <VxsMenuItem onSelect={() => void props.actions.share(props.sessionID)}>
           {language.t("vxs.header.menu.share")}
+        </VxsMenuItem>
+        <VxsMenuItem onSelect={() => void props.actions.fork()}>{language.t("vxs.dialogs.fork.menu")}</VxsMenuItem>
+        <VxsMenuItem onSelect={() => void props.actions.pushToGitHub()}>
+          {language.t("vxs.dialogs.push.menu")}
         </VxsMenuItem>
         <VxsMenuItem onSelect={() => props.actions.rename(props.sessionID)}>
           {language.t("vxs.header.rename")}
