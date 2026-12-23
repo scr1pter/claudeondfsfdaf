@@ -124,6 +124,7 @@ import {
   registerSessionPanels,
   shouldShowFileTree,
   type Sizing,
+  repositoryPath,
 } from "@/pages/session/helpers"
 import { setSessionHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -1933,6 +1934,8 @@ export function CodespaceWorkbench(props: {
     if (!path) return ""
     return drafts[path] ?? contents()
   })
+  /** An image, or text in another encoding: shown as it was read, and never saved. */
+  const notText = () => state()?.content !== undefined && state()?.content?.type !== "text"
   const dirty = createMemo(() => {
     const path = selectedPath()
     if (!path) return false
@@ -2362,8 +2365,7 @@ export function CodespaceWorkbench(props: {
       saved: () => {
         notifyWorkspaceFileSaved({ directory, path })
         if (sdk().directory !== directory) return
-        void file.load(path, { force: true })
-        void file.tree.refresh("")
+        return Promise.all([file.load(path, { force: true }), file.tree.refresh("")])
       },
     }
   }
@@ -2566,6 +2568,10 @@ export function CodespaceWorkbench(props: {
     const path = selectedPath()
     const trimmed = instruction.trim()
     if (!path || !trimmed || inlineEditRunning()) return
+    if (notText()) {
+      showToast({ title: "Not a text file", description: `${fileBasename(path)} can be looked at here, not edited.` })
+      return
+    }
     if (!selectedModelPayload()) {
       showToast({
         variant: "error",
@@ -2633,13 +2639,7 @@ export function CodespaceWorkbench(props: {
     return files
   }
 
-  const workspacePath = (input: string) => {
-    const root = sdk().directory.replace(/\\/g, "/").replace(/\/+$/, "")
-    const normalized = input.replace(/\\/g, "/")
-    if (normalized === root) return ""
-    if (normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1)
-    return input
-  }
+  const workspacePath = (input: string) => repositoryPath(sdk().directory, input)
 
   const workspaceAbsolutePath = (input: string) => {
     if (/^(?:[A-Za-z]:[\\/]|\/)/.test(input)) return input
@@ -2698,6 +2698,7 @@ export function CodespaceWorkbench(props: {
       if (result.data?.type !== "text") throw new Error(`Vector cannot open ${workspacePath(path)} as text.`)
       return result.data.content
     },
+    stopped: (message) => showToast({ title: "Nothing was changed", description: message }),
     // Only an unsaved draft is written before the language server is asked: it reads the disk.
     syncFile: () => saver.saveAll(),
     unsaved: (path) => saver.unsaved(workspacePath(path), diskFile(workspacePath(path))),
@@ -2747,6 +2748,9 @@ export function CodespaceWorkbench(props: {
       },
       get draft() {
         return draft()
+      },
+      get readOnly() {
+        return notText()
       },
       get patch() {
         return props.diffs().find((item) => item.file === selectedPath())?.patch
@@ -3357,6 +3361,7 @@ export function CodespaceWorkbench(props: {
                               <MonacoCodeEditor
                                 path={workspaceAbsolutePath(path())}
                                 value={draft()}
+                                readOnly={notText()}
                                 attributions={follow.attributionsFor(path())}
                                 reveal={editorReveal()}
                                 cursors={follow.cursorsFor(path())}

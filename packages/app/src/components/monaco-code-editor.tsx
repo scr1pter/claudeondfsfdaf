@@ -95,6 +95,8 @@ export type MonacoLanguageService = {
   syncFile?: (file: string) => Promise<void>
   /** With `syncFile`: the user has text in the file that could not be put on disk. */
   unsaved?: (file: string) => boolean
+  /** Tells the user why a quick fix was not applied. */
+  stopped?: (message: string) => void
   filesChanged?: (files: string[]) => Promise<void>
 }
 
@@ -110,6 +112,7 @@ let inlineProviderReady = false
 let languageProvidersReady = false
 
 const APPLY_CODE_ACTION = "vector.applyCodeAction"
+const FIX_STOPPED = "A file this fix changes has edits that are not saved yet. Try again once they are."
 const RENAME_STOPPED = "A file has changes that are not saved yet. Nothing was renamed; try again."
 
 function languagePosition(position: monaco.Position): LanguagePosition {
@@ -283,7 +286,7 @@ function ensureLanguageProviders() {
   monaco.editor.registerCommand(APPLY_CODE_ACTION, async (_accessor, key: string, files: MonacoLanguageFileEdit[]) => {
     const service = languageServiceRegistry.get(key)
     if (!service || !files?.length) return
-    await applyRenameEdits(service, files)
+    if (!(await applyRenameEdits(service, files))) service.stopped?.(FIX_STOPPED)
   })
 
   monaco.languages.registerCodeActionProvider(

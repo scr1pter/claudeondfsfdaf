@@ -9,7 +9,13 @@ import { seedSignature } from "./flag"
 
 async function open(page: Page, signature: boolean) {
   const base = scenario()
-  const file = { name: "README.md", path: "README.md", absolute: `${base.directory}/README.md`, type: "file", ignored: false }
+  const file = {
+    name: "README.md",
+    path: "README.md",
+    absolute: `${base.directory}/README.md`,
+    type: "file",
+    ignored: false,
+  }
   const setup = {
     ...base,
     mock: {
@@ -53,9 +59,9 @@ for (const signature of [true, false]) {
     await page.keyboard.type("/codespace")
     await expect(page.getByText("/codespace", { exact: true }).last()).toBeVisible()
     await page.keyboard.press("Enter")
-    const editor = page.locator("[data-vector-codespace]")
+    const editor = page.locator(signature ? "[data-vxs-code-editor]" : "[data-vector-codespace]")
     await editor
-      .getByRole("button", { name: /README\.md/ })
+      .getByRole(signature ? "treeitem" : "button", { name: /README\.md/ })
       .first()
       .click()
     await editor.locator(".view-line", { hasText: "Hello" }).click()

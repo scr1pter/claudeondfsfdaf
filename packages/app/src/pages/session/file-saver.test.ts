@@ -258,6 +258,33 @@ describe("file saver", () => {
     expect(it.disk.get("c")).toBe("typed")
   })
 
+  test("busy lasts until the app has read the saved file again, and does not hold the next save", async () => {
+    const busy: boolean[] = []
+    const written: string[] = []
+    const saver = createFileSaver({
+      delay: 5,
+      changed: () => undefined,
+      outdated: () => undefined,
+      conflicted: () => undefined,
+      failed: () => undefined,
+      busy: (on) => busy.push(on),
+    })
+    saver.shown("a", "base", () => ({
+      key: "busy/a",
+      read: async () => written.at(-1) ?? "base",
+      write: async (text) => void written.push(text),
+      saved: () => wait(60),
+    }))
+    saver.typed("a", "one")
+    await saver.save("a")
+    expect(busy).toEqual([true])
+    saver.typed("a", "two")
+    await saver.save("a")
+    expect(written).toEqual(["one", "two"])
+    await wait(90)
+    expect(busy.at(-1)).toBe(false)
+  })
+
   test("a failed save is said, keeps the draft, and the next key tries again", async () => {
     const it = setup()
     it.slow.fail = true

@@ -115,3 +115,35 @@ test("flag off: the editor's own saves are not called someone else's change", as
   await expect(page.locator("body")).not.toHaveAttribute("data-noticed")
   await expect(text(page)).toHaveText("hello and on")
 })
+
+for (const on of [false, true]) {
+  test(`flag ${on ? "on" : "off"}: a file that is not text cannot be typed in, and says so`, async ({ page }) => {
+    const setup = scenario({ status: "idle" })
+    await page.setViewportSize({ width: 1520, height: 900 })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await page.route(/\/file\/content\?.*README\.md/, (route) =>
+      route.fulfill({
+        json: { type: "binary", content: "aGVsbG8=", encoding: "base64" },
+        headers: { "access-control-allow-origin": "*" },
+      }),
+    )
+    await seedSignature(page, { on, storage: setup.storage })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page
+      .locator(on ? '[data-vxs-part="sidebar-chrome"] button[aria-label="Editor"]' : 'button:has-text("Editor")')
+      .first()
+      .click()
+    const area = page.locator(on ? "[data-vxs-code-editor]" : "[data-vector-codespace]")
+    await area
+      .getByRole(on ? "treeitem" : "button", { name: /README\.md/ })
+      .first()
+      .click()
+    const lines = area.locator(".monaco-editor .view-lines").first()
+    await expect(lines).toHaveText("aGVsbG8=")
+    await lines.locator(".view-line").first().click()
+    await page.keyboard.type("x")
+    await expect(page.getByRole("paragraph").filter({ hasText: "Cannot edit in read-only editor" })).toBeVisible()
+    await expect(lines).toHaveText("aGVsbG8=")
+  })
+}

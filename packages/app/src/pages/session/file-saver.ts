@@ -7,8 +7,8 @@ export type FileDisk = {
   key: string
   read: () => Promise<string>
   write: (text: string) => Promise<void>
-  /** The text is on disk. */
-  saved: () => void
+  /** The text is on disk. Settles when the app has read it again. */
+  saved: () => Promise<unknown> | void
 }
 
 export type FileState = {
@@ -98,20 +98,28 @@ function save(path: string, entry: Entry): Promise<void> {
     if (!dirty(entry) || entry.conflict !== undefined) return
     const owner = entry.owner
     owner.busy(true)
-    try {
-      meet(path, entry, await entry.disk.read())
-      if (!dirty(entry) || entry.conflict !== undefined) return
-      const text = entry.draft
-      await entry.disk.write(text)
-      entry.base = text
-      report(path, entry)
-      entry.disk.saved()
-      // Typed on meanwhile.
-      if (dirty(entry) && entry.timer === undefined) void save(path, entry)
-    } finally {
+    const after = await write(path, entry).catch((error: unknown) => {
       owner.busy(false)
-    }
+      throw error
+    })
+    // Still busy while the app reads the file again, but the next save does not wait for that.
+    void Promise.resolve(after?.read)
+      .catch(() => undefined)
+      .then(() => owner.busy(false))
   })
+}
+
+/** The draft to disk, unless the disk has something the user has not seen. */
+async function write(path: string, entry: Entry) {
+  meet(path, entry, await entry.disk.read())
+  if (!dirty(entry) || entry.conflict !== undefined) return
+  const text = entry.draft
+  await entry.disk.write(text)
+  entry.base = text
+  report(path, entry)
+  // Typed on meanwhile.
+  if (dirty(entry) && entry.timer === undefined) void save(path, entry)
+  return { read: entry.disk.saved() }
 }
 
 export type FileSaver = ReturnType<typeof createFileSaver>
