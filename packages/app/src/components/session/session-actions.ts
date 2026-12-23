@@ -161,7 +161,9 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
    * shows it does not draw a moment without it.
    */
   const unarchive = async (sessionID: string, restored?: (session: Session) => void) => {
-    const before = sync().session.get(sessionID)?.time.archived
+    // The server can be switched before the answer comes; the session is this one's.
+    const target = sync()
+    const before = target.session.get(sessionID)?.time.archived
     // null clears the archive time.
     const result = await sdk()
       .client.session.update({ sessionID, time: { archived: null } }, { throwOnError: false })
@@ -171,12 +173,12 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
       return
     }
     // Another window can archive it again before this answer arrives; its event has been applied by then.
-    const now = sync().session.get(sessionID)?.time.archived
+    const now = target.session.get(sessionID)?.time.archived
     if (now && now !== before) return
     const session = result.data
     batch(() => {
       restored?.(session)
-      sync().session.remember(session)
+      target.session.remember(session)
     })
   }
 

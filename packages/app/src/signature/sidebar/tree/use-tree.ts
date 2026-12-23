@@ -41,7 +41,8 @@ import {
   type TreeSession,
   type ViewOptions,
 } from "./model"
-import { mergeFolder, mergeOlder, mergeUpdate, READ_PAGE, readPages, type ReadPatch } from "./read-sessions"
+import { createPointed } from "./pointed"
+import { dropActive, mergeFolder, mergeOlder, mergeUpdate, READ_PAGE, readPages, type ReadPatch } from "./read-sessions"
 
 export type TreeGroup = {
   key: string
@@ -157,22 +158,40 @@ export function useTree(options: { archived?: boolean } = {}) {
   const [complete, setComplete] = createSignal<string[]>([])
   // Out of the archive while this window looked, here or in another window.
   const [restored, setRestored] = createSignal<ReadonlySet<string>>(new Set())
-  // The app's session total drops by one each time an archived session changes (event-reducer.ts), also when it was
-  // archived already. These give it back, or a repository would stop offering its older sessions.
+  // The app's session total drops by one each time an archived session it does not hold changes (event-reducer.ts), also
+  // when it was archived already. These give it back, or a repository would stop offering its older sessions.
   const [repeats, setRepeats] = createStore<Record<string, number>>({})
   // For each read on its way, the sessions an event spoke of since it began.
   const reading = new Set<Set<string>>()
   const patch = (value: ReadPatch) => setRead(value as Record<string, Session>)
-  /** Runs one read; `merge` gets what changed meanwhile. False when it failed. */
-  const readSessions = async (load: () => Promise<Session[]>, merge: (rows: Session[], changed: Set<string>) => void) => {
+  // Reads can pass each other: the number of the last one merged, by what it read.
+  const merged = new Map<string, number>()
+  let turns = 0
+  /** Reads one folder's root sessions; `merge` gets what changed meanwhile. False when it failed. */
+  const readFolder = async (
+    directory: string,
+    archived: boolean,
+    merge: (rows: Session[], changed: Set<string>) => void,
+  ) => {
     const sdk = serverSDK()
+    const key = `${archived ? "all" : "active"}:${directory}`
+    const turn = ++turns
     const changed = new Set<string>()
     reading.add(changed)
-    const rows = await load().catch(() => undefined)
+    const rows = await readPages((cursor) =>
+      sdk.client.experimental.session
+        .list({ directory, roots: true, archived, limit: READ_PAGE, cursor })
+        .then((result) => {
+          if (!Array.isArray(result.data)) throw new Error("No session list")
+          return result.data
+        }),
+    ).catch(() => undefined)
     reading.delete(changed)
     if (!rows) return false
     // Another server is selected now: these are not its sessions.
-    if (sdk === serverSDK()) merge(rows, changed)
+    if (sdk !== serverSDK() || turn < (merged.get(key) ?? 0)) return true
+    merged.set(key, turn)
+    batch(() => merge(rows, changed))
     return true
   }
   const restore = (session: Session) =>
@@ -182,6 +201,12 @@ export function useTree(options: { archived?: boolean } = {}) {
       setRestored((ids) => new Set([...ids, session.id]))
     })
 
+  /** The app's own list has it: an archived session that is open. Its total stays as it is then. */
+  const holds = (session: Session) =>
+    folders().includes(session.directory) &&
+    serverSync()
+      .child(session.directory, { bootstrap: false })[0]
+      .session.some((item) => item.id === session.id)
   const folders = createMemo(() =>
     layout.projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]),
   )
@@ -190,27 +215,44 @@ export function useTree(options: { archived?: boolean } = {}) {
   // "Show archived" was just pressed: only then is a failed read worth a message.
   let pressed = false
   const readArchived = async (directories: string[]) => {
-    const { client } = serverSDK()
     const say = pressed
     pressed = false
     const done = await Promise.all(
       directories.map((directory) =>
-        readSessions(
-          () =>
-            readPages((cursor) =>
-              client.experimental.session
-                .list({ directory, roots: true, archived: true, limit: READ_PAGE, cursor })
-                .then((result) => {
-                  if (!Array.isArray(result.data)) throw new Error("No session list")
-                  return result.data
-                }),
-            ),
-          (rows, changed) => patch(mergeFolder(read, directory, rows, changed)),
-        ),
+        readFolder(directory, true, (rows, changed) => patch(mergeFolder(read, directory, rows, changed))),
       ),
     )
-    if (say && done.includes(false))
+    // A folder that was moved or deleted never answers, and the server does not say so: worth a word only when none does.
+    if (say && !done.includes(true))
       showToast({ variant: "error", title: language.t("vxs.tree.view.archivedFailed") })
+  }
+
+  // The repositories "Show N more" was pressed for.
+  const [unfolded, setUnfolded] = createSignal<string[]>([])
+  const readOlder = async (directory: string) => {
+    const done = await readFolder(directory, false, (rows, changed) => {
+      patch(mergeOlder(read, directory, rows, changed))
+      setComplete((list) => [...new Set([...list, directory])])
+    })
+    if (done) return
+    // Folded again, so "Show N more" is there to try once more.
+    batch(() => {
+      if (!complete().includes(directory)) patch(dropActive(read, (item) => item === directory))
+      setUnfolded((list) => list.filter((item) => item !== directory))
+    })
+  }
+
+  const reconnected = () => {
+    // Whatever happened while the connection was down is not told again. An unfolded repository keeps its rows until
+    // they are read again; the others offer theirs under "Show N more".
+    batch(() => {
+      const open = unfolded()
+      patch(dropActive(read, (directory) => !open.includes(directory)))
+      setComplete([])
+      setRepeats(reconcile({}))
+    })
+    unfolded().forEach((directory) => void readOlder(directory))
+    if (asked.size) void readArchived([...asked])
   }
 
   createEffect(() => {
@@ -218,8 +260,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     onCleanup(
       sdk.event.listen((event) => {
         const { type, properties } = event.details
-        // Whatever happened while the connection was down is not told again.
-        if (type === "server.connected" && asked.size) return void readArchived([...asked])
+        if (type === "server.connected") return reconnected()
         if (type === "session.deleted") {
           reading.forEach((changed) => changed.add(properties.info.id))
           return patch({ [properties.info.id]: undefined })
@@ -228,7 +269,7 @@ export function useTree(options: { archived?: boolean } = {}) {
         const { info, unarchived } = properties
         reading.forEach((changed) => changed.add(info.id))
         if (unarchived && !info.parentID && !isInternalSession(info)) return restore(info)
-        if (info.time.archived && read[info.id]?.time.archived)
+        if (!info.parentID && info.time.archived && read[info.id]?.time.archived && !holds(info))
           setRepeats(info.directory, (value) => (value ?? 0) + 1)
         patch(mergeUpdate(read, info))
       }),
@@ -250,9 +291,6 @@ export function useTree(options: { archived?: boolean } = {}) {
     next.forEach((directory) => asked.add(directory))
     if (next.length) untrack(() => void readArchived(next))
   })
-
-  // The repositories it was pressed for.
-  const [unfolded, setUnfolded] = createSignal<string[]>([])
 
   const projects = createMemo((): TreeGroup[] => {
     const sync = serverSync()
@@ -386,6 +424,25 @@ export function useTree(options: { archived?: boolean } = {}) {
   const inLive = createMemo(() => liveIDs(liveRow()))
 
   const everySession = createMemo(() => projects().flatMap((group) => group.sessions))
+  const byID = createMemo(() => new Map(everySession().map((item) => [item.id, item])))
+  const isArchived = (id: string) => byID().get(id)?.archived === true
+  const [running, setRunning] = createSignal<ReadonlySet<string>>(new Set())
+  const pointed = createPointed(isArchived)
+  const move = (event: PointerEvent) =>
+    pointed.move(
+      event.clientX,
+      event.clientY,
+      event.target instanceof Element ? event.target.closest<HTMLElement>("[data-vxs-key]")?.dataset.vxsKey : undefined,
+    )
+  // A touch only presses; a mouse moves there first.
+  window.addEventListener("pointermove", move, true)
+  window.addEventListener("pointerdown", move, true)
+  window.addEventListener("wheel", pointed.scroll, { capture: true, passive: true })
+  onCleanup(() => {
+    window.removeEventListener("pointermove", move, true)
+    window.removeEventListener("pointerdown", move, true)
+    window.removeEventListener("wheel", pointed.scroll, true)
+  })
   // The names this server's pins are kept under (model.ts, pinnedSessions): its key, the segment a server route
   // carries for it, and "local" for a session opened by its folder's route.
   const pinServers = () => [server.key, base64Encode(server.key), "local"]
@@ -505,25 +562,32 @@ export function useTree(options: { archived?: boolean } = {}) {
     /** "Show N more": lists every row, and reads the repository's older sessions too. */
     unfold: async (group: TreeGroup) => {
       setUnfolded((list) => [...list, group.key])
-      const conn = server.current
-      if (!group.project || !group.beyond || !conn) return
-      const { client } = global.ensureServerCtx(conn).sdk
-      await readSessions(
-        () => client.session.list({ directory: group.key, roots: true }).then((result) => result.data ?? []),
-        (rows, changed) =>
-          batch(() => {
-            patch(mergeOlder(rows, changed))
-            setComplete((list) => [...list, group.key])
-          }),
-      )
+      if (!group.project || !group.beyond) return
+      await readOlder(group.key)
     },
     /** Collapses or opens a host's group (its head row). */
     toggleHost: (key: string) =>
       setState("collapsed", collapsed().includes(key) ? collapsed().filter((item) => item !== key) : [...collapsed(), key]),
     href: (group: TreeGroup) => (group.project ? `/${base64Encode(group.key)}/session` : undefined),
-    isArchived: (id: string) => everySession().some((item) => item.id === id && item.archived),
-    /** A session came out of the archive: its row goes back among the others at once. */
-    restore,
+    isArchived,
+    /** Another session started it. */
+    isHelper: (id: string) => !!byID().get(id)?.parentID,
+    /** Which row the pointer was put on: a press on another one that slid there is not meant. */
+    pointed,
+    /** Archives or unarchives a session; while that runs, its row takes no second press. */
+    run: async (id: string, action: () => Promise<unknown>) => {
+      if (running().has(id)) return
+      setRunning((ids) => new Set([...ids, id]))
+      await action().finally(() => setRunning((ids) => new Set([...ids].filter((item) => item !== id))))
+    },
+    busy: (id: string) => running().has(id),
+    /** For a session about to leave the archive: puts its row back at once, unless the server is switched meanwhile. */
+    restorer: () => {
+      const sdk = serverSDK()
+      return (session: Session) => {
+        if (sdk === serverSDK()) restore(session)
+      }
+    },
     /** The session actions look a session up by id; this gives them one that only the tree has read. */
     know: (id: string) => {
       const session = read[id]

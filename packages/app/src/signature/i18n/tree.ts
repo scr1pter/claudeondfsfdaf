@@ -65,7 +65,7 @@ export const tree = {
   "vxs.tree.view.density.default": "Default",
   "vxs.tree.view.density.comfortable": "Comfortable",
   "vxs.tree.view.archived": "Show archived",
-  "vxs.tree.view.archivedFailed": "Could not read every archived session. Try again.",
+  "vxs.tree.view.archivedFailed": "Could not read the archived sessions. Try again.",
   "vxs.tree.view.read": "Mark all read",
   "vxs.tree.view.legend": "Status legend",
   "vxs.tree.view.legend.heading": "What the marks mean",

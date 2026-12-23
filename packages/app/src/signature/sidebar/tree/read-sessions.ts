@@ -51,10 +51,27 @@ export function mergeFolder(
   ])
 }
 
-/** "Show N more" read a repository's sessions: the ones that are not archived. */
-export function mergeOlder(rows: readonly Session[], changed: ReadonlySet<string>): ReadPatch {
+/** "Show N more" read a repository's sessions that are not archived: these take the place of the ones kept. */
+export function mergeOlder(
+  kept: ReadSessions,
+  directory: string,
+  rows: readonly Session[],
+  changed: ReadonlySet<string>,
+): ReadPatch {
+  const fresh = rows.filter((row) => listed(row) && !row.time.archived && !changed.has(row.id))
+  return { ...dropActive(kept, (id) => id === directory, changed), ...Object.fromEntries(fresh.map((row) => [row.id, row])) }
+}
+
+/** Lets go of the sessions kept that are not archived, in these folders. The app's own list and total stand for them. */
+export function dropActive(
+  kept: ReadSessions,
+  folder: (directory: string) => boolean,
+  changed: ReadonlySet<string> = new Set(),
+): ReadPatch {
   return Object.fromEntries(
-    rows.filter((row) => listed(row) && !row.time.archived && !changed.has(row.id)).map((row) => [row.id, row]),
+    Object.values(kept)
+      .filter((session) => !session.time.archived && folder(session.directory) && !changed.has(session.id))
+      .map((session) => [session.id, undefined]),
   )
 }
 

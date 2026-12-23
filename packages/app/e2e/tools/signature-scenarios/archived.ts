@@ -43,11 +43,12 @@ export function archiveServer() {
       archivedSession(SITE.id, SITE.title, 20, projects[3]),
     ].map((row) => [row.id, row]),
   )
-  const log: Event[] = []
+  // The helpers reach the app as events.
+  const log = [...(setup.mock.events?.() ?? [])] as Event[]
   /** What the windows sent: `archive` or `unarchive`, and the session. */
   const writes: string[] = []
   const held: (() => void)[] = []
-  const state = { fail: false, hold: false, holdList: false, failList: false, quiet: false }
+  const state = { fail: false, hold: false, holdList: false, failList: false, quiet: false, missing: "" }
   const send = (type: string, directory: string, properties: object) =>
     log.push({ directory, payload: { type, properties } })
 
@@ -76,6 +77,12 @@ export function archiveServer() {
     /** Another client of the same server. */
     archive: (id: string) => setArchived(id, minutes(0)),
     unarchive: (id: string) => setArchived(id, null),
+    /** Its agent works on: an update that has nothing to do with the archive. */
+    update: (id: string) => {
+      const info = sessions.get(id)!
+      send("session.updated", info.directory, { sessionID: id, info: { ...info } })
+    },
+    forget: (id: string) => sessions.delete(id),
     reconnected: () => send("server.connected", "global", {}),
     async install(page: Page, baseURL: string) {
       let told = 0
@@ -91,7 +98,7 @@ export function archiveServer() {
         // The session list sends archived sessions too; the app leaves them out.
         const rows = [...sessions.values()].filter((row) => !directory || row.directory === directory)
         if (!url.pathname.endsWith("/experimental/session")) return json(route, rows)
-        if (state.failList) return json(route, { message: "No" }, 500)
+        if (state.failList || (directory && directory === state.missing)) return json(route, { message: "No" }, 500)
         const cursor = Number(url.searchParams.get("cursor") ?? Infinity)
         const body = rows
           .filter((row) => url.searchParams.get("archived") === "true" || !row.time.archived)

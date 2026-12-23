@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { Session } from "@vectordevai/sdk/v2/client"
 import { listRows, orderProjects, type TreeSession } from "./model"
-import { mergeFolder, mergeOlder, mergeUpdate, readPages } from "./read-sessions"
+import { createPointed } from "./pointed"
+import { dropActive, mergeFolder, mergeOlder, mergeUpdate, readPages } from "./read-sessions"
 
 const session = (id: string, rest: Partial<Session> & { archived?: number; updated?: number } = {}): Session => {
   const { archived, updated, ...info } = rest
@@ -89,9 +90,53 @@ describe("a read folder", () => {
     const before = kept(session("back"), session("now", { archived: 9 }))
     const patch = mergeFolder(before, "/a", [session("back", { archived: 5 })], new Set(["back", "now"]))
     expect(patch).toEqual({})
-    expect(mergeOlder([session("now"), session("x"), session("y", { archived: 2 })], new Set(["now"]))).toEqual(
+    expect(mergeOlder({}, "/a", [session("now"), session("x"), session("y", { archived: 2 })], new Set(["now"]))).toEqual(
       kept(session("x")),
     )
+  })
+})
+
+describe("sessions kept that are not archived", () => {
+  const before = kept(session("a"), session("b", { directory: "/b" }), session("gone", { archived: 5 }))
+
+  test("a new read of a repository takes their place, and leaves the archived ones", () => {
+    expect(mergeOlder(before, "/a", [session("x")], none)).toEqual({ a: undefined, x: session("x") })
+    expect(mergeOlder(before, "/a", [], new Set(["a"]))).toEqual({})
+  })
+
+  test("a new connection drops them, but for the folders still shown", () => {
+    expect(Object.keys(dropActive(before, (directory) => directory !== "/b"))).toEqual(["a"])
+  })
+})
+
+describe("the row a press was meant for", () => {
+  test("a row that slid under a still pointer is not pressed, however long after", () => {
+    const pointed = createPointed(() => false)
+    pointed.move(5, 5, "a")
+    expect(pointed.allows("a", 1)).toBe(true)
+    // The browser says the pointer is on "b" now, in the same place.
+    pointed.move(5, 5, "b")
+    expect(pointed.allows("b", 1)).toBe(false)
+    pointed.move(6, 5, "b")
+    expect(pointed.allows("b", 1)).toBe(true)
+  })
+
+  test("nor one that went into or out of the archive under it; a second press is meant", () => {
+    const archived = new Set(["a"])
+    const pointed = createPointed((id) => archived.has(id))
+    pointed.move(5, 5, "a")
+    archived.delete("a")
+    expect(pointed.allows("a", 1)).toBe(false)
+    expect(pointed.allows("a", 1)).toBe(true)
+  })
+
+  test("keys always press, a double click presses once, and scrolling counts as pointing", () => {
+    const pointed = createPointed(() => false)
+    pointed.move(5, 5, "a")
+    expect(pointed.allows("b", 0)).toBe(true)
+    expect(pointed.allows("a", 2)).toBe(false)
+    pointed.scroll()
+    expect(pointed.allows("b", 1)).toBe(true)
   })
 })
 
