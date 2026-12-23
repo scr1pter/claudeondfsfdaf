@@ -1,0 +1,134 @@
+// Settings-Account (U38B): a stand-in for the desktop's account bridge and report tracker, which a web build does not
+// have. It runs on top of the Settings scenario, is made up whole in the page, and reaches no host: billing requests,
+// sign-in steps and links are only written down, on `window.accountBridge`, for the spec to read.
+//
+// The app builds its platform object itself, so the stand-in is offered on the prototype, to that object alone.
+
+import { PLANS } from "@vectordevai/schema/codium-plan"
+import type { Scenario } from "./base"
+import settingsScenario from "./settings"
+
+export type AccountOptions = {
+  /** Which account: signed in (default), signed out, or a sign-in waiting in the browser. */
+  who?: "signed-in" | "signed-out" | "pending"
+  /** The account's email. The boards name none. */
+  email?: string
+  /** The Codium status. */
+  codium?: "plan" | "soon" | "downgrade" | "update-card" | "confirm-payment" | "founding" | "low" | "error"
+  /** Also the bug reports this computer sent. */
+  reports?: boolean
+}
+
+type Options = Parameters<typeof settingsScenario>[0] & AccountOptions
+
+const renewsAt = Date.UTC(2026, 11, 1, 12)
+
+function codiumStatus(kind: NonNullable<AccountOptions["codium"]>) {
+  const base = { signedIn: true, enabled: true, access: true, purchased: { bought: false }, empty: false, low: false }
+  const plan = { id: "vector-100", name: "Max", left: 0.64, renewsAt, cancelAtPeriodEnd: false, state: "active" }
+  if (kind === "soon") return { ...base, enabled: false, access: false }
+  if (kind === "error") return { ...base, error: "Vector could not load your Codium usage. Try again shortly." }
+  if (kind === "downgrade") return { ...base, plan: { ...plan, scheduled: { id: "vector-50", name: "Pro", at: renewsAt } } }
+  if (kind === "update-card" || kind === "confirm-payment")
+    return { ...base, access: false, plan: { ...plan, state: "paused", action: kind } }
+  if (kind === "founding") return { ...base, plan, founding: { number: 214 } }
+  if (kind === "low") return { ...base, low: true, plan: { ...plan, left: 0.06 } }
+  return { ...base, plan }
+}
+
+const reports = [
+  {
+    hash: "a1",
+    title: "Tasks pane jumps when a card finishes",
+    sentAt: Date.UTC(2026, 10, 9, 12),
+    status: "fixed",
+    fixedIn: "1.99.113",
+    commit: "c41e2a9d5b7f",
+  },
+  { hash: "b2", title: "Composer loses focus after a browser step", sentAt: Date.UTC(2026, 10, 10, 12), status: "fixing" },
+]
+
+export default function scenario(options: Options = {}): Scenario {
+  const inner = settingsScenario(options)
+  const kind = options.codium ?? "plan"
+  const who = options.who ?? "signed-in"
+  return {
+    ...inner,
+    setup: async (page, baseURL) => {
+      await inner.setup?.(page, baseURL)
+      await page.addInitScript(
+        (input) => {
+          const signedIn = { authenticated: true, pending: false, name: "You", ...(input.email ? { email: input.email } : {}) }
+          const signedOut = { authenticated: false, pending: false }
+          const listeners = new Set<(status: unknown) => void>()
+          const state = {
+            account: (input.who === "signed-in"
+              ? signedIn
+              : { ...signedOut, pending: input.who === "pending" }) as Record<string, unknown>,
+            calls: [] as unknown[],
+            /** The fresh sign-in in the browser came back with its confirmation. */
+            confirm: () => change({ ...state.account, deletion: "confirmed" }),
+          }
+          const change = (next: Record<string, unknown>) => {
+            state.account = next
+            listeners.forEach((listener) => listener(next))
+            return next
+          }
+          const call = (name: string, ...args: unknown[]) => state.calls.push([name, ...args])
+          const step = (name: string, next: () => Record<string, unknown>) => async () => {
+            call(name)
+            return change(next())
+          }
+          const vectorAccount = {
+            status: async () => state.account,
+            start: step("start", () => ({ ...signedOut, pending: true })),
+            cancel: step("cancel", () => signedOut),
+            logout: step("logout", () => signedOut),
+            codium: async () =>
+              state.account.authenticated ? input.status : { ...input.status, signedIn: false, plan: undefined },
+            offers: async () => input.offers,
+            billing: async (request: unknown) => {
+              call("billing", request)
+              return { outcome: "website" }
+            },
+            confirmDeletion: step("confirmDeletion", () => ({ ...state.account, deletion: "confirming" })),
+            cancelDeletion: step("cancelDeletion", () => ({ ...state.account, deletion: undefined })),
+            deleteAccount: async (email: string) => {
+              call("deleteAccount", email)
+              change(signedOut)
+              return { deleted: true }
+            },
+            onChange: (listener: (status: unknown) => void) => {
+              listeners.add(listener)
+              return () => listeners.delete(listener)
+            },
+          }
+          const reports = { list: async () => input.reports, status: async () => ({ reports: input.reports, checked: "ok" }) }
+          const offer = (key: string, value: unknown) =>
+            Object.defineProperty(Object.prototype, key, {
+              configurable: true,
+              get() {
+                return this && this.platform === "web" && typeof this.openLink === "function" ? value : undefined
+              },
+              set(next) {
+                Object.defineProperty(this, key, { configurable: true, enumerable: true, writable: true, value: next })
+              },
+            })
+          offer("vectorAccount", vectorAccount)
+          offer("reports", reports)
+          Object.assign(window, { accountBridge: state })
+        },
+        {
+          who,
+          email: options.email,
+          status: codiumStatus(kind),
+          offers: {
+            enabled: kind !== "soon",
+            plans: PLANS.map((plan) => ({ id: plan.id, name: plan.name, price: plan.price, available: kind !== "soon" })),
+          },
+          reports: options.reports ? reports : [],
+        },
+      )
+    },
+  }
+}
