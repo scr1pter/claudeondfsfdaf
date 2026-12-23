@@ -65,6 +65,8 @@ export function useMcpToggle() {
 
   return useMutation(() => ({
     mutationFn: async (name: string) => {
+      // The button that asks is off while this runs, so it has lost the focus by the time the sign-in's question opens.
+      const from = document.activeElement
       // A WSL engine runs on this computer too: it opens the sign-in page in this computer's browser, and the browser
       // comes back to it through localhost.
       if (
@@ -78,7 +80,7 @@ export function useMcpToggle() {
       const { askMcpSignIn } = await import("@/components/dialog-mcp-sign-in")
       return sync().mcp.signIn(name, {
         open: (url) => platform.openLink(url),
-        ask: (url, state) => askMcpSignIn(dialog, { name, url, state }),
+        ask: (url, state) => askMcpSignIn(dialog, { name, url, state }, from),
       })
     },
     onError: (error) =>
