@@ -40,6 +40,8 @@ export type AgentSessionOptions = ScenarioOptions & {
   events?: () => unknown[]
   /** Laid over the board's record. */
   record?: Partial<AgentWorkspace>
+  /** Changes in the copy that the desktop finds when it next reads the workspace. */
+  work?: Partial<AgentWorkspace>
 }
 
 export const WORKSPACE_ID = "ws_installer"
@@ -81,6 +83,7 @@ type AgentWorkspace = {
   model: string
   sourcePath: string
   parentSessionId?: string
+  teamId?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"
   gitBranch?: string
@@ -178,8 +181,16 @@ export const boardRecord: AgentWorkspace = {
 /** The fake desktop bridge. A test reads and changes it as `window.agentSession`. */
 async function bridge(page: Page, options: AgentSessionOptions) {
   await page.addInitScript(
-    ({ record, state }) => {
-      const fake = { record, calls: [] as { method: string; args: unknown[] }[], state }
+    ({ record, state, work }) => {
+      const fake = {
+        record,
+        calls: [] as { method: string; args: unknown[] }[],
+        state,
+        // What reading the workspace finds: the desktop computes the changed files and the diff only then.
+        work,
+        /** The desktop's refusal, by method. */
+        refuse: {} as Record<string, string>,
+      }
       const answer =
         (method: string, change?: (...args: string[]) => void) =>
         (...args: string[]) => {
@@ -190,6 +201,10 @@ async function bridge(page: Page, options: AgentSessionOptions) {
               new Error(
                 `Error invoking remote method 'parallel-workspaces:${method}': Error: Parallel workspace was not found.`,
               ),
+            )
+          if (fake.refuse[method])
+            return Promise.reject(
+              new Error(`Error invoking remote method 'parallel-workspaces:${method}': Error: ${fake.refuse[method]}`),
             )
           change?.(...args)
           // The window takes a record only when its revision has moved on, as the desktop's does with every change.
@@ -217,7 +232,15 @@ async function bridge(page: Page, options: AgentSessionOptions) {
               scope.parentSessionId === fake.record.parentSessionId
                 ? [structuredClone(fake.record)]
                 : [],
-            refresh: answer("refresh"),
+            refresh: (id: string) => {
+              const found = fake.work
+              if (!found || fake.state !== "ready" || fake.refuse.refresh) return answer("refresh")(id)
+              fake.work = undefined
+              return answer("refresh", () => {
+                const working = fake.record.status === "editing"
+                Object.assign(fake.record, found, working ? {} : { status: "needs review" })
+              })(id)
+            },
             followUp: answer("followUp", (_, text) => {
               fake.record.status = "editing"
               fake.record.turns = [...(fake.record.turns ?? []), turn("user", text!, false)]
@@ -250,7 +273,7 @@ async function bridge(page: Page, options: AgentSessionOptions) {
         },
       })
     },
-    { record: { ...boardRecord, ...options.record }, state: options.workspace ?? "ready" },
+    { record: { ...boardRecord, ...options.record }, state: options.workspace ?? "ready", work: options.work },
   )
 }
 

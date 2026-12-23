@@ -258,7 +258,15 @@ export default function scenario(options: AgentDashboardOptions = {}): Scenario 
       await page.addInitScript(
         ({ records, groups, directory, parent }) => {
           // A test reads the calls, changes the records and has the next removal refused through this.
-          const fake = { records, calls: [] as { method: string; id: string }[], refuse: "" }
+          const fake = {
+            records,
+            calls: [] as { method: string; id: string }[],
+            refuse: "",
+            // Files an agent left changed that the desktop has not counted: it does so only when a workspace is read.
+            work: {} as Record<string, string[]>,
+            unreadable: "",
+            hold: false,
+          }
           Object.assign(window, { agentDashboard: fake })
           Object.defineProperty(window, "api", {
             configurable: true,
@@ -278,6 +286,22 @@ export default function scenario(options: AgentDashboardOptions = {}): Scenario 
                 },
                 refresh: async (id: string) => {
                   fake.calls.push({ method: "refresh", id })
+                  while (fake.hold) await new Promise((resolve) => setTimeout(resolve, 50))
+                  if (fake.unreadable) throw new Error(fake.unreadable)
+                  const work = fake.work[id]
+                  if (work) {
+                    fake.records = fake.records.map((item) =>
+                      item.id === id && item.changedFilesCount !== work.length
+                        ? {
+                            ...item,
+                            revision: item.revision + 1,
+                            changedFiles: work,
+                            changedFilesCount: work.length,
+                            status: "needs review",
+                          }
+                        : item,
+                    )
+                  }
                   const found = fake.records.find((item) => item.id === id)
                   if (!found) throw new Error("Parallel workspace was not found.")
                   return structuredClone(found)
