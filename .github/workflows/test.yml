@@ -981,6 +981,15 @@ jobs:
         timeout-minutes: 20
         run: GITHUB_ACTIONS=false bun turbo run build --filter='@vectordevai/engine^...' --log-order=stream
 
+      # As for PowerShell 7 above: Windows PowerShell's first Add-Type in a fresh VM pays the C# compiler's cold start,
+      # usually 2 seconds. shell-windows-process.test.ts compiles two changed copies of the holder inside its 20-second
+      # fixture deadline, and the first ran out of it on a slow runner (runs 51152619589 and 51235137337), while the
+      # tests around it on the ready-built holder took under a second. Both still compile their own source in that time.
+      - name: Warm Windows PowerShell's C# compiler
+        timeout-minutes: 5
+        shell: powershell
+        run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
+
       - name: Run Engine shard
         # Twelve whole-file shards keep the native isolation suite from sharing too much work with other integration
         # files. In run 41185841620 the eight-way shard containing isolation (16 minutes alone) hit this 30-minute
