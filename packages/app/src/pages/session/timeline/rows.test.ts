@@ -115,6 +115,14 @@ describe("runningToolWords", () => {
     expect(words("bash", { command: "bun test\necho done" })?.target).toBe("bun test")
   })
 
+  test("an edit beside a later subagent still names itself", () => {
+    const parts = [
+      tool("a", "edit", 1, { status: "running", input: { filePath: "/repo/a.ts" } }),
+      tool("b", "task", 2, { status: "running" }),
+    ]
+    expect(runningToolWords(parts)?.target).toBe("a.ts")
+  })
+
   test("a call without its input yet has a verb of its own", () => {
     expect(words("edit", {}, "pending")).toEqual({ key: "vxs.work.editing.any", target: "" })
   })

@@ -67,13 +67,14 @@ export function SessionComposerRegion(props: {
   // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
   const researching = () =>
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
-  // The tool the turn runs now, in the words of its own row ("Editing ai-review.ts").
+  // The tool the turn runs now, in the words of its own row ("Editing ai-review.ts"). The template reads "$" in a value
+  // as a replacement pattern, so a command's own is doubled.
   const tool = () => {
     const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
     const last = messages.findLast((message) => message.role === "assistant")
     if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
     const words = runningToolWords(sync().data.part[last.id] ?? [])
-    return words && language.t(words.key, { target: words.target })
+    return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
   }
   // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", the
   // running helper's step, the running tool, or "Thinking".

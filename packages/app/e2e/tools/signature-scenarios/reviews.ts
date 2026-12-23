@@ -6,20 +6,21 @@ import type { Page, Route } from "@playwright/test"
 import type { ReviewOutcome } from "@vectordevai/core/review/types"
 import { reviewVerdict } from "@vectordevai/core/review/verdict"
 
+const AI_REVIEW = "packages/app/src/features/pull-requests/ai-review.ts"
 const HEAD = "a".repeat(40)
 const BASE = "b".repeat(40)
 
 export type SampleReview = {
   id: string
   startedAt: number
-  status?: "running" | "completed" | "failed" | "cancelled" | "interrupted"
+  status?: "unknown" | "running" | "completed" | "failed" | "cancelled" | "interrupted"
   /** The titles of what it found. */
   findings?: string[]
 }
 
 const finding = (title: string, index: number): ReviewOutcome["selection"]["elsewhere"][number] => ({
   id: `F${index + 1}`,
-  path: "packages/app/src/features/pull-requests/ai-review.ts",
+  path: AI_REVIEW,
   line: 147,
   side: "RIGHT",
   severity: "concern",
@@ -45,7 +46,7 @@ export function reviewRun(sessionID: string, review: SampleReview) {
   if (status !== "completed") return run
   const findings = (review.findings ?? []).map(finding)
   const outcome: ReviewOutcome = {
-    report: { summary: "The evidence check", risk: "low", files: [], findings },
+    report: { summary: "The evidence check", risk: "low", files: [{ path: AI_REVIEW, note: "Read whole" }], findings },
     selection: {
       inline: [],
       outsideDiff: [],

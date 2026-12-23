@@ -9,14 +9,18 @@ const fact = (runID: string, startedAt: number, input: Partial<ReviewFact> = {})
   findings: 0,
   agents: 0,
   working: 0,
-  kind: "working-tree",
+  target: "working-tree:a",
+  found: [],
+  read: [],
   ...input,
 })
 const rechecks = (facts: ReviewFact[]) => sessionReviews(facts).map((review) => [review.runID, review.recheck])
 
 describe("session reviews", () => {
   test("only a clean review after one with findings is a re-check", () => {
-    expect(rechecks([fact("b", 2), fact("a", 1, { findings: 1 })])).toEqual([
+    const found = { findings: 1, found: ["a.ts"] }
+    const clean = { read: ["a.ts", "b.ts"] }
+    expect(rechecks([fact("b", 2, clean), fact("a", 1, found)])).toEqual([
       ["a", false],
       ["b", true],
     ])
@@ -24,8 +28,14 @@ describe("session reviews", () => {
       ["a", false],
       ["b", false],
     ])
-    expect(rechecks([fact("a", 1, { findings: 1 }), fact("b", 2, { state: "unfinished" })])[1]).toEqual(["b", false])
-    expect(rechecks([fact("a", 1, { findings: 1, kind: "staged" }), fact("b", 2)])[1]).toEqual(["b", false])
+    expect(rechecks([fact("a", 1, found), fact("b", 2, { ...clean, state: "unfinished" })])[1]).toEqual(["b", false])
+    // Other changes, another commit, or a file the clean review did not read: it says nothing of the finding.
+    expect(rechecks([fact("a", 1, found), fact("b", 2, { ...clean, target: "staged:a" })])[1]).toEqual(["b", false])
+    expect(rechecks([fact("a", 1, found), fact("b", 2, { ...clean, target: "working-tree:b" })])[1]).toEqual([
+      "b",
+      false,
+    ])
+    expect(rechecks([fact("a", 1, found), fact("b", 2, { read: ["b.ts"] })])[1]).toEqual(["b", false])
   })
 
   test("a run is never called finished from its record alone, and a lost one is not shown", () => {

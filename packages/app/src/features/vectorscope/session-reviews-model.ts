@@ -11,19 +11,27 @@ export type SessionReview = {
   /** How many agents of its own a running review has started, and how many of them have not answered yet. */
   agents: number
   working: number
-  /** A finished review with nothing open, after an earlier one of the same changes that had findings. */
+  /** A finished review with nothing open that read the files an earlier one of the same changes had findings in. */
   recheck: boolean
 }
 
-export type ReviewFact = Omit<SessionReview, "recheck"> & { kind: ReviewRun.Target["kind"] }
+export type ReviewFact = Omit<SessionReview, "recheck"> & {
+  /** What was reviewed: the kind of changes and the commit they stand on. */
+  target: string
+  /** The files with findings, and the files the review reports on. */
+  found: string[]
+  read: string[]
+}
 
-/** What the engine's record of a run says without its result. A run whose outcome it lost says nothing. */
+/** What the engine's record of a run says without its result. A run whose outcome it does not know says nothing. */
 export function summaryFact(run: ReviewRun.Summary): ReviewFact | undefined {
   if (run.status === "unknown") return
   const base = {
     runID: run.runID,
     startedAt: run.startedAt,
-    kind: run.request.target.kind,
+    target: `${run.request.target.kind}:${run.request.target.head}`,
+    found: [],
+    read: [],
     findings: 0,
     agents: 0,
     working: 0,
@@ -34,13 +42,28 @@ export function summaryFact(run: ReviewRun.Summary): ReviewFact | undefined {
 
 /** The fact once the result is read and verified: only a complete review counts as done. */
 export function resultFact(fact: ReviewFact, decoded: DecodedRun | undefined): ReviewFact {
-  const selection = decoded?.result?.outcome?.selection
-  if (!selection || !["blocking", "findings", "clean-complete"].includes(decoded.verdict.verdict)) return fact
+  const outcome = decoded?.result?.outcome
+  const selection = outcome?.selection
+  if (
+    !decoded ||
+    !outcome ||
+    !selection ||
+    !["blocking", "findings", "clean-complete"].includes(decoded.verdict.verdict)
+  )
+    return fact
+  const findings = [
+    selection.inline,
+    selection.outsideDiff,
+    selection.elsewhere,
+    selection.nits,
+    selection.overflow,
+  ].flat()
   return {
     ...fact,
     state: "done",
-    findings: [selection.inline, selection.outsideDiff, selection.elsewhere, selection.nits, selection.overflow].flat()
-      .length,
+    findings: findings.length,
+    found: [...new Set(findings.map((finding) => finding.path))],
+    read: outcome.report.files.map((file) => file.path),
   }
 }
 
@@ -54,9 +77,18 @@ export function sessionReviews(facts: readonly ReviewFact[]): SessionReview[] {
     findings: fact.findings,
     agents: fact.agents,
     working: fact.working,
-    recheck:
-      fact.state === "done" &&
-      fact.findings === 0 &&
-      ordered.slice(0, index).some((item) => item.state === "done" && item.findings > 0 && item.kind === fact.kind),
+    recheck: fact.state === "done" && fact.findings === 0 && rechecked(ordered.slice(0, index), fact),
   }))
+}
+
+/**
+ * "No open findings" speaks for the earlier findings, so the clean review must have been able to see them: the same
+ * changes on the same commit, and every file that had one. A commit in between takes them out of what it read.
+ */
+function rechecked(earlier: readonly ReviewFact[], fact: ReviewFact) {
+  const open = earlier.filter((item) => item.state === "done" && item.findings > 0)
+  return (
+    open.length > 0 &&
+    open.every((item) => item.target === fact.target && item.found.every((file) => fact.read.includes(file)))
+  )
 }

@@ -46,7 +46,7 @@ function withParts(setup: Scenario, change: (parts: Record<string, unknown>[], i
 
 test("the board's conversation: every part where it happened, in the board's words", async ({ page }) => {
   await open(page, conversation({ header: true }))
-  await expect(transcript(page).locator('[data-slot="context-tool-group-summary"]')).toHaveText(/search.*read/)
+  await expect(transcript(page).locator('[data-slot="context-tool-group-summary"]')).toHaveText("1 search, 2 reads")
   // The read that failed keeps its own row, beside the group.
   await expect(transcript(page).locator('[data-kind="tool-error-card"]')).toContainText("File not found")
   await expect(card(page, "Edited 2 files")).toContainText("+125−18")
@@ -131,6 +131,47 @@ test("a call the user stopped says so; one that failed on its own stays an error
     })
   await open(page, stopped(true))
   await expect(tool(page, "Stopped by you")).toHaveText(/Edit\s*ai-review\.ts\s*Stopped by you/)
+  await page.unrouteAll({ behavior: "ignoreErrors" })
+  await open(page, stopped(false))
+  await expect(transcript(page).getByText("Tool execution aborted")).toBeVisible()
+  await expect(tool(page, "Stopped by you")).toHaveCount(0)
+})
+
+test("a command stands on the work line as it was typed", async ({ page }) => {
+  const command = "grep '^done$' log && kill $$"
+  await open(
+    page,
+    withParts(conversation({ header: true, status: "busy" }), (parts) =>
+      parts.map((part) =>
+        (part.state as { status?: string } | undefined)?.status === "running"
+          ? { ...part, state: { status: "running", input: { command }, time: { start: 1 } } }
+          : part,
+      ),
+    ),
+    true,
+    () =>
+      page.route(/\/experimental\/task(?:\?|$)/, (route) => route.fulfill({ json: { tasks: [], truncated: false } })),
+  )
+  await expect(page.locator('[data-vxs-composer="work"]')).toContainText(`Running ${command}`)
+})
+
+test("a search that was cut short names no number", async ({ page }) => {
+  await open(
+    page,
+    withParts(conversation({ header: true }), (parts) =>
+      parts.map((part) =>
+        part.tool === "grep"
+          ? { ...part, state: { ...(part.state as object), metadata: { matches: 100, truncated: true } } }
+          : part,
+      ),
+    ),
+  )
+  await transcript(page)
+    .getByRole("button", { name: /Explored/ })
+    .click()
+  await expect(transcript(page).locator('[data-slot="context-tool-group-item"]').first()).toHaveText(
+    /Searched\s*modelEvidence\s*in\s*packages\/app\/src$/,
+  )
 })
 
 test("a running review is a card with its time and agents; when it ends the row says what it found", async ({
@@ -144,6 +185,29 @@ test("a running review is a card with its time and agents; when it ends the row 
   state.run = { ...run, status: "completed", findings: ["One", "Two"] }
   await expect(review(page)).toHaveText(/Vectorscope review\s*2 findings/, { timeout: 10_000 })
   await expect(transcript(page).getByRole("note")).toHaveCount(0)
+})
+
+test("a review that is only starting appears, and one whose result does not come stays until it does", async ({
+  page,
+}) => {
+  const run: SampleReview = { id: "ses_scope_run", startedAt: minutes(1), status: "unknown" }
+  const state = { run, refuse: false }
+  await open(page, conversation({ header: true }), true, async () => {
+    await routeReviews(page, WARN_ID, () => [state.run])
+    await page.route(/\/review\/ses_scope_run(?:\?|$)/, (route) =>
+      state.refuse ? route.fulfill({ status: 500, body: "{}" }) : route.fallback(),
+    )
+  })
+  await expect(card(page, "Edited 2 files")).toBeVisible()
+  await expect(review(page)).toHaveCount(0)
+  state.run = { ...run, status: "running" }
+  await expect(review(page)).toContainText("Specialist · Review", { timeout: 10_000 })
+  state.refuse = true
+  state.run = { ...run, status: "completed", findings: ["One"] }
+  await page.waitForTimeout(5_000)
+  await expect(review(page)).toBeVisible()
+  state.refuse = false
+  await expect(review(page)).toHaveText(/1 finding/, { timeout: 10_000 })
 })
 
 test("a review without a verified result never looks finished, and none at all draws nothing", async ({ page }) => {

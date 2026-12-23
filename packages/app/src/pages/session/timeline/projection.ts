@@ -51,10 +51,13 @@ export function createTimelineProjection(input: {
     return input.messages().findLast((message) => message.role === "user")?.id
   })
   // A turn owns the reviews that started before the next message was sent.
-  const turnSignature = (userMessage: UserMessage, index: number) => {
+  const turnSignature = (userMessage: UserMessage) => {
     const signature = input.signature?.()
     if (!signature) return
-    const next = input.userMessages()[index + 1]?.time.created ?? Infinity
+    // Every message counts here, those a rewind hides too: their reviews go with them.
+    const messages = input.messages()
+    const at = messages.findIndex((message) => message.id === userMessage.id)
+    const next = messages.find((message, index) => index > at && message.role === "user")?.time.created ?? Infinity
     return {
       path: signature.path,
       reviews: signature.reviews.filter(
@@ -75,7 +78,7 @@ export function createTimelineProjection(input: {
             input.showReasoningSummaries(),
             input.status().type,
             activeMessageID() === userMessage.id,
-            turnSignature(userMessage, indexAccessor()),
+            turnSignature(userMessage),
           ),
         ),
       ),

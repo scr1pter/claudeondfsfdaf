@@ -1125,7 +1125,13 @@ export function ContextToolGroup(props: {
               data-slot="context-tool-group-summary"
               class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-normal text-text-base"
             >
-              <AnimatedCountList items={counts()} fallback="" />
+              {/* Signature writes the counts as words on the page, not as rolling digits. */}
+              <Show when={vxs()} fallback={<AnimatedCountList items={counts()} fallback="" />}>
+                {counts()
+                  .filter((item) => item.count > 0)
+                  .map((item) => (item.count === 1 ? item.one : item.other).replace("{{count}}", String(item.count)))
+                  .join(", ")}
+              </Show>
             </span>
           </span>
           <Collapsible.Arrow />
@@ -1202,13 +1208,12 @@ export function ContextToolGroup(props: {
   )
 }
 
-/** The whole number of hits a finished search recorded; a glob that was cut short does not know it. */
+/** The whole number of hits a finished search recorded; one that was cut short does not know it. */
 function searchResults(part: ToolPart) {
-  if (part.state.status !== "completed") return
+  if (part.state.status !== "completed" || part.state.metadata.truncated === true) return
   if (part.tool === "grep" && typeof part.state.metadata.matches === "number")
     return { total: part.state.metadata.matches }
-  if (part.tool === "glob" && typeof part.state.metadata.count === "number" && part.state.metadata.truncated !== true)
-    return { total: part.state.metadata.count }
+  if (part.tool === "glob" && typeof part.state.metadata.count === "number") return { total: part.state.metadata.count }
 }
 
 export function UserMessageDisplay(props: {

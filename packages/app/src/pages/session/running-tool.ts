@@ -23,8 +23,8 @@ export function runningTool(parts: readonly Part[]) {
  * ("Editing ai-review.ts"). Until the model has written the input, the verb stands without a name ("Editing a file").
  */
 export function runningToolWords(parts: readonly Part[]) {
-  const part = runningTool(parts)
-  if (!part || QUIET.has(part.tool)) return
+  const part = runningTool(parts.filter((item) => item.type !== "tool" || !QUIET.has(item.tool)))
+  if (!part) return
   const call = describe(part)
   if (!call.target) return { key: `vxs.work.${call.verb}.any` as const, target: "" }
   return { key: `vxs.work.${call.verb}` as const, target: call.target }

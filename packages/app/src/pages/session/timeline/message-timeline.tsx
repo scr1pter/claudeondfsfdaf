@@ -299,7 +299,12 @@ export function MessageTimeline(props: {
     enabled: vxs,
     changed: createMemo(() => `${sessionStatus().type}:${props.userMessages.length}`),
   })
-  const pathOf = (file: string) => repositoryPath(sdk().directory, file)
+  // Changes lists its files from the repository's root, which is above the session's folder when that is a part of it.
+  const pathOf = (file: string) => {
+    const root = sync().data.path.worktree
+    const inside = root && root !== "/" ? repositoryPath(root, file) : file
+    return inside === file ? repositoryPath(sdk().directory, file) : inside
+  }
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -822,9 +827,10 @@ export function MessageTimeline(props: {
           .map((ref) => getMsgPart(ref.messageID, ref.partID))
           .filter((part): part is ToolPart => part?.type === "tool")
       })
+      const files = createMemo(() => mergeEditedFiles(parts().flatMap((part) => editedFiles(part, pathOf))))
       return (
         <EditedFilesCard
-          files={mergeEditedFiles(parts().flatMap((part) => editedFiles(part, pathOf)))}
+          files={files()}
           partIDs={parts().map((part) => part.id)}
           onUndo={undoTurn(row().userMessageID)}
           onReview={props.onReviewChanges}

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, For, on, onMount, Show } from "solid-js"
+import { createEffect, createMemo, For, Index, on, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
 import { Accordion } from "@vectordevai/ui/accordion"
@@ -112,7 +112,7 @@ export function EditedFilesCard(
             <button
               type="button"
               data-slot="vxs-edited-rewind"
-              title="Rewind these edits"
+              title="Rewind to before this message, with every change made since"
               onClick={() => void props.onUndo?.()}
             >
               <svg
@@ -193,7 +193,7 @@ export function EditedFilesCard(
               </div>
               <Show when={isOpen(name) && shown().length > 0}>
                 <div data-slot="vxs-edited-body">
-                  <For each={shown()}>{(edit) => <EditedBody {...edit} onRendered={props.onSizeChange} />}</For>
+                  <Index each={shown()}>{(edit) => <EditedBody {...edit()} onRendered={props.onSizeChange} />}</Index>
                 </div>
               </Show>
             </>
