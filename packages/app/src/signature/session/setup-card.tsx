@@ -27,7 +27,7 @@ export function SetupCard(props: {
 }) {
   const language = useLanguage()
   const platform = usePlatform()
-  const account = useAccountRow()
+  const account = useAccountRow().row
   const model = useModelWords(account)
   const signing = createMemo(() => {
     const row = account()
@@ -195,7 +195,7 @@ function Step(
 }
 
 /** Step 1 once it is done: the model a message goes to and where it comes from, or where to pick one. */
-function useModelWords(account: ReturnType<typeof useAccountRow>) {
+function useModelWords(account: ReturnType<typeof useAccountRow>["row"]) {
   const language = useLanguage()
   const local = useLocal()
   return createMemo(() => {
