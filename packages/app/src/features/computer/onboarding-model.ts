@@ -18,6 +18,7 @@ export type BlockedKey = Extract<
   | "computer.settings.managed"
   | "computer.availability.desktop"
   | "computer.availability.elevated"
+  | "computer.availability.elevationUnchecked"
   | "computer.onboarding.windows.captureBlocked"
   | "computer.availability.macos"
   | "computer.onboarding.helperFailed"
@@ -146,6 +147,7 @@ export function blocked(view: Omit<View, "permissions">, supported: boolean): Bl
   if (view.settings.locked.includes("enabled") || view.settings.locked.includes("consentedAt"))
     return "computer.settings.managed"
   if (view.backend !== "local-macos" && view.backend !== "local-windows") return "computer.availability.desktop"
+  if (view.status.problem === "elevation_unchecked") return "computer.availability.elevationUnchecked"
   if (view.status.reason === "elevated") return "computer.availability.elevated"
   if (view.status.reason === "blocked_by_os") return "computer.onboarding.windows.captureBlocked"
   if (view.status.reason === "unsupported_os")

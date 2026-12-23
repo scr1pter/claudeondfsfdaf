@@ -46,6 +46,7 @@ export class Refusal extends Error {
 // Blockers onboarding itself can clear: a failed check can be retried there, and it opens Windows' capture setting.
 const SETUP = new Set<RefusalKey>([
   "computer.onboarding.checkFailed",
+  "computer.availability.elevationUnchecked",
   "computer.onboarding.windows.captureBlocked",
   "computer.inputSetup.required",
 ])

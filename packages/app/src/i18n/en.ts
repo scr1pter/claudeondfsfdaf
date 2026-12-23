@@ -1482,6 +1482,8 @@ export const dict = {
   "computer.availability.interactive": "{{name}} is only available in a conversation you're in.",
   "computer.availability.elevated":
     "Vector is running as administrator, so {{name}} is off. Restart Vector normally to use it.",
+  "computer.availability.elevationUnchecked":
+    "Vector could not check whether it is running as administrator, so {{name}} stays off. Check again to use it.",
   "computer.availability.wsl": "{{name}} needs Vector's engine to run on Windows, not inside WSL.",
   "computer.availability.permissions": "{{name}} needs permission. Open Settings › {{name}} to finish setup.",
   "computer.availability.disabled": "{{name}} is turned off for this conversation.",

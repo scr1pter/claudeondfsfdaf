@@ -168,9 +168,45 @@ describe("startup and the bridge pair (section 2.8)", () => {
     }
   })
 
-  test("a check that cannot tell whether Vector is elevated keeps the pair off", async () => {
-    const f = fixture({ elevated: () => Promise.reject(new Error("whoami failed")) })
-    expect((await f.start()).environment).toEqual({})
+  test("a check that cannot tell whether Vector is elevated keeps every command off until it can", async () => {
+    const answers: (boolean | Error)[] = [new Error("whoami failed"), new Error("still slow"), true]
+    const f = fixture({
+      prefs: { enabled: true, consentedAt: 1 },
+      elevated: async () => {
+        const answer = answers.shift()!
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+    })
+    const runtime = await f.start()
+    // The engine gets its pair once, at its start, so it has it for a later Try again; the bridge refuses meanwhile.
+    expect(f.calls.bridges).toBe(1)
+    const refused = async () => {
+      expect(runtime.service.state().phase).toBe("off")
+      expect(await runtime.service.apps()).toEqual([])
+      const request = { v: 1 as const, rootSessionID: "ses_a", sessionID: "ses_a", directory: "/virtual/a" }
+      for (const command of ["acquire", "observe", "act", "openApp", "listApps"] as const)
+        await expect(
+          f.captured.start!.executor.run(
+            { ...request, command } as never,
+            Object.freeze({ ...request, id: 1, command }) as never,
+          ),
+        ).rejects.toThrow("administrator")
+      expect(f.calls.spawns).toBe(0)
+    }
+    expect(await runtime.service.status()).toMatchObject({ available: false, problem: "elevation_unchecked" })
+    expect(await f.captured.start!.capabilities()).toMatchObject({ available: false, actions: [] })
+    await refused()
+    await runtime.service.recheck()
+    expect(await runtime.service.status()).toMatchObject({ available: false, problem: "elevation_unchecked" })
+    await refused()
+    await runtime.service.recheck()
+    const status = await runtime.service.status()
+    expect(status).toMatchObject({ available: false, reason: "elevated" })
+    expect(status.problem).toBeUndefined()
+    await refused()
+    expect(answers).toEqual([])
+    // The conservative reading outside startup is unchanged.
     expect(await processElevated("win32", { groups: () => Promise.reject(new Error("no whoami")) })).toBe(true)
   })
 
@@ -320,7 +356,8 @@ describe("startup and the bridge pair (section 2.8)", () => {
 })
 
 describe("trusted Windows input setup integration (synthetic helper, not native proof)", () => {
-  function setup() {
+  function setup(overrides: Parameters<typeof fixture>[0] = {}) {
+    const probe: { slow: boolean; elevated: boolean | undefined } = { slow: false, elevated: false }
     const data = new Set<(bytes: Uint8Array) => void>()
     const exits = new Set<(event: { code?: number; signal?: string }) => void>()
     const requests: { op: string; action?: string }[] = []
@@ -357,22 +394,65 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       packaged: false,
       check: async () => {},
       spawn: () => channel,
-      probeCommand: async () => ({
-        code: 0,
-        stdout: JSON.stringify({
-          permissions: { screen: "n/a", accessibility: "n/a" },
-          responsible: true,
-          captureBlocked: false,
-          elevated: false,
-        }),
-      }),
+      probeCommand: async () => {
+        if (probe.slow) throw new Error("The helper check timed out.")
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            permissions: { screen: "n/a", accessibility: "n/a" },
+            responsible: true,
+            captureBlocked: false,
+            ...(probe.elevated === undefined ? {} : { elevated: probe.elevated }),
+          }),
+        }
+      },
     })
-    const f = fixture({ platform: "win32", release: "10.0.22631", prefs: { consentedAt: 1, enabled: false }, helper })
-    return { ...f, fake, requests }
+    const f = fixture({
+      platform: "win32",
+      release: "10.0.22631",
+      prefs: { consentedAt: 1, enabled: false },
+      helper,
+      ...overrides,
+    })
+    return { ...f, fake, requests, probe }
   }
   async function flush() {
     for (let i = 0; i < 60; i++) await Promise.resolve()
   }
+
+  test("a slow helper at start is not read as administrator, and Try again starts Hands without a restart", async () => {
+    const f = setup({ prefs: { consentedAt: 1, enabled: true }, elevated: undefined })
+    f.probe.slow = true
+    const runtime = await f.start()
+    expect(await runtime.service.status()).toMatchObject({
+      available: false,
+      reason: "helper_missing",
+      problem: "elevation_unchecked",
+    })
+    f.probe.slow = false
+    f.probe.elevated = undefined
+    await runtime.service.recheck()
+    expect((await runtime.service.status()).problem).toBe("elevation_unchecked")
+    expect(runtime.service.state().phase).toBe("off")
+    f.probe.elevated = false
+    await runtime.service.recheck()
+    expect(runtime.service.state().phase).toBe("ready")
+    await runtime.service.inputSetup!("start")
+    f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+    expect(await runtime.service.status()).toMatchObject({ available: true })
+    expect(f.calls.bridges).toBe(1)
+  })
+
+  test("a real administrator answer still withholds the pair", async () => {
+    const f = setup({ elevated: undefined })
+    f.probe.elevated = true
+    const runtime = await f.start()
+    expect(runtime.environment).toEqual({})
+    expect(f.calls.bridges).toBe(0)
+    const status = await runtime.service.status()
+    expect(status).toMatchObject({ available: false, reason: "elevated" })
+    expect(status.problem).toBeUndefined()
+  })
 
   test("enabling and every trusted renderer/tray Resume read fresh readiness and fail closed", async () => {
     const f = setup()

@@ -38,6 +38,7 @@ function ComputerOnboardingDialog(
   const platform = () => props.controller.platform(store.state)
   const blocked = () => props.controller.blocked(store.state)
   const ready = () => props.controller.ready(store.state)
+  const retryable = () => blocked() === "computer.availability.elevationUnchecked"
   const busy = () => store.state.loading || store.state.saving || store.finishing
   const step = createMemo(
     () =>
@@ -179,7 +180,7 @@ function ComputerOnboardingDialog(
             <Button variant="ghost" onClick={close}>
               {t("computer.action.notNow")}
             </Button>
-            <Show when={store.state.step !== "consent" || store.state.error}>
+            <Show when={store.state.step !== "consent" || store.state.error || retryable()}>
               <Button
                 variant="secondary"
                 disabled={busy() || store.state.checking}

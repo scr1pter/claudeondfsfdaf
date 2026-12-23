@@ -267,6 +267,14 @@ describe("computer setup readiness", () => {
         "computer.availability.elevated",
       ],
       [
+        view({
+          backend: "local-windows",
+          status: { available: false, reason: "helper_missing", problem: "elevation_unchecked", backend: "fake" },
+        }),
+        true,
+        "computer.availability.elevationUnchecked",
+      ],
+      [
         view({ status: { available: false, reason: "unsupported_os", backend: "fake" } }),
         true,
         "computer.availability.macos",

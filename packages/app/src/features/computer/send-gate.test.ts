@@ -169,6 +169,22 @@ describe("computer send gate: local readiness", () => {
     ).toMatchObject({ key: "computer.onboarding.windows.captureBlocked", kind: "setup" })
   })
 
+  test("a check for administrator that gave no answer says so and offers setup, unlike a real administrator", async () => {
+    const script = { prefs: { enabled: true, consentedAt: 1 }, state: { backend: "local-windows" as const } }
+    const engine = capable()
+    expect(
+      await ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({
+          ...script,
+          status: { available: false, reason: "helper_missing", problem: "elevation_unchecked" },
+        }).computer,
+        client: engine.client,
+      }),
+    ).toMatchObject({ key: "computer.availability.elevationUnchecked", kind: "setup" })
+    expect(engine.calls).toEqual([])
+  })
+
   test("what setup cannot fix gets its fixed sentence alone", async () => {
     const cases: [Computer.ComputerPlatform | undefined, ComputerSendGate.RefusalKey][] = [
       [undefined, "computer.availability.desktop"],
@@ -276,7 +292,11 @@ describe("computer send gate: local readiness", () => {
   test("only what onboarding can fix needs setup", () => {
     expect(ComputerSendGate.needsSetup({ ready: true })).toBe(false)
     expect(ComputerSendGate.needsSetup({ ready: false })).toBe(true)
-    for (const blocked of ["computer.onboarding.checkFailed", "computer.onboarding.windows.captureBlocked"] as const)
+    for (const blocked of [
+      "computer.availability.elevationUnchecked",
+      "computer.onboarding.checkFailed",
+      "computer.onboarding.windows.captureBlocked",
+    ] as const)
       expect(ComputerSendGate.needsSetup({ ready: false, blocked })).toBe(true)
     for (const blocked of [
       "computer.availability.company",

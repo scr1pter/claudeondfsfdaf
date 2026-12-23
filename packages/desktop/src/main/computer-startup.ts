@@ -673,25 +673,47 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       ...(deps.resourcesPath ? { resourcesPath: deps.resourcesPath } : {}),
       ...(deps.hashes ? { hashes: deps.hashes } : {}),
     })
-  const elevated = await (
-    deps.elevated
+  // Three answers, kept apart: administrator, not administrator, and undefined when the check gave no answer. Only a
+  // plain "not administrator" lets Hands do anything.
+  const checkElevated = () =>
+    (deps.elevated
       ? deps.elevated()
       : platform === "win32"
-        ? helper.probe().then((view) => view.elevated !== false)
+        ? helper.probe().then((view) => view.elevated)
         : processElevated(platform)
-  ).catch(() => true)
+    ).catch(() => undefined)
+  const elevation: { value?: boolean; learned?: () => void } = { value: await checkElevated() }
+  function learn(value: boolean | undefined) {
+    if (value === undefined || elevation.value !== undefined) return
+    elevation.value = value
+    elevation.learned?.()
+  }
   const permissions = createComputerPermissions({
     platform,
     helperVersion: identity.helperVersion,
-    helper,
+    helper: {
+      async probe() {
+        const view = await helper.probe()
+        // A later probe that answers settles a check that could not be made at startup.
+        if (platform === "win32" && !deps.elevated) learn(view.elevated)
+        return view
+      },
+      request: (op, args, timeoutMs) => helper.request(op, args, timeoutMs),
+      refreshPermissions: () => helper.refreshPermissions(),
+    },
     settings,
     promptStore: deps.promptStore,
     signing: () => helper.runtimeSigningKind(),
     vector: deps.systemPreferences,
     openExternal: (url) => deps.openExternal(url),
-    elevated: () => elevated,
+    elevated: () => elevation.value,
   })
-  const availability = computerAvailability({ platform, release: deps.release, elevated, policy: policy.get() })
+  const availability = computerAvailability({
+    platform,
+    release: deps.release,
+    elevated: elevation.value === true,
+    policy: policy.get(),
+  })
   if (!availability.available) return limited(availability.reason, platform, settings, permissions, helper, retention)
 
   const kind = platform === "win32" ? "local-windows" : "local-macos"
@@ -820,7 +842,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     const resolved = settings!.get()
     return {
       ...state,
-      phase: enabled(resolved) ? "ready" : "off",
+      phase: elevation.value === false && enabled(resolved) ? "ready" : "off",
       stopChord: Computer.clean(resolved.prefs.stopChord, 64),
       reduceMotion: resolved.prefs.reduceMotion,
     }
@@ -889,12 +911,18 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     return view
   }
 
-  async function availabilityNow(): Promise<{ reason?: Computer.UnavailableReason; hello?: Computer.HelperHello }> {
+  async function availabilityNow(): Promise<{
+    reason?: Computer.UnavailableReason
+    problem?: "elevation_unchecked"
+    hello?: Computer.HelperHello
+  }> {
     if (connection.closed) return { reason: "helper_missing" }
     if (!policy.get().enabled) {
       void controller.refreshSettings().catch(() => {})
       return { reason: "policy_disabled" }
     }
+    if (elevation.value === undefined) return { reason: "helper_missing", problem: "elevation_unchecked" }
+    if (elevation.value) return { reason: "elevated" }
     if (!probe.healthy) return { reason: "helper_missing" }
     // Before consent no helper starts (INV-C1); onboarding reads its own fresh probe.
     if (!enabled(settings!.get())) {
@@ -950,6 +978,13 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
 
   const tracked: ComputerExecutor = {
     async run(request, key) {
+      if (!["release", "cancel"].includes(request.command) && elevation.value !== false)
+        throw new ComputerError(
+          "unavailable",
+          elevation.value
+            ? `Vector is running as administrator, so ${Hands.NAME} is off.`
+            : `Vector could not check whether it is running as administrator, so ${Hands.NAME} is off.`,
+        )
       if (!["release", "cancel"].includes(request.command) && (!connection.connected || connection.closed))
         return Promise.reject(new ComputerError("unavailable", "The engine's event stream is not connected."))
       if (["acquire", "act", "openApp"].includes(request.command)) {
@@ -1046,7 +1081,14 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     changed()
     const next = settings!.get()
     void controller.refreshSettings().catch(() => {})
-    if (!enabled(previous) && enabled(next)) void backend.hello().catch(() => {})
+    if (!enabled(previous) && enabled(next)) greet()
+  }
+  function greet() {
+    if (elevation.value === false && enabled(settings!.get())) void backend.hello().catch(() => {})
+  }
+  elevation.learned = () => {
+    changed()
+    if (connection.abort) greet()
   }
   function regrant() {
     if (connection.closed) return
@@ -1059,6 +1101,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       return {
         available: !current.reason,
         ...(current.reason ? { reason: current.reason } : {}),
+        ...(current.problem ? { problem: current.problem } : {}),
         backend: kind,
         ...(current.hello
           ? { helper: { version: current.hello.helper.version, protocol: Computer.PROTOCOL, signing: await signing() } }
@@ -1098,7 +1141,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       return permissions.list().then(observed)
     },
-    recheck: () => {
+    async recheck() {
+      alive()
+      if (elevation.value === undefined && (platform !== "win32" || deps.elevated)) learn(await checkElevated())
       alive()
       return permissions.recheck().then(observed)
     },
@@ -1121,7 +1166,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     },
     async apps(query) {
       alive()
-      if (!enabled(settings.get())) return []
+      if (elevation.value !== false || !enabled(settings.get())) return []
       const [running, installed] = await Promise.all([backend.apps(), backend.apps({ installed: true })])
       alive()
       const live = new Set(running.map((app) => Computer.appKey(app.identity)))
@@ -1270,7 +1315,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       connection.abort = new AbortController()
       void events(engine, connection.abort.signal)
       retention.attach(computerPrune(engine))
-      if (enabled(settings.get())) void backend.hello().catch(() => {})
+      greet()
     },
     engineExit() {
       if (connection.closed) return

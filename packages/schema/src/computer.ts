@@ -2088,6 +2088,8 @@ export interface ComputerPlatform {
   status(): Promise<{
     available: boolean
     reason?: UnavailableReason
+    /** Desktop only: Vector could not check whether it runs as administrator, so everything waits for Try again. */
+    problem?: "elevation_unchecked"
     backend: string
     helper?: { version: string; protocol: number; signing: "developer-id" | "adhoc" | "unsigned" | "dev" }
   }>
