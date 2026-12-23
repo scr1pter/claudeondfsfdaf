@@ -462,7 +462,13 @@ describe("tabs", () => {
     page.commit("http://localhost:3000/secret/step")
     page.title = "Plain"
     page.commit("http://localhost:3000/plain")
-    const poll = { id: 9_001, url: "http://localhost:3000/secret/poll", method: "GET", webContentsId: page.id, resourceType: "xhr" }
+    const poll = {
+      id: 9_001,
+      url: "http://localhost:3000/secret/poll",
+      method: "GET",
+      webContentsId: page.id,
+      resourceType: "xhr",
+    }
     session().web.get("sendHeaders")!(poll)
     page.drain = { issues: ["secret failure"], dialogs: [{ type: "alert", message: "secret alert" }] }
     const told = await run({ contextId, command: "setShared", shared: true }, event)
@@ -513,7 +519,9 @@ describe("tabs", () => {
     // A tab behind may still be closed, and the user's own tabs are theirs to change.
     expect(await run({ contextId, command: "closeTab", tabId: "tab_1" })).toMatchObject({ ok: true })
     expect((await run({ contextId, command: "listTabs" }, event)).activeTab).toBe("tab_2")
-    expect(await run({ contextId, command: "openTab", url: "http://localhost:3000/mine" }, event)).toMatchObject({ ok: true })
+    expect(await run({ contextId, command: "openTab", url: "http://localhost:3000/mine" }, event)).toMatchObject({
+      ok: true,
+    })
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
@@ -551,7 +559,9 @@ describe("tabs", () => {
     expect(report).toMatchObject({ ok: false, error: agent.PAGE_PRIVATE, url: "" })
     expect(JSON.stringify(report)).not.toMatch(/secret/i)
     await expect(run({ contextId, command: "setShared", shared: true })).rejects.toThrow("Only the user")
-    expect(() => parseBrowserAgentInput({ contextId, command: "setShared", shared: true })).toThrow("Unknown browser command")
+    expect(() => parseBrowserAgentInput({ contextId, command: "setShared", shared: true })).toThrow(
+      "Unknown browser command",
+    )
     await run({ contextId, command: "closeBrowser" })
   })
 
@@ -613,7 +623,10 @@ describe("tabs", () => {
     const page = latest()
     await run({ contextId: "ses_moved", command: "attach", bounds: BOUNDS }, own.event)
     // The panel beside the chat closes late, after the page went to its own window.
-    await run({ contextId: "ses_moved", command: "setBounds", bounds: { x: 1, y: 1, width: 5, height: 5 } }, beside.event)
+    await run(
+      { contextId: "ses_moved", command: "setBounds", bounds: { x: 1, y: 1, width: 5, height: 5 } },
+      beside.event,
+    )
     await run({ contextId: "ses_moved", command: "detach" }, beside.event)
     expect(own.window.children.has(page)).toBe(true)
     expect(page.bounds).toEqual(BOUNDS)
