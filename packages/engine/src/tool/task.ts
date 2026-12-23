@@ -26,6 +26,7 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SubagentModel } from "../agent/subagent-model"
 import { PlanGuard } from "@/session/plan-guard"
+import { PlanShell } from "@/session/plan-shell"
 import { SubagentLifecycle } from "./subagent-lifecycle"
 import { Truncate } from "./truncate"
 import { TaskReport } from "./task-report"
@@ -1280,7 +1281,7 @@ export const TaskTool = Tool.define(
         ...(callerName === "plan" && !forking
           ? ((yield* agent.get(callerName))?.permission ?? []).filter((rule) => rule.permission === "edit")
           : []),
-        ...(ctx.extra?.[PlanGuard.EXTRA] === true ? [PlanGuard.HELD] : []),
+        ...(ctx.extra?.[PlanShell.EXTRA] === true ? [PlanGuard.HELD] : []),
       ]
       const ops = ctx.extra?.promptOps as TaskPromptOps
       if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))

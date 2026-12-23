@@ -117,6 +117,16 @@ test("only the owner changes, approves, continues or discards a plan, over every
     if (!write || !plan) throw new Error("The plan was not saved")
     expect(await summary()).toMatchObject({ state: "ready", version: plan.version })
 
+    // The plan's copy made the project's first `.vector` folder. The project was trusted without it and still loads, for
+    // this API and the newer one.
+    expect(await Bun.file(`${tmp.path}/.vector/plans/.gitignore`).exists()).toBe(true)
+    expect((await send("POST", "/instance/dispose", owner)).status).toBe(200)
+    for (const route of ["/config", "/api/agent"]) {
+      const loaded = await send("GET", route, owner)
+      expect([route, loaded.status]).toEqual([route, 200])
+      await loaded.text()
+    }
+
     const ops = {
       edit: { op: "edit", base: plan.version, plan: { ...plan, version: "plan_mine" } },
       approve: { op: "approve", version: plan.version, mode: "full" },
@@ -158,7 +168,17 @@ test("only the owner changes, approves, continues or discards a plan, over every
     }
     expect(await offered({ agent: "plan", plan: true })).toBe(true)
     expect(await offered({ agent: "plan" })).toBe(false)
-    expect(await offered({ agent: "build", plan: true })).toBe(false)
+    // In Plan mode no command leaves it, whichever agent its sender names.
+    const elsewhere = await send("POST", `${at}/command`, owner, {
+      command: "look",
+      arguments: "it",
+      agent: "build",
+      plan: true,
+    })
+    expect(elsewhere.status).toBe(400)
+    expect(((await elsewhere.json()) as { message: string }).message).toBe(
+      "This command runs on another agent. Leave Plan mode to use it.",
+    )
 
     const closed = await send("POST", `${at}/command`, guest, {
       command: "look",
@@ -167,6 +187,19 @@ test("only the owner changes, approves, continues or discards a plan, over every
       plan: true,
     })
     expect(closed.status).toBe(403)
+
+    // The newer API's runner knows nothing of plans, so it takes nothing for this conversation while one waits.
+    const kept = await messages()
+    for (const [route, input] of [
+      ["prompt", { prompt: { text: "Go" } }],
+      ["prompt", { prompt: { text: "Go" }, resume: false }],
+      ["compact", undefined],
+    ] as const) {
+      const refused = await send("POST", `/api/session/${id}/${route}`, owner, input)
+      expect([route, refused.status]).toEqual([route, 403])
+      expect(await refused.text()).toContain("This conversation is planning.")
+    }
+    expect(await messages()).toEqual(kept)
 
     // The owner may do all of it, on both prompt routes.
     const version = (await summary())?.version

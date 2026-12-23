@@ -23,6 +23,7 @@ import { SessionPrompt } from "@/session/prompt"
 import { SessionRevert } from "@/session/revert"
 import type { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
+import { SessionStatus } from "@/session/status"
 import { SessionSummary } from "@/session/summary"
 import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
@@ -88,6 +89,7 @@ export const layer = LayerNode.compile(
   LayerNode.group([
     SessionPrompt.node,
     Session.node,
+    SessionStatus.node,
     SessionProjector.node,
     SessionRevert.node,
     MessageV2.node,
@@ -147,6 +149,7 @@ export const project = Effect.fn("test.planProject")(function* (config: Partial<
         agent: { maker: { mode: "subagent", description: "Makes things", prompt: "Make things." } },
         ...config,
         provider: {
+          ...config.provider,
           lmstudio: {
             name: "Test",
             id: "lmstudio",
@@ -167,7 +170,10 @@ export const project = Effect.fn("test.planProject")(function* (config: Partial<
   return { directory, llm }
 })
 
-/** Every file of the project with its content, and where Git stands. Vector's own plan copies are left out. */
+/**
+ * Every file of the project with its content, and where Git stands, its settings, hooks and info files among it.
+ * Vector's own plan copies are left out.
+ */
 export function tree(directory: string) {
   return Effect.promise(async () => {
     const files = await fs.readdir(directory, { recursive: true, withFileTypes: true })
@@ -175,7 +181,12 @@ export function tree(directory: string) {
       files
         .filter((file) => !file.isDirectory())
         .map((file) => path.join(file.parentPath, file.name))
-        .filter((file) => !/^(\.git|\.vector[/\\]plans)[/\\]/.test(path.relative(directory, file)))
+        .filter(
+          (file) =>
+            !/^(\.git[/\\](?!(config|config\.worktree|hooks[/\\].*|info[/\\].*)$)|\.vector[/\\]plans[/\\])/.test(
+              path.relative(directory, file),
+            ),
+        )
         .toSorted()
         .map(
           async (file) =>

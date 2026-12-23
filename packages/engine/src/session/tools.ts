@@ -47,6 +47,7 @@ import { PromptTrust } from "@/config/prompt-trust"
 import { Global } from "@vectordevai/core/global"
 import { PromptSource } from "./prompt-source"
 import { PlanGuard } from "./plan-guard"
+import { PlanShell } from "./plan-shell"
 import { UnattendedShell } from "./unattended-shell"
 import path from "path"
 
@@ -231,7 +232,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ...(input.delegation ? { delegation: input.delegation } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(input.passdown ? { passdown: input.passdown } : {}),
-      ...(input.planning ? { [PlanGuard.EXTRA]: true } : {}),
+      ...(input.planning ? { [PlanShell.EXTRA]: true } : {}),
       // Names this subagent to a session whose edit its write makes stale (FileState.verify).
       ...(subagentTitle ? { subagentTitle } : {}),
     },

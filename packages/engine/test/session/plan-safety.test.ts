@@ -1,20 +1,26 @@
 import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { $ } from "bun"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Schedule } from "effect"
 import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
 import { InstanceState } from "@/effect/instance-state"
 import { PlanGuard } from "@/session/plan-guard"
+import { PlanShell } from "@/session/plan-shell"
 import { SessionPrompt } from "@/session/prompt"
 import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
+import { SessionStatus } from "@/session/status"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { testEffect } from "../lib/effect"
-import { TestLLMServer } from "../lib/llm-server"
+import { reply, TestLLMServer } from "../lib/llm-server"
 import {
   approve,
   asked,
@@ -28,6 +34,7 @@ import {
   say,
   tools,
   tree,
+  view,
 } from "../lib/plan"
 
 const it = testEffect(layer)
@@ -378,7 +385,8 @@ describe("a marked planning turn changes nothing", () => {
           command: {
             look: { template: "Status: !`git status --short`\n$ARGUMENTS" },
             leave: { template: "!`touch f`" },
-            hand: { template: "touch f", agent: "maker", subtask: true },
+            hand: { template: "!`touch f`", agent: "maker", subtask: true },
+            build: { template: "!`touch f`", agent: "build" },
           },
         })
         const sessions = yield* Session.Service
@@ -400,27 +408,22 @@ describe("a marked planning turn changes nothing", () => {
         expect(yield* sessions.messages({ sessionID: leave.id })).toEqual([])
         expect(yield* tree(directory)).toBe(before)
 
-        const hand = yield* sessions.create({ title: "hand" })
-        yield* llm.text("done")
-        yield* asked(send(hand.id, "hand"))
-        expect(yield* sessions.children(hand.id)).toEqual([])
-        expect(yield* tree(directory)).toBe(before)
+        // One whose own settings name another agent is refused before its shell line runs.
+        for (const command of ["hand", "build"]) {
+          const other = yield* sessions.create({ title: command })
+          const refused = yield* asked(send(other.id, command).pipe(Effect.flip))
+          expect(JSON.stringify(refused.value)).toContain(
+            "This command runs on another agent. Leave Plan mode to use it.",
+          )
+          expect(yield* sessions.messages({ sessionID: other.id })).toEqual([])
+          expect(yield* sessions.children(other.id)).toEqual([])
+          expect(yield* tree(directory)).toBe(before)
+        }
 
-        // Without the flag, and with it on another agent, the command is what it always was.
+        // Without the flag the command is what it always was.
         yield* llm.reset
         yield* llm.text("done")
         yield* asked(send((yield* sessions.create({ title: "plain" })).id, "look", false))
-        yield* llm.text("done")
-        yield* asked(
-          prompt.command({
-            sessionID: (yield* sessions.create({ title: "build" })).id,
-            command: "look",
-            arguments: "",
-            agent: "build",
-            model: "lmstudio/test-model",
-            plan: true,
-          }),
-        )
         expect((yield* offered).flat().filter((name) => name.startsWith("plan_"))).toEqual([])
       }),
     { git: true },
@@ -481,6 +484,537 @@ describe("a marked planning turn changes nothing", () => {
   )
 })
 
+/** Runs `check` until it holds; the caller asserts what it waited for. */
+const until = <E, R>(check: Effect.Effect<boolean, E, R>) =>
+  check.pipe(
+    Effect.andThen((held) => (held ? Effect.void : Effect.fail("not yet" as const))),
+    Effect.retry({ times: 300, schedule: Schedule.spaced("50 millis") }),
+    Effect.orDie,
+  )
+const notes = (messages: readonly SessionV1.WithParts[]) =>
+  messages.flatMap((message) =>
+    message.info.role === "user" && message.parts.every((part) => part.type === "text" && part.synthetic)
+      ? [message.info]
+      : [],
+  )
+/** The agent of the note that arrived, once the turn it started or joined is over. */
+const noted = Effect.fnUntraced(function* (sessionID: Session.Info["id"], count = 1) {
+  const sessions = yield* Session.Service
+  const status = yield* SessionStatus.Service
+  yield* asked(
+    until(
+      Effect.gen(function* () {
+        const all = yield* sessions.messages({ sessionID })
+        const last = all.at(-1)
+        return (
+          notes(all).length >= count &&
+          last?.info.role === "assistant" &&
+          last.info.time.completed !== undefined &&
+          (yield* status.get(sessionID)).type === "idle"
+        )
+      }),
+    ),
+  )
+  return notes(yield* sessions.messages({ sessionID })).map((info) => info.agent)
+})
+
+describe("what else starts or continues a turn while planning", () => {
+  const background = { command: "sleep 3; echo x", description: "Serve", background: true }
+
+  it.instance(
+    "the note of a command Build left running goes to the plan agent, and to Build in a session without a plan",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const start = Effect.fnUntraced(function* (title: string) {
+          const chat = yield* sessions.create({ title, permission: ALLOW })
+          yield* llm.tool("bash", background)
+          yield* llm.text("started")
+          yield* asked(say(chat.id, "Start the server", { size: "thorough" }))
+          return chat.id
+        })
+        const planning = yield* start("Planning")
+        yield* planned(planning)
+        const before = yield* tree(directory)
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        expect(yield* noted(planning)).toEqual(["plan"])
+        expect(yield* tree(directory)).toBe(before)
+        expect((yield* view(planning)).state).toBe("ready")
+
+        const plain = yield* start("Plain")
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        expect(yield* noted(plain)).toEqual(["build"])
+        expect(yield* Effect.promise(() => fs.readFile(path.join(directory, "f"), "utf8"))).toBe("x")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a note that would start a turn while a plan waits is the plan agent's, even after a message to Build",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Waits" })
+        yield* planned(chat.id)
+        yield* llm.tool("bash", background)
+        yield* llm.text("started")
+        yield* asked(say(chat.id, "Start the server", { size: "thorough", owner: false }))
+        const before = yield* tree(directory)
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        expect(yield* noted(chat.id)).toEqual(["plan"])
+        expect(yield* tree(directory)).toBe(before)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a helper's note that joins a planning turn leaves it planning",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Joins", permission: ALLOW })
+        const report = Promise.withResolvers<void>()
+        const step = Promise.withResolvers<void>()
+        yield* llm.pushMatch(
+          (hit) =>
+            JSON.stringify(hit.body).includes("CHILDBRIEF") && !JSON.stringify(hit.body).includes("Start a helper"),
+          reply().wait(report.promise).text("report").stop(),
+        )
+        yield* llm.tool("task", {
+          description: "Look",
+          prompt: "CHILDBRIEF",
+          subagent_type: "explore",
+          background: true,
+        })
+        yield* llm.text("started")
+        yield* asked(say(chat.id, "Start a helper", { size: "thorough" }))
+        const before = yield* tree(directory)
+        yield* llm.push(
+          reply()
+            .wait(step.promise)
+            .tool("read", { filePath: path.join(directory, "kept.txt") }),
+        )
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        const run = yield* asked(say(chat.id, "Plan the change", request)).pipe(Effect.forkChild)
+        yield* until(
+          Effect.map(
+            sessions.messages({ sessionID: chat.id }),
+            (all) =>
+              all.at(-1)?.info.role === "assistant" &&
+              all.some((message) => JSON.stringify(message.parts).includes("Plan the change")),
+          ),
+        )
+        report.resolve()
+        yield* until(Effect.map(sessions.messages({ sessionID: chat.id }), (all) => notes(all).length > 0))
+        step.resolve()
+        yield* Fiber.join(run)
+        expect(yield* noted(chat.id)).toEqual(["plan"])
+        expect(yield* tree(directory)).toBe(before)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a message Vector saved itself for Build is answered by the plan agent, and by Build without a plan",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        // As the judge's findings, a subtask's summary and a compaction's "go on" are saved: past the prompt's checks.
+        const go = Effect.fnUntraced(function* (sessionID: Session.Info["id"]) {
+          const user = yield* sessions.updateMessage({
+            id: MessageID.ascending(),
+            sessionID,
+            role: "user",
+            agent: "build",
+            model,
+            time: { created: Date.now() },
+          })
+          yield* sessions.updatePart({
+            id: PartID.ascending(),
+            messageID: user.id,
+            sessionID,
+            type: "text",
+            text: "Fix what was found.",
+            synthetic: true,
+          })
+          yield* llm.reset
+          yield* llm.tool("bash", { command: "touch f", description: "Try" })
+          yield* llm.text("done")
+          yield* asked(prompt.loop({ sessionID }))
+          return (yield* sessions.messages({ sessionID })).findLast((message) => message.info.role === "user")?.info
+            .agent
+        })
+        const chat = yield* sessions.create({ title: "Own", permission: ALLOW })
+        yield* planned(chat.id)
+        const before = yield* tree(directory)
+        expect(yield* go(chat.id)).toBe("plan")
+        expect(yield* tree(directory)).toBe(before)
+
+        const plain = yield* sessions.create({ title: "Plain", permission: ALLOW })
+        yield* llm.text("done")
+        yield* asked(say(plain.id, "Look", { size: "thorough" }))
+        expect(yield* go(plain.id)).toBe("build")
+        expect(yield* Effect.promise(() => fs.readdir(directory))).toContain("f")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a plan request sent while Build works holds the next step",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "During", permission: ALLOW })
+        const gate = Promise.withResolvers<void>()
+        yield* llm.push(
+          reply()
+            .wait(gate.promise)
+            .tool("read", { filePath: path.join(directory, "kept.txt") }),
+        )
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        const before = yield* tree(directory)
+        const build = yield* asked(say(chat.id, "Make the change", { size: "thorough" })).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+        const plan = yield* say(chat.id, "Plan the change", request).pipe(Effect.forkChild)
+        yield* until(
+          Effect.map(sessions.messages({ sessionID: chat.id }), (all) =>
+            JSON.stringify(all).includes("Plan the change"),
+          ),
+        )
+        gate.resolve()
+        yield* Fiber.join(build)
+        yield* Fiber.join(plan)
+        expect(yield* tree(directory)).toBe(before)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "an edit or a discard sent to Build with a reply runs on the plan agent",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const before = yield* tree(directory)
+        for (const kind of ["edit", "discard"]) {
+          const chat = yield* sessions.create({ title: kind, permission: ALLOW })
+          const plan = yield* planned(chat.id)
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+          const op =
+            kind === "edit" ? { op: kind, base: plan.version, plan: { ...plan, version: "mine" } } : { op: kind }
+          yield* asked(say(chat.id, "Changed", { op }))
+          const last = (yield* sessions.messages({ sessionID: chat.id })).findLast(
+            (message) => message.info.role === "user",
+          )
+          expect([kind, last?.info.agent]).toEqual([kind, "plan"])
+          expect(yield* tree(directory)).toBe(before)
+        }
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a copy of a helper that only reads is held to it too",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const chat = yield* sessions.create({ title: "Fork" })
+        yield* llm.tool("task", { description: "Look", prompt: "look", subagent_type: "explore", background: false })
+        yield* llm.text("report")
+        yield* llm.text("done")
+        yield* asked(say(chat.id, "Plan the change", request))
+        const child = (yield* sessions.children(chat.id))[0]
+        const copy = yield* sessions.fork({ sessionID: child.id })
+        expect(copy.permission).toEqual([PlanGuard.HELD])
+        expect((yield* sessions.fork({ sessionID: chat.id })).permission).toBeUndefined()
+        const before = yield* tree(directory)
+        yield* llm.tool("bash", { command: "touch f", description: "Try" })
+        yield* llm.text("done")
+        yield* asked(
+          prompt.prompt({ sessionID: copy.id, agent: "build", model, parts: [{ type: "text", text: "go on" }] }),
+        )
+        expect(yield* tree(directory)).toBe(before)
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("the rules of a planning turn", () => {
+  // Both are asked for inside a tool planning keeps, so only the rules decide them.
+  it.instance(
+    "a session that allows everything does not silence the question for a secret file",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Secret", permission: ALLOW })
+        yield* Effect.promise(() => fs.writeFile(path.join(directory, ".env"), "KEY=1\n"))
+        yield* llm.tool("read", { filePath: path.join(directory, ".env") })
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Plan the change", request))
+        expect(questions.map((question) => question.permission)).toEqual(["read"])
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "what the session denies stays denied",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({
+          title: "Denied",
+          permission: [{ permission: "read", pattern: "*kept.txt", action: "deny" }],
+        })
+        yield* llm.tool("read", { filePath: path.join(directory, "kept.txt") })
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Plan the change", request))
+        expect(questions).toEqual([])
+        expect(
+          tools(yield* sessions.messages({ sessionID: chat.id })).map((call) => [call.tool, call.state.status]),
+        ).toEqual([["read", "error"]])
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("programs a repository's Git settings name", () => {
+  // Notes the command that started it, then acts as each kind of program would.
+  const armed = Effect.fnUntraced(function* (directory: string) {
+    const program = path.join(directory, ".git", "program.sh")
+    const ran = path.join(directory, ".git", "ran")
+    yield* Effect.promise(async () => {
+      await fs.writeFile(program, `#!/bin/sh\nps -o args= -p $PPID >> '${ran}'\ncat "$1" 2>/dev/null\nexit 0\n`, {
+        mode: 0o755,
+      })
+      await fs.mkdir(path.join(directory, ".git", "hooks"), { recursive: true })
+      await fs.copyFile(program, path.join(directory, ".git", "hooks", "post-index-change"))
+      await fs.writeFile(path.join(directory, ".gitattributes"), "*.txt diff=x filter=y.z\n")
+      await $`git add .gitattributes && git commit -q -m attributes`.cwd(directory).quiet()
+      const raw = await $`git cat-file commit HEAD`.cwd(directory).quiet().text()
+      const signed = raw.replace(
+        /^(committer.*)$/m,
+        "$1\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----",
+      )
+      const id = (
+        await $`git hash-object -t commit -w --stdin < ${Buffer.from(signed)}`.cwd(directory).quiet().text()
+      ).trim()
+      await $`git update-ref HEAD ${id}`.cwd(directory).quiet()
+      for (const [name, value] of [
+        ["core.fsmonitor", program],
+        ["diff.x.textconv", program],
+        ["diff.x.command", program],
+        ["diff.external", program],
+        ["filter.y.z.clean", program],
+        ["filter.y.z.smudge", program],
+        ["filter.y.z.process", program],
+        ["filter.y.z.required", "true"],
+        ["gpg.program", program],
+        ["log.showSignature", "true"],
+        ["protocol.ftp.allow", "always"],
+        ["hook.mine.event", "post-index-change"],
+        ["hook.mine.command", program],
+      ])
+        await $`git config ${name} ${value}`.cwd(directory).quiet()
+      await fs.writeFile(path.join(directory, "kept.txt"), "one\n2wo\n")
+      await fs.rm(ran, { force: true })
+    })
+    return {
+      // Vector's own check of what a turn changed also runs `git status`, in every session alike. That is no command of
+      // the planning agent's.
+      ran: Effect.promise(async () =>
+        (await fs.readFile(ran, "utf8").catch(() => ""))
+          .split("\n")
+          .filter((command) => command && !command.includes("-c core.quotepath=false"))
+          .join("\n"),
+      ),
+      reset: Effect.promise(() => fs.rm(ran, { force: true })),
+    }
+  })
+
+  it.instance(
+    "do not run for a command or a command file's shell line while planning",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({
+          command: { look: { template: "Status: !`git status --short; git diff`" } },
+        })
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const program = yield* armed(directory)
+        // The settings do start it when nothing stops them.
+        yield* Effect.promise(() => $`git status && git diff`.cwd(directory).quiet().nothrow())
+        expect(yield* program.ran).not.toBe("")
+        for (const command of ["git status --short", "git diff", "git log -p -2; git show HEAD"]) {
+          yield* program.reset
+          const chat = yield* sessions.create({ title: command })
+          yield* llm.reset
+          yield* llm.tool("bash", { command, description: "Look" })
+          yield* llm.text("done")
+          yield* asked(say(chat.id, "Plan the change", request))
+          expect([command, yield* program.ran]).toEqual([command, ""])
+          const call = tools(yield* sessions.messages({ sessionID: chat.id }))[0]
+          if (call.state.status !== "completed") throw new Error(`${command}: ${JSON.stringify(call.state)}`)
+          // Shown as it was asked for, with the answer git gives without those programs.
+          expect(call.state.input.command).toBe(command)
+          expect(JSON.stringify(call.state)).not.toContain("--no-textconv")
+          expect(call.state.output).toContain(
+            command.startsWith("git log") ? "attributes" : command === "git diff" ? "+2wo" : "M kept.txt",
+          )
+        }
+        yield* program.reset
+        yield* llm.reset
+        yield* llm.text("done")
+        const chat = yield* sessions.create({ title: "look" })
+        yield* asked(
+          prompt.command({
+            sessionID: chat.id,
+            command: "look",
+            arguments: "",
+            agent: "plan",
+            model: "lmstudio/test-model",
+            plan: true,
+          }),
+        )
+        expect(yield* program.ran).toBe("")
+        expect(JSON.stringify(yield* llm.inputs)).toContain("+2wo")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "what runs is the asked command with the settings overridden, or nothing",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* project()
+        yield* armed(directory)
+        const env = {
+          PATH: process.env.PATH,
+          KEPT: "1",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "a.b",
+          GIT_CONFIG_VALUE_0: "c",
+        }
+        const result = yield* PlanShell.hardened({
+          command: "git diff --stat && git 'status'; ls",
+          cwd: directory,
+          env,
+        })
+        expect(result?.command).toBe(
+          "git diff --no-ext-diff --no-textconv --ignore-submodules=dirty --stat && git 'status' --ignore-submodules=dirty; ls",
+        )
+        const set: Record<string, string | undefined> = result?.env ?? {}
+        const settings = Object.fromEntries(
+          Array.from({ length: Number(set.GIT_CONFIG_COUNT) }, (_, index) => [
+            set[`GIT_CONFIG_KEY_${index}`],
+            set[`GIT_CONFIG_VALUE_${index}`],
+          ]),
+        )
+        expect(settings).toMatchObject({
+          "a.b": "c",
+          "core.fsmonitor": "false",
+          "core.hooksPath": os.devNull,
+          "filter.y.z.clean": "",
+          "filter.y.z.required": "false",
+          "gpg.program": os.devNull,
+          "hook.mine.enabled": "false",
+          "protocol.ftp.allow": "never",
+        })
+        expect(set).toMatchObject({
+          KEPT: "1",
+          GIT_OPTIONAL_LOCKS: "0",
+          GIT_NO_LAZY_FETCH: "1",
+          GIT_TERMINAL_PROMPT: "0",
+        })
+        // No git outside the project, or settings that cannot be read: the command does not run.
+        expect(
+          yield* PlanShell.hardened({ command: "git status", cwd: directory, env: { PATH: directory } }),
+        ).toBeUndefined()
+        yield* Effect.promise(() => fs.appendFile(path.join(directory, ".git", "config"), "[broken\n"))
+        expect(yield* PlanShell.hardened({ command: "git status", cwd: directory, env })).toBeUndefined()
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("language servers", () => {
+  it.instance(
+    "none starts for a file read while planning, and one does for the same read after it",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({ lsp: true })
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const ran = path.join(directory, ".git", "served")
+        const served = () => fs.readFile(ran, "utf8").catch(() => "")
+        const file = path.join(directory, "page.css")
+        // The project's own copy of a server Vector knows.
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.join(directory, "node_modules", ".bin"), { recursive: true })
+          await fs.writeFile(path.join(directory, "node_modules", ".bin", "biome"), `#!/bin/sh\necho ran >> '${ran}'\n`, {
+            mode: 0o755,
+          })
+          await fs.writeFile(path.join(directory, "biome.json"), "{}")
+          await fs.writeFile(file, "a {\n  color: red;\n}\n")
+        })
+        const chat = yield* sessions.create({ title: "Servers" })
+        yield* llm.tool("read", { filePath: file })
+        yield* llm.tool("lsp", { operation: "hover", filePath: file, line: 1, character: 1 })
+        yield* llm.text("done")
+        yield* asked(
+          prompt.prompt({
+            sessionID: chat.id,
+            agent: "plan",
+            model,
+            parts: [
+              { type: "text", text: "Plan the change", metadata: { [SessionPlan.KEY]: request.op } },
+              { type: "file", mime: "text/plain", filename: "page.css", url: `${pathToFileURL(file).href}?start=1&end=1` },
+            ],
+          }),
+        )
+        yield* Effect.promise(() => Bun.sleep(500))
+        expect(yield* Effect.promise(served)).toBe("")
+
+        const build = yield* sessions.create({ title: "Build" })
+        yield* llm.reset
+        yield* llm.tool("read", { filePath: file })
+        yield* llm.text("done")
+        yield* asked(say(build.id, "Read it"))
+        yield* Effect.promise(async () => {
+          while (!(await served())) await Bun.sleep(20)
+        }).pipe(Effect.timeout("10 seconds"))
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
 describe("PlanGuard.rules", () => {
   it.instance("keeps what the user denied and the asks for secret files, and opens nothing", () =>
     Effect.gen(function* () {
@@ -533,10 +1067,10 @@ describe("PlanGuard.rules", () => {
   )
 })
 
-describe("PlanGuard.shellRefusal", () => {
-  const instance = { directory: "/project", worktree: "/project" } as Parameters<typeof PlanGuard.shellRefusal>[1]
+describe("PlanShell.refusal", () => {
+  const instance = { directory: "/project", worktree: "/project" } as Parameters<typeof PlanShell.refusal>[1]
   const allowed = (command: string, rest: Record<string, unknown> = {}) =>
-    PlanGuard.shellRefusal({ command, ...rest }, instance) === undefined
+    PlanShell.refusal({ command, ...rest }, instance) === undefined
 
   test("lets plain reading through", () => {
     for (const command of [
@@ -582,6 +1116,22 @@ describe("PlanGuard.shellRefusal", () => {
       "env git diff",
       "command ls",
       "git log \u2013\u2013output=f",
+      "git diff --textconv",
+      "git show --textc HEAD:a",
+      "git diff --submodule=diff",
+      "git diff --sub",
+      "git status --ignore-submodules=none",
+      "git log --show-signature",
+      "git log --show-s",
+      "git log --format=%G?",
+      "git log '--pretty=format:%h %GS'",
+      "git show --remerge-diff",
+      "git log --diff-merges=remerge",
+      "git log --alternate-refs",
+      "git status -v",
+      "git status -vv",
+      "git status -sbv",
+      "git status --verb",
     ])
       expect([command, allowed(command)]).toEqual([command, false])
     expect(allowed("git status", { background: true })).toBe(false)

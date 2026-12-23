@@ -2,6 +2,8 @@ import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Effect } from "effect"
+import { ModelV2 } from "@vectordevai/core/model"
+import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { SessionMemory } from "@/session/memory"
 import { SessionPrompt } from "@/session/prompt"
@@ -9,6 +11,7 @@ import { SessionRevert } from "@/session/revert"
 import type { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
+import { ZdrState } from "@/zdr/state"
 import { testEffect } from "../lib/effect"
 import { TestLLMServer } from "../lib/llm-server"
 import { approve, layer, model, offered, planned, project, saved, say, step, text, view } from "../lib/plan"
@@ -51,9 +54,14 @@ describe("offering the plan tools", () => {
         expect(plan).toEqual([...always, ...rest])
         expect(build).toEqual([...always, "research", ...rest])
         expect(yield* saved(chat.id)).toBeUndefined()
-        // A marker nobody can read is dropped, and one only the engine writes is stripped.
-        for (const op of [{ op: "typed", version: "x" }, { op: "nope" }, 5, null]) {
-          yield* first(say(chat.id, "Look", { agent: "plan", op }))
+        // A marker nobody can read is dropped, and one only the engine writes is stripped. With the plan agent either
+        // is refused: the turn would be a planning one without its limits.
+        for (const op of [{ op: "typed", version: "x" }, { op: "nope" }, { op: "Request" }, 5, null]) {
+          const before = yield* sessions.messages({ sessionID: chat.id })
+          const error = yield* say(chat.id, "Look", { agent: "plan", op }).pipe(Effect.flip)
+          expect(JSON.stringify(error)).toContain("could not read what this message does to the plan")
+          expect(yield* sessions.messages({ sessionID: chat.id })).toEqual(before)
+          yield* first(say(chat.id, "Look", { op, size: "thorough" }))
           expect(JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))).not.toContain(SessionPlan.KEY)
         }
         expect(yield* saved(chat.id)).toBeUndefined()
@@ -362,5 +370,72 @@ describe("the plan in the session's metadata", () => {
         expect(new Set(approvals).size).toBe(1)
       }),
     { git: true },
+  )
+})
+
+describe("a plan under zero data retention", () => {
+  const far = { providerID: ProviderV2.ID.make("far"), modelID: ModelV2.ID.make("far-model") }
+
+  it.instance(
+    "turned on while the plan waits, it can still be changed and discarded, for that calls no model",
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* project({
+          provider: {
+            far: {
+              name: "Far",
+              npm: "@ai-sdk/openai-compatible",
+              env: [],
+              models: { "far-model": { name: "Far" } },
+              options: { apiKey: "test-key", baseURL: "https://far.invalid/v1" },
+            },
+          },
+        })
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Retention" })
+        const plan = yield* planned(chat.id)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            process.env.VECTOR_ZDR = "1"
+            expect(ZdrState.current().enabled).toBe(true)
+          }),
+          () =>
+            Effect.sync(() => {
+              delete process.env.VECTOR_ZDR
+              ZdrState.refresh()
+              ZdrState.confirm()
+            }),
+        )
+        yield* llm.reset
+        const refused = Effect.fnUntraced(function* (op: unknown, noReply = false) {
+          const before = yield* sessions.messages({ sessionID: chat.id })
+          const error = yield* say(chat.id, "Go", { op, model: far, noReply }).pipe(Effect.flip)
+          expect(error).toBeInstanceOf(ZdrState.Refused)
+          expect(yield* sessions.messages({ sessionID: chat.id })).toEqual(before)
+        })
+        const edit = { op: "edit", base: plan.version, plan: { ...plan, version: "mine", title: "Mine" } }
+        yield* refused({ op: "approve", version: plan.version, mode: "manual" })
+        // With an answer asked for, a change does call the model.
+        yield* refused(edit)
+        yield* refused({ op: "discard" })
+        yield* refused(undefined, true)
+        yield* say(chat.id, "Changed", { op: edit, model: far, noReply: true })
+        expect((yield* view(chat.id)).plan?.title).toBe("Mine")
+        yield* say(chat.id, "Discarded", { op: { op: "discard" }, model: far, noReply: true })
+        expect((yield* view(chat.id)).plan).toBeUndefined()
+
+        const running = yield* sessions.create({ title: "Running" })
+        yield* llm.reset
+        const next = yield* planned(running.id)
+        yield* llm.text("done")
+        yield* approve(running.id, next.version)
+        const error = yield* say(running.id, "Continue", {
+          op: { op: "continue", step: next.steps[0].id },
+          model: far,
+        }).pipe(Effect.flip)
+        expect(error).toBeInstanceOf(ZdrState.Refused)
+      }),
+    { git: true },
+    60_000,
   )
 })
