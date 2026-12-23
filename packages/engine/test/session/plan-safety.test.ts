@@ -11,6 +11,7 @@ import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
 import { InstanceState } from "@/effect/instance-state"
 import { PlanGuard } from "@/session/plan-guard"
+import { PlanShell } from "@/session/plan-shell"
 import { SessionPrompt } from "@/session/prompt"
 import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
@@ -916,7 +917,7 @@ describe("programs a repository's Git settings name", () => {
           GIT_CONFIG_KEY_0: "a.b",
           GIT_CONFIG_VALUE_0: "c",
         }
-        const result = yield* PlanGuard.hardened({
+        const result = yield* PlanShell.hardened({
           command: "git diff --stat && git 'status'; ls",
           cwd: directory,
           env,
@@ -948,10 +949,10 @@ describe("programs a repository's Git settings name", () => {
         })
         // No git outside the project, or settings that cannot be read: the command does not run.
         expect(
-          yield* PlanGuard.hardened({ command: "git status", cwd: directory, env: { PATH: directory } }),
+          yield* PlanShell.hardened({ command: "git status", cwd: directory, env: { PATH: directory } }),
         ).toBeUndefined()
         yield* Effect.promise(() => fs.appendFile(path.join(directory, ".git", "config"), "[broken\n"))
-        expect(yield* PlanGuard.hardened({ command: "git status", cwd: directory, env })).toBeUndefined()
+        expect(yield* PlanShell.hardened({ command: "git status", cwd: directory, env })).toBeUndefined()
       }),
     { git: true },
     60_000,
@@ -1010,10 +1011,10 @@ describe("PlanGuard.rules", () => {
   )
 })
 
-describe("PlanGuard.shellRefusal", () => {
-  const instance = { directory: "/project", worktree: "/project" } as Parameters<typeof PlanGuard.shellRefusal>[1]
+describe("PlanShell.refusal", () => {
+  const instance = { directory: "/project", worktree: "/project" } as Parameters<typeof PlanShell.refusal>[1]
   const allowed = (command: string, rest: Record<string, unknown> = {}) =>
-    PlanGuard.shellRefusal({ command, ...rest }, instance) === undefined
+    PlanShell.refusal({ command, ...rest }, instance) === undefined
 
   test("lets plain reading through", () => {
     for (const command of [

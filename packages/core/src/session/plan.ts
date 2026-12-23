@@ -90,7 +90,7 @@ export function fold(input: {
 }
 
 /** The op a user message carries, from its first readable marker. */
-export function opOf(parts: readonly Part[]) {
+export function opOf(parts: readonly Omit<Part, "id">[]) {
   return parts
     .flatMap((part) =>
       part.type === "text" && part.metadata && Object.hasOwn(part.metadata, SessionPlan.KEY)
@@ -101,7 +101,7 @@ export function opOf(parts: readonly Part[]) {
 }
 
 /** Whether the person wrote this message. Vector's own notes (a finished helper, a compaction) are not them speaking. */
-export function spoken(parts: readonly Part[]) {
+export function spoken(parts: readonly Omit<Part, "id">[]) {
   return !parts.every((part) => part.type === "compaction" || (part.type === "text" && part.synthetic))
 }
 
@@ -109,7 +109,12 @@ export function spoken(parts: readonly Part[]) {
  * Whether the person is planning, by these messages: they asked for a plan here, and what they wrote last went to the
  * plan agent. Vector's own notes do not count, nor does a quick reply ("thanks"), which stays with the work before it.
  */
-export function planning(messages: readonly (Message & { readonly info: { readonly agent?: string } })[]) {
+export function planning(
+  messages: readonly {
+    readonly info: { readonly role: string; readonly agent?: string }
+    readonly parts: readonly Omit<Part, "id">[]
+  }[],
+) {
   const wrote = messages.findLast(
     (message) => message.info.role === "user" && message.info.agent !== "quick" && spoken(message.parts),
   )

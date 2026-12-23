@@ -60,7 +60,7 @@ import { TaskPlace } from "@/task/place"
 import { TaskJobs } from "@/task/jobs"
 import { InstanceRef } from "@/effect/instance-ref"
 import { SessionCleanup } from "./cleanup"
-import { PlanGuard } from "./plan-guard"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { PlanSummary } from "./plan-summary"
 import { ReviewLifecycle } from "@/review/lifecycle"
 import { ZdrState } from "@/zdr/state"
@@ -1060,8 +1060,8 @@ const layer: Layer.Layer<
         workspaceID: original.workspaceID,
         title,
         metadata,
-        // A copy of a planning conversation's helper stays held to reading, as the helper is (PlanGuard.HELD).
-        ...(PlanGuard.held(original.permission) ? { permission: [PlanGuard.HELD] } : {}),
+        // A copy of a planning conversation's helper stays held to reading, as the helper is (PlanHold.RULE).
+        ...(PlanHold.held(original.permission) ? { permission: [PlanHold.RULE] } : {}),
       })
       yield* SessionAccounting.invalidate(db, session.id)
       const msgs = yield* messages({ sessionID: input.sessionID })

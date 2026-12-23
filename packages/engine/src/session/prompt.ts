@@ -92,6 +92,7 @@ import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { PlanFile } from "./plan-file"
 import { PlanGuard } from "./plan-guard"
+import { PlanShell } from "./plan-shell"
 import { PlanMessage } from "./plan-message"
 import { PlanSummary } from "./plan-summary"
 import { SessionMemory } from "./memory"
@@ -975,7 +976,7 @@ const layer = Layer.effect(
           invokedAgents: [task.agent],
           promptOps,
           [SUBTASK]: true,
-          ...(input.planning ? { [PlanGuard.EXTRA]: true } : {}),
+          ...(input.planning ? { [PlanShell.EXTRA]: true } : {}),
           ...(input.delegation ? { delegation: input.delegation } : {}),
         },
         messages: msgs,
@@ -5004,7 +5005,7 @@ const layer = Layer.effect(
       const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
       const instance = yield* InstanceState.context
       const changes = planning
-        ? prepared.shellCommands.map((command) => PlanGuard.shellRefusal({ command }, instance)).find(Boolean)
+        ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance)).find(Boolean)
         : undefined
       if (changes) return yield* refusePlan(input.sessionID, `/${input.command} was not sent. ${changes}`)
       const merged = Permission.merge(agent.permission, currentSession.permission ?? [])
@@ -5036,7 +5037,7 @@ const layer = Layer.effect(
                   agent: agent.name,
                   abort: controller.signal,
                   messages: [],
-                  ...(planning ? { extra: { [PlanGuard.EXTRA]: true } } : {}),
+                  ...(planning ? { extra: { [PlanShell.EXTRA]: true } } : {}),
                   metadata: () => Effect.void,
                   ask: (request) =>
                     permission

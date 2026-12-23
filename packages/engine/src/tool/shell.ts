@@ -39,7 +39,7 @@ import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { ComputerCommand } from "@vectordevai/core/util/computer-command"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSession } from "@/computer/session"
-import { PlanGuard } from "@/session/plan-guard"
+import { PlanShell } from "@/session/plan-shell"
 import { Session } from "@/session/session"
 import { UnattendedShell } from "@/session/unattended-shell"
 
@@ -2340,14 +2340,14 @@ export const ShellTool = Tool.define(
 
               const env = yield* shellEnv(ctx, cwd)
               // A planning step's command runs without the programs the repository's own settings would start.
-              const guarded = ctx.extra?.[PlanGuard.EXTRA]
-                ? yield* PlanGuard.hardened({
+              const guarded = ctx.extra?.[PlanShell.EXTRA]
+                ? yield* PlanShell.hardened({
                     command: params.command,
                     cwd,
                     env,
                   })
                 : { command: params.command, env }
-              if (!guarded) return yield* Effect.die(new Error(PlanGuard.UNPREPARED))
+              if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))
               return yield* run(
                 {
                   shell,

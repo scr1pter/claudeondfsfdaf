@@ -10,6 +10,7 @@ import { MessageTable, PartTable, SessionTable } from "./sql"
 
 /** The permission a planning conversation's helper is denied in its own session, which keeps it to reading for good. */
 export const PERMISSION = "plan_mode"
+export const RULE: PermissionV1.Rule = { permission: PERMISSION, pattern: "*", action: "deny" }
 
 const PLANNING =
   "This conversation is planning. Approve or discard the plan, or go on with it in the app, before you send a message here. Nothing was sent."
