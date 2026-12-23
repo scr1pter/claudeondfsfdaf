@@ -60,12 +60,10 @@ const approve: Action[] = [
   { do: "click", selector: ".vxs-rv-approve" },
   { do: "click", selector: '.vxs-rv-file:has-text("menu.tsx")' },
 ]
-/** Opens the review as a person does today: More, Coordinated runs, an agent's "Review & merge". */
+/** Opens the review as a person does: More, Coordinated runs, an agent's "Review & merge". */
 export const openReview: Action[] = [
-  { do: "click", selector: '[data-vxs-part="sidebar-verbs"] button:has-text("More")' },
-  { do: "click", selector: '[role="menuitem"]:has-text("Coordinated runs")' },
-  { do: "hover", selector: 'button:has-text("Swarm worker 2"):has-text("3 files")' },
-  { do: "click", selector: 'button:text-matches("^\\\\s*Review (&|and) merge")' },
+  ...openRuns,
+  { do: "click", selector: '[aria-label="Review and merge Swarm worker 2"]' },
   { do: "wait", selector: '[data-vxs-review="sheet"] .vxs-rv-result' },
 ]
 
