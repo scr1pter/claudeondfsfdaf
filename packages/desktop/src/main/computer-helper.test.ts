@@ -522,6 +522,41 @@ describe("helper supervisor", () => {
     expect(broken).toEqual(["broken"])
   })
 
+  test("only the two answers that carry restart start one fresh helper on Resume, and the action is not sent to it", async () => {
+    for (const [reason, code, restart] of [
+      ["input_release_unproven", "unavailable", true],
+      ["action_unconfirmed", "changed", true],
+      ["app_not_responding", "no_ui_tree", false],
+      ["outcome_unknown", "failed", false],
+      [undefined, "unavailable", false],
+    ] as const) {
+      const fixture = supervisor()
+      await fixture.helper.start()
+      fixture.helper.setRunActive(true)
+      const first = fixture.connections[0]!
+      first.ignore.add("input.key")
+      const press = fixture.helper
+        .request("input.key", { pid: 100, combo: ["ArrowLeft"], repeat: 1 })
+        .catch((error) => error)
+      await flush()
+      const wire = first.requests.findLast((request) => request.op === "input.key")!
+      first.inject({
+        id: wire.id,
+        ok: false,
+        code,
+        error: "Synthetic refusal.",
+        ...(reason ? { reason } : {}),
+        ...(restart ? { restart: true } : {}),
+      })
+      expect(await press).toMatchObject({ code })
+      expect(fixture.spawns).toHaveLength(1)
+      await fixture.helper.resume()
+      expect(fixture.spawns).toHaveLength(restart ? 2 : 1)
+      const presses = fixture.connections.flatMap((item) => item.requests.filter(({ op }) => op === "input.key"))
+      expect(presses).toHaveLength(1)
+    }
+  })
+
   test("a fresh helper after a broken one uses the same launch budget", async () => {
     const fixture = supervisor()
     await fixture.helper.start()

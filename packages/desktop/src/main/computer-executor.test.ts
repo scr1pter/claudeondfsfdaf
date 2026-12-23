@@ -1,3 +1,4 @@
+import { encodeFrame } from "./computer-protocol"
 import { afterEach, describe, expect, test } from "bun:test"
 import { ComputerSensitive } from "@vectordevai/core/computer/sensitive"
 import { ComputerProgram } from "@vectordevai/core/computer/program"
@@ -85,7 +86,7 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
       return () => void exits.delete(callback)
     },
   }
-  const client = createHelperClient(channel, { clock })
+  const client = createHelperClient(channel, { clock, onBroken: () => state.breakHelper?.() })
   const backend = new NativeHelperBackend(client, options.platform === "windows" ? "local-windows" : "local-macos")
   const prefs = {
     ...defaultPrefs(options.platform === "windows" ? "win32" : "darwin"),
@@ -463,6 +464,11 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
     sent,
     paths,
     blockOps,
+    /** A raw answer from the helper's side of the wire. */
+    reply(value: unknown) {
+      const bytes = encodeFrame(value as never)
+      for (const callback of [...data]) callback(bytes)
+    },
     blocked,
     call,
     run,
@@ -787,6 +793,50 @@ test("an action a helper could not vouch for ends as paused, is never sent again
     .catch((error) => error)
   expect(stale).toMatchObject({ code: "stale_frame" })
 })
+
+// The Windows helper's answers (U60B): only the first two carry `restart`.
+for (const [reason, code, restart] of [
+  ["input_release_unproven", "unavailable", true],
+  ["action_unconfirmed", "changed", true],
+  ["action_unconfirmed", "no_ui_tree", true],
+  ["app_not_responding", "no_ui_tree", false],
+  ["outcome_unknown", "failed", false],
+  [undefined, "unavailable", false],
+] as const)
+  test(`${reason ?? "a plain refusal"} (${code}) ${restart ? "pauses for a fresh helper" : "asks for no fresh helper"}, and the action is never sent again`, async () => {
+    const fake = fixture()
+    await fake.acquire()
+    const notes = await fake.grant("notes")
+    fake.blockOps.add("input.key")
+    const act = fake.call("act", {
+      steps: [{ kind: "key", combo: ["ArrowLeft"], repeat: 1 }],
+      allowedApps: [notes.key],
+      settleMs: 0,
+    })
+    const result = act.promise.catch((error) => error)
+    await until(() => fake.blocked.length === 1)
+    const wire = fake.sent.findLast((request) => request.op === "input.key")!
+    fake.blockOps.delete("input.key")
+    fake.reply({
+      id: wire.id,
+      ok: false,
+      code,
+      error: "Synthetic refusal.",
+      ...(reason ? { reason } : {}),
+      ...(restart ? { restart: true } : {}),
+    })
+    const settled = await result
+    await flush()
+    expect(fake.controller.state().problem).toBe(restart ? "helper_restart" : undefined)
+    if (restart) {
+      expect(settled).toMatchObject({ code: "paused" })
+      expect(fake.controller.state().phase).toBe("paused")
+      expect(await fake.executor.control("resume")).toBe(true)
+      await flush()
+    }
+    expect(fake.controller.state().phase).toBe("working")
+    expect(fake.sent.filter((request) => request.op === "input.key")).toHaveLength(1)
+  })
 
 test("late input from an old task cannot enter a successor's native session", async () => {
   const fake = fixture()
