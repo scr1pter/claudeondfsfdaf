@@ -5,12 +5,25 @@
 // The board draws the models it does not name as grey bars. Those rows are real ones here, so each state masks them; the
 // rectangles are in window pixels at 1520x900. The board draws the search without the focus; here it has it, so the
 // states end with a click on a caption, which takes nothing else with it.
+//
+// U24B: the training question (view=training), Manage models (view=manage) and what a session sent on Vector Local
+// (view=sent, the same picture with local=true). Each is compared on its own rectangle too.
 
-import type { BoardStates } from "./types"
+import type { BoardStates, StatePatch } from "./types"
 
 const CHIP = '[data-chip="model"]'
 const PICKER = '[data-vxs-picker="popover"]'
 const REST = { do: "click", selector: `${PICKER} [data-slot="caption"]` } as const
+const MANAGE = '[data-vxs-models="manage"]'
+const TRAINING = '[data-vxs-models="training"]'
+const SENT = {
+  scenarioOptions: { local: true, sent: {} },
+  actions: [
+    { do: "press", key: "Escape" },
+    { do: "click", selector: '[data-action="prompt-local-pill"]' },
+    { do: "wait", selector: '[data-vxs-models="sent"] li' },
+  ],
+} satisfies StatePatch
 
 const states: BoardStates = {
   board: "Models",
@@ -29,6 +42,23 @@ const states: BoardStates = {
   tweaks: {
     view: {
       search: { actions: [{ do: "type", selector: `${PICKER} input`, text: "sonnet" }, REST] },
+      manage: {
+        actions: [
+          { do: "click", selector: `${PICKER} [data-option-key="action:manage-models"]` },
+          { do: "wait", selector: `${MANAGE} [data-slot="row"]` },
+          { do: "click", selector: `${MANAGE} h2` },
+        ],
+      },
+      training: {
+        scenarioOptions: { account: "free", accepted: false },
+        actions: [
+          { do: "press", key: "Escape" },
+          { do: "type", selector: '[data-component="prompt-input"]', text: "Tidy the release notes" },
+          { do: "press", key: "Enter" },
+          { do: "wait", selector: TRAINING },
+        ],
+      },
+      sent: SENT,
     },
     account: {
       free: {
@@ -43,7 +73,10 @@ const states: BoardStates = {
     local: { true: { scenarioOptions: { local: true } } },
     limit: { true: { scenarioOptions: { limit: true } } },
   },
-  pairs: [{ account: "free", limit: "true" }],
+  pairs: [
+    { account: "free", limit: "true" },
+    { local: "true", view: "sent" },
+  ],
 }
 
 export default states

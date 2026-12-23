@@ -1,0 +1,541 @@
+// The Models board's other surfaces in the Signature look (U24B): the question before the first prompt to a free model
+// that may train on prompts, Manage models, and what a session sent on Vector Local. That every control does its job by
+// mouse and by keyboard, where the focus goes, that what today's screens can do is still there, and that today's screens
+// are what opens with the flag off. The pictures are the gate's (signature-states/Models.ts); the list's rules are
+// model-picker/manage-groups.test.ts.
+// Run: bunx playwright test e2e/signature/models-more.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { FREE_MODEL_TRAINING_QUESTION } from "../../src/utils/free-model-policy-notice"
+import { installScenario, NOW } from "../tools/signature-scenarios/base"
+import models, { type ModelsOptions } from "../tools/signature-scenarios/models"
+import { SIDEBAR_KEY } from "../tools/signature-states/types"
+import { seedSignature } from "./flag"
+
+type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number }
+
+async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
+  const scenario = models(options)
+  await page.setViewportSize({ width: seed.width ?? 1520, height: seed.height ?? 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await page.clock.setFixedTime(new Date(NOW))
+  await installScenario(page, scenario, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // The command palette looks for files too.
+  await page.route(/\/find\/file/, (route) =>
+    route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } }),
+  )
+  const sidebar = seed.sidebar && {
+    [SIDEBAR_KEY]: JSON.stringify({ ...JSON.parse(scenario.storage[SIDEBAR_KEY] ?? "{}"), width: seed.sidebar }),
+  }
+  await seedSignature(page, { on: seed.on, storage: { ...scenario.storage, ...sidebar } })
+  await page.goto(scenario.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const editorOf = (page: Page) => page.locator('[data-component="prompt-input"]')
+const boxOf = (page: Page) => page.locator('[data-vxs-composer="box"]')
+const rect = (item: Locator) => item.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect)
+/** Nothing is drawn with the old sheets' geometricPrecision (a pixel higher than the board). */
+const old = (item: Locator) =>
+  item.evaluate(
+    (el) => [el, ...el.querySelectorAll("*")].filter((node) => getComputedStyle(node).textRendering !== "auto").length,
+  )
+async function expectInside(page: Page, item: Locator) {
+  const at = await rect(item)
+  const size = page.viewportSize()!
+  expect(at.left).toBeGreaterThanOrEqual(0)
+  expect(at.top).toBeGreaterThanOrEqual(0)
+  expect(at.right).toBeLessThanOrEqual(size.width)
+  expect(at.bottom).toBeLessThanOrEqual(size.height)
+}
+
+// ---- Manage models ----
+
+const manageOf = (page: Page) => page.getByRole("dialog", { name: "Manage models", exact: true })
+const searchOf = (dialog: Locator) => dialog.getByRole("textbox", { name: "Search models" })
+const groupOf = (dialog: Locator, name: string) => dialog.getByRole("group", { name, exact: true })
+const groupsOf = (dialog: Locator) => dialog.locator('[data-slot="group"]')
+const headOf = (group: Locator) => group.locator('[data-slot="toggle"]')
+const switchOf = (dialog: Locator, name: string) =>
+  dialog.getByRole("switch", { name: `Show ${name} in the model picker`, exact: true })
+const names = (group: Locator) => group.locator('[data-slot="row"] [data-slot="name"]').allInnerTexts()
+
+async function openManage(page: Page) {
+  await page.locator('[data-chip="model"]').click()
+  await page.getByRole("dialog", { name: "Choose model", exact: true }).getByText("Manage models…").click()
+  const dialog = manageOf(page)
+  await expect(dialog).toBeVisible()
+  await expect(searchOf(dialog)).toBeFocused()
+  return dialog
+}
+
+/** A second key, with a model for embeddings only, one for images and one without tools. */
+const second = (() => {
+  const item = (id: string, name: string, fields: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    providerID: "openai",
+    status: "active",
+    limit: { context: 128_000, output: 8_000 },
+    cost: { input: 1, output: 2, cache: { read: 0.1, write: 1.25 } },
+    variants: {},
+    capabilities: { toolcall: true, input: { text: true }, output: { text: true } },
+    ...fields,
+  })
+  const without = (output: Record<string, boolean>) => ({
+    capabilities: { toolcall: false, input: { text: true }, output },
+  })
+  return {
+    id: "openai",
+    name: "OpenAI",
+    source: "api",
+    env: [],
+    options: {},
+    models: {
+      "gpt-6-mini": item("gpt-6-mini", "GPT-6 mini"),
+      "text-embedding-4": item("text-embedding-4", "Text Embedding 4", without({ text: true })),
+      "image-3": item("image-3", "Image 3", without({ text: false, image: true })),
+      "old-chat": item("old-chat", "Old Chat", without({ text: true })),
+    },
+  }
+})()
+
+test("flag on: Manage models lists each section with its count, and opens the one in use", async ({ page }) => {
+  await open(page)
+  const dialog = await openManage(page)
+  await expect(dialog).toHaveAccessibleDescription("Choose which models show in the picker.")
+  await expect(groupsOf(dialog)).toHaveCount(5)
+  const codium = groupOf(dialog, "Vector Codium")
+  await expect(headOf(codium)).toHaveAttribute("aria-expanded", "true")
+  await expect(headOf(codium)).toContainText("16 of 16 in the picker")
+  await expect(headOf(groupOf(dialog, "Your API key"))).toHaveAttribute("aria-expanded", "false")
+  await expect(headOf(groupOf(dialog, "Your API key"))).toHaveAttribute("title", "Anthropic")
+  expect(await names(codium)).toEqual([
+    "Codium Auto",
+    "DeepSeek V4.1 Flash 1017",
+    "Claude Haiku 5.5",
+    "GPT-6 Luna",
+    "GPT-6.1 Sol High",
+    "Kimi K3.1 Pro",
+    "Gemini 4 Argon",
+    "Claude Sonnet 5.5",
+    "GPT-6.1 Sol Deep",
+    "Claude Opus 5.5",
+    "GPT-6.1 Sol Deepest",
+  ])
+  // The default model and the models of a larger plan stay in the picker, and say why.
+  await expect(switchOf(dialog, "Codium Auto")).toBeDisabled()
+  await expect(switchOf(dialog, "Codium Auto")).toBeChecked()
+  await expect(dialog.locator('[data-slot="switch"][title="The default model stays in the picker"]')).toHaveCount(1)
+  await expect(switchOf(dialog, "Claude Opus 5.5")).toBeDisabled()
+  await expect(codium.locator('[data-slot="switch"][title="Not in your plan"]')).toHaveCount(2)
+  // Codium is a share of the month: no price and no token count.
+  await expect(dialog).not.toContainText(/\$|token/i)
+  const at = await rect(dialog)
+  expect([at.left, at.top, at.width, at.height]).toEqual([480, 90, 560, 720])
+  expect(await old(dialog)).toBe(0)
+})
+
+test("flag on: a switch, its section's switch and Show more work by mouse, and the picker follows", async ({
+  page,
+}) => {
+  await open(page)
+  const dialog = await openManage(page)
+  const codium = groupOf(dialog, "Vector Codium")
+  const control = (name: string) =>
+    dialog.locator('[data-slot="row"]', { hasText: name }).locator('[data-slot="control"]').first()
+  await control("Claude Haiku 5.5").click()
+  await expect(switchOf(dialog, "Claude Haiku 5.5")).not.toBeChecked()
+  await expect(headOf(codium)).toContainText("15 of 16 in the picker")
+
+  const more = codium.getByRole("button", { name: "Show 5 more" })
+  await more.click()
+  expect(await names(codium)).toHaveLength(16)
+  await expect(switchOf(dialog, "Kimi K3.1 Pro Long")).toBeVisible()
+  await codium.getByRole("button", { name: "Show fewer" }).click()
+  expect(await names(codium)).toHaveLength(11)
+
+  // The section's switch waits for the pointer. It turns every model of the section, as today's does.
+  const all = dialog.getByRole("switch", { name: "Your API key: show all in the picker" })
+  const key = groupOf(dialog, "Your API key")
+  const slot = key.locator('[data-slot="switch"][data-all]')
+  await expect(slot).toHaveCSS("opacity", "0")
+  await headOf(key).scrollIntoViewIfNeeded()
+  await headOf(key).hover()
+  await expect(slot).toHaveCSS("opacity", "1")
+  await slot.locator('[data-slot="control"]').click()
+  await expect(all).not.toBeChecked()
+  await expect(headOf(key)).toContainText("0 of 12 in the picker")
+  await expect(headOf(key)).toHaveAttribute("aria-expanded", "false")
+  await headOf(key).click()
+  await expect(headOf(key)).toHaveAttribute("aria-expanded", "true")
+  await expect(switchOf(dialog, "Claude Opus 5.1")).not.toBeChecked()
+  await headOf(key).click()
+  await expect(headOf(key)).toHaveAttribute("aria-expanded", "false")
+
+  await dialog.getByRole("button", { name: "Close" }).click()
+  await expect(dialog).toHaveCount(0)
+  await page.locator('[data-chip="model"]').click()
+  const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
+  await expect(picker.locator('[data-option-key="vector-plan:gpt-6-luna"]')).toBeVisible()
+  await expect(picker.locator('[data-option-key="vector-plan:claude-haiku-5-5"]')).toHaveCount(0)
+  await expect(picker.getByText("Your API key")).toHaveCount(0)
+})
+
+test("flag on: Manage models works by keyboard alone", async ({ page }) => {
+  await open(page)
+  const dialog = await openManage(page)
+  const codium = groupOf(dialog, "Vector Codium")
+  await page.keyboard.press("Tab")
+  await expect(headOf(codium)).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(headOf(codium)).toHaveAttribute("aria-expanded", "false")
+  await page.keyboard.press("Space")
+  await expect(headOf(codium)).toHaveAttribute("aria-expanded", "true")
+
+  // The section's switch is next, and is drawn while the keyboard is on the section.
+  await page.keyboard.press("Tab")
+  const all = dialog.getByRole("switch", { name: "Vector Codium: show all in the picker" })
+  await expect(all).toBeFocused()
+  await expect(codium.locator('[data-slot="switch"][data-all]')).toHaveCSS("opacity", "1")
+  await page.keyboard.press("Space")
+  await expect(headOf(codium)).toContainText("0 of 16 in the picker")
+  // Hidden with its section, the default model can be shown again.
+  await expect(switchOf(dialog, "Codium Auto")).toBeEnabled()
+  await page.keyboard.press("Space")
+  await expect(headOf(codium)).toContainText("16 of 16 in the picker")
+  await expect(switchOf(dialog, "Codium Auto")).toBeDisabled()
+
+  // The default model's switch does not turn, so the next stop is the second model.
+  await page.keyboard.press("Tab")
+  await expect(switchOf(dialog, "DeepSeek V4.1 Flash 1017")).toBeFocused()
+  await page.keyboard.press("Space")
+  await expect(switchOf(dialog, "DeepSeek V4.1 Flash 1017")).not.toBeChecked()
+
+  await codium.getByRole("button", { name: "Show 5 more" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(codium.getByRole("button", { name: "Show fewer" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(codium.getByRole("button", { name: "Show 5 more" })).toBeFocused()
+
+  // Close is the stop before the search.
+  await searchOf(dialog).focus()
+  await page.keyboard.press("Shift+Tab")
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(dialog).toHaveCount(0)
+  await openManage(page)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+})
+
+test("flag on: the search finds by model and by provider, opens what it finds and can be cleared", async ({ page }) => {
+  await open(page, { extra: [second] })
+  const dialog = await openManage(page)
+  await page.keyboard.type("sonnet")
+  await expect(groupsOf(dialog)).toHaveCount(2)
+  expect(await names(groupOf(dialog, "Vector Codium"))).toEqual(["Claude Sonnet 5.5"])
+  await expect(dialog.getByRole("button", { name: /^Show \d+ more$/ })).toHaveCount(0)
+  // A found section can be closed; the next search opens it again.
+  await headOf(groupOf(dialog, "Vector Codium")).click()
+  await expect(headOf(groupOf(dialog, "Vector Codium"))).toHaveAttribute("aria-expanded", "false")
+
+  // A provider's name is on no row of the section, so the tag says it.
+  await searchOf(dialog).fill("openai")
+  await expect(groupsOf(dialog)).toHaveCount(1)
+  const key = groupOf(dialog, "Your API key")
+  expect(await names(key)).toEqual(["GPT-6 mini", "Text Embedding 4", "Image 3", "Old Chat"])
+  await expect(key.locator('[data-slot="tag"]', { hasText: "OpenAI" })).toHaveCount(4)
+
+  await searchOf(dialog).fill("no such model")
+  await expect(dialog.getByRole("status")).toHaveText("No model results for “no such model”")
+  await dialog.getByRole("button", { name: "Clear search" }).click()
+  await expect(searchOf(dialog)).toBeFocused()
+  await expect(searchOf(dialog)).toHaveValue("")
+  await expect(dialog.getByRole("button", { name: "Clear search" })).toHaveCount(0)
+  await page.keyboard.type("sonnet")
+  await expect(groupsOf(dialog)).toHaveCount(2)
+  await page.keyboard.press("Tab")
+  await expect(dialog.getByRole("button", { name: "Clear search" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(searchOf(dialog)).toBeFocused()
+  await expect(groupsOf(dialog)).toHaveCount(5)
+})
+
+test("flag on: two keys stand apart in one section, and models that can't chat say so", async ({ page }) => {
+  await open(page, { account: "keys", extra: [second] })
+  const dialog = await openManage(page)
+  const key = groupOf(dialog, "Your API key")
+  // Models that can't chat are listed and not counted.
+  await expect(headOf(key)).toContainText("13 of 13 in the picker")
+  await expect(headOf(key)).toHaveAttribute("title", "Anthropic, OpenAI")
+  await expect(key.locator('[data-slot="provider"] [data-slot="name"]')).toHaveText(["Anthropic", "OpenAI"])
+  const row = (name: string) => key.locator('[data-slot="row"]', { hasText: name })
+  await expect(row("Text Embedding 4").locator('[data-slot="note"]')).toHaveText("Embeddings only")
+  await expect(row("Image 3").locator('[data-slot="note"]')).toHaveText("Can’t chat")
+  await expect(row("Old Chat").locator('[data-slot="note"]')).toHaveText("Can’t use tools")
+  await expect(row("Image 3").locator('[data-slot="switch"]')).toHaveAttribute("title", "This model can’t chat")
+  await expect(switchOf(dialog, "Text Embedding 4")).toBeDisabled()
+  await expect(switchOf(dialog, "Text Embedding 4")).not.toBeChecked()
+
+  // Each provider keeps its own switch.
+  await dialog.getByRole("switch", { name: "OpenAI: show all in the picker" }).focus()
+  await page.keyboard.press("Space")
+  await expect(headOf(key)).toContainText("12 of 13 in the picker")
+  await expect(switchOf(dialog, "GPT-6 mini")).not.toBeChecked()
+  await expect(switchOf(dialog, "Claude Sonnet 5.5")).toBeChecked()
+})
+
+for (const by of ["mouse", "keyboard"])
+  test(`flag on: Connect a provider opens today's dialog by ${by}`, async ({ page }) => {
+    await open(page)
+    const connect = (await openManage(page)).getByRole("button", { name: "Connect a provider…" })
+    if (by === "mouse") await connect.click()
+    if (by === "keyboard") await connect.press("Enter")
+    await expect(page.getByRole("dialog", { name: "Connect provider" })).toBeVisible()
+  })
+
+test("flag on: on Vector Local the providers it keeps off are listed, and their switches do not turn", async ({
+  page,
+}) => {
+  await open(page, { local: true, sent: {} })
+  const dialog = await openManage(page)
+  const local = groupOf(dialog, "Vector Local")
+  await expect(headOf(local)).toHaveAttribute("aria-expanded", "true")
+  await expect(local.locator('[data-slot="tag"]')).toHaveText(["gpu-box", "gpu-box", "this computer"])
+  const codium = groupOf(dialog, "Vector Codium")
+  await expect(headOf(codium)).toContainText("Off in Vector Local")
+  await expect(codium.locator('[data-slot="switch"]')).toHaveCount(0)
+  await headOf(codium).click()
+  await expect(switchOf(dialog, "Claude Haiku 5.5")).toBeDisabled()
+  await expect(switchOf(dialog, "coder-large")).toBeEnabled()
+})
+
+for (const seed of [
+  { width: 1000, height: 700, sidebar: 228 },
+  { width: 1000, height: 700, sidebar: 460 },
+  { width: 1000, height: 360, sidebar: 228 },
+])
+  test(`flag on: Manage models fits ${seed.width}x${seed.height} with the sidebar at ${seed.sidebar}`, async ({
+    page,
+  }) => {
+    await open(page, {}, seed)
+    const dialog = await openManage(page)
+    await expectInside(page, dialog)
+    await dialog.getByRole("button", { name: "Connect a provider…" }).scrollIntoViewIfNeeded()
+    await expect(dialog.getByRole("button", { name: "Connect a provider…" })).toBeInViewport()
+    await expectInside(page, dialog)
+  })
+
+// ---- The training question ----
+
+const trainingOf = (page: Page) => page.getByRole("dialog", { name: FREE_MODEL_TRAINING_QUESTION.title, exact: true })
+
+/** Sends a prompt and gives the question; `sent` are the prompts and answers that reached the engine. */
+async function ask(page: Page, seed: Seed = {}) {
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return
+    if (/\/prompt_async/.test(request.url())) sent.push("prompt")
+    if (/\/free-models\/consent/.test(request.url())) sent.push("consent")
+  })
+  await open(page, { account: "free", accepted: false }, seed)
+  await editorOf(page).fill("Tidy the release notes")
+  await page.keyboard.press("Enter")
+  await expect(trainingOf(page)).toBeVisible()
+  return sent
+}
+
+test("flag on: the training question keeps its words, and holding Enter answers nothing", async ({ page }) => {
+  const sent = await ask(page)
+  const dialog = trainingOf(page)
+  const question = dialog.locator('[data-slot="question"]')
+  // The command stands in a box of its own instead of quote marks; every other word is the question's.
+  await expect(question.locator("code")).toHaveCount(1)
+  const command = await question.locator("code").innerText()
+  expect((await question.locator("p").allTextContents()).join(" ")).toBe(
+    FREE_MODEL_TRAINING_QUESTION.description.replace(`"${command}"`, command),
+  )
+  await expect(dialog.locator('[data-slot="model"]')).toHaveText("Auto (free)Free models inside of Vector")
+  await expect(dialog).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(dialog).toBeVisible()
+  expect(sent).toEqual([])
+  expect(await old(dialog)).toBe(0)
+})
+
+const answers = {
+  "Don't send": (page: Page) =>
+    trainingOf(page).getByRole("button", { name: FREE_MODEL_TRAINING_QUESTION.cancel, exact: true }).click(),
+  "the close button": (page: Page) => trainingOf(page).getByRole("button", { name: "Close", exact: true }).click(),
+  Escape: (page: Page) => page.keyboard.press("Escape"),
+  "the close button by keyboard": async (page: Page) => {
+    await page.keyboard.press("Tab")
+    await expect(trainingOf(page).getByRole("button", { name: "Close", exact: true })).toBeFocused()
+    await page.keyboard.press("Enter")
+  },
+  "Don't send by keyboard": async (page: Page) => {
+    for (const _ of [1, 2]) await page.keyboard.press("Tab")
+    await expect(trainingOf(page).locator('[data-action="free-model-training-cancel"]')).toBeFocused()
+    await page.keyboard.press("Enter")
+  },
+}
+for (const [name, answer] of Object.entries(answers))
+  test(`flag on: ${name} sends nothing and leaves the prompt in the message box`, async ({ page }) => {
+    const sent = await ask(page)
+    await answer(page)
+    await expect(trainingOf(page)).toHaveCount(0)
+    await expect(editorOf(page)).toHaveText("Tidy the release notes")
+    expect(sent).toEqual([])
+    // Nothing was accepted, so the next prompt asks again.
+    await editorOf(page).press("Enter")
+    await expect(trainingOf(page)).toBeVisible()
+  })
+
+for (const by of ["mouse", "keyboard"])
+  test(`flag on: Accept and send by ${by} records the answer, then sends`, async ({ page }) => {
+    const sent = await ask(page)
+    const accept = trainingOf(page).getByRole("button", { name: FREE_MODEL_TRAINING_QUESTION.accept, exact: true })
+    if (by === "mouse") await accept.click()
+    if (by === "keyboard") {
+      for (const _ of [1, 2, 3]) await page.keyboard.press("Tab")
+      await expect(accept).toBeFocused()
+      await page.keyboard.press("Enter")
+    }
+    await expect(trainingOf(page)).toHaveCount(0)
+    await expect.poll(() => sent).toEqual(["consent", "prompt"])
+  })
+
+test("flag on: in a short window the question scrolls and its buttons stay in view", async ({ page }) => {
+  await ask(page, { width: 1000, height: 300, sidebar: 460 })
+  await expectInside(page, trainingOf(page))
+  await expect(trainingOf(page).locator('[data-action="free-model-training-accept"]')).toBeInViewport({ ratio: 1 })
+})
+
+// ---- What a session sent ----
+
+const pillOf = (page: Page) => page.locator('[data-action="prompt-local-pill"]')
+const sentOf = (page: Page) => page.getByRole("dialog", { name: "Vector Local, this session", exact: true })
+
+test("flag on: on Vector Local the pill opens what the session sent, over the message box's left edge", async ({
+  page,
+}) => {
+  await open(page, { local: true, sent: {} })
+  await pillOf(page).click()
+  const popover = sentOf(page)
+  await expect(popover.getByRole("listitem")).toHaveText([
+    "Model calls: 14 to gpu-box:8000",
+    "Web: 2 pages, 3 other hosts they loaded, 1 search",
+    "Memory sent: 2 repository excerpts, all to gpu-box:8000",
+    "Blocked: 1 (Web reads 1)",
+    "Including 4 helper requests",
+  ])
+  const at = await rect(popover)
+  const box = await rect(boxOf(page))
+  expect(at.width).toBe(320)
+  expect(Math.abs(at.left - box.left)).toBeLessThan(0.1)
+  expect(Math.round(box.top - at.bottom)).toBe(8)
+  expect(await old(popover)).toBe(0)
+  // Escape closes it and hands the focus back to the pill; a click beside it closes it too.
+  await page.keyboard.press("Escape")
+  await expect(popover).toHaveCount(0)
+  await expect(pillOf(page)).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(popover).toBeVisible()
+  await page.mouse.click(900, 60)
+  await expect(popover).toHaveCount(0)
+})
+
+for (const link of ["What Vector sent", "What Vector Local covers"])
+  for (const by of ["mouse", "keyboard"])
+    test(`flag on: "${link}" opens by ${by}`, async ({ page }) => {
+      await open(page, { local: true, sent: {} })
+      if (by === "mouse") {
+        await pillOf(page).click()
+        await sentOf(page).getByRole("button", { name: link, exact: true }).click()
+      }
+      if (by === "keyboard") {
+        await pillOf(page).focus()
+        await page.keyboard.press("Enter")
+        await expect(sentOf(page)).toBeVisible()
+        await sentOf(page).getByRole("button", { name: link, exact: true }).focus()
+        await page.keyboard.press("Enter")
+      }
+      await expect(sentOf(page)).toHaveCount(0)
+      const dialog = page.getByRole("dialog", { name: link, exact: true })
+      await expect(dialog).toBeVisible()
+      // The focus is in the dialog, not back behind it.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    })
+
+test("flag on: Settings opens the settings of Vector Local, by mouse and by keyboard", async ({ page }) => {
+  await open(page, { local: true, sent: {} })
+  const settings = page.locator(".settings-v2-dialog")
+  await pillOf(page).click()
+  await sentOf(page).getByRole("button", { name: "Settings", exact: true }).click()
+  await expect(settings).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+  await pillOf(page).focus()
+  await page.keyboard.press("Enter")
+  await sentOf(page).getByRole("button", { name: "Settings", exact: true }).press("Enter")
+  await expect(settings).toBeVisible()
+})
+
+test("flag on: the popover says who set Vector Local, what waits for the person and that there are no counters", async ({
+  page,
+}) => {
+  await open(page, { local: true, sent: { lock: true, held: ["turns it off"], counters: "none" } })
+  await expect(pillOf(page)).toHaveAttribute("data-locked", "")
+  await expect(pillOf(page).getByRole("img", { name: "A change waits for you" })).toBeVisible()
+  await pillOf(page).click()
+  const popover = sentOf(page)
+  await expect(popover).toContainText("Set by your company. Ask your administrator to change it.")
+  await expect(popover).toContainText("No counters yet.")
+  await expect(popover).toContainText(
+    "A change to your config would loosen Vector Local: it turns it off. It waits for you in Settings.",
+  )
+})
+
+test("flag on: while the counters are read the popover says so and the session stays on the page", async ({ page }) => {
+  await open(page, { local: true, sent: { counters: "slow" } })
+  await pillOf(page).click()
+  await expect(sentOf(page)).toContainText("Reading the counters…")
+  await expect(boxOf(page)).toBeVisible()
+})
+
+for (const seed of [
+  { width: 1000, height: 700, sidebar: 228 },
+  { width: 1000, height: 700, sidebar: 460 },
+  { width: 1000, height: 320, sidebar: 228 },
+])
+  test(`flag on: the popover fits ${seed.width}x${seed.height} with the sidebar at ${seed.sidebar}`, async ({
+    page,
+  }) => {
+    await open(page, { local: true, sent: { lock: true, held: ["turns it off"] } }, seed)
+    await pillOf(page).click()
+    await expect(sentOf(page).getByRole("listitem")).toHaveCount(5)
+    await expectInside(page, sentOf(page))
+    const settings = sentOf(page).getByRole("button", { name: "Settings", exact: true })
+    await settings.scrollIntoViewIfNeeded()
+    await expect(settings).toBeInViewport({ ratio: 1 })
+  })
+
+// ---- Flag off ----
+
+test("flag off: today's three surfaces are what opens", async ({ page }) => {
+  await open(page, { local: true, sent: {} }, { on: false })
+  await pillOf(page).click()
+  await expect(page.locator('[data-component="local-popover"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Meta+Shift+P")
+  await page.getByRole("dialog").locator("input").fill("Manage models")
+  await page.getByRole("dialog").getByText("Manage models", { exact: true }).click()
+  await expect(page.locator('[data-slot="manage-models-scroll"]')).toBeVisible()
+  await expect(page.locator("[data-vxs-models]")).toHaveCount(0)
+})
+
+test("flag off: the training question is today's dialog", async ({ page }) => {
+  await ask(page, { on: false })
+  await expect(page.locator('[data-component="free-model-training"]')).toBeVisible()
+  await expect(page.locator("[data-vxs-models]")).toHaveCount(0)
+})
