@@ -156,6 +156,8 @@ export function localReviewController(input: {
   let revision = 0
   let disposed = false
   let observation: AbortController | undefined
+  // Runs receive() put at the front that no page of the engine's list has held yet.
+  const added = new Set<string>()
   const emit = (patch: Partial<LocalReviewState>) => {
     if (disposed) return
     state = { ...state, ...patch }
@@ -192,12 +194,12 @@ export function localReviewController(input: {
     if (state.intent?.requestID === value.run.request.requestID && terminal) keep(undefined)
     const { artifact, ...run } = value.run
     const summary = { ...run, hasResult: !!artifact }
+    const listed = state.runs.some((item) => item.runID === run.runID)
+    if (!listed) added.add(run.runID)
     emit({
       current: value,
       // A review started here is newer than the list the engine last sent.
-      runs: state.runs.some((item) => item.runID === run.runID)
-        ? state.runs.map((item) => (item.runID === run.runID ? summary : item))
-        : [summary, ...state.runs],
+      runs: listed ? state.runs.map((item) => (item.runID === run.runID ? summary : item)) : [summary, ...state.runs],
       ...(state.intent?.requestID === value.run.request.requestID
         ? { intent: terminal ? undefined : state.intent, uncertain: false }
         : {}),
@@ -211,9 +213,12 @@ export function localReviewController(input: {
       if (page.runs.some((run) => run.parentID !== scope.parentID))
         throw new LocalReviewRefusal("The engine returned another conversation's review history.")
       if (!operation.current()) return
-      const runs = more ? [...state.runs, ...page.runs] : page.runs
+      // A run this page holds takes its place there, not the one receive() gave it.
+      const moved = new Set(page.runs.map((run) => run.runID).filter((id) => added.has(id)))
+      const runs = more ? [...state.runs.filter((run) => !moved.has(run.runID)), ...page.runs] : page.runs
       if (new Set(runs.map((run) => run.runID)).size !== runs.length || (more && page.next === state.next))
         throw new LocalReviewRefusal("The review discovery cursor did not advance safely.")
+      moved.forEach((id) => added.delete(id))
       emit({ runs, next: page.next, discovered: true })
       const target = await scope.api.verify(operation.signal).catch(() => undefined)
       if (!operation.current()) return
