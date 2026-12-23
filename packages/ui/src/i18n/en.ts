@@ -43,6 +43,8 @@ export const dict: Record<string, string> = {
   "ui.sessionReviewV2.moreActions": "More actions",
   "ui.sessionReviewV2.showFullFile": "Show full file",
   "ui.sessionReviewV2.showLines": "Show lines {{range}}",
+  "ui.sessionReviewV2.commentActions": "Comment actions",
+  "ui.sessionReviewV2.openTheDiffOf": "Open the diff of {{file}}",
   "ui.sessionReviewV2.chooseChanges": "Choose which changes to show",
   "ui.sessionReviewV2.filePosition": "File {{position}} of {{count}}",
   "ui.sessionReviewV2.splitView": "Split view",

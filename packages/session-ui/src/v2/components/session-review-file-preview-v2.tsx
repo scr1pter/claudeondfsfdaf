@@ -92,6 +92,7 @@ function ReviewCommentMenuV2(props: {
   onDelete: VoidFunction
   signature?: boolean
 }) {
+  const i18n = useI18n()
   return (
     <div onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
       <MenuV2 gutter={4}>
@@ -99,7 +100,7 @@ function ReviewCommentMenuV2(props: {
           as="button"
           type="button"
           data-slot="line-comment-v2-overflow"
-          aria-label={props.labels.moreLabel}
+          aria-label={props.signature ? i18n.t("ui.sessionReviewV2.commentActions") : props.labels.moreLabel}
         >
           <Show when={props.signature} fallback={<LineCommentV2OverflowIcon />}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -314,7 +315,11 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
   const expandUnchanged = () => props.expandMode === "expand"
   const foldBar = signatureFoldBar({
     diff: () => view().fileDiff,
-    commented: () => comments().map((comment) => comment.selection.end),
+    commented: () =>
+      comments().map((comment) => ({
+        old: selectionSide(comment.selection) === "deletions",
+        line: Math.max(comment.selection.start, comment.selection.end),
+      })),
     labels: { lines: (range) => i18n.t("ui.sessionReviewV2.showLines", { range }) },
   })
   const separators = () => {

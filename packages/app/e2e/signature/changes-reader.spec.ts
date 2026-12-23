@@ -12,8 +12,8 @@ const folds = (page: Page) => slot(page, "fold-text")
 const line = (page: Page, text: string) => page.locator("[data-line]", { hasText: text })
 const chip = (page: Page) => page.getByRole("tab", { name: "ai-review.ts" })
 
-async function open(page: Page, on: boolean) {
-  const setup = scenario({})
+async function open(page: Page, on: boolean, tail?: number) {
+  const setup = scenario({ tail })
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
@@ -153,6 +153,7 @@ test("flag on: a comment on a line that shows only after unfolding stays in sigh
 test("flag on: the open file has a chip beside Changes", async ({ page }) => {
   await open(page, true)
   await expect(chip(page)).toBeVisible()
+  await expect(chip(page)).toHaveAttribute("aria-current", "page")
   await page.getByRole("button", { name: "Close ai-review.ts" }).click()
   await expect(slot(page, "list")).toBeVisible()
   await expect(chip(page)).toHaveCount(0)
@@ -161,6 +162,29 @@ test("flag on: the open file has a chip beside Changes", async ({ page }) => {
   await page.getByRole("tab", { name: /^Changes/ }).click()
   await expect(slot(page, "list")).toBeVisible()
   await expect(chip(page)).toHaveCount(0)
+})
+
+test("flag on: walking the strip with arrows keeps the reader open", async ({ page }) => {
+  await open(page, true)
+  await page.getByRole("tab", { name: /^Changes/ }).focus()
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ArrowLeft")
+  await expect(chip(page)).toBeVisible()
+  await expect(slot(page, "diff-scroll")).toBeVisible()
+})
+
+// The board's file ends one line after its last change, so this one reads a longer copy of it.
+test("flag on: the bar after the last change opens what its tooltip says", async ({ page }) => {
+  await open(page, true, 60)
+  const toEnd = () => slot(page, "diff-scroll").evaluate((node) => node.scrollTo(0, node.scrollHeight))
+  await toEnd()
+  await expect(bar(page, 60)).toHaveAttribute("title", "Show lines 196–235")
+  await bar(page, 60).click()
+  await toEnd()
+  await bar(page, 20).click()
+  await expect(bar(page, 20)).toHaveCount(0)
+  await toEnd()
+  await expect.poll(async () => (await rows(page)).at(-1)?.startsWith("255 ")).toBe(true)
 })
 
 test("flag on: the mode control has the board's tooltip and menu width", async ({ page }) => {

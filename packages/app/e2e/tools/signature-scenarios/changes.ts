@@ -254,10 +254,17 @@ const json = (route: Route, body: unknown) =>
     body: JSON.stringify(body),
   })
 
-export default function scenario(options: ScenarioOptions & { empty?: boolean } = {}): Scenario {
+/** `tail` adds unchanged lines after ai-review.ts's last change, which the board's file does not have. */
+export default function scenario(options: ScenarioOptions & { empty?: boolean; tail?: number } = {}): Scenario {
   const base = panels(options)
   const open = projects[0]!
-  const diff = options.empty ? [] : CHANGED
+  const diff = options.empty
+    ? []
+    : CHANGED.map((item) => {
+        if (!options.tail || item.file !== AI_REVIEW) return item
+        const hunks = HUNKS.find((other) => other.file === item.file)!.hunks
+        return { ...item, patch: wholeFile(item.file, hunks, 195 + options.tail) }
+      })
   const messages = base.mock.pageMessages
   return {
     ...base,
@@ -265,6 +272,8 @@ export default function scenario(options: ScenarioOptions & { empty?: boolean } 
     mock: {
       ...base.mock,
       vcsDiff: diff,
+      // "Open in editor" reads the file.
+      fileContent: (path: string) => ({ type: "text", content: `// ${path}\n` }),
       events: () => [{ directory: open.directory, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff } } }],
       // "Last turn changes" lists what the last message's summary holds.
       pageMessages: (id, limit, before) => {

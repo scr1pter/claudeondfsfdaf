@@ -257,6 +257,8 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                       <Show when={comments() > 0}>
                         <span
                           data-slot="session-review-v2-comment-count"
+                          role={props.signature ? "img" : undefined}
+                          aria-label={props.signature ? plural("ui.sessionReviewV2.comments", comments()) : undefined}
                           title={plural("ui.sessionReviewV2.comments", comments())}
                         >
                           <Icon name="comment" />
@@ -271,7 +273,10 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                         type="button"
                         id={snippetID}
                         data-slot="session-review-v2-snippet"
-                        aria-label={i18n.t("ui.sessionReviewV2.openDiffFor", { file: getFilename(file) })}
+                        aria-label={i18n.t(
+                          props.signature ? "ui.sessionReviewV2.openTheDiffOf" : "ui.sessionReviewV2.openDiffFor",
+                          { file: getFilename(file) },
+                        )}
                         onClick={() => props.onOpenFile(file)}
                       >
                         <Show when={snippet()}>

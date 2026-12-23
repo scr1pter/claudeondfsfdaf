@@ -168,20 +168,27 @@ type Separator = Extract<NonNullable<FileDiffOptions<undefined>["hunkSeparators"
 /** The board's fold bar: one button with both arrows in the number column, opening both sides. */
 export function signatureFoldBar(props: {
   diff: () => FileDiffMetadata
-  commented: () => number[]
+  /** The comments' anchor lines. A line on the deleted side is numbered as the old file has it. */
+  commented: () => { old: boolean; line: number }[]
   labels: Labels
 }): Separator {
   return (hunk, instance) => {
     const range = hiddenRange(props.diff(), hunk.hunkIndex, hunk.lines)
     const expand = (count: number) => instance.expandHunk(hunk.hunkIndex, "both", count)
     // A comment is never left folded away.
-    if (props.commented().some((line) => line >= range.start && line <= range.end))
+    const before = oldOffset(props.diff(), hunk.hunkIndex)
+    const hidden = (item: { old: boolean; line: number }) => {
+      const line = item.old ? item.line + before : item.line
+      return line >= range.start && line <= range.end
+    }
+    if (props.commented().some(hidden))
       queueMicrotask(() => expand(hunk.lines))
 
     const button = document.createElement("button")
     button.type = "button"
     button.dataset.slot = "session-review-v2-fold"
-    const title = props.labels.lines(opened(range, hunk.lines, hunk.hunkIndex === props.diff().hunks.length))
+    const trailing = hunk.hunkIndex === props.diff().hunks.length
+    const title = props.labels.lines(opened(range, hunk.lines, trailing))
     button.title = title
     const text = `${hunk.lines} unmodified line${hunk.lines === 1 ? "" : "s"}`
     button.setAttribute("aria-label", `${title}, ${text}`)
@@ -189,7 +196,9 @@ export function signatureFoldBar(props: {
     button.addEventListener("click", () => {
       const root = button.closest('[data-component="session-review-v2"]')
       const focused = document.activeElement === button
-      expand(STEP)
+      // The bar after the last change opens from its top only, so it takes both steps there. One or two lines are
+      // never left behind a bar.
+      expand(hunk.lines <= STEP * 2 + 2 ? hunk.lines : trailing ? STEP * 2 : STEP)
       if (!focused) return
       // The bar is drawn again (or is gone): keep the keyboard where it was.
       requestAnimationFrame(() => {
@@ -217,9 +226,16 @@ function hiddenRange(diff: FileDiffMetadata, index: number, lines: number) {
   return { start, end: start + lines - 1 }
 }
 
+/** How much further down an unchanged line beside this bar stands in the new file than in the old one. */
+function oldOffset(diff: FileDiffMetadata, index: number) {
+  const hunk = diff.hunks[index]
+  if (hunk) return hunk.additionStart - hunk.deletionStart
+  return diff.additionLines.length - diff.deletionLines.length
+}
+
 /** The lines one click opens, for the bar's tooltip. */
 function opened(range: { start: number; end: number }, lines: number, trailing: boolean) {
-  if (lines <= STEP * 2) return `${range.start}–${range.end}`
+  if (lines <= STEP * 2 + 2) return `${range.start}–${range.end}`
   if (trailing) return `${range.start}–${range.start + STEP * 2 - 1}`
   return `${range.start}–${range.start + STEP - 1}, ${range.end - STEP + 1}–${range.end}`
 }
