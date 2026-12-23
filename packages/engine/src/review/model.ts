@@ -160,8 +160,8 @@ const configured = Effect.fn("ReviewModel.configured")(function* (input: Resolve
   const model = yield* provider.getModel(ref.providerID, ref.modelID).pipe(
     Effect.catch((error) =>
       Effect.gen(function* () {
-        // Vector Local keeps the model off: say why, rather than asking for a key.
-        if (!ci && error.unavailable?.reason === "off-in-local")
+        // Zero data retention or Vector Local keeps the model off: say why, rather than asking for a key.
+        if (error.unavailable?.reason === "not-zdr" || (!ci && error.unavailable?.reason === "off-in-local"))
           return yield* new ReviewModelError({ message: `${name} cannot review: ${error.unavailable.message}` })
         if (!ci && input.evidence) {
           const provider = (yield* catalog.get())[ref.providerID]
@@ -274,7 +274,8 @@ export const resolveReviewModel = Effect.fn("ReviewModel.resolve")(function* (in
 
   const settings = yield* (yield* Config.Service).getGlobal()
   const ownerAgent = settings.agent?.[input.identity === VECTORSCOPE_AGENT ? VECTORSCOPE_AGENT : "review"]
-  const ownerModel = ownerAgent?.model ?? settings.model
+  // A role cleared in Settings is saved as "", which picks the owner's model as unset does.
+  const ownerModel = ownerAgent?.model || settings.model
   const ownerVariant = ownerAgent?.model ? ownerAgent.variant : undefined
   const alternate = settings.review?.alternateModel
   const primaryName = `${primary.providerID}/${primary.modelID}`

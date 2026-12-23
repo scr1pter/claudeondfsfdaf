@@ -121,32 +121,7 @@ type PullRequestsApi = {
     strategy: "merge" | "squash" | "rebase"
     head?: string
   }) => Promise<{ merged: boolean }>
-  autoReview?: {
-    status: (cwd: string) => Promise<AutoReviewStatus>
-    preview: (input: { model: string; keys: string[] }) => Promise<AutoReviewWorkflow>
-    setup: (input: { cwd: string; model: string; keys: string[] }) => Promise<AutoReviewSetup>
-  }
 }
-
-// Automatic reviews in GitHub Actions: whether the repository's default branch has the workflow `vector github install`
-// writes, a pull request that adds it is open, or why this sign-in cannot add it.
-type AutoReviewStatus = {
-  state: "installed" | "on-request" | "pending" | "read-only" | "needs-scope" | "available"
-  repo: string
-  defaultBranch: string
-  secretsUrl: string
-  url?: string // installed: the workflow file; pending: the pull request
-  source: "vector" | "gh"
-}
-type AutoReviewSecret = { name: string; detail: string; url?: string }
-type AutoReviewWorkflow = {
-  path: string
-  content: string
-  model: string
-  monthlyUsd: number
-  secrets: AutoReviewSecret[]
-}
-type AutoReviewSetup = { url: string; number: number; branch: string; secrets: AutoReviewSecret[]; secretsUrl: string }
 
 function api(): PullRequestsApi | undefined {
   return (globalThis.window as unknown as { api?: { pullRequests?: PullRequestsApi } } | undefined)?.api?.pullRequests

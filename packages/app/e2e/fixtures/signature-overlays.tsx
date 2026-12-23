@@ -35,6 +35,7 @@ import {
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
+import { setV2Toast, showToast } from "@/utils/toast"
 import { showVxsToast, VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 
@@ -46,8 +47,8 @@ Object.assign(document.body.style, { margin: "0", background: "#161519", minHeig
 const demo = new URLSearchParams(location.search).get("demo") ?? "view"
 
 const subs: Record<string, { label: string; value: string; options: string[] }> = {
-  group: { label: "Group by", value: "Project", options: ["Project", "Status", "Recent"] },
-  sort: { label: "Sort projects", value: "Manual", options: ["Manual", "Recent activity"] },
+  group: { label: "Group by", value: "Repository", options: ["Repository", "Status", "Recent"] },
+  sort: { label: "Sort repositories", value: "Manual", options: ["Manual", "Recent activity"] },
   line2: { label: "Second line", value: "Attention only", options: ["Attention only", "All rows"] },
   density: { label: "Density", value: "Compact", options: ["Compact", "Default", "Comfortable"] },
 }
@@ -55,7 +56,7 @@ const subs: Record<string, { label: string; value: string; options: string[] }> 
 function ViewMenu() {
   const [open, setOpen] = createSignal(true)
   const [archived, setArchived] = createSignal(false)
-  const [picked, setPicked] = createSignal({ group: "Project", sort: "Manual", line2: "Attention only", density: "Default" })
+  const [picked, setPicked] = createSignal({ group: "Repository", sort: "Manual", line2: "Attention only", density: "Default" })
   return (
     <VxsMenu
       open={open()}
@@ -157,6 +158,39 @@ function DialogDemo() {
   )
 }
 
+function QuestionDemo() {
+  const [open, setOpen] = createSignal(false)
+  const [answer, setAnswer] = createSignal("none")
+  return (
+    <>
+      <button type="button" data-testid="ask" onClick={() => setOpen(true)}>Ask</button>
+      <VxsMenu>
+        <VxsMenuTrigger data-testid="ask-menu">Before each run</VxsMenuTrigger>
+        <VxsMenuContent label="Before each run" width={200}>
+          <VxsMenuItem onSelect={() => queueMicrotask(() => setOpen(true))}>At once</VxsMenuItem>
+          <VxsMenuItem onSelect={() => setTimeout(() => setOpen(true), 20)}>After a check</VxsMenuItem>
+        </VxsMenuContent>
+      </VxsMenu>
+      <output data-testid="answer">{answer()}</output>
+      <VxsDialog
+        alert
+        open={open()}
+        width={440}
+        onOpenChange={(next: boolean) => {
+          setOpen(next)
+          if (!next) setAnswer("safe")
+        }}
+      >
+        <VxsDialogHeader title="Save workflow limits?" description="One agent is working." />
+        <VxsDialogFooter>
+          <button type="button" onClick={() => { setAnswer("save"); setOpen(false) }}>Save</button>
+          <button type="button" data-vxs-safe onClick={() => { setAnswer("safe"); setOpen(false) }}>Cancel</button>
+        </VxsDialogFooter>
+      </VxsDialog>
+    </>
+  )
+}
+
 function RouteDemo() {
   const hair = createScrolledHairline()
   return (
@@ -189,6 +223,23 @@ function ToastDemo() {
     })
     showVxsToast({ title: "Automation created · first run Nov 12, 2:00 AM", variant: "pill", duration: 600_000 })
   })
+  if (new URLSearchParams(location.search).has("persistent"))
+    onMount(() => {
+      showVxsToast({ title: "Stays", dismissLabel: "Close it", persistent: true, duration: 300 })
+      showVxsToast({ title: "Goes", duration: 300 })
+    })
+  if (new URLSearchParams(location.search).has("today"))
+    onMount(() => {
+      setV2Toast(true)
+      showToast({
+        title: "Update failed",
+        duration: 600_000,
+        actions: [
+          { label: "Try again", onClick() {} },
+          { label: "Not now", onClick: "dismiss" },
+        ],
+      })
+    })
   return <VxsToastRegion label="Notifications" />
 }
 
@@ -278,6 +329,7 @@ function App() {
       {demo === "view" && <ViewMenu />}
       {demo === "more" && <MoreMenu />}
       {demo === "dialog" && <DialogDemo />}
+      {demo === "question" && <QuestionDemo />}
       {demo === "route" && <RouteDemo />}
       {demo === "toast" && <ToastDemo />}
       {demo === "popover" && <PopoverDemo />}

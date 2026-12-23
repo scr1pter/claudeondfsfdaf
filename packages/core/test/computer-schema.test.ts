@@ -1049,6 +1049,10 @@ describe("asks, markers and tool input", () => {
     accepts(Computer.ComputerPartMetadata, { action: "type", text: { length: 12, preview: "October rec" } })
     accepts(Computer.ComputerPartMetadata, { action: "click", blocked: { reason: "terminal" }, code: "blocked" })
     rejects(Computer.ComputerPartMetadata, { action: "type", text: { length: 12, preview: "x".repeat(61) } })
+    accepts(Computer.ComputerPartMetadata, { action: "click", paused: { by: "input", ms: 80_000 }, executed: 2 })
+    accepts(Computer.ComputerPartMetadata, { action: "type", code: "stopped", executed: 0 })
+    rejects(Computer.ComputerPartMetadata, { action: "click", executed: -1 })
+    rejects(Computer.ComputerPartMetadata, { action: "click", executed: 1.5 })
   })
 
   test("tool input follows section 2.7", () => {

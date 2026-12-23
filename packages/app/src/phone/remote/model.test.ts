@@ -6,6 +6,7 @@ import {
   applyConnectAskEvent,
   applyMessageEvent,
   applySessionEvent,
+  cloudRunLine,
   computerLine,
   connectAsks,
   connectCancelProblem,
@@ -15,6 +16,7 @@ import {
   connectRunRows,
   connectRuns,
   connectRunsChanged,
+  decodeCloudRuns,
   decodeDevices,
   decodeMessages,
   decodeProjects,
@@ -838,5 +840,84 @@ describe("connected tools (CW-23c)", () => {
     expect(changed("message.part.updated", { sessionID: "ses_1", messageID: "msg_2", partID: "p9" }, true)).toBe(true)
     expect(changed("message.part.updated", { sessionID: "ses_2", messageID: "msg_2", partID: "p9" }, true)).toBe(false)
     expect(changed("message.part.delta", { sessionID: "ses_1" })).toBe(false)
+  })
+})
+
+describe("GitHub runs", () => {
+  const good = {
+    id: "run_1",
+    repository: "acme/app",
+    url: "https://github.com/acme/app/actions/runs/123456",
+    event: "issue_comment",
+    source: "github-comment",
+    purpose: "review",
+    startedAt: 1_000_000,
+    endedAt: 1_000_000 + 5 * 60_000,
+    outcome: "no-changes",
+    verdict: "none",
+  }
+
+  test("keeps well-formed runs and drops the rest", () => {
+    const decoded = decodeCloudRuns({
+      available: true,
+      runs: [
+        good,
+        { ...good, id: "" },
+        { ...good, id: "run_2", event: "Not A Word" },
+        { ...good, id: "run_3", purpose: 7 },
+        { ...good, id: "run_4", startedAt: -1 },
+        "not a run",
+        null,
+      ],
+    })
+    expect(decoded.available).toBe(true)
+    expect(decoded.runs).toEqual([
+      {
+        id: "run_1",
+        repository: "acme/app",
+        url: "https://github.com/acme/app/actions/runs/123456",
+        event: "issue_comment",
+        purpose: "review",
+        startedAt: 1_000_000,
+        endedAt: 1_300_000,
+        outcome: "no-changes",
+        verdict: "none",
+      },
+    ])
+  })
+
+  test("keeps a run whose link is not its GitHub Actions page, without the link", () => {
+    for (const url of [
+      "https://evil.example/acme/app/actions/runs/1",
+      "http://github.com/acme/app/actions/runs/1",
+      "https://github.com/acme/app/pull/12",
+      "javascript:alert(1)",
+      `https://github.com/acme/app/actions/runs/${"1".repeat(400)}`,
+    ]) {
+      const decoded = decodeCloudRuns({ available: true, runs: [{ ...good, url }] })
+      expect(decoded.runs).toHaveLength(1)
+      expect(decoded.runs[0]!.url).toBeUndefined()
+    }
+    const decoded = decodeCloudRuns({ available: true, runs: [{ ...good, repository: "../etc", verdict: "maybe" }] })
+    expect(decoded.runs[0]!.repository).toBeUndefined()
+    expect(decoded.runs[0]!.verdict).toBeUndefined()
+  })
+
+  test("reads a missing or broken answer as nothing to show", () => {
+    expect(decodeCloudRuns(undefined)).toEqual({ runs: [], available: false })
+    expect(decodeCloudRuns({ runs: "x", available: "yes" })).toEqual({ runs: [], available: false })
+    expect(decodeCloudRuns({ runs: [], available: false })).toEqual({ runs: [], available: false })
+  })
+
+  test("describes what ran, when and how it ended", () => {
+    const now = 1_000_000 + 65 * 60_000
+    const run = decodeCloudRuns({ available: true, runs: [{ ...good, verdict: "pass" }] }).runs[0]!
+    expect(cloudRunLine(run, now)).toBe(
+      "Review · issue comment · started 1 hour ago · ended 1 hour ago · no changes · verdict pass",
+    )
+    const running = decodeCloudRuns({ available: true, runs: [{ ...good, endedAt: undefined, outcome: undefined }] })
+    expect(cloudRunLine(running.runs[0]!, 1_000_000 + 30_000)).toBe(
+      "Review · issue comment · started just now · still running",
+    )
   })
 })

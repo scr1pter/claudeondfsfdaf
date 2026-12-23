@@ -60,9 +60,6 @@ import type { ExternalAgent } from "@vectordevai/schema/external-agent"
 import type { AgentTaskPreparation } from "../main/context-budget"
 import type { VoiceSpeechResult } from "../main/voice-synthesis"
 import type {
-  AutoReviewSetup,
-  AutoReviewStatus,
-  AutoReviewWorkflow,
   PullRequestAccessStatus,
   PullRequestChecks,
   PullRequestDetail,
@@ -167,10 +164,6 @@ export type { AgentTeam, TeamCollaborationGraph, TeamLink, TeamMessage, TeamTopo
 export type { LocalMemoryState } from "../main/local-memory"
 export type { DesktopLocalStatus } from "../main/local-mode"
 export type {
-  AutoReviewSecret,
-  AutoReviewSetup,
-  AutoReviewStatus,
-  AutoReviewWorkflow,
   PullRequestAccessStatus,
   PullRequestChecks,
   PullRequestDetail,
@@ -402,14 +395,6 @@ export type PullRequestsAPI = {
     // The commit the user last saw. GitHub refuses the merge if anything was pushed since.
     head?: string
   }) => Promise<{ merged: boolean }>
-  // "Set up automatic reviews": a pull request that adds the workflow `vector github install` writes. model is
-  // provider/model and keys are the provider's key variables, which become repository secrets the user adds.
-  autoReview: {
-    status: (cwd: string) => Promise<AutoReviewStatus>
-    // The file the pull request would add, and the secrets it needs. Nothing is sent to GitHub.
-    preview: (input: { model: string; keys: string[] }) => Promise<AutoReviewWorkflow>
-    setup: (input: { cwd: string; model: string; keys: string[] }) => Promise<AutoReviewSetup>
-  }
 }
 
 // Nothing here rejects: `gh` missing, `gh` signed out, or a project that is not
@@ -443,7 +428,6 @@ export type FailureMemoryAPI = {
   clear: (projectPath: string) => Promise<FailureMemory>
 }
 
-export type LinuxDisplayBackend = "wayland" | "auto"
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
@@ -575,6 +559,32 @@ export type BrowserAgentRequest = {
   error?: string
   at: string
   durationMs?: number
+}
+
+/** One console line for Inspect. `id` stays the same from read to read while the line is kept. */
+export type BrowserAgentConsoleEntry = {
+  id: string
+  /** "debug", "info" (console.log too), "warn" or "error". An uncaught exception is an "error". */
+  level: string
+  message: string
+  /** Where it was logged, as url:line. The line is missing when masking the address took it. */
+  location?: string
+}
+
+/** One finished request for Inspect. `bytes` is the size the server declared, when it declared one. */
+export type BrowserAgentRequestEntry = BrowserAgentRequest & { id: string; bytes?: number }
+
+/**
+ * What Inspect shows of one tab of a task's browser: its console since its last navigation, and its latest requests in
+ * the order they started, earlier pages' included. Secrets of known shapes are masked and long text is cut. `tabId` is
+ * missing when there is no such tab, and both lists are then empty.
+ */
+export type BrowserAgentLogs = {
+  contextId: string
+  tabId?: string
+  url: string
+  console: BrowserAgentConsoleEntry[]
+  requests: BrowserAgentRequestEntry[]
 }
 
 export type BrowserAgentInput = {
@@ -967,8 +977,6 @@ export type ElectronAPI = {
   deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null>
   setDefaultServerUrl: (url: string | null) => Promise<void>
-  getDisplayBackend: () => Promise<LinuxDisplayBackend | null>
-  setDisplayBackend: (backend: LinuxDisplayBackend | null) => Promise<void>
   parseMarkdownCommand: (markdown: string) => Promise<string>
   checkAppExists: (application: import("../main/open-path").OpenPathApplication) => Promise<boolean>
   pathExists: (path: string) => Promise<boolean>
@@ -992,6 +1000,7 @@ export type ElectronAPI = {
   onComputerOpen: (cb: (href: string) => void) => () => void
   /** The built-in engine deleted computer screenshots; the app decodes the selection and refreshes its history (D23). */
   onComputerScreenshotsRemoved: (cb: (removal: unknown) => void) => () => void
+  onEngineExited: (cb: () => void) => () => void
 
   openDirectoryPicker: (opts?: {
     multiple?: boolean
@@ -1022,6 +1031,8 @@ export type ElectronAPI = {
   setZoomFactor: (factor: number) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
+  getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference | undefined>
+  setBackgroundMode: (mode: import("../main/background-mode").BackgroundModePreference) => Promise<void>
   getPinchZoomEnabled: () => Promise<boolean>
   setPinchZoomEnabled: (enabled: boolean) => Promise<void>
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
@@ -1030,6 +1041,8 @@ export type ElectronAPI = {
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   runBrowserAgent: (input: BrowserAgentInput) => Promise<BrowserAutomationRun>
+  /** Reads a tab's console and requests (the active tab's by default). It changes nothing the agent's reports read. */
+  readBrowserAgentLogs: (contextId: string, tabId?: string) => Promise<BrowserAgentLogs>
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
