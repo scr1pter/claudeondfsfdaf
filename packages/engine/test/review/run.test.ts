@@ -102,6 +102,7 @@ import { ReviewService } from "../../src/review/service"
 import { ReviewLocalRun } from "../../src/review/local-run"
 import { ReviewMemoryScope } from "../../src/review/memory-scope"
 import { ReviewOwner } from "../../src/review/owner"
+import { BrainPrivate } from "@vectordevai/core/brain/private"
 import { ReviewStore } from "@vectordevai/core/brain/review-store"
 import { ReviewMemory } from "@vectordevai/core/brain/review-memory"
 import { BrainReviewMemoryTable } from "@vectordevai/core/brain/sql"
@@ -6816,6 +6817,15 @@ describe("VS-11 what the owner told VectorScope", () => {
           updated_at: 2,
           ...change,
         })
+        // Plain sentences: the store withholds an entry that names anything particular, such as a snake_case marker, so
+        // such a marker would stay out of every review whatever its status, visibility or paths.
+        const notes = {
+          approved: "An empty list returns undefined here on purpose.",
+          proposed: "This one still waits for the owner to decide.",
+          private: "This one is kept out of every review.",
+          unrelated: "This one is only about the docs.",
+        }
+        for (const text of Object.values(notes)) expect(BrainPrivate.screened({ kind: "decision", text })).toBe(true)
         yield* brain.db.transaction((tx) =>
           Effect.gen(function* () {
             yield* ReviewStore.register(tx, repository, scope)
@@ -6823,15 +6833,15 @@ describe("VS-11 what the owner told VectorScope", () => {
             yield* tx
               .insert(BrainReviewMemoryTable)
               .values([
-                entry("approved", { body: "APPROVED_MEMORY_MARKER: an empty list returns undefined here on purpose." }),
+                entry("approved", { body: notes.approved }),
                 entry("proposed", {
-                  body: "PROPOSED_MEMORY_MARKER: waits for the owner.",
+                  body: notes.proposed,
                   status: "proposed",
                   approved_by: null,
                   approved_at: null,
                 }),
-                entry("private", { body: "PRIVATE_MEMORY_MARKER: kept out of reviews.", visibility: "private" }),
-                entry("unrelated", { body: "UNRELATED_MEMORY_MARKER: about the docs.", paths: ["docs/**"] }),
+                entry("private", { body: notes.private, visibility: "private" }),
+                entry("unrelated", { body: notes.unrelated, paths: ["docs/**"] }),
               ])
               .run()
           }),
@@ -6851,18 +6861,17 @@ describe("VS-11 what the owner told VectorScope", () => {
           })
         const allowed = yield* review("memory_allowed")
         expect(allowed).toContain("Approved review memory (preference)")
-        expect(allowed).toContain("APPROVED_MEMORY_MARKER")
+        expect(allowed).toContain(notes.approved)
         expect(allowed).toContain("The owner asked for this.")
-        for (const marker of ["PROPOSED_MEMORY_MARKER", "PRIVATE_MEMORY_MARKER", "UNRELATED_MEMORY_MARKER"])
-          expect(allowed).not.toContain(marker)
+        for (const text of [notes.proposed, notes.private, notes.unrelated]) expect(allowed).not.toContain(text)
         yield* allow(false)
-        expect(yield* review("memory_disallowed")).not.toContain("APPROVED_MEMORY_MARKER")
+        expect(yield* review("memory_disallowed")).not.toContain(notes.approved)
         yield* allow(true)
-        expect(yield* review("memory_allowed_again")).toContain("APPROVED_MEMORY_MARKER")
+        expect(yield* review("memory_allowed_again")).toContain(notes.approved)
         // Once the repository's settings are no longer trusted, its place is held and memory stays out.
         yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, f.source.directory))
         expect((yield* settings.trust()).trusted).toBe(false)
-        expect(yield* review("memory_held")).not.toContain("APPROVED_MEMORY_MARKER")
+        expect(yield* review("memory_held")).not.toContain(notes.approved)
       }),
     { git: true },
     90_000,

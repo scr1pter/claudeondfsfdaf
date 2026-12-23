@@ -6,12 +6,14 @@
 // window-all-closed decision).
 //
 //   bun --preload ./electron.ts ./sidecar.ts <engine URL>    prints {"port":<n>} once it listens on 127.0.0.1
-import { Notification, Tray, app } from "electron"
 import { backgroundModeStatus, requestQuit, setBackgroundModePreference } from "../../../../../desktop/src/main/background-mode"
 import { agentCommands, detectExternalAgents, listAgentModels } from "../../../../../desktop/src/main/external-agents"
 import { saveRepoRule } from "../../../../../desktop/src/main/repo-rules"
 import { createScheduledAgents } from "../../../../../desktop/src/main/scheduled-agents"
 import { createTray, notifyScheduledRunFinished, updateTray } from "../../../../../desktop/src/main/tray"
+// The stand-in itself, already loaded by --preload, for what it records: the desktop's modules get the same objects as
+// "electron".
+import { Notification, Tray, app } from "./electron"
 
 const engine = { url: process.argv[2] ?? "", username: null, password: null }
 if (!engine.url) throw new Error("Usage: sidecar.ts <engine URL>")
@@ -97,7 +99,11 @@ const routes: Record<string, (body: Body) => unknown> = {
     setBackgroundModePreference(body.value as Parameters<typeof setBackgroundModePreference>[0]),
   "/external/detect": (body) => detectExternalAgents(...((body.args ?? []) as Parameters<typeof detectExternalAgents>)),
   "/external/models": (body) => listAgentModels(...((body.args ?? []) as Parameters<typeof listAgentModels>)),
-  "/external/commands": (body) => agentCommands(...((body.args ?? []) as Parameters<typeof agentCommands>)),
+  // As the desktop's IPC handler asks it: the engine says whether zero data retention lets the agent open to sign in.
+  "/external/commands": async (body) => {
+    const { engineZeroDataRetention } = await import("../../../../../desktop/src/main/parallel-workspaces")
+    return agentCommands(body.args?.[0], { zeroDataRetention: () => engineZeroDataRetention(engine) })
+  },
   // A repository rule, saved as the desktop's repo-rules IPC handler saves it.
   "/rules/save": (body) => saveRepoRule(...((body.args ?? []) as Parameters<typeof saveRepoRule>)),
   ...Object.fromEntries(
@@ -109,7 +115,7 @@ const routes: Record<string, (body: Body) => unknown> = {
 
 // window.api.parallelWorkspaces, as the desktop app's parallel-workspaces IPC handlers answer it: the launcher's agent
 // workspaces, run by the user's own coding agent or by Vector. The module, with the git, store and engine work it
-// brings, loads on first use, since only the coding-agent launch needs it.
+// brings, loads on first use, since only the coding agents need it.
 async function parallel(name: string, args: unknown[]) {
   const workspaces = await import("../../../../../desktop/src/main/parallel-workspaces")
   const calls: Record<string, () => unknown> = {

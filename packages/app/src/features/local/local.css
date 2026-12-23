@@ -126,7 +126,8 @@
 
 /* Off in Vector Local */
 
-[data-component="local-off"] {
+[data-component="local-off"],
+[data-component="zdr-off"] {
   display: flex;
   flex-direction: column;
   gap: 4px;

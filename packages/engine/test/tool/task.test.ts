@@ -2266,8 +2266,9 @@ describe("tool.task", () => {
       expect(flags.backgroundSubagents).toBe(true)
       expect(def.description).toContain("automated <task-notification> message")
       // Model-facing calls use batches, and a one-item batch can still hand its brief off to the background. The
-      // parameter says once that background is the default.
-      expect(def.jsonSchema).toMatchObject({
+      // parameter says once that background is the default. Checked on a copy: Bun's toMatchObject writes its matchers
+      // into the object it is given, and this schema is cached for every later test file in the process.
+      expect(structuredClone(def.jsonSchema)).toMatchObject({
         required: ["tasks"],
         properties: { background: { type: "boolean", description: expect.stringContaining("Background by default") } },
       })

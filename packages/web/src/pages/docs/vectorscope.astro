@@ -1,5 +1,6 @@
 ---
 import DocsPage from "../../layouts/DocsPage.astro"
+import { release121 } from "../../data/vector-releases"
 
 export const prerender = true
 ---
@@ -52,9 +53,9 @@ export const prerender = true
           </p>
           <p>
             For a local review, connect a provider with <code>vector auth login</code> and choose a model with
-            <code>--model provider/model</code>, your review configuration, or Vector's configured default. While
-            <a href="/docs/zdr">zero data retention</a> is on, a review on this computer uses only models it lets
-            through, and a review whose model it refuses does not run.
+            <code>--model provider/model</code>, your review configuration, or Vector's configured default.
+            {release121.since} while <a href="/docs/zdr">zero data retention</a> is on, a review on this computer uses
+            only models it lets through, and a review whose model it refuses does not run.
           </p>
           <p class="note">
             From 1.99.99, the former third-party hosted model providers are no longer available, even with your own

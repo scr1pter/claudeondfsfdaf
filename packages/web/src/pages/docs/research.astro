@@ -1,7 +1,7 @@
 ---
 import DocsPage from "../../layouts/DocsPage.astro"
 import { researchCapRows } from "../../data/docs-content"
-import { release111, release112 } from "../../data/vector-releases"
+import { release111, release112, release121 } from "../../data/vector-releases"
 
 export const prerender = true
 ---
@@ -134,6 +134,10 @@ export const prerender = true
             <div><dt>Low</dt><dd>Everything else. A section whose sources contradict each other shows <em>Sources disagree</em> with both quotes.</dd></div>
           </dl>
           <p>
+            {release121.since} sites that carry the same publication count as one. Up to desktop 1.99.112, Vector counts
+            each site once, whatever it carries.
+          </p>
+          <p>
             Confidence is Vector's estimate, worked out from the notes, not a verdict on the facts. The judge reads each
             cited note's claim and quote, and the report then shows what it found unsupported as removed after checking.
             It runs on Deep reports and on Focused reports that cite 8 or more notes; the <code>sizing.judge</code>
@@ -159,7 +163,8 @@ export const prerender = true
             The report card offers <strong>Keep in brain</strong>, <strong>Export Markdown</strong> (with its sources),
             <strong>Export JSON</strong>, <strong>Save to repository</strong>, which writes
             <code>.vector/research/&lt;date&gt;-&lt;question&gt;.md</code>, <strong>Keep this format</strong> and
-            <strong>Forget this research</strong>.
+            <strong>Forget this research</strong>. Up to desktop 1.99.112, the card names the Markdown export
+            <strong>Export</strong>.
           </p>
           <p>
             Development builds also offer <strong>Export Word</strong> and <strong>Export PDF</strong> on the report card

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
 import { docsNav } from "../src/data/docs-nav"
+import { release121 } from "../src/data/vector-releases"
 
 // The zero data retention page (/docs/zdr) says what Vector checks, that an agreement is the reader's own statement,
 // and what it does not cover, and the pages it touches link to it.
@@ -25,6 +26,7 @@ test("the zero data retention page says what Vector checks, cannot verify and do
     "MCP servers that run on this computer",
     "Web pages and remote MCP servers",
     "Automations, parallel agents and swarms",
+    "Claude Code, Codex and the others in Host locally send your prompt and files to their own providers",
   ])
     expect(page).toContain(uncovered)
   expect(page).toContain(
@@ -36,4 +38,20 @@ test("the zero data retention page says what Vector checks, cannot verify and do
 test("the configuration, models, Vectorscope and Vector Local pages link to zero data retention", async () => {
   for (const name of ["configuration", "models", "vectorscope", "local"])
     expect(await Bun.file(path.join(docs, `${name}.astro`)).text()).toContain('href="/docs/zdr"')
+})
+
+// The site deploys before the release that has it, so what those pages say of it starts with the release label, as
+// test/release-121-docs.test.ts holds the rest of that release to.
+test("those pages say zero data retention is coming until the download page offers it", async () => {
+  for (const [name, claim] of [
+    ["configuration", "zero data retention , read only from your own settings."],
+    ["models", "zero data retention , when you turn it on, refuses these models"],
+    ["vectorscope", "while zero data retention is on, a review on this computer uses only models it lets through"],
+    ["local", "zero data retention is a separate setting."],
+  ] as const)
+    expect(await text(name)).toContain(`{release121.since} ${claim}`)
+  // The navigation's line is the page's description in search results and link previews, away from the page's note.
+  expect(docsNav.flatMap((group) => group.links).find((link) => link.id === "zdr")?.blurb).toStartWith(
+    `${release121.since} send model calls only to providers`,
+  )
 })

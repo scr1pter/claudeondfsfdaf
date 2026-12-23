@@ -62,7 +62,7 @@ test("counts only the closed, observed first-root signature and validated native
 })
 
 test("reports which first root attempt failed without changing its classification", () => {
-  for (const rootAttempt of ["initial", "replacement"]) {
+  for (const rootAttempt of ["initial", "replacement", "second-replacement", "third-replacement"]) {
     const traced = { ...uia, rootAttempt }
     expect(observeComputerStop(failed("uia-root-wrap", traced))).toMatchObject({
       status: "failed",
@@ -72,8 +72,15 @@ test("reports which first root attempt failed without changing its classificatio
     expect(observeComputerStop(failed("uia-root-element", traced)).status).toBe("hf7")
   }
   const traced = { ...uia, rootAttempt: "replacement" }
+  for (const rootWait of ["exited", "running"])
+    expect(observeComputerStop(failed("uia-root-wrap", { ...traced, rootWait }))).toMatchObject({
+      status: "failed",
+      uia: { ...traced, rootWait },
+    })
   for (const invalid of [
     { ...traced, rootAttempt: "third" },
+    { ...traced, rootWait: "stuck" },
+    { ...uia, rootWait: "exited" },
     { ...traced, lookup: "refresh" },
     { ...traced, call: "hit" },
   ]) {

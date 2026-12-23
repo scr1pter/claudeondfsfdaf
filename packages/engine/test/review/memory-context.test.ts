@@ -69,22 +69,23 @@ describe("approved review memory context (VS-11)", () => {
       ).toBe(true)
       // Each change moves the namespace's generation, so every later change names the current one.
       const generation = reviews.inspect(place).pipe(Effect.map((result) => value(result).generation))
+      // Plain sentences: the store withholds a text that names anything particular, whatever its status or visibility.
       const approved = value(yield* reviews.record(place, { ...draft(), expected: enabled.generation }))
       value(
         yield* reviews.record(place, {
-          ...draft({ text: "PRIVATE_MEMORY_MARKER stays with the owner.", visibility: "private" }),
+          ...draft({ text: "This one stays with the owner.", visibility: "private" }),
           expected: yield* generation,
         }),
       )
       value(
         yield* reviews.record(place, {
-          ...draft({ text: "UNRELATED_MEMORY_MARKER is about the docs.", paths: ["docs/*"], citations: [] }),
+          ...draft({ text: "This one is about the docs.", paths: ["docs/*"], citations: [] }),
           expected: yield* generation,
         }),
       )
       value(
         yield* reviews.propose(place, {
-          ...draft({ kind: "outcome", text: "PROPOSED_MEMORY_MARKER waits for the owner.", paths: ["src/a.ts"] }),
+          ...draft({ kind: "outcome", text: "This one waits for the owner.", paths: ["src/a.ts"] }),
           source,
           expected: yield* generation,
         }),
