@@ -15,6 +15,7 @@ import { type ServerHealth } from "@/utils/server-health"
 import { useGlobal } from "@/context/global"
 import { useSettings } from "@/context/settings"
 import { useMcpToggle } from "@/context/mcp"
+import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { listServersByHealth, useDefaultServerKey } from "./status-servers"
 
 const pluginEmptyMessage = (value: string, file: string): JSXElement => {
@@ -48,7 +49,13 @@ type ServerStatusItem = {
   onSelect: () => void
 }
 
-export function StatusPopoverServerBody() {
+/** Manage servers: Settings, Environment & servers in the new design (the popover closes first), else `today`. */
+const manageServers = (close: (() => void) | undefined, today?: () => void) => {
+  if (hasDoor("settings", "servers")) close?.()
+  openDoor("settings", { rest: "servers" }, today)
+}
+
+export function StatusPopoverServerBody(props: { close?: () => void }) {
   const global = useGlobal()
   const server = useServer()
   const platform = usePlatform()
@@ -90,13 +97,14 @@ export function StatusPopoverServerBody() {
         serversLabel: language.t("status.popover.tab.servers"),
         defaultLabel: language.t("common.default"),
         manageLabel: language.t("status.popover.action.manageServers"),
-        onManage: () => {
-          const run = ++dialogRun
-          void import("./dialog-select-server").then((x) => {
-            if (dialogDead || dialogRun !== run) return
-            dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
-          })
-        },
+        onManage: () =>
+          manageServers(props.close, () => {
+            const run = ++dialogRun
+            void import("./dialog-select-server").then((x) => {
+              if (dialogDead || dialogRun !== run) return
+              dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
+            })
+          }),
       }}
     />
   )
@@ -181,7 +189,7 @@ function ServerStatusList(props: { state: ServerStatusState }) {
   )
 }
 
-export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
+export function StatusPopoverBody(props: { shown: Accessor<boolean>; close?: () => void }) {
   const sync = useSync()
   const global = useGlobal()
   const server = useServer()
@@ -306,13 +314,15 @@ export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
                 <Button
                   variant="secondary"
                   class="mt-3 self-start h-8 px-3 py-1.5"
-                  onClick={() => {
-                    const run = ++dialogRun
-                    void import("./dialog-select-server").then((x) => {
-                      if (dialogDead || dialogRun !== run) return
-                      dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
+                  onClick={() =>
+                    manageServers(props.close, () => {
+                      const run = ++dialogRun
+                      void import("./dialog-select-server").then((x) => {
+                        if (dialogDead || dialogRun !== run) return
+                        dialog.show(() => <x.DialogSelectServer />, defaultServer.refresh)
+                      })
                     })
-                  }}
+                  }
                 >
                   {language.t("status.popover.action.manageServers")}
                 </Button>
@@ -430,6 +440,15 @@ export function StatusPopoverBody(props: { shown: Accessor<boolean> }) {
             </div>
           </div>
         </Tabs.Content>
+
+        {/* Today's layout dropped the Servers tab above, so the new design keeps its button here. */}
+        <Show when={settings.general.newLayoutDesigns() && hasDoor("settings", "servers")}>
+          <div class="flex flex-col px-5 pb-4">
+            <Button variant="secondary" class="self-start h-8 px-3 py-1.5" onClick={() => manageServers(props.close)}>
+              {language.t("status.popover.action.manageServers")}
+            </Button>
+          </div>
+        </Show>
       </Tabs>
     </div>
   )
