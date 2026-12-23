@@ -4,7 +4,7 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createMemo, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { automationsApi } from "@/features/scheduled/automations-api"
 import {
@@ -57,8 +57,8 @@ export function AutomationsScreen() {
 
   let root: HTMLElement | undefined
   let opener: HTMLButtonElement | undefined
-  /** The button only exists while the form is closed, so it takes the focus after the form has gone. */
-  const focusNew = () => queueMicrotask(() => opener?.focus({ preventScroll: true }))
+  /** New automation only exists while the form is closed. With the form open the page itself takes the focus. */
+  const focusNew = () => queueMicrotask(() => (opener?.isConnected ? opener : root)?.focus({ preventScroll: true }))
 
   const openForm = (suggestion?: Suggestion) =>
     setState({ form: true, fill: suggestion && { suggestion }, confirm: undefined, created: undefined })
@@ -82,6 +82,21 @@ export function AutomationsScreen() {
     root?.querySelector(`[data-automation="${id}"]`)?.scrollIntoView({ block: "nearest" })
     return true
   }
+
+  // A paused automation goes to the end of the list, and a browser takes the focus off a button that is moved. A memo
+  // runs before the cards move and an effect after, so the button that had the focus gets it back.
+  const focused = createMemo(on(records, () => document.activeElement))
+  createEffect(
+    on(
+      records,
+      () => {
+        const before = focused()
+        if (document.activeElement !== document.body || !before?.isConnected) return
+        if (before instanceof HTMLElement) before.focus({ preventScroll: true })
+      },
+      { defer: true },
+    ),
+  )
 
   const repositoryName = (directory: string) => {
     const repository = sources.sessions().find((session) => session.directory === directory)?.repository ?? directory
