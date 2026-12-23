@@ -2,7 +2,6 @@
 import { Plan } from "@vectordevai/core/session/plan"
 import type { SessionPlan } from "@vectordevai/schema/session-plan"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { VxsButton, type VxsButtonKind } from "@vectordevai/ui/signature/recipes/button"
 import {
   VxsMenu,
   VxsMenuContent,
@@ -10,41 +9,14 @@ import {
   VxsMenuRadioItem,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
-import { createSignal, Match, onCleanup, Show, Switch, type JSX } from "solid-js"
+import { createSignal, Match, onCleanup, Show, Switch } from "solid-js"
 import { formatDuration } from "@/features/background-tasks/subagent-model"
 import { useFrameContext } from "../../frame/frame-context"
+import { Action } from "./plan-action"
 import type { PlanActions } from "./plan-actions"
 import { DoneGlyph, OrbitGlyph, StopGlyph } from "./plan-glyphs"
 import type { UsePlan } from "./use-plan"
 import type { PlanDrafts } from "./use-plan-drafts"
-
-/** A button that can be off for a reason: it keeps its place in the tab order and says why. */
-function Action(props: {
-  kind: VxsButtonKind
-  action: string
-  /** Why it is off. */
-  off?: string
-  busy?: boolean
-  tip?: string
-  onPress(): void
-  children: JSX.Element
-}) {
-  return (
-    <VxsTooltip label={props.off ?? props.tip} disabled={!props.off && !props.tip} placement="top">
-      <VxsButton
-        kind={props.kind}
-        data-plan-action={props.action}
-        aria-disabled={props.off || props.busy ? true : undefined}
-        onClick={() => {
-          if (!props.off && !props.busy) props.onPress()
-        }}
-      >
-        {props.children}
-      </VxsButton>
-    </VxsTooltip>
-  )
-}
 
 function Elapsed(props: { step: number; total: number; since?: number }) {
   const ctx = useFrameContext()
@@ -218,7 +190,7 @@ export function PlanFooter(props: {
         <Action kind="secondary" action="review" onPress={props.onReview}>
           {ctx.t("vxs.plan.footer.review")}
         </Action>
-        <Action kind="ghost" action="new" off={props.offline} busy={props.actions.pending()} onPress={() => void props.actions.discard()}>
+        <Action kind="ghost" action="new" off={props.offline} busy={props.actions.pending()} onPress={() => void props.drafts.discard()}>
           {ctx.t("vxs.plan.footer.new")}
         </Action>
       </Match>
@@ -229,7 +201,7 @@ export function PlanFooter(props: {
         <span data-slot="say" data-tone="plain">
           {ctx.t("vxs.plan.footer.stopped", { step: at(), total: total() })}
         </span>
-        <Action kind="ghost" action="new" off={props.offline} busy={props.actions.pending()} onPress={() => void props.actions.discard()}>
+        <Action kind="ghost" action="new" off={props.offline} busy={props.actions.pending()} onPress={() => void props.drafts.discard()}>
           {ctx.t("vxs.plan.footer.new")}
         </Action>
         <Action

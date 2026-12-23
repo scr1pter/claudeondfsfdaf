@@ -121,6 +121,13 @@ html[data-shell="signature"] [data-vxs-screen="plan"] :is([data-slot="meta"], [d
   font: var(--vxs-type-line2);
   overflow-wrap: anywhere;
 }
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="gone"] {
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-line2);
+}
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="gone"]:not(:empty) {
+  margin-top: 8px;
+}
 html[data-shell="signature"] [data-vxs-screen="plan"] h3[data-slot="label"] {
   margin: 16px 0 6px;
   color: var(--vxs-text-3);

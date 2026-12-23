@@ -92,6 +92,17 @@ export function PlanEdit(props: { drafts: PlanDrafts; scroller: () => HTMLElemen
     )
     window.addEventListener("pointerup", mine(() => end(true)), { signal: events.signal })
     window.addEventListener("pointercancel", mine(() => end(false)), { signal: events.signal })
+    // Escape gives the drag up, and nothing around the plan hears it.
+    window.addEventListener(
+      "keydown",
+      (next) => {
+        if (next.key !== "Escape") return
+        next.preventDefault()
+        next.stopImmediatePropagation()
+        end(false)
+      },
+      { capture: true, signal: events.signal },
+    )
     setDragging(id)
     pointer.frame = requestAnimationFrame(scroll)
   }
@@ -148,14 +159,9 @@ function EditStep(props: {
   onRemove(): void
 }) {
   const ctx = useFrameContext()
-  const [adding, setAdding] = createSignal(false)
   let add: HTMLButtonElement | undefined
   const step = () => props.drafts.editing()?.steps.find((item) => item.id === props.id)
   const untitled = () => props.drafts.problem()?.step === props.id
-  const close = (focus: boolean) => {
-    setAdding(false)
-    if (focus) add?.focus()
-  }
   return (
     <li data-component="plan-step" data-step={props.id} data-look="edit" data-dragging={props.dragging ? "" : undefined}>
       <div data-slot="lead">
@@ -221,14 +227,22 @@ function EditStep(props: {
             kind="ghost"
             size={20}
             title={ctx.t("vxs.plan.edit.addFileTip")}
-            aria-expanded={adding()}
-            onClick={() => setAdding(true)}
+            aria-expanded={!!props.drafts.path(props.id)}
+            onClick={() => props.drafts.openPath(props.id)}
           >
             {ctx.t("vxs.plan.edit.addFile")}
           </VxsButton>
         </div>
-        <Show when={adding()}>
-          <AddFile onAdd={(path) => props.drafts.addFile(props.id, path)} onClose={close} />
+        <Show when={props.drafts.path(props.id)}>
+          {(path) => (
+            <AddFile
+              path={path()}
+              onType={(text) => props.drafts.typePath(props.id, text)}
+              onAdd={() => props.drafts.addPath(props.id)}
+              onCancel={() => props.drafts.closePath(props.id)}
+              onDone={() => add?.focus()}
+            />
+          )}
         </Show>
       </div>
       <div data-slot="end">
@@ -244,9 +258,16 @@ function EditStep(props: {
   )
 }
 
-function AddFile(props: { onAdd(path: string): string | undefined; onClose(focus: boolean): void }) {
+function AddFile(props: {
+  path: { text: string; problem?: string }
+  onType(text: string): void
+  /** False when the path cannot be added; the field then stays and says why. */
+  onAdd(): boolean
+  onCancel(): void
+  /** The field closed by key. */
+  onDone(): void
+}) {
   const ctx = useFrameContext()
-  const [problem, setProblem] = createSignal<string>()
   return (
     <div data-slot="add-file">
       <input
@@ -257,23 +278,25 @@ function AddFile(props: { onAdd(path: string): string | undefined; onClose(focus
         autocomplete="off"
         aria-label={ctx.t("vxs.plan.edit.filePath")}
         placeholder={ctx.t("vxs.plan.edit.filePath")}
-        aria-invalid={problem() ? true : undefined}
-        onInput={() => setProblem(undefined)}
+        aria-invalid={props.path.problem ? true : undefined}
+        value={props.path.text}
+        onInput={(event) => props.onType(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return
           event.preventDefault()
           event.stopPropagation()
-          const wrong = event.key === "Enter" ? props.onAdd(event.currentTarget.value) : undefined
-          if (wrong) return setProblem(wrong)
-          props.onClose(true)
+          if (event.key === "Enter" && !props.onAdd()) return
+          if (event.key === "Escape") props.onCancel()
+          props.onDone()
         }}
         onBlur={(event) => {
-          if (!event.currentTarget.value.trim()) props.onClose(false)
+          // Another window took the focus: the person may still be typing.
+          if (document.activeElement !== event.currentTarget) props.onAdd()
         }}
       />
-      <Show when={problem()}>
+      <Show when={props.path.problem}>
         <div role="alert" data-slot="problem">
-          {problem()}
+          {props.path.problem}
         </div>
       </Show>
     </div>

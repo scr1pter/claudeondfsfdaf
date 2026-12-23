@@ -1,19 +1,32 @@
-// What the person is writing in the Plan pane and has not saved: an edit of the plan, or a comment on one step. Kept per
-// session outside the pane, so another pane, another session or a new version of the plan does not lose it.
+// What the person is writing in the Plan pane and has not saved: an edit of the plan, or comments on its steps. Kept
+// per session outside the pane, so another pane, another session or a new version of the plan does not lose it.
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
-import { createEffect, createSignal } from "solid-js"
+import { batch, createEffect, createMemo, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
+import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
 import { useFrameContext } from "../../frame/frame-context"
 import type { PlanActions } from "./plan-actions"
-import { addFile, finishEdit, moveStep } from "./plan-model"
+import { addFile, finishEdit, moveStep, placeOf, sameSteps } from "./plan-model"
 import type { UsePlan } from "./use-plan"
 
-type Edit = { base: SessionPlan.Plan; steps: SessionPlan.Step[] }
-type Note = { step: string; text: string }
+type Edit = {
+  base: SessionPlan.Plan
+  steps: SessionPlan.Step[]
+  /** File paths being typed, by step id. */
+  paths: Record<string, { text: string; problem?: string } | undefined>
+  problem?: { text: string; step?: string }
+  /** The plan is no longer the one this edit started from. */
+  newer?: boolean
+}
+/** The step whose comment box is open, and what is written for each step so far. */
+type Notes = { open?: string; texts: Record<string, string | undefined> }
 
 const [edits, setEdits] = createStore<Record<string, Edit | undefined>>({})
-const [notes, setNotes] = createStore<Record<string, Note | undefined>>({})
+const [notes, setNotes] = createStore<Record<string, Notes | undefined>>({})
+/** Comments that went with their steps when this version arrived, until the person has seen it said. */
+const [gone, setGone] = createStore<Record<string, { version: string; count: number } | undefined>>({})
 
 const copy = (step: SessionPlan.Step): SessionPlan.Step => ({
   ...step,
@@ -21,97 +34,237 @@ const copy = (step: SessionPlan.Step): SessionPlan.Step => ({
   substeps: step.substeps.map((item) => ({ ...item })),
 })
 
+/**
+ * Keeps what waits for the plan true to the plan, wherever it changes: a plan that is gone takes its drafts and
+ * comments along, and a new version renumbers the comments and drops those whose step it no longer has.
+ */
+export function usePlanTidy(plan: UsePlan) {
+  const waiting = usePlanComments(plan)
+  const language = useLanguage()
+  createEffect(() => {
+    const session = plan.session()?.id
+    if (!session || plan.loading() || plan.failed()) return
+    const view = plan.view()
+    const comments = waiting()
+    if (!comments) return
+    untrack(() =>
+      batch(() => {
+        const edit = edits[session]
+        if (edit && (view.approved || !view.versions.some((item) => item.version === edit.base.version)))
+          setEdits(session, undefined)
+        if (!view.plan) {
+          comments.items.forEach((item) => comments.remove(item.key))
+          setNotes(session, undefined)
+          setGone(session, undefined)
+          return
+        }
+        const steps = view.plan.steps
+        const written = Object.entries(notes[session]?.texts ?? {}).filter(([step]) => !placeOf(steps, step))
+        const lost = comments.items.filter((item) => !placeOf(steps, item.plan.step))
+        lost.forEach((item) => comments.remove(item.key))
+        written.forEach(([step]) => setNotes(session, "texts", step, undefined))
+        const open = notes[session]?.open
+        if (open && !placeOf(steps, open)) setNotes(session, "open", undefined)
+        // A step the person took out themselves needs no word about its comment.
+        const removed = (step: string) => !!edit && !placeOf(edit.steps, step)
+        const count = new Set(
+          [
+            ...lost.map((item) => item.plan.step),
+            ...written.flatMap(([step, text]) => (text?.trim() ? [step] : [])),
+          ].filter((step) => !removed(step)),
+        ).size
+        const said = gone[session]?.version === view.plan.version ? gone[session]?.count ?? 0 : 0
+        if (count + said > 0) setGone(session, { version: view.plan.version, count: count + said })
+        if (count + said === 0 && gone[session]) setGone(session, undefined)
+        comments.items.forEach((item) => {
+          const place = placeOf(steps, item.plan.step)
+          if (!place || !item.commentID) return
+          if (place.number === item.plan.number && place.title === item.plan.title) return
+          comments.update(item.path, item.commentID, {
+            path: language.t("vxs.plan.comment.label", { step: place.number }),
+            plan: place,
+          })
+        })
+      }),
+    )
+  })
+}
+
+/** The plan comments in this session's own message box, also while the app moves to another session. */
+function usePlanComments(plan: UsePlan) {
+  const prompt = usePrompt()
+  return createMemo(() => {
+    const session = plan.session()
+    if (!session) return undefined
+    const context = prompt.capture({ dir: base64Encode(session.directory), id: session.id }).context
+    return {
+      items: context.items().flatMap((item) => (item.plan ? [{ ...item, plan: item.plan }] : [])),
+      remove: context.remove,
+      update: context.updateComment,
+    }
+  })
+}
+
 export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActions) {
   const ctx = useFrameContext()
-  const prompt = usePrompt()
-  const [problem, setProblem] = createSignal<{ text: string; step?: string }>()
-  const [newer, setNewer] = createSignal(false)
+  const waiting = usePlanComments(plan)
   const edit = () => edits[session]
   const steps = () => edit()?.steps ?? []
   // A plan is only edited while it waits. An edit stays open while Vector writes the next version.
   const editing = () => (["ready", "drafting"].includes(plan.view().state) ? edit() : undefined)
-  const change = (next: readonly SessionPlan.Step[]) => {
-    setProblem(undefined)
-    setEdits(session, "steps", [...next])
+  const change = (next: readonly SessionPlan.Step[]) =>
+    batch(() => {
+      setEdits(session, "problem", undefined)
+      setEdits(session, "steps", [...next])
+    })
+  const close = () => setEdits(session, undefined)
+  const drop = (keep: (step: string) => boolean) =>
+    waiting()?.items.forEach((item) => {
+      if (!keep(item.plan.step)) waiting()?.remove(item.key)
+    })
+  const count = () => {
+    const held = gone[session]
+    return held && held.version === plan.view().plan?.version ? held.count : undefined
   }
-  const close = () => {
-    setProblem(undefined)
-    setNewer(false)
-    setEdits(session, undefined)
-  }
-  createEffect(() => {
-    if (edit() && plan.view().approved) close()
+  const heard = () => setGone(session, undefined)
+  onCleanup(() => {
+    if (untrack(count)) heard()
   })
 
+  /** Gives the step the file typed for it and closes the field. False when the path is wrong; the field says why. */
+  const addPath = (step: string) => {
+    const typed = edit()?.paths[step]
+    if (!typed) return true
+    const held = steps().find((item) => item.id === step)
+    if (!held || !typed.text.trim()) {
+      setEdits(session, "paths", step, undefined)
+      return true
+    }
+    const next = addFile(held, typed.text)
+    if (typeof next === "string") {
+      const problem = ctx.t(`vxs.plan.edit.${next}`, { count: SessionPlan.LIMITS.files })
+      setEdits(session, "paths", step, { text: typed.text, problem })
+      return false
+    }
+    batch(() => {
+      change(steps().map((item) => (item.id === step ? next : item)))
+      setEdits(session, "paths", step, undefined)
+    })
+    return true
+  }
+
   return {
-    note: () => notes[session],
-    openNote: (step: string) => setNotes(session, { step, text: plan.comments()[step] ?? "" }),
-    typeNote: (text: string) => setNotes(session, "text", text),
-    closeNote: () => setNotes(session, undefined),
+    /** The comment box that is open, and its words. */
+    note: () => {
+      const step = notes[session]?.open
+      return step === undefined ? undefined : { step, text: notes[session]?.texts[step] ?? "" }
+    },
+    openNote(step: string) {
+      heard()
+      setNotes(session, (held) => ({
+        open: step,
+        texts: { ...held?.texts, [step]: held?.texts[step] ?? plan.comments()[step] ?? "" },
+      }))
+    },
+    typeNote(text: string) {
+      const step = notes[session]?.open
+      if (step) setNotes(session, "texts", step, text)
+    },
+    /** Closes the box and forgets its words: they are saved, or not wanted. */
+    closeNote(step: string) {
+      if (!notes[session]) return
+      batch(() => {
+        setNotes(session, "texts", step, undefined)
+        if (notes[session]?.open === step) setNotes(session, "open", undefined)
+      })
+    },
+    /** How many comments the version on screen left without a step. Said until the person goes on. */
+    gone: count,
 
     editing,
-    problem,
-    /** The plan is no longer the one this edit started from. */
-    newer,
+    problem: () => edit()?.problem,
+    newer: () => !!edit()?.newer,
     start() {
       const held = plan.view().plan
       if (!held) return
-      setNotes(session, undefined)
-      setEdits(session, { base: held, steps: held.steps.map(copy) })
+      heard()
+      if (notes[session]) setNotes(session, "open", undefined)
+      setEdits(session, { base: held, steps: held.steps.map(copy), paths: {} })
     },
     cancel: close,
-    write: (step: string, text: { title?: string; description?: string }) => {
-      setProblem(undefined)
-      setEdits(session, "steps", (item) => item.id === step, text)
-    },
+    write: (step: string, text: { title?: string; description?: string }) =>
+      batch(() => {
+        setEdits(session, "problem", undefined)
+        setEdits(session, "steps", (item) => item.id === step, text)
+      }),
     move: (from: number, to: number) => change(moveStep(steps(), from, to)),
     remove: (step: string) => change(steps().filter((item) => item.id !== step)),
     add() {
       if (steps().length >= SessionPlan.LIMITS.steps) {
-        setProblem({ text: ctx.t("vxs.plan.edit.stepsFull", { count: SessionPlan.LIMITS.steps }) })
+        setEdits(session, "problem", {
+          text: ctx.t("vxs.plan.edit.stepsFull", { count: SessionPlan.LIMITS.steps }),
+          step: undefined,
+        })
         return undefined
       }
       const id = `step_${crypto.randomUUID()}`
       change([...steps(), { id, title: ctx.t("vxs.plan.edit.newStep"), description: "", files: [], substeps: [] }])
       return id
     },
-    /** What is wrong with the path, in words; undefined when the step has the file now. */
-    addFile(step: string, path: string) {
-      const held = steps().find((item) => item.id === step)
-      const next = held && addFile(held, path)
-      if (!next) return undefined
-      if (typeof next === "string") return ctx.t(`vxs.plan.edit.${next}`, { count: SessionPlan.LIMITS.files })
-      change(steps().map((item) => (item.id === step ? next : item)))
-      return undefined
-    },
+    /** The path being typed for a step; undefined while its field is closed. */
+    path: (step: string) => edit()?.paths[step],
+    openPath: (step: string) => setEdits(session, "paths", step, (held) => held ?? { text: "" }),
+    typePath: (step: string, text: string) => setEdits(session, "paths", step, { text, problem: undefined }),
+    closePath: (step: string) => setEdits(session, "paths", step, undefined),
+    addPath,
     removeFile: (step: string, path: string) =>
       change(
         steps().map((item) =>
           item.id === step ? { ...item, files: item.files.filter((file) => file.path !== path) } : item,
         ),
       ),
-    /** True once the new version is saved and the edit is closed. */
+    /** True once the new version is saved, or there was nothing to save, and the edit is closed. */
     async save() {
+      if (!edit()) return false
+      if (steps().filter((step) => !addPath(step.id)).length > 0) return false
       const held = edit()
       if (!held) return false
+      if (sameSteps(held.base.steps, held.steps)) {
+        close()
+        return true
+      }
       if (plan.view().state !== "ready" || plan.view().plan?.version !== held.base.version) {
-        setNewer(true)
+        setEdits(session, "newer", true)
         return false
       }
       const result = finishEdit(held.base, held.steps)
       if ("problem" in result) {
-        setProblem({
+        setEdits(session, "problem", {
           text: ctx.t(`vxs.plan.edit.${result.problem}`),
-          ...(result.problem === "untitled" ? { step: result.step } : {}),
+          step: result.problem === "untitled" ? result.step : undefined,
         })
         return false
       }
       if (!(await actions.save(held.base, result.plan))) return false
-      // A comment on a step that is gone has nothing left to change.
-      const kept = new Set(result.plan.steps.map((step) => step.id))
-      for (const item of prompt.context.items())
-        if (item.plan && !kept.has(item.plan.step)) prompt.context.remove(item.key)
+      // A comment on a step the person took out has nothing left to change. The others are renumbered by the tidy-up
+      // once the new version is here.
+      const kept = (step: string) => !!placeOf(result.plan.steps, step)
+      drop(kept)
+      Object.keys(notes[session]?.texts ?? {})
+        .filter((step) => !kept(step))
+        .forEach((step) => setNotes(session, "texts", step, undefined))
       close()
+      return true
+    },
+    /** Discards the plan with all that waits for it. When it cannot be sent, everything stays. */
+    async discard() {
+      if (!(await actions.discard())) return false
+      batch(() => {
+        close()
+        drop(() => false)
+        setNotes(session, undefined)
+        heard()
+      })
       return true
     },
   }

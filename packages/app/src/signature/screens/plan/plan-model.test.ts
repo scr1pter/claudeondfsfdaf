@@ -1,6 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
-import { addFile, alsoChanged, dragPlace, finishEdit, moveStep, projectPath, stepLook, substepLook } from "./plan-model"
+import {
+  addFile,
+  alsoChanged,
+  dragPlace,
+  finishEdit,
+  moveStep,
+  placeOf,
+  projectPath,
+  sameSteps,
+  stepLook,
+  substepLook,
+} from "./plan-model"
 
 const step = (id: string, input: Partial<SessionPlan.Step> = {}): SessionPlan.Step => ({
   id,
@@ -100,4 +111,19 @@ describe("finishEdit", () => {
     expect(result.plan).toMatchObject({ title: "A plan", goal: "The goal", steps: [{ title: "New", description: "Text" }] })
     expect(SessionPlan.decodePlan({ ...result.plan, version: "v2" })._tag).toBe("Some")
   })
+})
+
+test("a comment follows its step to its new place and title, and finds none once the step is gone", () => {
+  const moved = [step("c"), step("a", { title: "Renamed" })]
+  expect(placeOf(moved, "a")).toEqual({ step: "a", number: 2, title: "Renamed" })
+  expect(placeOf(moved, "b")).toBeUndefined()
+})
+
+test("only a real change is a change", () => {
+  const steps = [step("a", { files: [{ path: "a.ts", isNew: false }] }), step("b")]
+  expect(sameSteps(steps, [{ ...steps[0]!, title: "Step a " }, steps[1]!])).toBe(true)
+  expect(sameSteps(steps, steps.toReversed())).toBe(false)
+  expect(sameSteps(steps, [{ ...steps[0]!, description: "New" }, steps[1]!])).toBe(false)
+  expect(sameSteps(steps, [{ ...steps[0]!, files: [] }, steps[1]!])).toBe(false)
+  expect(sameSteps(steps, [...steps, step("c")])).toBe(false)
 })

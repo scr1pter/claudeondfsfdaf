@@ -18,12 +18,11 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type Accessor } from "solid-js"
-import { useGlobal } from "@/context/global"
 import { useLocal } from "@/context/local"
-import { useServer } from "@/context/server"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
+import { usePlanLimits } from "./plan-action"
 import { usePlanActions } from "./plan-actions"
 import { PlanEdit } from "./plan-edit"
 import { PlanFooter } from "./plan-footer"
@@ -32,7 +31,7 @@ import { usePlanLinks } from "./plan-links"
 import { alsoChanged, stepLook } from "./plan-model"
 import { PlanSkeletonStep, PlanStep } from "./plan-step"
 import { usePlan, type PlanSession } from "./use-plan"
-import { usePlanDrafts } from "./use-plan-drafts"
+import { usePlanDrafts, usePlanTidy } from "./use-plan-drafts"
 
 // The bars of the two unwritten steps, as wide as the board draws them.
 const SKELETONS: readonly (readonly [string, string])[] = [
@@ -53,11 +52,11 @@ function SessionPlanPane(props: { id: string; directory: string }) {
   const ctx = useFrameContext()
   const sync = useSync()
   const local = useLocal()
-  const global = useGlobal()
-  const server = useServer()
   const session = createMemo(() => ({ id: props.id, directory: props.directory }))
-  const plan = usePlan(session)
+  const plan = usePlan(session, { finished: true })
   const actions = usePlanActions(plan)
+  const limits = usePlanLimits()
+  usePlanTidy(plan)
   const drafts = usePlanDrafts(props.id, plan, actions)
   const links = usePlanLinks(session)
   const view = plan.view
@@ -81,10 +80,12 @@ function SessionPlanPane(props: { id: string; directory: string }) {
   })
   const title = () => {
     if (drafting()) return view().plan?.title ?? sync().session.get(props.id)?.title ?? ctx.t("vxs.plan.title")
-    if (plan.loading() || view().state === "empty") return ctx.t("vxs.plan.title")
+    if (!known()) return ctx.t("vxs.plan.title")
     return shown()?.title ?? ctx.t("vxs.plan.title")
   }
   const goal = () => (drafting() ? request() : shown()?.goal)
+  /** There is a plan to show, or one being written. */
+  const known = () => !plan.loading() && !plan.failed() && view().state !== "empty"
   const at = () => (view().plan?.steps.findIndex((step) => step.id === view().current) ?? -1) + 1
   const file = () => links.planFile(view().file)
 
@@ -114,11 +115,6 @@ function SessionPlanPane(props: { id: string; directory: string }) {
     ].join(" · ")
   }
 
-  const offline = () =>
-    global.servers.health[server.key]?.healthy === false ? ctx.t("vxs.plan.footer.offline") : undefined
-  const noModel = () =>
-    sync().data.provider_loaded && !local.model.current() ? ctx.t("vxs.plan.footer.noModel") : undefined
-
   // A button that leaves with its state would drop the keyboard on the page. The footer takes it over.
   let focused: Element | undefined
   const watch = (event: FocusEvent) => (focused = event.target instanceof Element ? event.target : undefined)
@@ -129,7 +125,7 @@ function SessionPlanPane(props: { id: string; directory: string }) {
     })
   }
   createEffect(
-    on([() => view().state, viewing, drafts.editing], () => {
+    on([() => view().state, viewing, drafts.editing, plan.loading, plan.failed], () => {
       queueMicrotask(() => {
         if (!focused || focused.isConnected || document.activeElement !== document.body) return
         focused = undefined
@@ -140,8 +136,18 @@ function SessionPlanPane(props: { id: string; directory: string }) {
   )
   const focus = (selector: string) =>
     queueMicrotask(() => root?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }))
+  // Back in a session whose comment box was left open: the box is drawn before the page can hold the focus.
+  onMount(() => {
+    const open = drafts.note()?.step
+    if (!open) return
+    requestAnimationFrame(() => {
+      if (!root?.isConnected || document.activeElement !== document.body) return
+      const target = root.querySelector<HTMLElement>(`[data-step="${CSS.escape(open)}"] [data-slot="add-comment"]`)
+      ;(target ?? root).focus({ preventScroll: true })
+    })
+  })
   const closeNote = (step: string) => {
-    drafts.closeNote()
+    drafts.closeNote(step)
     focus(`[data-step="${CSS.escape(step)}"] [data-slot="add-comment"]`)
   }
 
@@ -157,12 +163,21 @@ function SessionPlanPane(props: { id: string; directory: string }) {
   const steps = () => shown()?.steps ?? []
 
   return (
-    <div ref={root} data-vxs-screen="plan" data-state={view().state} tabIndex={-1} onFocusIn={watch} onFocusOut={release}>
+    <div
+      ref={root}
+      data-vxs-screen="plan"
+      data-state={view().state}
+      // While the plan is edited the side panel leaves Escape to the pane (session-side-panel.tsx).
+      data-editing={!viewing() && drafts.editing() ? "" : undefined}
+      tabIndex={-1}
+      onFocusIn={watch}
+      onFocusOut={release}
+    >
       <div data-part="toolbar">
-        <span data-slot="title" data-empty={view().state === "empty" ? "" : undefined} title={title()}>
+        <span data-slot="title" data-empty={known() ? undefined : ""} title={title()}>
           {title()}
         </span>
-        <Show when={!plan.loading() && !viewing() && view().state !== "empty"}>
+        <Show when={known() && !viewing()}>
           <span role="status" data-slot="chip">
             <Switch>
               <Match when={view().state === "drafting"}>
@@ -198,7 +213,7 @@ function SessionPlanPane(props: { id: string; directory: string }) {
             </Switch>
           </span>
         </Show>
-        <Show when={view().state !== "empty" && file()}>
+        <Show when={known() && file()}>
           {(path) => (
             <VxsIconButton
               label={ctx.t("vxs.plan.open.file")}
@@ -209,7 +224,7 @@ function SessionPlanPane(props: { id: string; directory: string }) {
             </VxsIconButton>
           )}
         </Show>
-        <Show when={view().state !== "empty" && view().plan}>
+        <Show when={known() && view().plan}>
           <VxsMenu placement="bottom-end" gutter={6}>
             <VxsMenuTrigger
               as={VxsIconButton}
@@ -244,7 +259,7 @@ function SessionPlanPane(props: { id: string; directory: string }) {
                 </VxsMenuSub>
               </Show>
               <VxsMenuSeparator />
-              <VxsMenuItem danger disabled={!!offline()} onSelect={() => void actions.discard()}>
+              <VxsMenuItem danger disabled={!!limits.offline()} onSelect={() => void drafts.discard()}>
                 {ctx.t("vxs.plan.more.discard")}
               </VxsMenuItem>
             </VxsMenuContent>
@@ -274,6 +289,17 @@ function SessionPlanPane(props: { id: string; directory: string }) {
               <For each={SKELETONS}>{(widths, index) => <PlanSkeletonStep number={index() + 1} widths={widths} />}</For>
             </ol>
           </Match>
+          <Match when={plan.failed()}>
+            <div data-part="empty">
+              <span aria-hidden="true">
+                <VxsIcon name="checklist" size={20} />
+              </span>
+              <div role="alert" data-slot="title">
+                {ctx.t("vxs.plan.failed")}
+              </div>
+              <VxsButton onClick={plan.retry}>{ctx.t("vxs.plan.failed.retry")}</VxsButton>
+            </div>
+          </Match>
           <Match when={view().state === "empty"}>
             <div data-part="empty">
               <span aria-hidden="true">
@@ -286,6 +312,11 @@ function SessionPlanPane(props: { id: string; directory: string }) {
           </Match>
           <Match when={true}>
             <div data-slot="meta">{meta()}</div>
+            <div role="status" data-slot="gone">
+              <Show when={drafts.gone()}>
+                {(count) => ctx.t(`vxs.plan.comment.gone.${count() === 1 ? "one" : "other"}`, { count: count() })}
+              </Show>
+            </div>
             <Show when={goal()}>
               {(text) => (
                 <>
@@ -364,14 +395,14 @@ function SessionPlanPane(props: { id: string; directory: string }) {
         </Switch>
       </div>
 
-      <Show when={!plan.loading() && view().state !== "empty"}>
+      <Show when={known()}>
         <div ref={footer} data-part="footer" tabIndex={-1}>
           <PlanFooter
             plan={plan}
             actions={actions}
             drafts={drafts}
-            offline={offline()}
-            noModel={noModel()}
+            offline={limits.offline()}
+            noModel={limits.noModel()}
             viewing={viewing()?.number}
             onLatest={() => {
               setOlder(undefined)
@@ -390,7 +421,11 @@ function SessionPlanPane(props: { id: string; directory: string }) {
                 if (saved) return focus('[data-plan-action="edit"]')
                 if (drafts.newer()) return focus('[data-plan-action="cancel"]')
                 const wrong = drafts.problem()?.step
-                if (wrong) focus(`[data-step="${CSS.escape(wrong)}"] [data-slot="title-field"]`)
+                focus(
+                  wrong
+                    ? `[data-step="${CSS.escape(wrong)}"] [data-slot="title-field"]`
+                    : '[data-slot="add-file"] [aria-invalid]',
+                )
               })
             }
             onShowInChat={links.message}

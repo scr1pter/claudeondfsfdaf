@@ -63,6 +63,28 @@ export function dragPlace(middles: readonly number[], from: number, pointer: num
   return below >= 0 ? below : from
 }
 
+/** What a waiting comment says about its step in this version of the plan. Undefined when the step is gone. */
+export function placeOf(steps: readonly SessionPlan.Step[], id: string) {
+  const index = steps.findIndex((step) => step.id === id)
+  const step = steps[index]
+  return step && { step: id, number: index + 1, title: step.title }
+}
+
+/** Whether saving these steps would change nothing. Spaces around the words do not count. */
+export function sameSteps(before: readonly SessionPlan.Step[], after: readonly SessionPlan.Step[]) {
+  const words = (steps: readonly SessionPlan.Step[]) =>
+    JSON.stringify(
+      steps.map((step) => [
+        step.id,
+        step.title.trim(),
+        step.description.trim(),
+        step.files.map((file) => [file.path, file.isNew]),
+        step.substeps.map((item) => [item.text, item.command === true]),
+      ]),
+    )
+  return words(before) === words(after)
+}
+
 /** The plan an edit saves, or what keeps it from being one. */
 export function finishEdit(
   base: SessionPlan.Plan,

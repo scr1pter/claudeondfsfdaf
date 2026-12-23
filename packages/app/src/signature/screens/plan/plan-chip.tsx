@@ -1,11 +1,14 @@
 // A comment on a step of the plan, waiting in the composer: "Plan · Step 3" and what it says. It opens the plan.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { useParams } from "@solidjs/router"
+import { planComposer } from "@/components/prompt-input/plan-send"
 import type { ContextItem } from "@/context/prompt"
 import { useLanguage } from "@/context/language"
 import { useOpenPlan } from "./plan-shown"
 
 export function PlanChip(props: { item: ContextItem; onRemove: () => void }) {
   const language = useLanguage()
+  const params = useParams()
   const open = useOpenPlan()
   const title = () => language.t("vxs.plan.comment.label", { step: props.item.plan?.number ?? 0 })
   return (
@@ -24,7 +27,12 @@ export function PlanChip(props: { item: ContextItem; onRemove: () => void }) {
         data-slot="remove"
         aria-label={language.t("vxs.plan.comment.removeNamed", { label: title() })}
         title={language.t("vxs.composer.attachment.removeTip")}
-        onClick={() => props.onRemove()}
+        onClick={() => {
+          // The button goes with the comment; the composer keeps the keyboard.
+          const composer = params.id ? planComposer(params.id) : undefined
+          props.onRemove()
+          composer?.focus()
+        }}
       >
         <svg
           width="10"

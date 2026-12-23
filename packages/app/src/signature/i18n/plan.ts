@@ -3,7 +3,6 @@
 // do today, so "Run in" describes neither mode in words that promise it.
 export const plan = {
   "vxs.plan.title": "Plan",
-  "vxs.plan.aria": "Plan",
   "vxs.plan.chip.drafting": "Drafting",
   "vxs.plan.chip.ready": "Ready for you",
   "vxs.plan.chip.running": "Running · {{step}} of {{total}}",
@@ -48,6 +47,8 @@ export const plan = {
   "vxs.plan.comment.save": "Add comment",
   "vxs.plan.comment.edit": "Edit",
   "vxs.plan.comment.delete": "Delete",
+  "vxs.plan.comment.gone.one": "1 comment was removed: the plan no longer has its step.",
+  "vxs.plan.comment.gone.other": "{{count}} comments were removed: the plan no longer has their steps.",
   "vxs.plan.comment.label": "Plan · Step {{step}}",
   "vxs.plan.comment.remove": "Remove comment",
   "vxs.plan.comment.removeNamed": "Remove {{label}}",
@@ -104,6 +105,8 @@ export const plan = {
   "vxs.plan.empty.body":
     "Choose Plan in the mode menu, or type /plan, and Vector writes the steps here before it changes anything.",
   "vxs.plan.empty.next": "Plan the next message",
+  "vxs.plan.failed": "This plan could not be loaded.",
+  "vxs.plan.failed.retry": "Try again",
   "vxs.plan.sendFailed": "Couldn’t send. Try again.",
   "vxs.plan.approve.manual": "Approved the plan. Run it in Manual.",
   "vxs.plan.approve.full": "Approved the plan. Run it in Full access.",
