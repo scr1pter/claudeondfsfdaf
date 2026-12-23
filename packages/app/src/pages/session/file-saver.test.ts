@@ -206,6 +206,42 @@ describe("file saver", () => {
     expect(it.seen.drafts.get("a")).toBeUndefined()
   })
 
+  test("a file opened again while its last save runs keeps one queue", async () => {
+    const it = setup()
+    it.saver.typed("a", "mine")
+    it.slow.write = 60
+    void it.saver.close()
+    await wait(10)
+    const again = it.reopen()
+    again.typed("a", "mine2")
+    await wait(150)
+    expect(it.writes.map((item) => item[1])).toEqual(["mine", "mine2"])
+    expect(it.seen.conflicts).toEqual([])
+  })
+
+  test("a draft left by a closed editor counts as unsaved before its file is opened", async () => {
+    const it = setup()
+    it.saver.typed("a", "mine")
+    it.disk.set("a", "theirs")
+    await it.saver.close()
+    expect(it.saver.unsaved("a", it.file("a"))).toBe(true)
+    expect(it.saver.unsaved("b", it.file("b"))).toBe(false)
+  })
+
+  test("a rename still being written shows in an editor opened meanwhile", async () => {
+    const it = setup()
+    it.slow.write = 40
+    const put = it.saver.put("a", "renamed", it.file("a"))
+    void it.saver.close()
+    const again = it.reopen()
+    expect(it.seen.drafts.get("a")).toBe("renamed")
+    again.typed("a", "renamed and typed")
+    await put
+    await wait(120)
+    expect(it.disk.get("a")).toBe("renamed and typed")
+    expect(it.seen.conflicts).toEqual([])
+  })
+
   test("a failed save is said, keeps the draft, and the next key tries again", async () => {
     const it = setup()
     it.slow.fail = true

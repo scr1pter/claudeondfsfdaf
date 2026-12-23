@@ -163,10 +163,17 @@ async function matchDisk(service: MonacoLanguageService, edits: MonacoLanguageFi
   const files = await Promise.all(
     edits.map(async (file) => {
       const uri = locationUri(file.uri)
-      return { uri, text: await service.readFile(uri.fsPath) }
+      const version = monaco.editor.getModel(uri)?.getVersionId()
+      return { uri, version, text: await service.readFile(uri.fsPath) }
     }),
   )
-  if (files.some((file) => service.unsaved?.(file.uri.fsPath))) return false
+  // Typed in while the files were read: also when that is saved by now, the text read is older.
+  if (
+    files.some(
+      (file) => service.unsaved?.(file.uri.fsPath) || monaco.editor.getModel(file.uri)?.getVersionId() !== file.version,
+    )
+  )
+    return false
   for (const file of files) {
     const model = monaco.editor.getModel(file.uri)
     if (model && model.getValue() !== file.text) model.setValue(file.text)
@@ -895,6 +902,7 @@ export function MonacoCodeEditor(props: {
       if (typed < plan.insert.length) insert(plan.insert.slice(typed))
       model.pushStackElement()
       given = model.getValue()
+      givenFrom = after
       animation = undefined
       typingCaret = undefined
       if (editor?.getModel() === model) paintAttributions(model)
@@ -963,6 +971,7 @@ export function MonacoCodeEditor(props: {
       const next = modelFor(path, value)
       editor.setModel(next)
       given = next.getValue()
+      givenFrom = value
       const left = props.look?.memory.files.get(nextUri.toString())
       if (left?.view) editor.restoreViewState(left.view)
       applyingExternal = false

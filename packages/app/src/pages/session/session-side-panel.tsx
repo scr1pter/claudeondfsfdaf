@@ -2349,9 +2349,10 @@ export function CodespaceWorkbench(props: {
   // Signature saves through a queue per file (file-saver.ts); the effects and saveDraft below are today's editor's.
   const diskFile = (path: string) => () => {
     const client = sdk().client
+    const scope = sdk().scope
     const directory = sdk().directory
     return {
-      key: `${directory}\n${path}`,
+      key: `${scope}\n${directory}\n${path}`,
       read: async () => {
         const result = await client.file.read({ directory, path })
         if (result.data?.type !== "text") throw new Error(`${fileBasename(path)} is not a text file.`)
@@ -2962,7 +2963,7 @@ export function CodespaceWorkbench(props: {
         syncFile: async () => {
           await saver?.saveAll()
         },
-        unsaved: (path) => saver?.unsaved(workspacePath(path)) ?? false,
+        unsaved: (path) => saver?.unsaved(workspacePath(path), diskFile(workspacePath(path))) ?? false,
         writeFile: async (path, content) => {
           await saver?.put(workspacePath(path), content, diskFile(workspacePath(path)))
         },
