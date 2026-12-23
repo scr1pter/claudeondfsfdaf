@@ -768,6 +768,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-a
   gap: 8px;
   margin-top: 12px;
 }
+html[data-shell="signature"] [data-vxs-vectorscope-surface] :is([data-vxs-part="vr-actions"], [data-vxs-part="vr-post"]) button[data-component] {
+  gap: 6px;
+}
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-actions"] [data-component] svg {
   color: var(--vxs-text-2);
 }
