@@ -201,6 +201,25 @@ describe("engine-owned local review controller", () => {
     f.controller.dispose()
   })
 
+  test("a review started here joins the existing runs, newest first, and its status there follows it", async () => {
+    const older = { ...summary({ ...info(), status: "completed", canStop: false }), runID: SessionID.make("ses_older") }
+    const f = fixture({ list: async () => ({ runs: [older] }) })
+    const listed = () => f.state().runs.map((run) => [run.runID, run.status])
+    await f.controller.check()
+    await f.controller.start("working-tree")
+    expect(listed()).toEqual([
+      [runID, "running"],
+      [older.runID, "completed"],
+    ])
+    await f.controller.refresh()
+    await f.controller.stop()
+    expect(listed()).toEqual([
+      [runID, "cancelled"],
+      [older.runID, "completed"],
+    ])
+    f.controller.dispose()
+  })
+
   test("a late target proof after navigation cannot submit model work", async () => {
     const gate = Promise.withResolvers<ReviewRun.Target>(),
       f = fixture()

@@ -190,8 +190,14 @@ export function localReviewController(input: {
     const terminal = !["running", "unknown"].includes(value.run.status)
     // Receiving a different history entry must not discard an unresolved POST.
     if (state.intent?.requestID === value.run.request.requestID && terminal) keep(undefined)
+    const { artifact, ...run } = value.run
+    const summary = { ...run, hasResult: !!artifact }
     emit({
       current: value,
+      // A review started here is newer than the list the engine last sent.
+      runs: state.runs.some((item) => item.runID === run.runID)
+        ? state.runs.map((item) => (item.runID === run.runID ? summary : item))
+        : [summary, ...state.runs],
       ...(state.intent?.requestID === value.run.request.requestID
         ? { intent: terminal ? undefined : state.intent, uncertain: false }
         : {}),
@@ -286,13 +292,7 @@ export function localReviewController(input: {
         summary.request,
         summary.runID,
       )
-      if (operation.current()) {
-        receive(result)
-        const { artifact, ...summary } = result.run
-        emit({
-          runs: state.runs.map((run) => (run.runID === result.run.runID ? { ...summary, hasResult: !!artifact } : run)),
-        })
-      }
+      if (operation.current()) receive(result)
     } catch (cause) {
       // An answer that could not be verified never leaves a result on screen; a lost connection keeps the last one.
       if (operation.current())
