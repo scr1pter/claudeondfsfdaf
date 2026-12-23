@@ -140,6 +140,7 @@ import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useLocalStatus } from "@/features/local/use-local"
+import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import "@/features/research/research.css"
 
 export type PromptInputState = ReturnType<typeof usePrompt>
@@ -311,6 +312,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       props.controls.session.id,
       (item) => !permission.autoResponds(item, sdk().directory),
     )
+  // The same box stays under a waiting research plan, and there a plain message is the plan's reply.
+  const plan = usePlanQuestion(() => props.controls.session.id)
   // The "/" and "@" list's id: the Signature editor names it in `aria-controls` while it is open.
   const popoverID = createUniqueId()
   const tabs = () => props.controls.session.tabs
@@ -1639,8 +1642,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
       shouldQueue: props.shouldQueue,
-      queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking(),
-      onQueue: props.onQueue,
+      queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
+      onQueue: (draft) => {
+        if (!plan.waiting() || !replyText(draft)) return props.onQueue?.(draft)
+        // Someone who may not answer the plan still has their message: it waits in the queue.
+        void plan.send(draft).then((sent) => {
+          if (sent || props.onQueue?.(draft) !== false || prompt.dirty()) return
+          prompt.set(draft.prompt, promptLength(draft.prompt))
+        })
+      },
+      plan,
       onAbort: props.onAbort,
       onSubmit: props.onSubmit,
       stopScope: settings.general.stopScope,
@@ -2133,7 +2144,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </div>
             }
             research={
-              <Show when={speed.researching()}>
+              // They set up the next question, so they leave while a run answers this one and until something is typed.
+              <Show when={speed.researching() && (newSession() || (!working() && prompt.dirty()))}>
                 <SignatureResearchChips
                   depth={researchDepth()}
                   scope={researchScope()}

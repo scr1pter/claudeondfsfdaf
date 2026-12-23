@@ -1,0 +1,287 @@
+import { describe, expect, test } from "bun:test"
+import type { ToolPart } from "@vectordevai/sdk/v2/client"
+import type { Research } from "@vectordevai/schema/research"
+import {
+  elapsed,
+  reportBody,
+  reportHead,
+  reportSummary,
+  researchTasks,
+  researcherLanes,
+  runGroups,
+  runMeta,
+  runTitle,
+  searchTitles,
+  sourceRows,
+  uncited,
+  type LaneSession,
+} from "./research-view"
+
+const part = (id: string, tool: string, state: Record<string, unknown>) =>
+  ({
+    id,
+    messageID: "msg",
+    sessionID: "ses",
+    type: "tool",
+    callID: `call_${id}`,
+    tool,
+    state: { input: {}, metadata: {}, title: "", output: "", time: { start: 1, end: 2 }, ...state },
+  }) as unknown as ToolPart
+
+const researcher = (id: string, metadata: Record<string, unknown>, status = "running") =>
+  part(id, "task", {
+    status,
+    input: { subagent_type: "researcher", description: `Brief ${id}`, prompt: `Research this: Question ${id}?` },
+    metadata,
+  })
+
+const child = (parts: ToolPart[], over: Partial<LaneSession> = {}): LaneSession => ({
+  parts,
+  working: true,
+  aborted: false,
+  ...over,
+})
+const read = (id: string, source: string, url = "https://www.github.com/a") =>
+  part(id, "research_read", { status: "completed", metadata: { source, url } })
+
+const source = (id: string, over: Partial<Research.Source> = {}): Research.Source => ({
+  id,
+  url: `https://example.com/${id}`,
+  canonical_url: `https://example.com/${id}`,
+  title: `Title ${id}`,
+  site: "example.com",
+  status: "read",
+  ...over,
+})
+const note = (id: string, of: string, over: Partial<Research.Note> = {}): Research.Note => ({
+  id,
+  subquestion: "1",
+  claim: `Claim ${id}`,
+  source: of,
+  quote: "Quote",
+  stance: "supports",
+  support: true,
+  created_at: 1,
+  ...over,
+})
+
+describe("researcher lanes", () => {
+  test("one researcher reads the page its session is on and counts each source once", () => {
+    const tasks = researchTasks(researcher("a", { sessionId: "ses_a" }), ["Question a?"])
+    const lanes = researcherLanes(tasks, () => child([read("1", "S1"), read("2", "S1"), read("3", "S2")]))
+    expect(lanes).toEqual([
+      {
+        key: "a:0",
+        session: "ses_a",
+        name: "Researcher 1",
+        state: "reading",
+        host: "github.com",
+        subquestion: "Question a?",
+        sources: 2,
+      },
+    ])
+  })
+
+  test("three researchers from one batch are numbered in launch order, and other agents are left out", () => {
+    const batch = part("b", "task", {
+      status: "running",
+      input: {
+        tasks: [
+          { subagent_type: "researcher", description: "First" },
+          { subagent_type: "explore", description: "Files" },
+          { subagent_type: "researcher", description: "Second" },
+          { subagent_type: "researcher", description: "Third" },
+          { subagent_type: "research-judge", description: "Check" },
+        ],
+      },
+      metadata: {
+        taskBatch: 1,
+        tasks: [
+          { index: 3, status: "queued" },
+          { index: 0, sessionId: "ses_1", status: "running" },
+          { index: 2, sessionId: "ses_2", status: "completed" },
+        ],
+      },
+    })
+    const tasks = researchTasks(batch)
+    expect(tasks.map((task) => task.kind)).toEqual(["researcher", "researcher", "researcher", "judge"])
+    const lanes = researcherLanes(tasks, () => child([], { working: false }))
+    expect(lanes.map((lane) => [lane.name, lane.subquestion, lane.state])).toEqual([
+      ["Researcher 1", "First", "searching"],
+      ["Researcher 2", "Second", "done"],
+      ["Researcher 3", "Third", "queued"],
+    ])
+  })
+
+  test("a stopped researcher keeps its number and its count, and shows no site", () => {
+    const tasks = [
+      ...researchTasks(researcher("a", { sessionId: "ses_a" })),
+      ...researchTasks(researcher("b", { sessionId: "ses_b" })),
+    ]
+    const lanes = researcherLanes(tasks, (id) =>
+      id === "ses_a" ? child([read("1", "S1")], { working: false, aborted: true }) : child([]),
+    )
+    expect(lanes.map((lane) => [lane.name, lane.state, lane.host, lane.sources])).toEqual([
+      ["Researcher 1", "stopped", undefined, 1],
+      ["Researcher 2", "searching", undefined, 0],
+    ])
+  })
+
+  test("a background researcher whose call is over still works while its session does", () => {
+    const tasks = researchTasks(researcher("a", { sessionId: "ses_a", background: true }, "completed"))
+    expect(researcherLanes(tasks, () => child([]))[0]?.state).toBe("searching")
+  })
+
+  test("a search after a page means it is searching again", () => {
+    const tasks = researchTasks(researcher("a", { sessionId: "ses_a" }))
+    const parts = [read("1", "S1"), part("2", "research_search", { status: "running" })]
+    expect(researcherLanes(tasks, () => child(parts))[0]?.state).toBe("searching")
+  })
+
+  test("a call that is no researcher gives nothing", () => {
+    expect(researchTasks(part("x", "task", { status: "running", input: { subagent_type: "explore" } }))).toEqual([])
+    expect(researchTasks(read("1", "S1"))).toEqual([])
+    expect(researchTasks(undefined)).toEqual([])
+  })
+})
+
+describe("the runs of a session", () => {
+  const plan = (id: string, runID: string, over: Record<string, unknown> = {}) =>
+    part(id, "research_plan", {
+      status: "completed",
+      metadata: { runID, approved: true, plan: { subquestions: ["Question a?"] }, ...over },
+    })
+  const report = (id: string, runID: string, over: Record<string, unknown> = {}) =>
+    part(id, "research_report", { status: "completed", metadata: { runID, ...over } })
+  const planOf = (metadata: Record<string, unknown>) => metadata.plan as Research.Plan
+  const groups = (parts: ToolPart[], aborted = false) => runGroups([{ parts, aborted }], planOf)
+
+  test("a task belongs to the plan before it, and a judge after the report still does", () => {
+    const judge = part("j", "task", { status: "running", input: { subagent_type: "research-judge" } })
+    const found = groups([
+      researcher("early", {}),
+      plan("p1", "run_1"),
+      researcher("a", {}),
+      plan("p1b", "run_1", { answer: "status" }),
+      report("r1", "run_1"),
+      judge,
+      plan("p2", "run_2"),
+      researcher("b", {}),
+    ])
+    expect(found.map((group) => [group.runID, group.reported, group.tasks.map((task) => task.partID)])).toEqual([
+      ["run_1", true, ["a", "j"]],
+      ["run_2", false, ["b"]],
+    ])
+    expect(found[0]?.tasks[0]?.subquestion).toBe("Question a?")
+  })
+
+  test("a refused report is not a report, and Stop marks only a run without one", () => {
+    const refused = [plan("p", "run_1"), report("r", "run_1", { refused: true })]
+    expect(groups(refused, true).map((group) => [group.reported, group.aborted])).toEqual([[false, true]])
+    const done = [plan("p", "run_1"), report("r", "run_1")]
+    expect(groups(done, true).map((group) => [group.reported, group.aborted])).toEqual([[true, false]])
+  })
+
+  test("a plan that was not approved starts no run", () => {
+    expect(groups([plan("p", "run_1", { approved: false, answer: "cancel" })])).toEqual([])
+  })
+})
+
+describe("source rows", () => {
+  test("keep the store's numbers, count notes and say why a source was skipped", () => {
+    const rows = sourceRows({
+      sources: [source("S1"), source("S4", { status: "robots" }), source("S5", { title: "" })],
+      notes: [note("N1", "S1"), note("N2", "S1"), note("N3", "S5")],
+      pending: [],
+      stopped: false,
+    })
+    expect(rows.map((row) => [row.number, row.title, row.meta])).toEqual([
+      [1, "Title S1", "read · 2 notes"],
+      [4, "Title S4", "blocked by robots.txt"],
+      [5, "example.com", "read · 1 note"],
+    ])
+  })
+
+  test("a page being read comes last without a number, titled by the search that found it", () => {
+    const found = part("s", "research_search", {
+      status: "completed",
+      metadata: { results: [{ url: "https://a.org/x", title: "Plan limits" }, { url: 3 }] },
+    })
+    const input = {
+      sources: [source("S1")],
+      notes: [],
+      pending: ["https://a.org/x", "https://www.b.org/y"],
+      titles: searchTitles([found]),
+    }
+    const reading = sourceRows({ ...input, stopped: false }).slice(1)
+    expect(reading.map((row) => [row.number, row.title, row.domain, row.meta, row.reading])).toEqual([
+      [undefined, "Plan limits", "a.org", "reading", true],
+      [undefined, "b.org", "b.org", "reading", true],
+    ])
+    expect(sourceRows({ ...input, stopped: true }).map((row) => [row.meta, row.reading])).toEqual([
+      ["read", false],
+      ["stopped", false],
+      ["stopped", false],
+    ])
+  })
+})
+
+describe("a run in words", () => {
+  const sources = [source("S1"), source("S2", { status: "paywalled" }), source("S3", { status: "failed" })]
+
+  test("names a judge only when one judged the notes", () => {
+    const summary = (notes: Research.Note[]) => reportSummary({ lanes: 3, sources, notes })
+    expect(summary([note("N1", "S1", { verdict: "supported" })])).toBe(
+      "3 researchers read 2 sources · a judge checked the notes",
+    )
+    expect(summary([note("N1", "S1", { verdict: "not-judged" })])).toBe("3 researchers read 2 sources")
+    expect(reportSummary({ lanes: 0, sources: [source("S1")], notes: [] })).toBe("Read 1 source")
+  })
+
+  test("says who is left, and never counts a researcher that was not there", () => {
+    expect(runTitle({ status: "running", live: 3, lanes: 3 })).toBe("Research run · 3 researchers")
+    expect(runTitle({ status: "running", live: 1, lanes: 3 })).toBe("Research run · 1 researcher")
+    expect(runTitle({ status: "running", live: 0, lanes: 3 })).toBe("Research run · the lead goes on alone")
+    expect(runTitle({ status: "running", live: 0, lanes: 0 })).toBe("Research run")
+    expect(runTitle({ status: "stopped", live: 0, lanes: 3 })).toBe("Research run · stopped")
+    expect(runTitle({ status: "done", live: 0, lanes: 3 })).toBe("Research run · done")
+  })
+
+  test("the line under the question", () => {
+    const run = { depth: "deep", scope: "web+brain", status: "done" } as const
+    expect(runMeta({ run, lanes: 3, judge: true })).toBe("Deep · Web and brain · done · 3 researchers and a judge")
+    expect(runMeta({ run: { ...run, depth: "focused", scope: "web" }, lanes: 0, judge: false })).toBe(
+      "Focused · Web only · done",
+    )
+  })
+})
+
+describe("a report's head", () => {
+  test("is its title and answer, without citations or escapes", () => {
+    expect(reportHead("# Heat \\& pumps\n\nBills fall by a third \\[S1 p.12\\][^N1].\n\n## Savings\n\nText")).toEqual({
+      title: "Heat & pumps",
+      summary: "Bills fall by a third.",
+    })
+  })
+
+  test("a report without a title or an answer gives none", () => {
+    expect(reportHead("Only an answer.\n\n## Savings")).toEqual({ title: "", summary: "Only an answer." })
+    expect(reportHead("# Title\n\n## Savings\n\nText")).toEqual({ title: "Title", summary: "" })
+    expect(reportHead("")).toEqual({ title: "", summary: "" })
+  })
+
+  test("the body drops the title and the store's table of sources, and keeps every other section", () => {
+    const text = "# Title\n\nAnswer\n\n## Savings\n\nText\n\n## Sources\n\n| a | b |\n\n## Method\n\n- Searches: 1"
+    expect(reportBody(text)).toEqual({ before: "Answer\n\n## Savings\n\nText", after: "## Method\n\n- Searches: 1" })
+    expect(reportBody("Answer\n\n## Sources\n\n| a |")).toEqual({ before: "Answer", after: "" })
+    expect(reportBody("Answer\n\n## Data Sources\n\nText").after).toBe("")
+  })
+
+  test("how long it took is said once, in its largest unit", () => {
+    expect([42_000, 540_000, 3_840_000].map(elapsed)).toEqual(["42s", "9m", "1h 04m"])
+  })
+
+  test("the tool call's own answer loses its note marks", () => {
+    expect(uncited("Bills fall [N3], mostly in winter [N4, N5].")).toBe("Bills fall, mostly in winter.")
+  })
+})

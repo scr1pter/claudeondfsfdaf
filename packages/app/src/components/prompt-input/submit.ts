@@ -737,6 +737,8 @@ type PromptSubmitInput = {
   shouldQueue?: (alternate: boolean) => boolean
   queueWhileBlocked?: Accessor<boolean>
   onQueue?: (draft: FollowupDraft) => boolean | void
+  /** The research plan this session waits on. Stop closes it, and the turn ends on its own with nothing searched. */
+  plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
@@ -856,6 +858,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
+    if (scope !== "all" && input.plan?.waiting() && (await input.plan.close())) return
     const target = stopTarget(sessionID)
 
     serverSync().session.set("todo", sessionID, [])
