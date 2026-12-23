@@ -282,11 +282,49 @@ test("where the models cannot be read, the waiting command stays as one and Send
   expect(sent.prompts).toEqual([])
 })
 
+test("access taken back after a send that failed stays taken back on the way back to the draft", async ({ page }) => {
+  await open(page, { home: true })
+  let tries = 0
+  await page.route(/\/session(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    tries++
+    return route.fulfill({
+      status: 500,
+      json: { name: "UnknownError", data: { message: "No" } },
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
+  const mode = page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="mode"]')
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => tries).toBe(1)
+  await expect(mode).toHaveText(/Full access/)
+  await expect(editor(page)).toHaveText("Explain the release script")
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Manual/ }).click()
+  await expect(mode).toHaveText(/Manual/)
+  await page.getByRole("button", { name: /^Review Fix Codium P8 CI/ }).click()
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await page.goBack()
+  await expect(editor(page)).toHaveText("Explain the release script")
+  await expect(mode).toHaveText(/Manual/)
+  await page.waitForTimeout(500)
+  await expect(mode).toHaveText(/Manual/)
+  expect(tries).toBe(1)
+})
+
 test("a message that waited keeps its model, effort and speed", async ({ page }) => {
   const sent = await open(page, { home: true })
   await chip(page, "model").click()
-  await page.getByRole("button", { name: /^Vector Codium, 6 models/ }).click()
-  await page.getByRole("menuitemradio", { name: /^Claude Sonnet 5\.5/ }).click()
+  const models = page.getByRole("dialog", { name: "Choose model" })
+  await models.getByRole("textbox", { name: "Search models" }).fill("Sonnet 5.5")
+  await models.getByRole("button", { name: /^Claude Sonnet 5\.5/ }).click()
   await expect(chip(page, "model")).toHaveText(/Sonnet 5\.5/)
   await chip(page, "effort").click()
   await page.getByRole("radio", { name: "Extra" }).click()
