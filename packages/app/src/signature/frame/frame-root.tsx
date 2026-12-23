@@ -53,6 +53,9 @@ export function useSignatureCommands() {
   onCleanup(() => globalThis.removeEventListener("keydown", onKeyDown, true))
 }
 
+/** The message box, or the page of Settings, which has none. */
+const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]'
+
 /**
  * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
  * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
@@ -72,7 +75,7 @@ function useDialogFocus() {
   const restore = (looks: number, wait: number) => {
     focus.timer = setTimeout(() => {
       if (free() && focus.last?.isConnected) focus.last.focus({ preventScroll: true })
-      if (free()) document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus({ preventScroll: true })
+      if (free()) document.querySelector<HTMLElement>(FALLBACK)?.focus({ preventScroll: true })
       if (looks > 1) restore(looks - 1, 50)
     }, wait)
   }
