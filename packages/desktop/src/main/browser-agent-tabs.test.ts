@@ -99,6 +99,10 @@ class FakeContents extends Emitter {
   readonly navigationHistory = {
     canGoBack: () => this.index > 0,
     canGoForward: () => this.index < this.history.length - 1,
+    clear: () => {
+      this.history = [this.url]
+      this.index = 0
+    },
     goBack: () => this.traverse(-1),
     goForward: () => this.traverse(1),
   }
@@ -446,10 +450,27 @@ describe("tabs", () => {
     expect(beside).toMatchObject({ ok: true, activeTab: "tab_2" })
     expect(JSON.stringify(beside)).not.toMatch(/secret/i)
     await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
-    // Shared again, it is readable, without what it logged in between.
-    await run({ contextId, command: "setShared", shared: true }, event)
+    // The agent's close leaves the page the user keeps.
+    const closed = await run({ contextId, command: "closeBrowser" })
+    expect(closed).toMatchObject({ ok: true, tabs: [{ id: "tab_1", title: "Private page" }] })
+    expect(JSON.stringify(closed)).not.toMatch(/secret/i)
+    expect(page.destroyed).toBe(false)
+    // Shared again, it is readable, without what it kept in between: errors still in the page, a request on its way, and
+    // the pages it went through.
+    page.commit("http://localhost:3000/secret/step")
+    page.title = "Plain"
+    page.commit("http://localhost:3000/plain")
+    const poll = { id: 9_001, url: "http://localhost:3000/secret/poll", method: "GET", webContentsId: page.id, resourceType: "xhr" }
+    session().web.get("sendHeaders")!(poll)
+    page.drain = { issues: ["secret failure"], dialogs: [{ type: "alert", message: "secret alert" }] }
+    const told = await run({ contextId, command: "setShared", shared: true }, event)
+    expect(told).toMatchObject({ ok: true, tabs: [{ id: "tab_1", url: "http://localhost:3000/plain" }] })
+    page.drain = undefined
+    session().web.get("completed")!({ ...poll, statusCode: 500 })
+    expect(page.navigationHistory.canGoBack()).toBe(false)
     const shared = await run({ contextId, command: "readLogs" })
-    expect(shared).toMatchObject({ ok: true, url: "http://localhost:3000/secret", console: [] })
+    expect(shared).toMatchObject({ ok: true, url: "http://localhost:3000/plain", console: [], network: [] })
+    expect(JSON.stringify(shared)).not.toMatch(/secret/i)
     await run({ contextId, command: "closeBrowser" })
   })
 
@@ -467,6 +488,31 @@ describe("tabs", () => {
     await expect(run({ contextId, command: "setShared", shared: true })).rejects.toThrow("Only the user")
     expect(() => parseBrowserAgentInput({ contextId, command: "setShared", shared: true })).toThrow("Unknown browser command")
     await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a click or a key does not land on a page that went private while Vector waited for it", async () => {
+    const { event } = panel()
+    const contextId = "ses_late"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/pay" })
+    const page = latest().webContents
+    const held = { answer: (_: unknown) => {} }
+    page.executeJavaScriptInIsolatedWorld = () => new Promise((resolve) => (held.answer = resolve))
+    for (const command of [
+      { contextId, command: "clickRef", ref: "ref_1" },
+      { contextId, command: "hover", ref: "ref_1" },
+      { contextId, command: "press", key: "Enter" },
+    ] as const) {
+      const late = run(command)
+      await Bun.sleep(20)
+      // A switch on a page that does not answer still answers at once.
+      expect(await run({ contextId, command: "setShared", shared: false }, event)).toMatchObject({ ok: true })
+      held.answer(command.command === "press" ? undefined : { ok: true, hit: true, x: 5, y: 5 })
+      expect(await late).toMatchObject({ ok: false, error: agent.PAGE_PRIVATE })
+      expect(page.inputs).toEqual([])
+      await run({ contextId, command: "setShared", shared: true }, event)
+    }
+    await run({ contextId, command: "closeBrowser" }, event)
   })
 
   test("a tab the user closes behind the one in front stops nothing", async () => {

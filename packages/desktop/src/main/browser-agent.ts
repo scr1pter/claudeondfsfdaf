@@ -118,7 +118,7 @@ export type BrowserContext = {
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
-type Turn = { context: BrowserContext; user: boolean; agent: boolean; userTabs: number }
+type Turn = { context: BrowserContext; user: boolean; agent: boolean; userTabs: number; tab?: BrowserTab }
 
 // The agent drives a WebContentsView embedded in the main Vector window, so
 // the user always watches the same live page the agent is acting on and can
@@ -143,7 +143,7 @@ const logIds = new WeakMap<object, string>()
 const logIdCount = { value: 0 }
 const requestFacts = new WeakMap<BrowserAgentRequest, { order: number; started: number; ended: number; bytes?: number }>()
 // When each unfinished request started, by webRequest id. A tab's own list forgets the old page's at a navigation.
-const requestStarts = new Map<number, { order: number; started: number }>()
+const requestStarts = new Map<number, { order: number; started: number; private?: boolean }>()
 const requestCount = { value: 0 }
 
 const PARTITION = "persist:vector-browser"
@@ -350,7 +350,7 @@ function hardenSession(partition: Electron.Session) {
   partition.webRequest.onSendHeaders((details) => {
     const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
     if (!tab) return
-    requestStarts.set(details.id, { order: ++requestCount.value, started: Date.now() })
+    requestStarts.set(details.id, { order: ++requestCount.value, started: Date.now(), private: tab.private })
     const entry = {
       request: { method: details.method, url: redactText(details.url), type: details.resourceType, at: now() },
       started: Date.now(),
@@ -371,12 +371,15 @@ function finishRequest(
   details: { id: number; url: string; method: string; webContentsId?: number; resourceType: string },
   outcome: { status?: number; error?: string; bytes?: number },
 ) {
-  const start = requestStarts.get(details.id) ?? { order: ++requestCount.value, started: Date.now() }
+  const known = requestStarts.get(details.id)
+  const start = known ?? { order: ++requestCount.value, started: Date.now() }
   requestStarts.delete(details.id)
   const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
   if (!tab) return
   const started = tab.inflight.get(details.id)
   tab.inflight.delete(details.id)
+  // Sent while the page was private and answered after the user shared it again: still not for the agent.
+  if (known?.private && !tab.private) return
   const request: BrowserAgentRequest = {
     ...(started?.request ?? {
       method: details.method,
@@ -426,7 +429,9 @@ function now() {
 
 function pushAction(label: string, ok = true, error?: unknown, result?: unknown, context = currentContext()) {
   // The timeline goes out with the agent's reports, and what happens on a private page is not for them.
-  if (activeTab(context)?.private) return
+  // A user's command can end after they put another tab in front, so the tab it began on counts too.
+  const turn = contextStorage.getStore()
+  if (activeTab(context)?.private || (turn?.user && turn.tab?.private)) return
   context.actionTimeline = [
     {
       label,
@@ -667,8 +672,9 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.once("destroyed", () => removeTab(context, tab))
 }
 
-async function drainInjectedIssues() {
-  const tab = activeTab(currentContext())
+async function drainInjectedIssues(tab = activeTab(currentContext())) {
+  // What a private page kept is dropped if the user has shared the page by the time it answers.
+  const hidden = tab?.private
   const contents = tab?.view.webContents
   if (!tab || !contents || contents.isDestroyed()) return
   try {
@@ -676,6 +682,7 @@ async function drainInjectedIssues() {
       `(() => { const issues = window.__vectorAgentIssues || []; const dialogs = window.__vectorAgentDialogs || []; window.__vectorAgentIssues = []; window.__vectorAgentDialogs = []; return { issues, dialogs }; })()`,
       true,
     )) as { issues?: unknown; dialogs?: unknown } | undefined
+    if (hidden && !tab.private) return
     const issues = Array.isArray(drained?.issues) ? drained.issues : []
     if (issues.length) tab.pageErrors = [...tab.pageErrors, ...issues.map((item) => String(item))].slice(-40)
     // What the page's own world hands back is the page's to shape, so only what a dialog record holds is kept.
@@ -994,7 +1001,11 @@ export function ownWindow(window: BrowserWindow, keep: () => boolean) {
 }
 
 async function closeBrowser() {
-  destroyContext(currentContext())
+  const context = currentContext()
+  // The agent closes its own pages; one the user keeps private is theirs to close.
+  if (contextStorage.getStore()?.agent && context.tabs.some((tab) => tab.private))
+    return context.tabs.filter((tab) => !tab.private).forEach((tab) => removeTab(context, tab))
+  destroyContext(context)
 }
 
 function destroyContext(context: BrowserContext) {
@@ -1030,7 +1041,10 @@ function ensureTab() {
   return tab
 }
 
-/** The user's Shared switch. What the page logged while it was private is dropped when they share it again. */
+/**
+ * The user's Shared switch. When they share a page again, what it logged while it was private is dropped, and so are the
+ * pages it went through: Vector's Back would open them.
+ */
 function setShared(tabId: string | undefined, shared: boolean) {
   const context = currentContext()
   const tab = tabId ? findTab(tabId) : activeTab(context)
@@ -1043,8 +1057,12 @@ function setShared(tabId: string | undefined, shared: boolean) {
     tab.networkErrors = []
     tab.requests = []
     tab.dialogs = []
+    // Not waited for: a page that hangs must not hold the switch.
+    void drainInjectedIssues(tab)
+    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.navigationHistory.clear()
   }
   tab.private = !shared
+  emitPageEvent(context)
 }
 
 function ensureView() {
@@ -1295,6 +1313,8 @@ export async function press(key: string) {
   // at a time and walks straight around type()'s guard.
   const guarded = async () => parsed.typesCharacter && (await credentialFocused())
   if (await guarded()) throw new Error(credentialRefusal("the focused field"))
+  // The page may have answered slowly: it can be private, or another tab in front, by now.
+  ensureView()
   try {
     // Electron's documented pattern: keyDown + char + keyUp. The char event is
     // what makes Enter actually submit forms and reach framework key handlers.
@@ -1395,6 +1415,7 @@ async function clickTarget(ref: string, label: string, kind: ClickKind = {}) {
   const at = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
   if (point.hit) {
     if (count === 2) await runPageScript(watchPress, ref)
+    ensureView()
     contents.sendInputEvent({ type: "mouseMove", ...at })
     // A double click is two presses, the second counted as the second of a pair, as Chromium reads a user's. The second
     // goes only once the first has reached the page and the point still shows the target: a first press that takes
@@ -1404,6 +1425,7 @@ async function clickTarget(ref: string, label: string, kind: ClickKind = {}) {
         throw new Error(
           `The page changed under ${label} after the first press of the double-click, so Vector did not press it again. Check the page again.`,
         )
+      ensureView()
       contents.sendInputEvent({ type: "mouseDown", ...at, button, clickCount: press })
       contents.sendInputEvent({ type: "mouseUp", ...at, button, clickCount: press })
     }
@@ -1429,6 +1451,7 @@ export async function hover(ref: string, label = ref) {
   const point = await runPageScript<ClickPoint>(clickPoint, ref, { hover: true })
   if (!point.ok) throw new Error(point.reason)
   const zoom = contents.getZoomFactor()
+  ensureView()
   contents.sendInputEvent({ type: "mouseMove", x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) })
   pushAction(`Hovered over ${label}`)
 }
@@ -1838,7 +1861,7 @@ export async function runBrowserAgent(
     if (user && DRIVING_COMMANDS.has(command)) context.intent.userInputAt = Date.now()
     if (!user && DRIVING_COMMANDS.has(command)) automation.begin()
     try {
-      return await contextStorage.run({ context, user, agent, userTabs: context.userTabs }, () => runBrowserAgentInContext(event, input))
+      return await contextStorage.run({ context, user, agent, userTabs: context.userTabs, tab: started.tab }, () => runBrowserAgentInContext(event, input))
     } finally {
       automation.end(Date.now())
     }
@@ -1927,6 +1950,12 @@ async function runBrowserAgentInContext(
     }
     if (contextStorage.getStore()?.agent && activeTab(currentContext())?.private && !BESIDE_PRIVATE.has(command))
       throw new Error(PAGE_PRIVATE)
+    if (command === "setShared") {
+      setShared(input.tabId, input.shared !== false)
+      // Answered without asking the page anything, so the switch shows at once also while the page loads or hangs.
+      const context = currentContext()
+      return { ...stoppedReport(), browserStatus: "running", tabs: tabList(context), activeTab: context.active }
+    }
     if (!NO_PAGE_COMMANDS.has(command)) ensureBrowserView()
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
@@ -1963,9 +1992,6 @@ async function runBrowserAgentInContext(
         await openTab(input.url, input.allowExternal)
         break
       case "listTabs":
-        break
-      case "setShared":
-        setShared(input.tabId, input.shared !== false)
         break
       case "switchTab":
         await switchTab(input.tabId)
