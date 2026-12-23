@@ -56,7 +56,9 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/message-gesture"
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { SessionCostReadout } from "@/components/session-cost-readout"
+import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { useLocal } from "@/context/local"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useSettings } from "@/context/settings"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
@@ -68,6 +70,9 @@ import { createTimelineProjection } from "./projection"
 import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
 import { TimelineDiffSummaryRow } from "./diff-summary-row"
 import { TurnErrorCard } from "./turn-error-card"
+import { handsLive } from "@/signature/screens/commands/hands-live"
+import { useComputerState } from "@/features/computer/use-computer-state"
+import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
@@ -76,6 +81,7 @@ import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
+import { ResearchRow } from "@/features/research/research-rows"
 import { taskBatchEntries } from "@vectordevai/ui/task-batch"
 
 const emptyMessages: MessageType[] = []
@@ -205,6 +211,14 @@ export function MessageTimeline(props: {
   const settings = useSettings()
   const language = useLanguage()
   const backgroundTasks = useBackgroundTasks()
+  const computerState = useComputerState()
+  const command = useCommand()
+  const local = useLocal()
+  // Desktop main draws the glow and the banner and does not know which shell is on, so the app tells it.
+  const shell = useSignature()
+  createEffect(
+    () => void computerState?.desktop?.appearance?.(shell() ? "signature" : "classic").catch(() => undefined),
+  )
   // Task parts render as Background tasks chips: one per phase, drawn at its
   // first task part, so the phase's other task parts render nothing. Running,
   // completed and errored calls alike; parts outside the model fall back.
@@ -644,6 +658,11 @@ export function MessageTimeline(props: {
     )
   }
 
+  /** The chosen model cannot see pictures, which computer use needs for some steps. */
+  const blind = createMemo(() => {
+    const model = vxs() ? local.model.current() : undefined
+    return !!model && !supportsImageInput(model)
+  })
   const workingTurn = (userMessageID: string) => sessionStatus().type !== "idle" && activeMessageID() === userMessageID
 
   const turnDurationMs = (userMessageID: string) => {
@@ -728,13 +747,19 @@ export function MessageTimeline(props: {
         const message = item && messageByID().get(item.messageID)
         return item?.type === "text" && message ? { item, message } : undefined
       })
+      const busy = () =>
+        workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
       return (
         <ComputerRunCard
           parts={parts()}
           open={toolOpen[openKey()] === true}
           onOpenChange={(value) => setToolOpen(openKey(), value)}
-          busy={
-            workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
+          busy={busy()}
+          live={vxs() && busy() ? handsLive(computerState?.state(), sessionID(), language.t) : undefined}
+          onChooseModel={
+            row().userMessageID === props.userMessages.at(-1)?.id && blind()
+              ? () => command.trigger("model.choose")
+              : undefined
           }
           onSizeChange={onSizeChange}
           footer={
@@ -775,30 +800,33 @@ export function MessageTimeline(props: {
         {(message) => (
           <Show when={part()}>
             {(part) => (
-              <Show
-                when={chip()}
-                fallback={
-                  <MessagePart
-                    part={part()}
-                    message={message()}
-                    showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
-                    turnDurationMs={turnDurationMs(row().userMessageID)}
-                    useV2Actions={settings.general.newLayoutDesigns()}
-                    defaultOpen={defaultOpen()}
-                    toolOpen={toolOpen[part().id] ?? defaultOpen()}
-                    onToolOpenChange={(open) => setToolOpen(part().id, open)}
-                    deferToolContent
-                    virtualizeDiff={false}
-                    onContentRendered={onSizeChange}
-                  />
-                }
-              >
-                {(location) => (
-                  <Show when={location().first}>
-                    <SubagentTaskChip location={location} onSizeChange={onSizeChange} />
-                  </Show>
-                )}
-              </Show>
+              // Signature: a research run has rows of its own (features/research).
+              <ResearchRow part={part()}>
+                <Show
+                  when={chip()}
+                  fallback={
+                    <MessagePart
+                      part={part()}
+                      message={message()}
+                      showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
+                      turnDurationMs={turnDurationMs(row().userMessageID)}
+                      useV2Actions={settings.general.newLayoutDesigns()}
+                      defaultOpen={defaultOpen()}
+                      toolOpen={toolOpen[part().id] ?? defaultOpen()}
+                      onToolOpenChange={(open) => setToolOpen(part().id, open)}
+                      deferToolContent
+                      virtualizeDiff={false}
+                      onContentRendered={onSizeChange}
+                    />
+                  }
+                >
+                  {(location) => (
+                    <Show when={location().first}>
+                      <SubagentTaskChip location={location} onSizeChange={onSizeChange} />
+                    </Show>
+                  )}
+                </Show>
+              </ResearchRow>
             )}
           </Show>
         )}
@@ -945,7 +973,11 @@ export function MessageTimeline(props: {
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <div
                 data-slot="session-turn-assistant-content"
-                aria-hidden={workingTurn(assistantPartRow().userMessageID)}
+                // Signature: what the computer does now, and its pictures, stay readable while the turn works.
+                aria-hidden={
+                  workingTurn(assistantPartRow().userMessageID) &&
+                  !(vxs() && assistantPartRow().group.type === "computer")
+                }
               >
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
@@ -958,10 +990,19 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={thinkingRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <TimelineThinkingRow
-                reasoningHeading={thinkingRow().reasoningHeading}
-                showReasoningSummaries={settings.general.showReasoningSummaries()}
-              />
+              {/* Signature: while the computer's own row at the turn's end says what is happening, this one says nothing. */}
+              <Show
+                when={
+                  !vxs() ||
+                  !lastAssistantGroupKey().get(thinkingRow().userMessageID)?.startsWith("computer:") ||
+                  !handsLive(computerState?.state(), sessionID(), language.t)
+                }
+              >
+                <TimelineThinkingRow
+                  reasoningHeading={thinkingRow().reasoningHeading}
+                  showReasoningSummaries={settings.general.showReasoningSummaries()}
+                />
+              </Show>
             </div>
           </TimelineRowFrame>
         )
@@ -1361,14 +1402,10 @@ export function MessageTimeline(props: {
                                   <DropdownMenu.Item onSelect={() => void actions.share(id)}>
                                     <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.rename(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => actions.rename(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.remove(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => actions.remove(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
                                 </DropdownMenu.Content>

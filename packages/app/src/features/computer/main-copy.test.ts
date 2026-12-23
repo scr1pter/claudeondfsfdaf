@@ -13,6 +13,7 @@ const samples = [
   ["trayStop", () => ComputerMainCopy.trayStop(), `Stop ${Hands.NAME}`],
   ["working", () => ComputerMainCopy.working({ app: "Numbers" }), "Working in Numbers"],
   ["workingBehind", () => ComputerMainCopy.workingBehind({ app: "Numbers" }), "Working in Numbers behind your windows"],
+  ["resumeWhenDone", () => ComputerMainCopy.resumeWhenDone(), "Resume when you’re done"],
   [
     "waitingForTyping",
     () => ComputerMainCopy.waitingForTyping({ app: "Numbers" }),

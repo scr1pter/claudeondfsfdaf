@@ -3037,8 +3037,10 @@ describe("the abort scope", () => {
     helpers?: typeof helpers | (() => typeof helpers)
     sessionStop?: boolean
     aborted?: string[]
+    plan?: { waiting: () => boolean; close: () => Promise<boolean> }
   }) =>
     createPromptSubmit({
+      plan: input.plan,
       prompt,
       info: () => ({ id: "session-1" }),
       imageAttachments: () => [],
@@ -3058,6 +3060,34 @@ describe("the abort scope", () => {
       helpers: () => (typeof input.helpers === "function" ? input.helpers() : (input.helpers ?? none)),
       capabilities: () => capabilities(input.sessionStop ?? true),
     })
+
+  test("Stop on a waiting research plan holds the queue, closes the plan and aborts nothing", async () => {
+    params = { id: "session-1" }
+    const aborted: string[] = []
+    await stopper({ scope: "turn", aborted, plan: { waiting: () => true, close: async () => true } }).abort()
+    expect([aborted, stops]).toEqual([["paused"], []])
+  })
+
+  test("a plan that does not close is aborted, and the queue is held once, before anything is awaited", async () => {
+    params = { id: "session-1" }
+    const aborted: string[] = []
+    await stopper({ scope: "turn", aborted, plan: { waiting: () => true, close: async () => false } }).abort()
+    expect(aborted).toEqual(["paused"])
+    expect(stops).toEqual([{ route: "session.abort", input: { sessionID: "session-1" } }])
+  })
+
+  test("a second Stop does not wait for a plan that is slow to close, and the first adds no abort of its own", async () => {
+    params = { id: "session-1" }
+    const closing = Promise.withResolvers<boolean>()
+    const submit = stopper({ scope: "turn", plan: { waiting: () => true, close: () => closing.promise } })
+    const first = submit.abort()
+    expect(stops).toEqual([])
+    await submit.abort()
+    expect(stops.map((stop) => stop.route)).toEqual(["session.abort"])
+    closing.resolve(false)
+    await first
+    expect(stops.map((stop) => stop.route)).toEqual(["session.abort"])
+  })
 
   test("Stop with the default setting stops only the main turn, then says how many helpers still work", async () => {
     params = { id: "session-1" }

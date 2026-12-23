@@ -239,6 +239,7 @@ const api: ElectronAPI = {
     block: (app) => ipcRenderer.invoke("computer-block", { key: app.key, name: app.name }),
     unblock: (key) => ipcRenderer.invoke("computer-unblock", key),
     deleteScreenshots: () => ipcRenderer.invoke("computer-delete-screenshots"),
+    appearance: (skin) => ipcRenderer.invoke("computer-appearance", skin),
   },
   onComputerOpen: (cb) => {
     const handler = (_: unknown, href: string) => cb(href)
@@ -294,6 +295,7 @@ const api: ElectronAPI = {
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   runBrowserAgent: (input) => ipcRenderer.invoke("browser-agent-command", input),
+  readBrowserAgentLogs: (contextId, tabId) => ipcRenderer.invoke("browser-agent-logs", contextId, tabId),
   prepareAgentTask: (root, task) => ipcRenderer.invoke("agent-task-prepare", root, task),
   onBrowserAgentPageEvent: (cb) => {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
@@ -508,6 +510,7 @@ const api: ElectronAPI = {
   },
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  captureArtifact: (input) => ipcRenderer.invoke("artifact-capture", input),
 }
 
 contextBridge.exposeInMainWorld("api", api)

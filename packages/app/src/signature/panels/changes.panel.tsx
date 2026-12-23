@@ -8,6 +8,8 @@ export default definePanel({
   glyph: "review",
   shortcut: "mod+shift+r",
   order: 10,
+  width: 537,
+  badge: () => (panelFacts.changes === undefined ? undefined : { text: String(panelFacts.changes) }),
   canOpen: (ctx) => !!ctx.session && panelFacts.review,
   render: () => <PanelSlot id="review" />,
 })

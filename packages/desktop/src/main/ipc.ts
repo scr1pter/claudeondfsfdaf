@@ -92,7 +92,7 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { runBrowserAgent } from "./browser-agent"
+import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
@@ -230,6 +230,7 @@ import {
   saveServerCredential,
   type ServerCredential,
 } from "./server-credentials"
+import { captureArtifact } from "./artifact-capture"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -613,6 +614,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("set-background-color", (_event: IpcMainInvokeEvent, color: string) => deps.setBackgroundColor(color))
   handle("browser-agent-command", (event: IpcMainInvokeEvent, input: BrowserAgentInput) =>
     runBrowserAgent(event, input),
+  )
+  handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>
+    readBrowserAgentLogs(contextId, tabId),
   )
   handle("agent-task-prepare", (_event: IpcMainInvokeEvent, root: string, task: string) => prepareAgentTask(root, task))
   handle(
@@ -1190,6 +1194,8 @@ export function registerIpcHandlers(deps: Deps) {
       relaunch: deps.relaunch,
     })
   })
+  // The Artifacts pane's picture of an HTML file: its text goes in, checked there, and only a PNG comes back.
+  handle("artifact-capture", (_event, input: unknown) => captureArtifact(input))
 }
 
 function requireRendererStore(name: unknown) {
