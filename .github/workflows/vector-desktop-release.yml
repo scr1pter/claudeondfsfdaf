@@ -16,7 +16,7 @@ on:
         default: false
         type: boolean
       dry_run:
-        description: "Artifacts-only unsigned preview from the authorized hands branch"
+        description: "Artifacts-only unsigned preview from the main or redesign branch"
         required: false
         default: false
         type: boolean
@@ -71,8 +71,8 @@ jobs:
           set -euo pipefail
           # HANDS_DRY_RUN_GUARD_BEGIN
           if [ "$DRY_RUN" = "true" ]; then
-            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || [ "$GITHUB_REF" != "refs/heads/hands" ] || [ "$REQUESTED_UNSIGNED" != "true" ] || [ "$PRERELEASE" = "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
-              echo "An artifacts-only preview requires same-repository workflow_dispatch on hands with explicit allow_unsigned and the stable channel."
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || { [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/redesign" ]; } || [ "$REQUESTED_UNSIGNED" != "true" ] || [ "$PRERELEASE" = "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+              echo "An artifacts-only preview requires same-repository workflow_dispatch on main or redesign with explicit allow_unsigned and the stable channel."
               exit 1
             fi
           fi

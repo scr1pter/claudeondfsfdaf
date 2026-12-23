@@ -105,7 +105,7 @@ version/packaged checks on the same packaged proof bytes before publication. Lin
 packages must have no resources/computer helper.
 
 For review before publication, the release workflow supports an artifacts-only unsigned
-dry run on the same repository's hands branch, with explicit dry_run and allow_unsigned
+dry run on the same repository's main or redesign branch, with explicit dry_run and allow_unsigned
 and the stable channel. It receives no production signing/feed credentials and cannot
 publish a release, activate a channel, change tags or deploy the website. The version
 and reviewed release metadata must still agree. Do not create a release tag merely to
