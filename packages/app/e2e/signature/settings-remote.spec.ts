@@ -34,9 +34,18 @@ async function open(
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.locator("[data-vxs-sidebar]").waitFor()
-  await page.keyboard.press("F9")
+  // On a busy machine the first press can come before the shortcut is there.
+  await expect(async () => {
+    if (!(await root(page).isVisible())) await page.keyboard.press("F9")
+    await expect(root(page)).toBeVisible({ timeout: 3_000 })
+  }).toPass()
   await expect(
-    root(page).getByRole("heading", { level: 1, name: settings === "remote" ? "Remote" : "Production" }),
+    // A dialog already open hides the page from assistive technology.
+    root(page).getByRole("heading", {
+      level: 1,
+      name: settings === "remote" ? "Remote" : "Production",
+      includeHidden: true,
+    }),
   ).toBeVisible()
 }
 
@@ -73,7 +82,9 @@ const merges = async (page: Page) => {
 const links = (page: Page) => calls(page, "openLink").then((list) => list.flat())
 /** The keyboard still has a place on the page (or in the dialog) after what it was on went away. */
 const keepsFocus = (page: Page) =>
-  expect.poll(() => page.evaluate(() => !!document.activeElement && document.activeElement !== document.body)).toBe(true)
+  expect
+    .poll(() => page.evaluate(() => !!document.activeElement && document.activeElement !== document.body))
+    .toBe(true)
 
 test.describe("Remote", () => {
   test("the board's page, and the switch turns Remote off and on", async ({ page }) => {
@@ -187,9 +198,7 @@ test.describe("Remote", () => {
     await fake(page, (fake) => fake.scan())
     await dialog(page).getByRole("button", { name: "They don’t match" }).click()
     await expect(dialog(page)).toHaveCount(0)
-    await expect(
-      page.getByText("Pairing stopped. Start again if you still want to pair that phone."),
-    ).toBeVisible()
+    await expect(page.getByText("Pairing stopped. Start again if you still want to pair that phone.")).toBeVisible()
     expect(await calls(page, "cancelPairing")).toEqual([[]])
     expect(await calls(page, "confirmPairing")).toEqual([])
   })
@@ -318,7 +327,9 @@ test.describe("Production", () => {
     const incident = card(page, "A release of vectordev.ai broke checks that passed before")
     await expect(incident.getByText("production, c41e2a9: /docs (HTTP 500) · 6m ago")).toBeVisible()
     await expect(incident.getByText("Undoes 2 commits:")).toBeVisible()
-    await expect(incident.getByText(/It touches database migrations \(migrations\/0042_account_plan\.sql\)\./)).toBeVisible()
+    await expect(
+      incident.getByText(/It touches database migrations \(migrations\/0042_account_plan\.sql\)\./),
+    ).toBeVisible()
     await button(page, "Open the phone app").click()
     await incident.getByRole("button", { name: "Open revert pull request #2207" }).click()
     expect(await links(page)).toEqual([
@@ -370,6 +381,48 @@ test.describe("Production", () => {
     expect(await changes(page)).toEqual([])
   })
 
+  for (const sidebar of [228, 383, 460])
+    test(`the merge button never comes under the pointer that asked (sidebar ${sidebar} px)`, async ({ page }) => {
+      test.slow()
+      await open(page, "production", { checks: "every" }, { sidebar, width: 1280 })
+      const asks = async (name: string, within: ReturnType<typeof card>) => {
+        await within.getByRole("button", { name }).scrollIntoViewIfNeeded()
+        const before = (await within.getByRole("button", { name }).boundingBox())!
+        // The two clicks are far enough apart to be two single ones, on the very same spots.
+        for (const part of [0.05, 0.5, 0.95]) {
+          const spot = [before.x + before.width * part, before.y + before.height / 2] as const
+          await page.mouse.click(...spot)
+          await expect(within.getByRole("button", { name: "Merge with my GitHub sign-in" })).toBeVisible()
+          await page.waitForTimeout(600)
+          await page.mouse.click(...spot)
+          await expect(within.getByRole("button", { name })).toBeFocused()
+          await page.waitForTimeout(600)
+        }
+        expect(await merges(page)).toEqual([])
+        // Escape answers the question with no, and Settings stays open.
+        await within.getByRole("button", { name }).press("Enter")
+        await expect(within.getByRole("button", { name: "Cancel" })).toBeFocused()
+        await page.keyboard.press("Escape")
+        await expect(within.getByRole("button", { name })).toBeFocused()
+      }
+      await asks("Undo here", card(page, "A release of example/site broke checks that passed before"))
+      await tab(page, "Ship Desk").click()
+      await button(page, /example\/vector #2204/).click()
+      // The pictures arrive after the card and push its buttons down.
+      await expect(card(page, "#2204").getByRole("img")).toHaveCount(3)
+      await asks("Approve and merge", card(page, "#2204"))
+      expect(await merges(page)).toEqual([])
+    })
+
+  test("an address with a heading, as Search opens it, picks the heading's tab", async ({ page }) => {
+    await open(page, "production")
+    await page.goto("/place/settings/production/vxs.settings.production.domains")
+    await expect(tab(page, "Domains and URLs")).toHaveAttribute("aria-selected", "true")
+    await expect(root(page).getByRole("heading", { name: "Domains", exact: true })).toBeFocused()
+    await tab(page, "Incidents").click()
+    await expect(tab(page, "Incidents")).toHaveAttribute("aria-selected", "true")
+  })
+
   test("a refused merge is read out and changes nothing", async ({ page }) => {
     const message = "New commits landed on this pull request after Vector showed it. Open it in GitHub to review them."
     await open(page, "production", { checks: "every", fails: { merge: { message } } })
@@ -384,7 +437,9 @@ test.describe("Production", () => {
     await open(page, "production")
     const incident = card(page, "A release of vectordev.ai")
     await incident.getByRole("button", { name: "Fix it" }).press("Enter")
-    await expect(incident.getByText(/A fix run started just now\. It opens a pull request for you to merge\./)).toBeVisible()
+    await expect(
+      incident.getByText(/A fix run started just now\. It opens a pull request for you to merge\./),
+    ).toBeVisible()
     await expect(incident.getByRole("button", { name: "Fix it" })).toHaveCount(0)
     await keepsFocus(page)
     await incident.getByRole("button", { name: "Follow the fix run" }).click()
@@ -474,7 +529,9 @@ test.describe("Production", () => {
   test("URLs and domains: add, check and remove", async ({ page }) => {
     await open(page, "production")
     await tab(page, "Domains and URLs").click()
-    await expect(root(page).getByText("Up to 10 URLs, each checked every 5 minutes. Two failures in a row alert your phone.")).toBeVisible()
+    await expect(
+      root(page).getByText("Up to 10 URLs, each checked every 5 minutes. Two failures in a row alert your phone."),
+    ).toBeVisible()
     await expect(root(page).getByText("Certificate expires in 64 days.")).toBeVisible()
     await expect(root(page).getByText(/Publish a TXT record at _vector\.docs\.vectordev\.ai/)).toBeVisible()
     // The record is of no use without its value, which the board leaves out.
@@ -555,13 +612,18 @@ test.describe("Production", () => {
   test("Ship Desk on hold says so", async ({ page }) => {
     await open(page, "production", { hidden: true })
     await tab(page, "Ship Desk").click()
-    await expect(root(page).getByText("Ship Desk is on hold for this account while a payment is reviewed.")).toBeVisible()
+    await expect(
+      root(page).getByText("Ship Desk is on hold for this account while a payment is reviewed."),
+    ).toBeVisible()
     await expect(root(page).getByText(/#2204/)).toHaveCount(0)
   })
 
   test("a list that cannot be read says why", async ({ page }) => {
     await open(page, "production", {
-      fails: { incidents: { status: 503, code: "OPS_PAUSED", message: "paused" }, releases: { status: 401, message: "" } },
+      fails: {
+        incidents: { status: 503, code: "OPS_PAUSED", message: "paused" },
+        releases: { status: 401, message: "" },
+      },
     })
     await expect(root(page).getByText("Production checks are paused for now. Try again later.")).toBeVisible()
     await tab(page, "Releases").click()
@@ -591,24 +653,31 @@ test.describe("Production", () => {
   })
 })
 
-for (const sidebar of [228, 460])
-  test(`both pages fit with the sidebar at ${sidebar} px`, async ({ page }) => {
-    const past = () =>
-      root(page).evaluate((node) => {
-        const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
-        return [...node.querySelectorAll('[data-part="column"] *')]
-          .filter((item) => item.getBoundingClientRect().right > column.right + 1)
-          .map((item) => item.getAttribute("data-part") ?? item.tagName)
-      })
+for (const sidebar of [228, 460]) {
+  const past = (page: Page) =>
+    root(page).evaluate((node) => {
+      const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
+      return [...node.querySelectorAll('[data-part="column"] *')]
+        .filter((item) => item.getBoundingClientRect().right > column.right + 1)
+        .map((item) => item.getAttribute("data-part") ?? item.tagName)
+    })
+
+  test(`Remote fits with the sidebar at ${sidebar} px`, async ({ page }) => {
     await open(page, "remote", { phones: 2 }, { sidebar, width: 1280 })
     await expect(button(page, "Remove iPhone")).toBeVisible()
-    expect(await past()).toEqual([])
+    expect(await past(page)).toEqual([])
     await page.screenshot({ path: test.info().outputPath(`remote-${sidebar}.png`) })
+  })
+
+  test(`Production fits with the sidebar at ${sidebar} px`, async ({ page }) => {
     await open(page, "production", { checks: "every" }, { sidebar, width: 1280 })
     for (const name of ["Incidents", "Releases", "Ship Desk", "Domains and URLs"]) {
       await tab(page, name).click()
-      await expect(root(page).getByRole("listitem").or(root(page).getByRole("article")).or(button(page, /#2204/)).first()).toBeVisible()
-      expect(await past()).toEqual([])
+      await expect(
+        root(page).getByRole("listitem").or(root(page).getByRole("article")).or(button(page, /#2204/)).first(),
+      ).toBeVisible()
+      expect(await past(page)).toEqual([])
       await page.screenshot({ path: test.info().outputPath(`production-${name}-${sidebar}.png`) })
     }
   })
+}
