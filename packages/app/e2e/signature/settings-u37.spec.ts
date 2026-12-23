@@ -302,7 +302,7 @@ test("Browser: the profile rows ask before clearing, and links open where chosen
   await remember.focus()
   await page.keyboard.press("Space")
   await expect(remember).not.toBeChecked()
-  await expect(page.getByText("Sign-ins saved before stay on this computer")).toBeVisible()
+  await expect(page.getByText("What is saved now is cleared the next time Vector starts.")).toBeVisible()
   await remember.locator("xpath=..").click()
   await expect(remember).toBeChecked()
 

@@ -1,13 +1,21 @@
 // Run inside Electron by cookie-encryption.test.ts, with a made-up Chrome folder, password and engine: imports into the
 // real session of Vector's browser, then removes it again, and prints what each step replied and left behind.
-import { app, session } from "electron"
+import { app, BrowserWindow, session } from "electron"
+import { once } from "node:events"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
+import http from "node:http"
+import https from "node:https"
+import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { electronSigninImport } from "../src/main/cookie-import/electron"
 
-const [userData, root, password] = process.argv.slice(-3)
-if (!userData || !root || !password) throw new Error("Expected a user data folder, a Chrome folder and its password")
+const [userData, root, password, certificate] = process.argv.slice(-4)
+if (!userData || !root || !password || !certificate)
+  throw new Error("Expected a user data folder, a Chrome folder, its password and a folder with a certificate")
 app.setPath("userData", userData)
+// The imported site is a server of this script's own. Nothing here reaches the real one.
+app.commandLine.appendSwitch("host-resolver-rules", "MAP * 127.0.0.1")
+app.commandLine.appendSwitch("no-proxy-server")
 
 // Not awaited: Electron is ready only once this module has loaded.
 app
@@ -33,7 +41,11 @@ app
       (await browser.cookies.get({}))
         .map((item) => ({ ...item, expirationDate: item.expirationDate && Math.round(item.expirationDate) }))
         .toSorted((a, b) => a.name.localeCompare(b.name))
+    const site = await madeUpSite(certificate)
+    browser.setCertificateVerifyProc((_request, trust) => trust(0))
+    const page = new BrowserWindow({ show: false, webPreferences: { session: browser, sandbox: true } })
     await browser.cookies.set({ url: "https://github.com/", name: "before", value: "made-up-before", secure: true })
+    await page.loadURL(site.own)
     const listed = await signins.listSites("Default")
     const imported = await signins.importSites({ profile: "Default", sites: ["github.com", "unknown.test"] })
     const cookies = await jar()
@@ -43,9 +55,21 @@ app
       .map((item) => readFileSync(path.join(item.parentPath, item.name), "latin1"))
       .join("\n")
     const names = await signins.imported()
+    // The open page loads again by itself, with the new sign-in. Then another site's page asks for the same things.
+    const until = async (count: number) => {
+      while (site.seen.length < count) await new Promise((next) => setTimeout(next, 20))
+      return site.seen.splice(0)
+    }
+    const before = await until(imported.ok ? 4 : 2)
+    await page.loadURL(site.other)
+    const elsewhere = await until(2)
+    const kept = (await jar()).find((item) => item.name === "a")?.value
     const removed = await signins.removeImported()
+    const left = await jar()
+    await page.loadURL(site.other)
+    const signedOut = await until(2)
     console.log(
-      `import ${JSON.stringify({ listed, imported, asked, cookies, clear: bytes.includes("made-up-secret"), names, removed, left: await jar(), scratch: existsSync(scratch) })}`,
+      `import ${JSON.stringify({ listed, imported, asked, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, scratch: existsSync(scratch) })}`,
     )
     app.exit(0)
   })
@@ -53,3 +77,35 @@ app
     console.error(error)
     app.exit(1)
   })
+
+// A server for the imported site and one for a page on this computer. Each page shows the site in a frame, or asks it
+// for something in a script; `seen` holds the names of the cookies that reached the site. Its answers try to replace one.
+async function madeUpSite(certificate: string) {
+  const seen: string[] = []
+  const site = https.createServer(
+    {
+      key: readFileSync(path.join(certificate, "key.pem")),
+      cert: readFileSync(path.join(certificate, "certificate.pem")),
+    },
+    (request, answer) => {
+      const at = new URL(request.url ?? "/", "https://github.com")
+      if (at.pathname === "/favicon.ico") return answer.writeHead(404).end()
+      const names = (request.headers.cookie ?? "").split("; ").map((item) => item.split("=")[0])
+      seen.push(`${at.pathname}: ${names.toSorted().join(" ")}`)
+      answer.setHeader("content-type", "text/html")
+      if (!at.search && at.pathname !== "/")
+        answer.setHeader("set-cookie", "a=made-up-signed-out; Domain=github.com; Secure; SameSite=None")
+      answer.end(at.pathname === "/" ? `<script>fetch("/script?own")</script>` : "")
+    },
+  )
+  await once(site.listen(0, "127.0.0.1"), "listening")
+  const own = `https://github.com:${(site.address() as AddressInfo).port}`
+  const local = http.createServer((_request, answer) => {
+    answer.setHeader("content-type", "text/html")
+    answer.end(
+      `<iframe src="${own}/frame"></iframe><script>fetch("${own}/script", { credentials: "include", mode: "no-cors" })</script>`,
+    )
+  })
+  await once(local.listen(0, "127.0.0.1"), "listening")
+  return { seen, own: `${own}/`, other: `http://localhost:${(local.address() as AddressInfo).port}/` }
+}

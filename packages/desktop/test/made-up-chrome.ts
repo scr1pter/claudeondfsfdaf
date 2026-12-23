@@ -81,7 +81,7 @@ export async function profile(root: string, id: string, cookies: MadeUpCookie[],
 
 /** A Chrome folder with these profiles, by folder name, and an empty scratch place beside it. */
 export async function madeUpChrome(
-  profiles: Record<string, { name?: string; cookies?: MadeUpCookie[]; version?: number }>,
+  profiles: Record<string, { name?: string; account?: string; cookies?: MadeUpCookie[]; version?: number }>,
 ) {
   const home = await mkdtemp(path.join(tmpdir(), "vector-made-up-chrome-"))
   const root = path.join(home, "Chrome")
@@ -90,7 +90,9 @@ export async function madeUpChrome(
     path.join(root, "Local State"),
     JSON.stringify({
       profile: {
-        info_cache: Object.fromEntries(Object.entries(profiles).map(([id, item]) => [id, { name: item.name }])),
+        info_cache: Object.fromEntries(
+          Object.entries(profiles).map(([id, item]) => [id, { name: item.name, user_name: item.account }]),
+        ),
       },
     }),
   )

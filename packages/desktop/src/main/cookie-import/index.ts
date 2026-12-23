@@ -12,6 +12,7 @@ import {
   readSites,
   siteOf,
   unseal,
+  wholeSite,
   type ChromeFiles,
   type SealedCookie,
 } from "./chrome"
@@ -35,10 +36,14 @@ export type SigninImportDeps = {
   sealed: () => Promise<boolean>
   /** Sets the sites to ask before the agent uses them. False when that did not take. */
   ask: (sites: readonly string[]) => Promise<boolean>
-  /** Closes the pages Vector's browser has open, one of which could write its sign-in back. */
-  close: () => void
-  /** Deletes what else these addresses keep in Vector's browser, such as local storage. */
-  clear: (origins: string[]) => Promise<void>
+  /** Takes back what the agent was allowed for these sites in pages that are open now. */
+  unapprove: (sites: readonly string[]) => void
+  /** Loads the open pages of these sites again: one could write its old sign-in back. */
+  reload: (sites: readonly string[]) => void
+  /** Clears all that Vector's browser keeps of these sites, as its own list of sites does. */
+  clear: (sites: readonly string[]) => Promise<void>
+  /** How often everything Vector's browser keeps was cleared. An import that waited meanwhile writes nothing. */
+  cleared: () => number
   /** The names of the imported sites. */
   record: { read: () => string[]; write: (sites: string[]) => void }
   now?: () => number
@@ -69,28 +74,38 @@ export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAP
       return run()
     })
 
-  // The recorded sites that still have a cookie: a site signed out or cleared by any other way is no longer listed.
+  // The recorded sites that still have a cookie. A site cleared some other way is dropped, so that signing in to it by
+  // hand later does not count as imported.
   const imported = async () => {
-    const jar = deps.jar()
-    const listed = await Promise.all(
-      deps.record.read().map(async (site) => ((await held(jar, site)).length > 0 ? [site] : [])),
-    )
-    return listed.flat()
+    const sites = deps.record.read()
+    if (sites.length === 0) return sites
+    const kept = await held(deps.jar())
+    const still = sites.filter((site) => kept.has(site))
+    if (still.length < sites.length) deps.record.write(still)
+    return still
   }
 
   // Sets the sites to ask, then writes their cookies. Returns the ones Vector's browser took.
-  const write = async (ready: { site: string; cookies: Opened[] }[]) => {
-    const written = new Set<string>()
-    if (ready.length === 0) return written
+  const write = async (ready: { site: string; cookies: Opened[] }[], cleared: number) => {
+    if (ready.length === 0) return new Set<string>()
     const names = ready.map((item) => item.site)
     if (!(await deps.ask(names).catch(() => false))) throw new ImportProblem("rules")
-    // Named before they are written, so Remove still finds them if Vector stops halfway.
     const before = await imported()
+    if (deps.cleared() !== cleared) throw new ImportProblem("cleared")
+    deps.unapprove(names)
+    // Named before they are written, so Remove still finds them if Vector stops halfway.
     deps.record.write([...new Set([...before, ...names])])
     const jar = deps.jar()
-    for (const item of ready) if (await replace(jar, item.site, item.cookies)) written.add(item.site)
+    const written = await replace(jar, ready)
     await jar.flushStore()
+    // Cleared while it wrote: what it put there goes as well.
+    if (deps.cleared() !== cleared) {
+      await deps.clear(names)
+      await imported()
+      throw new ImportProblem("cleared")
+    }
     deps.record.write([...new Set([...before, ...written])])
+    deps.reload(names)
     return written
   }
 
@@ -102,6 +117,7 @@ export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAP
     importSites: async (input) => {
       if (state.importing) return { ok: false, reason: "busy" }
       state.importing = true
+      const cleared = deps.cleared()
       return onChrome(async () => {
         const profile = requireText(input?.profile)
         const sites = requireSites(input?.sites)
@@ -112,10 +128,10 @@ export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAP
         )
         // With nothing to open, macOS has nothing to ask.
         const key = cookies.size > 0 ? chromeKey(await deps.password()) : undefined
-        const opened = sites.map((site) => ({ site, cookies: key && open(cookies.get(site) ?? [], key) }))
-        key?.fill(0)
+        const opened = openAll(sites, cookies, key)
         const written = await write(
           opened.flatMap((item) => (item.cookies ? [{ ...item, cookies: item.cookies }] : [])),
+          cleared,
         )
         return {
           sites: opened.map((item): ImportedSite => {
@@ -130,22 +146,23 @@ export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAP
     },
     removeImported: () =>
       reply(async () => {
-        const jar = deps.jar()
         const sites = deps.record.read()
-        deps.close()
-        const left: string[] = []
-        for (const site of sites) {
-          const cookies = await held(jar, site)
-          await remove(jar, cookies)
-          const hosts = new Set([site, `www.${site}`, ...cookies.map((cookie) => bare(cookie.domain))])
-          await deps.clear([...hosts].flatMap((host) => [`https://${host}`, `http://${host}`]))
-          if ((await held(jar, site)).length > 0) left.push(site)
-        }
-        await jar.flushStore()
+        await deps.clear(sites)
+        const kept = await held(deps.jar())
+        const left = sites.filter((site) => kept.has(site))
         deps.record.write(left)
         if (left.length > 0) throw new ImportProblem("failed")
         return { removed: sites.length }
       }),
+  }
+}
+
+// The sites' cookies, opened, with the key wiped after it, also when opening fails.
+function openAll(sites: readonly string[], cookies: ReadonlyMap<string, SealedCookie[]>, key: Buffer | undefined) {
+  try {
+    return sites.map((site) => ({ site, cookies: key && open(cookies.get(site) ?? [], key) }))
+  } finally {
+    key?.fill(0)
   }
 }
 
@@ -158,31 +175,38 @@ function open(cookies: readonly SealedCookie[], key: Buffer) {
   return read.length > 0 ? read : undefined
 }
 
-// Puts a site's cookies in place of the ones Vector's browser had, so two accounts never mix. When one a sign-in may
-// need is refused, the site gets back what it had.
-async function replace(jar: SigninJar, site: string, cookies: readonly Opened[]) {
-  const before = await held(jar, site)
-  await remove(jar, before)
-  const kept = await Promise.all(cookies.map((cookie) => put(jar, cookie).then((ok) => ok || !cookie.httpOnly)))
-  if (kept.every(Boolean) && (await held(jar, site)).length > 0) return true
-  await remove(jar, await held(jar, site))
-  await Promise.all(
-    before.map((cookie) =>
-      put(jar, {
-        host: bare(cookie.domain),
-        subdomains: !cookie.hostOnly,
-        name: cookie.name,
-        value: cookie.value,
-        path: cookie.path ?? "/",
-        secure: cookie.secure === true,
-        httpOnly: cookie.httpOnly === true,
-        sameSite: cookie.sameSite,
-        ...(cookie.expirationDate === undefined ? {} : { expires: cookie.expirationDate }),
-      }),
-    ),
-  )
-  return false
+// Puts the sites' cookies in place of the ones Vector's browser had, so two accounts never mix. When one a sign-in may
+// need is refused, the site gets back what it had. Returns the sites that took. The browser gives all its cookies at
+// once or those of one address, so they are read once before and once after, however many sites there are.
+async function replace(jar: SigninJar, ready: readonly { site: string; cookies: readonly Opened[] }[]) {
+  const before = await held(jar)
+  const taken = new Set<string>()
+  for (const item of ready) {
+    await remove(jar, before.get(item.site))
+    const kept = await Promise.all(item.cookies.map((cookie) => put(jar, cookie).then((ok) => ok || !cookie.httpOnly)))
+    if (kept.every(Boolean)) taken.add(item.site)
+  }
+  const after = await held(jar)
+  const written = new Set([...taken].filter((site) => after.has(site)))
+  for (const { site } of ready) {
+    if (written.has(site)) continue
+    await remove(jar, after.get(site))
+    await Promise.all((before.get(site) ?? []).map((cookie) => put(jar, asOpened(cookie))))
+  }
+  return written
 }
+
+const asOpened = (cookie: Electron.Cookie): Opened => ({
+  host: bare(cookie.domain),
+  subdomains: !cookie.hostOnly,
+  name: cookie.name,
+  value: cookie.value,
+  path: cookie.path ?? "/",
+  secure: cookie.secure === true,
+  httpOnly: cookie.httpOnly === true,
+  sameSite: cookie.sameSite,
+  ...(cookie.expirationDate === undefined ? {} : { expires: cookie.expirationDate }),
+})
 
 const put = (jar: SigninJar, cookie: Opened) =>
   jar
@@ -202,12 +226,12 @@ const put = (jar: SigninJar, cookie: Opened) =>
       () => false,
     )
 
-// A site's own cookies, its subdomains' included. Electron's domain filter gives what one address would be sent, which
-// leaves out the subdomains' own and adds the ones of a name it shares.
-const held = async (jar: SigninJar, site: string) =>
-  (await jar.get({})).filter((cookie) => siteOf(bare(cookie.domain)) === site)
+// Each site's own cookies, its subdomains' included. Electron's domain filter gives what one address would be sent,
+// which leaves out the subdomains' own and adds the ones of a name it shares.
+const held = async (jar: SigninJar): Promise<ReadonlyMap<string, Electron.Cookie[]>> =>
+  Map.groupBy(await jar.get({}), (cookie) => siteOf(bare(cookie.domain)))
 
-const remove = (jar: SigninJar, cookies: readonly Electron.Cookie[]) =>
+const remove = (jar: SigninJar, cookies: readonly Electron.Cookie[] = []) =>
   Promise.all(
     cookies.map((cookie) =>
       jar.remove(`${cookie.secure ? "https" : "http"}://${bare(cookie.domain)}${cookie.path ?? "/"}`, cookie.name),
@@ -224,7 +248,7 @@ function requireText(value: unknown) {
 // What the window sends: site names, each its own whole site, so no word such as "com" can stand for many.
 function requireSites(value: unknown) {
   if (!Array.isArray(value) || value.length === 0) throw new ImportProblem("failed")
-  if (!value.every((site): site is string => typeof site === "string" && site !== "" && siteOf(site) === site))
+  if (!value.every((site): site is string => typeof site === "string" && site !== "" && wholeSite(site)))
     throw new ImportProblem("failed")
   return [...new Set(value)]
 }

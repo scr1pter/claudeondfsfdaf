@@ -42,6 +42,8 @@ export type BannerMessage = {
   waiting: string
   /** Signature only: what to do next, beside a pause the person made. */
   hint?: string
+  /** Signature only: a banner taller than one row stands at the bottom, so its buttons keep to its last row. */
+  up?: boolean
   buttons: BannerButton[]
   reduceMotion: boolean
 }
@@ -149,7 +151,7 @@ export function bannerView(state: Computer.ComputerState, skin?: Computer.Appear
     return {
       type: "banner",
       tone: "end",
-      line: ComputerMainCopy.bannerEnd({ reason: state.phase }),
+      line: ComputerMainCopy.bannerEnd({ reason: state.phase, problem: state.problem }),
       key: "",
       waiting: "",
       buttons: [],
@@ -188,6 +190,60 @@ export function bannerWidth(state: Computer.ComputerState, skin?: Computer.Appea
     state.mode === "foreground" &&
     (state.phase !== "paused" || state.pause === "input" || state.pause === "button")
   return short ? ComputerOverlayLayout.BANNER.signature : ComputerOverlayLayout.BANNER.max
+}
+
+/**
+ * How tall the banner has to be for its question to be read whole: one row as drawn, and 15 px for each further line.
+ * Desktop main cannot measure text, so the widths err on the large side for every system font; a line too many only
+ * leaves some room. Only Signature grows; today's banner keeps its one line.
+ */
+export function bannerHeight(state: Computer.ComputerState, width: number, skin?: Computer.Appearance) {
+  const view = skin === "signature" ? bannerView(state, skin) : undefined
+  if (view?.type !== "banner" || view.tone !== "ask") return ComputerOverlayLayout.BANNER.height
+  // The parts of SIGNATURE_BANNER_STYLE beside the text: borders and padding, the dot, the buttons and the key.
+  const wide = width >= ComputerOverlayLayout.BANNER.max
+  const buttons = view.buttons.reduce((total, button) => total + textWidth(button.label) * 1.1 + 30, 4)
+  const room = width - 38 - buttons - (wide && view.key ? textWidth(view.key) + 22 : 0)
+  const queue = wide && view.waiting ? textWidth(view.waiting) + 10 : 0
+  if (lineCount(view.line, room - queue) === 1) return ComputerOverlayLayout.BANNER.height
+  // A taller banner leaves the queue's count out, which may bring the question back to one line.
+  return ComputerOverlayLayout.BANNER.height + Math.max(1, lineCount(view.line, Math.max(48, room)) - 1) * 15
+}
+
+/** Lines of 12 px text in `room` px, broken between words, and inside a word only when it is longer than a line. */
+function lineCount(text: string, room: number) {
+  return text.split(/\s+/).reduce(
+    (at, word) => {
+      const size = textWidth(word)
+      const joined = at.used ? at.used + 5 + size : size
+      if (joined <= room) return { lines: at.lines, used: joined }
+      const start = at.used ? at.lines + 1 : at.lines
+      if (size <= room) return { lines: start, used: size }
+      return [...word].reduce(
+        (line, char) => {
+          const next = line.used + charWidth(char)
+          return next <= room ? { lines: line.lines, used: next } : { lines: line.lines + 1, used: charWidth(char) }
+        },
+        { lines: start, used: 0 },
+      )
+    },
+    { lines: 1, used: 0 },
+  ).lines
+}
+
+function textWidth(text: string) {
+  return [...text].reduce((total, char) => total + charWidth(char), 0)
+}
+
+/** At least as wide as the character is at 12 px in the system fonts of macOS and Windows. */
+function charWidth(char: string) {
+  if (/[ .,:;'!|()\-fijlrt]/.test(char)) return 5
+  if (/[aceksvxyz“”‘’]/.test(char)) return 6.8
+  if (/[bdghnopqu0-9]/.test(char)) return 7.6
+  if (/[mwMW@%&]/.test(char)) return 12
+  if (/[BCEFJKLPRSTVXYZ]/.test(char)) return 8.6
+  if (/[\u0021-\u024f]/.test(char)) return 10
+  return char.codePointAt(0)! > 0xffff ? 18 : 14
 }
 
 /** A script for `webContents.executeJavaScript` that hands `message` to the page as a same-window message. */
@@ -268,6 +324,8 @@ function keyHint(state: Computer.ComputerState) {
 function controls(state: Computer.ComputerState): BannerButton[] {
   if (state.phase === "paused") {
     if (state.pause === "pointer") return []
+    // Resume comes back by itself once the check has passed; the person still presses it.
+    if (state.problem === "input_check") return [{ action: "check-input", label: labels.checkInput, primary: true }]
     return [{ action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, primary: true }]
   }
   if ((state.phase === "working" || state.phase === "waiting") && state.mode === "foreground")
@@ -412,6 +470,17 @@ const SIGNATURE_BANNER_STYLE = [
   `[data-tone="ask"] .text { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; }`,
   `[data-tone="ask"] .title { line-height: 16px; }`,
   `[data-tone="ask"] .line { flex: none; line-height: 15px; }`,
+  // A question is never cut: it wraps, main makes the window as tall as it needs (bannerHeight), and everything beside
+  // it stays in the row it is in when the question fits on one line.
+  `[data-tone="ask"] .banner { height: 100vh; }`,
+  `[data-tone="ask"] .line { white-space: normal; overflow-wrap: anywhere; }`,
+  `[data-tone="ask"] :is(.dot, .waiting, .key, .buttons) { align-self: flex-start; }`,
+  `[data-tone="ask"] .dot { margin-block: 16px; }`,
+  `[data-tone="ask"] .waiting { margin-block: 12px; }`,
+  `@media (min-height: ${ComputerOverlayLayout.BANNER.height + 1}px) { [data-tone="ask"] .waiting { display: none; } }`,
+  `[data-tone="ask"] .key { margin-block: 10px; }`,
+  `[data-tone="ask"] .buttons { margin-block: 7px; }`,
+  `[data-tone="ask"][data-up] :is(.dot, .waiting, .key, .buttons) { align-self: flex-end; }`,
   `.waiting { flex: none; font: 400 11px/14px ${FONT}; color: #a9a7b0; white-space: nowrap; }`,
   // With a queue the reason goes under the title, as a question does, so both can be read.
   `[data-tone="working"] .banner:has(.waiting:not([hidden])) .text { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; }`,
@@ -457,7 +526,8 @@ const SIGNATURE_ARROW = `<svg class="arrow" viewBox="0 0 14 14" width="14" heigh
 
 const SIGNATURE_HINT = `
   put(parts.hint, text(message.hint));
-  parts.hint.hidden = !parts.hint.textContent;`
+  parts.hint.hidden = !parts.hint.textContent;
+  root.toggleAttribute("data-up", message.up === true);`
 
 // One script for every page of a skin. It accepts a message only from its own window or the banner preload, ignores anything
 // malformed, writes strings only with textContent and dataset, booleans with disabled and hidden, and finite numbers

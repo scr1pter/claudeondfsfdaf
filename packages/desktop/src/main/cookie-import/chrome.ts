@@ -2,6 +2,7 @@ import { ResearchDomain } from "@vectordevai/core/research/domain"
 import { createDecipheriv, createHash, pbkdf2Sync, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { chmod, copyFile, mkdir, readFile, rm } from "node:fs/promises"
+import { isIP } from "node:net"
 import path from "node:path"
 import type { ImportSigninsProblem } from "../../../../app/src/features/browser-agent/import-signins"
 import { isLocalBrowserUrl } from "../browser-navigation-policy"
@@ -55,6 +56,12 @@ const GOOGLE = new Set(["youtube.com", "gmail.com", "googlemail.com", "blogger.c
 /** The site a cookie's host belongs to, as the list names it: github.com for gist.github.com. */
 export const siteOf = (host: string) => ResearchDomain.site(host)
 
+/**
+ * Whether a name stands for one whole site: not a part of one, nor a name whose parts belong to different people, such
+ * as github.io or com.
+ */
+export const wholeSite = (site: string) => siteOf(site) === site && (isIP(site) === 4 || siteOf(`www.${site}`) === site)
+
 /** Google ties its sign-ins to one browser first, so an imported one may stop working soon. */
 export const mayAskAgain = (site: string) => GOOGLE.has(site) || /^google\.[a-z.]+$/.test(site)
 
@@ -65,9 +72,16 @@ export async function readProfiles(root: string) {
   })
   const state = parse(text)
   const listed = record(record(record(state).profile).info_cache)
-  return Object.entries(listed)
+  const found = Object.entries(listed)
     .filter(([id]) => /^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(id) && cookieFile(root, id))
-    .map(([id, info]) => ({ id, name: words(record(info).name) || id }))
+    .map(([id, info]) => ({ id, name: words(record(info).name) || id, account: words(record(info).user_name) }))
+  // Two profiles of one name are told apart by their account, or by Chrome's own name for the folder.
+  return found.map((item) => ({
+    id: item.id,
+    name: found.some((other) => other !== item && other.name === item.name)
+      ? `${item.name} (${item.account || item.id})`
+      : item.name,
+  }))
 }
 
 const cookieFile = (root: string, profile: string) =>
@@ -235,12 +249,13 @@ const live = (columns: ReadonlySet<string>, now: number) =>
   ].join(" AND ")
 
 // The site of a cookie's host, or undefined for this computer's own addresses, which the agent opens without asking,
-// and for a host no address could have.
+// for a name that stands for no single site, and for a host no address could have.
 function importable(key: string) {
   const host = key.replace(/^\./, "")
   if (!URL.canParse(`https://${host}/`) || new URL(`https://${host}/`).hostname !== host) return
   if (isLocalBrowserUrl(`https://${host}/`)) return
-  return siteOf(host)
+  const site = siteOf(host)
+  return wholeSite(site) ? site : undefined
 }
 
 const words = (value: unknown) => (typeof value === "string" ? value : "")

@@ -82,11 +82,11 @@ export const settingsGeneral = {
   "vxs.settings.browser.profile.text": "Vector's browser keeps its own profile on this computer.",
   "vxs.settings.browser.remember": "Remember sign-ins between sessions",
   "vxs.settings.browser.remember.text": "Saves cookies in Vector's browser profile on this computer.",
-  "vxs.settings.browser.remember.off": "Sign-ins saved before stay on this computer until you clear browsing data. Pages already open keep saving until they are closed.",
+  "vxs.settings.browser.remember.off": "What is saved now is cleared the next time Vector starts.",
   "vxs.settings.browser.clear": "Clear browsing data…",
   "vxs.settings.browser.clear.confirm": "Confirm clear browsing data",
   "vxs.settings.browser.clear.text":
-    "The pages Vector has open are closed, and the cookies, site storage and cache of its browser are removed, so you are signed out of sites there. The browser you use is not touched.",
+    "The cookies, site storage and cache of Vector's browser are removed, so you are signed out of sites there. Pages it has open load again. The browser you use is not touched.",
   "vxs.settings.browser.clear.yes": "Clear",
   "vxs.settings.browser.clear.no": "Cancel",
   "vxs.settings.browser.clear.failed": "Could not clear the browsing data",

@@ -1,17 +1,32 @@
-import { app, session, type IpcMainInvokeEvent } from "electron"
+import { app, type IpcMainInvokeEvent } from "electron"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import path from "node:path"
 import { createSigninImport } from "."
 import type { ServerReadyData } from "../../preload/types"
-import { closeAllBrowsers } from "../browser-agent"
-import { remembersSignIns, SAVED_PARTITION } from "../browser-profile"
+import { forgetApprovals } from "../browser-agent"
+import { belongs, browserSession, clearBrowserSites, reloadSites, rememberSignIns } from "../browser-data"
 import { getStore } from "../store"
 import { IMPORTED_SIGNINS_KEY } from "../store-keys"
 import { setToAsk } from "./ask"
 import { holdsSealed, type OpenDatabase } from "./chrome"
 import { chromePassword } from "./keychain"
+import { keepToOwnPages } from "./own-pages"
+
+const savedSites = () => {
+  const saved = getStore().get(IMPORTED_SIGNINS_KEY)
+  return Array.isArray(saved) ? saved.filter((site): site is string => typeof site === "string") : []
+}
+
+/** Saves the imported sites' names, and holds Vector's browser to them from its next request on. */
+function saveSites(sites: readonly string[]) {
+  getStore().set(IMPORTED_SIGNINS_KEY, sites)
+  keepToOwnPages(browserSession(), new Set(sites))
+}
+
+// How often Clear browsing data was pressed.
+const state = { cleared: 0 }
 
 type Handle = <T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...args: T) => R) => void
 
@@ -28,8 +43,16 @@ export function registerSigninImport(handle: Handle, engine: () => Promise<Serve
   handle("import-signins-remove", () => signins.removeImported())
 }
 
-/** Drops the names of the imported sites. Clear browsing data does this as it removes their cookies. */
-export const forgetImported = () => getStore().delete(IMPORTED_SIGNINS_KEY)
+/**
+ * Clear browsing data also drops the names of the imported sites, once their cookies are gone. It counts before it
+ * starts: an import that is still waiting then writes nothing.
+ */
+export async function clearWithImported<T>(clear: () => Promise<T>) {
+  state.cleared += 1
+  const kept = await clear()
+  saveSites([])
+  return kept
+}
 
 /** The import on Electron's own session, SQLite and the Mac's Keychain. The smoke test replaces the last three parts. */
 export function electronSigninImport(
@@ -38,28 +61,21 @@ export function electronSigninImport(
 ) {
   // Asked for when it is needed: Bun, which runs the unit tests, has no node:sqlite.
   const open: OpenDatabase = (file) => new (process.getBuiltinModule("node:sqlite").DatabaseSync)(file)
-  const browser = () => session.fromPartition(SAVED_PARTITION)
+  // Before a page of Vector's browser can load.
+  keepToOwnPages(browserSession(), new Set(savedSites()))
   return createSigninImport({
     platform: process.platform,
     chrome: { root: path.join(app.getPath("appData"), "Google", "Chrome"), scratch: input.scratch, open },
     password: () => chromePassword(),
-    remembers: remembersSignIns,
-    jar: () => browser().cookies,
-    sealed: () => sealsCookies(browser(), input.scratch, open),
+    remembers: rememberSignIns,
+    jar: () => browserSession().cookies,
+    sealed: () => sealsCookies(browserSession(), input.scratch, open),
     ask: async (sites) => setToAsk(await input.engine(), sites),
-    close: closeAllBrowsers,
-    clear: (origins) =>
-      browser().clearData({
-        origins,
-        dataTypes: ["cache", "fileSystems", "indexedDB", "localStorage", "serviceWorkers", "webSQL"],
-      }),
-    record: {
-      read: () => {
-        const sites = getStore().get(IMPORTED_SIGNINS_KEY)
-        return Array.isArray(sites) ? sites.filter((site) => typeof site === "string") : []
-      },
-      write: (sites) => getStore().set(IMPORTED_SIGNINS_KEY, sites),
-    },
+    unapprove: (sites) => forgetApprovals((host) => sites.some((site) => belongs(site, host))),
+    reload: reloadSites,
+    clear: clearBrowserSites,
+    cleared: () => state.cleared,
+    record: { read: savedSites, write: saveSites },
     ...parts,
   })
 }

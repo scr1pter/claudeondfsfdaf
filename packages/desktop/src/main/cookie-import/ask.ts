@@ -1,6 +1,7 @@
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { siteAddresses } from "../../../../app/src/features/browser-agent/import-signins"
 import type { ServerReadyData } from "../../preload/types"
+import { siteOf, wholeSite } from "./chrome"
 
 // Being signed in is not permission. Before a site's cookies are written, the local engine's own config sets the site
 // to "ask", whatever New sites says, and the engine takes back what was answered for it earlier (Permission.settle).
@@ -18,7 +19,9 @@ const samples = (site: string) =>
     `https://${name}${site}:8443`,
   ])
 
-const entries = (rules: Rules, permission: string) =>
+type Rule = { pattern: string; action: Action }
+
+const entries = (rules: Rules, permission: string): Rule[] =>
   Object.entries(rules)
     .filter(([key]) => Wildcard.match(permission, key))
     .flatMap(([, value]) =>
@@ -27,34 +30,64 @@ const entries = (rules: Rules, permission: string) =>
         : Object.entries(record(value)).map(([pattern, action]) => ({ pattern, action: action as Action })),
     )
 
-/** What the engine does for one address: the last rule that matches wins, and it asks where none does. */
-const decided = (rules: Rules, permission: string, address: string) =>
-  entries(rules, permission).findLast((entry) => Wildcard.match(address, entry.pattern))?.action ?? "ask"
+// The one site whose addresses a pattern names, or undefined for one that may reach others too.
+function named(pattern: string) {
+  const [, star, host] = /^[a-z*]+:\/\/(\*\.)?([^/:*?]+)(?::[^/]*)?$/.exec(pattern) ?? []
+  if (!host) return
+  const site = siteOf(host)
+  return star && !wholeSite(site) ? undefined : site
+}
 
-/** The change that makes these sites ask. A list of its own starts with what other sites get today. */
+// What rules do for one address of a site: the last that matches wins, and the engine asks where none does. Each site
+// is held against the rules that can reach it, since a list of imported sites names thousands of others.
+function decider(rules: readonly Rule[]) {
+  const listed = rules.map((rule, at) => ({ ...rule, at }))
+  const bySite = Map.groupBy(listed, (rule) => named(rule.pattern))
+  const reaching = (site: string) =>
+    [...(bySite.get(undefined) ?? []), ...(bySite.get(site) ?? [])].toSorted((a, b) => a.at - b.at)
+  return {
+    reaching,
+    action: (site: string, address: string) =>
+      reaching(site).findLast((rule) => Wildcard.match(address, rule.pattern))?.action ?? "ask",
+  }
+}
+
+/**
+ * The change that makes these sites ask. A list of its own starts with what other sites get today. It names every rule,
+ * those that stand already too: the engine takes back earlier answers for what the change names.
+ */
 export function askPatch(rules: Rules, sites: readonly string[]) {
   return Object.fromEntries(
     PERMISSIONS.map((permission) => {
-      const own = rules[permission]
-      const listed = Object.entries(record(own))
-      const first = entries(rules, permission).findLast((entry) => entry.pattern === "*")?.action ?? "ask"
+      const all = entries(rules, permission)
+      const own = record(rules[permission])
+      const decides = decider(all)
       return [
         permission,
         {
-          ...(listed.length === 0 ? { "*": first } : {}),
+          ...(Object.keys(own).length === 0
+            ? { "*": all.findLast((rule) => rule.pattern === "*")?.action ?? "ask" }
+            : {}),
           ...Object.fromEntries(
             sites.flatMap((site) => {
-              // What the person wrote for one address of the site asks from now on too, unless it refuses. A refusal
-              // is repeated after the site's own patterns, which would win over it: the last rule that matches does,
-              // and a key keeps its place in the file.
-              const written = listed.map(([pattern]) => pattern).filter((pattern) => covers(site, pattern))
-              const refused = written.filter((pattern) => decided(rules, permission, pattern) === "deny")
+              // What the person wrote for one address of the site asks from now on too, unless it refuses.
+              const addresses = siteAddresses(site)
+              const written = decides
+                .reaching(site)
+                .map((rule) => rule.pattern)
+                .filter((pattern) => pattern in own && covers(site, pattern))
+              const says = (pattern: string) => (decides.action(site, pattern) === "deny" ? "deny" : "ask")
+              // A refusal the site's own patterns would win over is repeated after them: the last rule that matches
+              // does, and a key keeps its place in the file.
+              const repeated = written.filter(
+                (pattern) =>
+                  says(pattern) === "deny" &&
+                  !pattern.startsWith("*") &&
+                  addresses.some((address) => address !== pattern && Wildcard.match(pattern, address)),
+              )
               return [
-                ...[...new Set([...siteAddresses(site), ...written])].map((pattern) => [
-                  pattern,
-                  decided(rules, permission, pattern) === "deny" ? "deny" : "ask",
-                ]),
-                ...refused.filter((pattern) => !pattern.startsWith("*")).map((pattern) => [`*${pattern}`, "deny"]),
+                ...[...new Set([...addresses, ...written])].map((pattern) => [pattern, says(pattern)]),
+                ...repeated.map((pattern) => [`*${pattern}`, "deny"]),
               ]
             }),
           ),
@@ -68,17 +101,10 @@ export function askPatch(rules: Rules, sites: readonly string[]) {
 export function allAsk(config: { permission?: unknown; agent?: unknown; mode?: unknown }, sites: readonly string[]) {
   const agents = [...Object.values(record(config.agent)), ...Object.values(record(config.mode))]
   return [[], ...agents.map((agent) => [record(agent).permission])].every((own) =>
-    PERMISSIONS.every((permission) =>
-      sites.every((site) =>
-        samples(site).every((address) => {
-          const answers = [config.permission, ...own]
-            .map(rulesOf)
-            .flatMap((rules) => entries(rules, permission))
-            .findLast((entry) => Wildcard.match(address, entry.pattern))
-          return answers?.action !== "allow"
-        }),
-      ),
-    ),
+    PERMISSIONS.every((permission) => {
+      const decides = decider([config.permission, ...own].map(rulesOf).flatMap((rules) => entries(rules, permission)))
+      return sites.every((site) => samples(site).every((address) => decides.action(site, address) !== "allow"))
+    }),
   )
 }
 
@@ -101,8 +127,11 @@ export async function setToAsk(engine: ServerReadyData, sites: readonly string[]
     if (!response.ok) throw new Error(`The engine did not take the browser rules (${response.status}).`)
     return record(await response.json())
   }
-  const permission = askPatch(rulesOf((await call()).permission), sites)
-  await call({ method: "PATCH", body: JSON.stringify({ permission }) })
+  const change = (patch: object) => call({ method: "PATCH", body: JSON.stringify(patch) })
+  // The engine keeps the rules it read earlier. An empty change makes it read its file again, where someone may have
+  // blocked a site by hand since.
+  const permission = askPatch(rulesOf((await change({})).permission), sites)
+  await change({ permission })
   return allAsk(await call(), sites)
 }
 

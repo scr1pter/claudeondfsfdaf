@@ -38,8 +38,8 @@ export type ImportedSite =
  * Why nothing was done. unsupported: not a Mac. missing: no Chrome, no such profile, or no key of Chrome's in the
  * Keychain. locked: the system does not let Vector read Chrome's file. format: the file is not one Vector knows.
  * refused: the person or macOS said no in the Keychain. temporary: Vector's browser is set not to remember sign-ins.
- * unsealed: this build does not encrypt its cookies. rules: the sites could not be set to ask first. busy: another
- * import is running.
+ * unsealed: this build does not encrypt its cookies. rules: the sites could not be set to ask first. cleared: the
+ * browsing data was cleared while the import waited. busy: another import is running.
  */
 export type ImportSigninsProblem =
   | "unsupported"
@@ -50,6 +50,7 @@ export type ImportSigninsProblem =
   | "temporary"
   | "unsealed"
   | "rules"
+  | "cleared"
   | "busy"
   | "failed"
 

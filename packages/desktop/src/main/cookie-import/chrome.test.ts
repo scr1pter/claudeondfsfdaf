@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import { afterAll, describe, expect, test } from "bun:test"
 import { chmod, mkdir, readdir, rm, stat } from "node:fs/promises"
 import path from "node:path"
@@ -39,6 +40,19 @@ describe("profiles", () => {
     ])
   })
 
+  test("tells two of one name apart", async () => {
+    const made = await chrome({
+      Default: { name: "Work", account: "one@example.test", cookies: [] },
+      "Profile 2": { name: "Work", cookies: [] },
+      "Profile 3": { name: "Home", account: "three@example.test", cookies: [] },
+    })
+    expect((await readProfiles(made.root)).map((item) => item.name)).toEqual([
+      "Work (one@example.test)",
+      "Work (Profile 2)",
+      "Home",
+    ])
+  })
+
   test("a name that is a path, or that Chrome does not list, opens nothing", async () => {
     const made = await chrome({ Default: { cookies: [] }, "../Default": { cookies: [] } })
     await profile(made.root, "Unlisted", [])
@@ -52,6 +66,33 @@ describe("profiles", () => {
     expect(await problem(readProfiles(path.join(made.home, "None")))).toBe("missing")
     await Bun.write(path.join(made.root, "Local State"), "not a list")
     expect(await problem(readProfiles(made.root))).toBe("format")
+  })
+})
+
+describe("what Chrome has not finished writing", () => {
+  test("a change that is only in the log counts", async () => {
+    const made = await withCookies([{ host: "github.com", value: "a" }])
+    const chromes = new Database(path.join(made.root, "Default", "Cookies"))
+    chromes.run("PRAGMA journal_mode = WAL")
+    chromes.run("UPDATE cookies SET host_key = 'vercel.com'")
+    expect((await readSites(made, "Default", NOW)).map((item) => item.site)).toEqual(["vercel.com"])
+    chromes.close()
+  })
+
+  test("a change that is half written does not", async () => {
+    const made = await withCookies([{ host: "github.com", value: "a" }])
+    const chromes = new Database(path.join(made.root, "Default", "Cookies"))
+    // With no room to hold it, the change reaches the file before it is complete.
+    chromes.run("PRAGMA cache_size = 1")
+    chromes.run("BEGIN")
+    chromes.run(`WITH RECURSIVE n(at) AS (SELECT 1 UNION ALL SELECT at + 1 FROM n WHERE at < 5000)
+      INSERT INTO cookies SELECT creation_utc, 'half' || at || '.test', top_frame_site_key, name, value, encrypted_value,
+      path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, is_persistent, priority, samesite,
+      source_scheme, source_port, last_update_utc, source_type, has_cross_site_ancestor FROM cookies, n`)
+    expect(await Bun.file(path.join(made.root, "Default", "Cookies-journal")).exists()).toBe(true)
+    expect((await readSites(made, "Default", NOW)).map((item) => item.site)).toEqual(["github.com"])
+    chromes.run("ROLLBACK")
+    chromes.close()
   })
 })
 

@@ -48,7 +48,7 @@ function madeUpJar(refuses: (details: Electron.CookiesSetDetails) => boolean = (
 async function setup(cookies: MadeUpCookie[], change: Partial<SigninImportDeps> = {}, jar = madeUpJar()) {
   const chrome = await madeUpChrome({ Default: { name: "Me", cookies } })
   homes.push(chrome.home)
-  const seen = { asked: [] as string[][], cleared: [] as string[], record: [] as string[], questions: 0, closed: 0 }
+  const seen = { asked: [] as string[][], record: [] as string[], questions: 0, clears: 0 }
   const signins = createSigninImport({
     platform: "darwin",
     chrome,
@@ -64,8 +64,17 @@ async function setup(cookies: MadeUpCookie[], change: Partial<SigninImportDeps> 
       seen.asked.push([...sites])
       return true
     },
-    close: () => void seen.closed++,
-    clear: async (origins) => void seen.cleared.push(...origins),
+    unapprove: (sites) => void jar.log.push(`unapprove ${sites}`),
+    reload: (sites) => void jar.log.push(`reload ${sites}`),
+    // Vector's own list of sites does this (browser-data.ts), which the test in the real Electron uses.
+    clear: async (sites) => {
+      for (const item of await jar.jar.get({})) {
+        const host = item.domain!.replace(/^\./, "")
+        if (sites.some((site) => host === site || host.endsWith(`.${site}`)))
+          await jar.jar.remove(`https://${host}${item.path}`, item.name)
+      }
+    },
+    cleared: () => seen.clears,
     record: { read: () => seen.record, write: (sites) => (seen.record = sites) },
     now: () => NOW,
     ...change,
@@ -104,7 +113,13 @@ describe("importing", () => {
   test("each site is set to ask before one cookie is written", async () => {
     const made = await setup([{ host: "github.com", value: "secret-a" }])
     await run(made, "github.com")
-    expect(made.jar.log).toEqual(["ask github.com", "set github.com", "flush"])
+    expect(made.jar.log).toEqual([
+      "ask github.com",
+      "unapprove github.com",
+      "set github.com",
+      "flush",
+      "reload github.com",
+    ])
   })
 
   test("nothing is written when a site cannot be set to ask", async () => {
@@ -125,16 +140,30 @@ describe("importing", () => {
   })
 })
 
-test("a site whose name others share takes nothing of theirs", async () => {
+test("a name others share is no site to pick, and each site under it is its own", async () => {
   const made = await setup([
     { host: "github.io", value: "secret-a" },
     { host: "somebody.github.io", value: "secret-b" },
   ])
-  await made.jar.jar.set({ url: "https://somebody.github.io/", name: "own", value: "kept", path: "/" })
-  await run(made, "github.io")
-  expect(made.jar.values()).toEqual({ "github.io session": "secret-a", "somebody.github.io own": "kept" })
+  await made.jar.jar.set({ url: "https://other.github.io/", name: "own", value: "kept", path: "/" })
+  expect(await made.signins.listSites("Default")).toMatchObject({ sites: [{ site: "somebody.github.io" }] })
+  expect(await run(made, "github.io")).toEqual({ ok: false, reason: "failed" })
+  await run(made, "somebody.github.io")
+  expect(made.jar.values()).toEqual({ "somebody.github.io session": "secret-b", "other.github.io own": "kept" })
   await made.signins.removeImported()
-  expect(made.jar.values()).toEqual({ "somebody.github.io own": "kept" })
+  expect(made.jar.values()).toEqual({ "other.github.io own": "kept" })
+})
+
+test("an address no site has does not stop the others", async () => {
+  const made = await setup([
+    { host: "[2001:db8::1]", value: "secret-a" },
+    { host: "192.0.2.7", value: "secret-b" },
+    { host: "github.com", value: "secret-c" },
+  ])
+  const listed = await made.signins.listSites("Default")
+  const sites = listed.ok ? listed.sites.map((item) => item.site) : []
+  expect(sites).toEqual(["192.0.2.7", "github.com"])
+  expect(await run(made, ...sites)).toMatchObject({ ok: true, sites: [{ ok: true }, { ok: true }] })
 })
 
 describe("one site failing leaves the others", () => {
@@ -219,6 +248,18 @@ describe("what stops an import", () => {
     expect(made.seen.questions).toBe(0)
   })
 
+  test("Clear browsing data while macOS still asks", async () => {
+    const question = Promise.withResolvers<string>()
+    const made = await setup([{ host: "github.com", value: "secret-a" }], { password: () => question.promise })
+    const waiting = run(made, "github.com")
+    made.seen.clears++
+    question.resolve(PASSWORD)
+    expect(await waiting).toEqual({ ok: false, reason: "cleared" })
+    expect(made.jar.values()).toEqual({})
+    expect(made.seen.record).toEqual([])
+    expect(await run(made, "github.com")).toMatchObject({ ok: true })
+  })
+
   test("a second one while macOS still asks", async () => {
     const question = Promise.withResolvers<string>()
     const made = await setup([{ host: "github.com", value: "secret-a" }], { password: () => question.promise })
@@ -231,7 +272,7 @@ describe("what stops an import", () => {
 })
 
 describe("removing", () => {
-  test("signs out of the imported sites only, and closes the pages that could write back", async () => {
+  test("signs out of the imported sites only", async () => {
     const made = await setup([
       { host: ".github.com", value: "secret-a" },
       { host: "gist.github.com", value: "secret-c" },
@@ -241,8 +282,7 @@ describe("removing", () => {
     await run(made, "github.com", "vercel.com")
     expect(await made.signins.removeImported()).toEqual({ ok: true, removed: 2 })
     expect(made.jar.values()).toEqual({ "signed-in-by-hand.test own": "z" })
-    expect(made.seen).toMatchObject({ record: [], closed: 1 })
-    expect(made.seen.cleared).toContain("https://github.com")
+    expect(made.seen.record).toEqual([])
     expect(await made.signins.imported()).toEqual({ ok: true, sites: [] })
   })
 

@@ -88,6 +88,26 @@ describe("setting a site to ask", () => {
   })
 })
 
+test("hundreds of sites, on top of hundreds, take no time to speak of", () => {
+  const sites = Array.from({ length: 1000 }, (_, at) => `site${at}.test`)
+  const started = performance.now()
+  const first = after({ browser_external: "allow" }, sites)
+  const second = after({ ...first.permission }, ["github.com", ...sites])
+  expect(first.asks && second.asks).toBe(true)
+  // Held against every rule for every site, this took minutes.
+  expect(performance.now() - started).toBeLessThan(5_000)
+})
+
+test("rules that reach a site from outside its own name still count", () => {
+  for (const pattern of ["https://*hub.com", "https://*.com", "*://*", "https://github.???"]) {
+    const rules = Object.fromEntries(siteAddresses("github.com").map((address) => [address, "ask"]))
+    const permission = { browser_external: { "*": "ask", ...rules, [pattern]: "allow" } }
+    expect(allAsk({ permission }, ["github.com"])).toBe(false)
+  }
+  const denied = after({ browser_external: { "*": "allow", "https://*.com": "deny" } }, ["github.com"])
+  expect(denied.permission.browser_external!["https://github.com"]).toBe("deny")
+})
+
 describe("through the engine", () => {
   const state: { config: Config; takes: boolean; asked: (string | null)[] } = { config: {}, takes: true, asked: [] }
   const server = Bun.serve({
@@ -109,7 +129,7 @@ describe("through the engine", () => {
     state.config = { permission: "allow" }
     expect(await setToAsk(engine(), ["github.com"])).toBe(true)
     const signed = `Basic ${btoa("vector:made-up")}`
-    expect(state.asked).toEqual(["GET", "PATCH", "GET"].map((method) => `${method} /global/config ${signed}`))
+    expect(state.asked).toEqual(["PATCH", "PATCH", "GET"].map((method) => `${method} /global/config ${signed}`))
   })
 
   test("says so when a rule stays loose, and stops when the change is refused", async () => {

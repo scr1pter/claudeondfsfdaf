@@ -8,7 +8,7 @@ import { madeUpChrome, PASSWORD } from "../test/made-up-chrome"
 // Cookie encryption in the real Electron: the pinned one, and a copy with the fuse a release turns on. Linux only, with
 // Chromium's built-in key instead of a keyring and a display of its own, so no real profile, keychain or keyring is
 // ever opened. A real Mac also shows the Keychain's questions, which this cannot.
-const runs = process.platform === "linux" && Bun.which("xvfb-run") !== null
+const runs = process.platform === "linux" && Bun.which("xvfb-run") !== null && Bun.which("openssl") !== null
 
 type Shown = { read: Record<string, string>; stored: Record<string, { value: string; sealed: boolean }> }
 
@@ -47,6 +47,15 @@ describe.skipIf(!runs)("cookies across an update", () => {
       { cwd: path.dirname(import.meta.dir), stdout: "ignore", stderr: "pipe" },
     )
     if (!built.success) throw new Error(`The cookie checks did not bundle: ${built.stderr}`)
+    // For a server on this computer that stands in for the imported site, and gone with the folder.
+    const made = Bun.spawnSync(
+      [
+        ...["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"],
+        ...["-days", "2", "-subj", "/CN=made-up", "-keyout", "key.pem", "-out", "certificate.pem"],
+      ],
+      { cwd: place.root, stdout: "ignore", stderr: "pipe" },
+    )
+    if (!made.success) throw new Error(`The made-up site has no certificate: ${made.stderr}`)
   })
 
   afterAll(() => rm(place.root, { recursive: true, force: true }))
@@ -101,6 +110,7 @@ describe.skipIf(!runs)("cookies across an update", () => {
       Default: {
         cookies: [
           { host: ".github.com", name: "a", value: "made-up-secret-a", sameSite: 1, expires: expires * 1000 },
+          { host: ".github.com", name: "n", value: "made-up-secret-n", sameSite: 0, expires: expires * 1000 },
           { host: "github.com", name: "__Host-b", value: "made-up-secret-b", sameSite: 2, expires: expires * 1000 },
           { host: "gist.github.com", name: "c", value: "made-up-secret-c", path: "/a", sameSite: 0, expires: null },
           { host: "unknown.test", name: "d", value: "made-up-secret-d", prefix: "v20", expires: expires * 1000 },
@@ -113,6 +123,7 @@ describe.skipIf(!runs)("cookies across an update", () => {
           path.join(place.root, `import-${version}`),
           chrome.root,
           PASSWORD,
+          place.root,
         ]),
       ),
     ).finally(() => rm(chrome.home, { recursive: true, force: true }))
@@ -136,15 +147,22 @@ describe.skipIf(!runs)("cookies across an update", () => {
         expirationDate: expires,
       },
       { ...shared, name: "c", value: "made-up-secret-c", path: "/a", sameSite: "no_restriction", session: true },
+      { ...shared, name: "n", value: "made-up-secret-n", sameSite: "no_restriction" },
     ])
     expect(sealed).toMatchObject({
       asked: ["github.com"],
       clear: false,
       names: { ok: true, sites: ["github.com"] },
+      // The page that was open: signed in as before, then loaded again with the import.
+      before: ["/: before", "/script: before", "/: __Host-b a n", "/script: __Host-b a n"],
+      kept: "made-up-secret-a",
       removed: { ok: true, removed: 1 },
       left: [],
       scratch: false,
     })
+
+    // A page of another site gets the site signed out, and cannot change its sign-in.
+    expect(sealed.elsewhere.toSorted()).toEqual(["/frame: ", "/script: "])
 
     // A build that does not seal its cookies, such as a development one, takes none.
     expect(open.imported).toEqual({ ok: false, reason: "unsealed" })

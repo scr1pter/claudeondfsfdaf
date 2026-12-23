@@ -21,10 +21,12 @@ export function browserOrigin(rawUrl: string) {
   }
 }
 
-export function isAllowedBrowserNavigation(rawUrl: string, allowedExternalOrigins: ReadonlySet<string>) {
+/** `from` is the page that navigates: one that is open may go on to its own origin's pages, approved or not. */
+export function isAllowedBrowserNavigation(rawUrl: string, allowedExternalOrigins: ReadonlySet<string>, from?: string) {
   if (isLocalBrowserUrl(rawUrl)) return true
   const origin = browserOrigin(rawUrl)
-  return Boolean(origin && allowedExternalOrigins.has(origin))
+  if (!origin) return false
+  return allowedExternalOrigins.has(origin) || (from !== undefined && browserOrigin(from) === origin)
 }
 
 // Who is driving the controlled browser. Automation (the agent, or the Browser Agent

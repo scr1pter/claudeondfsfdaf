@@ -217,9 +217,9 @@ const reviewTokenColors = [
 
 const reviewTokenBase = reviewTokenColors.map((name) => `--vr-token${name.slice(1)}:var(${name});`).join("")
 
-function reviewTokenTint(amount: number, color: string) {
+export function reviewTokenTint(amount: number, color: string, space: "oklab" | "srgb" = "oklab") {
   return reviewTokenColors
-    .map((name) => `${name}:color-mix(in oklab,var(--vr-token${name.slice(1)}) ${amount}%,${color});`)
+    .map((name) => `${name}:color-mix(in ${space},var(--vr-token${name.slice(1)}) ${amount}%,${color});`)
     .join("")
 }
 
