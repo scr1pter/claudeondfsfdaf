@@ -545,7 +545,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("hosted-live-view", (_event, input: unknown) => hosted.liveView(input))
   handle("hosted-files", (_event, input: unknown) => hosted.files(input))
   handle("hosted-open", (_event, input: unknown) => hosted.open(input))
-  handle("help-assistant-ask", (_event, input: HelpInput) => askHelpAssistant(input))
+  handle("help-assistant-ask", (_event, input: HelpInput) =>
+    askHelpAssistant(input, () => zdrHold(deps.awaitInitialization)),
+  )
   handle("agent-teams-list", (_event, scope?: { sourcePath?: string; parentSessionId?: string }) =>
     listAgentTeams(scope),
   )

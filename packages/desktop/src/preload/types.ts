@@ -935,7 +935,7 @@ export type ElectronAPI = {
   askHelpAssistant: (input: {
     messages: { role: "user" | "assistant"; content: string }[]
     context: string
-  }) => Promise<{ reply?: string; error?: string }>
+  }) => Promise<{ reply?: string; error?: string; held?: boolean }>
   agentTeams: AgentTeamsAPI
   convertHeic: (bytes: Uint8Array) => Promise<{ data: Uint8Array; mime: string } | { error: string }>
   runtime: RuntimeAPI

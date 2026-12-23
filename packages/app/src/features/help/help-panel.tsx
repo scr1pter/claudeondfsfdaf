@@ -29,8 +29,13 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
     setBusy(true)
     // Ground every question in the same documentation the Docs tab renders,
     // so the assistant cannot describe a control the user cannot look up.
-    const result = await askAssistant(next, helpContextFor(trimmed), zdr.status())
+    const result = await askAssistant(next, helpContextFor(trimmed), zdr.holdNow)
     setBusy(false)
+    // A held question goes back to the box: left among the turns, the next question would send it along.
+    if (result.held) {
+      setTurns((items) => items.slice(0, -1))
+      setDraft((value) => value || trimmed)
+    }
     if (!result.reply) {
       setError(result.error ?? "The help assistant returned nothing.")
       return

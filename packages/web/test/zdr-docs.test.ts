@@ -31,6 +31,7 @@ test("the zero data retention page says what Vector checks, cannot verify and do
   expect(page).toContain(
     "The model's reply stays here: vectordev.ai gets only the outcome, the number of files changed and the pull request link.",
   )
+  expect(page).toContain("so it is off while zero data retention is on, and until Vector can tell whether it is.")
   expect(page).toContain(
     "If you never turned zero data retention on on this computer, a config file Vector cannot read leaves it off.",
   )
