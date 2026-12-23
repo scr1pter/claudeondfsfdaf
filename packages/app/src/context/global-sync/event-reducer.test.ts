@@ -305,11 +305,9 @@ describe("applyDirectoryEvent", () => {
     expect(store.session_status.ses_1).toBeUndefined()
   })
 
-  test("counts an archived root session out when the list already dropped it", () => {
-    // Archive in the session menu takes the row out of the list itself, and the engine's event can come after that. The
-    // session sorted last then, so there is no other session at its place in the list.
+  test("counts a session out once when it left the list before the event that archived it", () => {
+    // The Archive action takes the newest session, the last of the list, off it as soon as the engine answers.
     const [store, setStore] = createStore(baseState({ session: [rootSession({ id: "ses_1" })], sessionTotal: 2 }))
-
     applyDirectoryEvent({
       event: { type: "session.updated", properties: { info: rootSession({ id: "ses_2", archived: 10 }) } },
       store,
@@ -318,7 +316,6 @@ describe("applyDirectoryEvent", () => {
       directory: "/tmp",
       loadLsp() {},
     })
-
     expect(store.session.map((x) => x.id)).toEqual(["ses_1"])
     expect(store.sessionTotal).toBe(1)
   })
@@ -717,10 +714,11 @@ describe("applyDirectoryEvent", () => {
   })
 })
 
-// The engine publishes mcp.tools.changed when a server's connection closes, it stops answering, or its tools change.
-// The status the app shows has to be read again then, or a crashed server keeps showing Connected and its switch
-// disconnects it instead of connecting it.
-test("an MCP tools change reloads the directory's MCP status", () => {
+// The engine publishes mcp.tools.changed when a server is added, connected, disabled or removed, its connection closes,
+// it stops answering, or its tools change. The status the app shows has to be read again then, or a crashed server
+// keeps showing Connected and its switch disconnects it instead of connecting it, and so has the command list, or a
+// server added in the app never offers its prompts as slash commands.
+test("an MCP tools change reloads the directory's MCP status and its commands", () => {
   const [store, setStore] = createStore(baseState())
   const pushes: string[] = []
   const loads: string[] = []
@@ -732,8 +730,9 @@ test("an MCP tools change reloads the directory's MCP status", () => {
     directory: "/tmp",
     loadLsp: () => loads.push("lsp"),
     loadMcp: () => loads.push("mcp"),
+    loadCommands: () => loads.push("commands"),
   })
-  expect(loads).toEqual(["mcp"])
+  expect(loads).toEqual(["mcp", "commands"])
   expect(pushes).toEqual([])
 })
 

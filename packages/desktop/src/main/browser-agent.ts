@@ -6,6 +6,7 @@ import {
   chooseOptions,
   clickElement,
   clickPoint,
+  drawn,
   fieldValue,
   focusField,
   focusedCredential,
@@ -50,6 +51,18 @@ import type {
 import { redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
+import {
+  addIssue,
+  consoleIssue,
+  errorReport,
+  issueLog,
+  newDocument,
+  requestIssue,
+  tellIssues,
+  type IssueLog,
+} from "./preview-issues"
+import { startPicking, type Key, type PickSession } from "./preview-picker"
 
 type BrowserAgentLog = { level: string; message: string; location?: string }
 type BrowserAgentActionLog = { label: string; ok: boolean; error?: string; result?: unknown; at: string }
@@ -84,6 +97,10 @@ export type BrowserTab = {
   chooser: boolean
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
   private?: boolean
+  /** Whether the page is told it is shown and focused while no Preview shows it (ensureDrawn). */
+  emulated: boolean
+  /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
+  issues: IssueLog
 }
 
 export type BrowserContext = {
@@ -115,6 +132,10 @@ export type BrowserContext = {
   userTabs: number
   /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
   judged?: string
+  /** The user is picking an element in the Preview (preview-picker.ts). */
+  picking?: PickSession
+  /** The keys that start picking, watched for while the page has the keyboard. */
+  pickKeys?: readonly PreviewReport.Keys[]
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
@@ -124,7 +145,8 @@ type Turn = { context: BrowserContext; user: boolean; agent: boolean; userTabs: 
 // the user always watches the same live page the agent is acting on and can
 // take over with normal mouse/keyboard input at any time. A page no Preview
 // shows (Preview closed, or another of a context's tabs) waits in one hidden
-// park window at a real size, so it lays out, paints and can be captured.
+// park window at a real size, so it lays out as it would on screen; a command
+// that needs it drawn has the browser draw it there (ensureDrawn).
 let attaching: Promise<void> | undefined
 const contexts = new Map<string, BrowserContext>()
 const contextStorage = new AsyncLocalStorage<Turn>()
@@ -185,6 +207,8 @@ export const PAGE_PRIVATE =
 const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", "closeBrowser", "detach", "setBounds", "setVisible"])
 // Commands that start no browser for a context that has none.
 const PASSIVE_COMMANDS = new Set(["setShared", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
+// Commands that send the page real input, scroll it or take its picture, which work only on a page the browser draws.
+const DRAWN_COMMANDS = new Set(["click", "clickRef", "hover", "type", "typeRef", "press", "scroll", "takeScreenshot"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
 const NO_PAGE_COMMANDS = new Set([...PASSIVE_COMMANDS, "openTab", "switchTab", "closeTab", "readLogs"])
 // Commands after which Vector waits for the page to settle (settled in the report), unless the caller says not to.
@@ -317,6 +341,7 @@ export function setWindowVisible(
     const tab = activeTab(context)
     if (context.hostWindow !== window || !tab || tab.window !== window || tab.view.webContents.isDestroyed()) continue
     if (!visible && tab.view.getVisible()) {
+      context.picking?.stop("user")
       tab.view.setVisible(false)
       context.covered = true
     }
@@ -356,8 +381,10 @@ function hardenSession(partition: Electron.Session) {
       started: Date.now(),
     }
     // A new page load ends what the page it leaves had on its way.
-    if (details.resourceType === "mainFrame") tab.inflight = new Map([[details.id, entry]])
-    else tab.inflight.set(details.id, entry)
+    if (details.resourceType === "mainFrame") {
+      tab.inflight = new Map([[details.id, entry]])
+      tab.issues.request = details.id
+    } else tab.inflight.set(details.id, entry)
   })
   partition.webRequest.onCompleted((details) =>
     finishRequest(details, { status: details.statusCode, bytes: declaredBytes(details.responseHeaders) }),
@@ -374,12 +401,25 @@ function finishRequest(
   const known = requestStarts.get(details.id)
   const start = known ?? { order: ++requestCount.value, started: Date.now() }
   requestStarts.delete(details.id)
-  const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
-  if (!tab) return
+  const found = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)
+  if (!found) return
+  const tab = found.tab
   const started = tab.inflight.get(details.id)
   tab.inflight.delete(details.id)
   // Sent while the page was private and answered after the user shared it again: still not for the agent.
   if (known?.private && !tab.private) return
+  const issue = noteIssue(
+    found.context,
+    tab,
+    // How it ended is in the outcome alone: Electron's details of an answered request have an error too, "net::OK".
+    requestIssue({
+      method: details.method,
+      url: details.url,
+      ...outcome,
+      ...(started ? { durationMs: Date.now() - started.started } : {}),
+    }),
+  )
+  if (issue && details.resourceType === "mainFrame") tab.issues.document = { request: details.id, issue }
   const request: BrowserAgentRequest = {
     ...(started?.request ?? {
       method: details.method,
@@ -566,6 +606,103 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context)) {
   context.hostWindow.webContents.send("browser-agent-page-event", payload)
 }
 
+// Preview's own events (preview-report.ts), sent only to the window whose Preview shows this browser.
+function tellPreview(context: BrowserContext, event: Parameters<Parameters<typeof startPicking>[0]["tell"]>[0]) {
+  const window = context.hostWindow
+  if (!window || window.isDestroyed()) return
+  window.webContents.send("preview-inspect-event", { contextId: context.id, ...event })
+}
+
+function tellPreviewIssues(context: BrowserContext, tab = activeTab(context)) {
+  if (tab?.id === context.active) tellPreview(context, { type: "issues", issues: tab?.issues.issues ?? [] })
+}
+
+// A page the user keeps private lists none: a listed error can go into a message.
+function noteIssue(context: BrowserContext, tab: BrowserTab, issue: Parameters<typeof addIssue>[1] | undefined) {
+  if (!issue || tab.private) return undefined
+  tellIssues(tab.issues, () => tellPreviewIssues(context, tab))
+  return addIssue(tab.issues, issue)
+}
+
+/**
+ * What Preview's panel asks of the page it shows: picking an element, and the page's errors. The user's own, from the
+ * panel's IPC alone: the engine's bridge cannot reach it, and a window gets only the page its own Preview shows.
+ */
+export async function runPreviewInspect(
+  event: IpcMainInvokeEvent,
+  input: PreviewReport.Input,
+): Promise<PreviewReport.Result> {
+  const context = contexts.get(input.contextId)
+  const window = BrowserWindow.fromWebContents(event.sender)
+  const tab = context && activeTab(context)
+  if (!context || !window || context.hostWindow !== window) return { ok: false, reason: "closed" }
+  if (input.command === "stopPick") {
+    context.picking?.stop("user")
+    return { ok: true }
+  }
+  if (input.command === "shortcut") {
+    context.pickKeys = input.keys
+    return { ok: true }
+  }
+  if (!tab || tab.view.webContents.isDestroyed()) return { ok: false, reason: "closed" }
+  if (input.command === "issues" || input.command === "clearIssues") {
+    if (input.command === "clearIssues") tab.issues.issues = []
+    tellPreviewIssues(context)
+    return { ok: true }
+  }
+  // Whatever the panel shows by now: nothing of a private page goes into a message, which the agent reads.
+  if (tab.private) return { ok: false, reason: "private" }
+  if (input.command === "report") {
+    const issues = tab.issues.issues.filter((issue) => input.ids.includes(issue.id))
+    if (issues.length === 0) return { ok: false, reason: "failed" }
+    return { ok: true, text: errorReport(tab.view.webContents.getURL(), issues) }
+  }
+  if (context.picking) return { ok: await context.picking.ready, reason: "failed" }
+  if (context.intent.driving > 0) return { ok: false, reason: "agent" }
+  const contents = tab.view.webContents
+  const inPage = contents.isFocused()
+  context.picking = startPicking({
+    contents,
+    root: input.root,
+    origin: () => {
+      const shown = window.getContentBounds()
+      const page = tab.view.getBounds()
+      return { x: shown.x + page.x, y: shown.y + page.y }
+    },
+    tell: (told) => tellPreview(context, told),
+    ended: (reason) => {
+      context.picking = undefined
+      tellPreview(context, { type: "stopped", reason })
+      // The keyboard goes back to where it was; a picked element is in the message, so there it goes to the app.
+      if (!window.isDestroyed() && (reason === "picked" || !inPage)) window.webContents.focus()
+    },
+  })
+  const ready = context.picking.ready
+  contents.focus()
+  return (await ready) ? { ok: true } : { ok: false, reason: "failed" }
+}
+
+// A key pressed on the page in Preview: the one that starts picking, or one that picking uses.
+function previewKey(
+  context: BrowserContext,
+  event: { preventDefault(): void },
+  input: Key & { isAutoRepeat: boolean },
+) {
+  // The agent's own key presses come this way too, and are never the user's.
+  const agent = context.intent.driving > 0 || Date.now() < context.intent.drivenUntil
+  const starts = context.pickKeys?.some(
+    (keys) =>
+      keys.key.toLowerCase() === input.key.toLowerCase() &&
+      keys.ctrl === input.control &&
+      keys.meta === input.meta &&
+      keys.shift === input.shift &&
+      keys.alt === input.alt,
+  )
+  if (agent || !starts || !context.hostWindow) return context.picking?.key(event, input)
+  event.preventDefault()
+  if (input.type === "keyDown" && !input.isAutoRepeat) tellPreview(context, { type: "shortcut" })
+}
+
 function wireTab(context: BrowserContext, tab: BrowserTab) {
   const contents = tab.view.webContents
   const blockNavigation = (url: string) => {
@@ -586,7 +723,12 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     context.allowedExternalOrigins.add(origin)
     return true
   }
-  contents.on("input-event", (_event, input) => recordPageInput(context.intent, input.type, Date.now()))
+  // What the user presses to pick an element never reaches the page, so it is no gesture on it either.
+  contents.on("input-event", (_event, input) => {
+    if (!context.picking) recordPageInput(context.intent, input.type, Date.now())
+  })
+  contents.on("before-mouse-event", (event, input) => context.picking?.mouse(event, input))
+  contents.on("before-input-event", (event, input) => previewKey(context, event, input))
   // A popup or a link to a new tab the agent opens comes up in a tab of its own, which is then the one shown and
   // driven; with every tab open, it loads in place. One the user opens with their own click in Preview, which has no
   // tabs to switch between, loads in place too, so Back returns to their page. No window of its own ever opens.
@@ -624,6 +766,8 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     tab.networkErrors = []
     tab.navigations += 1
     tab.title = contents.getTitle()
+    newDocument(tab.issues, contents.getURL())
+    tellPreviewIssues(context, tab)
     emitPageEvent(context, tab)
   })
   contents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
@@ -638,6 +782,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   })
   contents.on("dom-ready", () => {
     void contents.executeJavaScript(PAGE_ISSUE_HOOK, true).catch(() => undefined)
+    context.picking?.loaded()
   })
   // A page that asks before it is left is left: nobody is there to answer, and the command leaving it would wait.
   contents.on("will-prevent-unload", (event) => {
@@ -657,12 +802,23 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
         location: event.sourceId ? redactText(`${event.sourceId}:${event.lineNumber}`) : undefined,
       },
     ].slice(-CONSOLE_KEPT)
+    if (event.level === "error")
+      noteIssue(context, tab, consoleIssue({ message: event.message, source: event.sourceId, line: event.lineNumber }))
   })
   contents.on("render-process-gone", (_event, details) => {
     tab.pageErrors = [...tab.pageErrors, `Renderer stopped: ${details.reason}`].slice(-40)
+    if (details.reason !== "clean-exit") noteIssue(context, tab, consoleIssue({ message: "The page crashed" }))
   })
-  contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+  contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3) return
+    // A page that did not load took the place of the one before it, with that one's errors.
+    if (isMainFrame) newDocument(tab.issues, validatedURL)
+    const failure = requestIssue({ method: "GET", url: validatedURL, error: errorDescription || `error ${errorCode}` })
+    const known = tab.issues.issues.some(
+      (issue) => issue.kind === "request" && failure?.kind === "request" && issue.url === failure.url,
+    )
+    noteIssue(context, tab, known ? undefined : failure)
+    if (known) tellPreviewIssues(context, tab)
     tab.networkErrors = [
       ...tab.networkErrors,
       { url: redactText(validatedURL), status: errorCode, error: redactText(errorDescription) },
@@ -773,8 +929,33 @@ function place(context: BrowserContext) {
     }
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
+    // In the Preview the page is on screen, and hears the truth about its focus again.
+    if (shown && tab.emulated) void emulateShown(tab, false)
   })
   releasePark()
+}
+
+// Tells a page it is shown and focused, whatever the window that holds it (DevTools focus emulation, as research
+// browsers use), which has the browser draw it.
+async function emulateShown(tab: BrowserTab, enabled: boolean) {
+  tab.emulated = enabled
+  await tab.view.webContents.debugger
+    .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
+    .catch(() => undefined)
+}
+
+/**
+ * Has the browser draw the active page before a command that needs it drawn. A window that never showed, as the park
+ * window, need not be drawn (on Linux it is not), nor are the pages in it, so a page there is told it is shown. Input or
+ * a capture that would still not reach the page is refused, so no command reports what did not happen.
+ */
+async function ensureDrawn() {
+  const tab = activeTab(currentContext())
+  if (!tab || !tab.view.webContents.getURL()) return
+  if ((await runPageScript<boolean>(drawn, DRAWN_WAIT_MS)) !== false) return
+  if (tab.chooser) await emulateShown(tab, true)
+  if (tab.chooser && (await runPageScript<boolean>(drawn, DRAWN_WAIT_MS)) !== false) return
+  throw new Error(UNDRAWN)
 }
 
 function viewport(context: BrowserContext) {
@@ -815,6 +996,7 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
     context.covered = coveredWindows.has(win)
     place(context)
     // The Preview learns the page it now shows, which may have opened while no Preview was there.
+    tellPreviewIssues(context)
     emitPageEvent(context)
   })()
   try {
@@ -844,6 +1026,8 @@ function createTab(context: BrowserContext) {
     dialogs: [],
     navigations: 0,
     chooser: false,
+    emulated: false,
+    issues: issueLog(),
   }
   context.nextTab += 1
   context.tabs = [...context.tabs, tab]
@@ -875,6 +1059,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
   contents.once("destroyed", () => void release())
   tools.on("detach", () => {
     tab.chooser = false
+    tab.emulated = false
   })
   tools.on("message", (_event, method, params) => {
     // With the Page domain on, a dialog can wait for the debugger to answer it: answered as disableDialogs answers it
@@ -909,9 +1094,13 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
 
 // Makes a tab the one commands act on and the Preview shows, and tells the Preview.
 function activate(context: BrowserContext, tab: BrowserTab) {
-  if (context.active !== tab.id) countUserTab(context)
+  if (context.active !== tab.id) {
+    countUserTab(context)
+    context.picking?.stop("closed")
+  }
   context.active = tab.id
   place(context)
+  tellPreviewIssues(context)
   emitPageEvent(context)
 }
 
@@ -919,6 +1108,7 @@ function activate(context: BrowserContext, tab: BrowserTab) {
 function removeTab(context: BrowserContext, tab: BrowserTab) {
   const index = context.tabs.indexOf(tab)
   if (index === -1) return
+  if (context.active === tab.id) context.picking?.stop("closed")
   context.tabs = context.tabs.filter((item) => item !== tab)
   dropTab(tab)
   if (context.active === tab.id) {
@@ -926,6 +1116,7 @@ function removeTab(context: BrowserContext, tab: BrowserTab) {
     context.active = context.tabs[Math.max(0, index - 1)]?.id
   }
   place(context)
+  tellPreviewIssues(context)
   emitPageEvent(context)
 }
 
@@ -981,6 +1172,7 @@ function detachView(event: IpcMainInvokeEvent | undefined) {
 }
 
 function letGo(context: BrowserContext) {
+  context.picking?.stop("closed")
   context.hostWindow = undefined
   context.covered = false
   place(context)
@@ -1009,6 +1201,7 @@ async function closeBrowser() {
 }
 
 function destroyContext(context: BrowserContext) {
+  context.picking?.stop("closed")
   const tabs = context.tabs
   context.tabs = []
   context.active = undefined
@@ -1051,6 +1244,7 @@ function setShared(tabId: string | undefined, shared: boolean) {
   if (!tab) return
   // The list of what was done names the page, and the agent may not have read it yet.
   if (!shared) context.actionTimeline = []
+  if (!shared && tab.id === context.active) context.picking?.stop("private")
   if (tab.private && shared) {
     tab.consoleLogs = []
     tab.pageErrors = []
@@ -1061,7 +1255,13 @@ function setShared(tabId: string | undefined, shared: boolean) {
     void drainInjectedIssues(tab)
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.navigationHistory.clear()
   }
+  // Preview's own errors go either way: what is listed can be sent.
+  if (!!tab.private === shared) {
+    tab.issues.issues = []
+    tab.issues.document = undefined
+  }
   tab.private = !shared
+  tellPreviewIssues(context, tab)
   emitPageEvent(context)
 }
 
@@ -1140,6 +1340,9 @@ export async function closeTab(tabId: string | undefined) {
 const CHOOSER_COMMANDS = new Set(["click", "clickRef", "type", "typeRef", "press", "selectOption"])
 const CHOOSER_UNHELD =
   "Vector did not act on this page: it cannot keep the page from opening a file picker here, because the browser's debugger did not attach. Close any developer tools open on it, or open the page again."
+const DRAWN_WAIT_MS = 1_000
+export const UNDRAWN =
+  "Vector did not act on this page: the browser is not drawing it, so a click, a key, a scroll or a screenshot would not reach it. Open the page again, or use handoff so the user can open it in Preview."
 const CHOOSER_DROPPED =
   "The page tried to open a file picker. Vector never opens one in a page; hand that step to the user."
 
@@ -1859,7 +2062,10 @@ export async function runBrowserAgent(
   const run = async () => {
     started.tab = activeTab(context)
     if (user && DRIVING_COMMANDS.has(command)) context.intent.userInputAt = Date.now()
-    if (!user && DRIVING_COMMANDS.has(command)) automation.begin()
+    if (!user && DRIVING_COMMANDS.has(command)) {
+      automation.begin()
+      context.picking?.stop("agent")
+    }
     try {
       return await contextStorage.run({ context, user, agent, userTabs: context.userTabs, tab: started.tab }, () => runBrowserAgentInContext(event, input))
     } finally {
@@ -1957,6 +2163,8 @@ async function runBrowserAgentInContext(
       return { ...stoppedReport(), browserStatus: "running", tabs: tabList(context), activeTab: context.active }
     }
     if (!NO_PAGE_COMMANDS.has(command)) ensureBrowserView()
+    // Before the page is held to what the asks judged, as it takes the page a few frames.
+    if (DRAWN_COMMANDS.has(command)) await ensureDrawn()
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)

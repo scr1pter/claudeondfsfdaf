@@ -17,8 +17,9 @@ import { useLayout } from "@/context/layout"
 import { useSettings } from "@/context/settings"
 import { useTerminal } from "@/context/terminal"
 import { useSDK } from "@/context/sdk"
+import { TerminalFailureBar } from "@/features/terminal-failure/terminal-failure-bar"
 import { terminalTabLabel } from "@/pages/session/terminal-label"
-import { createSizing, createTerminalReveal, focusTerminalById } from "@/pages/session/helpers"
+import { createSizing, createTerminalReveal, focusTerminalById, renamingTerminal } from "@/pages/session/helpers"
 import { getTerminalHandoff, setTerminalHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
 
@@ -312,7 +313,7 @@ export function TerminalPanel() {
                           <div id={`terminal-wrapper-${id}`} class="absolute inset-0">
                             <Terminal
                               pty={pty()}
-                              autoFocus={opened() && quiet() !== id}
+                              autoFocus={opened() && quiet() !== id && !renamingTerminal()}
                               readOnly={pty().exitCode !== undefined || pty().gone === true}
                               onConnect={() => {
                                 // A finished agent tab replays and closes. Its stored screen stays, since its PTY
@@ -336,6 +337,7 @@ export function TerminalPanel() {
                   }}
                 </Show>
               </div>
+              <TerminalFailureBar />
             </div>
             <DragOverlay>
               <Show when={store.activeDraggable} keyed>

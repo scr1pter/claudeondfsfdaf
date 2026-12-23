@@ -310,6 +310,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector abrió la página de inicio de sesión en tu navegador. Después de aprobar, el navegador irá a una página que no carga, porque el motor de Vector se ejecuta en otro equipo. Copia la dirección completa de esa página desde la barra de direcciones y pégala aquí.",
   "mcp.signIn.field": "Dirección de la página que no cargó",
+  "mcp.signIn.noBrowser":
+    "Vector no pudo abrir un navegador. Abre este enlace en este equipo para iniciar sesión: {{url}}",
+  "mcp.signIn.open": "Abrir la página de inicio de sesión",
   "mcp.signIn.openAgain": "Abrir de nuevo la página de inicio de sesión",
   "mcp.signIn.finish": "Terminar el inicio de sesión",
   "mcp.signIn.problem.invalid":

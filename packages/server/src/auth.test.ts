@@ -271,6 +271,7 @@ describe("server authentication", () => {
         ["GET", `${base}/:ptyID`],
         ["PUT", `${base}/:ptyID`],
         ["DELETE", `${base}/:ptyID`],
+        ["GET", `${base}/:ptyID/failure`],
         ["GET", `${base}/:ptyID/connect-token`],
         ["POST", `${base}/:ptyID/connect-token`],
         ["GET", `${base}/:ptyID/connect`],
@@ -341,6 +342,9 @@ describe("server authentication", () => {
     expect(ServerAuth.isOwnerOnlyRoute("POST", "/vcs/commit")).toBe(true)
     expect(ServerAuth.isOwnerOnlyRoute("POST", "/vcs/switch")).toBe(true)
     expect(ServerAuth.isOwnerOnlyRoute("POST", "/vcs/apply")).toBe(false)
+    // Undoing a block of a change follows writing a file, which a guest may do inside its workspace.
+    for (const route of ["/file/write", "/file/undo", "/file/undo/restore"])
+      expect(ServerAuth.isOwnerOnlyRoute("POST", route)).toBe(false)
     expect(ServerAuth.isOwnerOnlyRoute("GET", "/vcs/status")).toBe(false)
     // A guest still prompts, reads its own pending requests and answers its own questions.
     expect(ServerAuth.isOwnerOnlyRoute("POST", "/session/:sessionID/message")).toBe(false)

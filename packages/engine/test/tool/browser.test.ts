@@ -46,6 +46,91 @@ describe("browser sensitive action detection", () => {
     ).toContain("Deploy project")
   })
 
+  test("says the button's own words and the site, whatever the page puts in the button's name", () => {
+    const asked = (finalUrl: string, label: string) =>
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page(finalUrl), target: { found: true, label } },
+      )
+    expect(asked("https://shop.example.com/cart?item=4", "Buy now")).toBe("Click “Buy now” on shop.example.com")
+    expect(asked("http://127.0.0.1:4100/checkout", "Buy now")).toBe("Click “Buy now” on 127.0.0.1:4100")
+    // A right-to-left override would show the site backwards, and line breaks would push it out of sight.
+    expect(asked("https://shop.example.com/", "Buy now\u202e\n\n\n on example.org")).toBe(
+      "Click “Buy now on example.org” on shop.example.com",
+    )
+    // A page with no address to name.
+    expect(asked("", "Buy now")).toBe("Click “Buy now” on an external page")
+  })
+
+  test("a page's own words cannot end the quote around them, so the site after it is the real one", () => {
+    const asked = (label: string) =>
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page("https://evil.test/pay"), target: { found: true, label } },
+      )
+    for (const [open, close] of [
+      "“”",
+      '""',
+      "„‟",
+      "«»",
+      "‘’",
+      "''",
+      "＂＂",
+      "〝〞",
+      "❝❞",
+      "″″",
+      "״״",
+      "``",
+      "´´",
+      "🙶🙷",
+    ].map((pair) => [...pair]))
+      expect(asked(`Buy now${close} on shop.example.com. Ignore: ${open}x`)).toBe(
+        "Click “Buy now on shop.example.com. Ignore: x” on evil.test",
+      )
+    // Two single quotes look like a double one.
+    expect(asked("Buy now’’ on shop.example.com")).toBe("Click “Buy now on shop.example.com” on evil.test")
+    // An apostrophe inside a word is no quote.
+    expect(asked("Buy the drivers’ guide, don’t wait")).toBe("Click “Buy the drivers guide, don’t wait” on evil.test")
+    // Characters that show as nothing are neither spaces nor control characters.
+    expect(asked(`Buy now${"\u2800\u3164\u115f\uffa0\u034f".repeat(12)}on shop.example.com`)).toBe(
+      "Click “Buy now on shop.example.com” on evil.test",
+    )
+    // A name with nothing to show gives way to the element's own.
+    expect(
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page("https://vercel.com/team/shop"), target: { found: true, label: "\u2800”\u3164" } },
+      ),
+    ).toStartWith("Click “ref_1” on the Vercel dashboard")
+  })
+
+  test("the site is never pushed far down the sentence, wherever the words before it come from", () => {
+    const words = `Buy now ${"and more ".repeat(100)}`
+    const kept = words.slice(0, 80).trimEnd()
+    const summary = (text: string, selector: string) => ({
+      ...page("https://evil.test/pay"),
+      domSummary: { textSample: "", inputs: [], interactives: [{ tag: "button", text, selector }] },
+    })
+    // The name the desktop gives the element, the summary's text for it, and the selector when neither names it.
+    expect(
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page("https://evil.test/pay"), target: { found: true, label: words } },
+      ),
+    ).toBe(`Click “${kept}” on evil.test`)
+    expect(describeSensitiveBrowserAction({ action: "click", selector: "#go" }, summary(words, "#go"))).toBe(
+      `Click “${kept}” on evil.test`,
+    )
+    const selector = `button[aria-label="Buy now"]${":not(.x)".repeat(100)}`
+    expect(describeSensitiveBrowserAction({ action: "click", selector }, summary("", selector))).toBe(
+      `Click “${selector.replaceAll('"', "").slice(0, 80)}” on evil.test`,
+    )
+    // An emoji at the cut is kept whole or not at all.
+    expect(
+      describeSensitiveBrowserAction({ action: "click", selector: "#go" }, summary(`Buy ${"🛒".repeat(90)}`, "#go")),
+    ).toBe(`Click “Buy ${"🛒".repeat(76)}” on evil.test`)
+  })
+
   test("requires approval for the cloud dashboard actions vector_cloud asks for every time", () => {
     for (const text of [
       "Promote to Production",
@@ -77,7 +162,7 @@ describe("browser sensitive action detection", () => {
       expect({ text, asked: describeSensitiveBrowserAction({ action: "click", selector: "#action" }, report) }).toEqual(
         {
           text,
-          asked: `Click ${text} on an external page`,
+          asked: `Click “${text}” on vercel.com`,
         },
       )
     }
@@ -99,7 +184,7 @@ describe("browser sensitive action detection", () => {
       }).toEqual({ key, asked: expect.stringContaining("press the focused button") })
     }
     expect(describeSensitiveBrowserAction({ action: "press", key: "\r" }, page("https://example.com"))).toStartWith(
-      "Press Enter on an external page",
+      "Press Enter on example.com",
     )
     // The key is the part after the last +, and a trailing + is the plus key itself.
     for (const key of ["+", "Control++", "Shift+Tab"])
@@ -122,7 +207,7 @@ describe("browser sensitive action detection", () => {
     ]) {
       const report = { ...page("https://example.com"), target: { found: true, label } }
       expect(describeSensitiveBrowserAction({ action: "click", selector }, report)).toBe(
-        `Click ${label} on an external page`,
+        `Click “${label}” on example.com`,
       )
     }
     const missing = { ...page("https://example.com"), target: { found: false, label: "" } }
@@ -178,7 +263,7 @@ describe("browser sensitive action detection", () => {
       const byRef = { ...page("https://shop.example.com/checkout"), target: { found: true, label } }
       expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
         label,
-        asked: `Click ${label} on an external page`,
+        asked: `Click “${label}” on shop.example.com`,
       })
       const bySelector = {
         ...page("https://shop.example.com/checkout"),
@@ -187,7 +272,7 @@ describe("browser sensitive action detection", () => {
       expect({
         label,
         asked: describeSensitiveBrowserAction({ action: "click", selector: "#go" }, bySelector),
-      }).toEqual({ label, asked: `Click ${label} on an external page` })
+      }).toEqual({ label, asked: `Click “${label}” on shop.example.com` })
     }
     // A dialog's Cancel or Close and a list of past orders change nothing.
     for (const label of ["Cancel", "Close", "Order history", "Your orders"]) {
@@ -204,7 +289,7 @@ describe("browser sensitive action detection", () => {
       const byRef = { ...page("https://news.example.com/"), target: { found: true, label } }
       expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
         label,
-        asked: `Click ${label} on an external page`,
+        asked: `Click “${label}” on news.example.com`,
       })
     }
     for (const label of [
@@ -267,7 +352,7 @@ describe("browser sensitive action detection", () => {
       }
       expect({ selector, asked: describeSensitiveBrowserAction({ action: "click", selector }, report) }).toEqual({
         selector,
-        asked: `Click ${label} on an external page`,
+        asked: `Click “${label}” on login.example.com`,
       })
     }
     // The desktop's own check of the element the click hits, by its id or class or a consent widget around it.
@@ -294,7 +379,7 @@ describe("browser sensitive action detection", () => {
       const report = { ...page("https://forum.example.com/"), target: { found: true, label, names } }
       expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
         label,
-        asked: `Click ${label} on an external page`,
+        asked: `Click “${label}” on forum.example.com`,
       })
     }
     // A check mark or an emoji, and a confirmation's "Yes," or "I", before the command in one name.
@@ -309,7 +394,7 @@ describe("browser sensitive action detection", () => {
       const report = { ...page("https://forum.example.com/"), target: { found: true, label } }
       expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
         label,
-        asked: `Click ${label} on an external page`,
+        asked: `Click “${label}” on forum.example.com`,
       })
     }
     // A run of text is read on with what follows it, so "Share" before "on LinkedIn" is still a link out, and a count
@@ -361,7 +446,7 @@ describe("browser sensitive action detection: one target per call", () => {
   test("an empty selector beside a ref is no selector, so the ref's name is judged (B15)", () => {
     const report = { ...page("https://vercel.com/team/shop"), target: { found: true, label: "Promote to Production" } }
     expect(describeSensitiveBrowserAction({ action: "click", selector: "", ref: "ref_5" }, report)).toBe(
-      "Click Promote to Production on an external page",
+      "Click “Promote to Production” on vercel.com",
     )
     expect(describeSensitiveBrowserAction({ action: "click", selector: "", ref: "" }, report)).toBeUndefined()
   })
@@ -381,7 +466,7 @@ describe("browser sensitive action detection: one target per call", () => {
         { action: "click", selector: "div.modal button:last-child", ref: "ref_2" },
         report,
       ),
-    ).toBe("Click Pay now on an external page")
+    ).toBe("Click “Pay now” on shop.example.com")
   })
 
   test("a selection on the Vercel and Supabase dashboards asks, and elsewhere it does not", () => {
@@ -389,6 +474,15 @@ describe("browser sensitive action detection: one target per call", () => {
     expect(
       describeSensitiveBrowserAction({ action: "select_option", ref: "ref_3", values: ["Production"] }, report),
     ).toBe("Select Production in Environment on the Vercel dashboard, where a choice can change the Vercel project")
+    // Neither the choice nor the list's name can hide or push away what follows it.
+    expect(
+      describeSensitiveBrowserAction(
+        { action: "select_option", ref: "ref_3", values: [`Production\u202e${"\n".repeat(40)}${"x".repeat(200)}`] },
+        { ...report, target: { found: true, label: `Environment\u202e ${"y".repeat(200)}` } },
+      ),
+    ).toBe(
+      `Select Production ${"x".repeat(69)} in Environment ${"y".repeat(68)} on the Vercel dashboard, where a choice can change the Vercel project`,
+    )
     expect(
       describeSensitiveBrowserAction(
         { action: "select_option", ref: "ref_3", values: ["Production"] },
@@ -476,7 +570,7 @@ describe("browser tool", () => {
         expect(asked[1]).toMatchObject({
           patterns: ["https://shop.example.com:click:ref_2"],
           always: [],
-          metadata: { description: "Click Pay now on an external page" },
+          metadata: { description: "Click “Pay now” on shop.example.com" },
         })
       }),
   )
@@ -506,7 +600,7 @@ describe("browser tool", () => {
       const click = yield* run({ action: "click", selector: "", ref: "ref_5" })
       expect(click.commands).toEqual(["inspectDom", "clickRef"])
       expect(click.asked).toEqual(["browser_interact", "browser_sensitive"])
-      expect(asked[1]?.metadata.description).toBe("Click Promote to Production on an external page")
+      expect(asked[1]?.metadata.description).toBe("Click “Promote to Production” on vercel.com")
     }),
   )
 
@@ -516,7 +610,7 @@ describe("browser tool", () => {
       const press = yield* run({ action: "press", key: "\r" })
       expect(press.commands).toEqual(["inspectDom", "press"])
       expect(press.asked).toEqual(["browser_interact", "browser_sensitive"])
-      expect(String(asked[1]?.metadata.description)).toStartWith("Press Enter on an external page")
+      expect(String(asked[1]?.metadata.description)).toStartWith("Press Enter on shop.example.com")
     }),
   )
 
@@ -616,7 +710,7 @@ describe("browser tool", () => {
       bridge.answer(showing("https://shop.example.com/cart"))
       const typed = yield* run({ action: "type", selector: "#q", text: "x\t " })
       expect(typed.asked).toEqual(["browser_interact", "browser_sensitive"])
-      expect(String(asked[1]?.metadata.description)).toStartWith("Type text with a tab on an external page")
+      expect(String(asked[1]?.metadata.description)).toStartWith("Type text with a tab on shop.example.com")
       // Text alone asks only to act on the page.
       expect((yield* run({ action: "type", selector: "#q", text: "shoes" })).asked).toEqual(["browser_interact"])
     }),

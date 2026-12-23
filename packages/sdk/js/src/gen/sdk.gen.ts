@@ -222,6 +222,12 @@ import type {
   FileStatusData,
   FileStatusErrors,
   FileStatusResponses,
+  FileUndoData,
+  FileUndoErrors,
+  FileUndoResponses,
+  FileUndoRestoreData,
+  FileUndoRestoreErrors,
+  FileUndoRestoreResponses,
   FileWriteData,
   FileWriteErrors,
   FileWriteResponses,
@@ -576,6 +582,9 @@ import type {
   PtyCreateData,
   PtyCreateErrors,
   PtyCreateResponses,
+  PtyFailureData,
+  PtyFailureErrors,
+  PtyFailureResponses,
   PtyGetData,
   PtyGetErrors,
   PtyGetResponses,
@@ -666,6 +675,9 @@ import type {
   SessionCommandData,
   SessionCommandErrors,
   SessionCommandResponses,
+  SessionContextData,
+  SessionContextErrors,
+  SessionContextResponses,
   SessionCreateData,
   SessionCreateErrors,
   SessionCreateResponses,
@@ -885,6 +897,9 @@ import type {
   V2PtyCreateData,
   V2PtyCreateErrors,
   V2PtyCreateResponses,
+  V2PtyFailureData,
+  V2PtyFailureErrors,
+  V2PtyFailureResponses,
   V2PtyGetData,
   V2PtyGetErrors,
   V2PtyGetResponses,
@@ -2511,6 +2526,38 @@ export class File extends HeyApiClient {
   }
 
   /**
+   * Undo a block of a change
+   *
+   * Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.
+   */
+  public undo<ThrowOnError extends boolean = false>(options?: Options<FileUndoData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<FileUndoResponses, FileUndoErrors, ThrowOnError>({
+      url: "/file/undo",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
+   * Put an undone block back
+   *
+   * Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.
+   */
+  public undoRestore<ThrowOnError extends boolean = false>(options?: Options<FileUndoRestoreData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<FileUndoRestoreResponses, FileUndoRestoreErrors, ThrowOnError>({
+      url: "/file/undo/restore",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
    * Get file status
    *
    * Get the git status of all files in the project.
@@ -2672,7 +2719,7 @@ export class Command extends HeyApiClient {
   /**
    * List commands
    *
-   * Get a list of all available commands in the Vector system.
+   * Get a list of all available commands in the Vector system. With a session ID, the owner also gets the prompts of the MCP servers added for that session alone.
    */
   public list<ThrowOnError extends boolean = false>(options?: Options<CommandListData, ThrowOnError>) {
     return (options?.client ?? this.client).get<CommandListResponses, CommandListErrors, ThrowOnError>({
@@ -2838,7 +2885,7 @@ export class Egress extends HeyApiClient {
   /**
    * List what Vector sent
    *
-   * The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.
+   * The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.
    */
   public list<ThrowOnError extends boolean = false>(options?: Options<LocalEgressListData, ThrowOnError>) {
     return (options?.client ?? this.client).get<LocalEgressListResponses, LocalEgressListErrors, ThrowOnError>({
@@ -2850,7 +2897,7 @@ export class Egress extends HeyApiClient {
   /**
    * Summarize what Vector sent
    *
-   * Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.
+   * While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.
    */
   public summary<ThrowOnError extends boolean = false>(options?: Options<LocalEgressSummaryData, ThrowOnError>) {
     return (options?.client ?? this.client).get<LocalEgressSummaryResponses, LocalEgressSummaryErrors, ThrowOnError>({
@@ -2874,7 +2921,7 @@ export class Egress extends HeyApiClient {
   /**
    * Add events to the network log
    *
-   * Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.
+   * Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.
    */
   public report<ThrowOnError extends boolean = false>(options?: Options<LocalEgressReportData, ThrowOnError>) {
     return (options?.client ?? this.client).post<LocalEgressReportResponses, LocalEgressReportErrors, ThrowOnError>({
@@ -3110,7 +3157,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Add MCP server
    *
-   * Dynamically add a new Model Context Protocol (MCP) server to the system.
+   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.
    */
   public add<ThrowOnError extends boolean = false>(options?: Options<McpAddData, ThrowOnError>) {
     return (options?.client ?? this.client).post<McpAddResponses, McpAddErrors, ThrowOnError>({
@@ -3146,7 +3193,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Remove MCP server
    *
-   * Disconnect and remove a dynamically added Model Context Protocol (MCP) server.
+   * Disconnect and remove a dynamically added Model Context Protocol (MCP) server. A server added for one session takes that session's ID.
    */
   public remove<ThrowOnError extends boolean = false>(options: Options<McpRemoveData, ThrowOnError>) {
     return (options.client ?? this.client).delete<McpRemoveResponses, McpRemoveErrors, ThrowOnError>({
@@ -4242,6 +4289,18 @@ export class Pty extends HeyApiClient {
   }
 
   /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(options: Options<PtyFailureData, ThrowOnError>) {
+    return (options.client ?? this.client).get<PtyFailureResponses, PtyFailureErrors, ThrowOnError>({
+      url: "/pty/{id}/failure",
+      ...options,
+    })
+  }
+
+  /**
    * Create PTY WebSocket token
    *
    * Create a short-lived ticket for opening a PTY WebSocket connection.
@@ -4802,6 +4861,18 @@ export class Session2 extends HeyApiClient {
   public todo<ThrowOnError extends boolean = false>(options: Options<SessionTodoData, ThrowOnError>) {
     return (options.client ?? this.client).get<SessionTodoResponses, SessionTodoErrors, ThrowOnError>({
       url: "/session/{id}/todo",
+      ...options,
+    })
+  }
+
+  /**
+   * Get session context
+   *
+   * Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.
+   */
+  public context<ThrowOnError extends boolean = false>(options: Options<SessionContextData, ThrowOnError>) {
+    return (options.client ?? this.client).get<SessionContextResponses, SessionContextErrors, ThrowOnError>({
+      url: "/session/{id}/context",
       ...options,
     })
   }
@@ -6306,7 +6377,7 @@ export class Pty2 extends HeyApiClient {
   /**
    * Update PTY session
    *
-   * Update the title or viewport size of one PTY session.
+   * Update the title or viewport size of one PTY session, or dismiss its failed command.
    */
   public update<ThrowOnError extends boolean = false>(options: Options<V2PtyUpdateData, ThrowOnError>) {
     return (options.client ?? this.client).put<V2PtyUpdateResponses, V2PtyUpdateErrors, ThrowOnError>({
@@ -6316,6 +6387,18 @@ export class Pty2 extends HeyApiClient {
         "Content-Type": "application/json",
         ...options.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(options: Options<V2PtyFailureData, ThrowOnError>) {
+    return (options.client ?? this.client).get<V2PtyFailureResponses, V2PtyFailureErrors, ThrowOnError>({
+      url: "/api/pty/{ptyID}/failure",
+      ...options,
     })
   }
 

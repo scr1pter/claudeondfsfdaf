@@ -37,10 +37,11 @@ function modelGroup(panel: Locator, name: string) {
     .filter({ has: panel.page().getByRole("heading", { name, exact: true }) })
 }
 
+// `has` looks inside each switch, so its locator starts from the page, not from the panel around them.
 function switchControl(panel: Locator, name: string) {
   return panel
     .locator('[data-component="switch"]')
-    .filter({ has: panel.getByRole("switch", { name, exact: true }) })
+    .filter({ has: panel.page().getByRole("switch", { name, exact: true }) })
     .locator('[data-slot="switch-control"]')
 }
 

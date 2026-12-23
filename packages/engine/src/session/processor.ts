@@ -1265,12 +1265,22 @@ const layer = Layer.effect(
                 return
               }
               yield* restore(status.set(ctx.sessionID, { type: "busy" }))
-              // This body is re-entered on every retry. Refusal is a normal stop, never a retryable provider error.
-              const lease = admission?.admit({
+              const request = {
                 messageID: input.assistantMessage.id,
                 model: input.model,
                 tools: Object.keys(streamInput.tools),
-              })
+              }
+              // This body is re-entered on every retry. Refusal is a normal stop, never a retryable provider error.
+              let lease = admission?.admit(request)
+              while (Effect.isEffect(lease)) {
+                yield* restore(lease)
+                const stoppedMeanwhile = yield* guard.stopped(ctx.sessionID)
+                if (stoppedMeanwhile) {
+                  yield* stopTurn(stoppedMeanwhile)
+                  return
+                }
+                lease = admission?.admit(request)
+              }
               if (admission && !lease) {
                 denied = true
                 return

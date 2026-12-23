@@ -146,6 +146,10 @@ for (const mixed of [false, true]) {
     await expect(contextTip).toContainText("50%")
     await expect(contextTip).not.toContainText(/99,?000|100,?000|200,?000/)
     await context.click()
+    const popup = page.getByRole("dialog", { name: "Context", exact: true })
+    await expect(popup).toContainText("50% used")
+    await expect(popup).not.toContainText(/99,?000|100,?000|200,?000|99K|100K|200K|\$/)
+    await popup.getByRole("button", { name: "Session details" }).click()
     const ledger = page
       .locator("section")
       .filter({ has: page.getByRole("heading", { name: "Live task ledger", exact: true }) })

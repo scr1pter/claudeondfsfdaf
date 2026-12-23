@@ -11,9 +11,21 @@ import { LocalStartup } from "@vectordevai/core/local-mode/startup"
 // desktop's own folder (VECTOR_AGENT_CONFIG_DIR), and the engine's state and data folders (LocalStartup.policy). While
 // the app runs, local-mode.ts reads them again each time it compares with the engine (connectDesktopLocal).
 
-/** Resolves this process's Vector Local policy from the desktop's own folders; preferAppEnv must have run. */
+/**
+ * Resolves this process's Vector Local policy, and whether its network log lists every request because zero data
+ * retention is on, from the desktop's own folders; preferAppEnv must have run.
+ */
 export function resolveDesktopLocal(userData: string) {
+  Egress.configureZdr(readDesktopZdr(userData))
   return Egress.configure(readDesktopLocal(userData))
+}
+
+/**
+ * Zero data retention as the desktop's folders say it now, which is how its engine reads it (ZdrState): on when the
+ * config or what the owner last confirmed says so. This process only lists its own requests while it is on.
+ */
+export function readDesktopZdr(userData: string) {
+  return LocalStartup.zdr(desktopLocalFolders(userData))
 }
 
 /** Vector Local's policy as the desktop's folders say it now, without applying it. */

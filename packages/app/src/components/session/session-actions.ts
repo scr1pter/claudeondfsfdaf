@@ -107,6 +107,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
 
+    sync().session.markDeleted(sessionID)
     const result = await sdk()
       .client.session.delete(
         { sessionID, acknowledgePublicShares: acknowledgePublicShares ? "true" : undefined },
@@ -126,10 +127,13 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
         return false
       })
 
-    if (!result) return false
-    if (result !== true) return result
+    if (result !== true) {
+      sync().session.markDeleted(sessionID, false)
+      return result
+    }
 
     const removed = sessionTreeIDs(sync().data.session, sessionID)
+    for (const id of removed) sync().session.markDeleted(id)
     navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(removed)
     return true
@@ -138,13 +142,11 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   const archive = async (sessionID: string) => {
     const session = sync().session.get(sessionID)
     if (!session) return false
+    // Read first: the engine's event can take the session off the list before its answer comes.
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
-    const done = await sdk()
-      .client.session.update({ sessionID, time: { archived: Date.now() } }, { throwOnError: false })
-      .then((result) => {
-        if (result.error) throw result.error
-        return true
-      })
+    const done = await sync()
+      .session.archive(sessionID)
+      .then(() => true)
       .catch((err) => {
         showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
         return false

@@ -313,6 +313,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector åpnet påloggingssiden i nettleseren. Når du har godkjent, går nettleseren til en side som ikke lastes, fordi Vectors motor kjører på en annen datamaskin. Kopier hele adressen til den siden fra adressefeltet, og lim den inn her.",
   "mcp.signIn.field": "Adressen til siden som ikke ble lastet",
+  "mcp.signIn.noBrowser":
+    "Vector kunne ikke åpne en nettleser. Åpne denne lenken på denne datamaskinen for å logge på: {{url}}",
+  "mcp.signIn.open": "Åpne påloggingssiden",
   "mcp.signIn.openAgain": "Åpne påloggingssiden igjen",
   "mcp.signIn.finish": "Fullfør pålogging",
   "mcp.signIn.problem.invalid": "Dette er ikke en nettadresse. Lim inn hele adressen fra nettleserens adressefelt.",

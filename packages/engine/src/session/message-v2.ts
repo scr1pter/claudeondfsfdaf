@@ -163,6 +163,14 @@ function providerOwned(metadata: Record<string, unknown> | undefined) {
   return owned.length > 0 ? Object.fromEntries(owned) : undefined
 }
 
+// Whether a failed turn is left out of the history. An aborted or budget-stopped turn stays in it: its tool calls
+// already ran, and a model that never sees them repeats them, re-spending what tripped the cap.
+export function withheld(info: Assistant, parts: readonly Part[]) {
+  if (!info.error) return false
+  if (!AbortedError.isInstance(info.error) && !SessionV1.BudgetStopError.isInstance(info.error)) return true
+  return !parts.some((part) => part.type !== "step-start" && part.type !== "reasoning")
+}
+
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
   input: WithParts[],
   model: Provider.Model,
@@ -283,17 +291,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
       const differentModel = `${model.providerID}/${model.id}` !== `${msg.info.providerID}/${msg.info.modelID}`
       const media: Array<{ mime: string; url: string; filename?: string }> = []
 
-      // An aborted or budget-stopped turn stays in history: its tool calls already ran, and a model that never sees
-      // them repeats them, re-spending what tripped the cap.
-      if (
-        msg.info.error &&
-        !(
-          (AbortedError.isInstance(msg.info.error) || SessionV1.BudgetStopError.isInstance(msg.info.error)) &&
-          msg.parts.some((part) => part.type !== "step-start" && part.type !== "reasoning")
-        )
-      ) {
-        continue
-      }
+      if (withheld(msg.info, msg.parts)) continue
       const assistantMessage: UIMessage = {
         id: msg.info.id,
         role: "assistant",

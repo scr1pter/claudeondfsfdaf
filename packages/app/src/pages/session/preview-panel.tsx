@@ -1,7 +1,8 @@
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createSignal, lazy, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { useCommand } from "@/context/command"
 import type { BrowserAgentInput } from "@/features/browser-agent/types"
 import { setOnboardingFlag } from "@/features/onboarding/onboarding-progress"
+import { previewInspectApi } from "@/features/preview-inspect/preview-inspect-model"
 import { resolveBrowserAddress, selectUnambiguousPreviewUrl } from "@/utils/browser-address"
 import { showToast } from "@/utils/toast"
 
@@ -26,6 +27,9 @@ export async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
   }
 }
 
+// Picking an element and the page's errors, which only the desktop app has; the web build never loads them.
+const PreviewInspect = lazy(() => import("@/features/preview-inspect/preview-inspect"))
+
 // The panels on screen for each browser context. A panel closed while its attach was in flight detaches again once
 // the attach lands, but not while a newer panel shows that context: the desktop's detach is for the context, not the
 // panel, so it would park the browser that panel has just attached.
@@ -35,6 +39,8 @@ type PreviewPanelProps = {
   sessionKey: string
   contextId: string
   directory?: string
+  /** Whether a message of Vector's own is written beside it, for a picked element or an error of the page to go to. */
+  composer?: boolean
   onClose: () => void
 }
 
@@ -49,6 +55,7 @@ export function PreviewPanel(props: PreviewPanelProps) {
           sessionKey={props.sessionKey}
           contextId={contextId}
           directory={props.directory}
+          composer={props.composer}
           onClose={props.onClose}
         />
       )}
@@ -71,6 +78,7 @@ function ContextPreview(props: PreviewPanelProps) {
   const [canGoBack, setCanGoBack] = createSignal(false)
   const [canGoForward, setCanGoForward] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
+  const [tools, setTools] = createSignal<HTMLDivElement>()
   let viewportRef: HTMLDivElement | undefined
   let resizeObserver: ResizeObserver | undefined
 
@@ -319,6 +327,7 @@ function ContextPreview(props: PreviewPanelProps) {
           </button>
         </form>
 
+        <div ref={setTools} class="flex shrink-0 items-center gap-1 empty:hidden" />
         <div data-vector-browser-secondary class="flex shrink-0 items-center gap-1">
           <button
             type="button"
@@ -378,6 +387,12 @@ function ContextPreview(props: PreviewPanelProps) {
           </Show>
         </div>
       </div>
+
+      <Show when={props.composer && previewInspectApi()}>
+        <Suspense>
+          <PreviewInspect contextId={props.contextId} directory={props.directory} url={url()} tools={tools()} />
+        </Suspense>
+      </Show>
 
       <div class="relative flex min-h-0 flex-1 bg-[var(--vx-stage,#242428)]">
         <div ref={viewportRef} class="relative min-w-0 flex-1 overflow-hidden bg-[#242428]">

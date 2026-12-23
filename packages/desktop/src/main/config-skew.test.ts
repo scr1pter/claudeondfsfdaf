@@ -66,6 +66,28 @@ function producerKeys(file: string, name: string) {
   return keys(returned[0]!.expression)
 }
 
+/** The top-level keys a patch given to updateConfig writes, or undefined when the call does not show them. */
+function patchKeys(patch: ts.Expression | undefined): string[] | undefined {
+  if (patch && ts.isConditionalExpression(patch)) {
+    const [whenTrue, whenFalse] = [patchKeys(patch.whenTrue), patchKeys(patch.whenFalse)]
+    return whenTrue && whenFalse ? [...whenTrue, ...whenFalse] : undefined
+  }
+  if (!patch || !ts.isObjectLiteralExpression(patch)) return undefined
+  const property = patch.properties[0]
+  // `{ reset: "compaction.max_context" }` is no config: it names the setting that goes back to its default, and
+  // server-sync sends the block that setting is in.
+  if (
+    patch.properties.length === 1 &&
+    property &&
+    ts.isPropertyAssignment(property) &&
+    ts.isIdentifier(property.name) &&
+    property.name.text === "reset" &&
+    ts.isStringLiteral(property.initializer)
+  )
+    return [property.initializer.text.split(".")[0]!]
+  return keys(patch)
+}
+
 function payloadKeys(expression: ts.Expression, source: ts.SourceFile): string[] {
   if (ts.isParenthesizedExpression(expression)) return payloadKeys(expression.expression, source)
   if (ts.isObjectLiteralExpression(expression)) return keys(expression)
@@ -128,8 +150,8 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
         const call = node.expression
         if (call.name.text === "updateConfig") {
-          const patch = node.arguments[0]
-          if (patch && ts.isObjectLiteralExpression(patch)) found.push({ file: relative, keys: keys(patch) })
+          const written = patchKeys(node.arguments[0])
+          if (written) found.push({ file: relative, keys: written })
           else {
             // The existing forwarding functions delegate to producers checked below. Any new opaque writer
             // needs an explicit producer check, rather than silently accepting new engine-only settings.
@@ -142,9 +164,13 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
           ts.isPropertyAccessExpression(call.expression) &&
           call.expression.name.text === "config"
         ) {
-          if (relative === "packages/app/src/context/server-sync.tsx")
-            expect(node.arguments[0]?.getText(source)).toBe("{ config }")
-          else {
+          if (relative === "packages/app/src/context/server-sync.tsx") {
+            // What updateConfig was given, whose callers are checked above, or the one reset with its empty block.
+            expect(node.arguments[0]?.getText(source)).toBe(
+              '"reset" in input ? { reset: input.reset, config: { compaction: {} } } : { config: input }',
+            )
+            found.push({ file: relative, keys: ["compaction"] })
+          } else {
             const input = node.arguments[0]
             if (!input || !ts.isObjectLiteralExpression(input))
               throw new Error("A direct config update must expose its config payload.")

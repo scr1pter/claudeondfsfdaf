@@ -194,6 +194,13 @@ test("flag on: Open in editor shows the file in a tab of its own", async ({ page
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
+test("flag on: no change is marked as commented by the buttons of today's reader", async ({ page }) => {
+  await open(page, true)
+  // Undo and Redo of one change have no place on the board yet, and their rows would carry the comment's violet mark.
+  await expect(page.locator('[data-component="review-block-actions"]')).toHaveCount(0)
+  await expect(page.locator(".vector-review-diff [data-gutter-buffer='annotation']")).toHaveCount(0)
+})
+
 test("flag on: the mode control has the board's tooltip and menu width", async ({ page }) => {
   await open(page, true)
   await slot(page, "back").click()
@@ -208,4 +215,6 @@ test("flag off: today's reader keeps four lines of context, its own bars and no 
   await expect(slot(page, "fold")).toHaveCount(0)
   await expect(slot(page, "file-position")).not.toHaveAttribute("aria-label")
   await expect(page.getByRole("button", { name: "Close ai-review.ts" })).toHaveCount(0)
+  // Each change has its Undo and Redo here.
+  await expect(page.locator('[data-component="review-block-actions"]').first()).toBeAttached()
 })

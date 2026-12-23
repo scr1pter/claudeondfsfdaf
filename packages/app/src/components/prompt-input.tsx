@@ -843,14 +843,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           time: item.commentID ? (byID.get(`${item.path}\n${item.commentID}`)?.time ?? Date.now()) : Date.now(),
           origin: item.commentOrigin,
           preview: item.preview,
+          diff: item.diff,
         } satisfies PromptHistoryComment,
       ]
     })
   }
 
   const applyHistoryComments = (items: PromptHistoryComment[]) => {
+    const noted = items.filter((item) => !item.diff)
     comments.replace(
-      items.map((item) => ({
+      noted.map((item) => ({
         id: item.id,
         file: item.path,
         selection: { ...item.selection },
@@ -864,9 +866,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         path: item.path,
         selection: selectionFromLines(item.selection),
         comment: item.comment,
-        commentID: item.id,
+        commentID: item.diff ? undefined : item.id,
         commentOrigin: item.origin,
         preview: item.preview,
+        diff: item.diff,
       })),
     )
   }
@@ -2862,7 +2865,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => void openZdrSettings()}
+                      reader={zdr}
+                      sessionID={props.controls.session.id}
+                      sessionTitle={sessionTitle}
+                      onSettings={() => void openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -3292,7 +3298,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => void openZdrSettings()}
+                          reader={zdr}
+                          sessionID={props.controls.session.id}
+                          sessionTitle={sessionTitle}
+                          onSettings={() => void openZdrSettings()}
                         />
                       </Show>
                     </Show>

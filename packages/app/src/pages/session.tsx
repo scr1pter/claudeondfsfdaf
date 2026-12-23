@@ -47,6 +47,7 @@ import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
 import { TasksPane } from "@/signature/screens/tasks"
 import { GitOffer } from "@/signature/panels/git-offer"
+import { SessionContextPopup } from "@/components/session/session-context-popup"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -88,7 +89,7 @@ import {
   shouldShowFileTree,
   typingTerminal,
 } from "@/pages/session/helpers"
-import { checkCommitMessage, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
+import { checkCommitMessage, commitTarget, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -105,6 +106,7 @@ import { BackgroundTasksProvider } from "@/features/background-tasks/use-backgro
 import { SessionReviewEmptyChangesV2 } from "@vectordevai/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-review-empty-no-git-v2"
 import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
+import { createReviewBlockActions } from "@/pages/session/v2/review-blocks"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
@@ -378,7 +380,9 @@ function SessionPanelFrame(props: ParentProps<{ newLayout: boolean; raised?: boo
   )
 }
 
-function CommitToMainDialog(props: {
+function CommitDialog(props: {
+  /** "Commit to <branch>", as on the button that opens it. */
+  label: string
   defaultMessage: string
   onConfirm: (message: string) => void
   check: (message: string) => Promise<CommitCheck>
@@ -408,7 +412,7 @@ function CommitToMainDialog(props: {
   }
 
   return (
-    <Dialog title="Commit to main">
+    <Dialog title={props.label}>
       <div class="flex flex-col gap-4 min-w-96">
         <TextField
           label="Commit message"
@@ -446,7 +450,7 @@ function CommitToMainDialog(props: {
             Cancel
           </Button>
           <Button disabled={!valid()} onClick={() => void submit()}>
-            {checking() ? "Checking…" : (warning()?.button ?? "Commit to main")}
+            {checking() ? "Checking…" : (warning()?.button ?? props.label)}
           </Button>
         </div>
       </div>
@@ -815,6 +819,8 @@ export default function Page() {
     return {
       queryKey: [...vcsKey(), mode] as const,
       enabled,
+      // A change put back from a notice while another page is open marks this out of date, to be read on return.
+      refetchOnMount: true,
       queryFn: mode
         ? () =>
             sdk()
@@ -841,7 +847,9 @@ export default function Page() {
     return true
   }
 
-  // "Commit to main": only for the git working-tree view, with actual changes.
+  // The commit goes to the branch that is checked out, which its button, dialog and notice name.
+  const target = () => commitTarget(sync().data.vcs?.branch)
+  // Only for the git working-tree view, with actual changes.
   const canCommit = () => reviewCount() > 0 && sync().project?.vcs === "git" && vcsMode() === "git"
 
   const commitDefaultMessage = () => {
@@ -870,7 +878,7 @@ export default function Page() {
       const sha = data.sha ? data.sha.slice(0, 7) : undefined
       showToast({
         variant: "success",
-        title: "Committed to main",
+        title: `Committed${target()}`,
         description: sha
           ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
           : "Changes committed to the current branch.",
@@ -888,7 +896,8 @@ export default function Page() {
   const openCommitDialog = () => {
     if (!canCommit() || commitMutation.isPending) return
     dialog.show(() => (
-      <CommitToMainDialog
+      <CommitDialog
+        label={`Commit${target()}`}
         defaultMessage={commitDefaultMessage()}
         onConfirm={(message) => commitMutation.mutate(message)}
         check={(message) => checkCommitMessage(message, (input) => sdk().client.memory.posting.check(input))}
@@ -906,7 +915,7 @@ export default function Page() {
         disabled={commitMutation.isPending}
         onClick={openCommitDialog}
       >
-        {commitMutation.isPending ? "Committing…" : "Commit to main"}
+        <span class="max-w-56 truncate">{commitMutation.isPending ? "Committing…" : `Commit${target()}`}</span>
       </Button>
     )
   }
@@ -1454,6 +1463,15 @@ export default function Page() {
     </Show>
   )
 
+  const reviewBlocks = createReviewBlockActions({
+    source: () => store.changes,
+    sessionID: () => params.id,
+    messageID: () => lastUserMessage()?.id,
+    composer: () => !isChildSession(),
+    focusComposer: focusInput,
+    refresh: () => queryClient.invalidateQueries({ queryKey: vcsKey() }),
+  })
+
   const reviewV2State = createReviewPanelV2State()
   // Session tabs share this route instance; the list's filter, expanded rows, scroll
   // and last-read file belong to the session they were set in.
@@ -1489,6 +1507,9 @@ export default function Page() {
     },
     onDiffStyleChange: layout.review.setDiffStyle,
     state: reviewV2State,
+    get blocks() {
+      return reviewBlocks()
+    },
     onLineComment: (comment: SessionReviewLineComment) => addCommentToContext({ ...comment, origin: "review" }),
     onLineCommentUpdate: updateCommentInContext,
     onLineCommentDelete: removeCommentFromContext,
@@ -2447,8 +2468,11 @@ export default function Page() {
             size={size}
           />
 
-          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
+          <Show when={signature()} fallback={<BackgroundTasksPane />}>
+            <TasksPane />
+          </Show>
           <BrowserStage />
+          <SessionContextPopup />
           <BrowserActivity
             sessionID={params.id}
             parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}

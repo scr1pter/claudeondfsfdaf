@@ -289,6 +289,13 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="attachments"]
   gap: 8px;
 }
 
+/* The chips of a failed command and of what was picked in Preview, which bring today's own padding. */
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  :is([data-component="terminal-failure-chips"], [data-component="preview-chips"]) {
+  padding: 0;
+}
+
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"] {
   position: relative;
   flex: none;

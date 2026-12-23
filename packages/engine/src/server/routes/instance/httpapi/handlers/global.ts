@@ -166,9 +166,13 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     // The global config as GET returns it after the save: every global file merged, not only the one the update
     // wrote, so a client can keep the response as its copy (the app's Settings switches do).
     const configUpdate = Effect.fn("GlobalHttpApi.configUpdate")(function* (ctx) {
-      const locked = Config.lockedIn(ctx.payload, "global")
+      // A field the update carries as undefined is removed from the file.
+      const patch = ctx.query.reset
+        ? { ...ctx.payload, compaction: { ...ctx.payload.compaction, max_context: undefined } }
+        : ctx.payload
+      const locked = Config.lockedIn(patch, "global")
       if (locked.length > 0) return yield* configLocked(locked)
-      const result = yield* config.updateGlobal(ctx.payload)
+      const result = yield* config.updateGlobal(patch)
       if (result.changed) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
       // An update that wrote nothing keeps the cached config, which may predate an edit made outside Vector.
       if (!result.changed) yield* config.invalidate()

@@ -145,7 +145,7 @@ const layer = Layer.effect(
       Effect.gen(function* () {
         active.clear()
         ready.clear()
-        yield* State.batch(Scope.close(scope, exit))
+        yield* State.discard(Scope.close(scope, exit))
       }),
     )
 

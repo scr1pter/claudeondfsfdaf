@@ -127,6 +127,28 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
       )
     })
 
+    const failure = Effect.fn("PtyHttpApi.failure")(function* (ctx: { params: { ptyID: PtyID } }) {
+      yield* get(ctx)
+      return yield* pty(Pty.Service.use((service) => service.failure(ctx.params.ptyID))).pipe(
+        Effect.catchTag(
+          "Pty.NotFoundError",
+          (error) =>
+            new ApiError.PtyNotFoundError({
+              ptyID: error.ptyID,
+              message: `PTY session not found: ${error.ptyID}`,
+            }),
+        ),
+        Effect.catchTag(
+          "Pty.NoFailureError",
+          (error) =>
+            new ApiError.PtyNotFoundError({
+              ptyID: error.ptyID,
+              message: `PTY session has no failed command: ${error.ptyID}`,
+            }),
+        ),
+      )
+    })
+
     const remove = Effect.fn("PtyHttpApi.remove")(function* (ctx: { params: { ptyID: PtyID } }) {
       yield* get(ctx)
       yield* pty(Pty.Service.use((service) => service.remove(ctx.params.ptyID))).pipe(
@@ -157,6 +179,7 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
       .handle("get", get)
       .handle("update", update)
       .handle("remove", remove)
+      .handle("failure", failure)
       .handle("connectToken", connectToken)
   }),
 ).pipe(Layer.provide(locationServiceMapLayer))

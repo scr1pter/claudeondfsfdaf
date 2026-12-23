@@ -177,6 +177,8 @@ function LocalData() {
                 onClick={() => {
                   setAsking(false)
                   settings.resetAll()
+                  // Kept outside the settings store, as the app reads it before that loads; off is its default.
+                  if (!setTelemetryEnabled(false)) return void announce(ctx.t("vxs.settings.general.crash.failed"))
                   announce(ctx.t("vxs.settings.general.data.restored"))
                 }}
               >

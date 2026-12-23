@@ -1,6 +1,7 @@
 import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
+import { useDialog } from "@vectordevai/ui/context/dialog"
 import { NewSessionDesignView } from "@/components/session"
 import { useSignature } from "@/signature/flag"
 import { SignatureNewSessionPage } from "@/signature/session/new-session-page"
@@ -18,11 +19,13 @@ import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
+import { localDirectory } from "@/pages/session/helpers"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { NEW_SESSION_CONTENT_WIDTH } from "@/pages/session/new-session-layout"
 import { PromptWorkspaceSelector } from "@/components/prompt-workspace-selector"
 import { ProjectTrustPrompt } from "@/components/project-trust-prompt"
+import { DialogDeleteWorkspace, DialogResetWorkspace, useWorkspaceActions } from "@/components/workspace-actions"
 import { composerTakes, handoffPrompt, onComposerPrompt, type ComposerPrompt } from "@/utils/composer-handoff"
 
 const showWorkspaceBar = import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
@@ -42,6 +45,8 @@ export default function NewSessionPage() {
   const route = useSessionKey()
   const signature = useSignature()
   const tabs = useTabs()
+  const dialog = useDialog()
+  const workspaceActions = useWorkspaceActions()
   const [searchParams, setSearchParams] = useSearchParams<{ draftId?: string; prompt?: string; send?: string }>()
   // The prompt to send once models load, when one arrives with send (a Fix
   // this deploy handoff, for example). `true` sends what the composer holds: a
@@ -71,19 +76,26 @@ export default function NewSessionPage() {
       : undefined,
   })
 
+  const projectRoot = createMemo(() => localDirectory(sync().project, sdk().directory))
   const newSessionWorktree = createMemo(() => {
     if (store.worktree) return store.worktree
-    const project = sync().project
-    if (project && sdk().directory !== project.worktree) return sdk().directory
+    if (sdk().directory !== projectRoot()) return sdk().directory
     return "main"
   })
-  const projectRoot = createMemo(() => sync().project?.worktree ?? sdk().directory)
   const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
   const selectedBranch = createMemo(() => {
     const worktree = newSessionWorktree()
     if (worktree === "main" || worktree === "create") return localBranch()
     return serverSync().child(worktree)[0].vcs?.branch ?? localBranch()
   })
+
+  const deleteWorkspace = async (workspace: string) => {
+    const root = projectRoot()
+    if (!(await workspaceActions.remove(root, workspace))) return
+    if (store.worktree === workspace) setStore("worktree", undefined)
+    // The draft itself was opened in the workspace that is gone.
+    if (sdk().directory === workspace) projectControls().select(root)
+  }
 
   const takePrompt = (request: ComposerPrompt) => {
     prompt.set(handoffPrompt(request), request.text.length)
@@ -121,10 +133,7 @@ export default function NewSessionPage() {
   )
 
   const changeWorktree = (value: string) =>
-    setStore(
-      "worktree",
-      value === "main" && sync().project?.worktree !== sdk().directory ? sync().project?.worktree : value,
-    )
+    setStore("worktree", value === "main" && projectRoot() !== sdk().directory ? projectRoot() : value)
 
   // Today's composer block. The Signature screen (seam 8) shares all of the state above and builds its own chips.
   const composer = () => (
@@ -173,6 +182,22 @@ export default function NewSessionPage() {
                 workspaces={sync().project?.sandboxes ?? []}
                 branch={selectedBranch()}
                 onChange={changeWorktree}
+                onReset={(workspace) =>
+                  dialog.show(() => (
+                    <DialogResetWorkspace
+                      directory={workspace}
+                      onReset={() => void workspaceActions.reset(projectRoot(), workspace)}
+                    />
+                  ))
+                }
+                onDelete={(workspace) =>
+                  dialog.show(() => (
+                    <DialogDeleteWorkspace
+                      directory={workspace}
+                      onDelete={() => void deleteWorkspace(workspace)}
+                    />
+                  ))
+                }
                 onDone={() => inputRef?.focus()}
               />
             </Show>

@@ -102,6 +102,8 @@ export const GlobalApi = HttpApi.make("global").add(
         }),
       ),
       HttpApiEndpoint.patch("configUpdate", GlobalPaths.config, {
+        // JSON has no value that says "back to the default", so the setting to put back is named here.
+        query: { reset: Schema.optional(Schema.Literal("compaction.max_context")) },
         payload: ConfigV1.Info,
         success: described(ConfigWithLocks, "Successfully updated global config"),
         error: [HttpApiError.BadRequest, ConfigLockedError],

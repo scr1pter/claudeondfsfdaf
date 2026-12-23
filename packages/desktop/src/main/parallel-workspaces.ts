@@ -616,6 +616,8 @@ async function refreshRunningWorkspace(id: string) {
 // finish: "error", and without this the workspace was recorded as "complete
 // with no file changes" — a green result for a run that never did anything,
 // on exactly the unattended path the feature exists to protect.
+// A turn that left no assistant message at all never started, which is a failure
+// too: the engine stopped before it could record one.
 // Both message shapes are accepted: v2 is flat, the legacy route wraps in `info`.
 type EngineTurnMessage = {
   type?: string
@@ -629,23 +631,30 @@ async function engineTurnFailure(
   engine: ParallelWorkspaceEngine,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const last = await lastEngineAssistant(sessionId, engine, signal)
-  if (!last) return undefined
-  if (last.finish !== "error" && !last.error) return undefined
-  if (typeof last.error === "string") return last.error
-  return last.error?.data?.message ?? last.error?.message ?? "The agent's turn ended with an error."
+  const messages = await engineMessages(sessionId, engine, signal)
+  if (!messages) return undefined
+  const last = lastAssistant(messages)
+  if (!last) return "The agent stopped before it answered. Check that its model is still available, then run it again."
+  if (last.finish !== "error" && last.error === undefined) return undefined
+  // The engine cannot always say why, and the caller takes an empty reason for a turn that did not fail.
+  const reason = typeof last.error === "string" ? last.error : last.error?.data?.message || last.error?.message
+  return reason || "The agent's turn ended with an error."
 }
 
-async function lastEngineAssistant(sessionId: string, engine: ParallelWorkspaceEngine, signal: AbortSignal) {
+// The session's latest messages, newest first, or undefined when they cannot be read.
+async function engineMessages(sessionId: string, engine: ParallelWorkspaceEngine, signal: AbortSignal) {
   const raw = await engineRequest<{ data?: EngineTurnMessage[] } | undefined>(
     engine,
-    `/api/session/${encodeURIComponent(sessionId)}/message?limit=20`,
+    `/api/session/${encodeURIComponent(sessionId)}/message?limit=20&order=desc`,
     { signal },
   ).catch(() => undefined)
-  return (raw?.data ?? [])
+  return raw?.data
+}
+
+function lastAssistant(messages: EngineTurnMessage[]) {
+  return messages
     .map((item) => (item.info?.role === "assistant" ? item.info : item.type === "assistant" ? item : undefined))
-    .filter(Boolean)
-    .at(-1)
+    .find(Boolean)
 }
 
 async function waitForEngineSessionIdle(
@@ -2610,7 +2619,7 @@ async function measureDrain(active: ActiveParallelRun, engine: ParallelWorkspace
   active.spend.counted = snapshot
   active.spend.draining = false
   if (snapshot.state !== "stopped") return
-  if (answered(await lastEngineAssistant(sessionId, engine, active.controller.signal))) return
+  if (answered(lastAssistant((await engineMessages(sessionId, engine, active.controller.signal)) ?? []))) return
   throw new Error(`Stopped by spend guard: ${snapshot.message ?? "the run reached its spend limit."}`)
 }
 
