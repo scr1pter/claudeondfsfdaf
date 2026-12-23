@@ -8,6 +8,7 @@ import { makeGlobalNode } from "../effect/app-node"
 import { httpClient } from "../effect/app-node-platform"
 import { FSUtil } from "../fs-util"
 import { Global } from "../global"
+import { outsideRepository } from "../util/outside-repository"
 import { which } from "../util/which"
 import { WindowsPowerShell } from "../util/windows-powershell"
 import { EgressGuard } from "../local-mode/guard"
@@ -100,7 +101,11 @@ export namespace RipgrepBinary {
       const preparation = yield* Semaphore.make(1)
       const [filepath, invalidate] = yield* Effect.cachedInvalidateWithTTL(
         Effect.gen(function* () {
-          const system = yield* Effect.sync(() => which(process.platform === "win32" ? "rg.exe" : "rg"))
+          // Searches run outside any sandbox, in the repository Vector serves from here: an rg a command left in a
+          // PATH folder there (node_modules/.bin, an activated .venv/bin) never runs in place of the installed one.
+          const system = yield* Effect.sync(() =>
+            outsideRepository([process.platform === "win32" ? "rg.exe" : "rg"], process.cwd()),
+          )
           if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) return system
 
           const target = path.join(Global.Path.bin, `rg${process.platform === "win32" ? ".exe" : ""}`)

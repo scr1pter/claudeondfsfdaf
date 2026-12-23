@@ -7,6 +7,7 @@ import { PublicSession } from "@vectordevai/schema/public-session"
 import { Database } from "./database/database"
 import { makeGlobalNode } from "./effect/app-node"
 import { FreeModels } from "./free-models"
+import { ReviewSessionAdmission } from "./review/session-admission"
 import { EventV2 } from "./event"
 import { SessionEvent } from "./session/event"
 import { SessionSchema } from "./session/schema"
@@ -16,6 +17,7 @@ import { PublicSessionShareTable, PublicSessionConsentTable } from "./share/publ
 import { SessionArchive } from "./share/archive"
 import { accountOwner, encodedBody, makeShareTransport, shareID } from "./share/transport"
 import { ComputerScreenshots } from "./util/computer-screenshots"
+import { ZdrCopy } from "./zdr/copy"
 
 export { shareID }
 export interface Interface extends SessionArchive.Interface {
@@ -52,6 +54,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           message: "Private conversations cannot be published or publicly exported.",
         })
       const archive = yield* SessionArchive.Service
+      const zdrRefusal = () => new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
       // The local export reads the history and its privacy flag in one read snapshot, with no write lock. A fence only
       // adds rows and comes before any private bytes, so a snapshot that does not show it holds none of them. Building,
       // encoding and scanning the public archive run after that snapshot is released: a live share captures about once
@@ -220,6 +223,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             message: "This public session has expired. Unshare it before creating a new link.",
           })
         if (row.state === "active" && !row.updates) return info(row)
+        if (yield* zdrHeld(db, SessionSchema.ID.make(row.session_id))) return yield* zdrRefusal()
         // The network sends only these captured bytes, which a later fence cannot reach.
         const snapshot = yield* captureArchive({
           sessionID: SessionSchema.ID.make(row.session_id),
@@ -347,6 +351,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
         lock(input.sessionID).withPermit(
           Effect.gen(function* () {
             if (yield* audience.isPrivate(input.sessionID)) return yield* privateShare()
+            if (yield* zdrHeld(db, input.sessionID)) return yield* zdrRefusal()
             if (!Schema.is(PublicSession.Consent)(input.consent))
               return yield* new PublicSession.Error({
                 code: "CONSENT_REQUIRED",
@@ -502,6 +507,9 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
               yield* Effect.sleep("1 second")
               const row = yield* stored(sessionID)
               if (!row?.updates || row.state === "deleting") return
+              // Nothing of a conversation zero data retention holds is uploaded. The row stays dirty, so a later event
+              // or start sends what changed once nothing holds it.
+              if (yield* zdrHeld(db, sessionID)) return
               for (const attempt of [0, 1, 2]) {
                 const result = yield* liveUpdate(sessionID).pipe(Effect.result)
                 if (result._tag === "Success") break
@@ -588,6 +596,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           }).pipe(Effect.map((snapshot) => snapshot.archive)),
         auto: (input) =>
           Effect.gen(function* () {
+            if (yield* zdrHeld(db, input.sessionID)) return
             const auth = yield* token.pipe(Effect.option)
             if (Option.isNone(auth)) return
             const consent = yield* db
@@ -625,6 +634,29 @@ export const node = makeGlobalNode({
   layer: layerWith(),
   deps: [Database.node, SessionArchive.node, EventV2.node, FreeModels.credentialsNode],
 })
+
+/**
+ * Whether zero data retention keeps a conversation off Vector's servers: it is on for this computer, or the session has
+ * sent under it (its ZDR_STICKY_METADATA mark, which its children and forks carry). A record that cannot be read is
+ * held. Nothing of a held conversation is published, updated or shared automatically.
+ */
+export const zdrHeld = (db: Database.Interface["db"], sessionID: SessionSchema.ID) =>
+  ReviewSessionAdmission.everySessionHeld()
+    ? Effect.succeed(true)
+    : db
+        .select({ id: SessionTable.id })
+        .from(SessionTable)
+        .where(
+          and(
+            eq(SessionTable.id, sessionID),
+            sql`json_type(${SessionTable.metadata}, ${ReviewSessionAdmission.ZDR_STICKY_METADATA_PATH}) IS NOT NULL`,
+          ),
+        )
+        .get()
+        .pipe(
+          Effect.map((row) => row !== undefined),
+          Effect.orElseSucceed(() => true),
+        )
 
 function liveBaseline(row: typeof PublicSessionShareTable.$inferSelect) {
   // A manual snapshot may contain screenshots, but live updates compare only the screenshot-free transcript.

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { type ParseError, parse } from "jsonc-parser"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { Permission } from "@vectordevai/schema/permission"
+import { RunBudget } from "@vectordevai/schema/run-budget"
 import { FSUtil } from "./fs-util"
 import { Global } from "./global"
 import { Location } from "./location"
@@ -111,6 +112,14 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   }),
   experimental: ConfigExperimental.Experimental.pipe(Schema.optional),
   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(Schema.optional),
+  budget: Schema.Struct({
+    run: RunBudget.Info.pipe(Schema.optional),
+  })
+    .pipe(Schema.optional)
+    .annotate({
+      description:
+        "Spend and runaway limits. run applies to every run in every repository: set it in your user config, because a repository's own budget.run is ignored. A prompt's own budget overrides run.",
+    }),
   research: ConfigResearchV1.Info.pipe(Schema.optional).annotate({
     description:
       "Deep research's settings. Where it searches, its caps and robots.txt are read from your own config only; a repository's may only add sites to avoid. Not on the V2 session runner yet: the build agent's research tool (tool), Deep's researchers and judge, and pages on your own computer or network. There research runs Focused with its lead alone.",

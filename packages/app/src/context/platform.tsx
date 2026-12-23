@@ -269,6 +269,10 @@ type PlatformBase = {
    * here; the listener decodes it with ComputerScreenshotHistory.decode.
    */
   onComputerScreenshotsRemoved?(cb: (removal: unknown) => void): () => void
+
+  /** Desktop only: the built-in engine stopped while Vector was running (not while it quits or restarts). */
+  onEngineExited?(cb: () => void): () => void
+
   /** Bug reports this computer sent and what became of each (desktop only); the report ids stay in the main process. */
   reports?: ReportsPlatform
 
@@ -311,12 +315,6 @@ type PlatformBase = {
   /** Manage WSL sidecar servers (Electron on Windows only) */
   wslServers?: WslServersPlatform
 
-  /** Get the preferred display backend (desktop only) */
-  getDisplayBackend?(): Promise<DisplayBackend | null> | DisplayBackend | null
-
-  /** Set the preferred display backend (desktop only) */
-  setDisplayBackend?(backend: DisplayBackend): Promise<void>
-
   /** Parse markdown to HTML using native parser (desktop only, returns unprocessed code blocks) */
   parseMarkdown?(markdown: string): Promise<string>
 
@@ -334,6 +332,15 @@ type PlatformBase = {
 
   /** Turn the daily usage counts check-in on or off (desktop only) */
   setUsageSharing?(enabled: boolean): Promise<void>
+
+  /**
+   * What Vector does when its last window closes (desktop only): see BackgroundMode. Nothing when this computer has no
+   * tray, where the choice has no effect.
+   */
+  getBackgroundMode?(): Promise<BackgroundMode | undefined>
+
+  /** Save what Vector does when its last window closes (desktop only) */
+  setBackgroundMode?(mode: BackgroundMode): Promise<void>
 
   /** Run a desktop-only menu action from the app chrome */
   runDesktopMenuAction?(action: DesktopMenuAction): Promise<void> | void
@@ -361,7 +368,11 @@ export type Platform = PlatformBase &
       }
   )
 
-export type DisplayBackend = "auto" | "wayland"
+/**
+ * Whether Vector keeps running in the tray once its last window closes: "auto" while a scheduled task is set or a run is
+ * in progress (and always on macOS), "always", or "never" (a run already in progress still finishes first).
+ */
+export type BackgroundMode = "auto" | "always" | "never"
 
 export const { use: usePlatform, provider: PlatformProvider } = createSimpleContext({
   name: "Platform",

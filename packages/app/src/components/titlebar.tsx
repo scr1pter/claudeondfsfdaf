@@ -15,6 +15,7 @@ import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
 import { applyPath, backPath, forwardPath } from "./titlebar-history"
+import { desktopWindowCommands } from "./titlebar-window-commands"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/components/titlebar-session-events"
@@ -143,6 +144,7 @@ export function Titlebar() {
       onSelect: forward,
     },
   ])
+  command.register("desktop-window", () => desktopWindowCommands(platform, language.t))
 
   const getWin = () => {
     if (platform.platform !== "desktop") return

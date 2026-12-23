@@ -21,7 +21,7 @@ export const Parameters = Schema.Struct({
       "The question to research, written in public terms: the lead sees only this, and it must not carry text from files, documents or memory",
   }),
   depth: Schema.optional(Research.Depth).annotate({
-    description: "focused (default) or deep (researchers and a citation judge; Thorough requests only)",
+    description: "focused (default) or deep (up to 4 researchers; Thorough requests only)",
   }),
   scope: Schema.optional(Research.Scope).annotate({
     description: "web, web+brain (default: the web and this repository's brain) or brain",

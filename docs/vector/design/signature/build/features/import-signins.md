@@ -1,8 +1,8 @@
-# Import sign-ins from Chrome (U58)
+# Import sign-ins from Chrome (U59)
 
 No board draws this. It adds one row to Settings › Browser › Profile (`canvas/Settings-General.dc.html`, `page=browser`) and one link to the empty browser pane. File order: [shared.md](shared.md). Paths starting `main/` are `packages/desktop/src/main/`.
 
-- **Claim** U58: the lead builds it. U37B and U20 leave the row and the link out.
+- **Claim** U59: the lead builds it. U37B and U20 leave the row and the link out.
 - **By Dec 28:** steps 1 to 4, on a Mac. If it is late it stays hidden; it never holds up the release.
 
 ## 1. What the person sees and does
@@ -47,11 +47,11 @@ Some sites tie a sign-in to one browser ([device bound sessions](https://securit
 
 | Step | What | Files | Size |
 |---|---|---|---|
-| U58.1 | Cookie encryption, and a test that an update keeps old sign-ins | `electron-builder.config.ts` and its test | S |
-| U58.2 | Read profiles, list sites, decrypt the ticked ones, write them to Vector's profile | NEW `main/cookie-import/*` | M |
-| U58.3 | The bridge: `listProfiles`, `listSites`, `importSites`, `removeImported` | own lines in `main/ipc.ts`, `preload/{index,types}.ts` | S |
-| U58.4 | The row, the dialog, "Ask" for each imported site | NEW `screens/browser/import-signins.tsx`, one line in U37B's page | S |
-| U58.5 | The link in the empty browser pane | one line in U20's pane | S |
+| U59.1 | Cookie encryption, and a test that an update keeps old sign-ins | `electron-builder.config.ts` and its test | S |
+| U59.2 | Read profiles, list sites, decrypt the ticked ones, write them to Vector's profile | NEW `main/cookie-import/*` | M |
+| U59.3 | The bridge: `listProfiles`, `listSites`, `importSites`, `removeImported` | own lines in `main/ipc.ts`, `preload/{index,types}.ts` | S |
+| U59.4 | The row, the dialog, "Ask" for each imported site | NEW `screens/browser/import-signins.tsx`, one line in U37B's page | S |
+| U59.5 | The link in the empty browser pane | one line in U20's pane | S |
 
 ## 6. Tests
 

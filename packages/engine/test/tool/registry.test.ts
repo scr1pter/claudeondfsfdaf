@@ -969,3 +969,28 @@ describe("tool.registry", () => {
     }),
   )
 })
+
+// Plan mode is experimental and terminal-only: plan_enter and plan_exit are offered together, and only there.
+for (const entry of [
+  { name: "by default", flags: {}, present: false },
+  { name: "with plan mode on in the terminal", flags: { experimentalPlanMode: true, client: "cli" }, present: true },
+  {
+    name: "with plan mode on outside the terminal",
+    flags: { experimentalPlanMode: true, client: "desktop" },
+    present: false,
+  },
+]) {
+  testEffect(
+    LayerNode.compile(root, [
+      [Config.node, configLayer],
+      [RuntimeFlags.node, RuntimeFlags.layer(entry.flags)],
+    ]),
+  ).instance(`plan_enter and plan_exit are ${entry.present ? "offered" : "not offered"} ${entry.name}`, () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const ids = yield* registry.ids()
+      expect(ids.includes("plan_enter")).toBe(entry.present)
+      expect(ids.includes("plan_exit")).toBe(entry.present)
+    }),
+  )
+}
