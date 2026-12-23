@@ -342,5 +342,5 @@ Caveat: `NewLayout` is also the controller (section 7.1). If `SignatureFrame` re
 1. Add `shell.signature` (5.3) plus a dev-only toggle row.
 2. Add `SignatureFrame` behind Seam 2, first as `NewLayout` with Seam 3's three swaps, so `NewLayout`'s controller duties keep running unchanged.
 3. Build `SignatureSidebar` against `WorkspaceNavigation`'s prop contract and the feeds in Seam 6; ship the sidebar store (Seam 5).
-4. Settle the title-bar variant (Seam 4) before drawing the sidebar's top row, because it fixes where the lights sit relative to the 264px column.
+4. Settle the title-bar variant (Seam 4) before drawing the sidebar's top row, because it fixes where the lights sit relative to the 383px column.
 5. Then header (Seam 7), new-session and Home (Seam 8), commands (Seam 9). Later lanes add files and register them; they should not edit `layout-new.tsx`.

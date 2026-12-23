@@ -50,7 +50,7 @@ Board sizes:
 | Chat, Settings | 1440 x 960 | 1360 x 860 | 50 top/bottom, 40 left/right |
 | Changes, Browser A/B/C, Vectorscope, Everyday | 1600 x 1000 | 1520 x 900 | 50 top/bottom, 40 left/right |
 
-The sidebar is 383 wide in every board and state, whatever its text (owner, 2026-12-22), so the stage is 977 (small boards) or 1137 (large boards). Side panels keep their width; the chat takes what is left.
+The sidebar is 383 wide in every board and state, whatever its text (owner, 2026-12-22), so the stage is 977 (small boards) or 1137 (large boards). With a side panel open the boards differ: chat 481 beside a panel of 656 (Artifacts, Codium, Plan, Research, Simulator), 600 beside 537 (Changes), 585 beside 552 (Browser A), 560 beside 577 (Browser C). In the app the chat keeps the width it was dragged to (600 to start, 5.1) and the panel takes what is left. Which of the two gives way is open decision 13.
 
 ### 2.2 Tokens
 
@@ -1508,6 +1508,7 @@ The selected row differs per board (stated below).
 10. **Testing colour.** Today's Testing chip is amber; the blend keeps it violet (faster orbit plus a centre dot), because amber means "needs you" in Signature.
 11. **Chips row below step 4.** At the narrowest composers (Chat 363, Changes 216) the four steps in section 4.4 still don't fit. Chat adds a fifth step (the model chip shows only its glyph), and since the 383 sidebar so do the boards whose composer is 417 wide. Changes and Tasks let the "how" group scroll under a fade. Approve one of these, or choose another, such as an overflow chip.
 12. **Browser chrome details the reference leaves open** (6.G, "Left open"). Above all: one placement for the run controls in A, B and C; the loaded-page field (status dot and go arrow); and the no-servers card.
+13. **What gives way to the wider sidebar when a side panel is open.** The decision of 2026-12-22 says the panel keeps its width and the chat gets narrower; most boards draw that (chat 481, panel 656). The app has one rule for all panels, from before the redesign: the chat keeps its width and the panel shrinks, as the Changes board draws it (chat 600, panel 537). Either the app and the Changes board change, or the other boards do.
 
 ## 11. Review notes
 

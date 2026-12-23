@@ -331,9 +331,10 @@ The Hands, Cloud computer and Done by Morning sources each sit behind their own 
   - Inline Approve, Retry, Watch / Take over and Stop all are **not in v1**. They are listed as a later option (section 13) that needs a separate safety review.
 - **Height stability:**
   - The header count updates immediately.
-  - Inserting or removing items is deferred while the pointer is pressed in the sidebar or hovering over the tree. Deferred changes apply 400 ms after the pointer leaves, or after at most 3 s.
+  - Inserting or removing items is deferred while the pointer is pressed in the sidebar or hovering over the tree. Deferred changes apply 400 ms after the pointer leaves, or after at most 3 s; an open row menu holds them until it closes.
+  - The same goes for an item's child rows, its "+N more" and any row's second line. A status changes at once: a row that starts to need you shows the diamond, and what it asks for when the hold ends. An archived row goes at once.
   - Re-sorting happens at most every 500 ms.
-- **Listed once** (decided by the owner, 2026-12-22): a session is in the expanded sidebar once. While Live draws it, its row is in Live and nowhere else: not in its project, not in Pinned, not in the Status or Recent groups. When it stops being live, it is back at its own place.
+- **Listed once** (decided by the owner, 2026-12-22): a session that Live draws is in the expanded sidebar once. Its row is in Live and nowhere else: not in its project, not in Pinned, not in the Status or Recent groups. When it stops being live, it is back at its own place. (A pinned session that is not live is still in Pinned and in its project, 4.2 D.)
   - Only the rows Live draws leave the list. Sessions under "+N more" stay in their project, and with Live collapsed every row is back in the list.
   - The counts on projects and hosts do not change: they still include the sessions in Live.
   - ↑ and ↓, and the shortcuts for the next and previous session, follow the rows as drawn.
@@ -944,7 +945,7 @@ Otherwise it returns `'vibrancy'` on Mac and `'mica'` on Windows. Battery power 
 | L3 | Composer: `--vxs-raised` plus border, highlight and shadow |
 | L4 | Menus, popovers, palette, tooltips, drawer: opaque with shadows, portalled to `#vector-overlay-root` |
 
-Grid: `.vxs-shell { display: grid; grid-template-columns: var(--vxs-sb-w, 264px) minmax(0,1fr) auto; height: 100dvh; }`.
+Grid: `.vxs-shell { display: grid; grid-template-columns: var(--vxs-sb-w, 383px) minmax(0,1fr) auto; height: 100dvh; }`.
 
 Collapse:
 - Set `--vxs-sb-w: 0px` once at the start.

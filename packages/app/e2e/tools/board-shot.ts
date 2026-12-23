@@ -118,15 +118,14 @@ export function prepareBoard(board: string, values: Record<string, string> = {})
 const WINDOW = 'div[style*="max-width"][style*="min-height"][style*="border-radius: 12px"][style*="z-index: 1"]'
 
 /**
- * Pins the board's sidebar to whole pixels and returns that width. Most boards draw it `flex: 1 1 264px`, so its width
- * follows its text (382.98 with SF Pro, 388.48 with Inter) or its share of the spare room (the rail is 52.75), and
- * the app's sidebar is always a whole number. Within a pixel of its flex-basis it takes the basis; wider than that,
- * its own width rounded up, so no row is squeezed.
+ * Pins the board's sidebar to whole pixels, draws it afresh and returns that width. The expanded sidebar is 383 px, but
+ * the rail shares the spare room (`flex: 1 1 52px`, 52.75), and the app's sidebar is always a whole number. Within a
+ * pixel of its flex-basis it takes the basis; wider than that, its own width rounded up, so no row is squeezed.
  *
- * A pinned sidebar is then drawn afresh. Chrome first drew it at the fractional width, and when only the width
- * changes it keeps the sub-pixel offset of the layers it already has: under a translucent sidebar (its own layer) the
- * footer's text stayed a quarter pixel right of where the pinned layout puts it. Taking the sidebar out of the page
- * and putting it back makes Chrome build its layers again at the whole width. Scroll offsets are kept.
+ * It is drawn afresh whatever its width. Chrome first draws it before the window has its last size and place, and
+ * keeps the sub-pixel offset of the layers it already has: under a translucent sidebar (its own layer) text stays a
+ * fraction of a pixel off from where the layout puts it, 5% of the sidebar's pixels on the Chat board. Taking the
+ * sidebar out of the page and putting it back makes Chrome build its layers again. Scroll offsets are kept.
  */
 function pinSidebar(selector: string) {
   const nav = document.querySelector(selector)?.querySelector<HTMLElement>(":scope > nav")
@@ -134,7 +133,6 @@ function pinSidebar(selector: string) {
   const width = nav.getBoundingClientRect().width
   const basis = parseFloat(getComputedStyle(nav).flexBasis)
   const whole = Math.abs(width - basis) < 1 ? Math.round(basis) : Math.ceil(width)
-  if (whole === width) return whole
   nav.style.flex = `0 0 ${whole}px`
   const scrolled = Array.from(nav.querySelectorAll<HTMLElement>("*"))
     .filter((item) => item.scrollTop > 0)

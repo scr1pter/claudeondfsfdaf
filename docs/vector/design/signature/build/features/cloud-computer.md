@@ -5,7 +5,7 @@ Board `canvas/Codium.dc.html`, `view=watch` and `view=control`; spec `specs/5-ap
 - **Claim** U49. It waits for nothing, U32 included.
 - **By Dec 28:** U49.2, U49.4, then U49.1, U49.3, U49.5. If late, keep the first two and hide the pane.
 - **Board lines** in `canvas/Codium.dc.html`: bar 467 to 482, pane 552 to 631, toast 681, words 1080 to 1088.
-- **Check:** `bun e2e/tools/signature-run.ts Codium --state view=watch --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
+- **Check:** `bun e2e/tools/signature-run.ts Codium --state view=watch --region 865,87,655,813 --url ... --out ...`.
 
 ## 1. What the person sees and does
 

@@ -5,7 +5,7 @@ Board `canvas/Research.dc.html` (`view=plan`, `running`, `report`); spec `specs/
 - **Claim** U33. It waits for nothing.
 - **By Dec 28:** U33.1 to U33.4 and U33.6. Drop U33.5 first.
 - **Board lines** in `canvas/Research.dc.html`: chat rows 427 to 450, report card 455, plan card 508, pane 613 to 807, the report's toolbar 810 to 833 (built by U45.3), words 1211 to 1326.
-- **Check:** `bun e2e/tools/signature-run.ts Research --state view=running --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
+- **Check:** `bun e2e/tools/signature-run.ts Research --state view=running --region 865,87,655,813 --url ... --out ...`.
 
 ## 1. What the person sees and does
 

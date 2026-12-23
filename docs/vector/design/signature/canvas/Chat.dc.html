@@ -1811,19 +1811,19 @@ class Component extends DCLogic {
       live.items.forEach((it) => Object.assign(it, { kids: [], two: false, line2: '', h: '28px', padR: it.review ? '61px' : '0', cls: 'vx-row vx-h', current: 'false', shadow: 'none', metaColor: t.text3 }));
       hosts.forEach((host) => host.groups.forEach((g) => {
         const left = [];
+        const moved = [];
         let at = null;
-        let moved = 0;
         g.rows.forEach((row) => {
           if (!row.isChild) {
             at = drawn.find((it) => it.title === row.title) || null;
-            if (at) { moved += 1; Object.assign(at, { two: row.two, line2: row.line2, h: row.h, cls: row.cls, current: row.current, bg: row.bg, shadow: row.shadow, titleColor: row.titleColor, metaColor: row.metaColor }); }
+            if (at) { moved.push(drawn.indexOf(at)); Object.assign(at, { two: row.two, line2: row.line2, h: row.h, cls: row.cls, current: row.current, bg: row.bg, shadow: row.shadow, titleColor: row.titleColor, metaColor: row.metaColor }); }
           } else if (at) at.kids.push(row);
           if (!at) left.push(row);
         });
         g.rows = left;
-        g.inLive = moved > 0 && !left.length && !g.hasMore;
-        g.inLiveLabel = moved + ' in Live';
-        g.showLive = () => { const row = document.querySelector('[aria-label="Live items"] button'); if (row) row.focus(); };
+        g.inLive = moved.length > 0 && !left.length && !g.hasMore;
+        g.inLiveLabel = moved.length + ' in Live';
+        g.showLive = () => { const li = document.querySelectorAll('[aria-label="Live items"] li')[Math.min.apply(null, moved)]; if (li) li.querySelector('button').focus(); };
       }));
     };
     listOnce(live, hosts);
