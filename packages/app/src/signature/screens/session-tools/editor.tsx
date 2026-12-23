@@ -644,6 +644,11 @@ function Separator(props: {
     onCleanup(() => observer.disconnect())
   })
   const size = () => Math.min(props.size, drawn())
+  // Where the window is what makes the column small, only a smaller size changes anything.
+  const resize = (next: number) => {
+    if (drawn() < props.size && next >= drawn()) return
+    props.onResize(next)
+  }
   return (
     <ResizeHandle
       ref={handle}
@@ -662,13 +667,13 @@ function Separator(props: {
       size={size()}
       min={props.range.min}
       max={props.range.max}
-      onResize={props.onResize}
+      onResize={resize}
       onKeyDown={(event) => {
         const step = event.key === "ArrowRight" ? 16 : event.key === "ArrowLeft" ? -16 : 0
         if (!step) return
         event.preventDefault()
         const next = size() + (props.edge === "end" ? step : -step)
-        props.onResize(Math.min(props.range.max, Math.max(props.range.min, next)))
+        resize(Math.min(props.range.max, Math.max(props.range.min, next)))
       }}
     />
   )

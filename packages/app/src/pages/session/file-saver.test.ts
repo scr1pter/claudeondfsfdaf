@@ -1,0 +1,169 @@
+import { describe, expect, test } from "bun:test"
+import { createFileSaver } from "./file-saver"
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function setup(start: Record<string, string> = { a: "base" }) {
+  const disk = new Map(Object.entries(start))
+  const writes: [string, string][] = []
+  const slow = { write: 0, read: 0, fail: false }
+  const seen = { conflicts: [] as string[], failures: 0, outdated: 0, drafts: new Map<string, string | undefined>() }
+  const saver = createFileSaver({
+    delay: 20,
+    changed: (path, state) => seen.drafts.set(path, state.draft),
+    outdated: () => (seen.outdated += 1),
+    conflicted: (path) => seen.conflicts.push(path),
+    failed: () => (seen.failures += 1),
+    busy: () => undefined,
+  })
+  const file = (path: string) => () => ({
+    read: async () => {
+      await wait(slow.read)
+      return disk.get(path) ?? ""
+    },
+    write: async (text: string) => {
+      const delay = slow.write
+      slow.write = 0
+      await wait(delay)
+      if (slow.fail) throw new Error("no")
+      disk.set(path, text)
+      writes.push([path, text])
+    },
+    saved: () => undefined,
+  })
+  for (const path of disk.keys()) saver.shown(path, disk.get(path)!, file(path))
+  return { disk, writes, slow, seen, saver, file }
+}
+
+describe("file saver", () => {
+  test("saves once after the last key, and writes nothing that was not typed", async () => {
+    const it = setup({ a: "base", b: "other" })
+    it.saver.typed("a", "base1")
+    it.saver.typed("a", "base12")
+    await it.saver.check("b")
+    expect(await it.saver.save("b")).toBe(true)
+    await wait(60)
+    expect(it.writes).toEqual([["a", "base12"]])
+  })
+
+  test("two files typed in quickly are both saved", async () => {
+    const it = setup({ a: "base", b: "other" })
+    it.saver.typed("a", "a1")
+    it.saver.typed("b", "b1")
+    await wait(60)
+    expect(Object.fromEntries(it.disk)).toEqual({ a: "a1", b: "b1" })
+  })
+
+  test("an outside change under a draft is never written over, and is announced once", async () => {
+    const it = setup()
+    it.saver.typed("a", "mine")
+    it.disk.set("a", "theirs")
+    await wait(60)
+    expect(await it.saver.save("a")).toBe(false)
+    await it.saver.check("a")
+    expect(it.disk.get("a")).toBe("theirs")
+    expect(it.seen.conflicts).toEqual(["a"])
+    // The user types on: their text goes over the one they were told about, but not over a third one.
+    it.saver.typed("a", "mine!")
+    it.disk.set("a", "a third")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("a third")
+    expect(it.seen.conflicts).toEqual(["a", "a"])
+    it.saver.typed("a", "mine!!")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("mine!!")
+  })
+
+  test("an outside change right after a save is taken over", async () => {
+    const it = setup()
+    it.saver.typed("a", "mine")
+    await it.saver.save("a")
+    it.disk.set("a", "theirs")
+    it.saver.shown("a", "theirs", it.file("a"))
+    await wait(40)
+    expect(it.disk.get("a")).toBe("theirs")
+    expect(it.seen.drafts.get("a")).toBe("theirs")
+    expect(it.seen.conflicts).toEqual([])
+  })
+
+  test("a text saved long ago and put back from outside counts as an outside change", async () => {
+    const it = setup()
+    it.saver.typed("a", "first")
+    await it.saver.save("a")
+    it.disk.set("a", "agent")
+    await it.saver.check("a")
+    it.saver.typed("a", "agent and me")
+    it.disk.set("a", "first")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("first")
+    expect(it.seen.conflicts).toEqual(["a"])
+  })
+
+  test("the editor's own save read back, early or late, is no conflict and brings no old text back", async () => {
+    const it = setup()
+    it.slow.read = 10
+    it.saver.typed("a", "one")
+    await it.saver.save("a")
+    it.saver.typed("a", "one two")
+    it.saver.shown("a", "one", it.file("a"))
+    await wait(80)
+    it.saver.shown("a", "base", it.file("a"))
+    await wait(40)
+    expect(it.disk.get("a")).toBe("one two")
+    expect(it.seen.drafts.get("a")).toBe("one two")
+    expect(it.seen.conflicts).toEqual([])
+  })
+
+  test("saves of one file never overlap, so a slow old one cannot win", async () => {
+    const it = setup()
+    it.slow.write = 50
+    it.saver.typed("a", "old")
+    const first = it.saver.save("a")
+    await wait(5)
+    it.saver.typed("a", "old new")
+    await Promise.all([first, it.saver.close()])
+    expect(it.writes.at(-1)).toEqual(["a", "old new"])
+  })
+
+  test("typing back to the first text while a save runs is saved too", async () => {
+    const it = setup()
+    it.slow.write = 30
+    it.saver.typed("a", "x")
+    const first = it.saver.save("a")
+    await wait(5)
+    it.saver.typed("a", "base")
+    await first
+    await wait(60)
+    expect(it.disk.get("a")).toBe("base")
+  })
+
+  test("closing saves every draft, but not over an outside change", async () => {
+    const it = setup({ a: "base", b: "other" })
+    it.saver.typed("a", "a1")
+    it.saver.typed("b", "b1")
+    it.disk.set("b", "theirs")
+    await it.saver.close()
+    expect(Object.fromEntries(it.disk)).toEqual({ a: "a1", b: "theirs" })
+    expect(it.seen.conflicts).toEqual(["b"])
+  })
+
+  test("a failed save is said, keeps the draft, and the next key tries again", async () => {
+    const it = setup()
+    it.slow.fail = true
+    it.saver.typed("a", "mine")
+    expect(await it.saver.save("a")).toBe(false)
+    expect(it.seen.failures).toBe(1)
+    it.slow.fail = false
+    it.saver.typed("a", "mine too")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("mine too")
+  })
+
+  test("a rename writes its text, also over a draft", async () => {
+    const it = setup()
+    it.saver.typed("a", "draft")
+    await it.saver.put("a", "renamed", it.file("a"))
+    await wait(40)
+    expect(it.writes).toEqual([["a", "renamed"]])
+  })
+})

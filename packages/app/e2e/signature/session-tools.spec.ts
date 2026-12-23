@@ -9,8 +9,12 @@ import { seedSignature } from "./flag"
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FEATURE = "packages/app/src/features/pull-requests"
 
-async function open(page: Page, input: { on?: boolean; busy?: boolean; terminals?: boolean } = {}) {
+type Setup = { on?: boolean; busy?: boolean; terminals?: boolean; events?: unknown[] }
+async function open(page: Page, input: Setup = {}) {
   const setup = scenario({ status: input.busy === false ? "idle" : "busy", terminals: input.terminals })
+  const events = setup.mock.events
+  // Each connection of the event stream is given what has happened since the last.
+  setup.mock.events = () => [...(events?.() ?? []), ...(input.events?.splice(0) ?? [])]
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
@@ -21,7 +25,7 @@ async function open(page: Page, input: { on?: boolean; busy?: boolean; terminals
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
-async function openEditor(page: Page, input: { busy?: boolean; terminals?: boolean } = {}) {
+async function openEditor(page: Page, input: Setup = {}) {
   await open(page, input)
   await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
   await expect(editor(page)).toBeVisible()
@@ -310,6 +314,45 @@ test("an edit saves by itself, and one made just before the editor closes is not
   // ai-review.ts was open and not edited: it is not written. The editor's own save is not someone else's change.
   expect(sent.filter((item) => item.path !== "README.md")).toEqual([])
   await expect(page.getByText("Workspace file changed")).toHaveCount(0)
+})
+
+test("what another program writes is shown, and never written over unseen", async ({ page }) => {
+  const events: unknown[] = []
+  await openEditor(page, { busy: false, events })
+  const outside = async (content: string) => {
+    await page.evaluate(
+      (body) => fetch("http://127.0.0.1:4096/file/write", { method: "POST", body: JSON.stringify(body) }),
+      { path: "README.md", content },
+    )
+    events.push({
+      directory: "/Users/you/vector",
+      payload: { type: "file.watcher.updated", properties: { file: "README.md", event: "change" } },
+    })
+  }
+  const text = editor(page).locator(".monaco-editor .view-lines")
+  const notice = page.getByText("Workspace file changed")
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await expect.poll(() => codeFocused(page)).toBe(true)
+
+  // Nothing typed: the new text comes in under the caret, and moving the caret writes nothing back.
+  const sent = writes(page)
+  await outside("agent")
+  await expect(text).toHaveText("agent")
+  await page.keyboard.press("ArrowRight")
+  await page.waitForTimeout(1500)
+  expect(sent.map((item) => item.content)).toEqual(["agent"])
+  await expect(notice).toHaveCount(0)
+
+  // Something typed: both stay, the user is told, and closing the file does not decide it either.
+  await page.keyboard.press("End")
+  await page.keyboard.type("!")
+  await outside("agent again")
+  await expect(notice.first()).toBeVisible()
+  await expect(text).toHaveText("agent!")
+  await files(page).getByRole("button", { name: "Close README.md" }).click()
+  await page.waitForTimeout(1000)
+  expect(sent.map((item) => item.content)).toEqual(["agent", "agent again"])
 })
 
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {
