@@ -586,8 +586,6 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
 test("Settings › Shortcuts sees a clash by the key pressed, and a free one works at once", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
   await open(page)
-  const settings = page.locator(".settings-v2-workspace")
-  // The shortcuts' own page is not built yet, so its row opens today's dialog there.
   await page.keyboard.press("Meta+k")
   await page.getByRole("combobox").fill("hotkeys")
   await page.getByRole("option", { name: "Keyboard shortcuts" }).click()
@@ -612,8 +610,8 @@ test("Settings › Shortcuts sees a clash by the key pressed, and a free one wor
   await page.keyboard.press("Control+Shift+Digit7")
   await expect(page.getByText(/is already assigned to Toggle sidebar/)).toBeVisible()
   await page.locator('[data-keybind-id="terminal.toggle"]').click()
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
-  await expect(settings).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="content"]')).toHaveCount(0)
   await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
   // Shortcuts wait while Settings is still closing.
   await expect(async () => {
