@@ -43,7 +43,7 @@ export default definePlace({
 ```
 
 - Open it with `ctx.openPlace("example", "rest")`. The address is `/place/example/rest`.
-- The sidebar verbs already look for the ids `automations`, `oncall`, `vectorscope` and `search`. A More row is selected when the place has the same id as the row.
+- The sidebar verbs already look for the ids `automations`, `vectorscope` and `search`; the Artifacts row comes with U45, and `openDoor("artifacts")` reaches its place once it is registered. A More row is selected when the place has the same id as the row.
 - `header: "route"` draws only glyph, title and subtitle. If the board has a Close button, actions or a hairline on scroll, use `header: "none"` and draw `VxsRouteHeader` yourself.
 - A place opens by its address and on reload too: `places/outlet.tsx` waits for the settings before it sends an unknown place to Home.
 
@@ -109,7 +109,7 @@ defineCommand({
   title: "vxs.frame.command.live",
   group: navigation,
   keybind: "mod+shift+l",
-  override: true,
+  override: true, // the person's own shortcut (Settings › Shortcuts) still wins
   run: (ctx) => ctx.requestLive(),
 }),
 ```
@@ -209,7 +209,7 @@ doorOpen("launcher") // is that on screen?
 | `provideLiveSource(read)` | `data/live-items.ts` | adds rows to Live |
 | `sidebarFacts()`, `provideSidebarFacts(read)` | `data/sidebar-facts.ts` | `automationsNext oncall vectorscopeOpen connected runs` |
 | `useCodiumRing()` | `data/codium-ring.ts` | `left()` from 0 to 1, or undefined: draw nothing |
-| `provideLiveMarks(read)` | `data/live-marks.ts` | by session id: a glyph in Live (`kind`: `hands`, `oncall`) and a second line in Live and the tree (`line2`) |
+| `provideLiveMarks(read)` | `data/live-marks.ts` | by session id: a glyph in Live (`kind`: `hands`) and a second line in Live and the tree (`line2`) |
 | `panelFacts` | `session/panel-slots.tsx` | `review`, `research` for `canOpen`; `changes` for the count |
 | `useSessionActions()` | `packages/app/src/components/session/session-actions.ts` | share, rename, delete, pin, fork, push |
 
@@ -222,7 +222,7 @@ provideLiveSource(() => [{ key: "review-1", title: "Example review", state: "run
 A `provide...` call lasts while its component is mounted. A count the sidebar must show while your screen is closed needs a feed: `feeds/<id>.feed.ts`, run once per window while the switch is on.
 
 ```ts
-export default defineFeed({ id: "oncall", run: (ctx) => provideSidebarFacts(() => ({ oncall: read() })) })
+export default defineFeed({ id: "automations", run: (ctx) => provideSidebarFacts(() => ({ automationsNext: read() })) })
 ```
 
 A new saved setting: `persisted(Persist.global("shell.<name>"), createStore(...))`, as in `frame/stores.tsx`. In the web build it is `localStorage["vector.global.dat:shell.<name>"]`.
@@ -248,7 +248,7 @@ Use these; do not restyle them from outside. All text is passed in.
 | route-header | `VxsRouteHeader` `glyph title subtitle scrolled closeLabel closeTitle onClose windows`; `createScrolledHairline()` |
 | empty | `VxsEmpty` `variant: center line dashed`, `glyph title description height` |
 | tooltip | `VxsTooltip` `label`, `keys` |
-| toast | `showVxsToast({ title, description, variant: card pill, actions, dismissLabel, duration })`. The frame mounts the one region; today's `showToast` lands in it too |
+| toast | `showVxsToast({ title, description, variant: card pill, actions, dismissLabel, duration })`. The frame mounts the one region; today's `showToast` lands in it too, in the same look |
 
 ```tsx
 // merged: sidebar/footer/help-menu.tsx (shortened)
