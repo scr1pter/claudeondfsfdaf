@@ -614,7 +614,8 @@ function FollowUp(props: {
 }) {
   const ctx = useFrameContext()
   const draft = () => ctx.bridge.workspaces.draft(props.record.id)
-  const held = () => props.working || props.missing || ctx.bridge.workspaces.sending() || !!pendingStep(props.record.id)
+  const resting = () => props.working || ctx.bridge.workspaces.sending()
+  const held = () => resting() || props.missing || !!pendingStep(props.record.id)
   const send = () => {
     const id = props.record.id
     if (held() || !draft().trim()) return
@@ -632,7 +633,9 @@ function FollowUp(props: {
         placeholder={props.copy.followUpPlaceholder}
         aria-label={props.copy.followUpAriaLabel}
         value={draft()}
-        disabled={props.working || ctx.bridge.workspaces.sending()}
+        // Not `disabled`, which would throw the keyboard out of the sheet while a message is on its way.
+        readOnly={resting()}
+        aria-disabled={resting() || undefined}
         onInput={(event) => ctx.bridge.workspaces.setDraft(props.record.id, event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.isComposing) return

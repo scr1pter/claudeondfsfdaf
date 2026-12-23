@@ -1,0 +1,387 @@
+// The review of an agent's isolated work (U26C): the sheet, the selective review, and above all what they send. The
+// desktop is the stand-in of workflow-review.ts, so nothing is merged, pushed or started.
+// Run: bunx playwright test e2e/signature/workflow-review.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, {
+  RECHECK_AGENT,
+  RUN,
+  SWARM_AGENT,
+  type ReviewDesk,
+  type WorkflowReviewOptions,
+} from "../tools/signature-scenarios/workflow-review"
+import { seedSignature } from "./flag"
+
+declare global {
+  interface Window {
+    reviewDesk: ReviewDesk
+  }
+}
+
+const FIRST = "Review Swarm worker 2"
+const SECOND = "Review Recheck keyboard focus across menu reads"
+
+async function open(page: Page, options: WorkflowReviewOptions = {}, input: { on?: boolean; width?: number } = {}) {
+  const setup = scenario(options)
+  await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: input.on ?? true, storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+/** As a person opens it: More, Coordinated runs, "Review & merge" beside the agent. */
+async function fromDrawer(page: Page) {
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
+  await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
+  await page.locator("button", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
+  await page.getByRole("button", { name: /^Review (&|and) merge/ }).first().click()
+  const sheet = page.getByRole("dialog", { name: FIRST })
+  await expect(sheet).toBeFocused()
+  return sheet
+}
+
+async function openSheet(page: Page, options: WorkflowReviewOptions = {}) {
+  await open(page, options)
+  return fromDrawer(page)
+}
+
+async function openDialog(page: Page, target: WorkflowReviewOptions["open"], options: WorkflowReviewOptions = {}) {
+  await open(page, { ...options, open: target })
+  const dialog = page.getByRole("dialog", { name: "Selective review" })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+const button = (panel: Locator, name: string) => panel.getByRole("button", { name, exact: true })
+const calls = (page: Page) => page.evaluate(() => window.reviewDesk.calls.filter((call) => call !== "mainDiff"))
+/** The second press counts once the first can no longer be a double click. */
+async function confirm(page: Page, panel: Locator, first: string, second: string) {
+  await button(panel, first).click()
+  await page.waitForTimeout(500)
+  await button(panel, second).click()
+}
+const focusInside = (panel: Locator) =>
+  expect.poll(() => panel.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+
+test("the sheet shows the agent it was opened for, and closes by Escape, by its button and by a press beside it", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  await expect(sheet).toContainText("Vector · vector-parallel/swarm-worker-2-4b1e9c07 · Codium Auto")
+  await expect(sheet.locator(".vxs-rv-tile")).toHaveText(["Files3", "Added+142", "Removed−18", "RiskMedium"])
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
+  await expect(page.locator("[data-vxs-sidebar]")).toBeVisible()
+  await fromDrawer(page)
+  await button(sheet, "Close review").click()
+  await expect(sheet).toHaveCount(0)
+  await fromDrawer(page)
+  await page.mouse.click(300, 450)
+  await expect(sheet).toHaveCount(0)
+  expect(await calls(page)).toEqual([])
+})
+
+test("Merge all asks once more, and a double click is not an answer", async ({ page }) => {
+  const sheet = await openSheet(page)
+  const merge = sheet.locator("[data-vector-merge-action]")
+  await merge.dblclick()
+  await expect(merge).toHaveText("Confirm merge")
+  expect(await calls(page)).toEqual([])
+  await page.evaluate(() => void (window.reviewDesk.hold.merge = true))
+  await page.waitForTimeout(500)
+  await merge.dblclick()
+  await expect(merge).toHaveText("Merging…")
+  await merge.click({ force: true })
+  await page.evaluate(() => window.reviewDesk.release("merge"))
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Merged")
+  await expect(merge).toHaveCount(0)
+  await expect(button(sheet, "Discard")).toHaveCount(0)
+  await focusInside(sheet)
+  expect(await calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
+test("Merge all by keyboard: a held Enter key arms it and no more, and an unanswered question goes away", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  const merge = sheet.locator("[data-vector-merge-action]")
+  await merge.focus()
+  await page.keyboard.down("Enter")
+  await page.waitForTimeout(600)
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(merge).toHaveText("Confirm merge")
+  expect(await calls(page)).toEqual([])
+  await expect(merge).toHaveText("Merge all", { timeout: 5_000 })
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(500)
+  await page.keyboard.press("Enter")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Merged")
+  await focusInside(sheet)
+  expect(await calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
+test("changes that arrive after the question stop the merge and say so", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await button(sheet, "Merge all").click()
+  // The folder changes without the list noticing: only the check right before the merge can see it.
+  await page.evaluate((id) => {
+    const agent = window.reviewDesk.agents.find((item) => item.id === id)!
+    agent.diff = String(agent.diff).replace("firstEnabled(items())", "somethingElse()")
+    agent.revision = Number(agent.revision) + 1
+  }, SWARM_AGENT)
+  await page.waitForTimeout(500)
+  await sheet.locator("[data-vector-merge-action]").click()
+  await expect(sheet.getByRole("alert")).toContainText("not the ones you were looking at")
+  await expect(sheet.locator("[data-vector-merge-action]")).toHaveText("Merge all")
+  expect(await calls(page)).toEqual([])
+  // The new changes are on screen now, and can be merged after another look.
+  await expect(sheet.locator(".vxs-rv-changes")).toContainText("somethingElse()")
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Merged")
+  expect(await calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
+test("the sheet stays on its agent when the lists change, and offers nothing once that agent is gone", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  await page.evaluate((id) => {
+    window.reviewDesk.agents = window.reviewDesk.agents.filter((item) => item.id !== id)
+  }, SWARM_AGENT)
+  await expect(sheet.getByText("This is the last review it had.")).toBeVisible()
+  await expect(sheet).toHaveAccessibleName(FIRST)
+  await expect(sheet.locator("[data-vector-merge-action]")).toHaveAttribute("aria-disabled", "true")
+  await sheet.locator("[data-vector-merge-action]").click({ force: true })
+  await page.waitForTimeout(500)
+  await sheet.locator("[data-vector-merge-action]").click({ force: true })
+  expect(await calls(page)).toEqual([])
+})
+
+test("a failed merge shows the desktop's words and can be tried again", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await page.evaluate(() => void (window.reviewDesk.fail.merge = "menu.tsx conflicts with the repository."))
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect(sheet.getByRole("alert")).toHaveText("menu.tsx conflicts with the repository.")
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Merged")
+  await expect(sheet.getByRole("alert")).toHaveCount(0)
+})
+
+test("Open PR and Discard ask once more; one question replaces the other", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await button(sheet, "Discard").click()
+  await expect(button(sheet, "Confirm discard")).toBeVisible()
+  await button(sheet, "Open PR").click()
+  await expect(button(sheet, "Discard")).toBeVisible()
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm GitHub PR").click()
+  await expect(sheet.getByRole("link", { name: "View PR", exact: true })).toHaveAttribute("href", "https://example.com/pull/2191")
+  await expect(button(sheet, "Open PR")).toHaveCount(0)
+  await expect(sheet.getByRole("link", { name: "View preview" })).toHaveAttribute("href", "http://localhost:5174/")
+  await focusInside(sheet)
+  await confirm(page, sheet, "Discard", "Confirm discard")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Discarded")
+  expect(await calls(page)).toEqual([`pullRequest ${SWARM_AGENT}`, `discard ${SWARM_AGENT}`])
+})
+
+test("Merge approved sends the ticked changes alone, by keyboard", async ({ page }) => {
+  const sheet = await openSheet(page)
+  const approved = button(sheet, "Merge approved")
+  await expect(approved).toHaveAttribute("aria-disabled", "true")
+  const tick = sheet.getByRole("checkbox", { name: "Approve this change" })
+  await sheet.getByRole("button", { name: /^popover\.tsx/ }).focus()
+  await page.keyboard.press("Enter")
+  await expect(sheet.locator(".vxs-rv-path")).toContainText("components/popover.tsx")
+  await tick.focus()
+  await page.keyboard.press("Space")
+  await expect(tick).toHaveAttribute("aria-checked", "true")
+  await expect(sheet.getByText("1 of 3 files approved")).toBeVisible()
+  await approved.focus()
+  await page.keyboard.press("Enter")
+  await expect(sheet.getByText("0 of 2 files approved")).toBeVisible()
+  const sent = await calls(page)
+  expect(sent).toHaveLength(1)
+  expect(JSON.parse(sent[0]!.slice(`mergeSelection ${SWARM_AGENT} `.length))).toEqual({
+    hunkIds: [expect.any(String)],
+    files: [],
+  })
+  await expect(sheet.getByRole("button", { name: /^popover\.tsx/ })).toHaveCount(0)
+})
+
+test("comparing: a card brings its own agent, with no question and no approval carried over", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await sheet.getByRole("checkbox").click()
+  await button(sheet, "Merge all").click()
+  await page.getByRole("button", { name: /^Recheck keyboard focus/ }).click()
+  const second = page.getByRole("dialog", { name: SECOND })
+  await expect(second).toBeVisible()
+  await expect(second.locator("[data-vector-merge-action]")).toHaveText("Merge all")
+  await expect(second.getByText("0 of 2 files approved")).toBeVisible()
+  await expect(second.getByRole("alert")).toHaveCount(0)
+  await confirm(page, second, "Merge all", "Confirm merge")
+  await expect(second.locator(".vxs-rv-status")).toContainText("Merged")
+  expect(await calls(page)).toEqual([`merge ${RECHECK_AGENT}`])
+})
+
+test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a main tree that cannot be read", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  const mode = (name: string) => sheet.getByRole("radio", { name })
+  await expect(button(sheet, "Refresh main")).toHaveCount(0)
+  await mode("Agent tree").focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(mode("Main")).toBeFocused()
+  await expect(sheet.getByText("Main working tree is clean.")).toBeVisible()
+  await expect(button(sheet, "Merge approved")).toHaveCount(0)
+  await page.evaluate(() => {
+    window.reviewDesk.main = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+mine"
+  })
+  await button(sheet, "Refresh main").click()
+  await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
+  await page.evaluate(() => void (window.reviewDesk.fail.mainDiff = "gone"))
+  await button(sheet, "Refresh main").click()
+  await expect(sheet.getByText("could not read the main working tree")).toBeVisible()
+  await mode("Main").focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(mode("Side-by-side")).toBeFocused()
+  await expect(sheet.getByRole("group", { name: "Agent worktree" })).toContainText("firstEnabled")
+  await page.keyboard.press("ArrowRight")
+  await expect(mode("Agent tree")).toBeFocused()
+  await expect(button(sheet, "Merge approved")).toBeVisible()
+})
+
+test("activity opens and closes, and Open Vector goes to the agent's session", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { agentSessionId: "ses_swarm2" } })
+  const activity = sheet.getByRole("button", { name: /Vector activity/ })
+  await activity.click()
+  await expect(sheet.getByRole("group", { name: "Vector activity" })).toContainText("Engine status changed to busy.")
+  await activity.press("Enter")
+  await expect(activity).toHaveAttribute("aria-expanded", "false")
+  await button(sheet, "Open Vector").click()
+  await expect(sheet).toHaveCount(0)
+  await expect(page).toHaveURL(/\/session\/ses_swarm2/)
+})
+
+test("an installed agent keeps its message box, its refresh and its stop", async ({ page }) => {
+  await openSheet(page, {
+    second: { runtime: "codex", provider: "codex", model: "", externalSessionId: "session-1", turns: [] },
+  })
+  await page.getByRole("button", { name: /^Recheck keyboard focus/ }).click()
+  const sheet = page.getByRole("dialog", { name: SECOND })
+  await expect(button(sheet, "Open Vector")).toHaveCount(0)
+  await sheet.getByRole("button", { name: /^Refresh .* activity$/ }).click()
+  const box = sheet.getByRole("textbox")
+  await box.fill("Name the")
+  await box.press("Shift+Enter")
+  await box.pressSequentially("ring")
+  await page.evaluate(() => void (window.reviewDesk.fail.followUp = "It is not signed in."))
+  await box.press("Enter")
+  await expect(sheet.getByRole("alert")).toHaveText("It is not signed in.")
+  await expect(box).toHaveValue("Name the\nring")
+  await box.press("Enter")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Editing")
+  await expect(box).toBeDisabled()
+  await expect(sheet.locator("[data-vector-merge-action]")).toHaveCount(0)
+  await focusInside(sheet)
+  await sheet.getByRole("button", { name: /^Stop/ }).click()
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Stopped")
+  expect(await calls(page)).toEqual([
+    `followUp ${RECHECK_AGENT} Name the\nring`,
+    `followUp ${RECHECK_AGENT} Name the\nring`,
+    `stop ${RECHECK_AGENT}`,
+  ])
+})
+
+test("checks that failed and an error of the agent are said in words", async ({ page }) => {
+  const sheet = await openSheet(page, {
+    agent: {
+      error: "The preview did not start.",
+      validationPassed: false,
+      validationReport: {
+        startedAt: "",
+        completedAt: "",
+        passed: false,
+        hadChecks: true,
+        failureSummary: "",
+        checks: [{ id: "t", label: "Typecheck", command: "pnpm", args: [], reason: "", status: "failed", durationMs: 1, output: "" }],
+      },
+    },
+  })
+  await expect(sheet.getByText("The preview did not start.")).toBeVisible()
+  await expect(sheet.getByText("Needs attention")).toBeVisible()
+  await expect(sheet.getByRole("list", { name: "Checks" })).toContainText("Typecheck, failed")
+  await expect(sheet.getByRole("button", { name: /^Swarm worker 2, Vector, checks failed/ })).toBeVisible()
+})
+
+test("the selective review merges what is ticked in one agent and closes", async ({ page }) => {
+  const dialog = await openDialog(page, { workspace: SWARM_AGENT })
+  await expect(button(dialog, "Merge approved")).toHaveAttribute("aria-disabled", "true")
+  await dialog.getByRole("checkbox").click()
+  await page.evaluate(() => void (window.reviewDesk.fail.mergeSelection = "menu.tsx conflicts."))
+  await button(dialog, "Merge approved").click()
+  await expect(dialog.getByRole("alert")).toHaveText("menu.tsx conflicts.")
+  await expect(dialog.getByText("1 of 3 files approved")).toBeVisible()
+  await button(dialog, "Merge approved").dblclick()
+  await expect(dialog).toHaveCount(0)
+  expect((await calls(page)).map((call) => call.split(" ").slice(0, 2).join(" "))).toEqual([
+    `mergeSelection ${SWARM_AGENT}`,
+    `mergeSelection ${SWARM_AGENT}`,
+  ])
+})
+
+test("the selective review of a run goes back to the run", async ({ page }) => {
+  const dialog = await openDialog(page, { run: RUN })
+  await expect(dialog).toContainText("Menu keyboard pass")
+  await button(dialog, "Cancel").click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText("Menu keyboard pass").first()).toBeVisible()
+  expect(await calls(page)).toEqual([])
+})
+
+test("every control is 24 px or more, shows a whole focus ring, and Tab stays inside", async ({ page }) => {
+  const sheet = await openSheet(page)
+  const small = await sheet.evaluate((element) =>
+    Array.from(element.querySelectorAll<HTMLElement>("button, a, textarea"))
+      .filter((item) => item.getAttribute("role") !== "radio")
+      .map((item) => ({ name: item.innerText || item.ariaLabel, box: item.getBoundingClientRect() }))
+      .filter((item) => item.box.height < 24 || item.box.width < 24)
+      .map((item) => item.name),
+  )
+  expect(small).toEqual([])
+  // A segment is 22 px, as on the board; its pointer area is larger.
+  const main = (await sheet.getByRole("radio", { name: "Main" }).boundingBox())!
+  await page.mouse.click(main.x + main.width / 2, main.y - 1.5)
+  await expect(sheet.getByRole("radio", { name: "Main" })).toHaveAttribute("aria-checked", "true")
+  for (const _ of Array.from({ length: 24 })) {
+    await page.keyboard.press("Tab")
+    const seen = await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement
+      return { inside: !!active.closest("[data-vxs-review]"), ring: getComputedStyle(active).outlineStyle }
+    })
+    expect(seen).toEqual({ inside: true, ring: "solid" })
+  }
+})
+
+test("a narrow window keeps every action in view", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await page.setViewportSize({ width: 640, height: 700 })
+  for (const name of ["Open Vector", "Open PR", "Discard", "Merge all"])
+    await expect(button(sheet, name)).toBeInViewport({ ratio: 1 })
+  expect(await sheet.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+})
+
+test("switch off: today's review sheet opens, not this one", async ({ page }) => {
+  await open(page, {}, { on: false })
+  await page.locator("[data-vector-nav-coordinated-runs]").click()
+  await page.locator("button:not([title])", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
+  await page.getByRole("button", { name: /^Review (&|and) merge/ }).first().click()
+  const merge = page.locator("[data-vector-merge-action]")
+  await expect(merge).toBeVisible()
+  // Its own green, from vector-premium.css.
+  await expect(merge).toHaveCSS("background-color", "rgb(110, 231, 168)")
+  await expect(page.locator("[data-vxs-review]")).toHaveCount(0)
+  expect(await calls(page)).toEqual([])
+})

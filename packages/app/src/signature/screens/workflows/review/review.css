@@ -1033,7 +1033,7 @@ html[data-shell="signature"] .vxs-rv-follow > textarea:focus-visible {
   border-color: rgba(182, 159, 247, 0.45);
 }
 
-html[data-shell="signature"] .vxs-rv-follow > textarea:disabled {
+html[data-shell="signature"] .vxs-rv-follow > textarea[aria-disabled="true"] {
   opacity: 0.4;
 }
 

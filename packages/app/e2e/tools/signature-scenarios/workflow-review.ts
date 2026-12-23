@@ -240,6 +240,8 @@ const run = {
 export type WorkflowReviewOptions = ScenarioOptions & {
   /** Changes to the first agent's record. */
   agent?: Record<string, unknown>
+  /** Changes to the second agent's record. */
+  second?: Record<string, unknown>
   /** The main working tree's own diff. */
   main?: string
   /**
@@ -361,7 +363,16 @@ function installDesk(input: {
 }
 
 function openWhenReady(open: { workspace?: string; run?: string }) {
-  const load = (path: string) => import(path)
+  performance.setResourceTimingBufferSize(10_000)
+  // By the address the page itself loaded: after an edit the dev server adds a time to it, and the bare one would be a
+  // second copy of the module.
+  const load = (path: string) =>
+    import(
+      performance
+        .getEntriesByType("resource")
+        .map((entry) => entry.name)
+        .findLast((name) => new URL(name).pathname === path) ?? path
+    )
   const look = async () => {
     if (!document.querySelector("[data-vxs-sidebar]") || document.querySelector("#vector-launch")) return setTimeout(look, 50)
     const bridge = (await load("/src/signature/frame/shell-bridge.tsx")).useShellBridge()
@@ -380,7 +391,7 @@ export default function scenario(options: WorkflowReviewOptions = {}): Scenario 
     setup: async (page, baseURL) => {
       await base.setup?.(page, baseURL)
       await page.addInitScript(installDesk, {
-        agents: [{ ...agents[0], ...options.agent }, agents[1]!],
+        agents: [{ ...agents[0], ...options.agent }, { ...agents[1], ...options.second }],
         runs: [run],
         main: options.main ?? "",
         hunks: Object.fromEntries(
