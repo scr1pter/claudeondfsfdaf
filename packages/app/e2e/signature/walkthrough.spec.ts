@@ -17,6 +17,8 @@ type Input = {
   /** Getting started is still on offer in the More menu. */
   starting?: boolean
   viewport?: { width: number; height: number }
+  /** The person's own shortcuts. */
+  keybinds?: Record<string, string>
 }
 
 /** A session at work, whose reply can be finished and which can be made to ask. */
@@ -50,6 +52,7 @@ async function open(page: Page, input: Input = {}) {
   )
   await seedSignature(page, {
     on: input.on ?? true,
+    settings: input.keybinds && { keybinds: input.keybinds },
     storage: {
       ...setup.storage,
       [SIDEBAR_KEY]: JSON.stringify(input.sidebar ?? { mode: "expanded" }),
@@ -208,13 +211,67 @@ test("does not start while a session waits for an answer", async ({ page }) => {
   await expect(card(page)).toHaveCount(0)
 })
 
-test("does not start under the Editor", async ({ page }) => {
-  const session = await open(page)
+test("does not start under the Editor, and does back in the session", async ({ page }) => {
+  // So narrow that the Editor's message box, which it has with a file open, lies over the session's own.
+  const session = await open(page, { viewport: { width: 900, height: 860 } })
+  const headers = { "access-control-allow-origin": "*" }
+  const file = { name: "README.md", path: "README.md", absolute: "/tmp/README.md", type: "file", ignored: false }
+  await page.route(/\/lsp\//, (route) => route.fulfill({ json: [], headers }))
+  await page.route(/\/file(?:\?|$)/, (route) =>
+    route.fulfill({ json: new URL(route.request().url()).searchParams.get("path") ? [] : [file], headers }),
+  )
+  await page.route(/\/file\/content/, (route) =>
+    route.fulfill({ json: { type: "text", content: "# Vector\n" }, headers }),
+  )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await expect(page.locator("[data-vector-codespace]").first()).toBeVisible()
+  const editor = page.locator("[data-vector-codespace]").first()
+  await editor.getByRole("button", { name: /README\.md/ }).first().click()
+  await expect(editor.locator("[data-vxs-prompt]")).toBeVisible()
+  // Its toast must not be what keeps the tour away.
+  const toasts = page.locator('[data-component="toast-v2"]')
+  await expect(toasts).toHaveCount(0, { timeout: 10_000 })
   await session.finish()
   await wait(page)
   await expect(card(page)).toHaveCount(0)
+
+  await editor.getByRole("button", { name: /^Back to / }).click()
+  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await session.work()
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
+})
+
+test("a toast over the message box does not keep it away", async ({ page }) => {
+  const session = await open(page)
+  await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
+  await page.locator("[data-vector-codespace]").first().getByRole("button", { name: /^Back to / }).click()
+  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  // The Editor's toast and the file list's, which has no answer here: together they reach the middle of the box. Held
+  // under the pointer, they stay for the whole test.
+  await page.locator('[data-component="toast-v2"]').first().hover()
+  const covered = () =>
+    page.evaluate(() => {
+      const box = document.querySelector("[data-vxs-prompt]")!.getBoundingClientRect()
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+      return Boolean(top?.closest('[data-vxs="toast-region"]'))
+    })
+  await expect.poll(covered).toBe(true)
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
+  expect(await covered()).toBe(true)
+})
+
+test("does not start while the window is not in use", async ({ page }) => {
+  await page.addInitScript(() => (document.hasFocus = () => !("away" in window)))
+  const session = await open(page)
+  await page.evaluate(() => Object.assign(window, { away: true }))
+  await session.finish()
+  await wait(page)
+  await expect(card(page)).toHaveCount(0)
+  await page.evaluate(() => Reflect.deleteProperty(window, "away"))
+  await session.work()
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
 })
 
 test("does not start under Getting started, and a replay closes that first", async ({ page }) => {
@@ -243,6 +300,19 @@ test("someone who starts to type as it comes keeps every letter, and is offered 
   await session.work()
   await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
+})
+
+test("a letter that is also someone's shortcut is written, not run", async ({ page }) => {
+  const session = await open(page, { keybinds: { "sidebar.toggle": "j" } })
+  await page.locator('[data-vector-nav-footer] button[aria-label="Help"]').focus()
+  await page.keyboard.press("j")
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
+  await prompt(page).click()
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
+  await page.keyboard.type("jump")
+  await expect(prompt(page)).toHaveText("jump")
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
 })
 
 test("Tab stays inside, Back and the dots move, and nothing under the tour is reached", async ({ page }) => {
@@ -344,6 +414,24 @@ test("a reload in the middle gives the sidebar back too, and so does a window th
   await page.close()
   await open(next, { sidebar: { mode: "expanded", width: 300 } })
   await expect.poll(() => sidebar(next)).toEqual({ mode: "hidden", width: 300 })
+})
+
+test("a tour in one window leaves the sidebar of another alone", async ({ page }) => {
+  await open(page, { sidebar: { mode: "expanded", width: 300 } })
+  const other = await page.context().newPage()
+  await open(other, { sidebar: { mode: "hidden", width: 300 } })
+  await fromCommands(other)
+  await button(other, "Start").click()
+  await expect(other.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
+
+  await replay(page)
+  await page.keyboard.press("Escape")
+  await expect(card(page)).toHaveCount(0)
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
+  // The other window still gives its own back.
+  await other.keyboard.press("Escape")
+  await expect(card(other)).toHaveCount(0)
+  await expect(other.locator("[data-vxs-sidebar]")).toHaveCount(0)
 })
 
 test("a permission request closes it, takes the focus, and does not count as seen", async ({ page }) => {

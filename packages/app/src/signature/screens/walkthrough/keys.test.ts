@@ -3,12 +3,14 @@ import { dropHeldKey, tourKey } from "./keys"
 
 let calls: string[] = []
 let typed: (() => void) | undefined
+let mac = false
 let listener: ((event: KeyboardEvent) => void) | undefined
 const button = (name: string) => document.querySelector<HTMLButtonElement>(`[name="${name}"]`)!
 
 beforeEach(() => {
   calls = []
   typed = undefined
+  mac = false
   document.body.innerHTML = `<div id="card"><button name="one"></button><button name="back"></button><button name="next"></button></div><button name="under"></button>`
   document.addEventListener("keydown", under)
   listener = (event) =>
@@ -19,7 +21,7 @@ beforeEach(() => {
       back: () => calls.push("back"),
       skip: () => calls.push("skip"),
       typed,
-    })
+    }, mac)
   window.addEventListener("keydown", listener, true)
   button("next").focus()
 })
@@ -93,6 +95,32 @@ describe("the tour's keyboard", () => {
     expect(press(" ").defaultPrevented).toBe(false)
     press("ArrowRight")
     expect(calls).toEqual(["next"])
+  })
+
+  test("so does an accent, and a sign made with AltGr or a Mac's Option, but no shortcut", () => {
+    typed = () => calls.push("typed")
+    const ends = (key: string, init: KeyboardEventInit = {}) => {
+      calls = []
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })
+      // The test page answers "AltGraph" with the Alt key.
+      event.getModifierState = (name) => name === "AltGraph" && Boolean(init.modifierAltGraph)
+      button("next").dispatchEvent(event)
+      return calls.includes("typed")
+    }
+    const both = { ctrlKey: true, altKey: true }
+    expect(ends("Dead")).toBe(true)
+    expect(ends("@", both)).toBe(true)
+    expect(ends("@", { modifierAltGraph: true })).toBe(true)
+    expect(ends("f", { altKey: true })).toBe(false)
+    expect(ends("ArrowRight", both)).toBe(false)
+    mac = true
+    expect(ends("Dead", { altKey: true })).toBe(true)
+    expect(ends("@", { altKey: true })).toBe(true)
+    // VoiceOver's own keys, and a shortcut.
+    expect(ends("a", both)).toBe(false)
+    expect(ends("Dead", both)).toBe(false)
+    expect(ends("a", { ctrlKey: true })).toBe(false)
+    expect(ends("a", { metaKey: true })).toBe(false)
   })
 
   test("the system's keys pass", () => {

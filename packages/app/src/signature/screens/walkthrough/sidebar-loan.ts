@@ -10,16 +10,8 @@ const KEY = "vector.walkthrough.sidebar"
 
 type Sidebar = ReturnType<typeof useShellSidebar>
 
+/** What this window's own tour borrowed. The note on disk may be another window's. */
 const loan: { mode?: SidebarMode } = {}
-
-function noted() {
-  if (loan.mode) return loan.mode
-  try {
-    return localStorage.getItem(KEY)
-  } catch {
-    return null
-  }
-}
 
 /** Opens the sidebar in full. */
 export function borrowSidebar(sidebar: Sidebar) {
@@ -34,16 +26,24 @@ export function borrowSidebar(sidebar: Sidebar) {
   sidebar.setMode("expanded")
 }
 
+/** Takes the note off the disk. */
+function takeNote() {
+  try {
+    const mode = localStorage.getItem(KEY)
+    localStorage.removeItem(KEY)
+    return mode
+  } catch {
+    return null
+  }
+}
+
 /** Puts the earlier mode back, unless the person closed the sidebar themselves in the meantime. */
 export function returnSidebar(sidebar: Sidebar) {
-  const mode = noted()
+  const mode = loan.mode
+  if (!mode) return
   loan.mode = undefined
-  try {
-    localStorage.removeItem(KEY)
-  } catch {
-    // There was no note to remove.
-  }
-  if (isSidebarMode(mode) && sidebar.mode() === "expanded") sidebar.setMode(mode)
+  takeNote()
+  if (sidebar.mode() === "expanded") sidebar.setMode(mode)
 }
 
 /** Once per window, when its saved sidebar has loaded. */
@@ -51,7 +51,8 @@ export function returnSidebarAfterRestart() {
   const sidebar = useShellSidebar()
   createEffect((done?: boolean) => {
     if (done || !sidebar.ready()) return done
-    returnSidebar(sidebar)
+    const mode = takeNote()
+    if (isSidebarMode(mode) && sidebar.mode() === "expanded") sidebar.setMode(mode)
     return true
   })
 }

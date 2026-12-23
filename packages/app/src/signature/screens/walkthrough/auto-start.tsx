@@ -8,6 +8,7 @@ import { useSync } from "@/context/sync"
 import { successfulActivationFromSession } from "@/features/onboarding/onboarding-progress"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useLiveItems } from "../../data/live-items"
+import { useFrameContext } from "../../frame/frame-context"
 import { openSignatureOverlay, openSignatureOverlays } from "../../frame/overlays"
 import { tourSeen } from "./seen"
 import { shouldStart } from "./should-start"
@@ -27,6 +28,7 @@ export function WalkthroughAutoStart() {
 }
 
 function Watch() {
+  const ctx = useFrameContext()
   const params = useSessionLayout().params
   const sync = useSync()
   const prompt = usePrompt()
@@ -38,14 +40,18 @@ function Watch() {
       (sync().data.message[id] ?? []).map((info) => ({ info, parts: sync().data.part[info.id] ?? [] })),
     )
   const working = (id?: string) => Boolean(id && sync().data.session_working(id))
-  /** The Editor, Getting started and today's sheets have no dialog's role: something lies over the message box then. */
+  /** Getting started and today's sheets have no dialog's role: something lies over the message box then. */
   const covered = () => {
-    const box = document.querySelector("[data-vxs-prompt]")?.getBoundingClientRect()
+    const box = document.querySelector("[data-vxs-prompt]")
     if (!box) return true
-    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-    return !top?.closest("[data-vxs-prompt]")
+    const rect = box.getBoundingClientRect()
+    const top = document
+      .elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      .find((element) => !element.closest('[data-vxs="toast-region"]'))
+    return !top || !box.contains(top)
   }
   const busy = () =>
+    ctx.bridge.workspaceMode() !== "agent" ||
     Boolean(dialog.active) ||
     openSignatureOverlays().length > 0 ||
     live.summary().needs > 0 ||

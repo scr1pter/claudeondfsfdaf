@@ -17,7 +17,7 @@ export const walkthrough = {
   // The board's second sentence says Vector asks before it changes files. With today's defaults it does not.
   "vxs.walkthrough.ask.body": "Type what you want and press Enter. Choose Plan to see the steps first.",
   "vxs.walkthrough.work.title": "Your work lives here",
-  "vxs.walkthrough.work.body": "Sessions sit under their projects. Live shows what’s running and what needs you.",
+  "vxs.walkthrough.work.body": "Sessions sit under their repositories. Live shows what’s running and what needs you.",
   "vxs.walkthrough.changes.title": "See what Vector did",
   "vxs.walkthrough.changes.body": "Changes lists edited files. The panel button opens the plan, browser and more.",
   "vxs.walkthrough.find.title": "Find anything",

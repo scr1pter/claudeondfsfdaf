@@ -148,7 +148,8 @@ function Walkthrough(props: WalkthroughProps) {
       clearTimeout(settled)
       window.removeEventListener("keydown", onKeyDown, true)
       dropHeldKey()
-      command.keybinds(true)
+      // Once the key that ended it has passed: it is no shortcut, also when the person has made one of that letter.
+      setTimeout(() => command.keybinds(true))
       returnSidebar(sidebar)
       // A dialog that took over has the focus now.
       if (!card?.contains(document.activeElement) && document.activeElement !== document.body) return

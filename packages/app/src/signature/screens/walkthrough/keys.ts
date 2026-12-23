@@ -4,6 +4,9 @@
 // A tour that came by itself may meet someone who starts to type at that moment. `typed` ends it then, and the letter
 // goes on to whatever has the focus by the end of `typed`.
 
+import { altGraphHeld } from "@/context/command"
+
+const MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
 const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn"]
 
 /** Keys that belong to the system: quit, hide and minimise on a Mac, Alt+F4, and AltGr or VoiceOver's Ctrl and Alt. */
@@ -12,6 +15,15 @@ function system(event: KeyboardEvent) {
   if (event.ctrlKey && event.altKey) return true
   if (event.altKey && event.key === "F4") return true
   return event.metaKey && ["q", "h", "m"].includes(event.key.toLowerCase())
+}
+
+/** A key that writes: a letter, an accent, or a sign made with a Mac's Option or with AltGr (Ctrl and Alt on Windows). */
+function writes(event: KeyboardEvent, mac: boolean) {
+  // Ctrl and Option together are VoiceOver's.
+  if (event.metaKey || (mac && event.ctrlKey)) return false
+  if (event.key === "Dead") return true
+  if (event.key.length !== 1 || event.key === " ") return false
+  return mac || altGraphHeld(event, mac) || event.ctrlKey === event.altKey
 }
 
 export function tourKey(
@@ -24,10 +36,10 @@ export function tourKey(
     skip(): void
     typed?: () => void
   },
+  mac = MAC,
 ) {
+  if (tour.typed && writes(event, mac)) return tour.typed()
   if (system(event)) return
-  const letter = event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.altKey && !event.metaKey
-  if (letter && tour.typed) return tour.typed()
   event.stopImmediatePropagation()
   const plain = !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
   const focused = document.activeElement

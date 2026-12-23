@@ -110,11 +110,11 @@ type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "replay"
 
 **Opening.** `ctx.overlays.open("walkthrough", { source })`. On mount the overlay: remembers `document.activeElement` and the sidebar mode; calls `command.keybinds(false)`; sends `setVisible: false` for native browser views; and focuses Start. The matching `onCleanup` reverses each one, so every exit restores the window.
 
-**Sidebar restore.** `setMode` also saves `collapsed`. Restore the exact earlier mode. Also write `{ mode }` to `sessionStorage` key `vector.walkthrough.sidebar` before changing it. `WalkthroughAutoStart` restores and clears that entry on mount, in case the window was reloaded mid-tour.
+**Sidebar restore.** `setMode` also saves `collapsed`. Restore the exact earlier mode. Also write `{ mode }` to `localStorage` key `vector.walkthrough.sidebar` before changing it. `feeds/walkthrough.feed.ts` restores and clears that entry when a window starts, in case one was reloaded, closed or quit mid-tour.
 
 **Following the target.** While a stop shows, a `requestAnimationFrame` loop calls `findTarget`, compares with `rectsDiffer`, and updates only on change. Expanding the sidebar moves the stage, so measure stop 1 after two frames.
 
-**Drawing.** One fixed SVG over the window: a mask with a rounded hole, scrim `rgba(10,9,13,0.55)`, and a 1.5 px `rgba(182,159,247,0.80)` ring. Under it, a transparent full-window blocker takes every click and wheel event; clicking it does nothing. Layers 70 (scrim), 71 (ring), 72 (card), as the board. The card is 280 wide, 12 px from the hole, with a 10 px arrow kept 20 px from its corners. Copy exact sizes and tokens from spec section 4. Hole and card move together over 280 ms `cubic-bezier(0.22,1,0.36,1)`.
+**Drawing.** One fixed SVG over the window: a mask with a rounded hole, scrim `rgba(10,9,13,0.55)`, and a 1.5 px `rgba(182,159,247,0.80)` ring. Under it, a transparent full-window blocker takes every click and wheel event; clicking it does nothing. The board's layers 70 (scrim), 71 (ring) and 72 (card) are 220 to 222 in the app: today's Editor, sheets and Getting started lie as high as 210. The card is 280 wide, 12 px from the hole, with a 10 px arrow kept 20 px from its corners. Copy exact sizes and tokens from spec section 4. Hole and card move together over 280 ms `cubic-bezier(0.22,1,0.36,1)`.
 
 **Board geometry for the unit test**, at 1520x900 and the old 264 px sidebar. Keep these as fixed inputs of the pure functions, add one case at 383 px, and let the gate read positions from the board, which is being redrawn at 383:
 
