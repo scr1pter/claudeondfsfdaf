@@ -2,6 +2,7 @@
 import { cloud } from "./cloud"
 import { automations } from "./automations"
 import { composer } from "./composer"
+import { conversation } from "./conversation"
 import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
@@ -36,6 +37,7 @@ export const signature = {
   ...sidebar,
   ...header,
   ...composer,
+  ...conversation,
   ...panels,
   ...tree,
   ...commands,

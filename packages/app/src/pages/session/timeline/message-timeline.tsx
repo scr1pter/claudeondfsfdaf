@@ -68,7 +68,11 @@ import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
 import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
-import { TimelineDiffSummaryRow } from "./diff-summary-row"
+import { EditedFilesCard, TimelineDiffSummaryRow } from "./diff-summary-row"
+import { editedFiles, mergeEditedFiles } from "./edited-files"
+import { TimelineReviewRow } from "./review-row"
+import { createSessionReviews } from "@/features/vectorscope/session-reviews"
+import { repositoryPath } from "@/pages/session/helpers"
 import { TurnErrorCard } from "./turn-error-card"
 import { handsLive } from "@/signature/screens/commands/hands-live"
 import { useComputerState } from "@/features/computer/use-computer-state"
@@ -181,7 +185,7 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
 
 export function MessageTimeline(props: {
   actions?: UserActions
-  onReviewChanges?: () => void
+  onReviewChanges?: (file?: string) => void
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
   setScrollRef: (el: HTMLDivElement | undefined) => void
@@ -282,12 +286,19 @@ export function MessageTimeline(props: {
   // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature draws a
   // 32 px row with no gap (SESSION 8.2), so the row, the scroll margin and the sticky stop change together.
   const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT : 64) : 0)
+  const reviews = createSessionReviews({
+    sessionID,
+    enabled: vxs,
+    changed: createMemo(() => `${sessionStatus().type}:${props.userMessages.length}`),
+  })
+  const pathOf = (file: string) => repositoryPath(sdk().directory, file)
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
     parts: getMsgParts,
     status: sessionStatus,
     showReasoningSummaries: settings.general.showReasoningSummaries,
+    signature: () => (vxs() ? { reviews: reviews(), path: pathOf } : undefined),
   })
   const activeMessageID = projection.activeMessageID
   const assistantMessagesByParent = projection.assistantMessagesByParent
@@ -693,6 +704,20 @@ export function MessageTimeline(props: {
     )
   }
 
+  const undoTurn = (userMessageID: string) => {
+    if (!props.actions?.revert) return
+    return () => {
+      const id = sessionID()
+      if (!id) return
+      return props.actions?.revert?.({ sessionID: id, messageID: userMessageID })
+    }
+  }
+  /** Which files of an edited-files card show their change, kept with the other tool rows' open state. */
+  const fileOpen = (key: string, open: boolean) => ({
+    open: (file: string) => toolOpen[`${key}:${file}`] ?? open,
+    onOpenChange: (file: string, value: boolean) => setToolOpen(`${key}:${file}`, value),
+  })
+
   const renderAssistantPartGroup = (row: Accessor<TimelineRowMap["AssistantPart"]>, onSizeChange?: () => void) => {
     // This runs inside the insert effect of the row's JSX, so a tracked read of the row would remount the whole group
     // (a run card losing its DOM as its run grows) whenever the row object changes. The row key carries the group
@@ -774,6 +799,27 @@ export function MessageTimeline(props: {
               )}
             </Show>
           }
+        />
+      )
+    }
+
+    // Signature: finished edits in a row, as one card of files where they happened.
+    if (type === "edits") {
+      const parts = createMemo(() => {
+        const group = row().group
+        if (group.type !== "edits") return emptyTools
+        return group.refs
+          .map((ref) => getMsgPart(ref.messageID, ref.partID))
+          .filter((part): part is ToolPart => part?.type === "tool")
+      })
+      return (
+        <EditedFilesCard
+          files={mergeEditedFiles(parts().flatMap((part) => editedFiles(part, pathOf)))}
+          partIDs={parts().map((part) => part.id)}
+          onUndo={undoTurn(row().userMessageID)}
+          onReview={props.onReviewChanges}
+          onSizeChange={onSizeChange}
+          {...fileOpen(row().group.key, settings.general.editToolPartsExpanded())}
         />
       )
     }
@@ -1024,17 +1070,21 @@ export function MessageTimeline(props: {
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <TimelineDiffSummaryRow
                 diffs={diffSummaryRow().diffs}
-                onUndo={
-                  props.actions?.revert
-                    ? () => {
-                        const id = sessionID()
-                        if (!id) return
-                        return props.actions?.revert?.({ sessionID: id, messageID: diffSummaryRow().userMessageID })
-                      }
-                    : undefined
-                }
+                onUndo={undoTurn(diffSummaryRow().userMessageID)}
                 onReview={props.onReviewChanges}
+                onSizeChange={onSizeChange}
+                {...fileOpen(TimelineRow.key(diffSummaryRow()), false)}
               />
+            </div>
+          </TimelineRowFrame>
+        )
+      }
+      case "Review": {
+        const reviewRow = row as Accessor<TimelineRowByTag<"Review">>
+        return (
+          <TimelineRowFrame row={reviewRow}>
+            <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+              <TimelineReviewRow review={reviewRow()} />
             </div>
           </TimelineRowFrame>
         )
@@ -1105,7 +1155,9 @@ export function MessageTimeline(props: {
     const row = createMemo(() => timelineRowByKey().get(props.rowKey) ?? initialRow)
     const asyncFile = () => {
       const value = row()
-      if (value._tag !== "AssistantPart" || value.group.type !== "part") return false
+      if (value._tag !== "AssistantPart") return false
+      if (value.group.type === "edits") return true
+      if (value.group.type !== "part") return false
       const part = getMsgPart(value.group.ref.messageID, value.group.ref.partID)
       return part?.type === "tool" && ["edit", "write", "apply_patch"].includes(part.tool)
     }

@@ -31,6 +31,11 @@ html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] > .
   mask-image: linear-gradient(180deg, transparent 0, #000 24px);
 }
 
+/* The narrow conversation draws the re-check note without the room above and below it. */
+html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] [data-component="vxs-note"] {
+  padding-block: 0;
+}
+
 /* The hint wraps in the narrow message box, which grows with it. */
 html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-composer="box"] [data-slot="scroll"] {
   display: grid;

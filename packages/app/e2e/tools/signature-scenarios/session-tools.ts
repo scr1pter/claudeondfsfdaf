@@ -8,6 +8,8 @@
 
 import type { Page, Route } from "@playwright/test"
 import { NOW, projects, WARN_ID, type Scenario } from "./base"
+import { AI_REVIEW, chatReviews, chatTurn, FEATURE, PULL_REQUESTS } from "./conversation"
+import { routeReviews } from "./reviews"
 import sidebarScenario from "./sidebar"
 
 type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
@@ -16,9 +18,7 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
 }
 
 const directory = projects[0]!.directory
-const FEATURE = "packages/app/src/features/pull-requests"
-export const AI_REVIEW = `${FEATURE}/ai-review.ts`
-export const PULL_REQUESTS = `${FEATURE}/pull-requests.tsx`
+export { AI_REVIEW, PULL_REQUESTS }
 export const MENU = "packages/app/src/components/menu.tsx"
 
 /** Every file and folder the Explorer lists, in the board's order. */
@@ -148,7 +148,6 @@ const part = (messageID: string, id: string, body: Record<string, unknown>) => (
 const text = (messageID: string, id: string, value: string) => part(messageID, id, { type: "text", text: value })
 const tool = (messageID: string, id: string, name: string, state: Record<string, unknown>) =>
   part(messageID, id, { type: "tool", callID: `call_${id}`, tool: name, state: { title: "", metadata: {}, ...state } })
-const done = { start: T0 + 2_000, end: T0 + 43_000 }
 
 /** The edit in progress: the editor follows it to line 145. */
 const editing = tool(FOLLOW_REPLY, "c_edit", "edit", {
@@ -165,62 +164,7 @@ const editing = tool(FOLLOW_REPLY, "c_edit", "edit", {
 function transcript(items: { info: Record<string, unknown>; parts: unknown[] }[], busy: boolean) {
   const [user, reply] = items
   if (!user || !reply) return items
-  const first = String(user.info.id)
-  const second = String(reply.info.id)
-  const diffs = [
-    { file: AI_REVIEW, additions: 84, deletions: 12, status: "modified", patch: "@@ -1 +1 @@\n-a\n+b\n" },
-    { file: PULL_REQUESTS, additions: 41, deletions: 6, status: "modified", patch: "@@ -1 +1 @@\n-a\n+b\n" },
-  ]
-  const turn = [
-    { ...user, info: { ...user.info, id: first, time: { created: T0 }, summary: { diffs } } },
-    {
-      ...reply,
-      info: { ...reply.info, time: { created: T0 + 1_000, completed: T0 + 90_000 }, finish: "stop" },
-      parts: [
-        text(
-          second,
-          "a_text1",
-          "I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.",
-        ),
-        tool(second, "a_grep", "grep", {
-          status: "completed",
-          input: { pattern: "modelEvidence" },
-          output: "6 matches",
-          metadata: { matches: 6 },
-          time: done,
-        }),
-        tool(second, "a_read1", "read", {
-          status: "completed",
-          input: { filePath: AI_REVIEW },
-          output: "x",
-          time: done,
-        }),
-        tool(second, "a_read2", "read", {
-          status: "completed",
-          input: { filePath: PULL_REQUESTS },
-          output: "x",
-          time: done,
-        }),
-        tool(second, "a_shell", "bash", {
-          status: "completed",
-          input: { command: "pnpm --filter @vector/app typecheck" },
-          output: "ok",
-          metadata: { exit: 0, output: "ok" },
-          time: done,
-        }),
-        text(
-          second,
-          "a_text2",
-          "Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.",
-        ),
-        text(
-          second,
-          "a_text3",
-          "Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.",
-        ),
-      ],
-    },
-  ]
+  const turn = chatTurn(items as Parameters<typeof chatTurn>[0], directory, T0)
   if (!busy) return turn
   return [
     ...turn,
@@ -345,6 +289,7 @@ export default function scenario(options: Options = {}): Scenario {
     mock: {
       ...inner.mock,
       vcsDiff: changed,
+      capabilities: { vectorscopeRuns: true },
       fileList: (path) =>
         (TREE[path.replace(/\/$/, "")] ?? []).map((entry) => {
           const name = entry.replace(/\/$/, "")
@@ -394,6 +339,7 @@ export default function scenario(options: Options = {}): Scenario {
     },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
+      await routeReviews(page, WARN_ID, () => chatReviews(T0))
       await page.route(new RegExp(`/session/${WARN_ID}/diff(?:\\?|$)`), (route) =>
         reads(route) ? json(route, changed) : route.fallback(),
       )

@@ -307,3 +307,45 @@ describe("copyPartID", () => {
     expect(copyPartID([[text("t1"), tool("r1", "read"), text("t2")]], runPartIDs([]))).toBe("t2")
   })
 })
+
+describe("groupParts in the Signature design", () => {
+  const call = (id: string, tool: string, status = "completed") => ({
+    messageID: "msg_1",
+    part: { id, sessionID: "ses_1", messageID: "msg_1", type: "tool", tool, callID: id, state: { status, input: {} } },
+  })
+  const parts = [
+    call("a", "grep"),
+    call("b", "read", "error"),
+    call("c", "edit"),
+    call("d", "write"),
+    call("e", "bash"),
+    call("f", "apply_patch"),
+    call("g", "edit", "running"),
+  ] as unknown as Parameters<typeof groupParts>[0]
+  const shape = (groups: PartGroup[]) =>
+    groups.map((group) => [group.type, ...(group.type === "part" ? [group.ref] : group.refs).map((ref) => ref.partID)])
+
+  test("finished edits in a row form one card, and a failed read keeps its own row", () => {
+    const groups = groupParts(parts, false, true)
+    expect(shape(groups)).toEqual([
+      ["context", "a"],
+      ["part", "b"],
+      ["edits", "c", "d"],
+      ["part", "e"],
+      ["edits", "f"],
+      ["part", "g"],
+    ])
+    expect(groups[2]!.key).toBe("edits:c")
+  })
+
+  test("today's design groups as before", () => {
+    expect(shape(groupParts(parts))).toEqual([
+      ["context", "a", "b"],
+      ["part", "c"],
+      ["part", "d"],
+      ["part", "e"],
+      ["part", "f"],
+      ["part", "g"],
+    ])
+  })
+})

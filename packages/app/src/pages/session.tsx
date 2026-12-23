@@ -582,8 +582,7 @@ export default function Page() {
     open: desktopReviewOpen,
     pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
   })
-  const openingWidth = () =>
-    signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined
+  const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
@@ -611,7 +610,8 @@ export default function Page() {
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
   // The widest a resize makes the conversation column.
-  const chatMax = () => (typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH))
+  const chatMax = () =>
+    typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)
   // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen, which a narrow window
   // makes less than what is stored.
   const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
@@ -1858,7 +1858,8 @@ export default function Page() {
   const onHistoryScroll = () => {
     // The scrollbar marks no gesture: leaving the top is what lets coming back to it ask again. With a message link in
     // the address the page scrolls by itself, which is not the person asking.
-    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash) setHistoryFailed(undefined)
+    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash)
+      setHistoryFailed(undefined)
     if (
       historyRequests.has(sessionOwnership.key()) ||
       historyLoading() ||
@@ -2373,7 +2374,7 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={openReviewPanel}
+                  onReviewChanges={(file) => (file ? focusReviewDiff(file) : openReviewPanel())}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}
@@ -2502,12 +2503,11 @@ export default function Page() {
             queueing={signature() ? queueing : undefined}
           />
 
-          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
+          <Show when={signature()} fallback={<BackgroundTasksPane />}>
+            <TasksPane />
+          </Show>
           <BrowserStage />
-          <BrowserActivity
-            sessionID={params.id}
-            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
-          />
+          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 
         <Show when={!terminalInColumn()}>

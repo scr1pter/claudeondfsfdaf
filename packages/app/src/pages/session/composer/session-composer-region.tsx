@@ -19,6 +19,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
+import { runningToolWords } from "@/pages/session/running-tool"
 import {
   SignatureChildNotice,
   SignatureCommandDock,
@@ -64,8 +65,16 @@ export function SessionComposerRegion(props: {
   // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
   const researching = () =>
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
+  // The tool the turn runs now, in the words of its own row ("Editing ai-review.ts").
+  const tool = () => {
+    const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
+    const last = messages.findLast((message) => message.role === "assistant")
+    if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
+    const words = runningToolWords(sync().data.part[last.id] ?? [])
+    return words && language.t(words.key, { target: words.target })
+  }
   // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", the
-  // running helper's step, or "Thinking".
+  // running helper's step, the running tool, or "Thinking".
   const status = () => (
     <SessionWorkingStatus
       working={controller.working}
@@ -79,7 +88,7 @@ export function SessionComposerRegion(props: {
         (signature() && !computer()
           ? researching()
             ? language.t("vxs.research.working")
-            : (step() ?? language.t("ui.sessionTurn.status.thinking"))
+            : (step() ?? tool() ?? language.t("ui.sessionTurn.status.thinking"))
           : undefined)
       }
     />
