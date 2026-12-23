@@ -5091,7 +5091,7 @@ export type NotFoundError = {
 
 export type SessionContextItem = {
   /**
-   * An MCP server's name, or a rules file's path, relative to the project when it is inside it
+   * An MCP server's name, a skill's name, or a rules file's path, relative to the project when it is inside it
    */
   name: string
   tokens: number
@@ -5142,6 +5142,7 @@ export type SessionContext = {
      */
     reserved: number
     limit?: number
+    last?: number
   }
   groups: Array<SessionContextGroup>
   last?: {
