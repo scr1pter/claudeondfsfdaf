@@ -1758,6 +1758,8 @@ export function judge(input: {
   decoy?: Effect[]
   errors?: string[]
   crashed?: boolean
+  /** The addresses that answered `{}` meanwhile. */
+  empty?: string[]
 }): Verdict {
   const effects = input.effects.filter((item) => !isKnown(item, input.known ?? { noise: [], closing: [] }))
   const decoy = new Set((input.decoy ?? []).map((item) => item.sig))
@@ -1773,6 +1775,11 @@ export function judge(input: {
       .slice(0, 3)
       .join("; ")
   const error = input.errors?.[0]
+  if (input.crashed && input.empty?.length)
+    return {
+      verdict: "unsure",
+      why: `the app shows its error page, after the test server answered {} for ${input.empty.join(", ")}, as it does for all it does not know: try it with a real answer`,
+    }
   if (input.crashed) return { verdict: "dead", why: `the app shows its error page${error ? `: ${error}` : ""}` }
   if (own.length && error)
     return { verdict: "unsure", why: `it does something (${words(own)}), but the page also reports an error: ${error}` }
@@ -1864,6 +1871,8 @@ function handing(
 
 /** Every request a page has sent since it opened. */
 const asked = new WeakMap<Page, Set<string>>()
+/** The addresses that answered `{}`: what the test server says to everything it does not know. */
+const empty = new WeakMap<Page, string[]>()
 
 /** The probe, and no way out: nothing on this machine but the page's own server can be reached. */
 async function prepare(context: BrowserContext, base?: string) {
@@ -1873,6 +1882,13 @@ async function prepare(context: BrowserContext, base?: string) {
     const sent = new Set<string>()
     asked.set(page, sent)
     page.on("request", (request) => sent.add(requestText(request.method(), request.url())))
+    const blank: string[] = []
+    empty.set(page, blank)
+    page.on("response", async (response) => {
+      if (!["fetch", "xhr"].includes(response.request().resourceType())) return
+      if (response.headers()["content-length"]?.length !== 1) return
+      if ((await response.text().catch(() => "")) === "{}") blank.push(new URL(response.url()).pathname)
+    })
   })
   if (!base) return
   const origin = new URL(base).host
@@ -2055,6 +2071,7 @@ type Outcome =
       opened: Control[]
       errors: string[]
       crashed: boolean
+      empty?: string[]
       layerOutside: boolean
       siblings: Key[]
       focus?: string
@@ -2082,6 +2099,7 @@ async function record(
   const errors: string[] = []
   const passing: Effect[] = []
   const state = { left: false }
+  const before = empty.get(page)?.length ?? 0
   const history = new Set([...(asked.get(page) ?? []), ...(known.startup ?? [])])
   const push = (kind: Effect["kind"], text: string) =>
     effects.push({ kind, sig: `${kind}:${text}`, place: `${kind}:${text}`, text })
@@ -2164,6 +2182,7 @@ async function record(
       effects: [...last, ...passing.filter((item) => !last.some((other) => other.sig === item.sig))],
       opened: inside.opened,
       crashed: inside.crashed,
+      empty: inside.crashed ? (empty.get(page) ?? []).slice(before) : [],
       errors,
     }
   } catch (error) {
@@ -3016,6 +3035,7 @@ async function settle(
         decoy: decoy?.effects,
         errors: outcome.errors,
         crashed: outcome.crashed,
+        empty: outcome.empty,
       }),
     }
   }

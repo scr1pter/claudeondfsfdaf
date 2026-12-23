@@ -7,6 +7,7 @@
 //   --boards   only these boards, a comma list (default: every board with a states file)
 //   --frame    "only": just Chat's first screen, with the sidebar, the header and all they open. "skip": everything
 //              else, and Chat's other states too take that screen as done elsewhere. Without it, one run does both.
+//   --side     how many boards stand side by side (default 1), each with its own --jobs
 //   --depth, --jobs   as in signature-controls.ts
 //
 // Both lists are compared in every state. A control is used once: when another state of the board shows the same one,
@@ -14,10 +15,13 @@
 // kept in DIR, so the same command goes on where it stopped. A state that cannot run does not stop the others; it is
 // in the report, and so is a state no machine has done. Start with a new DIR after a change to the app.
 //
+// Each state runs in a process of its own. One that shows no sign of life for two minutes is ended and started again,
+// three times at the most: now and then a browser or the line to it stands still for good, without an error.
+//
 // Exit code as in signature-controls.ts; 2 when a state is not done.
 
 import { chromium } from "@playwright/test"
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { availableParallelism } from "node:os"
 import { join, relative, resolve } from "node:path"
 import {
@@ -28,6 +32,7 @@ import {
   wantedControls,
   type Problem,
   type Report,
+  type Stage,
 } from "./signature-controls"
 import { DEFAULT_URL } from "./signature-shot"
 import { expandStates, loadBoardStates, type State } from "./signature-states/types"
@@ -135,8 +140,55 @@ function write(out: string, done: Done[], wanted: string[]) {
   return failed.length || open.length ? 2 : exitCode(reports)
 }
 
+type Task = {
+  board: string
+  id: string
+  baseURL: string
+  out: string
+  jobs: number
+  depth: number
+  listOnly: boolean
+  before: [string, string][]
+  /** Where the answer goes. */ note: string
+}
+type Answer = { report: Report; seen: [string, string][] } | { failed: string }
+
+/** One state, in a process of its own. Every page it opens and every use it ends is a sign of life on stdout. */
+async function one(task: Task) {
+  const state = expandStates(await loadBoardStates(task.board)).find((item) => item.id === task.id)!
+  const beat = () => void process.stdout.write(".")
+  const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
+  const stages = await boardStages(browser, task.board, state, task.baseURL, task.out)
+  const alive = (stage: Stage): Stage => ({
+    open: async (visit) => {
+      await stage.open((page, origin) => {
+        beat()
+        return visit(page, origin)
+      })
+      beat()
+    },
+  })
+  const seen = new Map(task.before)
+  const report = await checkControls({
+    id: state.id,
+    app: alive(stages.app),
+    board: stages.board && alive(stages.board),
+    region: { x: 0, y: 0, ...state.viewport },
+    wanted: await wantedControls(task.board),
+    jobs: task.jobs,
+    depth: task.depth,
+    before: seen,
+    listOnly: task.listOnly,
+    progress: (count, all) => {
+      beat()
+      if (count % 20 === 0) console.error(`${state.id}: ${count} of ${all} uses`)
+    },
+  })
+  return { report, seen: Array.from(seen) } satisfies Answer
+}
+
 async function main(argv: string[]) {
-  const flags = ["--shard", "--boards", "--url", "--out", "--depth", "--jobs", "--frame"]
+  const flags = ["--shard", "--boards", "--url", "--out", "--depth", "--jobs", "--frame", "--side"]
   const strange = argv.find((item) => item.startsWith("--") && ![...flags, "--join"].includes(item))
   if (strange) throw new Error(`unknown option ${strange}`)
   const value = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined)
@@ -146,6 +198,7 @@ async function main(argv: string[]) {
     throw new Error(`write outside the repository: ${out}`)
   const boards = await plan(value("--boards")?.split(","))
   mkdirSync(join(out, "states"), { recursive: true })
+  mkdirSync(join(out, "work"), { recursive: true })
   const read = (dir: string) =>
     readdirSync(join(dir, "states"))
       .filter((file) => file.endsWith(".json"))
@@ -190,46 +243,51 @@ async function main(argv: string[]) {
   if (!alive) throw new Error(`no app at ${baseURL} (HOW-TO.md, "The button check", has the command)`)
   const jobs = Number(value("--jobs") ?? Math.max(1, Math.min(8, Math.ceil(availableParallelism() * 1.5))))
   const depth = Number(value("--depth") ?? 1)
-  if (!Number.isInteger(jobs) || jobs < 1 || !Number.isInteger(depth) || depth < 0)
-    throw new Error("--jobs and --depth take whole numbers")
+  const side = Number(value("--side") ?? 1)
+  if (![jobs, side].every((item) => Number.isInteger(item) && item > 0) || !Number.isInteger(depth) || depth < 0)
+    throw new Error("--jobs, --side and --depth take whole numbers")
 
-  // A browser for each state: hours of pages in one would fill the memory, and one that hangs is left behind.
-  const inBrowser = async <T>(work: (browser: Awaited<ReturnType<typeof chromium.launch>>) => Promise<T>) => {
-    const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
-    return work(browser).finally(() => Promise.race([browser.close(), new Promise((done) => setTimeout(done, 5000))]))
-  }
   const check = async (board: string, state: State, before: Map<string, string>, listOnly = false) => {
-    // A page or a browser can be gone for good without an error: a state that shows no sign of life is given up.
-    const stuck = Promise.withResolvers<never>()
-    const giveUp = () => stuck.reject(new Error("nothing happened for five minutes"))
-    const watch = { timer: setTimeout(giveUp, 5 * 60_000) }
-    const work = inBrowser(async (browser) =>
-      checkControls({
-        id: state.id,
-        ...(await boardStages(browser, board, state, baseURL, out)),
-        region: { x: 0, y: 0, ...state.viewport },
-        wanted: await wantedControls(board),
-        jobs,
-        depth,
-        before,
-        listOnly,
-        progress: (count, all) => {
-          clearTimeout(watch.timer)
-          watch.timer = setTimeout(giveUp, 5 * 60_000)
-          if (count % 20 === 0) console.error(`${state.id}: ${count} of ${all} uses`)
-        },
-      }),
-    )
-    return Promise.race([work, stuck.promise]).finally(() => clearTimeout(watch.timer))
+    const note = join(out, "work", fileOf(`${state.id}${listOnly ? "-list" : ""}`))
+    const task: Task = { board, id: state.id, baseURL, out, jobs, depth, listOnly, before: Array.from(before), note }
+    writeFileSync(`${note}.task`, JSON.stringify(task))
+    for (let turn = 1; turn <= 3; turn++) {
+      rmSync(note, { force: true })
+      const child = Bun.spawn(["bun", import.meta.path, "--one", `${note}.task`], {
+        stdout: "pipe",
+        stderr: "inherit",
+        detached: true,
+      })
+      const beat = { at: Date.now() }
+      const timer = setInterval(() => {
+        if (Date.now() - beat.at < 120_000) return
+        console.error(`${state.id}: no sign of life for two minutes, ended (try ${turn})`)
+        // The browser too: the child leads a group of its own.
+        process.kill(-child.pid, "SIGKILL")
+        clearInterval(timer)
+      }, 2000)
+      for await (const _ of child.stdout) beat.at = Date.now()
+      clearInterval(timer)
+      await child.exited
+      if (!existsSync(note)) continue
+      const answer = JSON.parse(readFileSync(note, "utf8")) as Answer
+      if ("failed" in answer && turn < 2) continue
+      return answer
+    }
+    return { failed: "it stood still three times" } satisfies Answer
   }
   // What Chat's own screen shows is used by the machine that has Chat; the others only need to know it.
   const frame = new Map<string, string>()
   if (chat && screen !== "only" && (screen === "skip" || todo.some((board) => board.name !== "Chat"))) {
-    const list = () => check("Chat", chat, frame, true)
-    await list().catch(list)
+    const answer = await check("Chat", chat, frame, true)
+    if ("failed" in answer) throw new Error(`Chat's first screen could not be listed: ${answer.failed}`)
+    for (const [key, place] of answer.seen) frame.set(key, place)
   }
   const done: Done[] = []
-  for (const board of todo) {
+  const waiting = todo.slice()
+  const line = async (): Promise<void> => {
+    const board = waiting.shift()
+    if (!board) return
     const before = new Map(board.name === "Chat" && screen !== "skip" ? [] : frame)
     for (const state of board.list) {
       const file = join(out, "states", fileOf(state.id))
@@ -240,21 +298,13 @@ async function main(argv: string[]) {
         continue
       }
       const start = Date.now()
-      // On a copy: a first try that fails halfway must not count its controls as used.
-      const attempt = async () => {
-        const seen = new Map(before)
-        const report = await check(board.name, state, seen)
-        return { report, seen }
-      }
-      const result = await attempt()
-        .catch(attempt)
-        .catch((error) => ({ failed: String(error instanceof Error ? error.message : error).split("\n")[0]! }))
-      const used = "seen" in result ? Array.from(result.seen).filter(([key]) => !before.has(key)) : []
+      const result = await check(board.name, state, before)
+      const used = "seen" in result ? result.seen.filter(([key]) => !before.has(key)) : []
       for (const [key, place] of used) before.set(key, place)
       const item: Done = {
         id: state.id,
         minutes: (Date.now() - start) / 60_000,
-        ...("seen" in result ? { report: result.report } : result),
+        ...("failed" in result ? { failed: result.failed } : { report: result.report }),
         used,
       }
       writeFileSync(file, JSON.stringify(item))
@@ -262,12 +312,23 @@ async function main(argv: string[]) {
       console.log(item.report ? printReport(item.report) : `${state.id}: could not run: ${item.failed}`)
       console.log(`  ${item.minutes.toFixed(1)} minutes`)
     }
+    return line()
   }
+  await Promise.all(Array.from({ length: side }, line))
   return write(
     out,
     done,
     todo.flatMap((board) => board.list.map((state) => state.id)),
   )
+}
+
+if (import.meta.main && process.argv[2] === "--one") {
+  const task = JSON.parse(readFileSync(process.argv[3]!, "utf8")) as Task
+  const answer: Answer = await one(task).catch((error) => ({
+    failed: String(error instanceof Error ? error.message : error).split("\n")[0]!,
+  }))
+  writeFileSync(task.note, JSON.stringify(answer))
+  process.exit(0)
 }
 
 if (import.meta.main)
