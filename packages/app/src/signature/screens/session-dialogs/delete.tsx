@@ -19,13 +19,17 @@ export function DeleteDialog(props: {
   const dialog = useDialog()
   const language = useLanguage()
   const [state, setState] = createStore({ links: [] as string[], busy: false })
+  let cancel: HTMLButtonElement | undefined
   const remove = async () => {
     if (state.busy) return
     setState("busy", true)
     const result = await props.onDelete(props.sessionID, state.links.length > 0)
     setState("busy", false)
     if (result === true) return dialog.close()
-    if (result) setState("links", [...result.links])
+    if (!result) return
+    setState("links", [...result.links])
+    // Another question than the one that was answered: an Enter still held down must not say yes to it.
+    cancel?.focus()
   }
   return (
     <SessionDialog name="delete" width={440} alert>
@@ -45,7 +49,7 @@ export function DeleteDialog(props: {
         </div>
       </VxsDialogBody>
       <VxsDialogFooter>
-        <CloseButton>{language.t("vxs.dialogs.cancel")}</CloseButton>
+        <CloseButton ref={(el) => (cancel = el)}>{language.t("vxs.dialogs.cancel")}</CloseButton>
         <VxsButton kind="danger" disabled={state.busy} onClick={() => void remove()}>
           {language.t(state.links.length ? "session.delete.publicShare.confirm" : "session.delete.button")}
         </VxsButton>

@@ -1,8 +1,10 @@
 // Share publicly… (SessionTools board, overlay=share): what is included, how long the copy lives, then the review and
 // consent today's dialog asks for, then the link. The logic is today's (components/session/share-session.ts).
 //
-// "This message" is the user's message being read in the transcript, the one the previous and next message keys start
-// from. The engine cuts the copy there; it is a one-time copy, so the review offers no future updates for it.
+// "This message" starts as the user's message being read in the transcript, the one the previous and next message keys
+// start from. The board draws no way to see or change which one that is, and a short conversation cannot be scrolled to
+// another, so the dialog names it in a menu. The copy ends after its answer; it is a one-time copy, so the review offers
+// no future updates for it.
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { Hands } from "@vectordevai/schema/hands"
 import { useDialog } from "@vectordevai/ui/context/dialog"
@@ -16,9 +18,11 @@ import {
   VxsMenuRadioItem,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
+import { userMessages } from "@/components/session/fork-session"
 import { createShareSession } from "@/components/session/share-session"
 import { useLanguage } from "@/context/language"
+import { useSync } from "@/context/sync"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { messageAtCursor } from "@/pages/session/message-cursor"
 import { Check, CloseButton, moveRadio, SessionDialog } from "./frame"
@@ -28,13 +32,13 @@ const DAYS = [1, 7, 30]
 export function ShareDialog(props: { sessionID: string }) {
   const dialog = useDialog()
   const language = useLanguage()
+  const sync = useSync()
   const share = createShareSession(props)
   const [reviewing, setReviewing] = createSignal(false)
   // What the public copy holds is known here when it was made in this dialog, or when it follows the conversation. An
   // earlier one-time copy may hold something else: its link shows it.
   const [published, setPublished] = createSignal(false)
   const [transcript, setTranscript] = createSignal(false)
-  const [choosing, setChoosing] = createSignal(false)
   const included = createUniqueId()
   const expiry = createUniqueId()
   const link = createUniqueId()
@@ -47,11 +51,18 @@ export function ShareDialog(props: { sessionID: string }) {
   const clock = (at: number) =>
     new Date(at).toLocaleTimeString(language.intl(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
   const root = document.querySelector("[data-message-id]")?.closest<HTMLElement>(".scroll-view__viewport")
-  const reading = root ? messageAtCursor(root) : undefined
-  const scopes = [
-    { label: "vxs.dialogs.share.whole", until: undefined, disabled: false },
-    { label: "vxs.dialogs.share.until.label", until: reading, disabled: !reading },
-  ] as const
+  const [last, setLast] = createSignal(root && messageAtCursor(root))
+  const asked = createMemo(() => userMessages(sync().data, props.sessionID).toReversed())
+  // By the reader's choice, else the message being read, else the newest one.
+  const chosen = () => asked().find((message) => message.id === last()) ?? asked().at(-1)
+  const end = (id: string | undefined) =>
+    sync().data.message[props.sessionID]?.findLast((message) => message.role === "assistant" && message.parentID === id)
+      ?.id ?? id
+  const scope = (until: string | undefined) => {
+    if (share.state.until === until) return
+    share.setState("until", until)
+    share.refresh()
+  }
   const until = (at: number) =>
     language.t("vxs.dialogs.share.until", {
       date: new Date(at).toLocaleDateString(language.intl(), { month: "short", day: "numeric" }),
@@ -225,24 +236,25 @@ export function ShareDialog(props: { sessionID: string }) {
                 data-part="scope"
                 onKeyDown={(event) => moveRadio(event, event.currentTarget)}
               >
-                <For each={scopes}>
-                  {(scope) => (
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={share.state.until === scope.until && !scope.disabled}
-                      disabled={scope.disabled}
-                      tabIndex={share.state.until === scope.until ? 0 : -1}
-                      onClick={() => {
-                        if (share.state.until === scope.until) return
-                        share.setState("until", scope.until)
-                        share.refresh()
-                      }}
-                    >
-                      {language.t(scope.label)}
-                    </button>
-                  )}
-                </For>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!share.state.until}
+                  tabIndex={share.state.until ? -1 : 0}
+                  onClick={() => scope(undefined)}
+                >
+                  {language.t("vxs.dialogs.share.whole")}
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!!share.state.until}
+                  disabled={!chosen()}
+                  tabIndex={share.state.until ? 0 : -1}
+                  onClick={() => share.state.until || scope(end(chosen()?.id))}
+                >
+                  {language.t("vxs.dialogs.share.until.label")}
+                </button>
               </div>
               <div data-part="note">
                 <Show
@@ -272,38 +284,33 @@ export function ShareDialog(props: { sessionID: string }) {
                   </Show>
                 </Show>
               </div>
+              <Show when={share.state.until}>
+                <Choice
+                  label={language.t("vxs.dialogs.share.until.last")}
+                  wide
+                  value={chosen()?.id ?? ""}
+                  options={asked().map((message) => ({
+                    value: message.id,
+                    label: `${clock(message.created)} · ${message.text}`,
+                  }))}
+                  onChange={(id) => {
+                    setLast(id)
+                    scope(end(id))
+                  }}
+                />
+              </Show>
             </div>
             <div>
               <div id={expiry} data-part="label">
                 {language.t("vxs.dialogs.share.expiry")}
               </div>
-              {/* The marks keep Escape for the menu: the dialog stack hears the key first and would close it all. The
-                  trigger has one too, for the moment before the open menu takes the focus. */}
-              <VxsMenu placement="bottom-start" gutter={4} onOpenChange={setChoosing}>
-                <VxsMenuTrigger
-                  data-component="vxs-dialog-select"
-                  data-dialog-keys={choosing() ? "capture" : undefined}
-                  aria-labelledby={`${expiry} ${expiry}-value`}
-                >
-                  <span id={`${expiry}-value`}>{days(share.state.days)}</span>
-                  <VxsIcon name="chevron-down" size={12} />
-                </VxsMenuTrigger>
-                <VxsMenuContent
-                  width={160}
-                  label={language.t("vxs.dialogs.share.expiry")}
-                  data-vxs-dialog-menu
-                  data-dialog-keys="capture"
-                >
-                  <VxsMenuRadioGroup
-                    value={String(share.state.days)}
-                    onChange={(value) => share.setState("days", Number(value))}
-                  >
-                    <For each={DAYS}>
-                      {(count) => <VxsMenuRadioItem value={String(count)}>{days(count)}</VxsMenuRadioItem>}
-                    </For>
-                  </VxsMenuRadioGroup>
-                </VxsMenuContent>
-              </VxsMenu>
+              <Choice
+                labelID={expiry}
+                label={language.t("vxs.dialogs.share.expiry")}
+                value={String(share.state.days)}
+                options={DAYS.map((count) => ({ value: String(count), label: days(count) }))}
+                onChange={(value) => share.setState("days", Number(value))}
+              />
             </div>
             <p data-part="note">{language.t("vxs.dialogs.share.warning")}</p>
           </Match>
@@ -396,3 +403,52 @@ const Transcript = (props: { id: string; value: string }) => (
     value={props.value}
   />
 )
+
+/** A field that opens a menu of choices. */
+function Choice(props: {
+  label: string
+  /** The label on show, when the dialog draws one. */
+  labelID?: string
+  value: string
+  options: { value: string; label: string }[]
+  /** As wide as the dialog, for a line of text. */
+  wide?: boolean
+  onChange: (value: string) => void
+}) {
+  const [open, setOpen] = createSignal(false)
+  const id = createUniqueId()
+  // The marks keep Escape for the menu: the dialog stack hears the key first and would close it all. The trigger has
+  // one too, for the moment before the open menu takes the focus.
+  return (
+    <>
+      <Show when={!props.labelID}>
+        <span id={id} data-part="hidden-label">
+          {props.label}
+        </span>
+      </Show>
+      <VxsMenu placement="bottom-start" gutter={4} onOpenChange={setOpen}>
+        <VxsMenuTrigger
+          data-component="vxs-dialog-select"
+          data-wide={props.wide ? "" : undefined}
+          data-dialog-keys={open() ? "capture" : undefined}
+          aria-labelledby={`${props.labelID ?? id} ${id}-value`}
+        >
+          <span id={`${id}-value`}>{props.options.find((option) => option.value === props.value)?.label}</span>
+          <VxsIcon name="chevron-down" size={12} />
+        </VxsMenuTrigger>
+        <VxsMenuContent
+          width={props.wide ? 486 : 160}
+          label={props.label}
+          data-vxs-dialog-menu
+          data-dialog-keys="capture"
+        >
+          <VxsMenuRadioGroup value={props.value} onChange={props.onChange}>
+            <For each={props.options}>
+              {(option) => <VxsMenuRadioItem value={option.value}>{option.label}</VxsMenuRadioItem>}
+            </For>
+          </VxsMenuRadioGroup>
+        </VxsMenuContent>
+      </VxsMenu>
+    </>
+  )
+}

@@ -4,9 +4,14 @@ import type { Notification } from "@/context/notification"
 
 export type PluginFailure = { plugin: string; message: string; time: number }
 
-/** Whether this is the plugin the configuration names. The engine adds `@latest` to one without a version. */
-export const isPlugin = (failure: PluginFailure, name: string) =>
-  failure.plugin === name || failure.plugin === `${name}@latest`
+/**
+ * Whether this is the plugin the configuration names. The engine reports `name@version`: `latest` for a package
+ * without one, nothing after the `@` for one from GitHub or a URL, and no `npm:` in front.
+ */
+export const isPlugin = (failure: PluginFailure, name: string) => {
+  const plain = name.replace(/^npm:/, "")
+  return [name, plain, `${plain}@latest`, `${plain}@`].includes(failure.plugin)
+}
 
 const FAILURE = /^(?:Failed to (?:install|load) plugin|Plugin) (\S+?)(?: skipped)?: /
 

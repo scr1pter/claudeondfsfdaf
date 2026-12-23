@@ -1,6 +1,7 @@
 // The push dialog's parts (SessionTools board, overlay=push and push-new), the same for GitHub and GitLab: the account,
 // the destination, the commit message with the memory check, the result and the sign-in with a one-time code. The two
 // dialogs (github-push.tsx, gitlab-push.tsx) hand in today's logic as a `PushSource`.
+import { useDialogContext } from "@kobalte/core/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
@@ -56,10 +57,11 @@ type CommitMessage = { commitMessage: () => string; setCommitMessage: (value: st
 /**
  * Asks before a commit message that repeats what Vector knows about the owner goes out, as the Editor's own commit
  * does. `go` runs at once when the message is clean, or when the owner says to commit it as it is. A dialog that was
- * closed meanwhile sends nothing.
+ * closed meanwhile sends nothing, also while it still fades out.
  */
 export function createCommitCheck(input: { projectPath: string; message: () => string; go: () => Promise<void> }) {
   const server = useServerSDK()
+  const dialog = useDialogContext()
   const [warned, setWarned] = createSignal<{ message: string; warning: ReturnType<typeof commitWarning> }>()
   const [checking, setChecking] = createSignal(false)
   const closed = new AbortController()
@@ -73,7 +75,7 @@ export function createCommitCheck(input: { projectPath: string; message: () => s
     setChecking(true)
     const client = server().ensureDirSdkContext(input.projectPath).client
     const answer = await checkCommitMessage(message, (payload) => client.memory.posting.check(payload))
-    if (closed.signal.aborted) return
+    if (closed.signal.aborted || !dialog.isOpen()) return
     setChecking(false)
     // The message was edited while the check ran: what was checked is not what would go out.
     if (message !== input.message().trim()) return

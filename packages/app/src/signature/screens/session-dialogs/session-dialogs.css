@@ -31,6 +31,9 @@ html[data-shell="signature"] [data-dialog-layer]:has(> [data-vxs-session-dialog]
 /* The dialog stack is at z 300; a menu opened inside a dialog has to clear it. */
 html[data-shell="signature"] [data-vxs-dialog-menu] {
   z-index: 410;
+  max-width: calc(100vw - 32px);
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
 }
 
 /* Bodies: a column with the board's gaps. */
@@ -239,6 +242,16 @@ html[data-shell="signature"] [data-component="vxs-dialog-select"] {
 }
 html[data-shell="signature"] [data-component="vxs-dialog-select"] > span {
   flex: 1;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] {
+  width: 100%;
+  margin-top: 8px;
+}
+html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 html[data-shell="signature"] [data-component="vxs-dialog-select"] svg {
   color: var(--vxs-text-3);

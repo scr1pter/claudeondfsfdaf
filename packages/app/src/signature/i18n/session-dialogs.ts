@@ -16,6 +16,7 @@ export const sessionDialogs = {
   "vxs.dialogs.share.wholeNote.one": "The 1 message, with reasoning and tool output.",
   "vxs.dialogs.share.wholeNote.other": "All {{count}} messages, with reasoning and tool output.",
   "vxs.dialogs.share.until.label": "Up to this message",
+  "vxs.dialogs.share.until.last": "Last message, included with its answer",
   "vxs.dialogs.share.until.note.one": "The 1 message up to {{time}}, with reasoning and tool output.",
   "vxs.dialogs.share.until.note.other": "The {{count}} messages up to {{time}}, with reasoning and tool output.",
   "vxs.dialogs.share.preparing": "Preparing the full visible transcript…",

@@ -70,6 +70,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   plugins?: string[]
   /** What the engine says about a plugin that did not start. */
   pluginError?: string
+  /** Filled in by the scenario: the agent of the open conversation writes this, as one more answer that grows. */
+  live?: { say?: (text: string) => void }
   /** The last message runs over many screens, with this word on its first and its last line only. */
   long?: string
 }
@@ -128,36 +130,43 @@ function transcript(items: Item[], long?: string): Item[] {
   })
 }
 
-/** What the server would publish: 14 messages. */
+/** What the server would publish: 14 messages, the transcript's own six among them. */
+const OWN: Record<number, string> = {
+  0: "msg_1000_user",
+  7: "msg_1001_assistant",
+  8: "msg_1010_user",
+  9: "msg_1011_assistant",
+  12: "msg_1020_user",
+  13: "msg_1021_assistant",
+}
 export const archive = {
   version: 1,
   engine: "v1",
   title: "Warn on review model evidence",
   messages: Array.from({ length: 14 }, (_, index) => ({
-    id: `msg_${index}`,
-    role: index % 2 ? "assistant" : "user",
-    createdAt: at("11:42") + index * 60_000,
+    id: OWN[index] ?? `msg_${index}`,
+    role: index === 0 || index === 8 || index === 12 ? "user" : "assistant",
+    createdAt: at(index < 8 ? "11:42" : index < 12 ? "11:58" : "12:06"),
     parts: [{ type: "text", text: `Message ${index + 1}` }],
   })),
 }
 
-/** The engine's answer for a share that ends at a message: the board's nine messages up to 11:58, then the notice. */
-const archiveUntil = (id: string | null) =>
-  id
-    ? {
-        ...archive,
-        messages: [
-          ...archive.messages.slice(0, 8),
-          { ...archive.messages[8], id, createdAt: at("11:58") },
-          {
-            id: "share-end",
-            role: "notice",
-            createdAt: at("11:58"),
-            parts: [{ type: "text", text: "This shared session ends here." }],
-          },
-        ],
-      }
-    : archive
+/** The engine's answer for a share that ends at a message: everything up to it, then the notice. */
+function archiveUntil(id: string) {
+  const index = archive.messages.findIndex((message) => message.id === id)
+  return {
+    ...archive,
+    messages: [
+      ...archive.messages.slice(0, index + 1),
+      {
+        id: "share-end",
+        role: "notice",
+        createdAt: at("12:06"),
+        parts: [{ type: "text", text: "This shared session ends here." }],
+      },
+    ],
+  }
+}
 
 const hours = (count: number) => new Date(NOW - count * 3_600_000).toISOString()
 const repository = (name: string, when: number, secret = false) => ({
@@ -394,8 +403,8 @@ export default function scenario(options: Options = {}): Scenario {
   const inner = sidebarScenario({ ...options, header: true })
   const holder = options.own ? WARN_ID : RECHECK_ID
   const messages = inner.mock.pageMessages
-  // An engine event, said once: a reconnecting stream does not repeat it.
-  const events = options.pluginError
+  // Engine events, each said once: a reconnecting stream does not repeat them.
+  const events: unknown[] = options.pluginError
     ? [
         {
           directory: open.directory,
@@ -407,6 +416,22 @@ export default function scenario(options: Options = {}): Scenario {
         },
       ]
     : []
+  let last: Item | undefined
+  if (options.live)
+    options.live.say = (text) => {
+      const id = "msg_1099_assistant"
+      const event = (type: string, properties: Record<string, unknown>) => ({
+        directory: open.directory,
+        payload: { id: `evt_live_${type}_${text.length}`, type, properties: { sessionID: WARN_ID, ...properties } },
+      })
+      events.push(
+        event("message.updated", { info: { ...last?.info, id, time: { created: NOW } } }),
+        event("message.part.updated", {
+          time: NOW,
+          part: { id: "prt_1099", sessionID: WARN_ID, messageID: id, type: "text", text },
+        }),
+      )
+    }
   let share = options.shared
     ? {
         id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3",
@@ -426,12 +451,15 @@ export default function scenario(options: Options = {}): Scenario {
           ? { ...(inner.mock.sessionStatus as object), [holder]: { type: "busy" } }
           : inner.mock.sessionStatus,
       mcpStatus: options.mcp ?? { filesystem: { status: "connected" }, docs: { status: "needs_auth" } },
-      ...(options.pluginError ? { events: () => events.splice(0) } : {}),
+      ...(options.pluginError || options.live ? { events: () => events.splice(0) } : {}),
       ...(options.plugins ? { directoryConfig: { plugin: options.plugins } } : {}),
       pageMessages: (id, limit, before) => {
         if (options.hands && id === holder) return { items: hands(holder, options.hands) }
         const page = messages(id, limit, before) as { items: Item[] }
-        return id === WARN_ID ? { ...page, items: transcript(page.items, options.long) } : page
+        if (id !== WARN_ID) return page
+        const items = transcript(page.items, options.long)
+        last = items.at(-1)
+        return { ...page, items }
       },
     },
     storage: {
@@ -470,16 +498,11 @@ export default function scenario(options: Options = {}): Scenario {
             )
           : route.fallback(),
       )
-      await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) =>
-        data(route)
-          ? json(
-              route,
-              options.wholeOnly
-                ? archive
-                : archiveUntil(new URL(route.request().url()).searchParams.get("untilMessageID")),
-            )
-          : route.fallback(),
-      )
+      await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) => {
+        if (!data(route)) return route.fallback()
+        const until = new URL(route.request().url()).searchParams.get("untilMessageID")
+        return json(route, until && !options.wholeOnly ? archiveUntil(until) : archive)
+      })
       const session = inner.mock.sessions.find((row) => row.id === WARN_ID)
       await page.route(new RegExp(`/session/${WARN_ID}/share(?:\\?|$)`), (route) => {
         if (!data(route)) return route.fallback()

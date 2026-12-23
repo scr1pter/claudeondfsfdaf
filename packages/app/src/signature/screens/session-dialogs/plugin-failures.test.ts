@@ -49,3 +49,14 @@ test("knows the plugin a configuration names without a version", () => {
   expect(isPlugin(found!, "vector-notify@1.2.0")).toBe(false)
   expect(isPlugin(found!, "vector")).toBe(false)
 })
+
+test("knows a plugin from GitHub and one written with npm: in front", () => {
+  const list = [
+    failure("Failed to install plugin github:acme/vector-tool@: no", 10),
+    failure("Failed to install plugin other@latest: no", 11),
+  ]
+  const [tool, other] = pluginFailures(list, "/work/vector", 0)
+  expect(isPlugin(tool!, "github:acme/vector-tool")).toBe(true)
+  expect(isPlugin(tool!, "github:acme/vector")).toBe(false)
+  expect(isPlugin(other!, "npm:other")).toBe(true)
+})

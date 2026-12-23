@@ -101,7 +101,7 @@ test("share: nothing is public before the reader has reviewed it, and removing t
   expect(requests.map((request) => request.method)).toEqual(["POST", "DELETE"])
 })
 
-test("share: a copy can end at the message being read, and then never promises updates", async ({ page }) => {
+test("share: a copy can end at a message the reader chooses, and then never promises updates", async ({ page }) => {
   await open(page)
   const requests = sent(page, ["POST"], /\/share$/)
   const previews: (string | null)[] = []
@@ -120,13 +120,32 @@ test("share: a copy can end at the message being read, and then never promises u
   await whole.press("ArrowRight")
   await expect(until).toBeFocused()
   await expect(until).toBeChecked()
-  await expect(share.getByText("The 9 messages up to 11:58, with reasoning and tool output.")).toBeVisible()
+  // It starts at the message being read, and holds the answer to it.
+  const last = share.getByRole("button", { name: /^Last message, included with its answer/ })
+  await expect(last).toContainText("11:42 · ")
+  await expect(share.getByText("The 8 messages up to 11:42, with reasoning and tool output.")).toBeVisible()
+  expect(previews.at(-1)).toBe("msg_1001_assistant")
+  // The whole conversation is on screen, so no scrolling could choose another one: the menu can.
+  await last.press("Enter")
+  await expect(page.getByRole("menuitemradio")).toHaveCount(3)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menuitemradio")).toHaveCount(0)
+  await expect(share).toBeVisible()
+  await last.click()
+  await page.getByRole("menuitemradio", { name: "11:58 · Run the full app test suite and fix what fails." }).click()
+  await expect(last).toContainText("11:58 · Run the full app test suite")
+  await expect(share.getByText("The 10 messages up to 11:58, with reasoning and tool output.")).toBeVisible()
   const chosen = previews.at(-1)
-  expect(chosen).toBeTruthy()
-  await expect(page.locator(`[data-message-id="${chosen}"]`).first()).toBeAttached()
+  expect(chosen).toBe("msg_1011_assistant")
+  // The choice is still there after a look at the whole session.
+  await whole.click()
+  await expect(share.getByText("All 14 messages, with reasoning and tool output.")).toBeVisible()
+  await expect(last).toHaveCount(0)
+  await until.click()
+  await expect(share.getByText("The 10 messages up to 11:58, with reasoning and tool output.")).toBeVisible()
 
   await share.getByRole("button", { name: "Create public copy" }).click()
-  await expect(share.getByText("Included transcript, 9 messages")).toBeVisible()
+  await expect(share.getByText("Included transcript, 10 messages")).toBeVisible()
   await expect(share.getByRole("textbox")).toHaveValue(/This shared session ends here\.$/)
   await expect(share.getByRole("checkbox")).toHaveCount(1)
   await share.getByRole("checkbox", { name: "I have reviewed the included content and want to make it public" }).check()
@@ -184,7 +203,8 @@ test("fork: the newest message is chosen, the search narrows the list and Enter 
 test("fork: a new session opens with the message in its box, and the list keeps the focus while work goes on", async ({
   page,
 }) => {
-  await open(page)
+  const live: { say?: (text: string) => void } = {}
+  await open(page, { live })
   await page.route(/\/session\/ses_warn\/fork(?:\?|$)/, async (route) => {
     const session = await page.evaluate(
       async (url) => (await fetch(url)).json(),
@@ -200,6 +220,10 @@ test("fork: a new session opens with the message in its box, and the list keeps 
   await row.press("ArrowDown")
   await expect(fork.getByRole("radio").nth(2)).toBeFocused()
   await page.keyboard.press("ArrowUp")
+  await expect(row).toBeFocused()
+  const words = "The agent goes on."
+  live.say?.(words)
+  await expect(page.getByText(words)).toBeAttached()
   await expect(row).toBeFocused()
   await fork.getByRole("button", { name: "Fork", exact: true }).click()
   await expect(page).toHaveURL(/\/session\/ses_installer/)
@@ -246,9 +270,10 @@ test("push: a message that repeats what Vector knows waits for the person's word
   await expect(push.getByRole("log")).toContainText("git push")
 })
 
-for (const [kind, repeats, close] of [
-  ["clean", undefined, "Escape"],
-  ["one that repeats what Vector knows", [KNOWN], "Close"],
+for (const [kind, repeats, close, gone] of [
+  ["clean", undefined, "Escape", true],
+  ["one that repeats what Vector knows", [KNOWN], "Close", true],
+  ["clean, while the dialog fades out", undefined, "Escape", false],
 ] as const) {
   test(`push: nothing goes out once the dialog was closed during the check (${kind})`, async ({ page }) => {
     await open(page, { github: { state: "repos" }, repeats: repeats && [...repeats] })
@@ -268,7 +293,7 @@ for (const [kind, repeats, close] of [
     await checked.promise
     if (close === "Escape") await page.keyboard.press("Escape")
     if (close === "Close") await push.locator('[data-slot="close"], [aria-label="Close"]').first().click()
-    await expect(push).toHaveCount(0)
+    if (gone) await expect(push).toHaveCount(0)
     const answered = page.waitForResponse(/\/memory\/posting-check/)
     release.resolve()
     await answered
@@ -329,10 +354,17 @@ test("a dialog whose content changes under the keyboard keeps it", async ({ page
   expect(await inside("push")).toBe(true)
   await page.keyboard.press("Escape")
 
-  // The same button asks twice: it has the focus again once the links are on show.
+  // The answer brings up a second question. Cancel has the focus, so an Enter still held down does not say yes to it.
+  const deleted = sent(page, ["DELETE"], /\/session\/ses_warn$/)
   await pick(page, "Delete…")
-  await dialog(page, "delete").getByRole("button", { name: "Delete session" }).press("Enter")
-  await expect(dialog(page, "delete").getByRole("button", { name: "Delete local session only" })).toBeFocused()
+  await dialog(page, "delete").getByRole("button", { name: "Delete session" }).focus()
+  await page.keyboard.down("Enter")
+  await expect(dialog(page, "delete").getByRole("button", { name: "Delete local session only" })).toBeVisible()
+  await expect(dialog(page, "delete").getByRole("button", { name: "Cancel" })).toBeFocused()
+  await page.keyboard.down("Enter")
+  await expect(dialog(page, "delete")).toHaveCount(0)
+  await page.keyboard.up("Enter")
+  expect(deleted).toHaveLength(1)
 })
 
 test("push: both hosts are in the palette, and GitLab gets the choice made", async ({ page }) => {
@@ -561,7 +593,8 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
 })
 
 test("find: a match inside a very long message comes on screen itself", async ({ page }) => {
-  await open(page, { long: "zebra" })
+  const live: { say?: (text: string) => void } = {}
+  await open(page, { long: "zebra", live })
   const box = page.locator('[data-component="prompt-input"]')
   await page.keyboard.press("ControlOrMeta+f")
   const find = page.getByRole("search", { name: "Find in chat" })
@@ -581,6 +614,15 @@ test("find: a match inside a very long message comes on screen itself", async ({
     await expect.poll(shown).toBe(true)
   }
   await computer.send("Emulation.setCPUThrottlingRate", { rate: 1 })
+  // Nor do the agent's next words. The first match is a long way above them.
+  await page.keyboard.press("Shift+Enter")
+  await expect.poll(shown).toBe(true)
+  for (const count of [6, 12]) {
+    const words = `The agent goes on, ${count}.`
+    live.say?.(`${words}\n\n`.repeat(count))
+    await expect(page.getByText(words).first()).toBeAttached()
+    expect(await shown()).toBe(true)
+  }
   // A reader who went on in the message box stays there when the bar closes.
   await box.click()
   await page.keyboard.type("next")

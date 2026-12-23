@@ -110,10 +110,12 @@ export function SessionDialog(
 }
 
 /** The dialogs' quiet footer button: Cancel, Close or Back. */
-export function CloseButton(props: ParentProps<{ onClick?: () => void; disabled?: boolean }>) {
+export function CloseButton(
+  props: ParentProps<{ ref?: (el: HTMLButtonElement) => void; onClick?: () => void; disabled?: boolean }>,
+) {
   const dialog = useDialog()
   return (
-    <VxsButton kind="ghost" disabled={props.disabled} onClick={() => (props.onClick ?? dialog.close)()}>
+    <VxsButton ref={props.ref} kind="ghost" disabled={props.disabled} onClick={() => (props.onClick ?? dialog.close)()}>
       {props.children}
     </VxsButton>
   )
