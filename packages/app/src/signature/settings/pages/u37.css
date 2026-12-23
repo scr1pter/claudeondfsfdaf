@@ -118,3 +118,101 @@ html[data-shell="signature"] [data-u37="fixed"] > [data-vxs-settings="select"]:d
 html[data-shell="signature"] [data-u37="fixed"] > [data-vxs-settings="select"]:disabled > [data-part="chevron"] {
   color: var(--vxs-text-3);
 }
+
+/* Providers: cards hang 12 px under the section's line, and the sections stand as on the board. */
+html[data-shell="signature"] [data-u37="card"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-u37="name"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-u37="card"] [data-vxs-settings="card-row"] {
+  padding-right: 8px;
+}
+
+html[data-shell="signature"] [data-u37="card"] [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+/* The board's popular rows are 48 px with their line, a note or not. */
+html[data-shell="signature"] [data-u37="card"] [data-vxs-settings="card-row"]:has([data-u37="popular"]) {
+  height: 48px;
+  min-height: 48px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+html[data-shell="signature"] [data-u37="more"] {
+  margin-top: 8px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-u37="more"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="head"] > [data-part="title"] {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="description"] {
+  margin: 2px 0 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--vxs-hairline);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="custom"] > [data-part="row"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  box-sizing: border-box;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--vxs-text);
+}
+
+/* The board's connected names are medium, its popular glyphs quieter and its buttons 7 px round. */
+html[data-shell="signature"] [data-u37="name"] > span:first-child {
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-u37="card"] [data-vxs-settings="card-row"]:has([data-u37="popular"]) > [data-part="glyph"] {
+  opacity: 0.7;
+}
+
+html[data-shell="signature"] [data-u37="card"] [data-component="vxs-button"] {
+  border-radius: 7px;
+}

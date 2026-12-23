@@ -97,4 +97,21 @@ export const settingsGeneral = {
   "vxs.settings.browser.site.removed": "{{host}} removed. Vector asks next time.",
   "vxs.settings.browser.saved": "Saved",
   "vxs.settings.browser.failed": "Could not save the browser setting",
+  "vxs.settings.providers.title": "Providers",
+  "vxs.settings.providers.subtitle": "Connect the models Vector can use.",
+  "vxs.settings.providers.connected": "Connected providers",
+  "vxs.settings.providers.connected.text":
+    "Models from these show up in the model picker. Pick which ones in Default models.",
+  "vxs.settings.providers.codium.plan": "Included in {{plan}}",
+  "vxs.settings.providers.codium.included": "Included in your Codium plan",
+  "vxs.settings.providers.from.api": "Your key, stored in Vector\u2019s credential vault",
+  "vxs.settings.providers.from.config": "Set up in your config file",
+  "vxs.settings.providers.from.custom": "A provider you added",
+  "vxs.settings.providers.popular": "Popular providers",
+  "vxs.settings.providers.popular.text":
+    "Connect with a key from the provider. Keys stay in Vector's encrypted credential vault.",
+  "vxs.settings.providers.more": "Show more providers",
+  "vxs.settings.providers.custom": "Custom provider",
+  "vxs.settings.providers.custom.text": "For a provider that is not listed, or a gateway your company runs.",
+  "vxs.settings.providers.custom.add": "Add a provider by its base URL.",
 }

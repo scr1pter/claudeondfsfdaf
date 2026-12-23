@@ -38,7 +38,11 @@ const states: BoardStates = {
   tweaks: {
     page: {
       general: {},
-      providers: settingsPage("providers"),
+      providers: {
+        ...settingsPage("providers"),
+        // The board draws the popular providers as skeleton bars.
+        masks: [480, 529, 577].map((y) => ({ x: 682, y: y - 17, width: 420, height: 34, note: "provider names" })),
+      },
       appearance: settingsPage("appearance"),
       browser: settingsPage("browser"),
     },
