@@ -522,9 +522,12 @@ async function setupDirectory() {
 // The official install commands for this platform and the agent's own sign-in,
 // each ready for the built-in terminal. Nothing here runs anything: the app
 // shows the command, and only the user's "Run in terminal" starts it.
+// Signing in opens the agent itself, and many of them have no other sign-in than
+// their own screen, which takes prompts. So it is held as a start is: under Vector
+// Local or zero data retention the app gets the reason instead of the launch.
 export async function agentCommands(
   id: unknown,
-  options: { directory?: string } & AgentLookup = {},
+  options: { zeroDataRetention: ZeroDataRetentionReader; directory?: string } & AgentLookup,
 ): Promise<ExternalAgent.Commands> {
   const agent = requireAgent(id)
   const platform = catalogPlatform(options.platform ?? process.platform)
@@ -532,6 +535,7 @@ export async function agentCommands(
   const cwd = options.directory ?? (await setupDirectory())
   const found = await findAgentBinary(agent, { env: options.env, platform: options.platform })
   const display = found ? ExternalAgent.signInCommand(agent, found.binary.name) : undefined
+  const refused = display ? await agentRefusal(agent.name, options.zeroDataRetention) : undefined
   return {
     id: agent.id,
     platform,
@@ -553,14 +557,18 @@ export async function agentCommands(
             display,
             interactive: agent.signIn.interactive,
             hint: agent.signIn.hint,
-            launch: terminalLaunch({
-              title: `Sign in to ${agent.name}`,
-              display,
-              line: commandLine(found.path, agent.signIn.args, platform),
-              cwd,
-              env,
-              platform,
-            }),
+            ...(refused
+              ? { refused }
+              : {
+                  launch: terminalLaunch({
+                    title: `Sign in to ${agent.name}`,
+                    display,
+                    line: commandLine(found.path, agent.signIn.args, platform),
+                    cwd,
+                    env,
+                    platform,
+                  }),
+                }),
           }
         : undefined,
   }
@@ -1107,12 +1115,18 @@ export const externalAgentOffInZdr = {
 /** Whether zero data retention is on, as Vector's engine holds it. A read that fails counts as on. */
 export type ZeroDataRetentionReader = () => Promise<boolean>
 
-async function requireAgentAllowed(label: string, zeroDataRetention: ZeroDataRetentionReader) {
+// Why an external agent may not start or open to sign in right now, or undefined when it may.
+async function agentRefusal(label: string, zeroDataRetention: ZeroDataRetentionReader) {
   // Vector Local also holds starts requested outside the launcher.
-  if (Egress.policy().enabled) throw new Error(externalAgentOffInLocal(label))
+  if (Egress.policy().enabled) return externalAgentOffInLocal(label)
   const on = await zeroDataRetention().catch(() => undefined)
-  if (on === undefined) throw new Error(externalAgentOffInZdr.unread(label))
-  if (on) throw new Error(externalAgentOffInZdr.on(label))
+  if (on === undefined) return externalAgentOffInZdr.unread(label)
+  return on ? externalAgentOffInZdr.on(label) : undefined
+}
+
+async function requireAgentAllowed(label: string, zeroDataRetention: ZeroDataRetentionReader) {
+  const refused = await agentRefusal(label, zeroDataRetention)
+  if (refused) throw new Error(refused)
 }
 
 export async function runExternalCodingAgent(input: RunExternalAgentInput): Promise<ExternalAgentRunResult> {

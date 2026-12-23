@@ -97,7 +97,8 @@ export const HOST_LOCALLY_ZDR = {
 }
 
 /** Zero data retention's reason to keep these agents off, from what the engine answered (useZdrStatus), or undefined
-    when it has none. Desktop asks the engine again before every start; this only says so before anyone tries. */
+    when it has none. Desktop asks the engine again before every start and sign-in; this only says so before anyone
+    tries. */
 export function hostLocallyZdr(zdr: { enabled: boolean | undefined; failed: boolean }) {
   if (zdr.enabled) return HOST_LOCALLY_ZDR.on
   if (zdr.enabled === undefined && zdr.failed) return HOST_LOCALLY_ZDR.unread
