@@ -39,13 +39,16 @@ import { setZdr } from "../lib/zdr"
 
 const guard = NetworkGuard.use()
 
-// A model server and a remote MCP server on this computer, each recording the paths it is asked for.
+// A model server and a remote MCP server on this computer, each recording the paths it is asked for. The model server
+// leaves out the reads a held call asks it first who it is with (LocalProbe holds.check), which carry nothing of the call.
 const modelHits: string[] = []
 const modelServer = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: async (request) => {
-    modelHits.push(`${new URL(request.url).pathname} ${await request.text()}`)
+    const asked = new URL(request.url).pathname
+    if (["/api/version", "/health/readiness"].includes(asked)) return new Response(null, { status: 404 })
+    modelHits.push(`${asked} ${await request.text()}`)
     return Response.json({ error: { message: "The recorder answers nothing." } }, { status: 400 })
   },
 })

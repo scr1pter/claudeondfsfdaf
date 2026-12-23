@@ -26,6 +26,7 @@ test("the zero data retention page says what Vector checks, cannot verify and do
     "Web pages and remote MCP servers",
     "Automations, parallel agents and swarms",
     "Dictation in a browser",
+    "Servers here that pass prompts on without saying so",
   ])
     expect(page).toContain(uncovered)
   expect(page).toContain("Both are off while zero data retention is on, and in a conversation that started under it.")
