@@ -226,6 +226,10 @@ function EditedCounts(props: { additions?: number; deletions?: number }) {
 function EditedBody(props: EditedFiles["edits"][number] & { onRendered?: () => void }) {
   const fileComponent = useFileComponent()
   const diff = createMemo(() => (props.patch ? resolveFileDiff({ file: props.file, patch: props.patch }) : undefined))
+  // The viewer draws itself anew for a new object, and a growing card merges its edits again.
+  const written = createMemo(() => ({ name: props.file, contents: props.content ?? "" }), undefined, {
+    equals: (a, b) => a.name === b.name && a.contents === b.contents,
+  })
   return (
     <>
       <Show
@@ -235,7 +239,7 @@ function EditedBody(props: EditedFiles["edits"][number] & { onRendered?: () => v
             <Dynamic
               component={fileComponent}
               mode="text"
-              file={{ name: props.file, contents: props.content ?? "" }}
+              file={written()}
               overflow="scroll"
               onRendered={props.onRendered}
             />

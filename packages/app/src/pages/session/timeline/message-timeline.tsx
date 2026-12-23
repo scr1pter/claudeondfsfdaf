@@ -832,7 +832,7 @@ export function MessageTimeline(props: {
         <EditedFilesCard
           files={files()}
           partIDs={parts().map((part) => part.id)}
-          onUndo={undoTurn(row().userMessageID)}
+          onUndo={workingTurn(row().userMessageID) ? undefined : undoTurn(row().userMessageID)}
           onReview={props.onReviewChanges}
           onSizeChange={onSizeChange}
           {...fileOpen(row().group.key, settings.general.editToolPartsExpanded())}

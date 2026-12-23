@@ -115,6 +115,15 @@ describe("runningToolWords", () => {
     expect(words("bash", { command: "bun test\necho done" })?.target).toBe("bun test")
   })
 
+  test("a write named from the session's folder is found where it was recorded", () => {
+    const write = tool("w", "write", 1, {
+      input: { filePath: "src/a.ts", content: "one\n" },
+      metadata: { exists: false, filepath: "/repo/packages/app/src/a.ts" },
+    })
+    if (write.type !== "tool") throw new Error("Expected a tool")
+    expect(editedFiles(write, path)[0]).toMatchObject({ file: "packages/app/src/a.ts", additions: 1 })
+  })
+
   test("an edit beside a later subagent still names itself", () => {
     const parts = [
       tool("a", "edit", 1, { status: "running", input: { filePath: "/repo/a.ts" } }),

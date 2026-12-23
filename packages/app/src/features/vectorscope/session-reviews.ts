@@ -5,7 +5,7 @@ import { useServerSync } from "@/context/server-sync"
 import { resultFact, sessionReviews, summaryFact, type ReviewFact, type SessionReview } from "./session-reviews-model"
 
 const POLL = 4_000
-/** How long an answer that settles nothing is asked for again: 75 reads, five minutes. */
+/** How often one run, or the list, is asked again after an answer that settles nothing: five minutes. */
 const RETRIES = 75
 
 /**
@@ -23,7 +23,7 @@ export function createSessionReviews(input: {
 }): Accessor<SessionReview[]> {
   const sdk = useServerSDK()
   const sync = useServerSync()
-  const [store, setStore] = createStore({ facts: [] as ReviewFact[], reads: 0, unsettled: 0 })
+  const [store, setStore] = createStore({ facts: [] as ReviewFact[], reads: 0, again: false })
 
   const source = createMemo(
     () => {
@@ -46,24 +46,25 @@ export function createSessionReviews(input: {
   createEffect(() => {
     const from = source()
     setStore("facts", reconcile([]))
-    setStore("unsettled", 0)
+    setStore("again", false)
     if (!from) return
     // Finished runs never change, so each result is read once.
     const finished = new Map<string, ReviewFact>()
+    const tries = new Map<string, number>()
     let request: AbortController | undefined
     read = () => {
       request?.abort()
       const current = new AbortController()
       request = current
-      void readFacts(from, finished, current.signal).then((answer) => {
+      void readFacts(from, finished, tries, current.signal).then((answer) => {
         if (current.signal.aborted) return
         batch(() => {
-          if (answer) {
+          if (answer.facts) {
             // A run whose answer did not come keeps what was known of it.
             const known = untrack(() => store.facts).filter((fact) => answer.missing.has(fact.runID))
             setStore("facts", reconcile([...answer.facts, ...known], { key: "runID" }))
           }
-          setStore("unsettled", (count) => (answer && !answer.unsettled ? 0 : count + 1))
+          setStore("again", answer.again)
           setStore("reads", (count) => count + 1)
         })
       })
@@ -86,8 +87,7 @@ export function createSessionReviews(input: {
   // A running review sends no event of its own when it ends, and a new one is listed before the engine knows its state.
   createEffect(() => {
     void store.reads
-    const unsettled = store.unsettled > 0 && store.unsettled < RETRIES
-    if (!unsettled && !store.facts.some((fact) => fact.state === "running")) return
+    if (!store.again) return
     const timer = setTimeout(() => read(), POLL)
     onCleanup(() => clearTimeout(timer))
   })
@@ -95,25 +95,32 @@ export function createSessionReviews(input: {
   return createMemo(() => sessionReviews(store.facts))
 }
 
-/** The runs the engine lists for the session; nothing when it could not say. */
+/** The runs the engine lists for the session; no facts when it could not say. `again` asks for another read soon. */
 async function readFacts(
   from: { sdk: ReturnType<ReturnType<typeof useServerSDK>>; parentID: string; directory: string; projectID: string },
   finished: Map<string, ReviewFact>,
+  tries: Map<string, number>,
   signal: AbortSignal,
 ) {
+  const missing = new Set<string>()
+  const retry = (key: string) => {
+    tries.set(key, (tries.get(key) ?? 0) + 1)
+    return (tries.get(key) ?? 0) < RETRIES
+  }
   const [{ localReviewTransport }, { decodeLocalRun }, { ReviewRun }, { Option, Schema }] = await Promise.all([
     import("./local-review"),
     import("@vectordevai/core/review/local-result"),
     import("@vectordevai/schema/review-run"),
     import("effect"),
   ])
-  if (signal.aborted) return
+  if (signal.aborted) return { missing, again: false }
   const api = localReviewTransport(from.sdk.client, from)
   const answer = await api.list(undefined, signal).catch(() => undefined)
   const page = Schema.decodeUnknownOption(ReviewRun.List)(answer)
-  if (Option.isNone(page)) return
+  if (signal.aborted) return { missing, again: false }
+  if (Option.isNone(page)) return { missing, again: retry("list") }
+  tries.delete("list")
   const runs = page.value.runs.filter((run) => run.parentID === from.parentID)
-  const missing = new Set<string>()
   const facts = await Promise.all(
     runs.map(async (run) => {
       const known = finished.get(run.runID)
@@ -138,9 +145,10 @@ async function readFacts(
         return fact
       }
       const value = await api.get(run.runID, signal).catch(() => undefined)
-      // An answer that did not come says nothing about the review; the next read asks again.
+      // An answer that did not come says nothing about the review: what was known stands while it is asked for again,
+      // and after that nothing is drawn rather than a review that seems to run for ever.
       if (value === undefined) {
-        missing.add(run.runID)
+        if (!signal.aborted && retry(run.runID)) missing.add(run.runID)
         return
       }
       const decoded = await decodeLocalRun(value, { parentID: from.parentID, request: run.request, runID: run.runID })
@@ -152,8 +160,13 @@ async function readFacts(
   return {
     facts: facts.filter((fact) => fact !== undefined),
     missing,
-    // An old run whose state the engine does not know has lost it; a new one is only starting.
-    unsettled:
-      missing.size > 0 || runs.some((run) => run.status === "unknown" && Date.now() - run.startedAt < RETRIES * POLL),
+    // A new run is listed before the engine knows its state; an old one of unknown state is lost.
+    again:
+      missing.size > 0 ||
+      runs.some(
+        (run) =>
+          run.status === "running" ||
+          (run.status === "unknown" && Date.now() - run.startedAt < RETRIES * POLL && retry(run.runID)),
+      ),
   }
 }

@@ -37,9 +37,13 @@ export function editedFiles(part: ToolPart, path: (file: string) => string): Edi
     })
   }
   const diff = record(metadata.filediff)
-  const name = text(diff.file) ?? text(input.filePath)
+  // The call may name the file from the session's folder; what it recorded is the whole path.
+  const name = text(diff.file) ?? text(metadata.filepath) ?? text(input.filePath)
   if (!name) return []
-  const errors = getDiagnostics(metadata.diagnostics as Record<string, Diagnostic[]> | undefined, text(input.filePath))
+  const errors = getDiagnostics(
+    metadata.diagnostics as Record<string, Diagnostic[]> | undefined,
+    text(metadata.filepath) ?? text(input.filePath),
+  )
   if (part.tool === "edit")
     return [
       {
