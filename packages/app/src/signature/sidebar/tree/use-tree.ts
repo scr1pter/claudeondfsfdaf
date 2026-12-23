@@ -173,9 +173,6 @@ export function useTree(options: { archived?: boolean } = {}) {
   const [complete, setComplete] = createSignal<string[]>([])
   // Out of the archive while this window looked, here or in another window.
   const [restored, setRestored] = createSignal<ReadonlySet<string>>(new Set())
-  // The app's session total drops by one each time an archived session it does not hold changes (event-reducer.ts), also
-  // when it was archived already. These give it back, or a repository would stop offering its older sessions.
-  const [repeats, setRepeats] = createStore<Record<string, number>>({})
   // For each read on its way, the sessions an event spoke of since it began.
   const reading = new Set<Set<string>>()
   const patch = (value: ReadPatch) => setRead(value as Record<string, Session>)
@@ -216,12 +213,6 @@ export function useTree(options: { archived?: boolean } = {}) {
       setRestored((ids) => new Set([...ids, session.id]))
     })
 
-  /** The app's own list has it: an archived session that is open. Its total stays as it is then. */
-  const holds = (session: Session) =>
-    folders().includes(session.directory) &&
-    serverSync()
-      .child(session.directory, { bootstrap: false })[0]
-      .session.some((item) => item.id === session.id)
   const folders = createMemo(() =>
     layout.projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]),
   )
@@ -234,7 +225,10 @@ export function useTree(options: { archived?: boolean } = {}) {
     pressed = false
     const done = await Promise.all(
       directories.map((directory) =>
-        readFolder(directory, true, (rows, changed) => patch(mergeFolder(read, directory, rows, changed))),
+        readFolder(directory, true, (rows, changed) => {
+          patch(mergeFolder(read, directory, rows, changed))
+          serverSync().project.readRoots(directory, rows, changed)
+        }),
       ),
     )
     // A folder that was moved or deleted never answers, and the server does not say so: worth a word only when none does.
@@ -264,7 +258,6 @@ export function useTree(options: { archived?: boolean } = {}) {
       const open = unfolded()
       patch(dropActive(read, (directory) => !open.includes(directory)))
       setComplete([])
-      setRepeats(reconcile({}))
     })
     unfolded().forEach((directory) => void readOlder(directory))
     if (asked.size) void readArchived([...asked])
@@ -284,8 +277,6 @@ export function useTree(options: { archived?: boolean } = {}) {
         const { info, unarchived } = properties
         reading.forEach((changed) => changed.add(info.id))
         if (unarchived && !info.parentID && !isInternalSession(info)) return restore(info)
-        if (!info.parentID && info.time.archived && read[info.id]?.time.archived && !holds(info))
-          setRepeats(info.directory, (value) => (value ?? 0) + 1)
         patch(mergeUpdate(read, info))
       }),
     )
@@ -293,7 +284,6 @@ export function useTree(options: { archived?: boolean } = {}) {
       batch(() => {
         asked.clear()
         patch(Object.fromEntries(Object.keys(read).map((id) => [id, undefined])))
-        setRepeats(reconcile({}))
         setComplete([])
         setUnfolded([])
       }),
@@ -336,10 +326,7 @@ export function useTree(options: { archived?: boolean } = {}) {
         sessions: [...sessions, ...own.map((session) => entry(session, session.directory))],
         beyond: complete().includes(project.worktree)
           ? 0
-          : Math.max(
-              0,
-              root.sessionTotal - (root.sessionTotalArchived ?? 0) + (repeats[project.worktree] ?? 0) - known.length,
-            ),
+          : Math.max(0, root.sessionCount - known.length),
       }
     })
   })
@@ -609,7 +596,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     /** The session actions look a session up by id; this gives them one that only the tree has read. */
     know: (id: string) => {
       const session = read[id]
-      if (session && !serverSync().session.get(id)) serverSync().session.remember(unwrap(session))
+      if (session && !serverSync().session.get(id)) serverSync().session.remember(copySession(unwrap(session)))
     },
     isPinned: (id: string) => pinnedIDs().includes(id),
     /** Takes the pin away under every name the server has, so the row leaves Pinned whichever route pinned it. */

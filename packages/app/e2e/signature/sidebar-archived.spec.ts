@@ -161,7 +161,7 @@ test("the open session's Unarchive command says when it failed, and works after"
     // The sample runs as on a Mac.
     await page.keyboard.press("Meta+K")
     const palette = page.getByRole("dialog")
-    await palette.getByRole("textbox").fill("Unarchive session")
+    await palette.getByRole("combobox").fill("Unarchive session")
     await palette.getByText("Unarchive session", { exact: true }).click()
   }
   await run()
@@ -470,6 +470,18 @@ test("a session that is archived, comes back and is archived again does not leav
     server.unarchive(id)
     await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length)
   }
+})
+
+test("a session that works on after it was archived does not make Show more grow", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  server.archive("ses_installer")
+  await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+  // More updates than the repository has sessions.
+  for (const _ of Array.from({ length: 30 })) server.update("ses_installer")
+  for (const _ of Array.from({ length: 30 })) server.update(RELEASE.id)
+  await page.waitForTimeout(1500)
+  await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveText("Show 7 more")
 })
 
 test("a failed read is said when the switch is pressed", async ({ page }) => {

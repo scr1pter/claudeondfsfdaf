@@ -7,6 +7,7 @@ import type {
   Path,
   Project,
   ProviderAuthResponse,
+  Session,
 } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { Binary } from "@vectordevai/core/util/binary"
@@ -268,6 +269,39 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
   })
 
+  // Sessions read as archived that the session store has never held.
+  const archivedElsewhere = new Set<string>()
+  const knownArchived = (id: string) => {
+    const known = session.get(id)
+    return known ? !!known.time.archived : archivedElsewhere.has(id)
+  }
+  /**
+   * Every root session of a directory has just been read, archived ones too: counts them, and brings what the app holds
+   * up to date where it missed that one was archived or unarchived. `changed`: the sessions an event spoke of since the
+   * read began; the event knows better.
+   */
+  function readRoots(directory: string, rows: readonly Session[], changed: ReadonlySet<string>) {
+    const child = children.children[directoryKey(directory)]
+    if (!child) return
+    const roots = rows.filter((row) => !row.parentID && !isInternalSession(row) && !changed.has(row.id))
+    const spoken = [...changed].flatMap((id) => session.get(id) ?? [])
+    batch(() => {
+      roots.forEach((row) => {
+        const known = session.get(row.id)
+        if (!known && row.time.archived) archivedElsewhere.add(row.id)
+        if (known && !!known.time.archived !== !!row.time.archived)
+          session.remember({ ...row, time: { ...row.time } })
+      })
+      child[1](
+        "sessionCount",
+        [
+          ...roots,
+          ...spoken.filter((item) => item.directory === directory && !item.parentID && !isInternalSession(item)),
+        ].filter((item) => !item.time.archived).length,
+      )
+    })
+  }
+
   // Lists a helper that waits for an answer, also when this window opened after it was started.
   const looked = new Set<string>()
   createEffect(() => {
@@ -351,7 +385,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                     limited: x.limited,
                   }),
                 )
-                setStore("sessionTotalArchived", 0)
+                setStore("sessionCount", store.sessionTotal)
                 setStore("session", reconcile(next, { key: "id" }))
               })
               sessionMeta.set(key, { limit })
@@ -428,11 +462,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const key = directoryKey(directory)
     const event = e.details
     const recent = bootingRoot || Date.now() - bootedAt < 1500
-    const updated = event.type === "session.updated" ? event.properties.info.id : undefined
-    // Read before the session store writes the event into the objects the list holds too.
-    const wasActive =
-      !!updated &&
-      !!children.children[key]?.[0].session.some((item) => item.id === updated && !item.time.archived)
+    const wasArchived =
+      (event.type === "session.updated" || event.type === "session.deleted") && knownArchived(event.properties.info.id)
 
     session.apply(event)
 
@@ -477,7 +508,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       sessionContent: false,
       permission: session.data.permission,
       question: session.data.question,
-      wasActive,
+      wasArchived,
       vcsCache: children.vcsCache.get(key),
       loadLsp: () => {
         void queryClient.fetchQuery(queryOptionsApi.lsp(key))
@@ -525,6 +556,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const projectApi = {
     loadSessions,
+    readRoots,
     meta(directory: string, patch: ProjectMeta) {
       children.projectMeta(directory, patch)
     },

@@ -26,6 +26,7 @@ function directoryState() {
     path: { state: "", config: "", worktree: "/project", directory: "/project", home: "/home" },
     session: [],
     sessionTotal: 0,
+    sessionCount: 0,
     session_status: {},
     session_spend: {},
     session_working(id: string) {

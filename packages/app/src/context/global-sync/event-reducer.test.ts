@@ -70,6 +70,7 @@ const baseState = (input: Partial<State> = {}) =>
     path: { directory: "/tmp" } as State["path"],
     session: [],
     sessionTotal: 0,
+    sessionCount: 0,
     session_status: {},
     session_spend: {},
     session_diff: {},
@@ -338,35 +339,37 @@ describe("applyDirectoryEvent", () => {
     expect(store.session.map((item) => item.id)).toEqual(["ses_helper", "ses_new"])
   })
 
-  test("says when sessionTotal still counts a session archived while the list held it", () => {
-    // The list shares its objects with the session store, which has applied the event already.
+  test("sessionCount counts a session out once however often it updates, and back in once", () => {
+    // The list shares its objects with the session store, which has applied each event already.
     const [store, setStore] = createStore(
-      baseState({
-        session: [
-          rootSession({ id: "ses_1", archived: 10 }),
-          rootSession({ id: "ses_2", parentID: "ses_1", archived: 10 }),
-        ],
-        sessionTotal: 2,
-      }),
+      baseState({ session: [rootSession({ id: "ses_1", archived: 10 })], sessionTotal: 3, sessionCount: 3 }),
     )
-    const apply = (info: Session, wasActive: boolean) =>
+    const apply = (type: string, info: Session, wasArchived: boolean, unarchived?: true) => {
       applyDirectoryEvent({
-        event: { type: "session.updated", properties: { info } },
+        event: { type, properties: { info, unarchived } },
         store,
         setStore,
         push() {},
         directory: "/tmp",
         loadLsp() {},
-        wasActive,
+        wasArchived,
       })
-
-    apply(rootSession({ id: "ses_1", archived: 10 }), true)
-    expect(store.sessionTotalArchived).toBe(1)
-    // Its next update and a helper's leave the count alone.
-    apply(rootSession({ id: "ses_1", archived: 10 }), false)
-    apply(rootSession({ id: "ses_2", parentID: "ses_1", archived: 10 }), true)
-    expect(store.sessionTotalArchived).toBe(1)
-    expect(store.sessionTotal).toBe(2)
+      return store.sessionCount
+    }
+    const archived = rootSession({ id: "ses_1", archived: 10 })
+    expect(apply("session.updated", archived, false)).toBe(2)
+    expect(apply("session.updated", archived, true)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_old", archived: 5 }), true)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_1" }), true)).toBe(3)
+    expect(apply("session.updated", rootSession({ id: "ses_1" }), false)).toBe(3)
+    // The unarchive command's answer came before the event.
+    expect(apply("session.updated", archived, false)).toBe(2)
+    expect(apply("session.updated", rootSession({ id: "ses_1" }), false, true)).toBe(3)
+    // A helper is no root session.
+    expect(apply("session.updated", rootSession({ id: "ses_h", parentID: "ses_1", archived: 10 }), false)).toBe(3)
+    expect(apply("session.created", rootSession({ id: "ses_2" }), false)).toBe(4)
+    expect(apply("session.deleted", rootSession({ id: "ses_old", archived: 5 }), true)).toBe(4)
+    expect(apply("session.deleted", rootSession({ id: "ses_2" }), false)).toBe(3)
   })
 
   test("counts an unarchived root session back into sessionTotal, so more sessions can still load", () => {
