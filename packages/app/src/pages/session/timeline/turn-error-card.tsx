@@ -2,6 +2,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { onePress } from "@/features/cloud/hosted/signature-hosted-bar"
+import { hasDoor } from "@/signature/frame/doors"
 import type { UsedMonth } from "@/signature/screens/codium/codium-model"
 
 /** Signature turn error: the diagnostics block (BLEND 4.7). The legacy `Card variant="error"` stays for the flag off. */
@@ -39,7 +40,7 @@ export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => voi
       <div data-slot="actions">
         <VxsButton
           kind="primary"
-          title={language.t("vxs.codium.limit.change.tip")}
+          title={hasDoor("settings", "account") ? language.t("vxs.codium.limit.change.tip") : undefined}
           onKeyDown={onePress}
           onClick={() => props.changePlan()}
         >

@@ -3,7 +3,7 @@
 // recording's minutes.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useHostedJobs, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import {
@@ -74,6 +74,7 @@ function JobCard(props: {
 }) {
   const language = useLanguage()
   const now = useNow()
+  let card: HTMLLIElement | undefined
   const [open, setOpen] = createSignal(false)
   // A job that left the list is drawn as it was until its card goes.
   const job = createMemo<HostedJob>((last) => props.job ?? last, props.job!)
@@ -87,6 +88,13 @@ function JobCard(props: {
   const busy = () => props.work.busy() === job().id || undefined
   const minutes = () => (open() ? (props.work.recordings()[job().id] ?? []) : [])
   const problem = () => (props.work.problem()?.job === job().id ? props.work.problem()?.text : undefined)
+
+  // Cancelling takes the pressed button away: the keyboard stays with the job, not at the top of the page.
+  createEffect(
+    on([waiting, returns], () => document.activeElement === document.body && card?.focus({ preventScroll: true }), {
+      defer: true,
+    }),
+  )
 
   const aims = () => {
     const at = aim(job(), now())
@@ -109,7 +117,7 @@ function JobCard(props: {
   }
 
   return (
-    <li data-slot="job" data-state={job().state}>
+    <li ref={card} tabindex={-1} data-slot="job" data-state={job().state}>
       <div data-slot="head">
         <div>
           <div data-slot="title">{job().title ?? job().prompt.split("\n")[0]}</div>

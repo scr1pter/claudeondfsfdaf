@@ -90,11 +90,11 @@ html[data-shell="signature"] [data-vxs-codium="morning"] :where(textarea, input,
   background: var(--vxs-row-hover);
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
-  transition: border-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
 
-html[data-shell="signature"] [data-vxs-codium="morning"] :is(textarea, input):focus {
-  border-color: rgba(182, 159, 247, 0.45);
+html[data-shell="signature"] [data-vxs-codium="morning"] :is(textarea, input, [data-slot="longest"]):focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
 }
 
 html[data-shell="signature"] [data-vxs-codium="morning"] textarea {
@@ -156,11 +156,6 @@ html[data-shell="signature"] [data-vxs-codium="morning"] [data-slot="longest"][d
   background: var(--vxs-row-pressed);
 }
 
-html[data-shell="signature"] [data-vxs-codium="morning"] [data-slot="longest"]:focus-visible {
-  outline: 2px solid var(--vxs-focus);
-  outline-offset: 2px;
-}
-
 html[data-shell="signature"] [data-vxs-codium="morning"] input {
   height: 28px;
   padding: 0 10px;
@@ -214,6 +209,15 @@ html[data-shell="signature"] [data-vxs-codium="jobs"] [data-slot="job"] {
   padding: 12px 14px;
   border: 1px solid var(--vxs-hairline);
   border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-codium="jobs"] [data-slot="job"]:focus {
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-codium="jobs"] [data-slot="job"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
 }
 
 html[data-shell="signature"] [data-vxs-codium="jobs"] [data-slot="head"] {

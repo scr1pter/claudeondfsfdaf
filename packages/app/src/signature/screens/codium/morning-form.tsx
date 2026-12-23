@@ -91,8 +91,9 @@ export default function MorningForm(props: {
           <textarea
             id={`${id}-what`}
             rows={2}
-            autofocus
             data-slot="what"
+            // The dialog gives the keyboard to its first button (Close) a task after it opens; this comes after that.
+            ref={(el) => setTimeout(() => setTimeout(() => el.focus({ preventScroll: true })))}
             value={job.prompt()}
             maxLength={LIMITS.jobPrompt}
             onInput={(event) => job.setPrompt(event.currentTarget.value)}
