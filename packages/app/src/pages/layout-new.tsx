@@ -1049,17 +1049,23 @@ export default function NewLayout(props: ParentProps) {
     if (!sessionID) return ""
     return serverSync().session.get(sessionID)?.directory ?? ""
   }
+  // What an address says about the task it belongs to (`project`, `parentSession`). A place has none of its own: it
+  // keeps the one of the agent, or the agent's workspace, that it covers.
+  const contextSearch = () =>
+    new URLSearchParams(
+      onPlace() ? (lastWorkspace()?.search ?? fullscreenReturnPath().split("?")[1] ?? "") : location.search,
+    )
   const routeContextSessionID = () => {
-    const id = sessionIDFromRouteValue(new URLSearchParams(location.search).get("parentSession"))
+    const id = sessionIDFromRouteValue(contextSearch().get("parentSession"))
     if (!id || !serverSync().session.get(id)) return ""
     return id
   }
   const routeContextProjectPath = () => {
-    const path = new URLSearchParams(location.search).get("project") ?? ""
+    const path = contextSearch().get("project") ?? ""
     const sessionID = routeContextSessionID()
     return validatedRouteProjectPath(
       path,
-      new URLSearchParams(location.search).has("parentSession"),
+      contextSearch().has("parentSession"),
       sessionID ? serverSync().session.get(sessionID)?.directory : undefined,
       layout.projects.list().map((project) => project.worktree),
     )
@@ -1072,16 +1078,26 @@ export default function NewLayout(props: ParentProps) {
   // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
   const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
   const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
-  // An agent workspace is not a return target, so a place remembers it here, with its task: the list of workspaces can
-  // still be loading, fail or lose it while the place is open, and nothing may fall back to another folder then.
-  const [lastWorkspace, setLastWorkspace] = createSignal<
-    TaskScope & { id: string; isolatedPath?: string; repository?: string }
-  >()
+  // An agent workspace is not a return target, so a place remembers it here, with the address it had and what its record
+  // said: the list of workspaces can still be loading, fail or lose it while the place is open, and nothing may fall
+  // back to another folder then.
+  type CoveredWorkspace = { id: string; search: string; isolatedPath?: string; repository?: string; taskId?: string }
+  const [lastWorkspace, setLastWorkspace] = createSignal<CoveredWorkspace>()
+  const withRecord = (last: CoveredWorkspace): CoveredWorkspace => {
+    const record = parallelRecords().find((record) => record.id === last.id)
+    if (!record) return last
+    return { ...last, isolatedPath: record.isolatedPath, repository: record.sourcePath, taskId: record.parentSessionId }
+  }
+  createEffect(() => {
+    if (onPlace()) return
+    const id = parallelWorkspaceIDFromPath(location.pathname)
+    if (!id) return void setLastWorkspace(undefined)
+    const last = untrack(lastWorkspace)
+    setLastWorkspace(withRecord({ ...(last?.id === id ? last : {}), id, search: location.search }))
+  })
   const coveredWorkspace = () => {
     const last = onPlace() ? lastWorkspace() : undefined
-    if (!last) return undefined
-    const record = parallelRecords().find((record) => record.id === last.id)
-    return record ? { ...last, isolatedPath: record.isolatedPath, repository: record.sourcePath } : last
+    return last && withRecord(last)
   }
   const activeDraftID = () =>
     new URLSearchParams(location.search).get("draftId") ??
@@ -1096,24 +1112,21 @@ export default function NewLayout(props: ParentProps) {
     return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draft.directory
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
-  const coveredSessionID = () =>
-    onPlace()
+  const returnSessionID = () =>
+    onPlace() && !coveredWorkspace()
       ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
       : undefined
-  const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
-  // An agent's session names the session it works for in its address: that one runs in the repository, the agent's own
-  // in a folder apart.
-  const coveredParentDirectory = () => {
-    const id = onPlace()
-      ? sessionIDFromRouteValue(new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("parentSession"))
+  // The task a place covers. For an agent it is the session the agent works for, also before that session is loaded.
+  const coveredSessionID = () =>
+    onPlace()
+      ? sessionIDFromRouteValue(contextSearch().get("parentSession")) || coveredWorkspace()?.taskId || returnSessionID()
       : undefined
-    return id ? serverSync().session.get(id)?.directory : undefined
-  }
+  const coveredDirectory = () => (returnSessionID() && serverSync().session.get(returnSessionID()!)?.directory) || ""
   // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
   // recent one instead, because Settings binds and changes what it names. Undefined when it is not known.
   const taskRepository = () => {
     const covered = coveredWorkspace()
-    if (covered) return covered.repository
+    if (covered) return covered.repository || routeContextProjectPath() || undefined
     const draftID = activeDraftID()
     const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
     const directory = [
@@ -1123,7 +1136,8 @@ export default function NewLayout(props: ParentProps) {
       routeSessionDirectory(),
       // Not its worktree: that can be "create", for one that is made with the first message.
       draft && draft.type === "draft" ? draft.directory : undefined,
-      coveredParentDirectory(),
+      // An agent's session runs in a folder apart; the session it works for runs in the repository.
+      serverSync().session.get(routeContextSessionID())?.directory,
       coveredDirectory(),
     ].find((path): path is string => isUsableProjectPath(path))
     if (!directory) return undefined
@@ -1141,6 +1155,8 @@ export default function NewLayout(props: ParentProps) {
         coveredSessionID() ||
         parallelWorkspaceIDFromPath(location.pathname),
     )
+  /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
+  const placeRepository = () => taskRepository() ?? (taskOpen() ? undefined : server.projects.last())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -1188,7 +1204,7 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const resolveTaskWorkspace = async () => {
-    const requestedSessionID = activeTaskSessionID() || coveredWorkspace()?.taskId || coveredSessionID() || ""
+    const requestedSessionID = activeTaskSessionID() || coveredSessionID() || ""
     const lineage = requestedSessionID
       ? await serverSync()
           .session.lineage.resolve(requestedSessionID)
@@ -1197,7 +1213,7 @@ export default function NewLayout(props: ParentProps) {
     const parentSessionId = lineage?.root.id ?? serverSync().session.get(requestedSessionID)?.id
     const candidates = [
       routeContextProjectPath(),
-      coveredWorkspace()?.projectPath,
+      coveredWorkspace()?.repository,
       lineage?.root.directory,
       lineage?.session.directory,
       routeProjectPath(),
@@ -1257,29 +1273,18 @@ export default function NewLayout(props: ParentProps) {
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
   const cloudRoute = () => location.pathname === "/cloud"
   const activeTaskScope = (): TaskScope => {
-    const covered = coveredWorkspace()
-    if (covered) return { projectPath: covered.projectPath, taskId: covered.taskId }
     const routedWorkspace = parallelRecords().find(
       (record) => record.id === parallelWorkspaceIDFromPath(location.pathname),
     )
     return {
-      projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
+      projectPath:
+        routeContextProjectPath() ||
+        coveredWorkspace()?.repository ||
+        routedWorkspace?.sourcePath ||
+        activeProjectPath(),
       taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
-  createEffect(() => {
-    if (onPlace()) return
-    const id = parallelWorkspaceIDFromPath(location.pathname)
-    if (!id) return void setLastWorkspace(undefined)
-    const record = parallelRecords().find((record) => record.id === id)
-    const seen = untrack(lastWorkspace)
-    setLastWorkspace({
-      ...activeTaskScope(),
-      id,
-      isolatedPath: record?.isolatedPath ?? (seen?.id === id ? seen.isolatedPath : undefined),
-      repository: taskRepository() ?? (seen?.id === id ? seen.repository : undefined),
-    })
-  })
   const activeWorkspaceScope = () => ({
     sourcePath: activeTaskScope().projectPath,
     parentSessionId: activeTaskScope().taskId,
@@ -1318,6 +1323,12 @@ export default function NewLayout(props: ParentProps) {
       parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.isolatedPath ||
       undefined
     )
+  }
+  /** The folder of the task that is open or covered. */
+  const taskDirectory = () => {
+    const covered = coveredWorkspace()
+    if (covered) return covered.isolatedPath
+    return activeSessionDirectory() || coveredDirectory() || undefined
   }
   useAskNotificationAlerts({
     directory: activeSessionDirectory,
@@ -1418,8 +1429,7 @@ export default function NewLayout(props: ParentProps) {
 
   const selectedSwarmRun = createMemo(() => swarmRuns().find((run) => run.id === swarmSelectedID()))
 
-  const mainTaskSessionID = () =>
-    routeContextSessionID() || currentSessionID() || coveredWorkspace()?.taskId || coveredSessionID()
+  const mainTaskSessionID = () => routeContextSessionID() || currentSessionID() || coveredSessionID()
   const activeAgentWorkspace = createMemo(() => {
     const routedWorkspace = routedParallelWorkspace()
     if (routedWorkspace) return routedWorkspace
@@ -2155,10 +2165,10 @@ export default function NewLayout(props: ParentProps) {
     const targetIsTask = /\/session\/[^/?#]+/.test(target)
     if (
       !parallelWorkspaceComposerAvailable({
-        projectPath: coveredWorkspace()?.projectPath || activeProjectPath(),
+        projectPath: activeTaskScope().projectPath,
         taskOpen: taskRoute(),
         draftOpen: taskDraftRoute() || (onPlace() && Boolean(activeDraftID())),
-        returnTaskOpen: targetIsTask || Boolean(coveredWorkspace()?.taskId),
+        returnTaskOpen: targetIsTask || Boolean(coveredSessionID()),
       })
     ) {
       showToast({
@@ -3716,8 +3726,14 @@ export default function NewLayout(props: ParentProps) {
         dialog.show(() => (
           <x.DialogSettings
             section={isSettingsTab(tab) ? tab : undefined}
-            repositoryPath={activeWorkspaceScope().sourcePath}
-            sessionDirectory={options?.sessionDirectory === false ? undefined : activeSessionDirectory()}
+            repositoryPath={onPlace() ? placeRepository() : activeWorkspaceScope().sourcePath}
+            sessionDirectory={
+              options?.sessionDirectory === false
+                ? undefined
+                : onPlace()
+                  ? taskDirectory()
+                  : activeSessionDirectory()
+            }
           />
         ))
       })
@@ -4463,10 +4479,7 @@ export default function NewLayout(props: ParentProps) {
     repository: taskRepository,
     taskOpen,
     lastRepository: () => server.projects.last(),
-    sessionDirectory: () => {
-      if (coveredWorkspace()) return coveredWorkspace()?.isolatedPath
-      return activeSessionDirectory() || coveredDirectory() || undefined
-    },
+    sessionDirectory: taskDirectory,
     sessionDirectoryState: () => {
       const covered = coveredWorkspace()
       if (!covered || covered.isolatedPath) return "known"

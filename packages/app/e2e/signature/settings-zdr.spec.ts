@@ -417,6 +417,26 @@ test("add agreement: leaving the page before the engine answers does not allow a
   expect(engine.sent).toHaveLength(1)
 })
 
+test("a change that lands after the page was left and opened again shows there", async ({ page }) => {
+  const engine = await open(page)
+  const gate = Promise.withResolvers<void>()
+  engine.reply = async () => {
+    await gate.promise
+    engine.status = { ...engine.status, enabled: true }
+    return { status: 200, body: engine.status }
+  }
+  await press(main(page))
+  await expect.poll(() => engine.sent.length).toBe(1)
+  await page.locator('[data-settings-page="permissions"], [data-settings-page="account"]').first().click()
+  await expect(content(page).getByRole("heading", { level: 1 })).not.toHaveText("Zero data retention")
+  await navRow(page).click()
+  await expect(main(page)).toBeDisabled()
+  await expect(main(page)).not.toBeChecked()
+  gate.resolve()
+  await expect(main(page)).toBeChecked()
+  expect(engine.sent).toHaveLength(1)
+})
+
 test("an engine that no longer has it: the page stops saying on, and an open question goes away", async ({ page }) => {
   const engine = await open(page, { state: "on" })
   await press(main(page))

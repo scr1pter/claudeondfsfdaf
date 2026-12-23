@@ -86,6 +86,8 @@ function Zdr() {
     ctx.overlays.close("zdr-agreement")
   }
   createEffect(on([reader.client, supported], closeDialogs, { defer: true }))
+  // A change sent before this page was left and opened again: read what it did.
+  createEffect(on(pending, (now, before) => before && !now && reader.refresh()))
   onCleanup(() => {
     mounted.now = false
     setProblem(undefined)

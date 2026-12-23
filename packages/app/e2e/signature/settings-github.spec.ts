@@ -8,7 +8,8 @@ import scenario, { type GithubStep } from "../tools/signature-scenarios/settings
 import { seedSignature } from "./flag"
 
 /** Where the desktop puts an agent's copy of a repository. */
-const AGENT_FOLDER = "/Users/you/Library/Application Support/vector/parallel-workspace-runs/one/workspace"
+const AGENT_FOLDER =
+  "/Users/you/Library/Application Support/vector/parallel-workspace-runs/123e4567-e89b-12d3-a456-426614174000/workspace"
 
 async function open(
   page: Page,
@@ -186,6 +187,48 @@ test("over an agent's session it acts on the repository of the session it works 
   await open(page, { step: "bind", route: "agent", last: projects[1]!.directory })
   await bind(page)
   expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
+})
+
+test("over an agent's session today's Repository trust is about its repository and its own folder", async ({
+  page,
+}) => {
+  await open(page, { route: "agent", last: projects[1]!.directory })
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Repository trust", exact: true })
+    .click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText(projects[2]!.directory)
+  await expect(dialog).toContainText(AGENT_FOLDER)
+  await expect(dialog.getByText(projects[0]!.directory, { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText(projects[1]!.directory, { exact: true })).toHaveCount(0)
+})
+
+test("over an agent's session the launcher starts agents for the session it works for", async ({ page }) => {
+  await open(page, { route: "agent", last: projects[1]!.directory })
+  await page.evaluate(() => {
+    const created: unknown[] = []
+    const api = (window as unknown as { api: Record<string, unknown> }).api
+    api.parallelWorkspaces = {
+      list: async () => [],
+      create: async (input: unknown) => {
+        created.push(input)
+        throw new Error("Not started in this test")
+      },
+      run: async () => undefined,
+      refresh: async () => undefined,
+    }
+    Object.assign(window, { created })
+    window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } }))
+  })
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Launch/ })
+    .last()
+    .click()
+  const created = () => page.evaluate(() => (window as unknown as { created: unknown[] }).created)
+  await expect.poll(async () => (await created()).length).toBe(1)
+  expect((await created())[0]).toMatchObject({ sourcePath: projects[2]!.directory, parentSessionId: "ses_hands_0" })
 })
 
 test("a page that is not built opens today's dialog at its tab, and Playbooks has its own row", async ({ page }) => {

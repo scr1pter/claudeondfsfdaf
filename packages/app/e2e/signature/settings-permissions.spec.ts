@@ -217,7 +217,7 @@ test("opened from an agent's own workspace, it is about that workspace's folder"
   await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(isolated)
   await removes(page).first().click()
   await expect(rows(page)).toHaveCount(2)
-  expect(new Set(server.listed)).toEqual(new Set([isolated]))
+  await expect.poll(() => [...new Set(server.listed)]).toEqual([isolated])
   expect(server.forgotten.map((sent) => sent.directory)).toEqual([isolated])
 })
 
@@ -230,7 +230,7 @@ test("opened before the agent's workspace is known, it waits and never shows ano
   expect(server.listed).toEqual([])
   await setWorkspaces(page, "answer")
   await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(isolated)
-  expect(new Set(server.listed)).toEqual(new Set([isolated]))
+  await expect.poll(() => [...new Set(server.listed)]).toEqual([isolated])
 })
 
 test("an agent's workspace that cannot be read says so, without another folder", async ({ page }) => {
@@ -255,7 +255,7 @@ test("an agent's workspace that was read once stays the page's folder when the l
     },
   })
   await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(isolated)
-  expect(new Set(server.listed)).toEqual(new Set([isolated]))
+  await expect.poll(() => [...new Set(server.listed)]).toEqual([isolated])
 })
 
 test("answers that cannot be read say so, and the tools still show", async ({ page }) => {
