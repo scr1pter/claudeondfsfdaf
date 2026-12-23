@@ -8,6 +8,12 @@ import { tree } from "./tree"
 import { settings } from "./settings"
 import { settingsPermissions } from "./settings-permissions"
 import { settingsZdr } from "./settings-zdr"
+import { browser } from "./browser"
+import { settingsAccount } from "./settings-account"
+import { settingsGithub } from "./settings-github"
+import { settingsPlaybooks } from "./settings-playbooks"
+import { tasks } from "./tasks"
+import { hands } from "./hands"
 
 export const signature = {
   ...frame,
@@ -19,6 +25,12 @@ export const signature = {
   ...settings,
   ...settingsPermissions,
   ...settingsZdr,
+  ...browser,
+  ...settingsAccount,
+  ...settingsGithub,
+  ...settingsPlaybooks,
+  ...tasks,
+  ...hands,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

@@ -6,11 +6,22 @@ import type { Page } from "@playwright/test"
 
 const KEY = "vector.e2e.doors"
 
-export type DoorFixtures = { places?: string[]; overlays?: string[]; settings?: string[]; panes?: string[]; toast?: boolean }
+export type DoorFixtures = {
+  places?: string[]
+  overlays?: string[]
+  settings?: string[]
+  panes?: string[]
+  toast?: boolean
+  runs?: { total: number; running: number }
+}
 
 /** The module with each registry's list extended by the page's stand-ins. */
-export function withDoorFixtures(code: string, toast = "@vectordevai/ui/signature/recipes/toast") {
-  return `import { showVxsToast } from "${toast}"
+export function withDoorFixtures(
+  code: string,
+  from = { toast: "@vectordevai/ui/signature/recipes/toast", facts: "../data/sidebar-facts" },
+) {
+  return `import { showVxsToast } from "${from.toast}"
+import { provideSidebarFacts } from "${from.facts}"
 ${code.replaceAll("fromModules(", "withFixtures(")}
 function withFixtures(kind, modules) {
   const wanted = JSON.parse(globalThis.localStorage?.getItem("${KEY}") ?? "{}")
@@ -52,12 +63,14 @@ function withFixtures(kind, modules) {
       canOpen: (ctx) => !!ctx.session,
       render: () => box("pane:" + id)(),
     })),
-    feed: wanted.places ? [{ id: "e2e", run: () => { document.documentElement.dataset.feed = "ran" } }] : [],
+    feed: wanted.places || wanted.runs ? [{ id: "e2e", run: () => {
+      document.documentElement.dataset.feed = "ran"
+      if (wanted.runs) provideSidebarFacts(() => ({ runs: wanted.runs }))
+    } }] : [],
   }
-  // A stand-in takes the place of a real file with its id, so these tests stay the same as screens are built.
-  const standIns = made[kind] ?? []
-  const taken = new Set(standIns.map((item) => item.id))
-  return [...fromModules(kind, modules).filter((item) => !taken.has(item.id)), ...standIns]
+  // A stand-in takes the place of the real screen with its id; the app itself still refuses two of one id.
+  const fakes = made[kind] ?? []
+  return [...fromModules(kind, modules).filter((def) => !fakes.some((fake) => fake.id === def.id)), ...fakes]
 }
 `
 }
@@ -68,9 +81,18 @@ export async function installDoorFixtures(page: Page, fixtures: DoorFixtures) {
   // The dev server only: the test build's modules are bundled, and already rewritten.
   await page.route(/\/signature\/registry\/load\.glob\.ts(\?.*)?$/, async (route) => {
     const response = await route.fetch()
-    // The dev server has already resolved the imports, so the toast's address is taken from a module that has it.
-    const frame = await route.fetch({ url: new URL("/src/signature/frame/frame-root.tsx", route.request().url()).href })
-    const toast = /from "([^"]*\/recipes\/toast\.tsx[^"]*)"/.exec(await frame.text())?.[1]
-    await route.fulfill({ response, body: withDoorFixtures(await response.text(), toast) })
+    // The dev server has already resolved the imports, and adds a time to the address of an edited module: the
+    // addresses are taken from modules of the app that have them, or a second copy of the module would load.
+    const address = async (module: string, name: string) => {
+      const source = await route.fetch({ url: new URL(module, route.request().url()).href })
+      const found = new RegExp(`from "([^"]*/${name}\\.tsx?[^"]*)"`).exec(await source.text())?.[1]
+      if (!found) throw new Error(`${module} does not import ${name}`)
+      return found
+    }
+    const from = {
+      toast: await address("/src/signature/frame/frame-root.tsx", "recipes/toast"),
+      facts: await address("/src/signature/more/coordinated-runs.more.ts", "data/sidebar-facts"),
+    }
+    await route.fulfill({ response, body: withDoorFixtures(await response.text(), from) })
   })
 }

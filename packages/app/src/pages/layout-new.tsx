@@ -1193,6 +1193,8 @@ export default function NewLayout(props: ParentProps) {
       promoteDraft: (draftID, sessionID) => {
         const draft = tabs.draft(draftID)
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
+        // Over a place nothing navigates: the place now covers the session that the draft became.
+        if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
       },
     })
 
@@ -1303,7 +1305,7 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]'),
+      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -1315,7 +1317,7 @@ export default function NewLayout(props: ParentProps) {
     typeof document !== "undefined" &&
     Boolean(
       document.querySelector(
-        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]',
+        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
       ),
     )
 
@@ -3619,7 +3621,7 @@ export default function NewLayout(props: ParentProps) {
     if (flags.tour || flags.dismissed || flags.taskCompleted) return
     // Activation is short and dismissible. The exhaustive spotlight tour is
     // still available from Getting started, but never takes over first launch.
-    // The redesign has its own first-run card on Home, and keeps the checklist under More. Settings can load later than
+    // The redesign's first-run card belongs to its new Home (U14); it keeps the checklist under More. Settings can load later than
     // the timer (desktop); until then the mirror of the last start answers.
     setTimeout(() => {
       if (settings.ready() ? signature() : readSignatureMirror()) return

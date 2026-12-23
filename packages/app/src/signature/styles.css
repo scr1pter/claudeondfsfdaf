@@ -13,3 +13,6 @@
 @import "./settings/settings.css";
 @import "./settings/permissions.css";
 @import "./settings/zdr.css";
+@import "./screens/browser/browser.css";
+@import "./screens/tasks/tasks.css";
+@import "./screens/commands/hands-setup.css";
