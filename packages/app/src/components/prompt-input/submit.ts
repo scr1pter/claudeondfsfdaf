@@ -726,6 +726,17 @@ export type ZdrSend = {
 }
 
 /**
+ * The engine can take seconds to say what zero data retention allows, as it asks each model server on this computer
+ * first. Until it has, a message stays in the composer.
+ */
+export type ZdrGate = {
+  /** The answer is in, so a message may be checked and sent. */
+  open: () => boolean
+  /** Waits for the answer to check `prompt` with: true once it is in, false when it could not be read. */
+  wait: (prompt: Prompt) => Promise<boolean>
+}
+
+/**
  * The engine's refusal of a prompt under zero data retention (400 with kind "ZeroDataRetention"), as the SDK threw it
  * (packages/sdk/js/src/error-interceptor.ts keeps the body under `cause`) or as a result's error.
  */
@@ -814,6 +825,8 @@ type PromptSubmitInput = {
   switchModel?: () => void
   /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
   zdr?: () => ZdrSend | undefined
+  /** Whether what zero data retention allows is known, which every message waits for. */
+  zdrGate?: ZdrGate
 }
 
 export function createPromptSubmit(input: PromptSubmitInput) {
@@ -836,6 +849,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
   // or send.
   let gate: { prompt: Prompt; settled: boolean } | undefined
+  // The newest message waiting to hear what zero data retention allows.
+  let waiting: Prompt | undefined
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -982,7 +997,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   }
 
   /** `alternate`: Alt+Enter, which flips Steer and Queue for this one message. */
-  const handleSubmit = async (event: Event, options?: { alternate?: boolean }) => {
+  const handleSubmit = async (event: Event, options?: { alternate?: boolean }): Promise<void> => {
     event.preventDefault()
     const alternate = options?.alternate === true
 
@@ -1045,6 +1060,27 @@ export function createPromptSubmit(input: PromptSubmitInput) {
               : undefined
     if (unsupported) {
       showComputerRefusal(new ComputerSendGate.Refusal(unsupported, "local"), language.t)
+      return
+    }
+
+    // A shell command asks no model. Anything else waits until what zero data retention allows is known, then starts
+    // over with the model and settings as they are by then. Another Enter on the same draft is the same send. A draft
+    // edited meanwhile, or left for another conversation, is not sent.
+    if (mode !== "shell" && input.zdrGate && !input.zdrGate.open()) {
+      if (waiting === currentPrompt) return
+      waiting = currentPrompt
+      const from = { client: sdk().client, sessionID: params.id, draftID: search.draftId }
+      const known = await input.zdrGate.wait(currentPrompt)
+      if (waiting !== currentPrompt) return
+      waiting = undefined
+      if (sdk().client !== from.client || params.id !== from.sessionID || search.draftId !== from.draftID) return
+      if (target.current() !== currentPrompt) return
+      if (known) return handleSubmit(event, options)
+      showToast({
+        title: language.t("prompt.zdr.unknown.title"),
+        description: language.t("prompt.zdr.unknown.description"),
+        variant: "error",
+      })
       return
     }
 

@@ -271,6 +271,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Apenas imagens, PDFs ou arquivos de texto podem ser anexados aqui.",
   "prompt.toast.modelAgentRequired.title": "Selecione um agente e modelo",
   "prompt.toast.modelAgentRequired.description": "Escolha um agente e modelo antes de enviar um prompt.",
+  "prompt.zdr.waiting":
+    "Ainda não enviada. O Vector está verificando o que a retenção zero de dados permite e envia sua mensagem quando souber. Se você alterar a mensagem antes disso, envie-a de novo.",
+  "prompt.zdr.unknown.title": "Sua mensagem não foi enviada",
+  "prompt.zdr.unknown.description":
+    "O Vector não consegue saber se a retenção zero de dados está ativada, então sua mensagem fica aqui. Envie-a de novo para verificar outra vez.",
   "prompt.toast.worktreeCreateFailed.title": "Falha ao criar worktree",
   "prompt.toast.sessionCreateFailed.title": "Falha ao criar sessão",
   "prompt.toast.shellSendFailed.title": "Falha ao enviar comando shell",

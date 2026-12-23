@@ -306,6 +306,10 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "此处仅能附加图片、PDF 或文本文件。",
   "prompt.toast.modelAgentRequired.title": "请选择智能体和模型",
   "prompt.toast.modelAgentRequired.description": "发送提示前请先选择智能体和模型。",
+  "prompt.zdr.waiting":
+    "尚未发送。Vector 正在检查零数据保留允许哪些内容，确认后会发送你的消息。如果你在此之前修改了消息，请重新发送。",
+  "prompt.zdr.unknown.title": "你的消息未发送",
+  "prompt.zdr.unknown.description": "Vector 无法确定零数据保留是否已开启，因此你的消息留在这里。再次发送即可重新检查。",
   "prompt.toast.worktreeCreateFailed.title": "创建工作树失败",
   "prompt.toast.sessionCreateFailed.title": "创建会话失败",
   "prompt.toast.shellSendFailed.title": "发送 shell 命令失败",

@@ -267,6 +267,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "يمكن إرفاق الصور أو ملفات PDF أو الملفات النصية فقط هنا.",
   "prompt.toast.modelAgentRequired.title": "حدد وكيلاً ونموذجاً",
   "prompt.toast.modelAgentRequired.description": "اختر وكيلاً ونموذجاً قبل إرسال الموجه.",
+  "prompt.zdr.waiting":
+    "لم تُرسل بعد. يتحقق Vector مما يسمح به عدم الاحتفاظ بالبيانات، وسيرسل رسالتك عندما يعرف ذلك. إذا غيّرت الرسالة قبل ذلك، فأرسلها مرة أخرى.",
+  "prompt.zdr.unknown.title": "لم تُرسل رسالتك",
+  "prompt.zdr.unknown.description":
+    "لا يستطيع Vector معرفة ما إذا كان عدم الاحتفاظ بالبيانات مفعّلاً، لذلك تبقى رسالتك هنا. أرسلها مرة أخرى لإعادة التحقق.",
   "prompt.toast.worktreeCreateFailed.title": "فشل إنشاء شجرة العمل",
   "prompt.toast.sessionCreateFailed.title": "فشل إنشاء الجلسة",
   "prompt.toast.shellSendFailed.title": "فشل إرسال أمر shell",

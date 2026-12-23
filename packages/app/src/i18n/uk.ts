@@ -296,6 +296,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Сюди можна прикріплювати лише зображення, PDF або текстові файли.",
   "prompt.toast.modelAgentRequired.title": "Виберіть агента та модель",
   "prompt.toast.modelAgentRequired.description": "Виберіть агента та модель перед надсиланням запиту.",
+  "prompt.zdr.waiting":
+    "Ще не надіслано. Vector перевіряє, що дозволяє режим без зберігання даних, і надішле ваше повідомлення, коли це стане відомо. Якщо ви зміните повідомлення раніше, надішліть його знову.",
+  "prompt.zdr.unknown.title": "Ваше повідомлення не надіслано",
+  "prompt.zdr.unknown.description":
+    "Vector не може визначити, чи ввімкнено режим без зберігання даних, тому повідомлення залишається тут. Надішліть його знову, щоб повторити перевірку.",
   "prompt.toast.worktreeCreateFailed.title": "Не вдалося створити робоче дерево",
   "prompt.toast.sessionCreateFailed.title": "Не вдалося створити сесію",
   "prompt.toast.shellSendFailed.title": "Не вдалося надіслати команду термінала",

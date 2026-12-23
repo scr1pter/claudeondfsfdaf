@@ -291,6 +291,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Kun bilder, PDF-er eller tekstfiler kan legges ved her.",
   "prompt.toast.modelAgentRequired.title": "Velg en agent og modell",
   "prompt.toast.modelAgentRequired.description": "Velg en agent og modell før du sender en forespørsel.",
+  "prompt.zdr.waiting":
+    "Ikke sendt ennå. Vector undersøker hva null datalagring tillater, og sender meldingen din når det er avklart. Hvis du endrer meldingen før det, må du sende den på nytt.",
+  "prompt.zdr.unknown.title": "Meldingen din ble ikke sendt",
+  "prompt.zdr.unknown.description":
+    "Vector kan ikke se om null datalagring er slått på, så meldingen din blir her. Send den på nytt for å sjekke en gang til.",
   "prompt.toast.worktreeCreateFailed.title": "Kunne ikke opprette worktree",
   "prompt.toast.sessionCreateFailed.title": "Kunne ikke opprette sesjon",
   "prompt.toast.shellSendFailed.title": "Kunne ikke sende shell-kommando",

@@ -3166,3 +3166,146 @@ describe("the abort scope", () => {
     expect(stops.map((stop) => stop.route)).toEqual(["experimental.session.stop"])
   })
 })
+
+describe("a message sent before the engine has said what zero data retention allows", () => {
+  const event = () => ({ preventDefault: () => undefined }) as unknown as Event
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+  // Each message that waits for the answer, oldest first, and what ends its wait.
+  const waits: { prompt: Prompt; answer: (known: boolean) => void }[] = []
+  let open = false
+  let refusal: string | undefined
+  const submit = (mode: "normal" | "shell" = "normal") =>
+    createPromptSubmit({
+      prompt,
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => mode,
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+      onNewSessionWorktreeReset: () => undefined,
+      onSubmit: () => undefined,
+      zdr: () => (open ? { refusal: () => refusal, ready: () => [], use: () => undefined } : undefined),
+      zdrGate: {
+        open: () => open,
+        wait: (message) => new Promise((resolve) => waits.push({ prompt: message, answer: resolve })),
+      },
+    })
+  const answer = async (known: boolean) => {
+    open = known
+    for (const item of waits.splice(0)) item.answer(known)
+    await settle()
+  }
+  const nothingLeft = () => {
+    expect(createdSessions).toHaveLength(0)
+    expect(sentPrompts).toHaveLength(0)
+    expect(sentCommands).toHaveLength(0)
+    expect(promptResetCount).toBe(0)
+  }
+
+  beforeEach(() => {
+    waits.length = 0
+    open = false
+    refusal = undefined
+    promptValue = typed("Summarize the report")
+  })
+
+  test("waits in the composer, then goes once, to the model chosen by then", async () => {
+    const composer = submit()
+    void composer.handleSubmit(event())
+    await settle()
+    // Another Enter on the same draft is the same send.
+    void composer.handleSubmit(event())
+    await settle()
+    expect(waits.map((item) => item.prompt)).toEqual([typed("Summarize the report")])
+    nothingLeft()
+    expect(toasts).toEqual([])
+
+    currentModel = { id: "ready", provider: { id: "local" } }
+    availableModels = [currentModel]
+    await answer(true)
+    expect(sentPrompts).toHaveLength(1)
+    expect(optimistic.map((item) => item.message.model)).toEqual([
+      expect.objectContaining({ providerID: "local", modelID: "ready" }),
+    ])
+  })
+
+  test("is refused when the answer refuses its model", async () => {
+    void submit().handleSubmit(event())
+    await settle()
+    refusal = "Not sent: zero data retention is on."
+    await answer(true)
+    nothingLeft()
+    expect(toasts.map((toast) => toast.description)).toEqual([refusal])
+  })
+
+  test("is not sent when the answer fails, and says why; sending it again asks again", async () => {
+    const composer = submit()
+    void composer.handleSubmit(event())
+    await settle()
+    await answer(false)
+    nothingLeft()
+    expect(toasts).toEqual([
+      { title: "prompt.zdr.unknown.title", description: "prompt.zdr.unknown.description", variant: "error" },
+    ])
+
+    void composer.handleSubmit(event())
+    await settle()
+    expect(waits).toHaveLength(1)
+    nothingLeft()
+    await answer(true)
+    expect(sentPrompts).toHaveLength(1)
+  })
+
+  test("stays when it was changed meanwhile, until it is sent again", async () => {
+    const composer = submit()
+    void composer.handleSubmit(event())
+    await settle()
+    promptValue = typed("Summarize the report in one line")
+    await answer(true)
+    nothingLeft()
+    expect(toasts).toEqual([])
+  })
+
+  test("only the newest version goes when a changed one was sent too", async () => {
+    const composer = submit()
+    void composer.handleSubmit(event())
+    await settle()
+    promptValue = typed("Summarize the report in one line")
+    void composer.handleSubmit(event())
+    await settle()
+    await answer(true)
+    expect(sentPrompts).toHaveLength(1)
+    expect(JSON.stringify(sentPrompts[0]!.input.parts)).toContain("in one line")
+  })
+
+  test("never goes to a conversation opened meanwhile", async () => {
+    params = { id: "session-here" }
+    void submit().handleSubmit(event())
+    await settle()
+    params = { id: "session-elsewhere" }
+    await answer(true)
+    nothingLeft()
+  })
+
+  test("a slash command waits too, and a shell command, which asks no model, does not", async () => {
+    commands = [{ name: "review" }]
+    promptValue = typed("/review now")
+    void submit().handleSubmit(event())
+    await settle()
+    expect(waits).toHaveLength(1)
+    nothingLeft()
+
+    promptValue = defaultPrompt
+    await submit("shell").handleSubmit(event())
+    expect(sentShell).toHaveLength(1)
+  })
+})
