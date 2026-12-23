@@ -50,6 +50,7 @@ test("window.api.computer invokes exactly the section 2.9 channels, and Linux re
   await computer.block({ key: "app:macos:com.apple.iwork.numbers", name: "Numbers", icon: "x" } as never)
   await computer.unblock("app:macos:com.apple.iwork.numbers")
   await computer.deleteScreenshots()
+  await computer.appearance!("signature")
   expect(invokes).toEqual([
     ["computer-status"],
     ["computer-state"],
@@ -67,6 +68,7 @@ test("window.api.computer invokes exactly the section 2.9 channels, and Linux re
     ["computer-block", { key: "app:macos:com.apple.iwork.numbers", name: "Numbers" }],
     ["computer-unblock", "app:macos:com.apple.iwork.numbers"],
     ["computer-delete-screenshots"],
+    ["computer-appearance", "signature"],
   ])
   const used = new Set(invokes.map(([channel]) => channel))
   expect([...used].sort()).toEqual(

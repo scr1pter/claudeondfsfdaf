@@ -135,14 +135,36 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   // A pick by key opens the pane beside the first, closes the menu and hands focus back to "+".
   await page.keyboard.press("Enter")
   await expect(rows.first()).toBeFocused()
-  await page.keyboard.press("ArrowDown")
   await page.keyboard.press("Enter")
   await expect(menu).toHaveCount(0)
   await expect(add).toBeFocused()
   await expect(chips(page)).toHaveCount(2)
-  await expect(strip(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true")
+  await expect(strip(page).getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true")
+
+  // Browser has its own top rows: the strip steps aside, and the focus goes to a control in view.
+  await page.keyboard.press("Enter")
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(menu).toHaveCount(0)
+  await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "preview")
+  await expect(panel(page).locator("[data-vxs-browser]")).toBeVisible()
+  await expect(strip(page)).toBeHidden()
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.activeElement !== document.body && !!document.activeElement?.checkVisibility()),
+    )
+    .toBe(true)
+
+  // Another pane brings the strip back, with Browser's chip in it.
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(strip(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "false")
+  await expect(chips(page)).toHaveCount(3)
 
   // The last row hides the side panel.
+  await add.focus()
   await page.keyboard.press("Enter")
   await expect(rows.first()).toBeFocused()
   await page.keyboard.press("End")
@@ -206,8 +228,8 @@ test("flag on: the open-a-pane events open Browser and Sources", async ({ page }
   await open(page)
   await page.evaluate((name) => window.dispatchEvent(new CustomEvent(name)), OPEN_PREVIEW)
   await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
-  await expect(strip(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true")
   await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "preview")
+  await expect(panel(page).locator("[data-vxs-browser]")).toBeVisible()
 
   await page.evaluate(
     (input) => window.dispatchEvent(new CustomEvent(input.name, { detail: { sessionID: input.sessionID } })),
