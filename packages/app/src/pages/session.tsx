@@ -42,6 +42,7 @@ import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { SignatureHeader } from "@/signature/header"
+import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -1394,7 +1395,11 @@ export default function Page() {
     if (store.changes === "turn" && nogit()) {
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
-    return <SessionReviewEmptyChangesV2 />
+    return (
+      <PlanChanges sessionID={params.id}>
+        <SessionReviewEmptyChangesV2 />
+      </PlanChanges>
+    )
   }
 
   const reviewContent = (input: {

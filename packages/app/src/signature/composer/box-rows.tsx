@@ -18,6 +18,7 @@ import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { ContextItem, ImageAttachmentPart } from "@/context/prompt"
 import { useLanguage } from "@/context/language"
 import { DEPTHS, SCOPES, scopeLabel, type Depth } from "@/features/research/research-model"
+import { PlanChip } from "../screens/plan/plan-chip"
 import { ChipMenuRadioItem } from "./chip-menu"
 
 // The board's small cross (the tile's and the chip's Remove).
@@ -111,52 +112,54 @@ export function SignatureContextChips(props: {
       <div data-slot="context">
         <For each={props.items}>
           {(item) => (
-            <div
-              data-slot="chip"
-              data-active={props.active(item) ? "" : undefined}
-              data-comment={item.commentID ? "" : undefined}
-              title={item.path}
-              onClick={() => props.onOpen(item)}
-            >
-              <div data-slot="file">
-                <VxsIcon name="file" size={14} />
-                <span data-slot="name" title={getFilename(item.path)}>
-                  {getFilenameTruncated(item.path, 14)}
-                </span>
-                <Show when={item.selection}>
-                  {(selection) => (
-                    <span data-slot="range">
-                      {selection().startLine === selection().endLine
-                        ? `:${selection().startLine}`
-                        : `:${selection().startLine}-${selection().endLine}`}
-                    </span>
-                  )}
-                </Show>
-                <button
-                  type="button"
-                  data-slot="remove"
-                  aria-label={language.t("prompt.context.removeFile")}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    props.onRemove(item)
-                  }}
-                >
-                  <svg
-                    width="10"
-                    height="10"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.5"
-                    stroke-linecap="round"
-                    aria-hidden="true"
+            <Show when={!item.plan} fallback={<PlanChip item={item} onRemove={() => props.onRemove(item)} />}>
+              <div
+                data-slot="chip"
+                data-active={props.active(item) ? "" : undefined}
+                data-comment={item.commentID ? "" : undefined}
+                title={item.path}
+                onClick={() => props.onOpen(item)}
+              >
+                <div data-slot="file">
+                  <VxsIcon name="file" size={14} />
+                  <span data-slot="name" title={getFilename(item.path)}>
+                    {getFilenameTruncated(item.path, 14)}
+                  </span>
+                  <Show when={item.selection}>
+                    {(selection) => (
+                      <span data-slot="range">
+                        {selection().startLine === selection().endLine
+                          ? `:${selection().startLine}`
+                          : `:${selection().startLine}-${selection().endLine}`}
+                      </span>
+                    )}
+                  </Show>
+                  <button
+                    type="button"
+                    data-slot="remove"
+                    aria-label={language.t("prompt.context.removeFile")}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      props.onRemove(item)
+                    }}
                   >
-                    <path d={CROSS} />
-                  </svg>
-                </button>
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.5"
+                      stroke-linecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d={CROSS} />
+                    </svg>
+                  </button>
+                </div>
+                <Show when={item.comment}>{(comment) => <div data-slot="comment">{comment()}</div>}</Show>
               </div>
-              <Show when={item.comment}>{(comment) => <div data-slot="comment">{comment()}</div>}</Show>
-            </div>
+            </Show>
           )}
         </For>
       </div>

@@ -26,6 +26,8 @@ import {
   SignatureWorkLine,
 } from "@/signature/composer/docks"
 import { useSignature } from "@/signature/flag"
+import { PlanDock } from "@/signature/screens/plan/plan-dock"
+import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -61,6 +63,12 @@ export function SessionComposerRegion(props: {
     const agents = backgroundTasks?.cards().flatMap((card) => card.agents) ?? []
     return agents.find((agent) => agent.status === "running")?.task?.currentStep
   }
+  // "Writing the plan", or the file a running plan is editing (U44).
+  const planned = () => {
+    const plan = shownPlan(controller.sessionID())
+    if (plan?.view.state === "drafting") return language.t("vxs.plan.work")
+    return plan?.editing && language.t("vxs.plan.step.editing", { file: getFilename(plan.editing) })
+  }
   // The Signature work line always ends with what is happening: the retry notice, the computer line, the running
   // helper's step, or "Thinking".
   const status = () => (
@@ -73,7 +81,7 @@ export function SessionComposerRegion(props: {
       computer={computer}
       phrase={() =>
         controller.phrase() ??
-        (signature() && !computer() ? (step() ?? language.t("ui.sessionTurn.status.thinking")) : undefined)
+        (signature() && !computer() ? (planned() ?? step() ?? language.t("ui.sessionTurn.status.thinking")) : undefined)
       }
     />
   )
@@ -102,6 +110,12 @@ export function SessionComposerRegion(props: {
           "md:max-w-200 md:mx-auto 2xl:max-w-[1000px]": controller.centered(),
         }}
       >
+        <Show when={signature()}>
+          <PlanDock
+            sessionID={controller.sessionID()}
+            hidden={controller.child() || !!controller.state.questionRequest() || !!controller.state.permissionRequest()}
+          />
+        </Show>
         <Show when={signature()} fallback={status()}>
           <Show when={controller.working()}>
             <SignatureWorkLine>{status()}</SignatureWorkLine>

@@ -45,7 +45,6 @@ import { cachedSpendPolicy, promptRunBudget } from "@/features/economics/spend-l
 import { AGENT as RESEARCH, requireResearch, sizeOf, type Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
 import type { SessionPlan } from "@vectordevai/schema/session-plan"
-import { useSignature } from "@/signature/flag"
 import { planTarget, providePlanComposer, withPlan, type PlanMessage } from "./plan-send"
 import { requireLocalEngine } from "@/features/local/engine-compatibility"
 import { BrainSchema } from "@vectordevai/core/brain/schema"
@@ -737,6 +736,8 @@ type PromptSubmitInput = {
   autoAccept: Accessor<boolean>
   mode: Accessor<"normal" | "shell">
   working: Accessor<boolean>
+  /** The Signature shell is on: a message sent in Plan mode asks for a plan in the Plan pane. */
+  signature?: Accessor<boolean>
   editor: () => HTMLDivElement | undefined
   queueScroll: () => void
   promptLength: (prompt: Prompt) => number
@@ -796,7 +797,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
   const planMode = usePlanMode()
-  const signature = useSignature()
   const platform = usePlatform()
   const pendingKey = (sessionID: string) => ScopedKey.from(sdk().scope, sessionID)
   // The newest computer-marked submit's check, which runs before anything is cleared. Another Enter on the same draft
@@ -1312,7 +1312,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     const pasted = takePastes(target, text)
     const plan =
-      prepared?.op ?? (signature() && isPlanMode && agent === "plan" ? { op: "request" as const } : undefined)
+      prepared?.op ?? (input.signature?.() && isPlanMode && agent === "plan" ? { op: "request" as const } : undefined)
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
