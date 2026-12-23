@@ -122,7 +122,7 @@ export const workspaces = () => [
   }),
   workspace({
     id: "ws_windows",
-    name: "Windows limit",
+    name: "Windows packaging limit · Raise the Windows limit and keep macOS as it is",
     files: ["scripts/package-check.ts"],
     added: 4,
     removed: 2,
@@ -133,7 +133,7 @@ export const workspaces = () => [
   }),
   workspace({
     id: "ws_search_index",
-    name: "Search index",
+    name: "Settings search fix · Index rows inside collapsed sections",
     files: ["packages/app/src/settings-search.ts"],
     added: 12,
     removed: 3,
@@ -144,7 +144,7 @@ export const workspaces = () => [
   }),
   workspace({
     id: "ws_search_tests",
-    name: "Search tests",
+    name: "Settings search fix · Run the search tests",
     files: ["packages/app/src/search.test.ts"],
     added: 20,
     removed: 1,
