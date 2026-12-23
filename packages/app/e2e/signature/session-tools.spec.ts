@@ -9,9 +9,9 @@ import { seedSignature } from "./flag"
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FEATURE = "packages/app/src/features/pull-requests"
 
-type Setup = { on?: boolean; busy?: boolean; terminals?: boolean; events?: unknown[] }
+type Setup = { on?: boolean; busy?: boolean; terminals?: boolean; events?: unknown[]; shell?: (typed: string) => void; platform?: string }
 async function open(page: Page, input: Setup = {}) {
-  const setup = scenario({ status: input.busy === false ? "idle" : "busy", terminals: input.terminals })
+  const setup = scenario({ status: input.busy === false ? "idle" : "busy", terminals: input.terminals, shell: input.shell, platform: input.platform })
   const events = setup.mock.events
   // Each connection of the event stream is given what has happened since the last.
   setup.mock.events = () => [...(events?.() ?? []), ...(input.events?.splice(0) ?? [])]
@@ -170,6 +170,55 @@ test("Escape in the terminal or the message box leaves the editor open", async (
   await row(page, "README.md").focus()
   await page.keyboard.press("Escape")
   await expect(editor(page)).toHaveCount(0)
+})
+
+test("the code editor keeps its own keys, and the palette still opens from it with another", async ({ page }) => {
+  await openEditor(page, { busy: false, platform: "Win32" })
+  const sent = writes(page)
+  await row(page, "README.md").click()
+  await code(page).click()
+  await page.keyboard.type("hello")
+  await page.keyboard.press("Control+BracketRight")
+  await expect.poll(() => sent.at(-1)?.content).toMatch(/^\s+hello$/)
+  await page.keyboard.press("Control+BracketLeft")
+  await expect.poll(() => sent.at(-1)?.content).toBe("hello")
+  await expect(editor(page)).toBeVisible()
+  await page.keyboard.press("Control+k")
+  const field = editor(page).getByRole("textbox", { name: "Edit with Vector" })
+  await expect(field).toBeFocused()
+  await expect(page.locator("[data-vxs-palette]")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect.poll(() => codeFocused(page)).toBe(true)
+  await page.keyboard.press("Control+p")
+  await expect(page.locator("[data-vxs-palette]")).toBeVisible()
+})
+
+test("outside a Mac, Ctrl keys pressed in a terminal go to the shell and run no command", async ({ page }) => {
+  const typed: string[] = []
+  await open(page, { busy: false, terminals: true, shell: (text) => typed.push(text), platform: "Win32" })
+  const url = page.url()
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  await expect(terminals(page)).toHaveAttribute("aria-hidden", "false")
+  await expect(terminals(page).locator('[data-component="terminal"] canvas')).toBeVisible()
+  await settled(page)
+  await terminals(page).locator("textarea").focus()
+  for (const [key, bytes] of [
+    ["p", "\x10"],
+    ["k", "\x0b"],
+    ["n", "\x0e"],
+    ["b", "\x02"],
+    ["BracketLeft", "\x1b"],
+  ]) {
+    await page.keyboard.press(`Control+${key}`)
+    await expect.poll(() => typed.join("")).toContain(bytes)
+  }
+  await expect(page.locator("[data-vxs-palette]")).toHaveCount(0)
+  await expect(page.locator("[data-vxs-sidebar]").first()).toHaveAttribute("data-mode", "expanded")
+  expect(page.url()).toBe(url)
+  // They are Vector's everywhere else.
+  await page.locator('[data-component="prompt-input"]').focus()
+  await page.keyboard.press("Control+k")
+  await expect(page.locator("[data-vxs-palette]")).toBeVisible()
 })
 
 test("a file the user comes back to is where they left it, its change marks moved with what they typed", async ({
