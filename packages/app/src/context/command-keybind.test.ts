@@ -7,7 +7,7 @@ import {
   keydownCommand,
   matchKeybind,
   parseKeybind,
-  recordedKey,
+  recordedKeys,
   type CommandOption,
 } from "./command"
 
@@ -164,13 +164,23 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
 
   test("a recorded shortcut is saved as the key pressed, so a clash is seen", () => {
     const at = keydown({ key: "@", code: "Digit2", ctrlKey: true, shiftKey: true })
-    expect(recordedKey(at)).toBe("@")
+    expect(recordedKeys(at)).toEqual(["@"])
     localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
-    expect(recordedKey(at)).toBe("2")
-    expect(recordedKey(keydown(pressed))).toBe("2")
-    expect(recordedKey(keydown({ key: "[", code: "Digit5", metaKey: true, altKey: true }))).toBe("5")
-    expect(recordedKey(keydown({ key: "?", code: "Slash", shiftKey: true }))).toBe("?")
-    expect(recordedKey(keydown({ key: ",", code: "Comma", metaKey: true }))).toBe("comma")
+    // The character too, so the shortcut still works in today's shell.
+    expect(recordedKeys(at)).toEqual(["2", "@"])
+    expect(recordedKeys(keydown(pressed))).toEqual(["2", "™"])
+    expect(recordedKeys(keydown({ key: "[", code: "Digit5", metaKey: true, altKey: true }))).toEqual(["5"])
+    expect(recordedKeys(keydown({ key: "Dead", code: "KeyE", metaKey: true, altKey: true }))).toEqual(["e"])
+    expect(recordedKeys(keydown({ key: "?", code: "Slash", shiftKey: true }))).toEqual(["?"])
+    expect(recordedKeys(keydown({ key: ",", code: "Comma", metaKey: true }))).toEqual(["comma"])
+  })
+
+  test("a shortcut saved earlier as the character Option made still runs", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    const saved: CommandOption = { id: "saved", title: "saved", keybind: "meta+alt+™" }
+    expect(
+      keydownCommand(keydown(pressed), { palette: new Set(), keymap: commandKeymap([browser, saved]) }),
+    ).toBe(saved)
   })
 
   test("the character comes before the place", () => {

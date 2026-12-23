@@ -202,7 +202,10 @@ describe("More commands", () => {
     expect(groups.indexOf("more")).toBe(groups.length - 1)
   })
 
-  test("their titles are never read as a typed command", () => {
+  test("a whole title typed out runs it, and part of one is an ordinary message", () => {
+    const send = (text: string) => slashSend({ text, mode: "normal", rows: list, entries: slashCatalogue })
+    expect(send("/copy Session link")).toMatchObject({ kind: "run", row: { id: "copy.link" }, text: "" })
+    expect(send("/copy session link please")).toEqual({ kind: "pass" })
     expect(slashSend({ text: "/theme", mode: "normal", rows: list, entries: slashCatalogue })).toEqual({ kind: "pass" })
   })
 })
@@ -243,6 +246,12 @@ describe("slashSend", () => {
     const list = rows({ options: appOptions.filter((item) => item.id !== "vxs.computer") })
     for (const text of ["/computeragent", "/computer open Notes"])
       expect(send(text, "normal", list)).toEqual({ kind: "stays", trigger: "computeragent", why: "absent" })
+  })
+
+  test("a user's own /computeragent leaves Vector's row the name /computer", () => {
+    const list = rows({ engine: [...engine, { name: "computeragent", description: "Ours", source: "command" }] })
+    expect(send("/computeragent x", "normal", list)).toEqual({ kind: "pass" })
+    expect(send("/computer x", "normal", list)).toMatchObject({ kind: "run", row: { id: "vxs.computer" }, text: "x" })
   })
 
   test("a user's own /computer keeps its name", () => {

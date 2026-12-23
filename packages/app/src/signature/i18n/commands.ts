@@ -32,5 +32,6 @@ export const commands = {
   "vxs.commands.plan.title": "Plan first",
   "vxs.commands.vectorscope.title": "Review with Vectorscope",
   "vxs.commands.stays.text": "/{{command}} doesn’t take extra words.",
+  "vxs.commands.cloud.cut": "The job got only the start of your message. All of it is still in the message box.",
   "vxs.commands.stays.absent": "/{{command}} isn’t available here.",
 }

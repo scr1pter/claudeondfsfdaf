@@ -55,10 +55,13 @@ export function slashRows(input: {
   const options = new Map(input.options.map((option) => [option.id, option]))
 
   const own = input.entries.flatMap((entry): SlashRow[] => {
-    const command = listed.get(entry.trigger)
+    // A user's command with the row's name leaves it the other name, if that one is free.
+    const alias = entry.alias && listed.has(entry.trigger) && !listed.has(entry.alias) ? entry.alias : undefined
+    const trigger = alias ?? entry.trigger
+    const command = listed.get(trigger)
     const shared = {
-      trigger: entry.trigger,
-      alias: entry.alias,
+      trigger,
+      alias: alias ? undefined : entry.alias,
       description: entry.words && input.t(entry.words),
       group: entry.group,
       glyph: entry.glyph,
@@ -209,6 +212,10 @@ export function slashSend(input: {
 }): SlashSend {
   const typed = input.mode === "normal" ? input.text.trim().match(/^\/(\S+)(?:\s+([\s\S]+))?$/) : null
   if (!typed) return { kind: "pass" }
+  // The rows of "More commands" have titles of several words, which people type as they read them.
+  const title = input.text.trim().slice(1).toLowerCase()
+  const named = input.rows.find((item) => item.group === "more" && item.title.toLowerCase() === title)
+  if (named) return { kind: "run", row: named, text: "" }
   const trigger = typed[1]
   const text = typed[2] ?? ""
   const row = input.rows.find((item) => item.trigger === trigger) ?? input.rows.find((item) => item.alias === trigger)

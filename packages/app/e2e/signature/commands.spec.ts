@@ -333,6 +333,7 @@ test("a draft longer than a cloud job can hold stays after Start", async ({ page
   const dialog = page.getByRole("dialog")
   await dialog.getByRole("button", { name: "Start", exact: true }).click()
   await expect(dialog).toHaveCount(0)
+  await expect(page.getByText("The job got only the start of your message.")).toBeVisible()
   await expect(editor(page)).toContainText("/cloud xxx")
 })
 
@@ -357,6 +358,14 @@ test("typing also finds the other ⌘K commands, under More commands, and pickin
   await more.getByRole("option", { name: /Toggle sidebar/ }).click()
   await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible()
   await expect(editor(page)).toHaveText("")
+  // Typed out as it reads, it runs too.
+  const sends = watchSends(page)
+  await type(page, "/Toggle sidebar")
+  await page.keyboard.press("Enter")
+  await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveCount(0)
+  await expect(editor(page)).toHaveText("")
+  expect(sends).toEqual([])
 })
 
 test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ page }) => {

@@ -1329,11 +1329,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (!text) setDraft(rest)
       return openCloud(text, (cut) => {
         // Only a draft that went out whole goes. Its attachments were not part of the job.
-        if (cut || !text || target.current() !== own) return
+        if (cut && text) return void showToast({ title: language.t("vxs.commands.cloud.cut") })
+        if (!text || target.current() !== own) return
         target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
       })
     }
-    setDraft(rest)
+    // A command that takes no words was the whole draft, a title of several words included.
+    setDraft(row.text === "stays" ? [...DEFAULT_PROMPT, ...rest.filter((part) => part.type === "image")] : rest)
     if (row.id !== "vxs.plan") command.trigger(row.id, "slash")
     if (row.id === "vxs.plan") {
       access.set("plan")
