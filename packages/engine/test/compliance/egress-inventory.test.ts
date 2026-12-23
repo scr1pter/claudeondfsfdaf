@@ -159,6 +159,8 @@ const ADDRESSES: Readonly<Record<string, string>> = {
   "packages/core/src/review/workflow.ts":
     "The GitHub App installation address used to validate a configured handle; nothing here connects to it.",
   "packages/core/src/session/runner/model.ts": MODEL_API,
+  "packages/core/src/zdr/origins.ts":
+    "The model API origins zero data retention compares a review's requests with; nothing here connects to them.",
   "packages/engine/src/cli/cmd/github.agent.ts":
     "A displayed run link and the API default for read-only clients; their requests pass through readOnlyFetch and github.shared.ts's labelled githubFetch.",
   "packages/engine/src/cli/cmd/github.cloud.ts":
@@ -183,8 +185,6 @@ const ADDRESSES: Readonly<Record<string, string>> = {
   "packages/engine/src/plugin/xai.ts": MODEL_API,
   "packages/engine/src/provider/transform.ts":
     "OpenAI's API address, compared with a model's configured address to decide whether prompt cache boundaries apply; nothing here connects to it.",
-  "packages/engine/src/review/route.ts":
-    "The privacy check compares SDK origins with the user's attestations. The provider transport makes the model request.",
   "packages/engine/src/server/routes/instance/httpapi/handlers/teams.ts": SHOWN,
   "packages/engine/src/util/repository.ts": GIT,
   "packages/llm/src/protocols/anthropic-messages.ts": MODEL_API,
@@ -391,13 +391,32 @@ describe("Vector Local's connection inventory", () => {
   })
 
   test("the review privacy check only compares its known origins", async () => {
-    const source = strip(await Bun.file(path.join(ROOT, "packages/engine/src/review/route.ts")).text())
+    const route = strip(await Bun.file(path.join(ROOT, "packages/engine/src/review/route.ts")).text())
+    const source = strip(await Bun.file(path.join(ROOT, "packages/core/src/zdr/origins.ts")).text())
+    expect(connects(route)).toBe(false)
     expect(connects(source)).toBe(false)
-    // Include the scheme and port in the pin, as well as the sentinel used when a model has no shipped origin.
-    const origins = [...source.matchAll(/["'`](https?:\/\/[^"'`\s]+)/g)].map((match) => match[1])
-    expect([...new Set(origins)].sort()).toEqual([
+    const origins = (text: string) =>
+      [...new Set([...text.matchAll(/["'`](https?:\/\/[^"'`\s]+)/g)].map((match) => match[1]))].sort()
+    // The check's origins are ZdrOrigins'. Include the scheme and port in the pin, as well as the sentinel used when a
+    // model has no shipped origin and the hosts built from a region, location or resource name.
+    expect(origins(route)).toEqual([])
+    expect(origins(source)).toEqual([
+      "https://${location}-aiplatform.googleapis.com",
+      "https://${resource}.${domain}",
+      "https://aiplatform.eu.rep.googleapis.com",
+      "https://aiplatform.googleapis.com",
+      "https://aiplatform.us.rep.googleapis.com",
       "https://api.anthropic.com",
+      "https://api.cerebras.ai",
+      "https://api.cohere.com",
+      "https://api.deepinfra.com",
+      "https://api.groq.com",
+      "https://api.mistral.ai",
       "https://api.openai.com",
+      "https://api.together.xyz",
+      "https://api.x.ai",
+      "https://bedrock-mantle.${region}.api.aws",
+      "https://bedrock-runtime.${region}.amazonaws.com",
       "https://generativelanguage.googleapis.com",
       "https://unknown-shipped-origin.invalid",
     ])

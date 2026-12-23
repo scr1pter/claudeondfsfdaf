@@ -256,7 +256,7 @@ describe("only the user's own config files set everywhere", () => {
             await fs.rm(managedDirectory, { force: true, recursive: true })
             managedFixture.restore?.()
             managedFixture.restore = undefined
-            await fs.rm(Config.localConfirmedFile(), { force: true })
+            await Promise.all(Config.localConfirmedFiles().map((copy) => fs.rm(copy, { force: true })))
             // Removing the company's policy loosens Vector Local, which waits for the owner; the owner here says yes.
             Config.refreshLocal()
             Config.confirmLocal()

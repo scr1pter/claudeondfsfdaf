@@ -29,6 +29,8 @@ import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admissi
 import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "@/review/route"
 import { storedZdr } from "@/review/session-admission"
+import { ZdrState } from "@/zdr/state"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { freeModelMayTrain, FREE_MODEL_TRAINING_OWNER_ONLY } from "@vectordevai/core/free-model-choice"
 import { MessageID, PartID, SessionID } from "@/session/schema"
@@ -145,12 +147,16 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* new ForbiddenError({ message: "Only the server owner can allow tools in a session" })
     })
 
-    // A prompt, command or shell command refused before anything was saved answers with why (SessionPrompt.Refusal);
-    // an image the engine could not read stays a plain bad request.
-    const refused = (error: unknown) =>
-      NamedError.Unknown.isInstance(error)
+    // A prompt, command or shell command refused before anything was saved answers with why (SessionPrompt.Refusal),
+    // and one zero data retention refused it for (ZdrState.Refused) with kind "ZeroDataRetention", so the app can offer
+    // a model it allows; an image the engine could not read stays a plain bad request.
+    const refused = (error: unknown) => {
+      if (error instanceof ZdrState.Refused)
+        return new InvalidRequestError({ message: error.message, kind: "ZeroDataRetention", field: "model" })
+      return NamedError.Unknown.isInstance(error)
         ? new InvalidRequestError({ message: error.data.message })
         : new HttpApiError.BadRequest({})
+    }
 
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
       return yield* requireSession(ctx.params.sessionID)
@@ -395,11 +401,23 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: PublicSession.Publish
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
+      // A share link stores the conversation on Vector's servers, so none is made while zero data retention is on or
+      // for a conversation that has sent under it.
+      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata))
+        return yield* new InvalidRequestError({ message: ZdrCopy.SHARE, kind: "SharingUnavailable" })
       if (!ShareNext.enabled((yield* config.get()).share)) {
         return yield* new InvalidRequestError({ message: ShareNext.disabledReason(), kind: "SharingUnavailable" })
       }
       return yield* shareSvc.share(ctx.params.sessionID, ctx.payload)
+    })
+
+    // Sending a share's updates stores the conversation on Vector's servers too.
+    const shareFlush = Effect.fn("SessionHttpApi.shareFlush")(function* (ctx: { params: { sessionID: SessionID } }) {
+      const info = yield* session.get(ctx.params.sessionID).pipe(Effect.option)
+      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata)))
+        return yield* new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
+      return yield* publicSharing.flush(ctx.params.sessionID)
     })
 
     const unshare = Effect.fn("SessionHttpApi.unshare")(function* (ctx: { params: { sessionID: SessionID } }) {
@@ -560,7 +578,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // The reply waits until the prompt is past the checks that refuse one (SessionPrompt.Refusal), not for its parts,
       // whose reading may wait on a permission request. A refused prompt, such as one for an agent that does not exist,
       // fails this request, so the sender is not left waiting for a run that never starts.
-      const acceptance = yield* Deferred.make<void, Image.Error | SessionPrompt.Refusal>()
+      const acceptance = yield* Deferred.make<void, Image.Error | SessionPrompt.Refusal | ZdrState.Refused>()
       yield* promptSvc
         .prompt(
           { ...ctx.payload, sessionID: ctx.params.sessionID },
@@ -622,9 +640,17 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* requireSession(ctx.params.sessionID)
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
-      return yield* promptSvc
-        .command({ ...ctx.payload, sessionID: ctx.params.sessionID })
-        .pipe(Effect.mapError(refused))
+      return yield* promptSvc.command({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
+        Effect.mapError(refused),
+        // A review the run cannot go on with (SessionPrompt.ReviewContextUnavailable), or a model call the route rules
+        // refuse (ReviewRoutes.Refused), stops the run as a defect before anything is sent. This route answers 403 with
+        // why, as the V2 session API does; any other defect is still a 500.
+        Effect.catchDefect((error) =>
+          error instanceof SessionPrompt.ReviewContextUnavailable || error instanceof ReviewRoutes.Refused
+            ? Effect.fail(new ForbiddenError({ message: error.message }))
+            : Effect.die(error),
+        ),
+      )
     })
 
     const shell = Effect.fn("SessionHttpApi.shell")(function* (ctx: {
@@ -754,7 +780,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           includeScreenshots: ctx.query.includeScreenshots === "true",
         }),
       )
-      .handle("shareFlush", (ctx) => publicSharing.flush(ctx.params.sessionID))
+      .handle("shareFlush", shareFlush)
       .handle("unshare", unshare)
       .handle("summarize", summarize)
       .handle("prompt", prompt)

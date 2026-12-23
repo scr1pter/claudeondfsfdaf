@@ -1309,11 +1309,11 @@
         },
         "models_dir": {
           "type": "string",
-          "description": "Managed only: a folder holding the memory-search and dictation model files"
+          "description": "Managed only, not read yet: a folder holding the memory-search and dictation model files. Vector accepts it and ignores it"
         },
         "catalog_path": {
           "type": "string",
-          "description": "Managed only: a model catalog file to use instead of downloading one"
+          "description": "Managed only: a model catalog file to read instead of downloading one, relative to the folder of the file that names it"
         },
         "recommend": {
           "description": "Managed only: replaces the bundled model recommendations"
@@ -1478,6 +1478,21 @@
       "properties": {
         "review": {
           "$ref": "#/$defs/ConnectReviewConfig"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ZdrConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Zero data retention for every model call. On unless this is false."
+        },
+        "web": {
+          "description": "Let the agent use the web while zero data retention is on. Off unless this is true."
+        },
+        "attested": {
+          "description": "Your zero data retention agreements, each with an id, an operator and the day you added it (attestedAt)."
         }
       },
       "additionalProperties": false
@@ -2213,6 +2228,10 @@
         "connect": {
           "$ref": "#/$defs/ConnectConfig",
           "description": "Not available in Vector 1.99.112 or earlier, which rejects this key. Connected tools preview. Reviews run on the models you choose; GitHub is optional. A repository can only turn automatic reviews down or lower their limits."
+        },
+        "zdr": {
+          "$ref": "#/$defs/ZdrConfig",
+          "description": "Not available in Vector 1.99.120 or earlier, which rejects this key. Zero data retention for every model call: Vector sends a call only to a route your own agreements cover. Read from your user config only, see https://vectordev.ai/docs/zdr"
         },
         "experimental": {
           "type": "object",

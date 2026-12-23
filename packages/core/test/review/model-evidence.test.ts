@@ -113,6 +113,8 @@ const REVIEW_PIPELINE_FILES = [
   "packages/engine/src/review/model.ts",
   "packages/engine/src/review/author.ts",
   "packages/engine/src/review/route.ts",
+  "packages/core/src/zdr/body.ts",
+  "packages/core/src/zdr/origins.ts",
   "packages/engine/src/config/agent.ts",
   "packages/engine/src/session/processor.ts",
   "packages/engine/src/session/admission.ts",
@@ -983,7 +985,7 @@ describe("scope", () => {
     expect(canonicalPrompts({ holdback: "secrets" }).slice(0, -4)).toEqual(canonicalPrompts())
     expect(policyDigest(DEFAULT_REVIEW_CONFIG)).toBe("70512122f41ec160")
     expect(policyDigest({ ...DEFAULT_REVIEW_CONFIG, holdback: "secrets" })).toBe("fc36732a7163e50b")
-    expect(REVIEW_PIPELINE_REVISION).toBe(5)
+    expect(REVIEW_PIPELINE_REVISION).toBe(6)
     expect(
       evidenceScope({ adapter: "engine", config: { ...DEFAULT_REVIEW_CONFIG, holdback: "secrets" } }).prompts,
     ).toBe(secrets)
