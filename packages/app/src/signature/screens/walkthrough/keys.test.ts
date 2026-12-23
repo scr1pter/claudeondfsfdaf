@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { dropHeldKey, tourKey } from "./keys"
 
 let calls: string[] = []
+let typed: (() => void) | undefined
 let listener: ((event: KeyboardEvent) => void) | undefined
 const button = (name: string) => document.querySelector<HTMLButtonElement>(`[name="${name}"]`)!
 
 beforeEach(() => {
   calls = []
+  typed = undefined
   document.body.innerHTML = `<div id="card"><button name="one"></button><button name="back"></button><button name="next"></button></div><button name="under"></button>`
   document.addEventListener("keydown", under)
   listener = (event) =>
@@ -16,6 +18,7 @@ beforeEach(() => {
       next: () => calls.push("next"),
       back: () => calls.push("back"),
       skip: () => calls.push("skip"),
+      typed,
     })
   window.addEventListener("keydown", listener, true)
   button("next").focus()
@@ -77,6 +80,19 @@ describe("the tour's keyboard", () => {
     expect(press("n", { metaKey: true }).defaultPrevented).toBe(true)
     expect(press("n", { ctrlKey: true }).defaultPrevented).toBe(true)
     expect(calls).toEqual([])
+  })
+
+  test("a letter ends a tour that came by itself and goes on to the app; other keys still move it", () => {
+    typed = () => calls.push("typed")
+    expect(press("f").defaultPrevented).toBe(false)
+    expect(press("F", { shiftKey: true }).defaultPrevented).toBe(false)
+    expect(calls).toEqual(["typed", "under:f", "typed", "under:F"])
+    calls = []
+    expect(press("f", { metaKey: true }).defaultPrevented).toBe(true)
+    // Space presses the button in focus, as anywhere.
+    expect(press(" ").defaultPrevented).toBe(false)
+    press("ArrowRight")
+    expect(calls).toEqual(["next"])
   })
 
   test("the system's keys pass", () => {

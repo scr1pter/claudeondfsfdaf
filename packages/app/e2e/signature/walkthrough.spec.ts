@@ -14,6 +14,8 @@ type Input = {
   sidebar?: { mode: Mode; width?: number }
   /** Another session waits for an answer from the start. */
   asks?: boolean
+  /** Getting started is still on offer in the More menu. */
+  starting?: boolean
   viewport?: { width: number; height: number }
 }
 
@@ -33,7 +35,8 @@ async function open(page: Page, input: Input = {}) {
       mock: {
         ...setup.mock,
         permissions: input.asks ? setup.mock.permissions : [],
-        events: () => sent,
+        // Each event once: told again with every connection, a second reply would flicker between busy and idle.
+        events: () => sent.splice(0),
         eventRetry: 100,
         sessionStatus: () => (state.busy ? setup.mock.sessionStatus : {}),
         pageMessages: (id) => ({ items: id === WARN_ID ? items : [] }),
@@ -47,23 +50,37 @@ async function open(page: Page, input: Input = {}) {
   )
   await seedSignature(page, {
     on: input.on ?? true,
-    storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify(input.sidebar ?? { mode: "expanded" }) },
+    storage: {
+      ...setup.storage,
+      [SIDEBAR_KEY]: JSON.stringify(input.sidebar ?? { mode: "expanded" }),
+      ...(input.starting ? { [FLAGS_KEY]: JSON.stringify({ tour: true }) } : {}),
+    },
   })
   await page.goto(setup.paths[input.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator(input.on === false ? "[data-vector-shell]" : "[data-vxs-header]")).toBeVisible()
+  const working = page.getByText("Agent working", { exact: true })
+  if (!input.route || input.route === "session") await expect(working.first()).toBeAttached()
   return {
-    /** The reply ends, with words or with an error. */
-    finish(error?: object) {
+    /** The reply ends, with words or with an error, and the page has heard of it. */
+    async finish(error?: object) {
       const last = items.at(-1)!
       last.info = {
         ...last.info,
         time: { created: minutes(30), completed: minutes(29) },
-        ...(error ? { error } : { finish: "stop" }),
+        error,
+        finish: error ? undefined : "stop",
       }
       state.busy = false
       send("message.updated", { info: last.info })
       send("session.status", { sessionID: WARN_ID, status: { type: "idle" } })
+      await expect(working).toHaveCount(0)
+    },
+    /** The next turn starts. */
+    async work() {
+      state.busy = true
+      send("session.status", { sessionID: WARN_ID, status: { type: "busy" } })
+      await expect(working.first()).toBeAttached()
     },
     asks: () =>
       send("permission.asked", {
@@ -95,15 +112,26 @@ async function replay(page: Page) {
   await page.locator('[data-vector-nav-footer] button[aria-label="Help"]').click()
   await page.getByRole("menuitem", { name: "Take the tour" }).click()
   await expect(card(page, "welcome")).toBeVisible()
+  // The closing menu gives the focus to its button first; the tour takes it from there.
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(button(page, "Start")).toBeFocused()
 }
+
+async function fromCommands(page: Page) {
+  await page.keyboard.press(`${await mod(page)}+k`)
+  await page.getByPlaceholder("Search files, commands, and sessions").fill("Take the tour")
+  await page.getByRole("dialog").getByText("Take the tour", { exact: true }).click()
+  await expect(card(page, "welcome")).toBeVisible()
+}
+
+/** What the app has saved so far. */
+const kept = (page: Page) =>
+  page.evaluate((keys) => keys.map((key) => [key, localStorage.getItem(key)] as const), [FLAGS_KEY, SIDEBAR_KEY])
 
 /** Loads the page again with what the app saved: the seed would write the first values once more. */
 async function reload(page: Page) {
-  const kept = await page.evaluate((keys) => keys.map((key) => [key, localStorage.getItem(key)] as const), [
-    FLAGS_KEY,
-    SIDEBAR_KEY,
-  ])
-  await page.addInitScript((entries) => entries.forEach(([key, value]) => value && localStorage.setItem(key, value)), kept)
+  const entries = await kept(page)
+  await page.addInitScript((list) => list.forEach(([key, value]) => value && localStorage.setItem(key, value)), entries)
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-header]")).toBeVisible()
@@ -117,7 +145,7 @@ test("starts after a finished reply and not on load, and Done keeps it away", as
   await wait(page)
   await expect(card(page)).toHaveCount(0)
 
-  session.finish()
+  await session.finish()
   await expect(card(page, "welcome")).toBeVisible()
   await expect(page.getByRole("dialog", { name: "Tour, welcome" })).toHaveCount(1)
   await expect(button(page, "Start")).toBeFocused()
@@ -136,45 +164,85 @@ test("starts after a finished reply and not on load, and Done keeps it away", as
   await expect(card(page)).toHaveCount(0)
   expect(await saved(page)).toBe(true)
   await reload(page)
+  await session.work()
+  await session.finish()
   await wait(page)
   await expect(card(page)).toHaveCount(0)
 })
 
 test("Skip keeps it away when the next reply finishes", async ({ page }) => {
-  const first = await open(page)
-  first.finish()
+  const session = await open(page)
+  await session.finish()
   await button(page, "Skip").click()
   await expect(card(page)).toHaveCount(0)
   expect(await saved(page)).toBe(true)
-
-  // The same person, another session at work: the seed writes the flags once more, so the saved ones follow it.
-  const again = await page.context().newPage()
-  const second = await open(again)
-  await again.evaluate((key) => localStorage.setItem(key, JSON.stringify({ "tour-signature": true })), FLAGS_KEY)
-  second.finish()
-  await wait(again)
-  await expect(card(again)).toHaveCount(0)
-})
-
-test("does not start after a reply that failed, over a draft, or while a session waits for an answer", async ({ page }) => {
-  const failed = await open(page)
-  failed.finish({ name: "MessageAbortedError", data: { message: "Stopped" } })
+  await session.work()
+  await session.finish()
   await wait(page)
   await expect(card(page)).toHaveCount(0)
+})
 
-  const typing = await page.context().newPage()
-  const drafted = await open(typing)
-  await prompt(typing).click()
-  await typing.keyboard.type("And then")
-  drafted.finish()
-  await wait(typing)
-  await expect(card(typing)).toHaveCount(0)
+test("does not start after a reply that failed, and does after the next good one", async ({ page }) => {
+  const session = await open(page)
+  await session.finish({ name: "MessageAbortedError", data: { message: "Stopped" } })
+  await wait(page)
+  await expect(card(page)).toHaveCount(0)
+  await session.work()
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
+})
 
-  const waiting = await page.context().newPage()
-  const asked = await open(waiting, { asks: true })
-  asked.finish()
-  await wait(waiting)
-  await expect(card(waiting)).toHaveCount(0)
+test("does not start over a draft", async ({ page }) => {
+  const session = await open(page)
+  await prompt(page).click()
+  await page.keyboard.type("And then")
+  await session.finish()
+  await wait(page)
+  await expect(card(page)).toHaveCount(0)
+})
+
+test("does not start while a session waits for an answer", async ({ page }) => {
+  const session = await open(page, { asks: true })
+  await session.finish()
+  await wait(page)
+  await expect(card(page)).toHaveCount(0)
+})
+
+test("does not start under the Editor", async ({ page }) => {
+  const session = await open(page)
+  await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
+  await expect(page.locator("[data-vector-codespace]").first()).toBeVisible()
+  await session.finish()
+  await wait(page)
+  await expect(card(page)).toHaveCount(0)
+})
+
+test("does not start under Getting started, and a replay closes that first", async ({ page }) => {
+  const session = await open(page, { starting: true })
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "More" }).click()
+  await page.getByRole("menuitem", { name: /Getting started/ }).click()
+  await expect(page.locator(".vprogress")).toBeVisible()
+  await session.finish()
+  await wait(page)
+  await expect(card(page)).toHaveCount(0)
+  await fromCommands(page)
+  await expect(page.locator(".vprogress")).toHaveCount(0)
+})
+
+test("someone who starts to type as it comes keeps every letter, and is offered it again", async ({ page }) => {
+  const session = await open(page)
+  await prompt(page).click()
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
+  await page.keyboard.type("fix the bug please")
+  await expect(card(page)).toHaveCount(0)
+  await expect(prompt(page)).toHaveText("fix the bug please")
+  expect(await saved(page)).toBe(false)
+  await page.keyboard.press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await session.work()
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
 })
 
 test("Tab stays inside, Back and the dots move, and nothing under the tour is reached", async ({ page }) => {
@@ -213,6 +281,8 @@ test("Tab stays inside, Back and the dots move, and nothing under the tour is re
   await page.keyboard.press(`${await mod(page)}+n`)
   await page.keyboard.press(`${await mod(page)}+b`)
   await page.keyboard.press(`${await mod(page)}+k`)
+  await page.keyboard.press(`${await mod(page)}+f`)
+  await expect(page.getByPlaceholder("Search chat")).toHaveCount(0)
   await page.keyboard.type("hello")
   await page.mouse.click(120, 92)
   await page.mouse.click(700, 790)
@@ -234,7 +304,7 @@ for (const mode of ["hidden", "rail"] as const)
   test(`opens the sidebar from ${mode} for the stops, and Escape gives it and the focus back`, async ({ page }) => {
     const session = await open(page, { sidebar: { mode, width: 300 } })
     await prompt(page).click()
-    session.finish()
+    await session.finish()
     await expect(card(page, "welcome")).toBeVisible()
     expect((await sidebar(page)).mode).toBe(mode)
     await page.keyboard.press("Enter")
@@ -248,27 +318,33 @@ for (const mode of ["hidden", "rail"] as const)
     expect(await saved(page)).toBe(true)
   })
 
-test("a reload in the middle gives the sidebar back too", async ({ page }) => {
+test("a reload in the middle gives the sidebar back too, and so does a window that was closed", async ({ page }) => {
   await open(page, { sidebar: { mode: "hidden", width: 300 } })
   // Help is in the sidebar, so the tour comes from the command list here.
-  await page.keyboard.press(`${await mod(page)}+k`)
-  await page.getByPlaceholder("Search files, commands, and sessions").fill("Take the tour")
-  await page.getByRole("dialog").getByText("Take the tour", { exact: true }).click()
-  await expect(card(page, "welcome")).toBeVisible()
+  await fromCommands(page)
   await button(page, "Start").click()
   await expect.poll(async () => (await sidebar(page)).mode).toBe("expanded")
   await reload(page)
   await expect.poll(() => sidebar(page)).toEqual({ mode: "hidden", width: 300 })
   await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
+
+  await fromCommands(page)
+  await button(page, "Start").click()
+  await expect.poll(async () => (await sidebar(page)).mode).toBe("expanded")
+  const next = await page.context().newPage()
+  await page.close()
+  await open(next, { sidebar: { mode: "expanded", width: 300 } })
+  await expect.poll(() => sidebar(next)).toEqual({ mode: "hidden", width: 300 })
 })
 
-test("a permission request closes it without counting it as seen", async ({ page }) => {
+test("a permission request closes it, takes the focus, and does not count as seen", async ({ page }) => {
   const session = await open(page, { sidebar: { mode: "rail" } })
-  session.finish()
+  await session.finish()
   await button(page, "Start").click()
   await expect(card(page, 1)).toBeVisible()
   session.asks()
   await expect(card(page)).toHaveCount(0)
+  await expect(page.locator('[data-vxs-composer="permission"]').getByRole("button", { name: "Deny" })).toBeFocused()
   expect(await saved(page)).toBe(false)
   await expect.poll(async () => (await sidebar(page)).mode).toBe("rail")
 })
@@ -374,9 +450,9 @@ test("the browser's native pages hide once and show once", async ({ page }) => {
   expect((await calls()).slice(before)).toEqual([false, true])
 })
 
-test("switched off, a finished reply and Help never open it", async ({ page }) => {
+test("switched off, a finished reply never opens it", async ({ page }) => {
   const session = await open(page, { on: false })
-  session.finish()
+  await session.finish()
   await wait(page)
   await expect(page.locator("[data-vxs-tour-layer]")).toHaveCount(0)
   await expect(page.locator("[data-vector-shell]")).toHaveCount(1)

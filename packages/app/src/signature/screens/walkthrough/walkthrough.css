@@ -7,17 +7,19 @@ html[data-shell="signature"] [data-vxs-tour-layer] * {
   text-rendering: auto;
 }
 
-/* Takes every click and wheel turn; the dimmed window under it answers none. */
+/* Takes every click and wheel turn; the dimmed window under it answers none.
+   The board's layers are 70 to 72. Here they stand over today's Editor (140), sheets (160) and Getting started (210) as
+   well: the tour holds the keyboard, so it must never be out of sight. The toasts (1000) stay above. */
 html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="blocker"] {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: 220;
 }
 
 html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="scrim"] {
   position: fixed;
   inset: 0;
-  z-index: 71;
+  z-index: 221;
   background: rgba(10, 9, 13, 0.55);
   pointer-events: none;
 }
@@ -25,7 +27,7 @@ html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="scrim"] {
 /* The scrim is the hole's own shadow, so the hole keeps its round corners while it moves. */
 html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="hole"] {
   position: fixed;
-  z-index: 71;
+  z-index: 221;
   box-sizing: border-box;
   border: 1.5px solid rgba(182, 159, 247, 0.8);
   box-shadow: 0 0 0 100vmax rgba(10, 9, 13, 0.55);
@@ -34,7 +36,7 @@ html[data-shell="signature"] [data-vxs-tour-layer] > [data-part="hole"] {
 
 html[data-shell="signature"] [data-vxs-tour] {
   position: fixed;
-  z-index: 72;
+  z-index: 222;
   box-sizing: border-box;
   max-width: calc(100vw - 12px);
   margin: 0;
@@ -71,7 +73,7 @@ html[data-shell="signature"] [data-vxs-tour][data-part="coach"] {
 html[data-shell="signature"] [data-vxs-tour-layer][data-moving] > [data-part="hole"],
 html[data-shell="signature"] [data-vxs-tour-layer][data-moving] > [data-vxs-tour] {
   transition: 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  transition-property: left, top, width, height, border-radius;
+  transition-property: left, top, width, height;
 }
 
 html[data-shell="signature"] [data-vxs-tour] [data-part="arrow"] {

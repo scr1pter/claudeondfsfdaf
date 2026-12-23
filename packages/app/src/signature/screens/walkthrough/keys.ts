@@ -1,5 +1,8 @@
 // The keyboard while the quick tour shows. → and Enter go on, ← goes back, Escape skips, Tab stays inside the card,
 // and every other key is kept from the app under it. Listen in the capture phase on window.
+//
+// A tour that came by itself may meet someone who starts to type at that moment. `typed` ends it then, and the letter
+// goes on to whatever has the focus by the end of `typed`.
 
 const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn"]
 
@@ -13,9 +16,18 @@ function system(event: KeyboardEvent) {
 
 export function tourKey(
   event: KeyboardEvent,
-  tour: { card?: HTMLElement; primary?: HTMLElement; next(): void; back(): void; skip(): void },
+  tour: {
+    card?: HTMLElement
+    primary?: HTMLElement
+    next(): void
+    back(): void
+    skip(): void
+    typed?: () => void
+  },
 ) {
   if (system(event)) return
+  const letter = event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.altKey && !event.metaKey
+  if (letter && tour.typed) return tour.typed()
   event.stopImmediatePropagation()
   const plain = !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
   const focused = document.activeElement

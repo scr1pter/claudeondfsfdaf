@@ -13,7 +13,7 @@ export function shouldStart(input: {
   busy: boolean
   /** The message box holds something, or the person is in another field. */
   draft: boolean
-  /** The window is on screen. */
+  /** The window is on screen and in use. */
   visible: boolean
   viewport: Size
 }) {

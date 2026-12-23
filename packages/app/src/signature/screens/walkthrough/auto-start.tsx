@@ -3,10 +3,10 @@
 // who already use Vector have had for long.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { createEffect, on, onCleanup, Show } from "solid-js"
-import { useSessionHeaderState } from "@/components/session/use-session-header-state"
 import { usePrompt } from "@/context/prompt"
 import { useSync } from "@/context/sync"
 import { successfulActivationFromSession } from "@/features/onboarding/onboarding-progress"
+import { useSessionLayout } from "@/pages/session/session-layout"
 import { useLiveItems } from "../../data/live-items"
 import { openSignatureOverlay, openSignatureOverlays } from "../../frame/overlays"
 import { tourSeen } from "./seen"
@@ -14,8 +14,9 @@ import { shouldStart } from "./should-start"
 
 /** The reply settles first: a follow-up in the queue starts within this. */
 const SETTLE = 600
-const FLOATING = '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"]'
-const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+/** What has the person's attention: dialogs, menus, and a message being dictated. */
+const FLOATING = '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], .vector-dictation-indicator'
+const FIELD = 'input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])'
 
 export function WalkthroughAutoStart() {
   return (
@@ -26,7 +27,7 @@ export function WalkthroughAutoStart() {
 }
 
 function Watch() {
-  const state = useSessionHeaderState()
+  const params = useSessionLayout().params
   const sync = useSync()
   const prompt = usePrompt()
   const dialog = useDialog()
@@ -36,10 +37,19 @@ function Watch() {
     successfulActivationFromSession(
       (sync().data.message[id] ?? []).map((info) => ({ info, parts: sync().data.part[info.id] ?? [] })),
     )
+  const working = (id?: string) => Boolean(id && sync().data.session_working(id))
+  /** The Editor, Getting started and today's sheets have no dialog's role: something lies over the message box then. */
+  const covered = () => {
+    const box = document.querySelector("[data-vxs-prompt]")?.getBoundingClientRect()
+    if (!box) return true
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    return !top?.closest("[data-vxs-prompt]")
+  }
   const busy = () =>
     Boolean(dialog.active) ||
     openSignatureOverlays().length > 0 ||
     live.summary().needs > 0 ||
+    covered() ||
     Array.from(document.querySelectorAll(FLOATING)).some((element) => element.checkVisibility())
   const typing = () => {
     const field = document.activeElement?.closest(FIELD)
@@ -48,7 +58,7 @@ function Watch() {
 
   createEffect(
     on(
-      () => ({ id: state.params.id, working: state.working() }),
+      () => ({ id: params.id, working: working(params.id) }),
       (now, before) => {
         const id = now.id
         // Leaving a working session for an idle one is not a finished reply.
@@ -56,13 +66,14 @@ function Watch() {
         const timer = setTimeout(() => {
           const start = shouldStart({
             wasWorking: true,
-            working: state.working(),
+            working: working(id),
             succeeded: succeeded(id),
             seen: tourSeen(),
-            child: Boolean(state.session()?.parentID),
+            child: Boolean(sync().session.get(id)?.parentID),
             busy: busy(),
             draft: typing(),
-            visible: document.visibilityState === "visible",
+            // Also false while the person types in a page of Vector's browser, which is a window of its own.
+            visible: document.visibilityState === "visible" && document.hasFocus(),
             viewport: { width: innerWidth, height: innerHeight },
           })
           if (start) openSignatureOverlay("walkthrough", { source: "auto" })

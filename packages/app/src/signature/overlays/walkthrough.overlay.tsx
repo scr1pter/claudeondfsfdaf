@@ -19,6 +19,8 @@ import { nextStop, previousStop, STOPS, type StopId } from "../screens/walkthrou
 import { findTarget } from "../screens/walkthrough/targets"
 import { shortcut } from "../sidebar/keys"
 
+const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
+
 /** As long as the hole and the card take to move (walkthrough.css). */
 const MOVE = 280
 
@@ -49,6 +51,8 @@ function Walkthrough(props: WalkthroughProps) {
   /** Where the focus goes back to. */
   let back: HTMLElement | undefined
   let settled: ReturnType<typeof setTimeout> | undefined
+  /** A question ended the tour. */
+  let asked = false
 
   const stop = () => STOPS.find((item) => item.id === step())
 
@@ -122,7 +126,21 @@ function Walkthrough(props: WalkthroughProps) {
       frame = requestAnimationFrame(follow)
     })
     const onKeyDown = (event: KeyboardEvent) =>
-      tourKey(event, { card, primary, next, back: () => go(previousStop(step())), skip: finish })
+      tourKey(event, {
+        card,
+        primary,
+        next,
+        back: () => go(previousStop(step())),
+        skip: finish,
+        // Someone starts a message just as the tour comes: it gives way, unseen, and their first letter is kept.
+        typed:
+          props.source === "auto" && step() === "welcome"
+            ? () => {
+                props.close()
+                document.querySelector<HTMLElement>(PROMPT)?.focus({ preventScroll: true })
+              }
+            : undefined,
+      })
     command.keybinds(false)
     window.addEventListener("keydown", onKeyDown, true)
     onCleanup(() => {
@@ -134,9 +152,10 @@ function Walkthrough(props: WalkthroughProps) {
       returnSidebar(sidebar)
       // A dialog that took over has the focus now.
       if (!card?.contains(document.activeElement) && document.activeElement !== document.body) return
-      const target = back?.isConnected
-        ? back
-        : document.querySelector<HTMLElement>('[data-vxs-prompt] [data-component="prompt-input"]')
+      const drafting = back?.isContentEditable && back.textContent?.trim()
+      // The question's first button takes the focus as it does without a tour (composer/docks.tsx).
+      const answer = asked && !drafting ? document.querySelector<HTMLElement>('[data-vxs-composer="permission"] button') : null
+      const target = answer ?? (back?.isConnected ? back : document.querySelector<HTMLElement>(PROMPT))
       target?.focus({ preventScroll: true })
     })
   })
@@ -176,7 +195,9 @@ function Walkthrough(props: WalkthroughProps) {
           .filter((item) => item.state === "needs")
           .map((item) => item.key),
       (asks, before) => {
-        if (before && asks.some((key) => !before.includes(key))) props.close()
+        if (!before || !asks.some((key) => !before.includes(key))) return
+        asked = true
+        props.close()
       },
     ),
   )
@@ -185,8 +206,15 @@ function Walkthrough(props: WalkthroughProps) {
   const position = () => ({ left: px(place()?.card.left), top: px(place()?.card.top) })
 
   return (
-    // A press never takes the focus out of the card, and nothing under the tour is reached.
-    <div data-vxs-tour-layer data-moving={moving() ? "" : undefined} onMouseDown={(event) => event.preventDefault()}>
+    // A press never takes the focus out of the card, and nothing under the tour is reached. ⌘F is answered by listeners
+    // that came before the tour's: the two marks make chat search and a diff's find bar leave it alone.
+    <div
+      data-vxs-tour-layer
+      data-moving={moving() ? "" : undefined}
+      data-find-scope
+      data-prevent-autofocus
+      onMouseDown={(event) => event.preventDefault()}
+    >
       <div data-part="blocker" aria-hidden="true" />
       <Show when={hole()} fallback={<div data-part="scrim" aria-hidden="true" />}>
         {(lit) => (
