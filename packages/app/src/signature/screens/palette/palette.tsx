@@ -9,6 +9,7 @@ import { composerActions } from "../../commands/composer-actions"
 import type { IconName } from "../../commands/slash-catalogue"
 import type { PaletteArtifact } from "../../data/artifacts"
 import { useFrameContext } from "../../frame/frame-context"
+import { useSettingsAvailable } from "../../settings/nav"
 import { CloudGlyph } from "../../sidebar/glyphs"
 import { StateGlyph } from "../../sidebar/tree/glyphs"
 import { rowAge } from "../../sidebar/tree/model"
@@ -48,8 +49,10 @@ const Drawing = (props: { name: keyof typeof DRAWINGS; size: number }) => (
 
 const optionID = (row: PaletteRow) => `vxs-palette-${row.id}`
 
-function Source(props: { onTree(tree: ReturnType<typeof useTree>): void }) {
-  props.onTree(useTree())
+function Source(props: {
+  onReady(tree: ReturnType<typeof useTree>, available: ReturnType<typeof useSettingsAvailable>): void
+}) {
+  props.onReady(useTree(), useSettingsAvailable())
   return null
 }
 
@@ -61,7 +64,8 @@ export function Palette(props: { close(): void }) {
   // From the first word on, so clearing the field does not ask again.
   const typed = createMemo((before: boolean) => before || (query().trim() !== "" && scope() === "all"), false)
   const [tree, setTree] = createSignal<ReturnType<typeof useTree>>()
-  const palette = usePalette({ query, scope, typed, tree })
+  const [available, setAvailable] = createSignal<ReturnType<typeof useSettingsAvailable>>()
+  const palette = usePalette({ query, scope, typed, tree, available })
   const rows = createMemo(() => palette.groups().flatMap((group) => group.rows()))
   const [picked, setPicked] = createSignal<string>()
   // Files and sessions arrive after the commands: the row the person moved to stays selected.
@@ -170,7 +174,12 @@ export function Palette(props: { close(): void }) {
     <Dialog open onOpenChange={(next) => !next && props.close()}>
       {/* Behind boundaries of their own: what they still wait for would hold the palette's own effects back. */}
       <Suspense>
-        <Source onTree={setTree} />
+        <Source
+          onReady={(tree, available) => {
+            setTree(tree)
+            setAvailable(() => available)
+          }}
+        />
       </Suspense>
       <Show when={typed()}>
         <Suspense>

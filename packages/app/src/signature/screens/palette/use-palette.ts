@@ -15,7 +15,7 @@ import { artifacts, artifactsLoading } from "../../data/artifacts"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { settingsPages } from "../../registry/load.glob"
-import { useSettingsAvailable } from "../../settings/nav"
+import type { useSettingsAvailable } from "../../settings/nav"
 import { settingsRows } from "../../settings/search-index"
 import { rowState } from "../../sidebar/tree/model"
 import type { useTree } from "../../sidebar/tree/use-tree"
@@ -48,13 +48,13 @@ export function usePalette(input: {
   /** Something has been typed since it opened. */
   typed: () => boolean
   tree: () => ReturnType<typeof useTree> | undefined
+  available: () => ReturnType<typeof useSettingsAvailable> | undefined
 }) {
   const ctx = useFrameContext()
   const command = useCommand()
   const global = useGlobal()
   const layout = useLayout()
   const server = useServer()
-  const available = useSettingsAvailable()
   const text = () => input.query().trim()
 
   const commands = createMemo(() => {
@@ -191,7 +191,7 @@ export function usePalette(input: {
         all()
           ? findSettings(
               // Until its page is built a row opens today's dialog, which has the same pages.
-              settingsRows(settingsPages.list(), { shown: available, unbuilt: true }),
+              settingsRows(settingsPages.list(), { shown: (id) => input.available()?.(id) ?? false, unbuilt: true }),
               settingsPages.list(),
               text(),
               ctx.t,

@@ -357,6 +357,14 @@ export const SettingsKeybinds: Component<{ v2?: boolean }> = (props) => {
         add(sig, { id, title: title(id) })
       }
     }
+    // A hidden command has no row, but its shortcut is taken all the same.
+    const hidden = new Map(
+      [...command.catalog, ...command.options].filter((item) => item.hidden).map((item) => [item.id, item.title]),
+    )
+    for (const [id, name] of hidden) {
+      if (list().has(id)) continue
+      for (const sig of signatures(valueFor(id))) add(sig, { id, title: name })
+    }
 
     return map
   })
