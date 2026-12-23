@@ -172,6 +172,15 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
   await page.reload()
   await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
   await expect(page.getByText(answer)).toBeVisible()
+  // Its requests are not measured: the gauge reads the messages, and the Context tab offers no breakdown.
+  const gauge = page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
+  await gauge.hover()
+  const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+  await expect(tooltip).toContainText(/Tokens\s*[1-9]/)
+  await gauge.click()
+  await expect(page.getByRole("region", { name: "What fills the context" })).toContainText(
+    "No breakdown for this session.",
+  )
 })
 
 desktopTest(
