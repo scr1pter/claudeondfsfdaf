@@ -383,7 +383,8 @@ html[data-shell="signature"] [data-vxs-settings="select"] > [data-part="chevron"
 }
 
 /* Its menu: the mark comes first, the note reads 12/16. */
-html[data-shell="signature"] [data-vxs-settings="select-menu"] [data-vxs="menu-item"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-settings="select-menu"][data-vxs-settings] [data-vxs="menu-item"] {
   padding: 0 10px 0 8px;
 }
 
