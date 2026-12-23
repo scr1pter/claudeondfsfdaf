@@ -10,6 +10,7 @@ import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
+import { overrideKeymap } from "../../frame/override-keys"
 import { commands } from "../../registry/load.glob"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage } from "../parts"
@@ -91,22 +92,52 @@ function ShortcutsPage() {
   }
 
   const overrides = () => settings.current.keybinds ?? {}
-  // The keys the Signature frame takes for itself while the shell is on (B12, D14): they beat any older binding.
-  const claimed = createMemo(
-    () =>
-      new Map(commands.overrides().flatMap((def) => signatures(def.keybind).map((combo) => [combo, def.id] as const))),
-  )
+  // The keys the Signature frame takes for itself while the shell is on (B12, D14), by the frame's own rule: what the
+  // person recorded goes first, and a key they gave to another command is no longer the frame's.
+  const claimed = createMemo(() => {
+    const defs = commands.overrides()
+    const keymap = overrideKeymap(
+      defs.map((def) => ({ id: def.id, title: def.id, keybind: def.keybind, replaces: def.replaces })),
+      overrides(),
+    )
+    return new Map(
+      defs.flatMap((def) =>
+        signatures(
+          settings.keybinds.get(def.id) ??
+            (def.replaces ? settings.keybinds.get(def.replaces) : undefined) ??
+            def.keybind,
+        )
+          .filter((combo) => {
+            // The keymap's own name for this key.
+            const [key] = commandKeymap([{ id: def.id, title: def.id, keybind: combo }]).keys()
+            return !!key && keymap.get(key)?.id === def.id
+          })
+          .map((combo) => [combo, def.id] as const),
+      ),
+    )
+  })
   // A key runs the first command that has it, so a later one with only taken keys never fires.
-  const winners = createMemo(() => new Set([...commandKeymap(command.options).values()].map((option) => option.id)))
+  const saved = (option: { id: string }) => settings.keybinds.get(option.id) !== undefined
+  const winners = createMemo(
+    () => new Set([...commandKeymap(command.options, saved).values()].map((option) => option.id)),
+  )
   /** The keys that run a command, as written in the app; empty when none do. */
   const keysOf = (id: string) => {
-    const own = commands.get(id)
-    const custom = settings.keybinds.get(id)
-    if (own?.override) return formatKeybind(custom ?? own.keybind ?? "", language.t)
+    // A command of the frame that stands in for this one runs under this row's keys.
+    const stand = commands.overrides().find((def) => def.id === id || def.replaces === id)
+    if (stand) {
+      const config =
+        settings.keybinds.get(stand.id) ??
+        (stand.replaces ? settings.keybinds.get(stand.replaces) : undefined) ??
+        stand.keybind ??
+        ""
+      if (!signatures(config).some((combo) => claimed().get(combo) === stand.id)) return ""
+      return formatKeybind(config, language.t)
+    }
     const config =
-      custom ??
+      settings.keybinds.get(id) ??
       command.options.find((option) => option.id === id)?.keybind ??
-      own?.keybind ??
+      commands.get(id)?.keybind ??
       command.catalog.find((option) => option.id === id)?.keybind
     if (config === "none") return ""
     if (config && signatures(config).every((combo) => claimed().has(combo))) return ""
@@ -115,17 +146,20 @@ function ShortcutsPage() {
     return command.keybind(id)
   }
   const used = () => {
+    // The frame's keys come from `claimed`, under the row that shows them, so none of its commands is counted twice.
+    const frame = new Set(commands.overrides().flatMap((def) => [def.id, ...(def.replaces ? [def.replaces] : [])]))
     // Every command that could run, listed here or not: a hidden one's keys are taken all the same (⌘T opens a tab).
     const ids = new Set([...list().keys(), ...[...command.catalog, ...command.options].map((option) => option.id)])
     const map = usedFor(
       command,
       settings,
-      [...ids].filter((id) => !id.startsWith("suggested.")),
+      [...ids].filter((id) => !id.startsWith("suggested.") && !frame.has(id)),
       title,
     )
     for (const [combo, id] of claimed()) {
-      if (map.get(combo)?.some((item) => item.id === id)) continue
-      map.set(combo, [...(map.get(combo) ?? []), { id, title: title(id) }])
+      const replaced = commands.get(id)?.replaces
+      const row = replaced && list().has(replaced) ? replaced : id
+      map.set(combo, [...(map.get(combo) ?? []), { id: row, title: title(id) }])
     }
     // A command that cannot fire holds no key, so the refusal names only what really runs.
     return new Map(
@@ -135,6 +169,9 @@ function ShortcutsPage() {
       ]),
     )
   }
+  const keybindOf = (id: string) =>
+    command.options.find((option) => option.id === id)?.keybind ??
+    command.catalog.find((option) => option.id === id)?.keybind
   const list = createMemo(() => {
     language.locale()
     const found = listFor(command, overrides(), language.t("command.palette"))
@@ -143,7 +180,20 @@ function ShortcutsPage() {
     const known = new Map([...command.catalog, ...command.options].map((option) => [option.id, !!option.hidden]))
     for (const [id, key] of NAMES)
       if (known.has(id)) found.set(id, { title: ctx.t(key), group: found.get(id)?.group ?? "General" })
-    return new Map([...found].filter(([id]) => NAMES.has(id) || (!known.get(id) && id !== LEFT_OUT)))
+    // A hidden command that holds a key (New task, Close tab) has a row too, or its key could never be freed.
+    for (const option of [...command.catalog, ...command.options]) {
+      const keybind = "keybind" in option ? option.keybind : undefined
+      if (!option.hidden || !option.title || option.id.startsWith("suggested.")) continue
+      if (!keybind && settings.keybinds.get(option.id) === undefined) continue
+      if (!found.has(option.id)) found.set(option.id, { title: option.title, group: "General" })
+    }
+    return new Map(
+      [...found].filter(
+        ([id]) =>
+          id !== LEFT_OUT &&
+          (NAMES.has(id) || !known.get(id) || !!keybindOf(id) || settings.keybinds.get(id) !== undefined),
+      ),
+    )
   })
   // A command this page does not list still has a name to refuse with: its own, or none worth showing (the tabs).
   const title = (id: string) =>
