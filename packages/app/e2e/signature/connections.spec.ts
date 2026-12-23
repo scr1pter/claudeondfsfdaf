@@ -213,6 +213,35 @@ test("Close goes back to the session however slowly the engine answers", async (
   expect(visited).not.toContain("/")
 })
 
+test("a press anywhere on a row opens it, and the pointer finds each cell's tooltip there", async ({ page }) => {
+  await open(page, { path: "/place/connections" })
+  const over = async (id: string, part: string) => {
+    await tool(page, id).locator(part).scrollIntoViewIfNeeded()
+    const box = (await tool(page, id).locator(part).boundingBox())!
+    await page.mouse.move(box.x + 8, box.y + box.height / 2)
+  }
+  for (const part of ['[data-part="summary"]', '[data-cell="run"]', '[data-part="chip"]', '[data-cell="state"]']) {
+    await over("hands", part)
+    const before = await head(page, "hands").getAttribute("aria-expanded")
+    await page.mouse.down()
+    await page.mouse.up()
+    await expect(head(page, "hands")).toHaveAttribute("aria-expanded", before === "true" ? "false" : "true")
+  }
+  await over("hands", '[data-part="chip"]')
+  const tip = await tool(page, "hands").locator('[data-part="chip"]').getAttribute("title")
+  expect(tip).toBeTruthy()
+  await expect(head(page, "hands")).toHaveAttribute("title", tip!)
+  await over("hands", '[data-cell="state"]')
+  await expect(head(page, "hands")).toHaveAttribute("title", "")
+  // A line that does not fit is there in full, and one that fits has no tooltip.
+  await over("vectorscope", '[data-part="name"]')
+  await expect(head(page, "vectorscope")).not.toHaveAttribute("title", /./)
+  const line = tool(page, "research").locator('[data-part="summary"]')
+  await line.evaluate((element) => (element.style.width = "60px"))
+  await over("research", '[data-part="summary"]')
+  await expect(head(page, "research")).toHaveAttribute("title", (await line.textContent())!)
+})
+
 test("a row opens its details with the mouse and the keyboard, one at a time", async ({ page }) => {
   await open(page, { path: "/place/connections" })
   await expect(head(page, "vectorscope")).toHaveAttribute("aria-expanded", "true")
