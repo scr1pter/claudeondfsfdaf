@@ -1,11 +1,10 @@
 // The model chip. It opens the model popover itself, with the open state held here, so the "Choose model" command
 // opens the same popover from the keyboard.
 
-import { Show, createSignal, onCleanup } from "solid-js"
+import { Show, createSignal } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
-import { registerModelPickerOpener } from "@/components/model-picker-state"
 import { useLanguage } from "@/context/language"
 
 export function ModelChip(props: {
@@ -31,7 +30,6 @@ export function ModelChip(props: {
     if (next && props.onConnect) return props.onConnect()
     setOpen(next)
   }
-  onCleanup(registerModelPickerOpener(() => show(true)))
   const label = () => {
     if (props.onConnect) return language.t("vxs.composer.model.connect")
     return props.glyph ? `${props.name} · ${props.title}` : props.title

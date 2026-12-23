@@ -62,7 +62,9 @@ function Access() {
   const serverSync = useServerSync()
   const heading = createUniqueId()
   // Until the engine's config is read, nothing may be written: a "*" added blind would undo the rules in the file.
-  const loaded = () => !!serverSync().globalConfig() && !serverSync().globalConfigFailed()
+  // A company lock on `permission` puts the person's own rules out of force and refuses every write.
+  const locked = () => !!serverSync().globalConfig()?.locked?.includes("permission")
+  const loaded = () => !!serverSync().globalConfig() && !serverSync().globalConfigFailed() && !locked()
   const rules = (): BrowserRules => {
     const permission = serverSync().globalConfig()?.permission
     return typeof permission === "object" && permission ? (permission as BrowserRules) : {}
@@ -89,6 +91,9 @@ function Access() {
 
   return (
     <SettingsSection title="vxs.settings.browser.access" description={ctx.t("vxs.settings.browser.access.text")}>
+      <Show when={locked()}>
+        <SettingsNote kind="text">{ctx.t("vxs.settings.browser.locked")}</SettingsNote>
+      </Show>
       <SettingsRow title={ctx.t("vxs.settings.browser.use")} description={ctx.t("vxs.settings.browser.use.text")}>
         {(row) => (
           <SettingsSwitch
@@ -134,7 +139,11 @@ function Access() {
           </div>
           <span data-part="count">{list().length}</span>
         </div>
-        <div data-part="description">{ctx.t("vxs.settings.browser.sites.text")}</div>
+        <div data-part="description">
+          {ctx.t(
+            newSites(rules()) === "ask" ? "vxs.settings.browser.sites.text" : "vxs.settings.browser.sites.text.decided",
+          )}
+        </div>
         <SettingsCard label={ctx.t("vxs.settings.browser.sites")}>
           <Show
             when={list().length > 0}
@@ -328,7 +337,11 @@ function Checks() {
   const on = () => !!config()?.experimental?.browser_check
   const usable = () => {
     const permission = config()?.permission
-    return !!config() && browserOn(typeof permission === "object" && permission ? (permission as BrowserRules) : {})
+    return (
+      !!config() &&
+      !config()?.locked?.includes("experimental") &&
+      browserOn(typeof permission === "object" && permission ? (permission as BrowserRules) : {})
+    )
   }
   return (
     <Show when={platform.browserProfile || desktopBrowser()}>

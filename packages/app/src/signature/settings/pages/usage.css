@@ -57,7 +57,10 @@ html[data-shell="signature"] [data-vxs-usage] [data-part="meter"] > span {
   background: var(--vxs-accent);
 }
 
-html[data-shell="signature"] [data-vxs-usage] [data-part="meter"]:is([data-tone="low"], [data-tone="unavailable"]) > span {
+html[data-shell="signature"]
+  [data-vxs-usage]
+  [data-part="meter"]:is([data-tone="low"], [data-tone="unavailable"])
+  > span {
   background: var(--vxs-needs);
 }
 

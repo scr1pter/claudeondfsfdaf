@@ -12,7 +12,17 @@ import type {
 import { showToast } from "@/utils/toast"
 import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
-import { type Accessor, batch, createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
+import {
+  type Accessor,
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  getOwner,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
@@ -623,6 +633,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
     /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */
     capabilitiesRead: () => !capabilitiesQuery.isPending,
+    /** The same, telling a failed read from an answer, for what must not take a missing answer for "off". */
+    capabilitiesState: () => {
+      if (capabilitiesQuery.isPending || capabilitiesQuery.isFetching) return "unread" as const
+      return capabilitiesQuery.isError ? ("failed" as const) : ("read" as const)
+    },
+    rereadCapabilities: () => capabilitiesQuery.refetch(),
     mcp: {
       add: async (
         directory: string,

@@ -97,7 +97,7 @@ import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
 import { BrowserStage } from "@/signature/screens/browser/browser-stage"
-import { browserRuns, chatInCard } from "@/signature/screens/browser/control-store"
+import { askCopies, browserRuns, chatInCard, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -582,8 +582,7 @@ export default function Page() {
     open: desktopReviewOpen,
     pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
   })
-  const openingWidth = () =>
-    signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined
+  const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
   // How wide that column is drawn: what the separator between it and the panel says it is.
   const [chatWidth, setChatWidth] = createSignal<number>()
@@ -665,6 +664,8 @@ export default function Page() {
   }
 
   const openReviewPanel = () => {
+    // The chat card is a copy of the app without a side panel: the window it floats in opens Changes.
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review" })
     if (!view().reviewPanel.opened()) view().reviewPanel.open()
   }
 
@@ -957,7 +958,7 @@ export default function Page() {
   }
 
   const newSessionWorktree = createMemo(() => {
-    if (store.newSessionWorktree === "create") return "create"
+    if (store.newSessionWorktree !== "main") return store.newSessionWorktree
     const project = sync().project
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -2297,6 +2298,9 @@ export default function Page() {
             }}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
+            onNewSessionWorktreeMade={(directory, from) => {
+              if (from.directory === sdk().directory) setStore("newSessionWorktree", directory)
+            }}
             onSubmit={() => {
               comments.clear()
               resumeScroll()
@@ -2511,12 +2515,11 @@ export default function Page() {
             queueing={signature() ? queueing : undefined}
           />
 
-          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
+          <Show when={signature()} fallback={<BackgroundTasksPane />}>
+            <TasksPane />
+          </Show>
           <BrowserStage />
-          <BrowserActivity
-            sessionID={params.id}
-            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
-          />
+          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 
         <Show when={!terminalInColumn()}>

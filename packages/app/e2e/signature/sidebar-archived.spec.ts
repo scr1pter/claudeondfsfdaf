@@ -481,7 +481,14 @@ test("the open session keeps its chat, its approval and Stop while it is archive
   await page.waitForTimeout(600)
   await expect(answer).toBeVisible()
   await expect(stop).toBeVisible()
-  const ask = { id: "per_warn", sessionID: WARN_ID, permission: "bash", patterns: ["pnpm lint"], always: [], metadata: {} }
+  const ask = {
+    id: "per_warn",
+    sessionID: WARN_ID,
+    permission: "bash",
+    patterns: ["pnpm lint"],
+    always: [],
+    metadata: {},
+  }
   server.tell("permission.asked", ask)
   await expect(dock(page, "permission")).toBeVisible()
   server.update(WARN_ID)
@@ -502,7 +509,9 @@ test("a helper's open question is there again after Archive and Unarchive", asyn
   server.tell("question.asked", {
     id: "que_swarm2",
     sessionID: "ses_swarm2",
-    questions: [{ question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] }],
+    questions: [
+      { question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] },
+    ],
   })
   await expect(dock(page, "question")).toContainText("Which menu first?")
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()
@@ -519,7 +528,9 @@ test("a helper's open question is there again after Archive and Unarchive", asyn
   await expect(dock(page, "question")).toContainText("Which menu first?")
 })
 
-test("a helper's open question is found after a reload, also when its session was archived meanwhile", async ({ page }) => {
+test("a helper's open question is found after a reload, also when its session was archived meanwhile", async ({
+  page,
+}) => {
   const server = archiveServer()
   await open(page, server)
   await page.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first().click()
@@ -527,7 +538,9 @@ test("a helper's open question is found after a reload, also when its session wa
   server.tell("question.asked", {
     id: "que_swarm2",
     sessionID: "ses_swarm2",
-    questions: [{ question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] }],
+    questions: [
+      { question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] },
+    ],
   })
   await expect(dock(page, "question")).toContainText("Which menu first?")
   await page.reload()
@@ -612,7 +625,9 @@ test("renaming an archived session keeps its repository's older sessions on offe
   await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveText("Show 7 more")
 })
 
-test("a session that is archived, comes back and is archived again does not leave a false Show more", async ({ page }) => {
+test("a session that is archived, comes back and is archived again does not leave a false Show more", async ({
+  page,
+}) => {
   const server = archiveServer()
   await open(page, server)
   const more = page.getByRole("button", { name: /^Show \d+ more$/ })
