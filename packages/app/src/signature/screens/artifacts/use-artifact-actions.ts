@@ -38,6 +38,12 @@ export function useSessionTarget() {
         layout.tabs().setActive(tab)
       })
       void file.load(path)
+      // The button that opened it is gone, so the focus goes to the file's tab.
+      setTimeout(() =>
+        document
+          .querySelector<HTMLElement>('[data-vxs-part="panel-strip"] [role="tab"][aria-selected="true"]')
+          ?.focus(),
+      )
     },
     addFile: (path: string) => prompt.context.add({ type: "file", path }),
     attach: (part: { filename: string; mime: string; dataUrl: string }) =>
@@ -181,12 +187,17 @@ export function useArtifactActions(input: {
             .client.session.message({ sessionID: item.sessionID, messageID: item.messageID }, { throwOnError: false })
             .catch(() => undefined)
         )?.data?.info
-      const id = message?.role === "assistant" ? message.parentID : message?.id
+      // A helper's message is in the helper's session: the person's message before it is the one that led there.
+      const before = sync().data.message[item.sessionID]?.findLast(
+        (entry) => entry.role === "user" && entry.time.created <= item.created,
+      )
+      const id = message?.role === "assistant" ? message.parentID : (message ?? before)?.id
       input.ctx.navigate(`${session.href(item.sessionID)}${id ? `#message-${id}` : ""}`)
     },
     sources(item: Artifact.Info, source?: { source: string; note: string }) {
       if (item.source.type !== "report") return
-      if (!input.target) {
+      // The drawer lists the open session's research only.
+      if (!input.target || item.sessionID !== input.ctx.session?.id) {
         away(item, "sources")
         return
       }

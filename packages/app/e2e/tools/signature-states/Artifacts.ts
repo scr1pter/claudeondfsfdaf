@@ -14,7 +14,7 @@ import { SIDEBAR_KEY, type Action, type BoardStates, type Mask } from "./types"
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
   account: { name: "You", plan: "Max" },
-  verbs: { automations: "2:00", oncall: { needs: 1, working: 2, until: "6:00 PM" }, vectorscope: 3 },
+  verbs: { automations: "2:00", vectorscope: 3 },
   live: liveSample,
   tree: { hosts: [cloudHost] },
 })

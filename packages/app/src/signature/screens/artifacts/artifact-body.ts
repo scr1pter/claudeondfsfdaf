@@ -171,10 +171,11 @@ export function createBodyLoader(source: BodySource) {
   return {
     /** A body loaded before and still kept. */
     peek: (item: Artifact.Info) => kept.get(keyOf(item)),
-    /** Loads a body once for everyone who asks; it stops when the last of them has gone. Rejects only when stopped. */
-    load(item: Artifact.Info, signal: AbortSignal): Promise<Body> {
+    /** Loads a body once for everyone who asks; it stops when the last of them has gone. Rejects only when stopped.
+     * `again` reads it anew: a file can change with nothing in the chat to show for it. */
+    load(item: Artifact.Info, signal: AbortSignal, again = false): Promise<Body> {
       const key = keyOf(item)
-      const done = kept.get(key)
+      const done = again ? undefined : kept.get(key)
       if (done) {
         remember(key, done)
         return Promise.resolve(done)

@@ -386,3 +386,136 @@ test("on the full screen, Open and Add to chat finish in the artifact's own sess
   await expect(page).toHaveURL(/\/session\//)
   await expect(page.getByRole("tab", { name: /codium-breakpoints\.svg/ }).first()).toBeVisible()
 })
+
+test("the focus stays with the person through Rename, Delete, Clear filter and a folded session", async ({ page }) => {
+  await open(page)
+  await openPane(page)
+  await row(page, /^Document: Tablet check notes/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Rename…" }).click()
+  await expect(page.getByRole("textbox", { name: "Title" })).toBeFocused()
+  await page.keyboard.type("Typed name")
+  await page.keyboard.press("Enter")
+  await expect(pane(page).locator('[data-part="preview-head"]')).toContainText("Typed name")
+  await expect(pane(page).getByRole("button", { name: "More actions" })).toBeFocused()
+
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Delete…" }).click()
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect(pane(page).getByRole("button", { name: "More actions" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Delete…" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click()
+  await expect(row(page, /^Report: What people ask/)).toBeFocused()
+
+  await pane(page).getByRole("button", { name: "Filter artifacts" }).click()
+  await page.keyboard.type("nothing like it")
+  await pane(page).getByRole("button", { name: "Clear filter" }).click()
+  await expect(pane(page).getByRole("button", { name: "Filter artifacts" })).toBeFocused()
+
+  await pane(page).getByRole("button", { name: /^Draft the Codium FAQ/ }).click()
+  await expect(row(page, /^Report: What people ask/)).toHaveCount(0)
+  await row(page, /^Screenshot: Codium page/).click()
+  await pane(page).getByRole("button", { name: "Next artifact" }).click()
+  await page.keyboard.press("Escape")
+  await expect(row(page, /^Report: What people ask/)).toBeFocused()
+})
+
+test("the keyboard scrolls the preview, and goes with an artifact opened from the chat", async ({ page }) => {
+  await open(page)
+  const button = page.locator('[data-vxs-part="chat-artifact"]').getByRole("button", { name: "Open in Artifacts" })
+  await button.last().focus()
+  await page.keyboard.press("Enter")
+  await expect(pane(page).getByRole("button", { name: "Back to Artifacts" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(rows(page).first()).toBeVisible()
+  await row(page, /^Page: Plan cards/).click()
+  const body = pane(page).getByRole("region")
+  await expect(body.getByRole("img")).toBeVisible()
+  await body.focus()
+  await page.keyboard.press("PageDown")
+  await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+})
+
+test("a helper's file stays in the list, and a later answer replaces the one for this session alone", async ({ page }) => {
+  const answers = { covered: false }
+  const item = {
+    id: `file:${STACK_ID}:helper-notes.md`,
+    kind: "document",
+    title: "helper-notes.md",
+    detail: "helper-notes.md",
+    sessionID: STACK_ID,
+    messageID: "msg_of_a_helper",
+    partID: "prt_1",
+    created: 1,
+    updated: 1,
+    source: { type: "file", path: "helper-notes.md", exists: true, size: 6_000_000 },
+  }
+  await open(page, {}, () =>
+    page.route(/\/artifact(?:\?|$)/, (route) => {
+      const alone = new URL(route.request().url()).searchParams.has("sessionID")
+      const items = alone ? [item] : answers.covered ? [{ ...item, source: { ...item.source, exists: false } }] : []
+      return route.fulfill({ json: { items, sessions: [{ id: STACK_ID, title: "Stack", updated: 1 }], more: false } })
+    }),
+  )
+  await openPane(page)
+  await expect(row(page, /^Document: helper-notes\.md/)).toBeVisible()
+  await expect(pane(page).locator("[data-missing]")).toHaveCount(0)
+  // Coming back to the pane asks again, and now the project's own list has it.
+  answers.covered = true
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitemradio", { name: /^Context/ }).click()
+  await openPane(page)
+  await expect(pane(page).locator("[data-missing]")).toHaveCount(1)
+})
+
+test("the desktop app's picture of a page is what the pane shows, and only a picture", async ({ page }) => {
+  const html = "<title>Plan</title><h1>Plan</h1>"
+  const png =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  await open(page, {}, async () => {
+    await page.route(/\/artifact(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          items: ["good.html", "bad.html"].map((path) => ({
+            id: `file:ses_other:${path}`,
+            kind: "page",
+            title: path,
+            detail: path,
+            sessionID: "ses_other",
+            messageID: "msg_1",
+            partID: "prt_1",
+            created: 1,
+            updated: 1,
+            source: { type: "file", path, exists: true, size: html.length },
+          })),
+          sessions: [{ id: "ses_other", title: "Another", updated: 1 }],
+          more: false,
+        },
+      }),
+    )
+    await page.route(/\/file\/content/, (route) =>
+      /good\.html|bad\.html/.test(route.request().url())
+        ? route.fulfill({
+            json: { type: "text", content: route.request().url().includes("bad") ? `${html}<p>bad</p>` : html },
+          })
+        : route.fallback(),
+    )
+  })
+  // Added late: the app itself must go on as in a browser window.
+  await page.evaluate((picture) => {
+    Reflect.set(window, "api", {
+      captureArtifact: async (input: { html: string }) =>
+        input.html.includes("bad")
+          ? { ok: true, png: "https://evil.test/a.png", height: 1 }
+          : { ok: true, png: picture, height: 1 },
+    })
+  }, png)
+  await openPane(page)
+  const pages = pane(page).locator('[data-artifact*=".html"]')
+  await pages.nth(1).click()
+  await expect(pane(page).getByRole("region").getByRole("img")).toHaveAttribute("src", png)
+  await pane(page).getByRole("button", { name: "Previous artifact" }).click()
+  await expect(pane(page).getByText("Vector couldn’t draw this page.")).toBeVisible()
+  await expect(pane(page).locator('img[src^="http"]')).toHaveCount(0)
+})

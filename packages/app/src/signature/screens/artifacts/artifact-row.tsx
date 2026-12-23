@@ -129,7 +129,12 @@ export function ArtifactRow(props: {
         <Show when={!missing()}>
           <VxsIconButton
             label={props.t("vxs.artifacts.row.download", { title: props.title })}
-            title={props.t("vxs.artifacts.download.file", { file: fileName(props.item, props.title) })}
+            title={
+              // The export of a report names its own file.
+              props.item.kind === "report"
+                ? props.t("vxs.artifacts.download")
+                : props.t("vxs.artifacts.download.file", { file: fileName(props.item, props.title) })
+            }
             onClick={props.onDownload}
           >
             <ArtifactGlyph name="download" />

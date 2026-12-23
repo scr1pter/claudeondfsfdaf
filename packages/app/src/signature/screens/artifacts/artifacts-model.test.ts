@@ -70,21 +70,23 @@ describe("mergeSession", () => {
   const listed = file("notes.md", { source: { type: "file", path: "notes.md", exists: true, size: 12 } })
 
   test("a live item takes the engine's word on whether the file is there", () => {
-    expect(mergeSession([file("notes.md")], [listed], true)).toEqual([listed])
+    expect(mergeSession([file("notes.md")], [listed], () => true)).toEqual([listed])
   })
 
   test("but not from before the file was last written", () => {
     const live = file("notes.md", { updated: 5 })
-    expect(mergeSession([live], [listed], true)).toEqual([live])
+    expect(mergeSession([live], [listed], () => true)).toEqual([live])
   })
 
-  test("what only the engine lists stays until every message is loaded", () => {
-    const older = file("older.md")
-    expect(mergeSession([file("notes.md")], [older], false).map((item) => item.id)).toEqual([
+  test("what only the engine lists stays, a helper's file too, unless its own message is loaded", () => {
+    const older = file("older.md", { messageID: "msg_0" })
+    expect(mergeSession([file("notes.md")], [older], (id) => id === "msg_1").map((item) => item.id)).toEqual([
       "file:ses_1:notes.md",
       "file:ses_1:older.md",
     ])
-    expect(mergeSession([file("notes.md")], [older], true).map((item) => item.id)).toEqual(["file:ses_1:notes.md"])
+    expect(mergeSession([file("notes.md")], [older], () => true).map((item) => item.id)).toEqual([
+      "file:ses_1:notes.md",
+    ])
   })
 })
 

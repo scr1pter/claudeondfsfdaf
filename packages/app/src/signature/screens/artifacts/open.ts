@@ -7,6 +7,8 @@ export type ArtifactRequest = {
   from?: "card"
   /** What the full-screen list was asked to do, which needs the session's file tabs, message box or sources drawer. */
   then?: SessionStep
+  /** The session whose pane is to take it; whichever is open when left out. */
+  sessionID?: string
 }
 export type SessionStep = "open" | "chat" | "sources"
 
@@ -43,7 +45,7 @@ export function openInSession(
     createEffect(() => {
       if (!ctx.pathname().endsWith(`/session/${input.sessionID}`) || !ctx.has(COMMAND)) return
       clearTimeout(timer)
-      setRequest({ id: input.id, then: input.then })
+      setRequest({ id: input.id, then: input.then, sessionID: input.sessionID })
       ctx.trigger(COMMAND)
       queueMicrotask(dispose)
     })

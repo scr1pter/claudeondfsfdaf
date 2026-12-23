@@ -22,7 +22,7 @@ export function registerArtifactRows() {
         const signature = useSignature()
         const row = () => <Dynamic component={plain} {...props} />
         return (
-          <Show when={signature() && props.status === "completed"} fallback={row()}>
+          <Show when={signature()} fallback={row()}>
             <Row {...props}>{row()}</Row>
           </Show>
         )
@@ -69,7 +69,7 @@ function Row(props: ToolProps & { children: JSX.Element }) {
   return (
     <div data-vxs-part="chat-artifact" ref={root}>
       {props.children}
-      <Show when={artifact()}>
+      <Show when={props.status === "completed" && artifact()}>
         {(item) => (
           <button
             type="button"

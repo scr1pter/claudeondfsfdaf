@@ -121,12 +121,6 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="toolbar"]
   color: var(--vxs-text);
 }
 
-/* The board gives the field no ring; its border shows the focus. */
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="toolbar"] input:focus-visible {
-  outline: none;
-  border-color: var(--vxs-focus);
-}
-
 /* List. */
 html[data-shell="signature"] [data-vxs-screen="artifacts"] :is([data-part="list"], [data-part="body"]) {
   flex: 1;
@@ -813,4 +807,46 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="project"]
   padding: 10px 8px 4px;
   font: 500 11px/14px var(--vxs-font-ui);
   color: var(--vxs-text-3);
+}
+
+/* Pressed. */
+html[data-shell="signature"] [data-vxs-screen="artifacts"] :is([data-part="group"], [data-part="type"], [data-part="back"], [data-part="pager"] button, [data-part="open-out"]):active:not(:disabled),
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="row"]:not([data-selected]):has([data-part="open"]:active) {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="scope"] button:active {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
+/* A pane narrower than its controls gives the filter, and the preview's title, a line of their own. */
+@container vxs-artifacts (max-width: 400px) {
+  html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="toolbar"]:has(input) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 5px 6px;
+  }
+
+  html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="toolbar"] input {
+    flex: 1 0 100%;
+    order: 1;
+  }
+}
+
+@container vxs-artifacts (max-width: 360px) {
+  html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="preview-head"] {
+    flex-wrap: wrap;
+    gap: 2px;
+    height: auto;
+    padding-block: 6px;
+  }
+
+  html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="preview-head"] > [data-part="words"] {
+    flex: 1 0 calc(100% - 32px);
+  }
 }

@@ -55,6 +55,7 @@ export function useArtifacts(ctx: PanelContext) {
     const turn = ++run.id
     run.abort = abort
     setLoading(true)
+    setFailed(false)
     const client = sdk().client
     const ask = (input: { sessionID?: string }) =>
       client.artifact.list(input, { throwOnError: false, signal: abort.signal }).then(
@@ -85,6 +86,8 @@ export function useArtifacts(ctx: PanelContext) {
         setAccess((before) => before ?? "owner")
         setFailed(true)
       }
+      // What was asked for this session alone would hide the newer list.
+      if (covered) setOwn(undefined)
       if (id && one && isList(one.data)) setOwn({ sessionID: id, items: [...one.data.items] })
     })
   }
@@ -107,6 +110,13 @@ export function useArtifacts(ctx: PanelContext) {
       if (before?.split(" ").some((id) => id && !now.split(" ").includes(id))) start()
     }),
   )
+
+  // The engine leaves out what an undo took away, in messages that are not loaded here too.
+  const undo = createMemo(() => {
+    const revert = sync().data.session.find((item) => item.id === sessionID())?.revert
+    return revert ? `${revert.messageID} ${revert.partID ?? ""}` : ""
+  })
+  createEffect(on(undo, () => void refresh(), { defer: true }))
 
   // The sessions below this one that are loaded, and the one they count under.
   const helpers = createMemo(() => {
@@ -148,12 +158,12 @@ export function useArtifacts(ctx: PanelContext) {
   const session = createMemo(() => {
     const id = sessionID()
     if (!id) return []
-    const complete =
-      sync().data.message[id] !== undefined && !sync().session.history.more(id) && Object.keys(helpers()).length === 0
+    // An undone message counts as loaded: what it made is gone from the live rows on purpose.
+    const loaded = new Set((sync().data.message[id] ?? []).map((message) => message.id))
     return mergeSession(
       live(),
       listed().filter((item) => item.sessionID === id),
-      complete,
+      (messageID) => loaded.has(messageID),
     )
   })
 

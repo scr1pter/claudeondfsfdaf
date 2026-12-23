@@ -166,10 +166,16 @@ export function ArtifactsView(props: {
     setViews(viewID(), { id, open: true, from: undefined })
     root?.querySelector<HTMLElement>('[data-part="back"]')?.focus()
   }
+  const part = (name: string) => root?.querySelector<HTMLElement>(`[data-part="${name}"]`)
+  // After a dialog or a menu has put the focus back where it came from, which may be gone by then.
+  const later = (find: () => HTMLElement | null | undefined) => setTimeout(() => setTimeout(() => find()?.focus()))
   const back = () => {
     const id = view().id
     if (!current() || split()) return false
     setViews(viewID(), { open: false, from: undefined })
+    // Its session may be folded away.
+    const session = items("project").find((item) => item.id === id)?.sessionID
+    if (session) setClosed(session, false)
     if (id) row(id)?.focus()
     return true
   }
@@ -192,12 +198,15 @@ export function ArtifactsView(props: {
     const request = requestedArtifact()
     const source = props.sources[0]
     if (props.place || !source || !request || !source.artifacts.ready()) return
+    if (request.sessionID && request.sessionID !== sessionID()) return
     if (request.then && !source.actions.ready()) return
     source.artifacts.show(request.id)
     const found = source.artifacts.items("project").find((item) => item.id === request.id)
     if (!found && source.artifacts.state() === "loading") return
     if (found) setViews(viewID(), { id: request.id, open: true, from: request.from })
     clearRequestedArtifact()
+    // The keyboard goes with it, so Esc and Tab work on what has just opened.
+    if (found && !request.then) later(() => part("back") ?? part("body"))
     if (!found || !request.then) return
     const then = { open: source.actions.open, chat: source.actions.addToChat, sources: source.actions.sources }[
       request.then
@@ -428,6 +437,7 @@ export function ArtifactsView(props: {
                     setType("all")
                     setText("")
                     setSearching(false)
+                    later(() => part("search"))
                   }}
                 >
                   {t("vxs.artifacts.filter.clear")}
@@ -506,18 +516,25 @@ export function ArtifactsView(props: {
             t={t}
             type={ask().type}
             title={title(ask().item)}
-            onClose={() => setAsking(undefined)}
+            onClose={() => {
+              setAsking(undefined)
+              later(() => part("more"))
+            }}
             onDone={(name) => {
               const item = ask().item
               const source = ask().source
               setAsking(undefined)
               if (name !== undefined) {
                 source.artifacts.rename(item.id, name)
+                later(() => part("more"))
                 return
               }
               const gone = () => {
+                const place = walk().findIndex((entry) => entry.id === item.id)
+                const next = walk()[place + 1] ?? walk()[place - 1]
                 source.artifacts.hide(item.id)
                 setViews(viewID(), { id: undefined, open: false, from: undefined })
+                later(() => (next && row(next.id)) ?? part("search"))
               }
               if (item.source.type !== "report") {
                 gone()
@@ -543,6 +560,17 @@ function Ask(props: {
   onDone(title?: string): void
 }) {
   const [name, setName] = createSignal(props.title)
+  // The dialog gives the focus to its first button, one turn after it opens. A new name is what this one is open for.
+  onMount(() => {
+    if (props.type !== "rename") return
+    setTimeout(() =>
+      setTimeout(() => {
+        const field = document.querySelector<HTMLInputElement>(".vxs-artifacts-dialog input")
+        field?.focus()
+        field?.select()
+      }),
+    )
+  })
   const words = () =>
     ({
       rename: {
@@ -592,7 +620,6 @@ function Ask(props: {
           <VxsDialogBody>
             <VxsTextField
               aria-label={props.t("vxs.artifacts.rename.label")}
-              autofocus
               value={name()}
               onInput={(event) => setName(event.currentTarget.value)}
             />

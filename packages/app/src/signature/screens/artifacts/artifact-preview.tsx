@@ -44,14 +44,15 @@ export function ArtifactPreview(props: {
   ref?: (element: HTMLButtonElement) => void
 }) {
   const [body, setBody] = createSignal<Body>()
+  const [tries, setTries] = createSignal(0)
   createEffect(
     on(
-      () => `${props.item.id}\n${props.item.updated}`,
+      () => `${props.item.id}\n${props.item.updated}\n${tries()}`,
       () => {
         const abort = new AbortController()
         onCleanup(() => abort.abort())
         setBody(props.loader.peek(props.item))
-        void props.loader.load(props.item, abort.signal).then(
+        void props.loader.load(props.item, abort.signal, props.item.source.type === "file").then(
           (value) => {
             if (!abort.signal.aborted) setBody(value)
           },
@@ -87,7 +88,9 @@ export function ArtifactPreview(props: {
           </button>
         </Show>
         <span data-part="words">
-          <span data-part="title">{props.title}</span>
+          <span data-part="title" title={props.title}>
+            {props.title}
+          </span>
           <span data-part="line">
             {[props.t(`vxs.artifacts.kind.${props.item.kind}`), props.session, props.time].filter(Boolean).join(" · ")}
           </span>
@@ -173,6 +176,7 @@ export function ArtifactPreview(props: {
         <VxsMenu placement="bottom-end">
           <VxsMenuTrigger
             as={VxsIconButton}
+            data-part="more"
             label={props.t("vxs.artifacts.more")}
             title={props.t("vxs.artifacts.more")}
           >
@@ -219,13 +223,21 @@ export function ArtifactPreview(props: {
           </VxsMenuContent>
         </VxsMenu>
       </div>
-      <div data-part="body" data-kind={props.item.kind} data-body={body()?.type ?? "loading"} tabIndex={-1}>
+      <div
+        data-part="body"
+        data-kind={props.item.kind}
+        data-body={body()?.type ?? "loading"}
+        tabIndex={0}
+        role="region"
+        aria-label={props.title}
+      >
         <ArtifactBody
           t={props.t}
           item={props.item}
           title={props.title}
           body={body()}
           onDownload={() => props.actions.download(props.item)}
+          onRetry={() => setTries((count) => count + 1)}
           onCite={(source) => props.actions.sources(props.item, source)}
         />
       </div>
@@ -247,6 +259,7 @@ function ArtifactBody(props: {
   title: string
   body: Body | undefined
   onDownload(): void
+  onRetry(): void
   onCite(source: { source: string; note: string } | undefined): void
 }) {
   const platform = usePlatform()
@@ -314,6 +327,11 @@ function ArtifactBody(props: {
             <Show when={body().reason === "large" || body().reason === "pdf"}>
               <VxsButton size={24} onClick={props.onDownload}>
                 {props.t("vxs.artifacts.download")}
+              </VxsButton>
+            </Show>
+            <Show when={body().reason === "offline" || body().reason === "unavailable"}>
+              <VxsButton size={24} onClick={props.onRetry}>
+                {props.t("vxs.artifacts.retry")}
               </VxsButton>
             </Show>
           </div>

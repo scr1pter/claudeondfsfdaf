@@ -42,10 +42,14 @@ export function undone(row: PartRow, revert: { messageID: string; partID?: strin
 
 /**
  * One session's artifacts: what its loaded messages show, over what the engine listed. The engine alone knows whether a
- * file is still there and how big it is, and what older messages made; the loaded messages are newer. When every message
- * is loaded, an artifact only the engine still lists has been moved or deleted since.
+ * file is still there and how big it is, and what older messages and helpers made; the loaded messages are newer. So an
+ * artifact only the engine still lists, from a message that is loaded, has been undone or replaced since.
  */
-export function mergeSession(live: readonly Artifact.Info[], listed: readonly Artifact.Info[], complete: boolean) {
+export function mergeSession(
+  live: readonly Artifact.Info[],
+  listed: readonly Artifact.Info[],
+  loaded: (messageID: string) => boolean,
+) {
   const known = new Map(listed.map((item) => [item.id, item]))
   const ids = new Set(live.map((item) => item.id))
   return [
@@ -54,8 +58,7 @@ export function mergeSession(live: readonly Artifact.Info[], listed: readonly Ar
       if (item.source.type !== "file" || before?.source.type !== "file" || before.updated < item.updated) return item
       return { ...item, source: before.source }
     }),
-    // A helper's messages are often not loaded, so its files stay even then.
-    ...listed.filter((item) => !ids.has(item.id) && !complete),
+    ...listed.filter((item) => !ids.has(item.id) && !loaded(item.messageID)),
   ]
 }
 
