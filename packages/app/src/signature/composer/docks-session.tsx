@@ -203,11 +203,20 @@ export function SignatureAsk(props: {
   )
 }
 
+// What keeps the focus when an ask comes up. The code editor types through an edit context: its field is a plain element
+// with the role of a text box.
+const KEEPS = [
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]',
+  'input, textarea, select, iframe, webview, [data-component="terminal"]',
+  '[role="textbox"]:not([data-component="prompt-input"])',
+].join(", ")
+
 /**
- * Whether an ask that comes up may take the focus to `button`, its first one. Not from someone with a draft in a field,
- * inside a dialog or a menu, or answering another ask, and not while that button is out of sight, as it is beside the
- * Codespace: there an Enter would answer what nobody sees. A button that answers does not take it from an empty message
- * box either, where the next message may be about to start.
+ * Whether an ask that comes up may take the focus to `button`, its first one. Not from someone who writes, in the
+ * message box, in code, in the terminal or in a page, nor inside a dialog or a menu, nor from another ask. And not while
+ * that button is out of sight, as it is with the editor's agent column closed: there an Enter would answer what nobody
+ * sees. Only a question may take it from the message box, while that is empty: a button that answers may not even then,
+ * where the next message may be about to start.
  */
 export function focusFree(button: Element | null | undefined) {
   const rect = button?.getBoundingClientRect()
@@ -216,11 +225,9 @@ export function focusFree(button: Element | null | undefined) {
   // While the app starts, its splash screen lies over everything.
   if (!button?.contains(top) && !top?.closest("#vector-launch")) return false
   const active = document.activeElement
-  if (active?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]'))
-    return false
-  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return false
+  if (active?.closest(KEEPS)) return false
   if (!(active instanceof HTMLElement) || !active.isContentEditable) return true
-  if (button?.matches(ANSWERS.permission)) return false
+  if (button?.matches(ANSWERS.permission) || !active.matches('[data-component="prompt-input"]')) return false
   // Attached files are a draft too.
   return (
     !active.textContent?.trim() &&

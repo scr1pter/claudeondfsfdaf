@@ -11,6 +11,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
 import docks, { QUESTION_ID, questions, TRIED } from "../tools/signature-scenarios/session-docks"
+import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 type Options = NonNullable<Parameters<typeof docks>[0]>
@@ -65,9 +66,11 @@ async function open(
     sidebar?: number
     zdr?: ZdrStatus
     questions?: unknown[]
+    /** A file the code editor can open. */
+    readme?: boolean
   } = {},
 ) {
-  const setup: Scenario = docks(options)
+  const setup: Scenario = input.readme ? withReadme(docks(options)) : docks(options)
   if (input.questions) setup.mock.questions = [{ id: QUESTION_ID, sessionID: WARN_ID, questions: input.questions }]
   if (input.zdr) setup.mock.capabilities = { ...setup.mock.capabilities, zeroDataRetention: true }
   const directory = setup.mock.directory
@@ -763,18 +766,41 @@ for (const item of [
     await page.keyboard.type("next, check the labels")
     await expect(app.editor).toContainText("next, check the labels")
     expect(app.answers()).toEqual([])
-    await expect(page.locator("[data-vxs-ask]").getByRole("alert")).toHaveText("Permission required")
+    await expect(page.getByRole("alert").filter({ hasText: "Permission required" })).toHaveCount(1)
     await page.getByRole("button", { name: "Allow once" }).focus()
     await page.keyboard.press("Enter")
     await expect.poll(() => app.answers().length).toBe(1)
   })
 
-test("an ask nobody can see, as under the Codespace, leaves the focus where it is", async ({ page }) => {
+test("an ask beside the code editor leaves the keyboard with someone who writes code", async ({ page }) => {
+  const app = await open(page, { ...busy }, { readme: true })
+  const editor = await openEditor(page)
+  await editor.locator(".view-line", { hasText: "Hello" }).click()
+  const line = editor.locator(".view-line").filter({ hasText: "Hello" })
+  await page.keyboard.type(" one")
+  await expect(line).toContainText("one")
+  app.question("que_code")
+  await armed(page, "Which branch should the fix go on?")
+  await page.keyboard.type(" two")
+  await expect(line).toContainText("two")
+  app.replied("que_code")
+  await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+  app.ask("per_code", commandAsk)
+  await armed(page, commandAsk.patterns[0]!)
+  await page.keyboard.type(" three")
+  await expect(line).toContainText("three")
+  expect(app.answers()).toEqual([])
+})
+
+test("an ask nobody can see, as with the editor's agent column closed, leaves the focus where it is", async ({
+  page,
+}) => {
   const app = await open(page, { ...busy })
   await app.editor.click()
   await page.keyboard.type("/codespace")
   await expect(page.getByRole("listbox")).toBeVisible()
   await page.keyboard.press("Enter")
+  await page.getByRole("button", { name: "Hide Vector Agent" }).click()
   await expect(app.editor).not.toBeInViewport()
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
   for (const ask of [commandAsk, fetchAsk]) {
