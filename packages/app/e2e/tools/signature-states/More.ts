@@ -211,3 +211,32 @@ const states: BoardStates = {
 }
 
 export default states
+
+/** Wanted differences for the button check (signature-controls.ts), each with its reason. */
+export const controls = [
+  {
+    problem: "dead" as const,
+    role: "button",
+    name: "Restart now",
+    state: "menu=update",
+    reason: "The web build has no updater to install with; getting-help.spec.ts puts one in its place and counts one install.",
+  },
+  {
+    problem: "dead" as const,
+    role: "button",
+    name: "Don’t show these in the future",
+    state: "menu=notes",
+    reason: "It turns the release notes off in the settings, which nothing on the screen shows; getting-help.spec.ts reads it back.",
+  },
+  ...[
+    ["Close release notes", "menu=notes"],
+    ["Close Report a bug", "menu=feedback"],
+    ["Close Getting started", "open=getting"],
+  ].map(([name, state]) => ({
+    problem: "unsure" as const,
+    role: "button",
+    name,
+    state,
+    reason: "Closing is all it does.",
+  })),
+]
