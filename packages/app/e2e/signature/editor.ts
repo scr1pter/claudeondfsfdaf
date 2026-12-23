@@ -15,8 +15,11 @@ export function withReadme<T extends Scenario>(setup: T): T {
   }
 }
 
-/** Opens the editor from the message box with README.md in it, and returns it. */
-export async function openEditor(page: Page) {
+/**
+ * Opens the editor with README.md in it, and returns it: from the message box, or from the sidebar's switch where
+ * the chat has no box, as in a helper's session.
+ */
+export async function openEditor(page: Page, from: "box" | "sidebar" = "box") {
   // No language server here: its lists are empty.
   await page.route(/\/lsp\//, (route) =>
     route.fulfill({
@@ -26,10 +29,15 @@ export async function openEditor(page: Page) {
       body: "[]",
     }),
   )
-  await page.locator('[data-component="prompt-input"]').first().click()
-  await page.keyboard.type("/codespace")
-  await expect(page.getByText("/codespace", { exact: true }).last()).toBeVisible()
-  await page.keyboard.press("Enter")
+  if (from === "sidebar") {
+    await page.getByRole("group", { name: "Agent or Editor" }).getByRole("button", { name: "Editor" }).click()
+  }
+  if (from === "box") {
+    await page.locator('[data-component="prompt-input"]').first().click()
+    await page.keyboard.type("/codespace")
+    await expect(page.getByText("/codespace", { exact: true }).last()).toBeVisible()
+    await page.keyboard.press("Enter")
+  }
   const editor = page.locator("[data-vector-codespace]")
   await editor
     .getByRole("button", { name: /README\.md/ })

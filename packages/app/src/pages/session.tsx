@@ -1984,7 +1984,10 @@ export default function Page() {
   const queueing = {
     shouldQueue: shouldQueueFollowup,
     queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
-    onQueue: queueFollowup,
+    // Nothing sends what waits for a helper, and its chat shows no queue: there the words stay in the box.
+    get onQueue() {
+      return isChildSession() ? undefined : queueFollowup
+    },
     onAbort: () => {
       const id = params.id
       if (!id) return

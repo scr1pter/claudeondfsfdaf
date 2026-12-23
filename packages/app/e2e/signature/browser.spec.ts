@@ -204,6 +204,10 @@ test("the page steps aside for a menu and for the screenshots, and comes back", 
   await expect.poll(async () => (await view(page)).shown).toBe(false)
   await page.keyboard.press("ArrowRight")
   await expect(film).toContainText("Step 2 of 7")
+  // It covers the chat, so the chat's search does not open over it.
+  await page.keyboard.press("Control+f")
+  await page.waitForTimeout(500)
+  await expect(page.getByPlaceholder("Search chat")).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(film).toHaveCount(0)
   await expect.poll(async () => (await view(page)).shown).toBe(true)
