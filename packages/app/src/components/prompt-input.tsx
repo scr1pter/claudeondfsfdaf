@@ -113,7 +113,7 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
-import { slashOptionID } from "@/signature/composer/popover"
+import { AT_ROWS, atOptionID, slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
 import {
   isVectors,
@@ -2300,6 +2300,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       restoreFocus()
     },
   }))
+  /** The row the arrows are on, for a screen reader: the editor keeps the focus. */
+  const activeOption = () => {
+    const at = atActive()
+    const slash = slashActive()
+    if (store.popover === "slash" && slash && slashFlat().some((item) => item.id === slash))
+      return slashOptionID(popoverID, slash)
+    if (store.popover === "at" && at && atFlat().slice(0, AT_ROWS).some((item) => atKey(item) === at))
+      return atOptionID(popoverID, at)
+  }
   return (
     <div class="relative size-full flex flex-col gap-0" data-vxs-prompt={signature() ? "" : undefined}>
       {(promptReady(), null)}
@@ -2445,11 +2454,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     aria-autocomplete="list"
                     aria-controls={store.popover ? popoverID : undefined}
                     aria-expanded={store.popover !== null}
-                    aria-activedescendant={
-                      store.popover === "slash" && slashFlat().some((item) => item.id === slashActive())
-                        ? slashOptionID(popoverID, slashActive()!)
-                        : undefined
-                    }
+                    aria-activedescendant={activeOption()}
                     contenteditable="true"
                     autocapitalize={store.mode === "normal" ? "sentences" : "off"}
                     autocorrect={store.mode === "normal" ? "on" : "off"}
@@ -2478,6 +2483,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 {/* An empty listbox says nothing to a screen reader, and the editor keeps the focus. */}
                 <span role="status" class="sr-only">
                   {store.popover === "slash" && slashFlat().length === 0 ? language.t("vxs.commands.none") : ""}
+                  {store.popover === "at" && atFlat().length === 0
+                    ? language.t("vxs.composer.popover.noResults")
+                    : ""}
                 </span>
               </div>
             }
