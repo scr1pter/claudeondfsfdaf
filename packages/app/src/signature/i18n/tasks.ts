@@ -42,7 +42,6 @@ export const tasks = {
   "vxs.tasks.from": "From {{title}}",
   "vxs.tasks.openTitle": "Open {{title}}",
   "vxs.tasks.hands.watch": "Watch {{name}} in {{app}}",
-  "vxs.tasks.hands.askBody": "It can see the window and use the mouse and keyboard in it.",
   "vxs.tasks.hands.live": "Live",
   "vxs.tasks.hands.you": "You",
   "vxs.tasks.cloud.title": "Cloud computer {{number}}",
