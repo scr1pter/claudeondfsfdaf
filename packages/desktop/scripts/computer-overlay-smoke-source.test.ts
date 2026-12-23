@@ -139,7 +139,9 @@ describe("independent overlay source admission", () => {
     expect(header.match(/enum class WindowsUiaPhase/g)).toHaveLength(1)
     expect(implementation).toContain("std::shared_ptr<WindowsUiaDiagnostic> diagnostic;")
     expect(implementation).toContain("actor->diagnostic = std::move(diagnostic)")
-    expect(implementation).toContain("[self = shared_from_this(), promise, ticket, outer_deadline, body = std::move(body)]")
+    expect(implementation).toContain(
+      "[self = shared_from_this(), promise, ticket, outer_deadline, body = std::move(body)]",
+    )
     expect(implementation).toContain("state->phase.store(phase, std::memory_order_relaxed)")
     expect(implementation).not.toMatch(/WindowsUiaDiagnostic\s*[*&]/)
     expect(driver).toContain("std::make_shared<WindowsUiaDiagnostic>()")
@@ -260,6 +262,7 @@ describe("independent overlay source admission", () => {
     const running = [
       "actor_current",
       "actor_current_budget",
+      "actor_complete",
       ...phases("std::vector<int> runtime_id(IUIAutomationElement* element) {", " public:"),
       ...phases("UiaSecurity security(const UiaElement& value) {", "UiaName name("),
       ...phases("UiaElement root(const WindowsWindow& window) {", "UiaElement parent("),

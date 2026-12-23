@@ -68,7 +68,7 @@ template<class Body> void refusal(Body body) {
 // Every phase that the first root lookup's running ticket can report. It is written out again on purpose:
 // a phase that is in only one of the two lists fails below.
 constexpr std::array first_root_phases{
-  WindowsUiaPhase::actor_current, WindowsUiaPhase::actor_current_budget,
+  WindowsUiaPhase::actor_current, WindowsUiaPhase::actor_current_budget, WindowsUiaPhase::actor_complete,
   WindowsUiaPhase::prepare_desktop, WindowsUiaPhase::prepare_create, WindowsUiaPhase::prepare_interface, WindowsUiaPhase::prepare_connection,
   WindowsUiaPhase::prepare_transaction, WindowsUiaPhase::prepare_walker, WindowsUiaPhase::prepare_cache, WindowsUiaPhase::prepare_scope,
   WindowsUiaPhase::prepare_control, WindowsUiaPhase::prepare_filter, WindowsUiaPhase::prepare_property,
@@ -153,6 +153,8 @@ size_t run_uia_native_tests() {
     // ticket's own check, which runs both before the lookup and after it.
     recovers(WindowsUiaPhase::security_current, WindowsUiaExpiry::caller_wait);
     recovers(WindowsUiaPhase::actor_current, WindowsUiaExpiry::worker_current);
+    // The lookup finished in time, but its caller woke after the deadline and dropped the root.
+    recovers(WindowsUiaPhase::actor_complete, WindowsUiaExpiry::caller_wait);
     // These three were refused until then because no run had shown them. A late answer to the cached security
     // read has no owner, and the fresh actor reads and classifies every security fact again.
     recovers(WindowsUiaPhase::security_cache, WindowsUiaExpiry::caller_wait);
@@ -174,7 +176,7 @@ size_t run_uia_native_tests() {
       refusal([&] { fixture.observe(); });
       require(fixture.opened == 0 && fixture.first.roots == 1 && fixture.diagnostic == fixture.first_diagnostic, why);
     };
-    // Before the lookup ran, after it had an answer, or in another lookup: hit, children and parent.
+    // Before the lookup started, after a failed or malformed reply, or in another lookup: hit, children and parent.
     size_t others = 0;
     for (size_t index = 0; index < windows_uia_phases.size(); ++index) {
       const auto phase = static_cast<WindowsUiaPhase>(index);

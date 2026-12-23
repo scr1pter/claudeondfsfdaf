@@ -674,14 +674,15 @@ WindowsUiaBackend WindowsUiaBackend::system(std::shared_ptr<WindowsUiaDiagnostic
 
 namespace {
 // Where the first root lookup's ticket is still at work: its opening and closing checks, its one-time
-// setup, the target checks, and the reads of the root, its runtime ID and its security facts. Every phase
-// is named, so a new one stays refused until it is judged here. Left out on purpose: the phases before the
-// ticket starts (root_current, actor_admission, actor_queued, actor_budget), those that name an answer it
-// already has (actor_complete and each failed, invalid or empty provider reply), and wrap_equal, which
-// needs an earlier element that a first lookup cannot have.
+// setup, the target checks, the reads of the root, its runtime ID and its security facts, and
+// actor_complete, where a finished root reached a caller that woke too late. Every phase is named, so a new
+// one stays refused until it is judged here. Left out on purpose: the phases before the lookup starts
+// (root_current, actor_admission, actor_queued, actor_budget), each failed, invalid or empty provider
+// reply, and wrap_equal, which needs an earlier element that a first lookup cannot have. The ticket already
+// runs at actor_queued and actor_budget; actor_queued cannot be told apart from an actor that failed to start.
 bool first_root_running(WindowsUiaPhase phase) noexcept {
   switch (phase) {
-    case WindowsUiaPhase::actor_current: case WindowsUiaPhase::actor_current_budget:
+    case WindowsUiaPhase::actor_current: case WindowsUiaPhase::actor_current_budget: case WindowsUiaPhase::actor_complete:
     case WindowsUiaPhase::prepare_desktop: case WindowsUiaPhase::prepare_create: case WindowsUiaPhase::prepare_interface:
     case WindowsUiaPhase::prepare_connection: case WindowsUiaPhase::prepare_transaction: case WindowsUiaPhase::prepare_walker:
     case WindowsUiaPhase::prepare_cache: case WindowsUiaPhase::prepare_scope: case WindowsUiaPhase::prepare_control:
