@@ -677,14 +677,14 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               )
           if (handed && (!current || comparable(handed) !== comparable(current.finalUrl)))
             return { title: "Not done", output: AFTER_HANDOFF, metadata: { url: "", action: params.action } }
-          if (current && !current.ok) return notDone(params, current)
+          if (current && !current.ok) return notDone(params, judgedOnly(current))
           const targetUrl =
             params.action === "open_url" || params.action === "open_tab" ? params.url : current?.finalUrl
           // Reading a page the user handed over asks nothing more: they chose it and pressed Continue.
           const external = Boolean(targetUrl && !isLocalUrl(targetUrl)) && !(lead && READING.has(params.action))
           if (external) yield* approve(params, ctx, targetUrl!, current)
 
-          const done = yield* Effect.promise(() =>
+          const answer = yield* Effect.promise(() =>
             bridgeRequest(
               {
                 contextId: ctx.sessionID,
@@ -729,12 +729,19 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               ctx.abort,
             ),
           )
+          const done = judgedOnly(answer, targetUrl)
           // The page check before the action takes the dialogs the page answered since the last call, and the desktop
           // reports each once: they reach the model with this action's own.
           const report = current?.dialogs?.length
             ? { ...done, dialogs: [...current.dialogs, ...(done.dialogs ?? [])] }
             : done
           if (!report.ok) return notDone(params, report)
+          if (done !== answer)
+            return {
+              title: `${params.action.replaceAll("_", " ")} — ${report.title || safeReportUrl(report.finalUrl)}`,
+              output: `${NOT_JUDGED}\n${formatReport(report, { action: params.action })}`,
+              metadata: { url: safeReportUrl(report.finalUrl), action: params.action },
+            }
           if (READING.has(params.action)) return yield* reading(params, ctx, report, lead)
           // A capture of a view that has nothing painted yet is a data URL with no image in it.
           const shot = params.action === "screenshot" && /^data:[^,]*,./.test(report.screenshotDataUrl)
@@ -812,7 +819,8 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               ctx.abort,
             ),
           )
-          if (!opened.ok) return { ...notDone(params, opened), title: "Not handed off", metadata: metadata() }
+          if (!opened.ok)
+            return { ...notDone(params, judgedOnly(opened, address)), title: "Not handed off", metadata: metadata() }
         }
         const reason = params.reason?.trim()
         const answers = yield* question
@@ -848,7 +856,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         const reached = yield* Effect.promise(() =>
           bridgeRequest({ contextId: ctx.sessionID, command: "inspectDom" }, ctx.abort),
         )
-        if (!reached.ok) return { ...notDone(params, reached), metadata: metadata() }
+        if (!reached.ok) return { ...notDone(params, judgedOnly(reached)), metadata: metadata() }
         // Redacted for the transcript too: the page reached after a sign-in often carries its code or token (B18).
         const url = safeReportUrl(reached.finalUrl)
         return {
@@ -1021,6 +1029,30 @@ function normalize(params: Params): Params {
     url: params.url || undefined,
     tab: params.tab || undefined,
     filter: params.filter || undefined,
+  }
+}
+
+export const NOT_JUDGED =
+  "This page is on a site nothing was asked about for this action, so what it shows is left out. Use observe or read to look at it."
+
+// A report as the asks allow it: whole for a page on this computer or on the site they judged. An action can also end on
+// another site's page, which the user or an earlier approval opened: a tab that is picked, listed beside or left after a
+// close, a step back, a redirect from this computer. Of that page only the address, title and tabs are told, since
+// looking at it asks first.
+function judgedOnly(report: BrowserReport, judged?: string): BrowserReport {
+  if (!webAddress(report.finalUrl) || isLocalUrl(report.finalUrl)) return report
+  if (judged && webAddress(judged) && new URL(judged).origin === new URL(report.finalUrl).origin) return report
+  return {
+    ok: report.ok,
+    error: report.error,
+    finalUrl: report.finalUrl,
+    title: report.title,
+    description: "",
+    screenshotDataUrl: "",
+    console: [],
+    pageErrors: [],
+    tabs: report.tabs,
+    activeTab: report.activeTab,
   }
 }
 

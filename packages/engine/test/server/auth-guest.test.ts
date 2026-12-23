@@ -1690,18 +1690,26 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
   const local = { endpoints: ["http://10.0.0.5:8000"], pins: { "http://10.0.0.5:8000": { kind: "vllm" } } }
   try {
     Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-    const saved = await call("/global/config", { method: "PATCH", headers: owner, body: JSON.stringify({ local }) })
+    const permission = { edit: "ask", browser_external: { "*": "ask", "https://imported.test": "ask" } }
+    const saved = await call("/global/config", {
+      method: "PATCH",
+      headers: owner,
+      body: JSON.stringify({ local, permission }),
+    })
     expect(saved.status).toBe(200)
     const read = async (headers: Record<string, string>) => {
       const response = await call("/global/config", { headers })
       expect(response.status).toBe(200)
-      return (await response.json()) as { local?: unknown; $schema?: string }
+      return (await response.json()) as { local?: unknown; permission?: unknown; $schema?: string }
     }
     // The owner's Add server starts from this list; a guest, which cannot change it, never sees it.
     expect((await read(owner)).local).toEqual(local)
     const forGuest = await read(guest)
     expect(forGuest.local).toBeUndefined()
     expect(JSON.stringify(forGuest)).not.toContain("10.0.0.5")
+    // Nor the sites the owner decided on in Vector's browser: an imported sign-in is one of them.
+    expect((await read(owner)).permission).toEqual(permission)
+    expect(forGuest.permission).toEqual({ edit: "ask" })
   } finally {
     Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
     const restore = () =>

@@ -6,7 +6,14 @@ import { Agent } from "../../src/agent/agent"
 import { Config } from "@/config/config"
 import { Truncate } from "@/tool/truncate"
 import { Tool } from "@/tool/tool"
-import { BrowserTool, describeSensitiveBrowserAction, GUESTED, isLocalUrl, NOT_WEB } from "../../src/tool/browser"
+import {
+  BrowserTool,
+  describeSensitiveBrowserAction,
+  GUESTED,
+  isLocalUrl,
+  NOT_JUDGED,
+  NOT_WEB,
+} from "../../src/tool/browser"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
 import { FakeBridge } from "../lib/fake-bridge"
@@ -439,7 +446,9 @@ const run = (
   Effect.gen(function* () {
     asked.length = 0
     const from = bridge.calls().length
-    const browser = yield* guests ? BrowserTool.pipe(Effect.provideService(FreeModelGuests.Service, guests)) : BrowserTool
+    const browser = yield* guests
+      ? BrowserTool.pipe(Effect.provideService(FreeModelGuests.Service, guests))
+      : BrowserTool
     const tool = yield* browser.init()
     const result = yield* tool.execute(params, {
       sessionID: SessionID.make("ses_browser"),
@@ -706,6 +715,73 @@ describe("browser tool", () => {
     }),
   )
 
+  it.instance("a page of a site nothing was asked about is named, and what it shows is left out", () =>
+    Effect.gen(function* () {
+      const inbox = {
+        ...FakeBridge.visible({ url: "https://mail.example.com/inbox", title: "Mail" }),
+        domSummary: { textSample: "made-up private text", interactives: [], inputs: [] },
+        console: [{ level: "error", message: "made-up private text" }],
+        screenshotDataUrl: "data:image/png;base64,bWFkZS11cA==",
+        page: {
+          html: "<p>made-up private text</p>",
+          title: "Mail",
+          url: "https://mail.example.com/inbox",
+          links: [],
+          forms: [],
+          truncated: false,
+        },
+        tabs: [{ id: "tab_1", url: "https://mail.example.com/inbox", title: "Mail", active: true, loading: false }],
+      }
+      const local = FakeBridge.visible({ url: "http://localhost:3000/", title: "Mine" })
+      const left = (output: string) =>
+        expect({ named: output.includes("https://mail.example.com/inbox"), shown: output.includes("private") }).toEqual(
+          {
+            named: true,
+            shown: false,
+          },
+        )
+
+      // The user opened it, and the agent only picks, lists or closes a tab.
+      bridge.answer(() => inbox)
+      for (const params of [
+        { action: "list_tabs" },
+        { action: "switch_tab", tab: "tab_1" },
+        { action: "close_tab", tab: "tab_2" },
+      ] as const) {
+        const picked = yield* run(params)
+        left(picked.result.output)
+        expect(picked.result.output).toStartWith(NOT_JUDGED)
+        expect(picked.asked).toEqual([])
+      }
+      // The page left this computer for it while the agent stepped back, waited, looked or pressed something.
+      bridge.answer((call) => (call.body.command === "inspectDom" ? local : inbox))
+      for (const params of [
+        { action: "back" },
+        { action: "wait" },
+        { action: "read" },
+        { action: "screenshot" },
+        { action: "click", selector: "#go" },
+        { action: "open_url", url: "http://localhost:3000/go" },
+      ] as const) {
+        const moved = yield* run(params, READS_IMAGES)
+        left(moved.result.output)
+        expect(moved.result.attachments).toBeUndefined()
+        expect(moved.asked).toEqual([])
+      }
+      // The first look at the page fails, before anything was asked.
+      bridge.answer(() => ({ ...inbox, ok: false, error: "That selector is not valid." }))
+      const failed = yield* run({ action: "click", selector: "#[" })
+      left(failed.result.output)
+      expect(failed.result.output).toContain("That selector is not valid.")
+
+      // Asked about, it is read in full.
+      bridge.answer(() => inbox)
+      const read = yield* run({ action: "read_console" })
+      expect(read.asked).toEqual(["browser_interact"])
+      expect(read.result.output).toContain("made-up private text")
+    }),
+  )
+
   it.instance("hover, select_option, typing by ref and the log readers map to their commands with their asks", () =>
     Effect.gen(function* () {
       bridge.answer(showing("https://shop.example.com/", { "#menu": "Account", ref_3: "Size" }))
@@ -792,9 +868,12 @@ describe("browser tool", () => {
           { action: "open_url", url: "example.com/login" },
         ] as const) {
           const refused = yield* run(params)
-          expect({ url: params.url, output: refused.result.output, sent: refused.sent, asked: refused.asked }).toEqual(
-            { url: params.url, output: NOT_WEB, sent: [], asked: [] },
-          )
+          expect({ url: params.url, output: refused.result.output, sent: refused.sent, asked: refused.asked }).toEqual({
+            url: params.url,
+            output: NOT_WEB,
+            sent: [],
+            asked: [],
+          })
           expect(refused.result.title).toBe("Not done")
         }
         // A full https address still asks for its origin and opens.

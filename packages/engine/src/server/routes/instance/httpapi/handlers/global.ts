@@ -2,6 +2,7 @@ import { ComputerPrivacy } from "@vectordevai/server/computer-privacy"
 import { Config } from "@/config/config"
 import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
+import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { EventV2 } from "@vectordevai/core/event"
 import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
@@ -42,7 +43,16 @@ function parseBody(body: string) {
 }
 
 // Vector's browser: opening a page of a site, and acting on it.
-const SITE_PERMISSIONS = ["browser_external", "browser_interact"]
+const SITE_PERMISSIONS = ["browser_external", "browser_interact"] as const
+
+// What a config says about single sites in Vector's browser, without a rule that a later, wider one undoes.
+const siteRules = (config: { readonly permission?: ConfigPermissionV1.Info }) =>
+  Permission.fromConfig(config.permission ?? {}).filter(
+    (rule, _index, all) =>
+      SITE_PERMISSIONS.some((name) => name === rule.permission) &&
+      rule.pattern !== "*" &&
+      Permission.evaluate(rule.permission, rule.pattern, all).action === rule.action,
+  )
 
 export function globalEventResponse(principal: Principal) {
   return Effect.gen(function* () {
@@ -124,6 +134,13 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     // The server's routes give the V2 sessions; a host of these routes alone runs none.
     const sessions = yield* Effect.serviceOption(SessionV2.Service)
     const permissions = yield* Effect.serviceOption(Permission.Service)
+    // The user's choices about sites hold from the start: a trusted repository or an agent's own rules may refuse such a
+    // site, but not open it. An invalid config has no rules to hold, and says so where it is used.
+    if (Option.isSome(permissions))
+      yield* config.readGlobal().pipe(
+        Effect.flatMap((global) => permissions.value.settle(siteRules(global))),
+        Effect.catchCause((cause) => Effect.logWarning("could not read the site rules", { cause })),
+      )
     // A change to zero data retention, made here or by hand, reloads the idle instances, as a config update does, so
     // their providers, models and tools are built under the policy now in effect. A V2 session's drain sends through
     // @vectordevai/llm, which zero data retention cannot hold yet (F1), and a reload waits for it to finish, so while it
@@ -164,7 +181,12 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       // Vector Local's block is the owner's: their model servers' addresses, identities and the services they allowed.
       // So is Vector everywhere's: this computer's project folders and limits. A guest loads the app from this route
       // but cannot change it, so it gets the rest.
-      if (!(yield* RequestOwner.owner)) return omit(global, ["local", "everywhere"])
+      // Nor does it learn which sites the owner decided on in Vector's browser, those of imported sign-ins among them.
+      if (!(yield* RequestOwner.owner))
+        return {
+          ...omit(global, ["local", "everywhere"]),
+          ...(global.permission ? { permission: omit(global.permission, SITE_PERMISSIONS) } : {}),
+        }
       return global
     })
 
@@ -176,12 +198,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       const result = yield* config.updateGlobal(ctx.payload)
       // A choice about a site in Vector's browser holds from now on, also in a run that is already going: importing a
       // sign-in sets its site to ask, and nothing said before the import may answer for it.
-      if (Option.isSome(permissions))
-        yield* permissions.value.settle(
-          Permission.fromConfig(ctx.payload.permission ?? {}).filter(
-            (rule) => SITE_PERMISSIONS.includes(rule.permission) && rule.pattern !== "*",
-          ),
-        )
+      if (Option.isSome(permissions)) yield* permissions.value.settle(siteRules(ctx.payload))
       if (result.changed) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
       // An update that wrote nothing keeps the cached config, which may predate an edit made outside Vector.
       if (!result.changed) yield* config.invalidate()
