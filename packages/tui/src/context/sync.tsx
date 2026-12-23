@@ -130,6 +130,11 @@ export const {
       session_diff: {
         [sessionID: string]: SnapshotFileDiff[]
       }
+      // The memory entries Vector learned in a session, by the message it learned from: the user's request, or the
+      // reply whose plan card they answered. The engine does not keep the event, so this lasts as long as the TUI runs.
+      session_learned: {
+        [sessionID: string]: { [messageID: string]: string[] }
+      }
       todo: {
         [sessionID: string]: Todo[]
       }
@@ -168,6 +173,7 @@ export const {
       session_status: {},
       session_spend: {},
       session_diff: {},
+      session_learned: {},
       todo: {},
       message: {},
       part: {},
@@ -385,6 +391,18 @@ export const {
               previous.capUsd === event.properties.capUsd &&
               event.properties.steps > previous.steps)
           setStore("session_spend", event.properties.sessionID, reconcile({ ...event.properties, warned }))
+          break
+        }
+
+        case "memory.learned": {
+          const messageID = event.properties.messageID
+          if (!messageID || event.properties.entryIDs.length === 0) break
+          // The event stream can replay an event; each entry is kept once.
+          const known = store.session_learned[event.properties.sessionID]?.[messageID] ?? []
+          setStore("session_learned", event.properties.sessionID, (learned = {}) => ({
+            ...learned,
+            [messageID]: [...new Set([...known, ...event.properties.entryIDs])],
+          }))
           break
         }
 

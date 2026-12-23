@@ -149,7 +149,7 @@ const PAGE_DENY: { pattern: RegExp; guards: string }[] = [
   { pattern: /\bnow available\b|\bcoming soon\b|\bbeta\b|\bpreview\b/i, guards: "availability" },
   // Linear and Jira post no summary until `privateResult` exists (EV-23 (c)).
   { pattern: /\bIn Linear and Jira\b[^.]*\bsummar/i, guards: "EV-23 (c)" },
-  // The desktop page cannot write the settings yet, and older engines refuse a file with them (EV-21, Ruling on (a)).
+  // People set jobs up on the desktop page, never by hand: older engines refuse a file with the block (EV-21, Ruling on (a)).
   { pattern: /\bsettings file\b/i, guards: "EV-21 (a)" },
   // Owner rule: Vector has no projects.
   { pattern: /\bprojects?\b/i, guards: "no projects" },
@@ -512,8 +512,10 @@ describe("the owner's go-live guides", () => {
     // Tripwires: whoever changes either of these updates every guide's Before you start in the same change.
     expect(LAPTOP_ROUTE_WIRED).toBe(false)
     expect(Object.keys(OFFER_KEYS)).toEqual([])
-    const desktop = await read("packages/app/src/components/settings-v2/everywhere-model.ts")
-    const readOnly = desktop.includes("This page shows those settings and changes none of them.")
+    // The desktop page writes the settings once it offers the switch and the folder picker (00671daea); an engine
+    // from before the write path still shows it read-only, so the model's read-only wording stays for that case.
+    const desktop = await read("packages/app/src/components/settings-v2/everywhere.tsx")
+    const readOnly = !(desktop.includes("Allow this computer to take jobs") && desktop.includes("Allow this folder"))
     for (const platform of PLATFORMS) {
       const before = section(guide(platform), "Before you start")
       expect({
@@ -529,6 +531,18 @@ describe("the owner's go-live guides", () => {
       expect({ platform, gate: before.includes("Ruling on (a)") }).toEqual({ platform, gate: readOnly })
     }
     expect(page.includes('Rewrite "Set it up" when the write path lands.')).toBe(readOnly)
+    // Once it writes, the set-up step and every guide say where: the switch, then the folder under Allowed repositories.
+    const setup = text.slice(text.indexOf("Set it up"))
+    for (const needle of ["Settings → Vector everywhere", "Allow this computer to take jobs", "Allowed repositories"])
+      expect({ needle, named: setup.includes(needle) }).toEqual({ needle, named: true })
+    for (const platform of PLATFORMS)
+      expect({
+        platform,
+        steps: section(guide(platform), "Before you start").includes("Allow this computer to take jobs"),
+      }).toEqual({
+        platform,
+        steps: !readOnly,
+      })
     // Until EV-21 labels the desktop's GitHub calls, the runner's `github` guard declines every job under Vector Local,
     // and the page says exactly that; when the guard goes, the page says what Vector Local must allow.
     const guarded = (await read("packages/desktop/src/main/everywhere-runner.ts")).includes(

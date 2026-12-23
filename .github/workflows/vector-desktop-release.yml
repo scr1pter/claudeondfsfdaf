@@ -1137,6 +1137,8 @@ jobs:
         uses: ./.github/actions/setup-bun
         with:
           install-flags: --frozen-lockfile --ignore-scripts
+          # The executable cache can restore without bun.exe on ARM64 (as in windows-containment.yml).
+          no-cache: true
       - name: Restore the exact final ARM64 package proof by run, id and digest
         shell: pwsh
         env:

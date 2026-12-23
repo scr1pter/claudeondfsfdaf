@@ -52,6 +52,31 @@ describe("projectTrustSummary", () => {
     expect(toolsOnly.description).not.toContain("your language servers")
   })
 
+  test("a repository whose trust was withdrawn while work runs says it keeps its settings until that work ends", () => {
+    const summary = projectTrustSummary(
+      { ...status({ trusted: false, ignored: true, settings: true }), revoked: true },
+      "app",
+    )
+    expect(summary.state).toBe("untrusted")
+    expect(summary.canTrust).toBe(true)
+    expect(summary.description).toBe(
+      "app is no longer trusted. Vector stops using its own settings once the work running in it ends.",
+    )
+    const toolsOnly = projectTrustSummary(
+      { ...status({ trusted: false, ignored: true, settings: false }), revoked: true },
+      "app",
+    )
+    expect(toolsOnly.description).toContain(
+      "Once the work running in it ends, language servers and formatters stay off",
+    )
+    // Only the owner trusts it again.
+    const guest = projectTrustSummary(
+      { ...status({ trusted: false, ignored: true, settings: true, approvable: false }), revoked: true },
+      "app",
+    )
+    expect(guest.canTrust).toBe(false)
+  })
+
   test("a Vector everywhere job's checkout says Vector never trusts it, not that a host decides", () => {
     // The engine refuses every approval in <data>/everywhere-worktree, the owner's own included (Config.jobCheckout).
     for (const workspace of [

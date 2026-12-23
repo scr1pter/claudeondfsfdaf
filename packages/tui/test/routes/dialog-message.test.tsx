@@ -36,13 +36,10 @@ const user = {
 }
 const WORKFLOW = "Workflow runs cannot be reverted; resume them with the workflow tool."
 
-// A message's Revert never read the server's answer: a refused revert looked done and refilled the composer with the
-// message, ready to be sent again.
-test("a message's Revert refills the composer only once the server reverted, and shows a refusal", async () => {
-  await using tmp = await tmpdir()
+// Renders a message's actions against a fake server whose answers `route` gives, past the common ones.
+async function mount(route: (url: URL) => Response | undefined, events: string[]) {
+  const tmp = await tmpdir()
   await Bun.write(`${tmp.path}/kv.json`, "{}")
-  const events: string[] = []
-  const answer = { refuse: true }
   const calls = createFetch((url) => {
     if (url.pathname === `/session/${sessionID}`) return json(session)
     if (url.pathname === `/session/${sessionID}/message`)
@@ -53,10 +50,7 @@ test("a message's Revert refills the composer only once the server reverted, and
         },
       ])
     if (url.pathname === `/session/${sessionID}/todo` || url.pathname === `/session/${sessionID}/diff`) return json([])
-    if (url.pathname !== `/session/${sessionID}/revert`) return undefined
-    events.push("revert")
-    if (answer.refuse) return json({ _tag: "ConflictError", resource: "workflow", message: WORKFLOW }, { status: 409 })
-    return json(session)
+    return route(url)
   })
   const sync: { current?: ReturnType<typeof useSync> } = {}
 
@@ -127,20 +121,58 @@ test("a message's Revert refills the composer only once the server reverted, and
       await Bun.sleep(10)
     }
   }
-  try {
-    await until(() => sync.current?.status === "complete", "sync")
-    await sync.current!.session.sync(sessionID)
-    await until(() => app.captureCharFrame().includes("Revert"), "the Revert option")
-
-    app.mockInput.pressEnter()
-    await until(() => app.captureCharFrame().includes("Workflow runs cannot be reverted"), "the refusal toast")
-    expect(events).toEqual(["revert"])
-
-    answer.refuse = false
-    app.mockInput.pressEnter()
-    await until(() => events.length === 3, "the second revert")
-    expect(events).toEqual(["revert", "revert", "prompt fix the bug"])
-  } finally {
-    app.renderer.destroy()
+  return {
+    app,
+    sync,
+    until,
+    async [Symbol.asyncDispose]() {
+      app.renderer.destroy()
+      await tmp[Symbol.asyncDispose]()
+    },
   }
+}
+
+// A message's Revert never read the server's answer: a refused revert looked done and refilled the composer with the
+// message, ready to be sent again.
+test("a message's Revert refills the composer only once the server reverted, and shows a refusal", async () => {
+  const events: string[] = []
+  const answer = { refuse: true }
+  await using view = await mount((url) => {
+    if (url.pathname !== `/session/${sessionID}/revert`) return undefined
+    events.push("revert")
+    if (answer.refuse) return json({ _tag: "ConflictError", resource: "workflow", message: WORKFLOW }, { status: 409 })
+    return json(session)
+  }, events)
+  await view.until(() => view.sync.current?.status === "complete", "sync")
+  await view.sync.current!.session.sync(sessionID)
+  await view.until(() => view.app.captureCharFrame().includes("Revert"), "the Revert option")
+
+  view.app.mockInput.pressEnter()
+  await view.until(() => view.app.captureCharFrame().includes("Workflow runs cannot be reverted"), "the refusal toast")
+  expect(events).toEqual(["revert"])
+
+  answer.refuse = false
+  view.app.mockInput.pressEnter()
+  await view.until(() => events.length === 3, "the second revert")
+  expect(events).toEqual(["revert", "revert", "prompt fix the bug"])
+})
+
+// Undo restores files from snapshots, which Vector takes only in a git folder: elsewhere Revert said it undid file
+// changes it could not undo.
+test("Revert says it restores messages only when the project is not a git folder", async () => {
+  await using view = await mount((url) => {
+    if (url.pathname === "/project/current") return json({ id: "proj_test" })
+    return undefined
+  }, [])
+  await view.until(() => view.app.captureCharFrame().includes("file undo needs a git folder"), "the messages-only note")
+  expect(view.app.captureCharFrame()).not.toContain("undo messages and file changes")
+})
+
+test("Revert says it undoes file changes in a git folder", async () => {
+  await using view = await mount((url) => {
+    if (url.pathname === "/project/current") return json({ id: "proj_test", vcs: "git" })
+    return undefined
+  }, [])
+  await view.until(() => view.app.captureCharFrame().includes("undo messages and file changes"), "the file undo note")
+  expect(view.app.captureCharFrame()).not.toContain("file undo needs a git folder")
 })

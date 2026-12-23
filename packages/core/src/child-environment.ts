@@ -34,7 +34,7 @@ export const AGENT_MARKER = "VECTOR_AGENT_SESSION"
 
 // What untrusted children inherit from Vector itself, set by the process that resolved Vector Local. Nothing is added
 // until a process says so, so a process that runs no agents passes its environment through unchanged.
-const inherited: { local?: LocalMode.Web; agent: boolean } = { agent: false }
+const inherited: { local?: LocalMode.Web; agent: boolean; zdr: boolean } = { agent: false, zdr: false }
 
 // The configured names the Actions filter has said it withheld, so each is reported once per process.
 const reported = new Set<string>()
@@ -62,8 +62,9 @@ const reported = new Set<string>()
  *
  * Once a process has called `inherit`, its children also get the Vector Local
  * floor (VECTOR_LOCAL=1 and a Web access at least as strict, so a nested
- * vector keeps Local on whatever config it reads) and the agent marker. A
- * source environment cannot lower either.
+ * vector keeps Local on whatever config it reads) and the agent marker, and
+ * once it has called `inheritZdr`, VECTOR_ZDR=1 while zero data retention is
+ * on. A source environment cannot lower any of them.
  */
 export function untrustedChildEnvironment(...sources: Array<NodeJS.ProcessEnv | undefined>): Record<string, string> {
   const list = sources.length
@@ -97,6 +98,15 @@ export function inherit(input: {
   if (input.agent !== undefined) inherited.agent = input.agent
 }
 
+/**
+ * Sets whether this process's untrusted children inherit zero data retention: VECTOR_ZDR=1, which a nested vector
+ * reads as on whatever config it reads. The engine calls it whenever the policy in effect changes (engine
+ * zdr/state.ts).
+ */
+export function inheritZdr(enabled: boolean) {
+  inherited.zdr = enabled
+}
+
 function floor(environment: ReadonlyArray<readonly [string, string]>) {
   const value = (name: string) => environment.find(([key]) => key.toUpperCase() === name)?.[1]
   const web = inherited.local
@@ -109,6 +119,7 @@ function floor(environment: ReadonlyArray<readonly [string, string]>) {
     ...(inherited.agent ? { [AGENT_MARKER]: value(AGENT_MARKER) || "1" } : {}),
     ...(strictest === undefined ? {} : { VECTOR_LOCAL: "1" }),
     ...(strictest === undefined || strictest === "ask" ? {} : { VECTOR_LOCAL_WEB: strictest }),
+    ...(inherited.zdr ? { VECTOR_ZDR: "1" } : {}),
   }
 }
 

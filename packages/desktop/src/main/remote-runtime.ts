@@ -116,6 +116,8 @@ export function startRemote(input: {
     log: input.log,
   })
   state.stopAccount = onVectorAccountChanged((status) => {
+    // Another account's or a signed-out computer's runner keeps no job, receipt or summary from the last account.
+    void jobs.accountChanged(status.authenticated)
     if (status.authenticated) void link.refresh()
     else link.signedOut()
   })

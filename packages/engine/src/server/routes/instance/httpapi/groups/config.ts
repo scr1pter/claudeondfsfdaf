@@ -22,6 +22,9 @@ export const TrustStatus = Schema.Struct({
   // Whether the client asking may approve trust. Only the server's owner may; an invited guest reads the status, but
   // its approval is refused, so the app tells the guest that the host decides instead of asking.
   approvable: Schema.Boolean,
+  // Whether the folder still runs the settings it loaded trusted, though their approval was withdrawn. It ignores them
+  // once it reloads, after the work running in it ends. Optional because older servers do not send it.
+  revoked: Schema.optional(Schema.Boolean),
 }).annotate({ identifier: "ProjectTrustStatus" })
 
 /** A held prompt file and its fingerprint now, none for a file that is gone. An approval names these back. */
@@ -118,6 +121,18 @@ export const ConfigApi = HttpApi.make("config")
             summary: "Trust project",
             description:
               "Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
+          }),
+        ),
+        HttpApiEndpoint.post("revokeTrust", `${root}/trust/revoke`, {
+          query: WorkspaceRoutingQuery,
+          success: described(TrustStatus, "Project trust status after revoking"),
+          error: HttpApiError.Forbidden,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "config.trust.revoke",
+            summary: "Stop trusting project",
+            description:
+              "Withdraw the approval of the project's config and .vector content, so Vector ignores them again. Every loaded folder of the project that runs them reloads once no work runs in it, and until then its status reports them as revoked. Owner only.",
           }),
         ),
         HttpApiEndpoint.get("promptTrust", `${root}/prompt-trust`, {
