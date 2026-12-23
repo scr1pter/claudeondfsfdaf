@@ -114,6 +114,45 @@ test("a dialog leaves focus alone when its control stays, or when something else
   expect(document.activeElement).toBe(keep)
 })
 
+test("an open list keeps the focus when the option that had it leaves; the dialog takes it once the list is gone", async () => {
+  const { content } = await open()
+  const list = document.createElement("ul")
+  list.setAttribute("role", "listbox")
+  list.tabIndex = -1
+  const options = [document.createElement("li"), document.createElement("li")]
+  for (const option of options) option.tabIndex = -1
+  list.append(...options)
+  content.append(list)
+  options[0]!.focus()
+  options[0]!.blur()
+  options[0]!.remove()
+  await settle()
+  expect(document.activeElement).toBe(list)
+
+  options[1]!.focus()
+  options[1]!.blur()
+  list.remove()
+  await settle()
+  expect(document.activeElement).toBe(content)
+})
+
+test("a dialog takes the focus from an option that leaves a list which cannot hold it", async () => {
+  const { content } = await open()
+  const list = document.createElement("ul")
+  list.setAttribute("role", "listbox")
+  // A browser refuses the focus to an element without a tab index; happy-dom gives it to any.
+  list.focus = () => undefined
+  const option = document.createElement("li")
+  option.tabIndex = -1
+  list.append(option)
+  content.append(list)
+  option.focus()
+  option.blur()
+  option.remove()
+  await settle()
+  expect(document.activeElement).toBe(content)
+})
+
 const Place = solid.createContext("the app")
 
 /** The dialogs of the app's frame, outside every page, and of a page with a context of its own. */

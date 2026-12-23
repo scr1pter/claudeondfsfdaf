@@ -98,17 +98,21 @@ function init() {
     // A focused control can leave the page while its dialog stays, such as Disconnect with its provider's row. The
     // browser blurs it first, Kobalte's focus trap focuses it again in that same event, and Chromium then sends every
     // key to the removed control: nothing on the page hears Escape or Tab. The dialog takes the focus instead, after
-    // the restore timers a closing menu queues, and only if nothing else took it.
+    // the restore timers a closing menu queues, and only if nothing else took it. An option can leave an open list the
+    // same way, and then the list takes it: with the focus inside, its close hands it back to the list's button.
     const onFocusOut = (event: FocusEvent) => {
       const left = event.target
       if (!(left instanceof Element)) return
       const dialog = left.closest<HTMLElement>("[data-dialog-layer] [role='dialog']")
       if (!dialog) return
+      const list = left.closest<HTMLElement>("[role='listbox'], [role='menu']")
       setTimeout(() => {
-        if (left.isConnected || !dialog.isConnected) return
-        const active = document.activeElement
-        if (active && active !== document.body) return
-        dialog.focus({ preventScroll: true })
+        if (left.isConnected) return
+        for (const next of [list, dialog]) {
+          const active = document.activeElement
+          if (active && active !== document.body) return
+          if (next?.isConnected) next.focus({ preventScroll: true })
+        }
       }, 0)
     }
 
