@@ -18,7 +18,6 @@ import { settingsPlaybooks } from "./settings-playbooks"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { palette } from "./palette"
-import { settingsGeneral } from "./settings-general"
 import { artifacts } from "./artifacts"
 
 export const signature = {
@@ -39,7 +38,6 @@ export const signature = {
   ...tasks,
   ...hands,
   ...palette,
-  ...settingsGeneral,
   ...research,
   ...newSession,
   ...artifacts,
