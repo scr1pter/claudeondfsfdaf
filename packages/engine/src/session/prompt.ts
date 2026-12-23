@@ -43,6 +43,7 @@ import { ComputerScale } from "@/computer/scale"
 import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
+import { Hands } from "@vectordevai/schema/hands"
 import { assertExternalDirectoryEffect, readPatterns } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
@@ -150,6 +151,13 @@ globalThis.AI_SDK_LOG_WARNINGS = false
 const decodeMessageInfo = Schema.decodeUnknownExit(SessionV1.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(SessionV1.Part)
 const isComputerMention = Schema.is(Computer.MentionMarker)
+
+// Sent only with a message that carries the Hands marker while the tool is offered. Without it a model reads the
+// general preference for other tools and may answer with a shell command. It grants nothing.
+// Tagged as computer policy so that a fork, which has no computer tool, leaves it out (session/fork.ts).
+const COMPUTER_REQUESTED = `<computer_policy>
+The user asked for this to be done on their computer with ${Hands.NAME}: do it with the computer tool, even where another tool could. Start by looking at the screen. This is not permission: every app, risky action and question asks as before, and a denial stands.
+</computer_policy>`
 const MAX_MCP_RESOURCE_BLOB_BYTES = 10 * 1024 * 1024
 // Sessions whose instruction files are kept between requests; an evicted session reads its files again.
 const MAX_INSTRUCTION_SNAPSHOTS = 256
@@ -3552,12 +3560,11 @@ const layer = Layer.effect(
             ...sessionSystem(env.session, instructions, mcpInstructions, skills, lastUser.executionMode),
           ]
           const format = lastUser.format ?? { type: "text" as const }
-          if (
-            !offered.includes("computer") &&
-            lastUserMsg?.parts.some(
-              (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),
-            )
-          ) {
+          const computerRequested = lastUserMsg?.parts.some(
+            (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),
+          )
+          if (computerRequested && offered.includes("computer")) system.push(COMPUTER_REQUESTED)
+          if (computerRequested && !offered.includes("computer")) {
             const reason = computerReason ?? (yield* computer.unavailable()) ?? "disabled"
             system.push(`Explain in one sentence: ${ComputerAvailability.message(reason)}`)
           }
@@ -3640,9 +3647,7 @@ const layer = Layer.effect(
             permission: warm?.permission ?? rules,
             sessionID,
             parentSessionID: session.parentID,
-            computerRequested: lastUserMsg?.parts.some(
-              (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),
-            ),
+            computerRequested,
             stableSystem: warm ? warm.stableSystem : env.stable,
             system: warm?.system ?? system,
             messages: [
