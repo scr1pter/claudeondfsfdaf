@@ -511,20 +511,79 @@ test.describe("the Help drawer", () => {
     const alert = help(page).getByRole("alert")
     await expect(alert).toContainText("Your question was not sent. Vector could not check whether zero data retention is on")
     await expect(field(page)).toHaveValue("Where is Settings?")
-    // The engine cannot say whether it has zero data retention, or cannot be reached at all: the same.
-    for (const fail of [(route: Route) => route.fulfill({ status: 500, json: {}, headers: CORS }), (route: Route) => route.abort()]) {
-      await page.route(/\/experimental\/capabilities(?:\?|$)/, (route) => (engine.fails ? fail(route) : route.fallback()))
-      const failed = page.waitForRequest(/\/experimental\/capabilities(?:\?|$)/)
-      await page.keyboard.press("Enter")
-      await failed
-      await expect(alert).toContainText("Your question was not sent.")
-      await expect(field(page)).toHaveValue("Where is Settings?")
-    }
     expect(asked).toHaveLength(0)
     engine.fails = false
     await page.keyboard.press("Enter")
     await expect(help(page).getByRole("log")).toContainText("Answer 1")
     await expect(alert).toHaveCount(0)
+    expect(asked).toHaveLength(1)
+  })
+
+  // The flags say whether the engine has zero data retention at all; the app reads them for itself as it starts, so they
+  // change here once it runs.
+  const FLAGS_URL = /\/experimental\/capabilities(?:\?|$)/
+  const flagsAnswer = (page: Page, answer: Parameters<Route["fulfill"]>[0] | "none") =>
+    page.route(FLAGS_URL, (route) =>
+      answer === "none" ? route.abort() : route.fulfill({ contentType: "application/json", headers: CORS, ...answer }),
+    )
+  const enter = async (page: Page) => {
+    const read = page.waitForRequest(FLAGS_URL)
+    await page.keyboard.press("Enter")
+    await read
+  }
+
+  test("nothing is sent when the engine's answer does not say what it has", async ({ page }) => {
+    const asked = await noteQuestions(page)
+    await open(page)
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    const alert = help(page).getByRole("alert")
+    for (const answer of [
+      { status: 200, body: "" },
+      { status: 204 },
+      { json: {} },
+      { json: null },
+      { json: ["zeroDataRetention"] },
+      { json: "ok" },
+      { json: { zeroDataRetention: "no" } },
+      { status: 500, json: { zeroDataRetention: false } },
+      "none" as const,
+    ]) {
+      await flagsAnswer(page, answer)
+      await enter(page)
+      await expect(alert, JSON.stringify(answer)).toContainText("Your question was not sent.")
+      await expect(field(page)).toHaveValue("Where is Settings?")
+      expect(asked, JSON.stringify(answer)).toHaveLength(0)
+    }
+    // Flags without it: an engine from before zero data retention.
+    await flagsAnswer(page, { json: { workflows: true } })
+    await enter(page)
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("a missing flags route is an old engine only when the zero data retention route is missing too", async ({
+    page,
+  }) => {
+    const engine: { answer: Parameters<Route["fulfill"]>[0] } = { answer: { json: status(true) } }
+    const asked = await noteQuestions(page)
+    await open(page, { zdr: (route) => route.fulfill({ headers: CORS, ...engine.answer }) })
+    await flagsAnswer(page, { status: 404, json: { error: "Not found" } })
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await enter(page)
+    const alert = help(page).getByRole("alert")
+    await expect(alert).toContainText("off while zero data retention is on")
+    for (const answer of [{ json: {} }, { status: 500, json: {} }, { json: status(false) }]) {
+      engine.answer = answer
+      await enter(page)
+      await expect(alert, JSON.stringify(answer)).toContainText("Your question was not sent.")
+      await expect(field(page)).toHaveValue("Where is Settings?")
+    }
+    expect(asked).toHaveLength(0)
+    engine.answer = { status: 404, json: { error: "Not found" } }
+    await enter(page)
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
     expect(asked).toHaveLength(1)
   })
 
