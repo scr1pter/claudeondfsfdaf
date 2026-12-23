@@ -9,6 +9,7 @@ import { usePlatform } from "./platform"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
+import { updatedDraft } from "./draft-tab"
 import { createTabMemory } from "./tab-memory"
 
 export type SessionTab = {
@@ -197,12 +198,15 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         void startTransition(() => {
           setStore(
             (tab) => tab.type === "draft" && tab.draftID === draftID,
-            produce((tab) => Object.assign(tab, draft)),
+            produce((tab) => tab.type === "draft" && Object.assign(tab, updatedDraft({ ...tab }, draft))),
           )
         })
       },
       /** The session a draft became under another page in this run, while that session is there. */
-      promotedTo: (draftID: string | undefined) => (draftID ? promoted.get(draftID) : undefined),
+      sentTo: (draftID: string | undefined) => {
+        const session = draftID ? promoted.get(draftID) : undefined
+        return session && tabHref(session)
+      },
       promoteDraft(draftID: string, session: Omit<SessionTab, "type">) {
         // Keep the replacement and navigation atomic so /new-session never renders
         // after its backing draft tab has been removed from the store.

@@ -32,6 +32,16 @@ export async function pushState(page: Page, state: Computer.ComputerState) {
   }, state)
 }
 
+/** The banner's fix button or a notification, as desktop main passes it on to Vector's window. */
+export async function requestSetup(page: Page, request: Computer.SetupRequest) {
+  await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)
+  await page.evaluate((next) => {
+    const control = (window as ComputerTestWindow).__vectorE2E?.computerControl
+    if (!control) throw new Error("The computer fixture was not installed before navigation")
+    control.requestSetup(next)
+  }, request)
+}
+
 /** Synthetic native readiness; Playwright input must never count as real Windows calibration. */
 export async function pushInputSetup(page: Page, status: Computer.InputSetupStatus) {
   await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)

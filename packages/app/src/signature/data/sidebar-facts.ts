@@ -8,6 +8,8 @@ import { signatureSample } from "./sample"
 export type SidebarFacts = {
   /** The next automation run as the row shows it, for example "2:00". */
   automationsNext?: string
+  /** There are automations and every one of them is paused: the row says so in place of a time. */
+  automationsPaused?: boolean
   oncall?: {
     needs: number
     working: number

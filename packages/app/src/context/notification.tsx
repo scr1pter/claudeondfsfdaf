@@ -347,7 +347,8 @@ function createServerNotificationState(input: {
       if (!session) return
       if (!sessionNotificationAllowed(sessionID, session)) return
 
-      if (settings.sounds.agentEnabled()) {
+      // A second copy of the app hears the same events: only the main window makes a sound.
+      if (!platform.surface && settings.sounds.agentEnabled()) {
         void playSoundById(settings.sounds.agent())
       }
 
@@ -402,7 +403,7 @@ function createServerNotificationState(input: {
       if (meta.disposed) return
       if (!sessionNotificationAllowed(sessionID, session)) return
 
-      if (settings.sounds.errorsEnabled()) {
+      if (!platform.surface && settings.sounds.errorsEnabled()) {
         void playSoundById(settings.sounds.errors())
       }
 

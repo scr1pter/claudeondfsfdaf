@@ -158,14 +158,14 @@ export function slashRows(input: {
   return GROUPS.flatMap((group) => rows.filter((row) => row.group === group))
 }
 
-const hasWord = (text: string | undefined, query: string) =>
+export const hasWord = (text: string | undefined, query: string) =>
   text
     ?.toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .some((word) => word.startsWith(query)) === true
 
 /** How well a row matches: 0 its name, 1 the start of it, 2 inside it, 3 a word of its description. */
-function match(row: SlashRow, query: string) {
+export function matchSlash(row: SlashRow, query: string) {
   if (row.group === "more") {
     if (row.title.toLowerCase().startsWith(query)) return 1
     if (hasWord(row.title, query)) return 2
@@ -190,7 +190,7 @@ export function rankSlash(rows: readonly SlashRow[], query: string): SlashRow[] 
   const typed = query.trim().toLowerCase()
   if (!typed) return rows.filter((row) => row.group !== "more")
   const matches = rows.flatMap((row) => {
-    const rank = match(row, typed)
+    const rank = matchSlash(row, typed)
     return rank === undefined ? [] : [{ row, rank }]
   })
   return GROUPS.map((group) => matches.filter((item) => item.row.group === group).sort((a, b) => a.rank - b.rank))
