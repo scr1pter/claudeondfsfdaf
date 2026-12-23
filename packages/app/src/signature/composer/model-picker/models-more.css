@@ -167,19 +167,19 @@ html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"] [data
 html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"] [data-slot="name"] {
   font-weight: 500;
 }
+/* What stands in the head never runs under the section's switch. */
+html[data-shell="signature"]
+  [data-vxs-models="manage"]
+  [data-slot="head"]:has(> [data-slot="switch"])
+  [data-slot="space"] {
+  min-width: 32px;
+}
 html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="count"], [data-slot="off"]) {
+  flex: none; /* a long name gives way instead */
   color: var(--vxs-text-2);
   font: 400 11px/14px var(--vxs-font-ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="count"] {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="off"] {
-  flex: none;
 }
 html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="chevron"] {
   display: grid;

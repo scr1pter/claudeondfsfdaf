@@ -318,6 +318,29 @@ test("flag on: two providers of one's own stand apart too, each with its name an
   await expect(headOf(custom)).toContainText("3 of 5 in the picker")
 })
 
+test("flag on: a section's head keeps its shape: a long name gives way, and its own switch keeps it lit", async ({
+  page,
+}) => {
+  const long = "The model gateway of the computing department of the northern research institute and its partners"
+  const free = { cost: { input: 0, output: 0, cache: { read: 0, write: 0 } } }
+  await open(page, { extra: [provider("google", long, "env", [item("north-one", "north-one", free)])] })
+  const dialog = await openManage(page)
+  const group = groupOf(dialog, long)
+  const all = dialog.getByRole("switch", { name: `${long}: show all in the picker` })
+  const name = headOf(group).locator('[data-slot="name"]')
+  expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+  await expect(name).toHaveAttribute("title", long)
+  const count = headOf(group).locator('[data-slot="count"]')
+  expect(await count.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false)
+  await expect(headOf(group)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+  await group.locator('[data-slot="switch"][data-all]').hover()
+  await expect(headOf(group)).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+  expect((await rect(count)).right).toBeLessThanOrEqual((await rect(all.locator(".."))).left)
+  await expect(headOf(group)).toHaveCSS("border-bottom-left-radius", "9px")
+  await headOf(group).click()
+  await expect(headOf(group)).toHaveCSS("border-bottom-left-radius", "0px")
+})
+
 test("flag on: a section's switch turns a long list in one go", async ({ page }) => {
   const long = provider(
     "openai",

@@ -305,7 +305,9 @@ export function SignatureManageModels() {
                     <span data-slot="glyph" aria-hidden="true">
                       <VxsIcon name="generic-provider" size={16} />
                     </span>
-                    <span data-slot="name">{label(group())}</span>
+                    <span data-slot="name" title={group().provider}>
+                      {label(group())}
+                    </span>
                     <span data-slot="count">{count(group().listed)}</span>
                     <span data-slot="space" />
                     <Show when={group().items.every(isOff)}>
