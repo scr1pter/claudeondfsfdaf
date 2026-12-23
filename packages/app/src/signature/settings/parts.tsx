@@ -117,6 +117,8 @@ export type SettingsControlName =
   | { "aria-label": string; "aria-labelledby"?: undefined; "aria-describedby"?: string }
 
 type RowContent = {
+  /** What tests find the row by (`data-vxs-setting`), for example "general.follow-up". */
+  name?: string
   title: JSX.Element
   description?: JSX.Element
   /** The control, or a function that takes the row's label and returns the control. */
@@ -156,7 +158,7 @@ function useRow(props: RowContent) {
 export function SettingsRow(props: RowContent) {
   const row = useRow(props)
   return (
-    <div data-vxs-settings="row">
+    <div data-vxs-settings="row" data-vxs-setting={props.name ?? ""}>
       {row.text()}
       <div data-part="control">{row.control()}</div>
     </div>
@@ -307,7 +309,12 @@ export function SettingsCardRow(
 ) {
   const row = useRow(props)
   return (
-    <div data-vxs-settings="card-row" data-height={props.height ?? 48} role="listitem">
+    <div
+      data-vxs-settings="card-row"
+      data-vxs-setting={props.name ?? ""}
+      data-height={props.height ?? 48}
+      role="listitem"
+    >
       <Show when={props.glyph}>
         {(glyph) => {
           const name = () => glyph() as unknown

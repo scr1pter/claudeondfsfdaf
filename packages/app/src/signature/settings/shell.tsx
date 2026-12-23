@@ -8,6 +8,7 @@ import { Dynamic } from "solid-js/web"
 import { useFrameContext } from "../frame/frame-context"
 import { settingsPages } from "../registry/load.glob"
 import { parsePlacePath, placeHref } from "../registry/places"
+import { visibleSettingsPages } from "../registry/settings-pages"
 import { canBack, historyBack } from "../sidebar/top/history"
 import { SettingsNav } from "./nav"
 import { SettingsPage } from "./parts"
@@ -37,11 +38,13 @@ export function SettingsShell(props: { rest: string }) {
   const location = useLocation()
   const hairline = createScrolledHairline()
   const target = () => parseSettingsRest(props.rest)
-  // An address with a page that does not exist, or that this build does not have yet, opens General.
+  // An address with a page that does not exist, that this build does not have yet or that this person does not have,
+  // opens General. Zero data retention opens anyway: the page says itself why the engine does not have it.
   const page = () => {
     const id = target().page
-    const known = import.meta.env.DEV && settingsCatalogue.some((entry) => entry.id === id)
-    return settingsPages.get(id) || known ? id : "general"
+    const def = settingsPages.get(id)
+    if (def) return id === "zdr" || visibleSettingsPages([def], ctx).length ? id : "general"
+    return import.meta.env.DEV && settingsCatalogue.some((entry) => entry.id === id) ? id : "general"
   }
   const definition = () => settingsPages.get(page())
   const row = () => {

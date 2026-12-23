@@ -101,6 +101,7 @@ import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { createComposerMode, createEffort, createSendState, createSpeed } from "./prompt-input/chip-state"
 import { useSignature } from "@/signature/flag"
+import { openDoor } from "@/signature/frame/doors"
 import { sessionPermissionRequest } from "@/pages/session/composer/session-request-tree"
 import { SignatureComposerBox } from "@/signature/composer/box"
 import {
@@ -731,10 +732,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!key && !sync().data.provider_loaded) return undefined
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
-  const openZdrSettings = async () => {
-    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-    void dialog.show(() => <DialogSettings section="zdr" />)
-  }
+  const openZdrSettings = () =>
+    openDoor("settings", { rest: "zdr" }, async () => {
+      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+      void dialog.show(() => <DialogSettings section="zdr" />)
+    })
   const useZdrModel = (model: { providerID: string; modelID: string }) =>
     props.controls.model.selection.set({ providerID: model.providerID, modelID: model.modelID })
   // Where the engine says the selected model's requests go: on a server someone hosts (this computer, the user's network
@@ -1702,7 +1704,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           refusal: (model) => refusalOf(status, zdrSticky(), model ?? selectedKey()),
           ready: (model) => readyNow(status, model ?? selectedKey()),
           use: useZdrModel,
-          settings: () => void openZdrSettings(),
+          settings: () => openZdrSettings(),
         }
       },
       confirmFreeModelTraining: (model) => {
@@ -2572,7 +2574,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => void openZdrSettings()}
+                      onOpen={() => openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -3002,7 +3004,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => void openZdrSettings()}
+                          onOpen={() => openZdrSettings()}
                         />
                       </Show>
                     </Show>
@@ -3019,7 +3021,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             message={message()}
             ready={readyNow(zdr.status(), selectedKey())}
             onUse={useZdrModel}
-            onSettings={() => void openZdrSettings()}
+            onSettings={() => openZdrSettings()}
           />
         )}
       </Show>
