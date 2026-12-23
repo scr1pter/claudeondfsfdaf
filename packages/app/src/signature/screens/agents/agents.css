@@ -358,6 +358,14 @@ html[data-shell="signature"] [data-vxs-agents="root"] :is([data-vxs-agents="card
   visibility: hidden;
 }
 
+/* What a dialog about one agent found, or what an action in it answered. Dialogs are outside the screen's root. */
+html[data-shell="signature"] [data-vxs-agents="finding"] {
+  margin: 0;
+  min-height: 16px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
 /* Board. */
 html[data-shell="signature"] [data-vxs-agents="root"] [data-slot="board"] {
   margin-top: 16px;

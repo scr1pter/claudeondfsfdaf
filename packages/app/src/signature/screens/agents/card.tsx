@@ -86,7 +86,13 @@ export function AgentCard(props: Props) {
       <Show when={props.agent.previewUrl}>
         {(url) => (
           <span data-slot="preview">
-            <span>{props.words.t("vxs.agents.preview", { url: url().replace(/^https?:\/\//, "").replace(/\/$/, "") })}</span>
+            <span>
+              {props.words.t("vxs.agents.preview", {
+                url: url()
+                  .replace(/^https?:\/\//, "")
+                  .replace(/\/$/, ""),
+              })}
+            </span>
           </span>
         )}
       </Show>

@@ -32,6 +32,7 @@ import { AgentComposer } from "./composer"
 import type { AgentRecord, InstalledAgentHost } from "./host"
 import { agentStatus, hasContext } from "./model"
 import { ChangesPane, DetailsPane } from "./panes"
+import { Problem } from "./parts"
 import { AgentTranscript } from "./transcript"
 
 const PreviewPanel = lazy(() =>
@@ -46,6 +47,15 @@ type Layout = { pane: Pane | undefined; last: Pane; terminal: boolean; files: bo
  * repository; the branch, the files, the terminal and the browser read the agent's copy of it.
  */
 export function AgentSession(props: { record: AgentRecord; host: InstalledAgentHost }) {
+  // The desktop computes the edits only when a workspace is read: not when its agent stops or fails, nor in its list.
+  createEffect(
+    on(
+      () => props.host.running(props.record),
+      (running, before) => {
+        if (!running || before === undefined) void props.host.read(props.record.id)
+      },
+    ),
+  )
   return (
     <SDKProvider directory={() => props.record.sourcePath}>
       <DirectoryDataProvider directory={() => props.record.sourcePath} server={() => props.host.server()}>
@@ -184,14 +194,17 @@ function Stage(props: {
     />
   )
   const composer = () => (
-    <Show when={props.record.mergeState === "none"}>
-      <Show
-        when={props.host.unavailable(props.record)}
-        fallback={<AgentComposer record={props.record} host={props.host} name={copy().label} />}
-      >
-        {(notice) => <div data-vxs-agent="composer">{notice()}</div>}
+    <>
+      <Problem text={props.host.problem(props.record.id)} />
+      <Show when={props.record.mergeState === "none"}>
+        <Show
+          when={props.host.unavailable(props.record)}
+          fallback={<AgentComposer record={props.record} host={props.host} name={copy().label} />}
+        >
+          {(notice) => <div data-vxs-agent="composer">{notice()}</div>}
+        </Show>
       </Show>
-    </Show>
+    </>
   )
 
   return (

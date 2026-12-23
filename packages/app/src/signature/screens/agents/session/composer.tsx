@@ -18,6 +18,7 @@ import { pickAttachmentFiles } from "@/components/prompt-input/files"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
+import { useSDK } from "@/context/sdk"
 import { useServerSync } from "@/context/server-sync"
 import { externalRuntimeModelName, externalRuntimeModelState } from "@/features/agents/external-runtime-models"
 import type { ExternalRuntime } from "@/features/agents/external-runtimes"
@@ -35,6 +36,7 @@ export function AgentComposer(props: { record: AgentRecord; host: InstalledAgent
   const language = useLanguage()
   const platform = usePlatform()
   const command = useCommand()
+  const sdk = useSDK()
   const [field, setField] = createSignal<HTMLTextAreaElement>()
   const value = () => props.host.draft(props.record.id)
   const running = () => props.host.running(props.record)
@@ -53,7 +55,24 @@ export function AgentComposer(props: { record: AgentRecord; host: InstalledAgent
     })
   }
 
-  // The agent reads files by path. One from the open repository is named as the agent's own copy of it.
+  // Every agent can read its own folder. Whether it may read outside it is up to its own sandbox or permissions, and a
+  // run without a screen can't ask, so only a file that is in the folder with the same content is named.
+  const inCopy = async (file: File, path: string) => {
+    const own = relativeTo(props.record.isolatedPath, path)
+    if (own !== path) return own
+    const relative = relativeTo(props.record.sourcePath, path)
+    if (relative === path) return undefined
+    const copy = await sdk()
+      .client.file.read({ path: relative })
+      .then(
+        (answer) => answer.data,
+        () => undefined,
+      )
+    // A missing file reads as an empty one.
+    if (!copy?.content) return undefined
+    return (await sameContent(file, copy)) ? relative : undefined
+  }
+
   const attach = () => {
     const pathOf = platform.getPathForFile
     if (!platform.openAttachmentPickerDialog || !pathOf)
@@ -67,7 +86,12 @@ export function AgentComposer(props: { record: AgentRecord; host: InstalledAgent
       fallback: () => {},
       onFile: async (file) => {
         const path = pathOf(file)
-        if (path) append(relativeTo(props.record.sourcePath, path), "\n")
+        const named = path && (await inCopy(file, path))
+        if (named) return append(named, "\n")
+        showToast({
+          title: language.t("vxs.agentSession.attach.missing", { file: file.name }),
+          description: language.t("vxs.agentSession.attach.missing.detail", { name: props.name }),
+        })
       },
       onError: (error) =>
         showToast({
@@ -181,6 +205,15 @@ function relativeTo(root: string, path: string) {
   const base = root.replace(/[\\/]+$/, "")
   if (!path.startsWith(base) || !/^[\\/]/.test(path.slice(base.length))) return path
   return path.slice(base.length + 1)
+}
+
+/** Line endings aside: Git may write them differently in the copy. */
+async function sameContent(file: File, copy: { type: "text" | "binary"; content: string }) {
+  if (copy.type === "text")
+    return (await file.text()).replaceAll("\r\n", "\n") === copy.content.replaceAll("\r\n", "\n")
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const held = atob(copy.content)
+  return held.length === bytes.length && bytes.every((byte, index) => byte === held.charCodeAt(index))
 }
 
 /** One dictation at a time; the button stops the one that is on. */

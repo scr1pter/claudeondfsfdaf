@@ -11,7 +11,7 @@ import type { ExternalRuntime } from "@/features/agents/external-runtimes"
 import { NativeDirectoryReview } from "@/features/connect/directory-review"
 import type { AgentRecord, InstalledAgentHost } from "./host"
 import { hasContext } from "./model"
-import { RowArrow } from "./parts"
+import { Problem, RowArrow } from "./parts"
 
 function PaneHead(props: { title: string; onClose: () => void }) {
   const language = useLanguage()
@@ -101,6 +101,8 @@ export function ChangesPane(props: {
         </Show>
         <div data-slot="review">{props.host.review(() => props.record)}</div>
       </div>
+      {/* Where the pane covers the message box, the reason shows here instead. */}
+      <Problem text={props.host.problem(props.record.id)} />
       <footer data-slot="pane-foot">
         <NativeDirectoryReview
           workspaceID={props.record.id}

@@ -64,7 +64,6 @@ export function AgentTranscript(props: {
 
   return (
     <div data-vxs-agent="column">
-      <Show when={props.host.error()}>{(text) => <Alert>{text()}</Alert>}</Show>
       <Show when={!failed() && props.record.error}>{(text) => <Alert>{text()}</Alert>}</Show>
       <Show
         when={turns().length}
@@ -284,17 +283,36 @@ function EditedCard(props: {
       ? language.t("vxs.agentSession.edited.one")
       : language.t("vxs.agentSession.edited.many", { count: props.record.changedFilesCount })
   const key = () => `rewind-${props.record.id}`
-  const worktree = () => props.record.isolation === "git-worktree"
+  // Several agents can work in one folder, or in the repository itself. Its diff is everyone's.
+  const shared = () => Boolean(props.record.teamId) || props.record.isolatedPath === props.record.sourcePath
+  const blocked = () => {
+    if (shared()) return language.t("vxs.agentSession.rewind.shared")
+    if (props.record.isolation !== "git-worktree") return language.t("vxs.agentSession.rewind.copy")
+  }
 
   const rewind = async () => {
     const client = sdk().client
+    const shown = props.record.diff
     setRewinding(true)
-    const patch = await rewindPatch(props.record, (path) =>
-      client.file.read({ path }).then(
-        (file) => (file.data?.type === "text" ? file.data.content : undefined),
-        () => undefined,
-      ),
-    )
+    // The files as they are now. Anything that is not on the card yet has not been agreed to.
+    const read = await props.host.refresh(props.record.id)
+    const record = props.host.record(props.record.id)
+    if (read && record && record.diff !== shown) {
+      setRewinding(false)
+      return void showToast({
+        title: language.t("vxs.agentSession.rewind.changed"),
+        description: language.t("vxs.agentSession.rewind.changed.detail"),
+      })
+    }
+    const patch =
+      read && record && !props.host.running(record)
+        ? await rewindPatch(record, (path) =>
+            client.file.read({ path }).then(
+              (file) => (file.data?.type === "text" ? file.data.content : undefined),
+              () => undefined,
+            ),
+          )
+        : undefined
     const applied =
       !!patch &&
       (await client.vcs.apply({ patch }).then(
@@ -326,8 +344,8 @@ function EditedCard(props: {
           <VxsButton
             kind="ghost"
             size={24}
-            disabled={!worktree() || rewinding()}
-            title={language.t(worktree() ? "vxs.agentSession.rewind.tip" : "vxs.agentSession.rewind.copy")}
+            disabled={!!blocked() || rewinding()}
+            title={blocked() ?? language.t("vxs.agentSession.rewind.tip")}
             onClick={() => props.host.confirm(key(), () => void rewind())}
           >
             <svg

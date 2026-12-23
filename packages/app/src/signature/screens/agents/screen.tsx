@@ -37,7 +37,8 @@ import { PlusGlyph } from "../../sidebar/tree/glyphs"
 import { openAgentSession } from "./agent-session-mount"
 import { AgentMenu, RemoveDialog } from "./actions"
 import { AgentCard, AgentRow } from "./card"
-import { cloudSessionOf, createAgentsFeed } from "./feed"
+import { CloudDialog, needsControl } from "./cloud"
+import { cloudIDOf, cloudSessionOf, createAgentsFeed } from "./feed"
 import { FilterChip } from "./filter-chip"
 import { noFilters, type Held } from "./held"
 import {
@@ -122,12 +123,20 @@ export function AgentsScreen(props: { held: Held }) {
     close()
   }
   const clear = () => setFilters({ ...noFilters })
+  // The cloud session a person was asked to help with, by id: its own state is read again while the dialog is open.
+  const [helping, setHelping] = createSignal<string>()
+  const helped = () => {
+    const id = helping()
+    return id ? feed.cloud.session(id) : undefined
+  }
   const open = async (id: string) => {
     const session = cloudSessionOf(id)
     if (!session) {
       props.held.setState("opened", id)
       return openAgentSession(ctx, id)
     }
+    const waiting = feed.cloud.session(session)
+    if (waiting && needsControl(waiting)) return void setHelping(session)
     const answer = await platform.hosted?.liveView({ id: session, mode: "view" }).catch(() => undefined)
     if (answer?.ok) return
     showToast({ title: t("vxs.agents.watch.failed"), description: hostedErrorText(answer), variant: "error" })
@@ -155,6 +164,18 @@ export function AgentsScreen(props: { held: Held }) {
     }),
   )
 
+  // The drawer takes the focus with it when it closes.
+  createEffect(
+    on(
+      ctx.bridge.runs.showing,
+      (open) => {
+        if (open) return
+        requestAnimationFrame(() => document.activeElement === document.body && backTo())
+      },
+      { defer: true },
+    ),
+  )
+
   onMount(() => {
     // Back from an agent's page, the focus goes to the card or the row that opened it.
     const opened = props.held.state.opened
@@ -166,11 +187,16 @@ export function AgentsScreen(props: { held: Held }) {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (document.querySelector(OVER)) return
       event.preventDefault()
-      // The review sheet is over the dashboard: Escape leaves its field, then the sheet, then the dashboard.
-      if (ctx.bridge.workspaces.reviewing()) {
+      // The review sheet and the runs drawer are over the dashboard: Escape leaves a field in them, then closes them.
+      const over = ctx.bridge.workspaces.reviewing()
+        ? ctx.bridge.workspaces.closeReview
+        : ctx.bridge.runs.showing()
+          ? ctx.bridge.runs.hide
+          : undefined
+      if (over) {
         const field = event.target instanceof HTMLElement && event.target.matches("input, textarea, select")
         if (field) return (event.target as HTMLElement).blur()
-        return ctx.bridge.workspaces.closeReview()
+        return over()
       }
       close()
     }
@@ -232,6 +258,27 @@ export function AgentsScreen(props: { held: Held }) {
               if (document.activeElement === document.body) backTo()
             }}
           />
+        )}
+      </Show>
+      <Show when={platform.hosted}>
+        {(hosted) => (
+          <Show when={helped()}>
+            {(session) => (
+              <CloudDialog
+                session={session()}
+                name={session().title ?? t("vxs.agents.where.cloud")}
+                hosted={hosted()}
+                onChanged={feed.cloud.read}
+                onClose={() => {
+                  const id = cloudIDOf(session().id)
+                  setHelping(undefined)
+                  requestAnimationFrame(() =>
+                    root?.querySelector<HTMLElement>(`[data-agent="${CSS.escape(id)}"]`)?.focus(),
+                  )
+                }}
+              />
+            )}
+          </Show>
         )}
       </Show>
       <VxsRouteHeader
