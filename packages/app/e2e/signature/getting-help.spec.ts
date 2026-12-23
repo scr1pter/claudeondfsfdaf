@@ -254,6 +254,48 @@ test.describe("Getting started", () => {
     await expect(starting(page)).toHaveCount(0)
     await expect(page.locator(".vtour, [data-vector-tour]")).toHaveCount(0)
     await expect(tour(page).getByRole("button", { name: "Start" })).toBeFocused()
+    // It counts as the one offer: the tour does not come by itself after the first reply.
+    expect(await flags(page)).not.toHaveProperty("tour-signature")
+    await tour(page).getByRole("button", { name: "Skip" }).click()
+    await expect(tour(page)).toHaveCount(0)
+    expect(await flags(page)).toMatchObject({ "tour-signature": true })
+    await expect(starting(page)).toHaveCount(0)
+  })
+
+  test("the tour from the Help menu leaves the offer after the first reply as it was", async ({ page }) => {
+    await open(page)
+    await fromHelp(page, "Take the tour")
+    await tour(page).getByRole("button", { name: "Skip" }).click()
+    await expect(tour(page)).toHaveCount(0)
+    expect(await flags(page)).not.toHaveProperty("tour-signature")
+  })
+
+  test("a step that finishes hands its focus to the next one, and the last to the dialog", async ({ page }) => {
+    await open(page, {
+      flags: { tour: true },
+      before: (target) =>
+        target.route(/\/provider(?:\?|$)/, (route) =>
+          route.fulfill({ json: { all: [], connected: [], default: {} }, headers: { "access-control-allow-origin": "*" } }),
+        ),
+    })
+    /** What the app does when a turn of any session ends well. */
+    const finish = (flag: string) =>
+      page.evaluate(
+        ([key, name]) => {
+          const saved = JSON.parse(localStorage.getItem(key) ?? "{}")
+          localStorage.setItem(key, JSON.stringify({ ...saved, [name]: true }))
+          window.dispatchEvent(new CustomEvent("vector:onboarding-updated"))
+        },
+        [FLAGS_KEY, flag] as const,
+      )
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Use my own API key" }).focus()
+    await finish("providerVerified")
+    await expect(starting(page).getByRole("button", { name: "Use my own API key" })).toHaveCount(0)
+    await expect(starting(page).getByRole("button", { name: "Try it" })).toBeFocused()
+    await finish("taskCompleted")
+    await expect(starting(page)).toContainText("All first steps are done.")
+    await expect(starting(page)).toBeFocused()
   })
 
   test("Hide takes it out of More for good and says how to get the tour back", async ({ page }) => {
@@ -342,6 +384,17 @@ test.describe("a first start", () => {
       await wait(page)
       await expect(starting(page)).toHaveCount(0)
     })
+
+  test("closed in one window, it closes in the other", async ({ page }) => {
+    const other = await page.context().newPage()
+    await open(page, { route: "home", flags: {} })
+    await expect(starting(page)).toBeVisible()
+    await open(other, { route: "home", flags: {} })
+    await expect(starting(other)).toBeVisible()
+    await starting(other).getByRole("button", { name: "Close Getting started" }).click()
+    await expect(starting(other)).toHaveCount(0)
+    await expect(starting(page)).toHaveCount(0)
+  })
 
   test("leaves someone who is writing alone until the next start", async ({ page }) => {
     await open(page, { route: "home", flags: {}, before: holdTimers })

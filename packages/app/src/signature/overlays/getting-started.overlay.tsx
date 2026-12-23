@@ -5,16 +5,19 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { For, Show, type JSX } from "solid-js"
+import { makeEventListener } from "@solid-primitives/event-listener"
+import { createEffect, For, on, Show, type JSX } from "solid-js"
 import { useServer } from "@/context/server"
 import { useTabs } from "@/context/tabs"
 import type { ProgressStep } from "@/features/onboarding/onboarding"
+import { readOnboardingFlags } from "@/features/onboarding/onboarding-progress"
 import { OffInLocal } from "@/features/local/off-in-local"
+import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
 import { panels } from "../registry/load.glob"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog } from "../screens/dialogs/board-dialog"
-import { markFirstStartSeen } from "../screens/getting-started/first-start"
+import { isFirstStart, markFirstStartSeen } from "../screens/getting-started/first-start"
 import { SPOTS, spotPlace, spotThere, spotTitle } from "../screens/getting-started/where"
 import { useAccountRow } from "../sidebar/footer/account"
 
@@ -70,6 +73,27 @@ function GettingStarted(props: OverlayProps) {
   }
   /** The first step still to do has the filled button. */
   const kind = (step: ProgressStep) => (steps().find((item) => !item.done)?.id === step.id ? "primary" : "secondary")
+
+  // A step's button leaves with the step: the focus goes on to the next one, or to the dialog after the last.
+  let list: HTMLDivElement | undefined
+  createEffect(
+    on(
+      () => count().done,
+      () =>
+        queueMicrotask(() => {
+          if (document.activeElement !== document.body) return
+          const next = list?.querySelector<HTMLElement>("button") ?? list?.closest<HTMLElement>('[role="dialog"]')
+          next?.focus({ preventScroll: true })
+        }),
+      { defer: true },
+    ),
+  )
+
+  // A first start opens it in every window; closed in one, it has been seen in all.
+  const first = isFirstStart(readOnboardingFlags())
+  makeEventListener(window, "storage", () => {
+    if (first && !isFirstStart(readOnboardingFlags())) props.close()
+  })
 
   const actions = (step: ProgressStep): JSX.Element => {
     if (step.id === "provider")
@@ -133,7 +157,7 @@ function GettingStarted(props: OverlayProps) {
         <span style={{ width: `${Math.floor((count().done / Math.max(1, count().total)) * 100)}%` }} />
       </div>
       <VxsDialogBody>
-        <div role="list" aria-label={ctx.t("vxs.gettingStarted.steps")} data-part="steps">
+        <div ref={list} role="list" aria-label={ctx.t("vxs.gettingStarted.steps")} data-part="steps">
           {/* By id: the steps are new objects each time one of them changes, and a focused button must stay. */}
           <For each={steps().map((step) => step.id)}>
             {(id) => (
@@ -181,7 +205,7 @@ function GettingStarted(props: OverlayProps) {
           </For>
         </div>
         <div data-part="actions">
-          <VxsButton title={ctx.t("vxs.gettingStarted.tourTip")} onClick={() => leave(ctx.bridge.open.tour)}>
+          <VxsButton title={ctx.t("vxs.gettingStarted.tourTip")} onClick={() => leave(() => openDoor("walkthrough", { source: "started" }))}>
             {ctx.t("vxs.gettingStarted.tour")}
           </VxsButton>
           <VxsButton
