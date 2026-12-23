@@ -35,6 +35,8 @@ type Options = ScenarioOptions & {
   engineHands?: { available: boolean; reason?: string; protocol?: number }
   /** A plan with the cloud computer. `refuse` answers Start with a refusal. */
   cloud?: { refuse?: boolean }
+  /** The engine's answer for zero data retention, read again on each request. Left out, the engine has none. */
+  zeroDataRetention?: () => object
 }
 
 const PROMPT = "Put the five Codium bugs from today’s review into a new note called “Codium bugs” in Notes."
@@ -107,10 +109,7 @@ async function installHosted(page: Page, options: { refuse?: boolean }) {
   }, options.refuse === true)
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
-    const body = (await response.text()).replace(
-      /const platform(?:: Platform)? = \{/,
-      "$& ...window.__hostedPlatform,",
-    )
+    const body = (await response.text()).replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
     if (!body.includes("__hostedPlatform")) throw new Error("entry.tsx no longer declares its platform object")
     return route.fulfill({ response, body })
   })
@@ -130,7 +129,11 @@ export default function scenario(options: Options = {}): Scenario {
     mock: {
       ...inner.mock,
       sessions,
-      capabilities: { workflows: true, ...(options.engineHands ? { computer: options.engineHands } : {}) },
+      capabilities: {
+        workflows: true,
+        ...(options.zeroDataRetention ? { zeroDataRetention: true } : {}),
+        ...(options.engineHands ? { computer: options.engineHands } : {}),
+      },
       pageMessages: (id, limit, before) => {
         const page = messages(id, limit, before) as { items: Item[] }
         if (id !== SIM_ID) return page
@@ -147,6 +150,8 @@ export default function scenario(options: Options = {}): Scenario {
       await inner.setup?.(page, baseURL)
       if (options.hands) await installFakeComputer(page, options.hands)
       if (options.cloud) await installHosted(page, options.cloud)
+      const retention = options.zeroDataRetention
+      if (retention) await page.route(/\/zdr(?:\?|$)/, (route) => json(route, retention()))
       await page.route(/\/command(?:\?|$)/, (route) =>
         data(route) ? json(route, [...ENGINE_COMMANDS, ...(options.yours ?? [])]) : route.fallback(),
       )
@@ -163,4 +168,3 @@ export default function scenario(options: Options = {}): Scenario {
     },
   }
 }
-

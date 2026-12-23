@@ -258,7 +258,9 @@ test("in Plan mode the message goes and says that Vector can only look", async (
   await page.keyboard.press("Enter")
   await type(page, "/computer open Notes")
   await page.keyboard.press("Enter")
-  await expect(page.getByText("In Plan mode Vector can look at your apps, but not change anything in them.")).toBeVisible()
+  await expect(
+    page.getByText("In Plan mode Vector can look at your apps, but not change anything in them."),
+  ).toBeVisible()
   await expect.poll(() => sends.length).toBe(1)
   expect(sends[0]?.agent).toBe("plan")
 })
@@ -391,6 +393,28 @@ test("/cloud fills the job box, and the draft goes only once the job has started
     "run the slow tests",
   ])
   expect(sends).toEqual([])
+})
+
+test("zero data retention keeps /cloud closed, empty or with words, unless the web is allowed", async ({ page }) => {
+  const status = { enabled: true, web: false, attested: [], forced: false, locked: false, held: [], problems: [] }
+  const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
+  const answer = { web: false }
+  await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) })
+  for (const typed of ["/cloud", "/cloud run the slow tests"]) {
+    await type(page, typed)
+    await page.keyboard.press("Enter")
+    await expect(page.getByText(/so nothing goes to your cloud computer/).last()).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await editor(page).press("ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+  }
+  expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
+  answer.web = true
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await type(page, "/cloud")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
 })
 
 test("a draft longer than a cloud job can hold stays after Start", async ({ page }) => {

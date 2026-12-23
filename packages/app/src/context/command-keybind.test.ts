@@ -199,11 +199,17 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
       keydownCommand(keydown(init), { palette: new Set(), keymap: commandKeymap([previous]) })
     expect(run({ key: "/", code: "BracketLeft", ctrlKey: true, altKey: true })).toBeUndefined()
     expect(run({ key: "“", code: "BracketLeft", ...alt })).toBe(previous)
+    // Dvorak has "[" at the minus key.
+    expect(run({ key: "“", code: "Minus", keyCode: 219, ...alt })).toBe(previous)
   })
 
   test("AltGr and an input method run nothing and record nothing", () => {
     localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
-    const eight: CommandOption = { id: "eight", title: "eight", keybind: "ctrl+alt+8, ctrl+shift+2" }
+    const eight: CommandOption = {
+      id: "eight",
+      title: "eight",
+      keybind: "ctrl+alt+8, ctrl+shift+2, ctrl+shift+process",
+    }
     const keymap = commandKeymap([eight])
     const bracket = keydown({ key: "[", code: "Digit8", ctrlKey: true, altKey: true, altGraph: true })
     const writing = keydown({ key: "Process", code: "Digit2", ctrlKey: true, shiftKey: true, isComposing: true })
@@ -216,9 +222,9 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
   test("a shortcut saved earlier as the character Option made still runs", () => {
     localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
     const saved: CommandOption = { id: "saved", title: "saved", keybind: "meta+alt+™" }
-    expect(
-      keydownCommand(keydown(pressed), { palette: new Set(), keymap: commandKeymap([browser, saved]) }),
-    ).toBe(saved)
+    expect(keydownCommand(keydown(pressed), { palette: new Set(), keymap: commandKeymap([browser, saved]) })).toBe(
+      saved,
+    )
   })
 
   test("the character comes before the place", () => {

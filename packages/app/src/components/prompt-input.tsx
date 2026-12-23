@@ -756,7 +756,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const status = zdr.status()
     if (!status) return undefined
     return {
-      refusal: (model?: { providerID: string; modelID: string }) => refusalOf(status, zdrSticky(), model ?? selectedKey()),
+      refusal: (model?: { providerID: string; modelID: string }) =>
+        refusalOf(status, zdrSticky(), model ?? selectedKey()),
       ready: (model?: { providerID: string; modelID: string }) => readyNow(status, model ?? selectedKey()),
       use: useZdrModel,
       settings: () => void openZdrSettings(),
@@ -1337,6 +1338,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    // The box takes words of its own, so zero data retention is asked before it opens. The engine keeps the agent off
+    // the cloud computer by the same rule (ZdrState.webOff).
+    const retention = zdr.status()
+    if (retention && (retention.enabled || zdrSticky()) && !retention.web)
+      return void showToast({
+        title: language.t("vxs.commands.cloud.zdr"),
+        variant: "error",
+        actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
+      })
+    const held = zdrHeld()
+    if (held) return void showZdrRefusal(held, zdrSend())
     dialog.show(() => (
       <DialogRunOnCloudComputer
         computer={cloudComputer}

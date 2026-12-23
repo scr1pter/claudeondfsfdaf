@@ -57,9 +57,8 @@ function signature(key: string, ctrl: boolean, meta: boolean, shift: boolean, al
 // What the two bracket keys type with Shift or a Mac's Option, on the layouts that have brackets there.
 const BRACKETS: Record<string, string> = { "{": "[", "“": "[", "”": "[", "}": "]", "‘": "]", "’": "]" }
 
-// An input method is still writing: the key belongs to it.
-const composing = (event: KeyboardEvent) =>
-  event.isComposing || event.key === "Process" || event.key === "Unidentified"
+// An input method took the key and says so instead of naming it.
+const taken = (event: KeyboardEvent) => event.key === "Process" || event.key === "Unidentified"
 
 /**
  * What a keydown may be bound as: the character it types, then the key itself. Option changes the character on a Mac
@@ -70,11 +69,13 @@ const composing = (event: KeyboardEvent) =>
  */
 function eventKeys(event: KeyboardEvent) {
   const typed = normalizeKey(event.key)
-  if (!(event.altKey || event.shiftKey) || /^[a-z0-9]$/.test(typed) || composing(event) || !readSignatureMirror())
-    return [typed]
+  if (!readSignatureMirror()) return [typed]
+  if (taken(event)) return []
+  if (!(event.altKey || event.shiftKey) || /^[a-z0-9]$/.test(typed) || event.isComposing) return [typed]
   const digit = event.code?.match(/^Digit(\d)$/)?.[1]
   if (digit) return typed === "[" || typed === "]" ? [digit, typed] : [typed, digit]
-  const bracket = event.code?.startsWith("Bracket") ? BRACKETS[typed] : undefined
+  // 219 and 221 are the layout's own codes for the brackets, wherever they stand.
+  const bracket = event.code?.startsWith("Bracket") || [219, 221].includes(event.keyCode) ? BRACKETS[typed] : undefined
   if (bracket) return [typed, bracket]
   if (!event.altKey) return [typed]
   if (event.keyCode >= 65 && event.keyCode <= 90) return [typed, String.fromCharCode(event.keyCode).toLowerCase()]
@@ -89,7 +90,7 @@ function eventKeys(event: KeyboardEvent) {
  * letter alone. Nothing is saved for AltGr or an input method: such a shortcut could never run.
  */
 export function recordedKeys(event: KeyboardEvent) {
-  if (readSignatureMirror() && (composing(event) || altGraphHeld(event))) return []
+  if (readSignatureMirror() && (event.isComposing || taken(event) || altGraphHeld(event))) return []
   const keys = eventKeys(event)
   const pressed = keys.find((key) => /^[a-z0-9[\]]$/.test(key))
   if (keys.length === 1 || !pressed) return keys.slice(0, 1)
