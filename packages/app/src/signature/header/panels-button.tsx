@@ -206,6 +206,7 @@ export function PanelsButton() {
             title: language.t("vxs.header.panels.toggle"),
             category: language.t("vxs.frame.group.navigation"),
             keybind: PANELS_TOGGLE_KEYBIND,
+            shell: true,
             onSelect: () => layout.view().reviewPanel.toggle(),
           },
         ]

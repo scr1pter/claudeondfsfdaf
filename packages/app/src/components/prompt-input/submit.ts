@@ -680,7 +680,13 @@ function merge(spans: readonly [number, number][]) {
     }, [])
 }
 
-type RefusalCopy = ComputerSendGate.RefusalKey | "computer.action.setUp" | "computer.action.switchModel"
+type RefusalCopy =
+  | ComputerSendGate.RefusalKey
+  | "computer.action.setUp"
+  | "computer.action.switchModel"
+  | "computer.action.checkInput"
+  | "computer.inputCheck.needed"
+  | "computer.action.changeShortcut"
 
 /**
  * Tells the user why a computer-marked message stayed in the composer: the setup toast with [Set up] when onboarding
@@ -690,15 +696,31 @@ type RefusalCopy = ComputerSendGate.RefusalKey | "computer.action.setUp" | "comp
 export function showComputerRefusal(
   refusal: ComputerSendGate.Refusal,
   t: (key: RefusalCopy, params: Record<string, string>) => string,
-  openSetup?: () => void,
+  openSetup?: (target: ComputerSendGate.SetupTarget) => void,
   switchModel?: () => void,
 ) {
   const params = { name: Hands.NAME, mention: Hands.MENTION }
+  if (refusal.kind === "input")
+    return showToast({
+      title: t("computer.inputCheck.needed", params),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.checkInput", params), onClick: () => openSetup("input") }] }
+        : {}),
+    })
+  if (refusal.kind === "shortcut")
+    return showToast({
+      title: t(refusal.key, params),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.changeShortcut", params), onClick: () => openSetup("shortcut") }] }
+        : {}),
+    })
   if (refusal.kind === "setup")
     return showToast({
       title: t("computer.mention.setupFirst", params),
       ...(refusal.key === "computer.mention.setupFirst" ? {} : { description: t(refusal.key, params) }),
-      ...(openSetup ? { actions: [{ label: t("computer.action.setUp", params), onClick: openSetup }] } : {}),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.setUp", params), onClick: () => openSetup("setup") }] }
+        : {}),
     })
   if (refusal.kind === "engine")
     return showToast({ title: "This engine cannot run this request", description: t(refusal.key, params) })
@@ -848,7 +870,7 @@ type PromptSubmitInput = {
   /** Vector Local is on: the models offered are only those on the servers the user listed. */
   localMode?: Accessor<boolean>
   /** Opens onboarding from the setup toast; the draft stays in the composer. */
-  openComputerSetup?: () => void
+  openComputerSetup?: (target: ComputerSendGate.SetupTarget) => void
   /** Opens the model picker from the may-train refusal; the draft stays in the composer. */
   switchModel?: () => void
   /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
@@ -937,6 +959,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   // Sessions whose waiting plan Stop is closing.
   const closing = new Set<string>()
+
+  // The person has just pressed Send, so the one thing missing opens at once; the message stays in the composer.
+  const refuseComputer = (refusal: ComputerSendGate.Refusal) => {
+    if (refusal.kind === "input" && input.openComputerSetup) return input.openComputerSetup("input")
+    showComputerRefusal(refusal, language.t, input.openComputerSetup)
+  }
 
   /**
    * Stops the open session. Without a scope it uses the Stop button setting, so Esc, Ctrl+G and Stop agree. The main
@@ -1149,7 +1177,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
       if (gate !== own) return
       if (refusal) {
-        showComputerRefusal(refusal, language.t, input.openComputerSetup)
+        refuseComputer(refusal)
         return
       }
       // The user kept editing while the gate read: the composer now holds a newer draft than this message.
@@ -1665,7 +1693,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           sync().set("session_status", session.id, { type: "idle" })
         }
         const refused = zdrRefusal(err)
-        if (err instanceof ComputerSendGate.Refusal) showComputerRefusal(err, language.t, input.openComputerSetup)
+        if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.
         else if (refused) showZdrRefusal(refused, input.zdr?.(), model)
         // A prompt the engine refused is also the session's error, which the notifications show.

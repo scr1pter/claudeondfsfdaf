@@ -1,12 +1,15 @@
 // What a page file may import besides the parts. Page files load at start, so this file must not import the shell or
 // the navigation, which load when Settings opens.
 import type { Accessor } from "solid-js"
-import { useServer } from "@/context/server"
+import { useFrameContext } from "../frame/frame-context"
 
-/** The repository a page's own settings are about (Memory, Repository trust, GitHub): the one used last. */
+/**
+ * The repository a page's own settings are about (Memory, Repository trust, GitHub): the one of the task Settings was
+ * opened from; with no task, the one used last. None while an open task's repository is not known: never another one.
+ */
 export function useSettingsRepository() {
-  const server = useServer()
-  return () => server.projects.last()
+  const bridge = useFrameContext().bridge
+  return () => bridge.repository() ?? (bridge.taskOpen() ? undefined : bridge.lastRepository())
 }
 
 type UseCount = () => Accessor<number | undefined>

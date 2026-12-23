@@ -49,3 +49,10 @@ test("what was recorded for the command of today that it replaces counts", () =>
     undefined,
   ])
 })
+
+test("a key recorded for a command that cannot run now does not go back to a default", () => {
+  const off = defaults.map((option) => ({ ...option, disabled: option.id === "session.new" }))
+  const keymap = overrideKeymap(off, { "session.new": "ctrl+b" })
+  const event = new KeyboardEvent("keydown", { key: "b", ctrlKey: true })
+  expect(keydownCommand(event, { palette: new Set(), keymap })).toBeUndefined()
+})

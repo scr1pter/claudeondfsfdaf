@@ -16,7 +16,6 @@ import {
   useContext,
   type JSX,
 } from "solid-js"
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import {
@@ -39,7 +38,7 @@ import { isLoopbackServerUrl, serverName, ServerConnection, useServer } from "@/
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
-import { DialogRunOnCloudComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
 import { ChipMenuRadioItem } from "./chip-menu"
 import { homePath } from "./home-path"
@@ -104,11 +103,10 @@ export function useHostName() {
 export function HostChip(props: {
   /** Left out where there is no session to move (a new session). */
   computer?: HostedComputer
-  prompt?: () => string
+  runOnCloud?(): void
 }) {
   const language = useLanguage()
   const serverSDK = useServerSDK()
-  const dialog = useDialog()
   const hostName = useHostName()
   const global = useGlobal()
   const host = createMemo(() => hostName(serverSDK().server))
@@ -139,21 +137,9 @@ export function HostChip(props: {
             {host().label}
           </ChipMenuRadioItem>
         </VxsMenuRadioGroup>
-        <Show when={props.computer?.shown() ? props.computer : undefined}>
-          {(computer) => (
-            <>
-              <VxsMenuSeparator />
-              <VxsMenuItem
-                onSelect={() =>
-                  void dialog.show(() => (
-                    <DialogRunOnCloudComputer computer={computer()} prompt={props.prompt?.() ?? ""} />
-                  ))
-                }
-              >
-                {language.t("vxs.composer.host.move")}
-              </VxsMenuItem>
-            </>
-          )}
+        <Show when={props.computer?.shown()}>
+          <VxsMenuSeparator />
+          <VxsMenuItem onSelect={() => props.runOnCloud?.()}>{language.t("vxs.composer.host.move")}</VxsMenuItem>
         </Show>
       </VxsMenuContent>
     </VxsMenu>
@@ -612,10 +598,10 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
 }
 
 /** The where group a session's composer shows by itself. A new session passes its own chips (new-session-page.tsx). */
-export function SignatureWhere(props: { computer: HostedComputer; prompt: () => string }) {
+export function SignatureWhere(props: { computer: HostedComputer; runOnCloud(): void }) {
   return (
     <>
-      <HostChip computer={props.computer} prompt={props.prompt} />
+      <HostChip computer={props.computer} runOnCloud={props.runOnCloud} />
       <ProjectChip />
     </>
   )

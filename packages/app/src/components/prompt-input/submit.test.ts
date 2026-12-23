@@ -2675,6 +2675,33 @@ describe("computer mention send gate", () => {
     expect(toasts).toEqual([])
   })
 
+  test("a lost mouse and keyboard check opens that check alone, and the message stays", async () => {
+    promptValue = marked()
+    platformComputer = createFakeComputer({
+      prefs: { enabled: true, consentedAt: 1 },
+      state: { backend: "local-windows" },
+      permissions: {
+        ...granted,
+        rows: [],
+        windows: {
+          captureBlocked: false,
+          elevated: false,
+          inputSetup: { state: "unavailable", mouse: false, keyboard: false },
+        },
+      },
+    })
+    const opened: string[] = []
+    await submitFor({ openComputerSetup: (target) => opened.push(target) }).handleSubmit(event)
+    await settle()
+    nothingHappened()
+    expect(opened).toEqual(["input"])
+    expect(toasts).toEqual([])
+    // Somewhere that cannot open it, the refusal is still said.
+    await submitFor({}).handleSubmit(event)
+    await settle()
+    expect(toasts).toMatchObject([{ title: "computer.inputCheck.needed" }])
+  })
+
   test("readiness lost between submit and dispatch is refused at dispatch with the setup toast", async () => {
     params = { id: "session-1" }
     promptValue = marked()

@@ -229,7 +229,7 @@ export function SessionUsage() {
     pathFromTab: file.pathFromTab,
     normalizeTab: (tab) => (tab.startsWith("file://") ? file.tab(tab) : tab),
   })
-  // The ring opens the Context pane, and closes it again when it is the pane on screen.
+  // The usage pill and the ring open the Context pane, and close it again when it is the pane on screen.
   const toggleContext = () => {
     if (view().reviewPanel.opened() && tabState.activeTab() === "context") {
       tabs().close("context")
@@ -255,6 +255,7 @@ export function SessionUsage() {
           rows={usageRows()}
           notes={usageNotes()}
           onShown={(shown) => setState("shown", shown)}
+          onClick={toggleContext}
         >
           <span data-vxs-part="usage-pill">
             <span data-vxs-part="usage-label">{label()}</span>
