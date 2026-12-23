@@ -215,13 +215,15 @@ test("a coordinated run takes its name, goal, routing and amounts, and opens the
 test("the model chip opens the model list inside the launcher", async ({ page }) => {
   const launcher = await openLauncher(page)
   await launcher.getByRole("button", { name: "Model: Codium Auto" }).click()
-  await page
-    .getByRole("combobox", { name: /search/i })
-    .or(page.getByPlaceholder("Search models"))
-    .first()
-    .fill("Kimi")
-  await page.getByText("Kimi K3.1 Pro").first().click()
-  await expect(launcher.getByRole("button", { name: "Model: Kimi K3.1 Pro" })).toBeFocused()
+  // Any other model of the scenario: its name is read from the list, then typed into the search.
+  await page.locator('.vector-model-popover [aria-expanded="false"]').first().click()
+  const names = page.locator('.vector-model-popover [role="menuitemradio"] [data-slot="model-row-name"]')
+  await expect(names.first()).toBeVisible()
+  const other = (await names.allTextContents()).map((name) => name.trim()).find((name) => name !== "Codium Auto")!
+  await page.keyboard.type(other)
+  await expect(names).toHaveCount(1)
+  await names.click()
+  await expect(launcher.getByRole("button", { name: `Model: ${other}` })).toBeFocused()
 })
 
 test("one agent alone launches with its name and instructions", async ({ page }) => {
