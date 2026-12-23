@@ -633,6 +633,14 @@ html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="row"] {
   height: 32px;
 }
 
+/* What a rewind could not take back. */
+html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="note"] {
+  margin: 0;
+  padding: 0 12px 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
 /* ---- The stopped subagents ---- */
 
 html[data-shell="signature"] [data-vxs-composer="interrupted"] {

@@ -15,6 +15,7 @@ export type SettingsTab =
   | "spend"
   | "about"
   | "trust"
+  | "permissions"
   | "subagents"
   | "computer"
   | "memory"
@@ -22,6 +23,7 @@ export type SettingsTab =
   | "everywhere"
   | "shortcuts"
   | "github"
+  | "zdr"
 
 export type SettingsItem = {
   value: SettingsTab
@@ -255,6 +257,13 @@ export const settingsGroups: readonly SettingsGroup[] = [
         icon: "providers",
         keywords: ["api", "byok", "anthropic", "openai", "credentials"],
       },
+      // Shown only when the engine reports zeroDataRetention (dialog-settings-v2.tsx).
+      {
+        value: "zdr",
+        label: "Zero data retention",
+        icon: "shield",
+        keywords: ["zero data retention", "zdr", "retention", "agreements", "addendum", "attestation"],
+      },
       { value: "models", label: "Default models", icon: "models", keywords: ["llm", "model picker", "routing"] },
       {
         value: "servers",
@@ -272,6 +281,12 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: "Repository trust",
         icon: "circle-check",
         keywords: ["trusted", "vector.json", ".vector", "repository settings", "project settings", "security"],
+      },
+      {
+        value: "permissions",
+        label: "Permissions",
+        icon: "shield",
+        keywords: ["allow always", "approvals", "tool permissions", "ask", "deny"],
       },
       {
         value: "shortcuts",

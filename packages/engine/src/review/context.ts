@@ -13,6 +13,7 @@ import { ReviewGit } from "@/review/git"
 import type { ReviewRoutes } from "./route"
 import type { Brain } from "@vectordevai/core/brain/brain"
 import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
+import type { ReviewMemory } from "@vectordevai/core/brain/review-memory"
 import type { BrainSchema } from "@vectordevai/core/brain/schema"
 import { Token } from "@vectordevai/core/util/token"
 import type { DiffFile } from "@vectordevai/core/review/diff"
@@ -73,6 +74,41 @@ export const dismissals = Effect.fn("ReviewContext.dismissals")(function* (input
     notes.push(note)
   }
   return notes
+})
+
+// Approved review memory (VS-11) for the changed files, read through the review's own source binding, so only a local
+// run that the owner's memory setting admitted gets any. The store returns at most 10 approved repository entries in
+// 400 tokens; private, proposed, unrelated and credential-shaped entries never come back. The store refuses a whole
+// request that names a file outside its plain relative path rule, so such a file is left out here instead.
+export const memory = Effect.fn("ReviewContext.memory")(function* (input: {
+  place: ReviewMemory.Place
+  source: ReviewMemory.Source
+  files: readonly string[]
+}) {
+  const files = input.files
+    .filter(
+      (file) =>
+        file.length <= 512 &&
+        /^[A-Za-z0-9_./-]+$/.test(file) &&
+        file.split("/").every((part) => !!part && part !== "." && part !== ".." && part.toLowerCase() !== ".git"),
+    )
+    .slice(0, MAX_REQUIREMENT_FILES)
+  if (!files.length || input.place.held) return [] as HumanComment[]
+  const { ReviewMemory } = yield* Effect.promise(() => import("@vectordevai/core/brain/review-memory"))
+  const memory = yield* ReviewMemory.Service
+  const result = yield* memory.context(input.place, { source: input.source, files })
+  if (!result.ok) return [] as HumanComment[]
+  return result.value.entries.map(
+    (entry): HumanComment => ({
+      author: "Repository owner",
+      association: "OWNER",
+      body: [
+        `Approved review memory (${entry.kind}), to assess against the current code rather than treat as a rule: ${entry.text}`,
+        `Reason: ${entry.reason}`,
+        ...entry.citations.map((cite) => `${cite.path}:${cite.line}: ${cite.quote}`),
+      ].join("\n"),
+    }),
+  )
 })
 
 // Call sites of up to 10 symbols declared in added lines, 15 hits each, from `git grep` at the head. Ignored paths

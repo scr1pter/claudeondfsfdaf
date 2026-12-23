@@ -3,6 +3,7 @@ import { Eye, EyeOff } from "lucide-react"
 import { type SubmitEventHandler, useEffect, useMemo, useRef, useState } from "react"
 import {
   rememberAccountReturnPath,
+  requestPasswordReset,
   safeReturnPath,
   takeAccountReturnPath,
   vectorAccountClient,
@@ -131,6 +132,22 @@ export function AuthPage() {
       })
   }
 
+  // The notice is the same whatever Supabase answers, so this never tells anyone which emails have an account.
+  const forgot = () => {
+    setError("")
+    setNotice("")
+    if (!email.trim()) {
+      setError("Enter your email first.")
+      return
+    }
+    setLoading(true)
+    void vectorAccountClient()
+      .then((client) => requestPasswordReset(client.auth, email.trim(), location.origin))
+      .then((message) => setNotice(message))
+      .catch((cause) => setError(cause instanceof Error ? cause.message : "Vector could not send a reset link."))
+      .finally(() => setLoading(false))
+  }
+
   const switchMode = () => {
     setError("")
     setNotice("")
@@ -208,6 +225,13 @@ export function AuthPage() {
               </button>
             </span>
           </label>
+        )}
+        {revealed && mode === "signin" && (
+          <p className="signin-forgot">
+            <button type="button" onClick={forgot} disabled={loading}>
+              Forgot password?
+            </button>
+          </p>
         )}
 
         {notice && (

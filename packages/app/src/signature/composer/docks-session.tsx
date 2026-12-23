@@ -468,6 +468,9 @@ export function SignatureRevertDock(props: ComponentProps<typeof SessionRevertDo
           </For>
         </div>
       </Show>
+      <Show when={props.note}>
+        <p data-slot="note">{props.note}</p>
+      </Show>
     </section>
   )
 }

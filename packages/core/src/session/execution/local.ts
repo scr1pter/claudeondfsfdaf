@@ -56,6 +56,7 @@ const layer = Layer.effect(
 
     return SessionExecution.Service.of({
       active: coordinator.active,
+      idle: coordinator.idle,
       interrupt: coordinator.interrupt,
       resume: coordinator.run,
       resumeFreeModels: (input) => {

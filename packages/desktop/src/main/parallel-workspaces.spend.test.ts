@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 
 // The spend ledger is one per process and takes its path from the first call,
 // so every test in this file shares one user data folder.
@@ -75,6 +76,8 @@ const engineState = {
   tokensOwnOnly: true as boolean | undefined,
   codiumSteps: undefined as number | undefined,
   provider: "provider-test",
+  // The engine's refusal of every prompt (a 403 ForbiddenError), none unless set.
+  promptRefusal: undefined as string | undefined,
 }
 let sessionCount = 0
 const server = Bun.serve({
@@ -109,6 +112,8 @@ const server = Bun.serve({
         },
       })
     }
+    if (match?.[2] === "prompt" && engineState.promptRefusal)
+      return Response.json({ _tag: "ForbiddenError", message: engineState.promptRefusal }, { status: 403 })
     if (match?.[2] === "prompt") {
       engineState.prompts.push({ sessionId, body: (await request.json()) as PromptBody })
       engineState.prompted.add(sessionId)
@@ -158,6 +163,7 @@ beforeEach(() => {
   engineState.tokensOwnOnly = true
   engineState.codiumSteps = undefined
   engineState.provider = "provider-test"
+  engineState.promptRefusal = undefined
 })
 
 async function launch(name: string) {
@@ -341,6 +347,20 @@ describe("a Vector-runtime parallel agent's spend", () => {
     // Only what the run spent is counted; its hold is gone.
     expect(await headroomSeenByAnotherRun()).toBeCloseTo(headroom - 0.42)
   })
+})
+
+// The engine's V2 session API answers 403 while zero data retention is on, before anything is sent.
+test("a prompt the engine refuses shows the engine's own 403 message in the run status", async () => {
+  engineState.promptRefusal = ReviewSessionAdmission.GLOBAL_REFUSAL
+  const created = await launch("refused")
+
+  const record = await settle(created.id)
+
+  expect(record.status).toBe("failed")
+  expect(record.error).toBe(ReviewSessionAdmission.GLOBAL_REFUSAL)
+  expect(record.finalSummary).toBe(ReviewSessionAdmission.GLOBAL_REFUSAL)
+  expect(record.turns?.at(-1)).toMatchObject({ state: "failed", text: ReviewSessionAdmission.GLOBAL_REFUSAL })
+  expect(engineState.prompts).toEqual([])
 })
 
 test("legacy zero-price Codium cards use pinned provider provenance without rewriting usage", async () => {

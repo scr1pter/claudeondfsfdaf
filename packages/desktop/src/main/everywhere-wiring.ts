@@ -18,7 +18,7 @@ import {
 } from "./everywhere-engine"
 import { createEverywhereGit } from "./everywhere-git"
 import { readAuthorizedGithubThread } from "./everywhere-github"
-import { createLedger, ledgerFile, type JobLedger } from "./everywhere-ledger"
+import { createLedger, heldElsewhere, ledgerFile, type JobLedger } from "./everywhere-ledger"
 import { createOfferVerifier, OFFER_KEYS } from "./everywhere-offer"
 import {
   createEverywhereJobsClient,
@@ -195,6 +195,11 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
     listed: string
     folders: Map<string, ReturnType<ProjectFolder>>
     probes: Probes
+    /** The jobs the runner is running, so a sign-out can wait for them to stop before the ledger is erased. */
+    running: Set<Promise<boolean>>
+    /** While another account's work is erased, no offer starts. */
+    erasing: boolean
+    owning?: Promise<void>
   } = {
     started: false,
     stopped: false,
@@ -206,6 +211,8 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
     listed: "",
     folders: new Map(),
     probes: freshProbes(),
+    running: new Set(),
+    erasing: false,
   }
   const offering = new Set<string>()
   const resolve = projectFolder(git, log)
@@ -335,7 +342,16 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
       // account is refused by the verifier's own signature check all the same.
       const account = tokenClaims(await token())?.sub
       if (!account || !ACCOUNT_ID_PATTERN.test(account)) return undefined
-      return createOfferVerifier({ account, keys, now, useOnce: ledger.useOnce })(offer)
+      // The ledger belongs to the account of its first verified offer. One that holds another account's work is
+      // cleared first (a sign-in change this process did not hear), and the offer comes again.
+      const owner = (await ledger.inspect()).account
+      if (owner !== undefined && owner !== account) {
+        void jobs.accountChanged(true)
+        return undefined
+      }
+      const verified = await createOfferVerifier({ account, keys, now, useOnce: ledger.useOnce })(offer)
+      if (verified && owner === undefined) await ledger.own(account)
+      return verified
     },
     ledger,
     jobs: {
@@ -510,9 +526,14 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
      * no jobs declines `off` at once. The same text twice at once is verified once.
      */
     async offer(text: unknown) {
-      if (typeof text !== "string" || offering.has(text) || state.stopped) return false
+      if (typeof text !== "string" || offering.has(text) || state.stopped || state.erasing) return false
       offering.add(text)
-      const ran = await runner.offer(text).finally(() => offering.delete(text))
+      const running = runner.offer(text)
+      state.running.add(running)
+      const ran = await running.finally(() => {
+        offering.delete(text)
+        state.running.delete(running)
+      })
       // A job that ran has settled and released its reservation: ask for the next waiting one.
       if (ran) void requestPending()
       return ran
@@ -533,6 +554,27 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
       state.probes = freshProbes()
       await read()
       return current()
+    },
+    /**
+     * The Vector sign-in changed. After a sign-out, or a sign-in to another account than the one the ledger records,
+     * the running jobs are stopped and the ledger's reservations and receipts erased, so one account's job summaries
+     * never wait in this computer for the next account. A sign-in that cannot be read changes nothing.
+     */
+    accountChanged(authenticated: boolean) {
+      state.owning = (state.owning ?? Promise.resolve()).then(async () => {
+        const account = authenticated ? tokenClaims(await token())?.sub : undefined
+        if (authenticated && (!account || !ACCOUNT_ID_PATTERN.test(account))) return
+        const held = await ledger.inspect()
+        if (heldElsewhere(held, account)) {
+          state.erasing = true
+          runner.stop()
+          await Promise.allSettled([...state.running])
+        }
+        await ledger.own(account)
+      }).catch(() => log("Vector everywhere could not clear the last account's jobs.")).finally(() => {
+        state.erasing = false
+      })
+      return state.owning
     },
     start(link: EverywhereLink) {
       if (state.started || state.stopped) return

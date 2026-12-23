@@ -1,29 +1,8 @@
 import { FreeModelsCard } from "@/components/free-models-card"
 import { createSignal, For, Show } from "solid-js"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { askAssistant, type HelpTurn } from "./help-assistant"
 import { helpContextFor, helpDocs } from "./help-retrieval"
-
-type HelpTurn = { role: "user" | "assistant"; content: string }
-type HelpApi = {
-  askHelpAssistant?: (input: { messages: HelpTurn[]; context: string }) => Promise<{ reply?: string; error?: string }>
-}
-
-// Desktop routes through the main process; the web build is same-origin.
-async function askAssistant(messages: HelpTurn[], context: string) {
-  const api = (globalThis.window as unknown as { api?: HelpApi } | undefined)?.api
-  if (api?.askHelpAssistant) return api.askHelpAssistant({ messages, context })
-
-  const response = await fetch("/api/help/chat", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ messages, context }),
-  }).catch(() => undefined)
-  if (!response) return { error: "Vector could not reach the help assistant." }
-  const body = (await response.json().catch(() => undefined)) as
-    | { reply?: string; error?: { message?: string } }
-    | undefined
-  if (!response.ok) return { error: body?.error?.message ?? "The help assistant is unavailable right now." }
-  return { reply: body?.reply }
-}
 
 const SUGGESTIONS = [
   "How do I run agents in parallel?",
@@ -38,6 +17,7 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [openDoc, setOpenDoc] = createSignal<string>()
+  const zdr = useZdrStatus()
 
   const ask = async (question: string) => {
     const trimmed = question.trim()
@@ -49,7 +29,7 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
     setBusy(true)
     // Ground every question in the same documentation the Docs tab renders,
     // so the assistant cannot describe a control the user cannot look up.
-    const result = await askAssistant(next, helpContextFor(trimmed))
+    const result = await askAssistant(next, helpContextFor(trimmed), zdr.status())
     setBusy(false)
     if (!result.reply) {
       setError(result.error ?? "The help assistant returned nothing.")

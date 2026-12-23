@@ -199,6 +199,14 @@ describe("projectTrustStatus", () => {
     expect(projectTrustStatus({ ...status, approvable: false })).toEqual({ ...status, approvable: false })
   })
 
+  test("reads whether trust was withdrawn while the folder still runs what it trusted", () => {
+    const status = { workspace: "/work/app", trusted: false, ignored: true, settings: true, approvable: true }
+    expect(projectTrustStatus({ ...status, revoked: true })).toEqual({ ...status, revoked: true })
+    // An engine from before revoking existed does not send it.
+    expect(projectTrustStatus(status)?.revoked).toBeUndefined()
+    expect(projectTrustStatus({ ...status, revoked: "yes" })).toBeUndefined()
+  })
+
   test("an engine that does not say who may approve is the owner's, as before the field existed", () => {
     const status = { workspace: "/work/app", trusted: false, ignored: true, settings: true }
     expect(projectTrustStatus(status)).toEqual({ ...status, approvable: true })

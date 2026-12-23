@@ -64,6 +64,15 @@ const upstream = Bun.serve({
       })
     if (url.pathname === "/api/free-models/models")
       return Response.json({ enabled: false, updatedAt: Date.now(), models: [] })
+    // What the site answers at startup with Codium off, and its published provider switch.
+    if (url.pathname === "/api/model-plans/models") return Response.json({ enabled: false, models: [] })
+    if (url.pathname === "/policy/providers.json") return Response.json({ chatgptSignIn: false })
+    // `vector logout` revokes the stored token before it signs out here.
+    if (url.pathname === "/api/account/cli-revoke") {
+      assert.equal(request.method, "POST")
+      assert.equal(request.headers.get("authorization"), `Bearer ${token}`)
+      return Response.json({ revoked: "token" })
+    }
     if (url.pathname === "/api/org/config") {
       assert.equal(request.headers.get("authorization"), `Bearer ${token}`)
       const selected = url.searchParams.get("org")
@@ -288,7 +297,11 @@ try {
   await request("/global/dispose", {})
   await legacy("Alpha")
   await native("Alpha")
-  await run(["logout"])
+  const logout = await run(["logout"])
+  const said = logout.stdout + logout.stderr
+  assert(said.includes(`Signed out ${account.email}.`), said)
+  assert(said.includes("Its token is revoked too"), said)
+  assert(requests.includes("/api/account/cli-revoke"), "Logout should revoke its token on vectordev.ai")
   assert.equal(await Bun.file(stateFile).exists(), false)
   await request("/global/dispose", {})
   await legacy()

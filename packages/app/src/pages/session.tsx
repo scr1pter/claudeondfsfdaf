@@ -2178,6 +2178,7 @@ export default function Page() {
               items: rolled(),
               restoring: restoring(),
               disabled: reverting(),
+              note: nogit() ? language.t("session.undo.messagesOnly") : undefined,
               onRestore: restore,
             }
           : undefined,
