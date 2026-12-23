@@ -8,11 +8,13 @@ import {
   newSession,
   openProject,
   openSettings,
+  restartEngine,
   sendPrompt,
   test,
   waitForReply,
 } from "../helpers"
 import { engineJSON, ptys, removePty, terminalOutput, writeFiles } from "./support"
+import { patchGlobalConfig } from "../quality/support"
 
 // A command that fails in the user's own terminal gets a bar under it, with the command and its exit code. "Send to
 // agent" (Ctrl+Shift+Y) attaches the command, its exit code, its folder and the end of its output to the message being
@@ -61,10 +63,13 @@ async function run(page: Page, command: string) {
 // Each test's terminals end with it, passed or not. The page goes first: it would close their tabs, and say on its
 // console that the terminals it tidies up are gone.
 const projects: string[] = []
+// Terminals a test names itself, for one the engine's list may leave out.
+const terminals: { project: string; id: string }[] = []
 test.afterEach(async ({ page }) => {
   await page.goto("about:blank")
   for (const project of projects.splice(0))
     await Promise.all((await ptys(project)).map((item) => removePty(project, item.id)))
+  await Promise.all(terminals.splice(0).map((item) => removePty(item.project, item.id)))
 })
 
 test("a failed command goes into the message as one reference, and to the agent only when the user sends", async ({
@@ -209,4 +214,68 @@ test("the command palette and the shortcuts settings know the command, and its s
   await expect(reference).toHaveCount(2)
   await expect(composer(page)).toBeFocused()
   expect(await model.chats()).toHaveLength(1)
+})
+
+test.describe("when the engine reloads or restarts under it", () => {
+  // The first test saves a setting; the next engine starts from the run's own again.
+  test.afterAll(() => restartEngine())
+
+  // A saved setting gives the folder new services, while its terminals run on in the old ones.
+  test("after a saved setting a terminal still answers, its failures go to the agent, and a reload finds its shell", async ({
+    page,
+    model,
+  }) => {
+    const { project, output } = await openTerminal(page, model, "terminal-failure-saved")
+    const { id } = (await ptys(project))[0]
+    terminals.push({ project, id })
+    const bar = barOf(page)
+    await run(page, "MARK=kept; (exit 3)")
+    await expect(bar).toContainText("Exit code 3")
+    await patchGlobalConfig({ compaction: { max_context: 64_000 } })
+    await expect
+      .poll(async () => (await engineJSON<{ compaction?: object }>("/config", project)).compaction)
+      .toMatchObject({ max_context: 64_000 })
+
+    await bar.getByRole("button", { name: "Send to agent" }).click()
+    await expect(
+      page.getByRole("button", { name: /^Failed command: MARK=kept; \(exit 3\), exit code 3/ }),
+    ).toBeVisible()
+    await expect(bar).toHaveCount(0)
+
+    // The reloaded page finds the failure that waits and the shell with what was typed there.
+    await panelOf(page).locator('[data-component="terminal"]').first().click()
+    await run(page, "(exit 4)")
+    await expect(bar).toContainText("Exit code 4")
+    await page.reload()
+    await expect(bar).toContainText("Exit code 4")
+    await panelOf(page).locator('[data-component="terminal"]').first().click()
+    await run(page, "echo still-$MARK; (exit 5)")
+    await expect.poll(() => output.text).toContain("still-kept")
+    await expect(bar).toContainText("Exit code 5")
+    await bar.getByRole("button", { name: "Dismiss" }).click()
+    await expect(bar).toHaveCount(0)
+    await expect
+      .poll(async () => (await engineJSON<{ failure?: object }>(`/pty/${id}`, project)).failure)
+      .toBeUndefined()
+  })
+
+  test.describe("a restart", () => {
+    test.use({
+      allowedErrors: {
+        "the restarted engine has no such terminal": /^engine 404: [A-Z]+ \/pty\//,
+        "the browser logs that answer as a failed resource":
+          /^console error: Failed to load resource: .* 404 .*\/pty\/[^)]*\)$/,
+      },
+    })
+
+    test("takes the bar away with the terminal", async ({ page, model }) => {
+      await openTerminal(page, model, "terminal-failure-restart")
+      const bar = barOf(page)
+      await run(page, "(exit 3)")
+      await expect(bar).toContainText("Exit code 3")
+      await restartEngine()
+      await expect(bar).toHaveCount(0)
+      expect(await model.chats()).toHaveLength(1)
+    })
+  })
 })

@@ -5,6 +5,7 @@ import {
   failureReport,
   failureText,
   isFailureAttachment,
+  isTerminalGone,
   type FailureReport,
 } from "./terminal-failure-model"
 
@@ -83,6 +84,14 @@ describe("a failed command as an attachment", () => {
     expect(failureReport(note)).toBeUndefined()
     expect(isFailureAttachment({ mime: "image/png", dataUrl: failureAttachment(report).dataUrl })).toBe(false)
   })
+})
+
+test("only the engine's own answer says that a terminal is gone", () => {
+  const body = { _tag: "PtyNotFoundError", ptyID: "pty_1", message: "PTY session not found: pty_1" }
+  expect(isTerminalGone(new Error(body.message, { cause: { body, status: 404 } }))).toBe(true)
+  expect(isTerminalGone(new Error(body.message))).toBe(false)
+  expect(isTerminalGone(new Error("Lost", { cause: { body: undefined, status: undefined } }))).toBe(false)
+  expect(isTerminalGone(undefined)).toBe(false)
 })
 
 test("a command of several lines is one line as a label", () => {

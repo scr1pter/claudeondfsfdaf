@@ -1,6 +1,7 @@
 import { base64Decode } from "@vectordevai/core/util/encode"
 import type { PtyFailureOutput } from "@vectordevai/sdk/v2/client"
 import type { ImageAttachmentPart } from "@/context/prompt"
+import { unwrapNamedError } from "@/utils/server-errors"
 import { uuid } from "@/utils/uuid"
 
 /** The command that attaches the failed command. The terminal takes every key it does not know, so it knows this one. */
@@ -55,6 +56,12 @@ export function failureAttachment(report: FailureReport): ImageAttachmentPart {
 
 export function isFailureAttachment(part: Pick<ImageAttachmentPart, "mime" | "dataUrl">) {
   return part.mime === "text/plain" && part.dataUrl.startsWith(MARK)
+}
+
+/** Whether the engine has no such terminal, or no failed command in it any more. */
+export function isTerminalGone(error: unknown) {
+  const cause = unwrapNamedError(error)
+  return typeof cause === "object" && cause !== null && "_tag" in cause && cause._tag === "PtyNotFoundError"
 }
 
 /** What a failed command's attachment holds, or undefined when it is another file. */

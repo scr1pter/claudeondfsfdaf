@@ -11,7 +11,7 @@ import { useTerminal } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
-import { commandLabel, failureAttachment, SEND_FAILURE_ID } from "./terminal-failure-model"
+import { commandLabel, failureAttachment, isTerminalGone, SEND_FAILURE_ID } from "./terminal-failure-model"
 import "./terminal-failure.css"
 
 const CLEAR_DELAY = 250
@@ -50,9 +50,21 @@ export function TerminalFailureBar() {
       told.clear()
       void directory.client.pty
         .list()
-        .then((result) => {
+        .then(async (result) => {
           if (state.disposed || !Array.isArray(result.data)) return
           for (const info of result.data) if (!told.has(info.id)) note(info.id, info.failure)
+          // A terminal that ran on through a saved setting is listed no more, but still answers by its id.
+          const listed = new Set(result.data.map((info) => info.id))
+          await Promise.all(
+            terminal
+              .all()
+              .filter((tab) => tab.agent === undefined && !listed.has(tab.id))
+              .map(async (tab) => {
+                const found = await directory.client.pty.get({ ptyID: tab.id }, { throwOnError: false })
+                if (state.disposed || told.has(tab.id)) return
+                if (found.data || found.response?.status === 404) note(tab.id, found.data?.failure)
+              }),
+          )
         })
         // The bar only offers something extra, so a list that cannot be read leaves it out. A page that reloads ends the
         // request like this too.
@@ -112,10 +124,12 @@ export function TerminalFailureBar() {
       .catch((error: unknown) => ({ data: undefined, error }))
     setSending(false)
     if (!result.data || result.data.id !== item.failure.id) {
+      const gone = isTerminalGone(result.error)
+      if (gone) note(item.id, undefined)
       showToast({
         variant: "error",
         title: language.t("terminal.failure.unavailable"),
-        ...(result.data || !result.error ? {} : { description: formatServerError(result.error, language.t) }),
+        ...(gone || !result.error ? {} : { description: formatServerError(result.error, language.t) }),
       })
       return
     }
