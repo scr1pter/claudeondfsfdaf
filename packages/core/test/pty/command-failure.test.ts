@@ -100,4 +100,69 @@ describe("the output of a failed command", () => {
     for (const secret of ["S3cretPassw0rd", "abcdefghijklmnop1234", "value-of-a-variable", key[1], key[2]])
       expect(text).not.toContain(secret)
   })
+
+  test("masks a secret given to a command, whatever the option is called", () => {
+    const given = (text: string) => command(text, "", true)
+    expect(given("docker login -u me --password hunter2hunter2 ghcr.io")).toBe(
+      "docker login -u me --password [redacted] ghcr.io",
+    )
+    expect(given("docker login ghcr.io -u me -p swordfish")).toBe("docker login ghcr.io -u me -p [redacted]")
+    expect(given("deploy --auth-token 'a b c' --env prod")).toBe("deploy --auth-token [redacted] --env prod")
+    expect(given('curl -sSu "admin:S3cretPw99" https://example.com/a')).toBe(
+      'curl -sSu "admin:[redacted]" https://example.com/a',
+    )
+    expect(given("curl --proxy-user me:proxypw --cookie sid=abc https://example.com")).toBe(
+      "curl --proxy-user me:[redacted] --cookie [redacted] https://example.com",
+    )
+    expect(given(`curl -H "Authorization: Bearer abc123" -H 'Cookie: a=1; b=2' https://example.com`)).toBe(
+      `curl -H "Authorization: Bearer [redacted]" -H 'Cookie: [redacted]' https://example.com`,
+    )
+    expect(given("mysqldump -h db -u app -pswordfish shop")).toBe("mysqldump -h db -u app -p[redacted] shop")
+    expect(given("sshpass -p swordfish ssh me@build make")).toBe("sshpass -p [redacted] ssh me@build make")
+    expect(given("redis-cli -h cache -a swordfish ping")).toBe("redis-cli -h cache -a [redacted] ping")
+    expect(given("curl -sS \\\n  -u admin:S3cretPw99 \\\n  https://example.com/a")).toBe(
+      "curl -sS \\\n  -u admin:[redacted] \\\n  https://example.com/a",
+    )
+    expect(given("deploy --token \\\n  swordfish --env prod")).toBe("deploy --token \\\n  [redacted] --env prod")
+  })
+
+  test("leaves a command and an error about its options alone where no secret is given", () => {
+    const same = [
+      "docker login --password-stdin ghcr.io",
+      "deploy --token $DEPLOY_TOKEN --env prod",
+      "docker run -u 1000:1000 -p 8080:80 nginx",
+      "docker run --name mysql -p3306:3306 mysql",
+      "mysql -u app -p shop",
+      "curl -XPUT -o out.json https://example.com:8443/a",
+      "tsc -p tsconfig.json",
+    ]
+    expect(same.map((text) => command(text, "", true))).toEqual(same)
+    const printed = [
+      "error: option --token requires a value",
+      "  -p, --password string   Password",
+      "missing --api-key <key>",
+      "Invalid cookie: expired",
+      "Authorization: required",
+    ]
+    expect(output(printed.join("\r\n")).output.split("\n")).toEqual(printed)
+  })
+
+  test("masks the headers curl -v prints", () => {
+    const printed = output(
+      [
+        "> authorization: Basic YWRt",
+        "> cookie: session=9f8e7d; theme=dark",
+        "< HTTP/2 401",
+        "< set-cookie: session=1a2b3c; Path=/; HttpOnly",
+        "< content-type: application/json",
+      ].join("\r\n"),
+    ).output
+    expect(printed.split("\n")).toEqual([
+      "> authorization: Basic [redacted]",
+      "> cookie: [redacted]",
+      "< HTTP/2 401",
+      "< set-cookie: [redacted]",
+      "< content-type: application/json",
+    ])
+  })
 })
