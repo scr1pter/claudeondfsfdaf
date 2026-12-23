@@ -1,5 +1,5 @@
 import "@/features/background-tasks/background-tasks.css"
-import { For, Show, createEffect, createResource, createSignal, on, onCleanup } from "solid-js"
+import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ConnectedTools } from "@/features/connect/connected-tools"
 import type { Config } from "@vectordevai/sdk/v2/client"
@@ -15,15 +15,13 @@ import { useServerSync } from "@/context/server-sync"
 import { useServerSDK } from "@/context/server-sdk"
 import { showToast } from "@/utils/toast"
 import { formatServerError } from "@/utils/server-errors"
-import { helperLabel, isInternalSession } from "@/utils/internal-sessions"
 import { SettingsPlaybooks } from "./playbooks"
+import { createOwnerCheck, useCurrentWork } from "./agent-work"
 import {
   SPECIALIST_IDS,
   agentEnabled,
-  commandRoots,
   createAgentSwitchSaver,
   nothingRunning,
-  runningWork,
   stopWorkDescription,
   type RunningWork,
 } from "./subagent-switches"
@@ -32,7 +30,6 @@ import {
   SUBAGENT_LIMIT_FIELDS,
   guestSubagentLimits,
   howManyFact,
-  ownerFromStatus,
   parseSubagentLimits,
   readSubagentLimits,
   subagentLimitsChanged,
@@ -199,36 +196,7 @@ export function SettingsSubagentsV2(props: { directory?: string }) {
   onCleanup(() => void saver.flush())
 
   const anySpecialist = () => SPECIALIST_IDS.some((id) => saver.enabled(id))
-  // Saving reloads every folder, which stops its background commands too (5.H). They run while their conversation is
-  // idle, so the statuses miss them: an engine with backgroundShells is asked for each recent conversation's commands.
-  const runningCommands = async () => {
-    if (!capabilities().backgroundShells) return 0
-    const roots = commandRoots(
-      serverSync().session.data.session_status,
-      (sessionID) => serverSync().session.get(sessionID),
-      (session) => isInternalSession(session),
-    )
-    const signal = AbortSignal.timeout(3_000)
-    const counts = await Promise.all(
-      roots.map((session) =>
-        serverSDK()
-          .client.experimental.task.list(
-            { sessionID: session.id, directory: session.directory, active: "true", limit: "1", shells: "true" },
-            { throwOnError: false, signal },
-          )
-          .then((result) => (result.data?.shells ?? []).filter((shell) => shell.status === "running").length)
-          .catch(() => 0),
-      ),
-    )
-    return counts.reduce((sum, count) => sum + count, 0)
-  }
-  const currentWork = async (): Promise<RunningWork> => ({
-    ...runningWork(serverSync().session.data.session_status, (sessionID) => {
-      const session = serverSync().session.get(sessionID)
-      return isInternalSession(session) ? helperLabel(session?.internal ?? "") : undefined
-    }),
-    commands: await runningCommands(),
-  })
+  const currentWork = useCurrentWork()
   const flip = (ids: readonly string[], enable: boolean, title: string) => {
     if (ids.every((id) => saver.enabled(id) === enable)) return
     const apply = () => saver.pick(Object.fromEntries(ids.map((id) => [id, enable])))
@@ -262,24 +230,10 @@ export function SettingsSubagentsV2(props: { directory?: string }) {
   }
 
   // 1.99.113 engines: delegation on ordinary work, the limits and workflows (I30). The limits and workflow settings
-  // are the owner's: only the owner may change the global config, and a guest is refused the owner-only saved
-  // workflows route, which tells the two apart.
+  // are the owner's (createOwnerCheck).
   const capabilities = () => serverSync().capabilities()
   const serverSDK = useServerSDK()
-  const [ownerCheck] = createResource(
-    () => (capabilities().subagentLimits ? serverSDK() : undefined),
-    (sdk) =>
-      sdk.client.experimental.workflow
-        .saved(undefined, { throwOnError: false })
-        .then((result) => ({
-          sdk,
-          owner: ownerFromStatus(result.response?.status) ?? false,
-          // The staged review settings need positive authorization evidence;
-          // an error or malformed response is never proof of ownership.
-          provedOwner: result.response?.status === 200 && Array.isArray(result.data?.workflows),
-        }))
-        .catch(() => ({ sdk, owner: false, provedOwner: false })),
-  )
+  const ownerCheck = createOwnerCheck()
   const owner = () => ownerCheck()?.owner
   const scopeOwner = () => vectorScopeOwner(ownerCheck(), serverSDK(), ownerCheck.loading)
   const ownerSettings = () => capabilities().subagentLimits && owner() === true

@@ -1,0 +1,149 @@
+/*
+ * Settings > Agents (U42A), the Settings-General board's page=agents. The page, its sections, rows and cards are the
+ * shared Settings parts (settings.css); this draws what is particular to this page.
+ */
+html[data-shell="signature"] [data-vxs-subagents="page"] :is(h2, p) {
+  margin: 0;
+  letter-spacing: normal;
+}
+
+/* The board clamps each switch row's text to two lines. */
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="list"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-vxs-settings="card"] [data-part="name"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="pill"] {
+  height: 18px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 9px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* The board's specialist rows: 48 tall with 10 px at the right of the switch. */
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-vxs-settings="card-row"] {
+  padding-right: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-vxs-settings="card-row"] > [data-part="glyph"] {
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-vxs-settings="card-row"] [data-vxs-settings="switch"] {
+  width: 36px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] :is([data-part="note"], [data-part="unknown"]) {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="note"] {
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="error"] {
+  padding-top: 8px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="value"]:not(button *) {
+  padding: 0 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="tools"] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="tools"] > [data-part="glyph"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="tools"] [data-part="title"] {
+  display: block;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="tools"] [data-part="summary"] {
+  display: block;
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-component="vxs-button"] {
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="buttons"] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-component="vxs-text-field"] {
+  width: 140px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  --vxs-mark: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] > span[data-status="running"] {
+  --vxs-mark: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] > span[data-status="waiting"] {
+  --vxs-mark: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] > span[data-status="done"] {
+  --vxs-mark: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] > span[data-status="failed"] {
+  --vxs-mark: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] i {
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: var(--vxs-mark);
+}
+
+html[data-shell="signature"] [data-vxs-subagents="page"] [data-part="legend"] i[data-specialist] {
+  border-radius: 50%;
+}

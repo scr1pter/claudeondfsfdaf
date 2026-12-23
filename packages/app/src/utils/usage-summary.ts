@@ -143,3 +143,11 @@ export function helperUsage(helpers: SessionUsageSummary["helpers"]) {
       .values(),
   ].sort((a, b) => b.cost - a.cost || b.tokens - a.tokens || a.label.localeCompare(b.label))
 }
+
+/** `vector/codium-auto` as a person reads it. */
+export const modelLabel = (modelID: string) =>
+  modelID
+    .split("/")
+    .at(-1)
+    ?.replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase()) ?? modelID

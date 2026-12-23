@@ -1,0 +1,98 @@
+/* Settings > Vector everywhere (U42B). No board draws it: the Settings parts, with the recipes of new-screens.md 2. */
+html[data-shell="signature"] [data-vxs-everywhere="page"] :is(h2, p) {
+  margin: 0;
+  letter-spacing: normal;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="line"][data-problem] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="block"] {
+  display: block;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] :is([data-part="note"], [data-part="empty"]) {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="empty"] {
+  padding: 12px 0;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="note"] {
+  padding-bottom: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="value"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-component="vxs-text-field"] {
+  width: min(200px, 100%);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="buttons"] {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 0;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="allow"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="allow"] > [data-part="mono"] {
+  flex-basis: 100%;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="item"] {
+  padding: 8px 8px 8px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="item"] + [data-part="item"] {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="item"] > p {
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="name"] {
+  font: var(--vxs-type-row);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="mono"] {
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="item"] [data-part="line"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="item"] [data-part="line"][data-problem] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-everywhere="page"] [data-part="error"] {
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}

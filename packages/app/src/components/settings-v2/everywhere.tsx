@@ -53,7 +53,7 @@ import { projectTrustRefusal } from "./project-trust-model"
 import "./settings-v2.css"
 import "./settings-remote.css"
 
-function useEverywherePreferences(builtin: Accessor<boolean>) {
+export function useEverywherePreferences(builtin: Accessor<boolean>) {
   const platform = usePlatform()
   const [result, { refetch }] = createResource(
     () => builtin() && platform.everywherePreferences,
@@ -98,7 +98,8 @@ export function useEverywhereTab(offered: Accessor<boolean>) {
     })
 }
 
-export const SettingsEverywhereV2: Component<{ offered: boolean }> = (props) => {
+/** Everything the page reads and does, for this page and the Signature one. */
+export function useEverywherePanel(props: { offered: boolean }) {
   const platform = usePlatform()
   const sdk = useServerSDK()
   const serverSync = useServerSync()
@@ -294,6 +295,66 @@ export const SettingsEverywhereV2: Component<{ offered: boolean }> = (props) => 
       problem: setProblem,
     }).finally(() => setContinuing(false))
   }
+
+  return {
+    platform,
+    view,
+    saving,
+    folder,
+    setFolder,
+    writable,
+    editable,
+    save,
+    pickFolder,
+    ours,
+    preferences,
+    remoteStatus,
+    trusting,
+    problem,
+    jobs,
+    readJobs,
+    trustOf,
+    approve,
+    line,
+    settings,
+    checks,
+    running,
+    continuing,
+    page,
+    open,
+    continueJob,
+  }
+}
+
+export const SettingsEverywhereV2: Component<{ offered: boolean }> = (props) => {
+  const {
+    platform,
+    view,
+    saving,
+    folder,
+    setFolder,
+    writable,
+    editable,
+    save,
+    pickFolder,
+    ours,
+    preferences,
+    remoteStatus,
+    trusting,
+    problem,
+    jobs,
+    readJobs,
+    trustOf,
+    approve,
+    line,
+    settings,
+    checks,
+    running,
+    continuing,
+    page,
+    open,
+    continueJob,
+  } = useEverywherePanel(props)
 
   return (
     <div class="settings-v2-content-root">

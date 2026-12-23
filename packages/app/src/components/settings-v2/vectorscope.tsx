@@ -21,14 +21,15 @@ import {
   type VectorScopeSettings,
 } from "./vectorscope-model"
 
-export function SettingsVectorScopeV2(props: {
+type VectorScopeProps = {
   config: (Config & { locked?: readonly string[] }) | undefined
   save: (patch: Config) => Promise<Config>
-  confirm: (title: string, apply: () => void) => void
-}) {
+}
+
+/** The draft, the pickers and the save of these settings, for this card and the Signature page. */
+export function useVectorScope(props: VectorScopeProps) {
   const models = useModels()
   const language = useLanguage()
-  let root: HTMLDivElement | undefined
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -40,20 +41,6 @@ export function SettingsVectorScopeV2(props: {
     pending: false,
     error: "",
     saved: false,
-    overlayZIndex: undefined as number | undefined,
-    portalMount: undefined as HTMLElement | undefined,
-  })
-  onMount(() => {
-    // DialogV2 renders Kobalte.Content with this slot. Portalling inside
-    // it keeps both popups within the modal's focus and hide-outside scope.
-    const content = root?.closest<HTMLElement>('[data-slot="dialog-content"]')
-    if (content) setState("portalMount", content)
-    const layer = root?.closest<HTMLElement>("[data-dialog-layer]")
-    if (!layer) return
-    // DialogProvider's actual layer is above ordinary body-portalled menus.
-    // Keep these popups above that dialog and below the next pushed layer.
-    const zIndex = Number(getComputedStyle(layer).zIndex)
-    if (Number.isFinite(zIndex)) setState("overlayZIndex", zIndex + 1)
   })
   const dirty = () => vectorScopeKey(state.draft) !== state.base
   const locked = () => vectorScopeLocked(props.config?.locked ?? [])
@@ -116,6 +103,42 @@ export function SettingsVectorScopeV2(props: {
     const value = saved()
     if (value) setState({ draft: value, base: vectorScopeKey(value), error: "", saved: false })
   }
+
+  return {
+    state,
+    locked,
+    inactive,
+    dirty,
+    current,
+    variants,
+    picker,
+    change,
+    apply,
+    discard,
+  }
+}
+
+export function SettingsVectorScopeV2(
+  props: VectorScopeProps & { confirm: (title: string, apply: () => void) => void },
+) {
+  const { state, locked, inactive, dirty, current, variants, picker, change, apply, discard } = useVectorScope(props)
+  let root: HTMLDivElement | undefined
+  const [overlay, setOverlay] = createStore({
+    overlayZIndex: undefined as number | undefined,
+    portalMount: undefined as HTMLElement | undefined,
+  })
+  onMount(() => {
+    // DialogV2 renders Kobalte.Content with this slot. Portalling inside
+    // it keeps both popups within the modal's focus and hide-outside scope.
+    const content = root?.closest<HTMLElement>('[data-slot="dialog-content"]')
+    if (content) setOverlay("portalMount", content)
+    const layer = root?.closest<HTMLElement>("[data-dialog-layer]")
+    if (!layer) return
+    // DialogProvider's actual layer is above ordinary body-portalled menus.
+    // Keep these popups above that dialog and below the next pushed layer.
+    const zIndex = Number(getComputedStyle(layer).zIndex)
+    if (Number.isFinite(zIndex)) setOverlay("overlayZIndex", zIndex + 1)
+  })
   return (
     <div
       ref={root}
@@ -153,8 +176,8 @@ export function SettingsVectorScopeV2(props: {
           </div>
           <ModelSelectorPopoverV2
             model={picker}
-            overlayZIndex={state.overlayZIndex}
-            portalMount={state.portalMount}
+            overlayZIndex={overlay.overlayZIndex}
+            portalMount={overlay.portalMount}
             triggerAs="button"
             triggerProps={{
               type: "button",
@@ -176,8 +199,8 @@ export function SettingsVectorScopeV2(props: {
           </div>
           <SelectV2
             aria-label="VectorScope variant"
-            overlayZIndex={state.overlayZIndex}
-            portalMount={state.portalMount}
+            overlayZIndex={overlay.overlayZIndex}
+            portalMount={overlay.portalMount}
             appearance="inline"
             disabled={inactive() || !state.draft.model}
             options={variants()}

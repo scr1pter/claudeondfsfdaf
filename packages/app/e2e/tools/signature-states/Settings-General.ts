@@ -2,7 +2,7 @@
 // U37A adds page=providers and gates page=general whole, U37B appearance and browser, U42A usage and agents.
 // `shell` is always `route`: the board's full-window `takeover` is a comparison view and is not built.
 
-import { openSettings, settingsSample } from "../signature-scenarios/settings"
+import { openSettings, settingsPage, settingsSample } from "../signature-scenarios/settings"
 import { SIDEBAR_KEY, type BoardStates } from "./types"
 
 const open = openSettings("general")
@@ -25,7 +25,11 @@ const states: BoardStates = {
     storage: { ...sample.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
   },
   tweaks: {
-    page: { general: {} },
+    page: {
+      general: {},
+      usage: { ...settingsPage("usage"), scenario: "usage", settings: { codium: { alert80: true } } },
+      agents: { ...settingsPage("subagents"), scenario: "agents" },
+    },
     branches: { false: {}, true: settingsSample("branches") },
   },
 }

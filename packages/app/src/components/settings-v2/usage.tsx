@@ -6,6 +6,7 @@ import { useLanguage } from "@/context/language"
 import { formatSessionCost } from "@/utils/session-cost"
 import { formatServerError } from "@/utils/server-errors"
 import {
+  modelLabel,
   helperUsage,
   normalizeUsageSummary,
   usageStreakCalendar,
@@ -29,13 +30,6 @@ const number = new Intl.NumberFormat(undefined, { notation: "compact", maximumFr
 const money = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 })
 // Helpers such as autocomplete often cost less than a cent, which two decimals would show as free.
 const smallMoney = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 4 })
-
-const modelLabel = (modelID: string) =>
-  modelID
-    .split("/")
-    .at(-1)
-    ?.replace(/[-_]+/g, " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase()) ?? modelID
 
 const localDateKey = (date: Date) => {
   const year = date.getFullYear()
