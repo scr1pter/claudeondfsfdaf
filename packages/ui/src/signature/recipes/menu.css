@@ -99,6 +99,7 @@ html[data-shell="signature"] [data-vxs="menu-item"][data-highlighted] {
 html[data-shell="signature"] [data-vxs="menu"][data-nav="key"] [data-vxs="menu-item"][data-highlighted],
 html[data-shell="signature"] [data-vxs="menu-item"][data-expanded] {
   background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-menu-active-shadow);
   color: var(--vxs-text);
 }
 

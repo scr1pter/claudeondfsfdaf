@@ -426,6 +426,39 @@ describe("High contrast mode in the Signature shell", () => {
     expect(new Set(steps).size).toBe(steps.length)
   })
 
+  test("leaves the track of meters and rings dark, so their fill stays clear of it", async () => {
+    const fills = ["--vxs-accent", "--vxs-needs", "--vxs-failed", "--vxs-text-3"]
+    const onTrack = () =>
+      ["--vxs-main", "--vxs-raised"].flatMap((surface) => {
+        const track = hex(over(read("--vxs-track"), read(surface)))
+        return fills.map((name) => contrast(read(name), track))
+      })
+    const before = onTrack()
+    document.documentElement.dataset.vectorHighContrast = "true"
+    onTrack().forEach((ratio, index) => expect(ratio).toBeGreaterThanOrEqual(before[index]!))
+    // Each of them is drawn with that token.
+    const drawn = await Promise.all(
+      [
+        ["footer/account-popover.css", /\[role="meter"\] \{[^}]*background: var\(--vxs-track\)/],
+        ["footer/account-popover.css", /\[data-part="days"\] > span \{[^}]*background: var\(--vxs-track\)/],
+        ["glyphs.tsx", /<circle[^>]*stroke="var\(--vxs-track\)"/],
+        ["../composer/chips.css", /\[data-part="track"\] \{[^}]*stroke: var\(--vxs-track\)/],
+        ["../header/header.css", /\[data-vxs-part="ring-track"\] \{[^}]*stroke: var\(--vxs-track\)/],
+      ].map(async ([file, rule]) =>
+        new RegExp(rule!).test(await Bun.file(path.join(SOURCE, "signature/sidebar", String(file))).text()),
+      ),
+    )
+    expect(drawn).toEqual([true, true, true, true, true])
+  })
+
+  test("the keyboard's place gets a wider ring, and a line on a menu's row", () => {
+    expect(read("--vxs-focus-width")).toBe("2px")
+    expect(read("--vxs-menu-active-shadow")).toBe("none")
+    document.documentElement.dataset.vectorHighContrast = "true"
+    expect(read("--vxs-focus-width")).toBe("3px")
+    expect(read("--vxs-menu-active-shadow")).toBe(read("--vxs-row-selected-shadow"))
+  })
+
   test("a system that asks for more contrast gets the same values", async () => {
     const css = (await Bun.file(tokens).text()).replace(/\/\*[\s\S]*?\*\//g, "")
     const values = (pattern: RegExp) =>
