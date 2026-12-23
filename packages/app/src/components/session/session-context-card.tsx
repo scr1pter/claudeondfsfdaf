@@ -191,10 +191,9 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
     })
   })
   const offered = () => (choices().length > 0 ? props.limit : undefined)
-  // It is on, but the engine could not say where it runs on this model: then nothing is claimed about it. A model that
-  // lists no window never compacts on its own, which is said.
-  const unplaced = () =>
-    props.info.compact.auto && props.info.compact.at === undefined && props.info.window !== undefined && !offered()
+  // It is on, but the engine could not say where it runs on this model, as when the model lists no window: then nothing
+  // is claimed about it.
+  const unplaced = () => props.info.compact.auto && props.info.compact.at === undefined && !offered()
   const busy = () => props.running || props.compacting
 
   const Part = (item: { colour: string; name: string; tokens: number }) => (
@@ -255,7 +254,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
       <Show when={!unplaced()}>
         <div class="vector-context-card-line vector-context-card-limit">
           <Switch>
-            <Match when={!props.info.compact.auto || props.info.window === undefined}>
+            <Match when={!props.info.compact.auto}>
               <span>{language.t("context.parts.auto")}</span>
               <span>{language.t("context.parts.autoOff")}</span>
             </Match>
@@ -334,7 +333,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
                                   <Toggle
                                     server={name}
                                     status={props.mcp[name]?.status}
-                                    waiting={props.switching !== undefined}
+                                    switching={props.switching}
                                     onSwitch={props.onSwitch}
                                   />
                                 </Show>
@@ -440,24 +439,31 @@ function Listed(props: { name: string; count: number; children: JSX.Element }) {
 function Toggle(props: {
   server: string
   status: McpStatus["status"] | undefined
-  waiting: boolean
+  switching: string | undefined
   onSwitch: (server: string) => void
 }) {
   const language = useLanguage()
   // Turned off here, so the way back on is an undo.
   const [undoable, setUndoable] = createSignal(false)
   const off = () => props.status === "disabled"
-  const text = () => (!off() ? "turnOff" : undoable() ? "undo" : "turnOn")
+  // Between the click and the server's new state: after it, the button already offers the way back.
+  const busy = () => props.switching === props.server && off() !== undoable()
+  const text = () => {
+    if (busy()) return off() ? "turningOn" : "turningOff"
+    if (!off()) return "turnOff"
+    return undoable() ? "undo" : "turnOn"
+  }
   return (
     <Show when={props.status === "connected" || off()}>
       <ButtonV2
         size="small"
         variant="ghost"
         class="vector-context-card-toggle"
-        aria-disabled={props.waiting ? "true" : undefined}
+        aria-disabled={props.switching !== undefined ? "true" : undefined}
+        aria-busy={busy() ? "true" : undefined}
         aria-label={language.t(`context.parts.${text()}Server`, { server: props.server })}
         onClick={() => {
-          if (props.waiting) return
+          if (props.switching !== undefined) return
           setUndoable(!off())
           props.onSwitch(props.server)
         }}

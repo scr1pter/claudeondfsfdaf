@@ -170,6 +170,27 @@ test("shows what fills the context, and turns off the server that takes most of 
   await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("disabled")
   await servers.getByRole("button", { name: "Undo turning off github" }).click()
   await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("connected")
+
+  // A server that takes long to start says so, also in a pop-up closed and opened again meanwhile.
+  await servers.getByRole("button", { name: "Turn off github" }).click()
+  await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("disabled")
+  const connect = /\/mcp\/github\/connect/
+  const start: { now?: () => void } = {}
+  const slow = new Promise<void>((resolve) => (start.now = resolve))
+  await page.route(connect, (route) => slow.then(() => route.continue()))
+  await servers.getByRole("button", { name: "Undo turning off github" }).click()
+  const starting = servers.getByRole("button", { name: "Turning on github" })
+  await expect(starting).toHaveAttribute("aria-busy", "true")
+  await page.keyboard.press("Escape")
+  await expect(popup(page)).toBeHidden()
+  await ring(page).click()
+  await fold(page, "MCP tools").click()
+  await expect(starting).toHaveAttribute("aria-busy", "true")
+  start.now?.()
+  await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("connected")
+  await expect(starting).toHaveCount(0)
+  await page.unroute(connect)
+
   await servers.getByRole("button", { name: "Turn off github" }).click()
   await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("disabled")
   await expect(servers.getByRole("button", { name: "Undo turning off github" })).toBeVisible()

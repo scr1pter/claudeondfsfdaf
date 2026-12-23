@@ -1,6 +1,6 @@
 import { createMediaQuery } from "@solid-primitives/media"
 import type { AssistantMessage, SessionContext } from "@vectordevai/sdk/v2/client"
-import { createEffect, createMemo, createSignal, on } from "solid-js"
+import { type ComponentProps, createEffect, createMemo, createSignal, on } from "solid-js"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
@@ -26,12 +26,15 @@ import { useSessionContext } from "./use-session-context"
 export function SessionContextPopup() {
   const language = useLanguage()
   const { params } = useSessionLayout()
+  // Here and not in the card, which goes with the pop-up: a server that takes long to start is still starting when the
+  // pop-up is opened again.
+  const toggle = useMcpToggle()
   // What it shows belongs to one session.
   createEffect(on(() => params.id, contextPopup.close, { defer: true }))
 
   return (
     <ContextPopupSurface label={language.t("context.parts.title")}>
-      <Body />
+      <Body switching={toggle.isPending ? toggle.variables : undefined} onSwitch={(server) => toggle.mutate(server)} />
     </ContextPopupSurface>
   )
 }
@@ -46,7 +49,7 @@ const EMPTY: SessionContext = {
 }
 
 /** The card with the open session's data and the actions that change it. It exists only while the pop-up is open. */
-function Body() {
+function Body(props: Pick<ComponentProps<typeof SessionContextCard>, "switching" | "onSwitch">) {
   const context = useSessionContext()
   const sync = useSync()
   const layout = useLayout()
@@ -54,7 +57,6 @@ function Body() {
   const serverSync = useServerSync()
   const command = useCommand()
   const language = useLanguage()
-  const toggle = useMcpToggle()
   const wide = createMediaQuery("(min-width: 768px)")
   const { params, tabs, view } = useSessionLayout()
 
@@ -147,8 +149,8 @@ function Body() {
       compacting={running() && latest()?.summary === true && latest()?.time.completed === undefined}
       onCompact={() => command.trigger("session.compact")}
       mcp={sync().data.mcp ?? {}}
-      switching={toggle.isPending ? toggle.variables : undefined}
-      onSwitch={(server) => toggle.mutate(server)}
+      switching={props.switching}
+      onSwitch={props.onSwitch}
       limit={limit()}
       // The side panel, where the ledger is, has no place in a narrow window.
       onDetails={params.id && wide() ? openDetails : undefined}

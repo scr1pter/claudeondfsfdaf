@@ -226,6 +226,33 @@ describe("the context card", () => {
     expect(render({ mcp: {} }).button("Turn off github")).toBeUndefined()
   })
 
+  test("a server that takes its time to turn off or on says so until it is done", () => {
+    const view = render()
+    const label = () => view.host.querySelector(".vector-context-card-toggle")!
+    view.button("Turn off github")!.click()
+    view.setProps("switching", "github")
+    expect(view.button("Turning off github")?.getAttribute("aria-busy")).toBe("true")
+    expect(label().textContent).toBe("Turning off")
+    view.setProps("mcp", { github: { status: "disabled" } })
+    expect(label().textContent).toBe("Undo")
+    view.setProps("switching", undefined)
+    view.button("Undo turning off github")!.click()
+    view.setProps("switching", "github")
+    expect(view.button("Turning on github")?.getAttribute("aria-busy")).toBe("true")
+    view.button("Turning on github")!.click()
+    expect(view.calls).toEqual(["switch github", "switch github"])
+    view.setProps("mcp", { github: { status: "connected" } })
+    expect(label().textContent).toBe("Turn off")
+    // Opened again meanwhile it still says so, and only of the server it is about.
+    const again = { mcp: { github: { status: "disabled" as const } } }
+    expect(render({ ...again, switching: "github" }).button("Turning on github")).toBeDefined()
+    expect(
+      render({ ...again, switching: "docs" })
+        .button("Turn on github")
+        ?.getAttribute("aria-busy"),
+    ).toBeNull()
+  })
+
   test("a Codium session shows shares and never a number of tokens or the window", () => {
     const view = render({ info: { ...info, codium: true } })
     expect(view.text()).toContain("20% used")
@@ -345,8 +372,14 @@ describe("the context card", () => {
     expect(view.text()).toContain("40K tokens used")
     expect(view.text()).toContain("Percentages are of what is in use.")
     expect(view.text()).toContain("86.8%")
-    expect(view.text()).toContain("Auto-compactOff")
     expect(view.text()).not.toContain("Free space")
+    // The engine still compacts when the provider says the context is full, so it is not called off.
+    expect(view.text().toLowerCase()).not.toContain("auto-compact")
+    const off = render({
+      info: { ...info, window: undefined, free: undefined, compact: { auto: false, reserved: 0 } },
+      usage: null,
+    })
+    expect(off.text()).toContain("Auto-compactOff")
   })
 })
 
