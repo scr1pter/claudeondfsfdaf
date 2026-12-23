@@ -39,7 +39,7 @@ import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
 import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOver, surface } from "./control-store"
-import { addLink, takeLinks } from "./link-queue"
+import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { createDevServers } from "./use-dev-servers"
 
@@ -188,6 +188,9 @@ export function createBrowserController(input: {
     return step ? t("vxs.browser.who.using", { step }) : t("vxs.browser.who.usingBare")
   })
 
+  /** The same for a screen reader, which hears each change: who has the page, and not every step Vector takes. */
+  const said = () => (phase() === "driving" && !held() && !blank() ? t("vxs.browser.who.usingBare") : who())
+
   /** What the full view says over the page: the step Vector is on, or why it stands still. */
   const pill = createMemo(() => {
     const now = phase()
@@ -266,7 +269,7 @@ export function createBrowserController(input: {
     })
     save(storageKey, url)
     requestAnimationFrame(syncBounds)
-    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external })
+    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external, focus: told })
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
         return report
@@ -297,7 +300,7 @@ export function createBrowserController(input: {
   // The engine has no pause: taking over stops the run and keeps the page, and "Give back" starts Vector again from
   // the page as the user leaves it.
   const [taking, setTaking] = createSignal(false)
-  const takeOver = async () => {
+  const stopFirst = async () => {
     const under = turn().user?.id
     if (!under) return false
     setTaking(true)
@@ -307,13 +310,24 @@ export function createBrowserController(input: {
     if (!stopped) setTakenOver(input.sessionKey, undefined)
     return stopped
   }
+  // Asked for again while the run is still being stopped, it is the same stop: until that has worked nothing is the
+  // user's yet, whatever the panel shows already.
+  const pending: { stop?: Promise<boolean> } = {}
+  const takeOver = () =>
+    (pending.stop ??= stopFirst().finally(() => {
+      pending.stop = undefined
+    }))
   // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
-  const mine = async () => phase() !== "driving" || (await takeOver())
+  const mine = async () => pending.stop ?? (phase() !== "driving" || (await takeOver()))
 
   // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
   // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
   const follow = async (url: string) => {
-    const free = await mine()
+    // An engine that does not answer must not swallow the link, nor the ones behind it.
+    const free = await Promise.race([
+      mine(),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), LINK_WAITS)),
+    ])
     if (!free || disposed) return platform.openLink(url)
     batch(() => {
       setState("covers", "film", false)
@@ -564,6 +578,7 @@ export function createBrowserController(input: {
     project: () => getFilename(sdk().directory),
     phase,
     who,
+    said,
     pill,
     held,
     typing: () => !!typingNow(turn()),
@@ -639,6 +654,8 @@ export function createBrowserController(input: {
     attach,
     screenshot: () => void screenshot(),
     cover,
+    /** A menu or the screenshots stand over the page. A toast does not count: Esc still stops the run under one. */
+    menuOver: () => Object.entries(state.covers).some(([what, on]) => on && what !== "toast"),
     /** Something of the app stands over the page. */
     covered,
     /** Where the page is drawn, for what must know whether it lies over it. */

@@ -33,7 +33,9 @@ export const ProjectIcon = (props: {
   const hasPermissions = createMemo(() =>
     dirs().some((directory) => {
       return hasProjectPermissions(serverSync().session.data.permission, (item) => {
-        if (serverSync().session.get(item.sessionID)?.directory !== directory) return false
+        const session = serverSync().session.get(item.sessionID)
+        // An archived session is in no list here, so the dot would point at nothing to open.
+        if (session?.directory !== directory || session.time.archived) return false
         return !permission.autoResponds(item, directory)
       })
     }),

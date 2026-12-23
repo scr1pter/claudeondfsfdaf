@@ -534,6 +534,24 @@ it.effect("updates global config and omits empty shell key in json", () =>
   ),
 )
 
+it.effect("adds a permission rule to a config that has permission as one word, keeping what the word meant", () =>
+  withGlobalConfig({ config: { permission: "allow" }, name: "vector.jsonc" }, ({ dir }) =>
+    Effect.gen(function* () {
+      yield* Config.use.updateGlobal({ permission: { browser: "deny" } })
+      const file = path.join(dir, "vector.jsonc")
+      const written = ConfigParse.schema(
+        ConfigV1.Info,
+        ConfigParse.jsonc(yield* FSUtil.use.readFileString(file), file),
+        file,
+      )
+      expect(Object.entries(written.permission as Record<string, unknown>)).toEqual([
+        ["*", "allow"],
+        ["browser", "deny"],
+      ])
+    }),
+  ),
+)
+
 it.effect("updates global config and omits empty shell key in jsonc", () =>
   withGlobalConfig({ config: { shell: "bash", model: "test/model" }, name: "vector.jsonc" }, ({ dir }) =>
     Effect.gen(function* () {

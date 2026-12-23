@@ -23,7 +23,15 @@ export type SampleLiveItem = {
 
 export type SignatureSample = {
   /** `plan` is the plan's own name, as the account bridge gives it ("Max"). */
-  account?: { name: string; plan?: string; founding?: boolean }
+  account?: {
+    name: string
+    plan?: string
+    founding?: boolean
+    /** The whole percent of this month's Codium usage left (the model picker's Codium section). */
+    left?: number
+  }
+  /** Signed out of Vector, on an app that can sign in (the model picker's "Sign in" row). */
+  signedOut?: boolean
   update?: { version: string; installing?: boolean }
   live?: SampleLiveItem[]
   verbs?: {
@@ -82,6 +90,8 @@ export type SignatureSample = {
   roadmap?: unknown
   /** Settings › Updates & about: the running version and the updater's state. */
   updater?: { version: string; state: UpdaterState }
+  /** The cheapest Codium plan that includes a model, by model id: the engine names one only for a model left out. */
+  codiumPlans?: Record<string, string>
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)

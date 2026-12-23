@@ -11,21 +11,23 @@ export function createPickerCurrent(current: () => Pick<PickerModel, "id" | "pro
 }
 
 // A composer's model chip registers how to open its own popover, so "Choose model" opens the picker where the chip
-// is instead of a dialog. The newest chip wins; with none on screen the command falls back to the dialog.
-const openers: (() => void)[] = []
+// is instead of a dialog. The newest chip on the page wins; with none there the command falls back to the dialog.
+// Going to another chat can leave a newer chip behind that never reaches the page, so a chip says whether it is there.
+const openers: { open: () => void; shown: () => boolean }[] = []
 
-export function registerModelPickerOpener(open: () => void) {
-  openers.push(open)
+export function registerModelPickerOpener(open: () => void, shown = () => false) {
+  const opener = { open, shown }
+  openers.push(opener)
   return () => {
-    const index = openers.lastIndexOf(open)
+    const index = openers.lastIndexOf(opener)
     if (index >= 0) openers.splice(index, 1)
   }
 }
 
-/** Opens the newest registered model chip's popover; false when there is none. */
+/** Opens the popover of the newest model chip on the page; false when there is none. */
 export function openModelPickerChip() {
-  const open = openers.at(-1)
-  if (!open) return false
-  open()
+  const opener = openers.findLast((item) => item.shown())
+  if (!opener) return false
+  opener.open()
   return true
 }

@@ -103,14 +103,15 @@ function write(out: string, done: Done[], wanted: string[]) {
         : []),
       ...(open.length ? [`## Not done (${open.length})`, "", ...open.map((id) => `- ${id}`), ""] : []),
       ...part("Dead", "dead"),
+      ...part("The keyboard loses its place", "focus"),
       ...part("Missing", "missing"),
       ...part("Extra", "extra"),
       ...part("Different", "different"),
       ...part("Not judged: try by hand", "unsure"),
       "## Every state",
       "",
-      "| State | Board | App | Same | Dead | Missing | Extra | Different | Not judged | Minutes |",
-      "|---|---|---|---|---|---|---|---|---|---|",
+      "| State | Board | App | Same | Dead | Focus | Missing | Extra | Different | Not judged | Minutes |",
+      "|---|---|---|---|---|---|---|---|---|---|---|",
       ...done.flatMap((item) => {
         const report = item.report
         if (!report) return []
@@ -118,7 +119,7 @@ function write(out: string, done: Done[], wanted: string[]) {
           report.board ?? "",
           report.app,
           report.same,
-          ...(["dead", "missing", "extra", "different", "unsure"] as const).map((kind) => count(report, kind)),
+          ...(["dead", "focus", "missing", "extra", "different", "unsure"] as const).map((kind) => count(report, kind)),
           item.minutes.toFixed(1),
         ]
         return [`| ${[item.id, ...numbers].join(" | ")} |`]
