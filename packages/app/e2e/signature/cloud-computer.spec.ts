@@ -417,25 +417,41 @@ test("signing out, and turning Vector Local on, close a live screen and leave no
   await page.clock.install()
   await open(page, { runs: [{ id: RUN, state: "takeover", title: CLOUD_TITLE }] })
   await button(page, "Open control").click()
-  for (const failure of [
-    { status: 401, code: "SIGN_IN", message: "Sign in to Vector to use your cloud computer." },
-    { code: "LOCAL_OFF", message: "Vector Local keeps the cloud computer off on this computer." },
-  ]) {
-    await expect(view(page)).toHaveCount(1)
-    const closed = (await calls(page, "close")).length
-    await cloud(page, (cloud, failure) => (cloud.refuse.status = failure), failure)
-    // Files reads the status again, as the timer does.
-    await pane(page).getByRole("button", { name: "Files" }).click()
-    await expect(pane(page)).toContainText(failure.message)
+  const refuse = (failure: { code: string; message: string } | undefined) =>
+    page.evaluate((failure) => {
+      const cloud = (window as unknown as CloudWindow).__cloud
+      if (failure) return void (cloud.refuse.status = failure)
+      delete cloud.refuse.status
+    }, failure)
+  const closed = async (message: string) => {
+    await expect(pane(page)).toContainText(message)
     await expect(view(page)).toHaveCount(0)
-    expect(await calls(page, "close")).toHaveLength(closed + 1)
     await expect(pane(page).getByRole("button")).toHaveCount(0)
+    await expect(bar(page)).toHaveCount(0)
     await expect(pane(page)).not.toContainText("Vector waits until you give it back")
     await expect(screen(page)).toHaveAttribute("aria-label", "Cloud computer screen, not showing")
-    // Signed in again, or Vector Local off: the next read brings the screen back.
-    await cloud(page, (cloud) => delete cloud.refuse.status, undefined)
-    await page.clock.fastForward(16_000)
   }
+
+  await expect(view(page)).toHaveCount(1)
+  const signIn = "Sign in to Vector to use your cloud computer."
+  await refuse({ code: "SIGN_IN", message: signIn })
+  await cloud(page, (cloud) => cloud.signed(false), undefined)
+  await closed(signIn)
+  expect(await calls(page, "close")).toHaveLength(1)
+  await refuse(undefined)
+  await cloud(page, (cloud) => cloud.signed(true), undefined)
+  await expect(view(page)).toHaveCount(1)
+  await expect(button(page, "Give back")).toBeVisible()
+
+  // Nothing tells the page of Vector Local: the next read of the status does, on its timer.
+  const local = "Vector Local keeps the cloud computer off on this computer."
+  await refuse({ code: "LOCAL_OFF", message: local })
+  await page.clock.fastForward(16_000)
+  await closed(local)
+  expect(await calls(page, "close")).toHaveLength(2)
+  await refuse(undefined)
+  await page.clock.fastForward(16_000)
+  await expect(view(page)).toHaveCount(1)
 })
 
 test("offline, signed out and Vector Local each say so", async ({ page }) => {
@@ -482,6 +498,13 @@ test("an ended plan's kept files are still offered", async ({ page }) => {
     kept: { state: "open", until: Date.now() + 5 * 86_400_000, disks: [{ computer: 1 }] },
   })
   await expect(bar(page)).toContainText("Your cloud computer’s files")
+  // Each button turns into the next one, and the keyboard stays on it.
+  await button(page, "Download your files").focus()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Start the computer")).toBeFocused()
+  await button(page, "Cancel").focus()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Not now")).toBeFocused()
   await button(page, "Download your files").click()
   await expect(bar(page)).toContainText("Vector starts the computer once to pack its files for download.")
   await button(page, "Start the computer").click()

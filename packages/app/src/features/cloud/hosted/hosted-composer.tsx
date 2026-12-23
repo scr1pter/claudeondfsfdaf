@@ -57,7 +57,7 @@ import {
   type HostedStatus,
 } from "./hosted-model"
 import { linkHostedRun, loadHostedLinks, runFor } from "./hosted-link"
-import type { HostedFailure } from "./hosted-pane-model"
+import { settled, type HostedFailure } from "./hosted-pane-model"
 import { cleanCriteria, cleanTitle, LIMITS, type HostedRequest, type HostedSize } from "./hosted-requests"
 import { SignatureHostedBar } from "./signature-hosted-bar"
 import "./hosted.css"
@@ -144,9 +144,12 @@ function putSession(session: HostedSession) {
   })
 }
 
-/** The chat's newest linked run while it is live and this app can show its screen beside the chat. */
+/**
+ * The chat's newest linked run while it is live and this app can show its screen beside the chat. None while signed out
+ * or with Vector Local on: the pane is closed to it then.
+ */
 export function hostedRunFor(server: string | undefined, session: string | undefined) {
-  const run = panes() ? runFor(server, session) : undefined
+  const run = panes() && !settled(sharedFailure()) ? runFor(server, session) : undefined
   return run ? sharedStatus()?.sessions.find((item) => item.id === run && isLive(item)) : undefined
 }
 

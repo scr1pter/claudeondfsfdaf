@@ -782,6 +782,12 @@ describe("the keyboard", () => {
     expect([page.focused, onCanvas(page)]).toEqual([false, 0])
     focus()
     expect([page.focused, onCanvas(page)]).toEqual([true, 1])
+
+    // The Enter that asked for it is still down: its repeats do not type there. A key pressed there repeats as usual.
+    const press = (key: string, code: string, isAutoRepeat = false) => page.press({ key, code, isAutoRepeat })
+    expect([press("Enter", "Enter", true), press("Enter", "Enter", true)]).toEqual([true, true])
+    expect(page.press({ type: "keyUp", key: "Enter", code: "Enter" })).toBe(false)
+    expect([press("Enter", "Enter"), press("Enter", "Enter", true)]).toEqual([false, false])
   })
 
   test("in control: a click keeps the keyboard there, and every key and menu shortcut is the computer's", async () => {

@@ -59,6 +59,8 @@ export type FakeCloud = {
   /** How the next views come up: "live", or a phase they fail with. */
   next: string
   phase(id: string, phase: string, extra?: Record<string, unknown>): void
+  /** The person signed in or out. */
+  signed(authenticated: boolean): void
 }
 export type CloudWindow = Window & { __cloud: FakeCloud }
 
@@ -81,6 +83,7 @@ type Install = Required<Pick<CloudOptions, "runs" | "refuse">> &
 /** Runs in the page. */
 function fakeHosted(options: Install) {
   const listeners = new Set<(state: unknown) => void>()
+  const accounts = new Set<(status: unknown) => void>()
   const answers = (kind: string) => cloud.refuse[kind] && { ok: false, ...cloud.refuse[kind] }
   const cloud: FakeCloud = {
     calls: [],
@@ -95,6 +98,7 @@ function fakeHosted(options: Install) {
       draw(id)
       listeners.forEach((listener) => listener({ id, mode: view.mode, phase, ...extra }))
     },
+    signed: (authenticated) => accounts.forEach((listener) => listener({ authenticated })),
   }
   const pictures = new Map<string, HTMLElement>()
   // The native view: over everything in the page and no part of it.
@@ -245,7 +249,10 @@ function fakeHosted(options: Install) {
       hosted: options.pane === false ? { ...hosted, pane: undefined } : hosted,
       vectorAccount: {
         status: async () => ({ authenticated: options.account !== "signed-out" }),
-        onChange: () => () => {},
+        onChange: (listener: (status: unknown) => void) => {
+          accounts.add(listener)
+          return () => accounts.delete(listener)
+        },
         codium: async () =>
           options.account === "signed-out"
             ? { signedIn: false }

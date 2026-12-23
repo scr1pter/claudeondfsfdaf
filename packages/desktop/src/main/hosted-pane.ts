@@ -193,6 +193,8 @@ export function createHostedPanes(deps: {
     contents.on("before-input-event", (event, input) => {
       if (pane.mode === "view" || !screen.shown) return event.preventDefault()
       if (!togglesSidePanel(input, deps.platform ?? process.platform)) {
+        // The key that gave the screen the keyboard (Enter) may still be down: its repeats are no presses of their own.
+        if (input.type === "keyDown" && input.isAutoRepeat && !held.has(input.code)) return event.preventDefault()
         // By the key's place: with Shift let go first, the character is another one by the time the key comes up.
         if (input.type === "keyDown") held.set(input.code, input.key)
         if (input.type === "keyUp") held.delete(input.code)

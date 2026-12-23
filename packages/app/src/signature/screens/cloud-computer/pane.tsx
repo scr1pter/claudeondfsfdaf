@@ -41,6 +41,7 @@ export function CloudComputerPane() {
 }
 
 function Pane(props: { pane: HostedPanePlatform }) {
+  const platform = usePlatform()
   const language = useLanguage()
   const dialog = useDialog()
   const layout = useSessionLayout()
@@ -48,6 +49,10 @@ function Pane(props: { pane: HostedPanePlatform }) {
   const computer = useHostedComputer(() => layout.params.id)
   const actions = useHostedActions(computer, async () => ({ ok: true }))
   useHostedToasts(actions, true)
+
+  // Signing in or out is said at once here, and not at the next read of the status.
+  const account = platform.vectorAccount
+  if (account) onCleanup(account.onChange(() => void computer.refresh()))
 
   // Without a plan that shows the cloud computer nothing reads its status, so the pane asks once why: signed out,
   // Vector Local, or no reason but the plan.
@@ -271,7 +276,8 @@ function Pane(props: { pane: HostedPanePlatform }) {
           tabIndex={typing() ? 0 : -1}
           onKeyDown={(event) => {
             const run = computer.run()
-            if (event.key !== "Enter" || event.target !== event.currentTarget || !typing() || !run) return
+            if (event.key !== "Enter" || event.repeat || event.target !== event.currentTarget || !typing() || !run)
+              return
             event.preventDefault()
             props.pane.focus(run)
           }}

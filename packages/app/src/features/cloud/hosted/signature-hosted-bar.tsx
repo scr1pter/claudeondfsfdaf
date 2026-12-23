@@ -36,7 +36,7 @@ import {
   takeoverLine,
   type HostedSession,
 } from "./hosted-model"
-import { CLOUD_PANE, runAge } from "./hosted-pane-model"
+import { CLOUD_PANE, runAge, settled } from "./hosted-pane-model"
 
 /** The shared copy is typed with straight apostrophes; the boards draw curly ones. */
 export const typeset = (text: string) => text.replaceAll("'", "’")
@@ -105,9 +105,11 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
   )
   useHostedToasts(actions, false)
   const kept = () => keptOffer(props.computer)
+  // Signed out, or Vector Local on: the pane says so, and nothing here could act on a run.
+  const live = () => (settled(props.computer.failure()) ? [] : props.computer.live())
   // While the chat works, its own line stands here (session-composer-region.tsx).
   const working = () => {
-    const session = props.computer.live().find((item) => item.id === props.computer.run())
+    const session = live().find((item) => item.id === props.computer.run())
     if (session?.state !== "running") return undefined
     return sync().data.session_working(props.computer.sessionID() ?? "") ? undefined : session
   }
@@ -210,7 +212,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
   }
 
   return (
-    <Show when={props.computer.live().length > 0 || kept()}>
+    <Show when={live().length > 0 || kept()}>
       <Show when={working()}>
         {(session) => (
           <SignatureWorkLine>
@@ -223,11 +225,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
       </Show>
       <div data-vxs-cloud="bars">
         {/* By id: every status read makes new sessions, and a row drawn again would drop the keyboard's place. */}
-        <For each={props.computer.live().map((session) => session.id)}>
+        <For each={live().map((session) => session.id)}>
           {(id) => (
-            <Show when={props.computer.live().find((session) => session.id === id)}>
-              {(session) => <Run session={session()} />}
-            </Show>
+            <Show when={live().find((session) => session.id === id)}>{(session) => <Run session={session()} />}</Show>
           )}
         </For>
         <Show when={kept()}>
@@ -266,6 +266,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                   <For each={offered()}>
                     {(item) => {
                       const labels = () => keptLabels(item, many())
+                      const starting = () => actions.confirming() === `start-${item.computer}`
                       return (
                         <>
                           <Show when={item.ready}>
@@ -281,54 +282,36 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                             )}
                           </Show>
                           <Show when={item.start}>
-                            <Show
-                              when={actions.confirming() === `start-${item.computer}`}
-                              fallback={
-                                <VxsButton
-                                  size={24}
-                                  kind="ghost"
-                                  disabled={busy()}
-                                  onClick={() => actions.setConfirming(`start-${item.computer}`)}
-                                >
-                                  {typeset(labels().start)}
-                                </VxsButton>
-                              }
+                            {/* One button, so the keyboard stays on it. */}
+                            <VxsButton
+                              size={24}
+                              kind={starting() ? "primary" : "ghost"}
+                              disabled={busy()}
+                              onKeyDown={onePress}
+                              onClick={() => {
+                                if (!starting()) return actions.setConfirming(`start-${item.computer}`)
+                                void actions.startDownload(item.computer).then(() => keepKeyboard(messageBox()))
+                              }}
                             >
-                              <VxsButton
-                                size={24}
-                                kind="primary"
-                                disabled={busy()}
-                                onClick={() =>
-                                  void actions.startDownload(item.computer).then(() => keepKeyboard(messageBox()))
-                                }
-                              >
-                                {language.t("vxs.cloud.kept.start")}
-                              </VxsButton>
-                            </Show>
+                              {starting() ? language.t("vxs.cloud.kept.start") : typeset(labels().start)}
+                            </VxsButton>
                           </Show>
                         </>
                       )
                     }}
                   </For>
-                  <Show
-                    when={confirming()}
-                    fallback={
-                      <VxsButton
-                        size={24}
-                        kind="ghost"
-                        onClick={() => {
-                          hideKeptOffer(view().until)
-                          keepKeyboard(messageBox())
-                        }}
-                      >
-                        {language.t("vxs.cloud.kept.later")}
-                      </VxsButton>
-                    }
+                  <VxsButton
+                    size={24}
+                    kind="ghost"
+                    onKeyDown={onePress}
+                    onClick={() => {
+                      if (confirming()) return actions.setConfirming(undefined)
+                      hideKeptOffer(view().until)
+                      keepKeyboard(messageBox())
+                    }}
                   >
-                    <VxsButton size={24} kind="ghost" onClick={() => actions.setConfirming(undefined)}>
-                      {language.t("vxs.cloud.kept.cancel")}
-                    </VxsButton>
-                  </Show>
+                    {language.t(confirming() ? "vxs.cloud.kept.cancel" : "vxs.cloud.kept.later")}
+                  </VxsButton>
                 </span>
               </Bar>
             )
