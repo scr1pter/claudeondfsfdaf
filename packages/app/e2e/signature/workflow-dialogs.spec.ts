@@ -86,6 +86,22 @@ const START = /\/session\/[^/]+\/workflow(\?|$)/
 const CHECK = /\/workflow\/validate/
 const SAVED = /\/workflow\/saved/
 
+const REFUSED = "This conversation already runs a workflow."
+
+/** The next start is refused, the ones after it are not. */
+const refuseOnce = (page: Page) =>
+  page.route(
+    START,
+    (route) =>
+      route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({ code: "limit", message: REFUSED }),
+      }),
+    { times: 1 },
+  )
+
 /** Two presses of the mouse where `button` was, the second as soon as a hand can. */
 async function pressTwice(page: Page, button: ReturnType<Page["locator"]>) {
   const box = (await button.boundingBox())!
@@ -547,14 +563,36 @@ test("race: an answer after it was closed leaves the next dialog alone", async (
   expect(actions(requests)).toEqual(["validate", "start"])
 })
 
-test("race: a refused start keeps the plan and says why", async ({ page }) => {
-  await open(page, { start: "fails" })
+test("a refused start says why, and the next Run starts it", async ({ page }) => {
+  const requests = await open(page)
+  await slash(page, "/workflow deps")
+  await submit(page).click()
+  await expect(submit(page)).toHaveText("Run")
+  await refuseOnce(page)
+  await submit(page).click()
+  await expect(workflow(page).getByRole("alert")).toHaveText(REFUSED)
+  await expect(submit(page)).toHaveText("Run")
+  await submit(page).click()
+  await expect(workflow(page)).toHaveCount(0)
+  await expect(page.locator("[data-vxs-workflow-started]")).toContainText("Workflow started: Dependency sweep")
+  // The refused one was answered before it reached the fake engine.
+  expect(actions(requests)).toEqual(["validate", "start"])
+})
+
+test("race: a refused start keeps the plan and says why, and the next one starts it", async ({ page }) => {
+  const requests = await open(page)
   await openRace(page)
   await fillRace(page)
+  const run = race(page).getByRole("button", { name: "Run race" })
   await race(page).getByRole("button", { name: "Preview race" }).click()
-  await race(page).getByRole("button", { name: "Run race" }).click()
-  await expect(race(page).getByRole("alert")).toHaveText("This conversation already runs a workflow.")
-  await expect(race(page).getByRole("button", { name: "Run race" })).toBeEnabled()
+  await expect(run).toBeEnabled()
+  await refuseOnce(page)
+  await run.click()
+  await expect(race(page).getByRole("alert")).toHaveText(REFUSED)
+  await expect(run).toBeEnabled()
+  await run.click()
+  await expect(race(page)).toHaveCount(0)
+  expect(actions(requests)).toEqual(["validate", "start"])
 })
 
 test("the close buttons, Back and Show tasks work from the mouse and the keyboard", async ({ page }) => {
