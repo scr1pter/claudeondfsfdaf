@@ -3,6 +3,7 @@
 // Run: bunx playwright test e2e/signature/palette.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
+import artifactsScenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, STACK_ID } from "../tools/signature-scenarios/artifacts"
 import scenario from "../tools/signature-scenarios/search"
 import { seedSignature } from "./flag"
 
@@ -196,4 +197,22 @@ test("with the switch off, ⌘K opens today's search", async ({ page }) => {
   await page.keyboard.press("Meta+k")
   await expect(page.getByPlaceholder("Search files, commands, and sessions")).toBeVisible()
   await expect(page.locator('[data-vxs-screen="palette"]')).toHaveCount(0)
+})
+
+test("an artifact opens in its own session's pane, under the name the person gave it", async ({ page }) => {
+  const setup = artifactsScenario()
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    storage: { ...setup.storage, [ARTIFACTS_KEY]: JSON.stringify({ titles: RENAMES, hidden: HIDDEN }) },
+  })
+  await page.goto("/")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await search(page, "card breakpoints")
+  await expect(group(page, "Artifacts").getByRole("option")).toHaveCount(1)
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(new RegExp(`/session/${STACK_ID}$`))
+  await expect(page.locator('[data-vxs-screen="artifacts"]')).toContainText("Card breakpoints")
+  await expect(palette(page)).toHaveCount(0)
 })

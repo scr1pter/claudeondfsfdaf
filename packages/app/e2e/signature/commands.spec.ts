@@ -424,12 +424,31 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
     await editor(page).press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
   }
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toHaveCount(3)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
   answer.web = true
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await type(page, "/cloud")
   await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
+test("with the switch off, zero data retention keeps the cloud computer's button closed too", async ({ page }) => {
+  const status = { enabled: true, web: false, attested: [], forced: false, locked: false, held: [], problems: [] }
+  const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
+  const answer = { web: false }
+  await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) }, { on: false })
+  await page.locator('[data-action="prompt-hosted"]').click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  answer.web = true
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator('[data-action="prompt-hosted"]').click()
   await expect(page.getByRole("dialog")).toBeVisible()
 })
 

@@ -11,7 +11,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { composerActions } from "../../commands/composer-actions"
 import { slashCatalogue } from "../../commands/slash-catalogue"
 import { slashRows } from "../../commands/slash-model"
-import { artifacts } from "../../data/artifacts"
+import { artifacts, artifactsLoading } from "../../data/artifacts"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { settingsPages } from "../../registry/load.glob"
@@ -191,7 +191,7 @@ export function usePalette(input: { query: () => string; scope: () => Scope }) {
     now: tree.now,
     /** Still asking, so "No results found" would be too early. */
     waiting: () =>
-      (text() !== "" && input.scope() === "all" && stored.loading) ||
+      (text() !== "" && input.scope() === "all" && (stored.loading || artifactsLoading())) ||
       (sessionFiles() !== undefined && (text() !== "" || input.scope() === "files") && found()?.query !== text()),
     failed: () => text() !== "" && input.scope() === "all" && stored.latest?.failed === true,
   }

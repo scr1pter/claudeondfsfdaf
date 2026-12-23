@@ -336,6 +336,7 @@ export function SignaturePanelShortcuts(props: { session: () => Session; open(id
       category: language.t("vxs.frame.group.navigation"),
       keybind: panel.id === "review" ? undefined : panel.shortcut,
       hidden: LEGACY_PANEL_IDS.some((id) => id === panel.id),
+      shell: true,
       onSelect: (source) => {
         const now = state()
         if ((source === "keybind" || source === "palette") && now.open && now.active === panel.id)

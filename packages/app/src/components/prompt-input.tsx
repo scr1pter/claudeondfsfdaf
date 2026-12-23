@@ -1351,12 +1351,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     prompt.set(parts, promptLength(parts))
   }
 
-  /** `started` runs once the job has started or is queued; closing the box, or a refusal, never does. */
-  const openCloud = (text: string, started?: (cut: boolean) => void) => {
-    const note = slashNotes().cloud
-    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
-    // The box takes words of its own, so zero data retention is asked before it opens. The engine keeps the agent off
-    // the cloud computer by the same rule (ZdrState.webOff).
+  /**
+   * Opens the box that starts a cloud job, unless zero data retention keeps the words here: the box takes words of its
+   * own, so it is asked before it opens. The engine keeps the agent off the cloud computer by the same rule
+   * (ZdrState.webOff). `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
+   */
+  const showCloud = (text: string, started?: (cut: boolean) => void) => {
     const retention = zdr.status()
     if (retention && (retention.enabled || zdrSticky()) && !retention.web)
       return void showToast({
@@ -1376,6 +1376,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         }}
       />
     ))
+  }
+
+  const openCloud = (text: string, started?: (cut: boolean) => void) => {
+    const note = slashNotes().cloud
+    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    showCloud(text, started)
   }
 
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
@@ -2527,7 +2533,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
-            where={props.where ?? <SignatureWhere computer={cloudComputer} prompt={delegationPromptText} />}
+            where={props.where ?? <SignatureWhere computer={cloudComputer} runOnCloud={() => openCloud(delegationPromptText())} />}
           />
         </Match>
         <Match when={props.controls.newLayoutDesigns}>
@@ -2893,7 +2899,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onStop={() => dictation?.stop()}
                   />
                 </Show>
-                <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                <HostedRunButton computer={cloudComputer} onRun={() => showCloud(delegationPromptText())} />
                 <button
                   data-action="prompt-attach"
                   type="button"
@@ -3102,7 +3108,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       onStop={() => dictation?.stop()}
                     />
                   </Show>
-                  <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                  <HostedRunButton computer={cloudComputer} onRun={() => showCloud(delegationPromptText())} />
                   <button
                     data-action="prompt-attach"
                     type="button"

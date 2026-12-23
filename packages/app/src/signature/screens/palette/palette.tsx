@@ -12,6 +12,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { CloudGlyph } from "../../sidebar/glyphs"
 import { StateGlyph } from "../../sidebar/tree/glyphs"
 import { rowAge } from "../../sidebar/tree/model"
+import { ArtifactFeed } from "./artifact-feed"
 import { titleParts, type PaletteRow } from "./model"
 import { sessionFiles } from "./session-files"
 import { usePalette, type Scope } from "./use-palette"
@@ -56,6 +57,8 @@ export function Palette(props: { close(): void }) {
   const [picked, setPicked] = createSignal<string>()
   // Files and sessions arrive after the commands: the row the person moved to stays selected.
   const active = createMemo(() => rows().find((row) => row.id === picked()) ?? rows()[0])
+  // From the first word on, so clearing the field does not ask again.
+  const typed = createMemo((before: boolean) => before || (query().trim() !== "" && scope() === "all"), false)
   const [end, setEnd] = createSignal(true)
   const before = document.activeElement
   const state = { chosen: false, preview: undefined as (() => void) | void }
@@ -344,6 +347,9 @@ export function Palette(props: { close(): void }) {
                   )
                 }}
               </For>
+              <Show when={typed()}>
+                <ArtifactFeed />
+              </Show>
               <Show when={palette.failed()}>
                 <div data-slot="none">{ctx.t("vxs.palette.sessionsFailed")}</div>
               </Show>
