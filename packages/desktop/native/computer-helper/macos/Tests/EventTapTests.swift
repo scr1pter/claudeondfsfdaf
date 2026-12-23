@@ -297,5 +297,12 @@ func runEventTapTests() throws -> Int {
         _ = f.send(EventTapSample(kind: .keyDown, keyCode: 30, flags: CGEventFlags.maskCommand.rawValue | CGEventFlags.maskShift.rawValue))
         try eventTapCheck(f.events.last?.value.objectValue?["by"] == .string("chord"), "A layout-dependent punctuation chord must resolve its new actual code before matching.")
     }
+    try test {
+        let f = EventTapFixture()
+        let declared = ["userInput.detect": true, "stop.esc": true, "stop.chord": true]
+        try eventTapCheck(!f.monitor.status().installed && f.monitor.features() == declared, "The first hello must name detection and Stop before the tap is installed or permission is granted.")
+        f.start(); f.monitor.close()
+        try eventTapCheck(!f.monitor.status().enabled && f.monitor.features() == declared, "Declared features are facts about the build and cannot stand in for live detection.")
+    }
     return groups
 }

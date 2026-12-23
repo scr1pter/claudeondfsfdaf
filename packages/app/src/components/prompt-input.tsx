@@ -1173,8 +1173,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
-    ? () =>
+    ? (target?: ComputerSendGate.SetupTarget) =>
         void openComputerSetup(dialog, computer, {
+          target,
           active: () => !computerDisposed,
           onFinished: () => void mentionLookup?.refresh(),
         })

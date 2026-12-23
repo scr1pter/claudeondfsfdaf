@@ -55,7 +55,12 @@ type Pending = {
 /** One framed channel, also usable with the in-process fake. No OS work occurs here. */
 export function createHelperClient(
   channel: HelperChannel,
-  options: { clock?: HelperClock; onTimeout?: (op: Computer.HelperOpName, id: number) => void } = {},
+  options: {
+    clock?: HelperClock
+    onTimeout?: (op: Computer.HelperOpName, id: number) => void
+    /** The helper answered that it cannot recover. Called before the failed request settles. */
+    onBroken?: () => void
+  } = {},
 ): HelperClient {
   const time = options.clock ?? clock
   const pending = new Map<number, Pending>()
@@ -108,8 +113,8 @@ export function createHelperClient(
         (key) =>
           !(
             "ok" in value && value.ok === false
-              ? ["id", "ok", "code", "error"]
-              : ["id", "ok", "state", "mouse", "keyboard"]
+              ? ["id", "ok", "code", "error", "restart", "reason"]
+              : ["id", "ok", "state", "mouse", "keyboard", "lost"]
           ).includes(key),
       )
     )
@@ -118,6 +123,7 @@ export function createHelperClient(
     if (Option.isSome(failure)) {
       pending.delete(id)
       time.clearTimeout(entry.timer)
+      if (failure.value.restart) options.onBroken?.()
       entry.reject(new ComputerError(failure.value.code, failure.value.error))
       return
     }
@@ -166,7 +172,10 @@ export function createHelperClient(
     timeoutMs = op === "capture" ? Computer.LIMITS.captureMs : op === "ui.tree" ? Computer.LIMITS.uiTreeMs : 5000,
     cleanup = false,
   ): Promise<T> {
-    if (op === "input.setup" && Object.keys(args).some((key) => key !== "action"))
+    if (
+      op === "input.setup" &&
+      Object.keys(args).some((key) => key !== "action" && !(key === "detail" && args.action === "status"))
+    )
       return Promise.reject(new ComputerError("failed", "The input setup request is invalid."))
     if (state.closed || (state.closing && !cleanup))
       return Promise.reject(new HelperUnavailableError("helper_missing", "The computer helper is not running."))
@@ -392,6 +401,22 @@ export function spawnHelper(executable: string, args: readonly string[], platfor
   }
 }
 
+// What a helper that cannot recover may still be asked: to let go, to stay paused, and what it knows. The app list
+// is a plain read: typing in a search field must never cost a fresh process.
+const BROKEN_OPS = new Set<Computer.HelperOpName>([
+  "apps.list",
+  "hello",
+  "heartbeat",
+  "cancel",
+  "input.releaseAll",
+  "input.setup",
+  "session.update",
+  "session.end",
+  "permissions.status",
+  "permissions.request",
+  "permissions.reset",
+])
+
 /** Owns one helper; a crash during a run is latched until explicit Resume. D18 owns the pause UI. */
 export class ComputerHelper implements HelperClient {
   private readonly listeners = new Set<(event: Computer.HelperEvent) => void>()
@@ -406,6 +431,8 @@ export class ComputerHelper implements HelperClient {
   private stopped = false
   private active = false
   private needsResume = false
+  private broken = false
+  private readonly breaks = new Set<() => void>()
   private generation = 0
   private launches = 0
   private identity?: Promise<CommandResult>
@@ -525,8 +552,12 @@ export class ComputerHelper implements HelperClient {
       [...(override?.slice(1) ?? []), "--stdio", "--parent-pid", String(process.pid)],
       this.options.platform,
     )
-    const client = createHelperClient(channel, { clock: this.time })
+    const client: HelperClient = createHelperClient(channel, {
+      clock: this.time,
+      onBroken: () => this.breakdown(client),
+    })
     this.client = client
+    this.broken = false
     const lost = (event: Extract<Computer.HelperEvent, { event: "exit" }>, closeChannel = false) => {
       if (generation !== this.generation || this.client !== client || this.stopped) return
       this.time.clearTimeout(this.heartbeatTimer)
@@ -607,19 +638,61 @@ export class ComputerHelper implements HelperClient {
   async resume() {
     if (this.stopped) throw new ComputerError("stopped", "The computer helper was stopped.")
     this.needsResume = false
+    // Only here, at the person's own Resume, does a fresh process replace one that cannot recover.
+    if (this.broken && !this.refreshing) return this.replace()
     return this.start()
+  }
+
+  private breakdown(client: HelperClient) {
+    if (this.client !== client || this.stopped || this.broken) return
+    this.broken = true
+    for (const listener of this.breaks)
+      try {
+        listener()
+      } catch {
+        /* The helper refuses input by itself; one listener cannot hide it from the others. */
+      }
+  }
+
+  /** Reads the check with its cause. Only a broken listener needs a fresh process; the cause goes no further. */
+  private async setupStatus(client: HelperClient, timeoutMs?: number) {
+    const plain = () => client.request<Computer.InputSetupStatus>("input.setup", { action: "status" }, timeoutMs)
+    if (this.options.platform !== "win32") return plain()
+    const read = await client
+      .request<
+        Computer.InputSetupStatus & { lost?: unknown }
+      >("input.setup", { action: "status", detail: true }, timeoutMs)
+      .catch((error) => {
+        // A helper that does not know the word refuses the request; it is asked the old way.
+        if (this.broken || !(error instanceof ComputerError) || error.code !== "failed") throw error
+        return plain()
+      })
+    if ("lost" in read && read.lost === "listener_lost") this.breakdown(client)
+    return { state: read.state, mouse: read.mouse, keyboard: read.keyboard }
+  }
+
+  /** Told once per process when the running helper says that it cannot recover. */
+  onBroken(cb: () => void) {
+    this.breaks.add(cb)
+    return () => void this.breaks.delete(cb)
   }
 
   /** Refresh process-cached grants without resuming a task. D18 receives one exit and requires explicit Resume. */
   refreshPermissions(): Promise<Computer.HelperHello> {
     if (this.stopped) return Promise.reject(new ComputerError("stopped", "The computer helper was stopped."))
     if (this.refreshing) return this.refreshing
+    this.needsResume ||= this.active
+    return this.replace()
+  }
+
+  /** Retires the running process, tells every owner that it is gone, then launches one within the restart budget. */
+  private replace(): Promise<Computer.HelperHello> {
     const generation = ++this.generation
     const client = this.client
     this.client = undefined
     this.greeting = undefined
     this.starting = undefined
-    this.needsResume ||= this.active
+    this.broken = false
     this.time.clearTimeout(this.heartbeatTimer)
     this.time.clearTimeout(this.restartTimer)
     this.heartbeatTimer = this.restartTimer = undefined
@@ -644,6 +717,10 @@ export class ComputerHelper implements HelperClient {
 
   async request<T>(op: Computer.HelperOpName, args?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
     const permission = ["permissions.status", "permissions.request", "permissions.reset", "input.setup"].includes(op)
+    // Setup's status is read every second. During a task a read never starts a process: the person's Resume does.
+    if (op === "input.setup" && args?.action === "status" && this.active)
+      if (!this.greeting && !this.starting && !this.refreshing)
+        throw new HelperUnavailableError("helper_missing", "The computer helper is not running.")
     const starting =
       this.needsResume && permission
         ? (this.refreshing ?? (this.greeting ? Promise.resolve(this.greeting) : this.refreshPermissions()))
@@ -653,9 +730,12 @@ export class ComputerHelper implements HelperClient {
     this.current(generation)
     if (this.needsResume && !permission)
       throw new HelperUnavailableError("helper_missing", "Resume is required to use the computer helper.")
+    if (this.broken && !BROKEN_OPS.has(op))
+      throw new HelperUnavailableError("helper_missing", "Resume is required to start a fresh computer helper.")
     if (op === "hello") return hello as T
     const client = this.client
     if (!client) throw new HelperUnavailableError("helper_missing", "The computer helper stopped.")
+    if (op === "input.setup" && args?.action === "status") return (await this.setupStatus(client, timeoutMs)) as T
     return client.request(op, args, timeoutMs)
   }
 

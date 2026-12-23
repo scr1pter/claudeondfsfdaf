@@ -193,6 +193,56 @@ describe("the live view", () => {
     expect(refused.windows).toEqual([])
   })
 
+  test("the pane: the same link goes to whoever places the view, and never into the answer", async () => {
+    for (const mode of ["view", "control"] as const) {
+      const fixture = world(() => Response.json({ url: VIEWER, mode, token: TOKEN, expiresAt: 1 }))
+      const placed: LiveViewTarget[] = []
+      const answer = await fixture.client.paneView({ id: SESSION, mode }, (target) => void placed.push(target))
+      expect(answer).toEqual({ ok: true })
+      expect(placed).toEqual([{ url: VIEWER, origin: "https://vh-abc-6080.sandbox.example", mode, session: SESSION }])
+      expect(fixture.calls.map((call) => [call.url, call.body])).toEqual([
+        [`${SITE}/api/hosted/sessions/${SESSION}/viewer`, { mode }],
+      ])
+      // The separate window stays shut.
+      expect(fixture.windows).toEqual([])
+    }
+  })
+
+  test("the pane: a refusal passes through, a bad link or bad input opens nothing, and none of it names the link", async () => {
+    const placed: LiveViewTarget[] = []
+    const place = (target: LiveViewTarget) => void placed.push(target)
+    const refused = world(() =>
+      Response.json({ error: { code: "HOSTED_TAKEOVER_REQUIRED", message: "Take over first." } }, { status: 409 }),
+    )
+    expect(await refused.client.paneView({ id: SESSION, mode: "control" }, place)).toEqual({
+      ok: false,
+      status: 409,
+      code: "HOSTED_TAKEOVER_REQUIRED",
+      message: "Take over first.",
+    })
+    for (const url of ["https://evil.example/#vt=secret", `${VIEWER}&next=1`, "http://vh.sandbox.example#vt=vvt1.a.b", 7]) {
+      const answer = await world(() => Response.json({ url })).client.paneView({ id: SESSION, mode: "view" }, place)
+      expect(answer).toEqual({ ok: false, message: "Vector could not open this live view." })
+    }
+    const unasked = world(() => Response.json({ url: VIEWER }))
+    for (const input of [
+      null,
+      "view",
+      { id: SESSION },
+      { id: SESSION, mode: "admin" },
+      { id: "../x", mode: "view" },
+      { id: 7, mode: "view" },
+    ])
+      expect(await unasked.client.paneView(input, place)).toMatchObject({ ok: false })
+    expect(unasked.calls).toEqual([])
+    const signedOut = world(() => Response.json({ url: VIEWER }), null)
+    expect(await signedOut.client.paneView({ id: SESSION, mode: "view" }, place)).toMatchObject({ code: "SIGN_IN" })
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    expect(await unasked.client.paneView({ id: SESSION, mode: "view" }, place)).toMatchObject({ code: "LOCAL_OFF" })
+    expect(unasked.calls).toEqual([])
+    expect(placed).toEqual([])
+  })
+
   test("the window: sandboxed, no preload, no webview, its own in-memory session, Vector's title", () => {
     const options = liveViewWindowOptions("view", SESSION)
     expect(options.webPreferences).toMatchObject({

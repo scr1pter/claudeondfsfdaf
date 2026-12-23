@@ -37,6 +37,13 @@ describe("computerTrayItems", () => {
     expect(view?.items.map((item) => item.command)).toEqual([undefined, "resume", "stop"])
   })
 
+  test("a run that needs the mouse and keyboard check offers it instead of a Resume that would be refused", () => {
+    const view = computerTrayItems(computerTrayState({ ...base, phase: "paused", problem: "input_check" }))
+    expect(view?.items.slice(1, 2)).toEqual([
+      { label: "Check mouse and keyboard", enabled: true, command: "check-input" },
+    ])
+  })
+
   test("background, asks and handoffs offer only Stop beside the status line", () => {
     for (const state of [
       { phase: "working", mode: "background" },

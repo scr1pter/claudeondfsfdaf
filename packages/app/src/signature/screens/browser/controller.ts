@@ -37,7 +37,7 @@ import { uuid } from "@/utils/uuid"
 import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
-import { browserControl, setTakenOver } from "./control-store"
+import { askCopies, browserControl, setHeld, setTakenOver } from "./control-store"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { createDevServers } from "./use-dev-servers"
 
@@ -63,14 +63,20 @@ function save(key: string, url: string) {
   }
 }
 
-export function createBrowserController(input: { ctx: PanelContext; contextId: string; sessionKey: string }) {
+export function createBrowserController(input: {
+  ctx: PanelContext
+  contextId: string
+  sessionKey: string
+  /** The chat card's own copy of the app: it shows the run and never takes the page from the window it floats in. */
+  watching?: boolean
+}) {
   const sdk = useSDK()
   const sync = useSync()
   const permission = usePermission()
   const prompt = usePrompt()
   const dialog = useDialog()
   const t = input.ctx.t
-  const api = browserAgentApi()
+  const api = input.watching ? undefined : browserAgentApi()
   const sessionID = input.ctx.session?.id
   const storageKey = `${PREVIEW_URL_STORAGE_PREFIX}${input.sessionKey}`
 
@@ -129,7 +135,7 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
     return browserPhase({
-      hasPage: open().length > 0,
+      hasPage: input.watching ? turn().tools.some(isBrowserTool) : open().length > 0,
       working: working(),
       onBrowser: !!last && isBrowserTool(last),
       asking: !!ask(),
@@ -137,7 +143,12 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
       handedOff: !!handoff(),
     })
   })
-  const drivingFront = () => phase() === "driving" && !blank()
+  /** Vector's page is private, so the desktop refuses its commands there and the run stands still. */
+  const held = () =>
+    phase() === "driving" && !!(input.watching ? browserControl(input.sessionKey).held : agentTab()?.private)
+  const drivingFront = () => phase() === "driving" && !blank() && !held()
+  if (!input.watching)
+    createEffect(on(() => !!agentTab()?.private, (now) => setHeld(input.sessionKey, now)))
 
   // ---- Steps ----
   // Kept by id too: the session's parts change many times a second while Vector writes.
@@ -161,12 +172,39 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
       })
     }
     if (now !== "driving") return ""
+    if (held()) return t("vxs.browser.who.private")
     const tab = agentTab()
     if (blank() && tab) return t("vxs.browser.who.other", { title: tabTitle(tab) })
     const typing = typingNow(turn())
     const last = steps().at(-1)
     const step = typing ? t("vxs.browser.who.typing", typing) : last ? stepLabel(last) : ""
     return step ? t("vxs.browser.who.using", { step }) : t("vxs.browser.who.usingBare")
+  })
+
+  /** What the full view says over the page: the step Vector is on, or why it stands still. */
+  const pill = createMemo(() => {
+    const now = phase()
+    if (now === "control") return { tone: "paused" as const, step: "", text: t("vxs.browser.pill.control") }
+    if (now === "waiting") {
+      const url = ask()?.metadata.url
+      const host = typeof url === "string" ? addressParts(url).host : ""
+      return {
+        tone: "waiting" as const,
+        step: t("vxs.browser.pill.step", { n: steps().length + 1 }),
+        text: host
+          ? t(ask()?.permission === "browser_external" ? "vxs.browser.pill.waitingOpen" : "vxs.browser.pill.waitingUse", { host })
+          : t("vxs.browser.run.waiting"),
+      }
+    }
+    if (held()) return { tone: "paused" as const, step: "", text: t("vxs.browser.pill.private") }
+    const last = steps().at(-1)
+    if (now !== "driving" || !last) return undefined
+    const typing = typingNow(turn())
+    return {
+      tone: "driving" as const,
+      step: t("vxs.browser.pill.step", { n: steps().length }),
+      text: typing ? t("vxs.browser.who.typing", typing) : stepLabel(last),
+    }
   })
 
   // ---- The desktop ----
@@ -207,7 +245,6 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
   const go = async (url: string, external: boolean, told: boolean) => {
     // No page can be shown here without the desktop app, so a server's row opens it where it can be seen.
     if (!api) return void globalThis.window?.open(url, "_blank", "noopener")
-    const count = open().length
     const beside = state.blank && open().length > 0
     batch(() => {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
@@ -216,13 +253,6 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     save(storageKey, url)
     requestAnimationFrame(syncBounds)
     await send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external })
-      // The desktop holds a new tab to the origin that was asked for, as it holds Vector, and refuses a site's redirect
-      // (google.com to www.google.com). In the tab that is now there the address is the user's own navigation.
-      .then((report) =>
-        beside && external && report?.ok === false && (report.tabs?.length ?? 0) > count
-          ? send({ command: "openUrl", url, allowExternal: true })
-          : report,
-      )
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
       })
@@ -467,7 +497,7 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
 
   const servers = createDevServers({
     ctx: input.ctx,
-    watch: () => covered() || blank(),
+    watch: () => !input.watching && (covered() || blank()),
     open: (url) => void mine().then((ok) => (ok ? go(url, false, true) : undefined)),
     // A server that answers a minute later must not take the page from Vector: its row says so, and the user opens it.
     ready: () => !!api && blank() && phase() !== "driving",
@@ -475,10 +505,15 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
 
   return {
     t,
+    sessionKey: input.sessionKey,
+    contextId: input.contextId,
     desktop: !!api,
     project: () => getFilename(sdk().directory),
     phase,
     who,
+    pill,
+    held,
+    typing: () => !!typingNow(turn()),
     working,
     // Tabs and the address
     tabs: open,
@@ -486,7 +521,7 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     blank,
     /** A blank tab stands beside the pages, or is all there is. */
     showBlank: blank,
-    using: (tab: BrowserAgentTab) => phase() === "driving" && tab === agentTab(),
+    using: (tab: BrowserAgentTab) => phase() === "driving" && !held() && tab === agentTab(),
     title: tabTitle,
     back: () => state.back,
     forward: () => state.forward,
@@ -513,6 +548,16 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     goBack: () => void history("goBack"),
     goForward: () => void history("goForward"),
     reload: () => void history("reload"),
+    private: () => !!front()?.private,
+    /** Only the user's own switch: the desktop takes it from this panel and from nobody else. */
+    share: (on: boolean) => {
+      const tab = front()
+      if (!tab) return
+      void send({ command: "setShared", shared: on, ...(tab.id ? { tabId: tab.id } : {}) }).then(
+        (report) => (report?.ok === false ? failed("vxs.browser.shared.failed", report.error) : undefined),
+        (error: unknown) => failed("vxs.browser.shared.failed", error),
+      )
+    },
     // Control
     takeOver: () => void takeOver(),
     giveBack: () => void giveBack(),
@@ -526,6 +571,8 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     stepTime: time,
     film: () => state.film,
     openFilm: (index: number) => {
+      // In the card there is no room for them: the window it floats in shows them.
+      if (input.watching) return askCopies(input.sessionKey, { do: "film", index })
       if (state.film < 0) opener = document.activeElement
       cover("film", true)
       setState("film", index)
@@ -539,6 +586,8 @@ export function createBrowserController(input: { ctx: PanelContext; contextId: s
     attach,
     screenshot: () => void screenshot(),
     cover,
+    /** Something of the app stands over the page. */
+    covered,
     /** Where the page is drawn, for what must know whether it lies over it. */
     viewport,
     servers,

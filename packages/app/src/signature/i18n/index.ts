@@ -1,4 +1,5 @@
 // Signature copy, spread once into i18n/en.ts. Append-only: a new area adds one import and one spread line.
+import { cloud } from "./cloud"
 import { composer } from "./composer"
 import { frame } from "./frame"
 import { header } from "./header"
@@ -9,6 +10,7 @@ import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { commands } from "./commands"
 import { settings } from "./settings"
+import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
@@ -27,7 +29,9 @@ export const signature = {
   ...panels,
   ...tree,
   ...commands,
+  ...cloud,
   ...settings,
+  ...settingsGeneral,
   ...browser,
   ...settingsAccount,
   ...settingsGithub,

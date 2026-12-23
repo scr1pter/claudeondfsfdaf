@@ -209,11 +209,11 @@ html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="send"]:
   transform: translate(-50%, -50%);
 }
 
-/* The 12 the board leaves here, and the place of its "Open in a window" (28 and a 4 gap), which nothing backs yet. */
+/* The 12 the board leaves here. */
 html[data-shell="signature"] [data-vxs-part="browser-tabs"] > [data-slot="gap"] {
   flex: 1;
   align-self: stretch;
-  min-width: 44px;
+  min-width: 12px;
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="tools"] {
@@ -223,7 +223,7 @@ html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="tools"] 
   gap: 4px;
 }
 
-html[data-shell="signature"] [data-vxs-browser] :is([data-slot="tool"], [data-slot="add"], [data-slot="back"], [data-slot="loading"]) {
+html[data-shell="signature"] [data-vxs-browser] :is([data-slot="tool"], [data-slot="add"], [data-slot="back"], [data-slot="loading"], [data-slot="window"], [data-slot="mode"]) {
   display: grid;
   place-items: center;
   width: 28px;
@@ -401,13 +401,30 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="share
   font-weight: 500;
   line-height: 14px;
   color: var(--vxs-text-2);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"]:hover:not(:disabled) {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"][aria-pressed="false"] {
+  color: var(--vxs-text);
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"] > [aria-hidden] {
+  box-sizing: border-box;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"][aria-pressed="false"] > [aria-hidden] {
+  border: 1.25px solid var(--vxs-needs);
+  background: transparent;
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-run"] {
