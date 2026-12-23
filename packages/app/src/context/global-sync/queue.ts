@@ -7,6 +7,7 @@ type QueueInput = {
 
 export function createRefreshQueue(input: QueueInput) {
   const queued = new Map<string, string>()
+  const gone = new Set<string>()
   let root = false
   let running = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -35,7 +36,7 @@ export function createRefreshQueue(input: QueueInput) {
   }
 
   const push = (directory: string) => {
-    if (!directory) return
+    if (!directory || gone.has(key(directory))) return
     queued.set(key(directory), directory)
     if (input.paused()) return
     schedule()
@@ -77,6 +78,15 @@ export function createRefreshQueue(input: QueueInput) {
     refresh,
     clear(directory: string) {
       queued.delete(key(directory))
+    },
+    /** Refreshes the directory no more: it is being deleted, and its load would fail. */
+    leave(directory: string) {
+      gone.add(key(directory))
+      queued.delete(key(directory))
+    },
+    /** Refreshes the directory again: it was not deleted after all, or it was made anew. */
+    rejoin(directory: string) {
+      gone.delete(key(directory))
     },
     dispose() {
       if (!timer) return
