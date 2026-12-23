@@ -57,17 +57,23 @@ const run = (state: string, more: object = {}) => ({
   ...more,
 })
 
+const status = (sessions: object[]): Awaited<ReturnType<HostedPlatform["request"]>> => ({
+  ok: true,
+  body: { available: true, access: "start", plan: PLAN, sessions },
+})
+
 function desktop(input: { person?: Partial<VectorAccountStatus>; computer?: boolean; sessions?: object[] } = {}) {
   const listeners = new Set<(status: VectorAccountStatus) => void>()
   const fake = {
     person: { authenticated: true, pending: false, email: "one", ...input.person } as VectorAccountStatus,
     computer: input.computer ?? true,
-    answer: {
-      ok: true,
-      body: { available: true, access: "start", plan: PLAN, sessions: input.sessions ?? [] },
-    } as Awaited<ReturnType<HostedPlatform["request"]>>,
+    answer: status(input.sessions ?? []),
     asked: [] as string[],
     plans: 0,
+    /** The plan cannot be read. */
+    planless: false,
+    /** Holds the answers to what is asked from now on, until each is let go. */
+    held: undefined as undefined | (() => void)[],
     sign(person: Partial<VectorAccountStatus>) {
       fake.person = { authenticated: true, pending: false, ...person }
       listeners.forEach((listener) => listener(fake.person))
@@ -77,13 +83,16 @@ function desktop(input: { person?: Partial<VectorAccountStatus>; computer?: bool
     hosted: {
       request: async (request: { kind: string }) => {
         fake.asked.push(request.kind)
-        return fake.answer
+        const answer = fake.answer
+        if (fake.held) await new Promise<void>((done) => fake.held!.push(done))
+        return answer
       },
     },
     vectorAccount: {
       status: async () => fake.person,
       codium: async () => {
         fake.plans++
+        if (fake.planless) throw new Error("offline")
         return {
           signedIn: true,
           customer: true,
@@ -144,27 +153,41 @@ describe("the sidebar's cloud computer", () => {
   test("a computer at work is ready with its jobs, and shares the composer's reading", async () => {
     const fake = desktop({ sessions: [run("running")] })
     const host = await open()
-    inRoot(() => model.reading!(() => "computer"))
-    await answers()
     expect([host.name(), host.setUp(), host.state(), host.running()]).toEqual(["vxs.tree.host.cloud", true, "ready", 1])
     expect(fake.asked).toEqual(["status"])
+    const chat = inRoot(() => model.reading!(() => "computer"))
+    await answers()
+    // The chat that opens reads at once, as it does without the sidebar.
+    expect([chat.live().length, fake.asked.length]).toEqual([1, 2])
     // Every 15 seconds while a job runs, every minute while none does: one read for both.
     jest.advanceTimersByTime(14_000)
     await answers()
-    expect(fake.asked).toHaveLength(1)
-    fake.answer = { ok: true, body: { available: true, access: "start", plan: PLAN, sessions: [] } }
+    expect(fake.asked).toHaveLength(2)
+    fake.answer = status([])
     jest.advanceTimersByTime(1_000)
     await answers()
-    expect([host.state(), host.running(), fake.asked.length]).toEqual(["ready", 0, 2])
+    expect([host.state(), host.running(), fake.asked.length]).toEqual(["ready", 0, 3])
     jest.advanceTimersByTime(59_000)
     await answers()
-    expect(fake.asked).toHaveLength(2)
+    expect(fake.asked).toHaveLength(3)
     jest.advanceTimersByTime(1_000)
     await answers()
-    expect(fake.asked).toHaveLength(3)
+    expect(fake.asked).toHaveLength(4)
   })
 
-  test("Vector Local, or no answer, is off and names no job", async () => {
+  test("it joins a reading that was only about an ended plan's files, at its own pace", async () => {
+    const fake = desktop({ sessions: [run("starting")] })
+    inRoot(() => model.reading!(() => "kept"))
+    await answers()
+    const host = await open()
+    expect([host.state(), fake.asked.length]).toEqual(["starting", 2])
+    fake.answer = status([run("running")])
+    jest.advanceTimersByTime(15_000)
+    await answers()
+    expect([host.state(), host.running()]).toEqual(["ready", 1])
+  })
+
+  test("Vector Local is off and names no job", async () => {
     const fake = desktop({ sessions: [run("running")] })
     const host = await open()
     expect([host.state(), host.running()]).toEqual(["ready", 1])
@@ -174,7 +197,20 @@ describe("the sidebar's cloud computer", () => {
     expect([host.setUp(), host.state(), host.running()]).toEqual([true, "off", 0])
   })
 
-  test("signing out takes it away at once; someone else gets their own", async () => {
+  test("one read that failed leaves what was known; with nothing known it is off", async () => {
+    const fake = desktop({ sessions: [run("running")] })
+    const failed = { ok: false, status: 502, message: "Try again shortly." } as const
+    const host = await open()
+    fake.answer = failed
+    jest.advanceTimersByTime(15_000)
+    await answers()
+    expect([fake.asked.length, host.state(), host.running()]).toEqual([2, "ready", 1])
+    roots.splice(0).forEach((dispose) => dispose())
+    const next = await open()
+    expect([next.state(), next.running()]).toEqual(["off", 0])
+  })
+
+  test("signing out takes it away at once and asks nothing more", async () => {
     const fake = desktop({ sessions: [run("running")] })
     const host = await open()
     expect(host.setUp()).toBe(true)
@@ -185,34 +221,82 @@ describe("the sidebar's cloud computer", () => {
     jest.advanceTimersByTime(10 * 60_000)
     await answers()
     expect(fake.asked).toHaveLength(asked)
-    fake.computer = false
+  })
+
+  test("someone else never sees the first person's state, also with a chat open and a slow answer", async () => {
+    const fake = desktop({ sessions: [run("running")] })
+    const host = await open()
+    inRoot(() => model.reading!(() => "computer"))
+    await answers()
+    expect(host.running()).toBe(1)
+    // The first person's read is still on its way when the second signs in over them.
+    fake.held = []
+    jest.advanceTimersByTime(15_000)
+    await answers()
+    expect(fake.held).toHaveLength(1)
+    fake.answer = status([])
     fake.sign({ email: "two" })
     await answers()
-    expect([host.signedIn(), host.setUp(), fake.asked.length]).toEqual([true, false, asked])
+    expect([host.signedIn(), host.setUp(), host.state(), host.running()]).toEqual([true, true, undefined, 0])
+    fake.held[0]!()
+    await answers()
+    expect([host.state(), host.running()]).toEqual([undefined, 0])
+    // A chat that opens now shares the read that is still on its way.
+    const asked = fake.asked.length
+    inRoot(() => model.reading!(() => "computer"))
+    await answers()
+    expect(fake.asked).toHaveLength(asked)
+    fake.held.slice(1).forEach((done) => done())
+    await answers()
+    expect([host.state(), host.running()]).toEqual(["ready", 0])
+  })
+
+  test("news of the same person changes nothing while it is read again", async () => {
+    const fake = desktop({ sessions: [run("running")] })
+    const host = await open()
+    fake.held = []
+    fake.sign({ email: "one", name: "One" })
+    await answers()
+    expect([host.setUp(), host.state(), host.running(), fake.asked.length]).toEqual([true, "ready", 1, 2])
+  })
+
+  test("a plan that could not be read is asked for again a minute later, one that was read is not", async () => {
+    const fake = desktop()
+    fake.planless = true
+    const host = await open()
+    expect([host.signedIn(), host.setUp(), fake.plans]).toEqual([true, false, 1])
+    fake.planless = false
+    jest.advanceTimersByTime(60_000)
+    await answers()
+    expect([host.setUp(), host.state(), fake.plans]).toEqual([true, "ready", 2])
+    jest.advanceTimersByTime(10 * 60_000)
+    await answers()
+    expect(fake.plans).toBe(2)
   })
 })
 
 describe("its state", () => {
-  const status = (sessions: object[], more: object = {}) =>
+  const read = (sessions: object[], more: object = {}) =>
     ({ available: true, access: "start", onHold: false, plan: PLAN, sessions, ...more }) as HostedStatus
 
   test.each([
     ["not asked yet", undefined, undefined, 0],
-    ["waiting for a job", status([]), "ready", 0],
-    ["its first job on the way", status([run("starting")]), "starting", 0],
-    ["one works, one starts", status([run("running"), run("starting")]), "ready", 1],
-    ["the person has the controls", status([run("takeover")]), "ready", 1],
-    ["saving its disk", status([run("stopping")]), "ready", 0],
-    ["packing files for download", status([run("running", { mode: "download" })]), "ready", 0],
-    ["on hold", status([], { onHold: true }), "off", 0],
-    ["renewing, with a job still running", status([run("running")], { access: "continue" }), "ready", 1],
-    ["renewing, idle", status([], { access: "continue" }), "off", 0],
+    ["waiting for a job", read([]), "ready", 0],
+    ["its first job on the way", read([run("starting")]), "starting", 0],
+    ["one works, one starts", read([run("running"), run("starting")]), "ready", 1],
+    ["the person has the controls", read([run("takeover")]), "ready", 1],
+    ["saving its disk", read([run("stopping")]), "ready", 0],
+    ["packing files for download", read([run("running", { mode: "download" })]), "ready", 0],
+    ["on hold", read([], { onHold: true }), "off", 0],
+    ["renewing, with a job still running", read([run("running")], { access: "continue" }), "ready", 1],
+    ["renewing, idle", read([], { access: "continue" }), "off", 0],
   ] as const)("%s", (_, value, state, jobs) => {
     expect(model.state!(value, false)).toBe(state)
     expect(model.jobs!(value)).toBe(jobs)
   })
 
-  test("a failed read is off, whatever was known", () => {
-    expect(model.state!(status([run("running")]), true)).toBe("off")
+  test("a failed read says off only when nothing was known", () => {
+    expect(model.state!(read([run("running")]), true)).toBe("ready")
+    expect(model.state!(undefined, true)).toBe("off")
   })
 })

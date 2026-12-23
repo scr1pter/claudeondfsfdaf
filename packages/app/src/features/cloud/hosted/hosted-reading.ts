@@ -33,13 +33,16 @@ let polling: ReturnType<typeof setTimeout> | undefined
 let reading: Promise<void> | undefined
 // Counts the sessions an action's own answer put in the shared status: a read that began before says what was.
 let answered = 0
+// Whose account the shared status is of, as far as the Signature shell knows.
+let person: string | undefined
 
 /** Reads the status once with any part's reader; concurrent asks share one request. */
 function readShared() {
   const read = readers.keys().next().value
   if (!read) return Promise.resolve()
+  if (reading) return reading
   const began = answered
-  reading ??= read()
+  const mine: Promise<void> = read()
     .then((answer) => {
       if (began !== answered) return
       if (!answer.ok) return void setSharedFailure(answer)
@@ -47,8 +50,19 @@ function readShared() {
       setSharedStatus(status)
       setSharedFailure(status ? undefined : UNREADABLE)
     })
-    .finally(() => (reading = undefined))
-  return reading
+    .finally(() => {
+      if (reading === mine) reading = undefined
+    })
+  reading = mine
+  return mine
+}
+
+/** Drops what was read, and what is still on its way: it may be another account's. */
+function forget() {
+  answered++
+  reading = undefined
+  setSharedStatus(undefined)
+  setSharedFailure(undefined)
 }
 
 function schedule() {
@@ -87,6 +101,7 @@ export function useHostedReading(mode: Accessor<"computer" | "kept" | undefined>
   const leave = () => {
     readers.delete(reader)
     if (readers.size === 0) {
+      if (signature()) forget()
       setSharedStatus(undefined)
       setSharedFailure(undefined)
       schedule()
@@ -97,8 +112,9 @@ export function useHostedReading(mode: Accessor<"computer" | "kept" | undefined>
       if (!current) return leave()
       const first = readers.size === 0
       readers.set(reader, current)
-      // A plan that changed while the app is open is read again now, at its own cadence from then on.
-      if (first || previous) void readShared().finally(schedule)
+      // A plan that changed while the app is open is read again now, at its own cadence from then on. In the Signature
+      // shell the sidebar always reads, so a chat that opens is never the first: it reads all the same.
+      if (first || previous || signature()) void readShared().finally(schedule)
     }),
   )
   onCleanup(leave)
@@ -112,9 +128,22 @@ export function useHostedReading(mode: Accessor<"computer" | "kept" | undefined>
     await readShared()
     schedule()
   }
-  // The Signature shell says signing in or out at once, and not at the next read of the status.
+  // The Signature shell says signing in or out at once, and not at the next read of the status. Someone else's computer
+  // goes before their own is read; news of the same person (the daily refresh) leaves it.
   createEffect(() => {
-    if (signature() && platform.vectorAccount) onCleanup(platform.vectorAccount.onChange(() => void refresh()))
+    const account = platform.vectorAccount
+    if (!signature() || !account) return
+    void account.status().then(
+      (now) => (person = now.email),
+      () => undefined,
+    )
+    onCleanup(
+      account.onChange((now) => {
+        if (now.email !== person) forget()
+        person = now.email
+        void refresh()
+      }),
+    )
   })
   const live = createMemo(() => (status()?.sessions ?? []).filter(isLive))
   return {

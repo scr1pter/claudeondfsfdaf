@@ -5,6 +5,7 @@ import { createMemo, createSignal, onCleanup } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { canStart, computerShown, type HostedStatus } from "@/features/cloud/hosted/hosted-model"
+import { settled } from "@/features/cloud/hosted/hosted-pane-model"
 import { useHostedReading } from "@/features/cloud/hosted/hosted-reading"
 import { codiumStatus, newestRead, onCodiumChange, SUBSCRIBED_FOR_MS } from "@/vector-account"
 
@@ -18,11 +19,10 @@ export const cloudJobs = (status: HostedStatus | undefined) =>
 
 /**
  * `ready`: it works, or takes a job now. `starting`: its first job is on the way. `off`: it takes none (the plan or the
- * service says no), or it could not be asked. Undefined until the first answer.
+ * service says no), or it never answered. Undefined until the first answer.
  */
 export function cloudHostState(status: HostedStatus | undefined, failed: boolean): CloudHostState | undefined {
-  if (failed) return "off"
-  if (!status) return
+  if (!status) return failed ? "off" : undefined
   if (cloudJobs(status) > 0) return "ready"
   if (status.sessions.some((session) => session.mode !== "download" && session.state === "starting")) return "starting"
   return canStart(status) ? "ready" : "off"
@@ -41,11 +41,16 @@ export function useCloudHost() {
     setUp: false,
   })
   const reads = newestRead()
-  const last = { at: 0 }
+  const again: { timer?: ReturnType<typeof setTimeout> } = {}
+  onCleanup(() => {
+    // Whatever is still on its way answers nobody.
+    reads()
+    clearTimeout(again.timer)
+  })
   const read = async () => {
     if (!account) return
     const newest = reads()
-    last.at = Date.now()
+    clearTimeout(again.timer)
     const person = await account.status().catch(() => undefined)
     if (!person || !newest()) return
     // Someone else's computer goes at once; the same person keeps theirs until the answer is here, or none came.
@@ -53,28 +58,26 @@ export function useCloudHost() {
     if (!same) setKnown({ email: person.email, signedIn: person.authenticated, setUp: false })
     if (!person.authenticated) return
     const plan = await codiumStatus(account)
-    if (plan && newest()) setKnown((now) => ({ ...now, setUp: computerShown(plan) }))
-  }
-  // An app opened offline finds the computer once its window is looked at again.
-  const retry = () => {
-    if (known().signedIn && !known().setUp && Date.now() - last.at >= SUBSCRIBED_FOR_MS) void read()
+    if (!newest()) return
+    if (plan) return void setKnown((now) => ({ ...now, setUp: computerShown(plan) }))
+    // The plan could not be read. An app opened offline must not go without its computer for the rest of the day.
+    again.timer = setTimeout(() => void read(), SUBSCRIBED_FOR_MS)
   }
   onCleanup(account?.onChange(() => void read()) ?? (() => {}))
   onCleanup(onCodiumChange(() => void read()))
-  window.addEventListener("focus", retry)
-  onCleanup(() => window.removeEventListener("focus", retry))
   void read()
 
   const setUp = createMemo(() => known().setUp)
   const reading = useHostedReading(() => (setUp() ? "computer" : undefined))
-  const failed = () => reading.failure() !== undefined
+  // One read that failed leaves what the last one said, as in the bar. Signed out, or with Vector Local on, nothing is
+  // known any more.
+  const status = () => (settled(reading.failure()) ? undefined : reading.status())
   return {
     signedIn: createMemo(() => known().signedIn),
     /** The plan has a cloud computer: the row shows. */
     setUp,
     name: () => language.t("vxs.tree.host.cloud"),
-    state: createMemo(() => cloudHostState(reading.status(), failed())),
-    /** The jobs at work now; none while it cannot be asked. */
-    running: createMemo(() => (failed() ? 0 : cloudJobs(reading.status()))),
+    state: createMemo(() => cloudHostState(status(), reading.failure() !== undefined)),
+    running: createMemo(() => cloudJobs(status())),
   }
 }
