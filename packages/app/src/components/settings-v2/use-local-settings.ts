@@ -145,6 +145,19 @@ export function useLocalServers(props: {
   }
 }
 
+/** What one server on the list answers now. It reads which server it is and its models, and never calls a model. */
+export function useLocalReach(reader: LocalStatusReader, origin: string) {
+  const [answer] = createResource(
+    () => reader.client() ?? false,
+    (client) =>
+      client.local
+        .probe({ url: origin }, { throwOnError: false })
+        .then((result) => ({ server: result.data?.server ?? undefined, message: result.data?.message }))
+        .catch(() => ({ server: undefined, message: undefined })),
+  )
+  return () => answer.latest
+}
+
 /** Each role's model, the check of it, and dictation's model on this computer. */
 export function useLocalRoles(props: { status: LocalStatus; reader: LocalStatusReader }) {
   const serverSync = useServerSync()
