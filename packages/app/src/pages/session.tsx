@@ -94,6 +94,7 @@ import { BackgroundTasksProvider } from "@/features/background-tasks/use-backgro
 import { SessionReviewEmptyChangesV2 } from "@vectordevai/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-review-empty-no-git-v2"
 import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
+import { createReviewBlockActions } from "@/pages/session/v2/review-blocks"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
@@ -1406,6 +1407,15 @@ export default function Page() {
     </Show>
   )
 
+  const reviewBlocks = createReviewBlockActions({
+    source: () => store.changes,
+    sessionID: () => params.id,
+    messageID: () => lastUserMessage()?.id,
+    composer: () => !isChildSession(),
+    focusComposer: focusInput,
+    refresh: () => queryClient.invalidateQueries({ queryKey: vcsKey() }),
+  })
+
   const reviewV2State = createReviewPanelV2State()
   // Session tabs share this route instance; the list's filter, expanded rows, scroll
   // and last-read file belong to the session they were set in.
@@ -1441,6 +1451,9 @@ export default function Page() {
     },
     onDiffStyleChange: layout.review.setDiffStyle,
     state: reviewV2State,
+    get blocks() {
+      return reviewBlocks()
+    },
     onLineComment: (comment: SessionReviewLineComment) => addCommentToContext({ ...comment, origin: "review" }),
     onLineCommentUpdate: updateCommentInContext,
     onLineCommentDelete: removeCommentFromContext,
