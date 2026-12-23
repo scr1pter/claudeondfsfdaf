@@ -747,6 +747,50 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.session.state().problem).toBeUndefined()
   })
 
+  for (const event of ["lock-screen", "suspend"] as const)
+    test(`a second ${event} while Resume is still under way keeps the run paused`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.session.powerEvent(event)
+      await flush()
+      fake.session.powerEvent(event === "suspend" ? "resume" : "unlock-screen")
+      const ending = deferred()
+      fake.state.endWait = ending.promise
+      const resuming = fake.session.resume().catch((error) => error)
+      await flush()
+      fake.session.powerEvent(event)
+      await flush()
+      ending.resolve()
+      expect(await resuming).toMatchObject({ code: "stopped" })
+      expect(fake.session.state().phase).toBe("paused")
+      fake.session.powerEvent(event === "suspend" ? "resume" : "unlock-screen")
+      await expect(fake.session.beforeStep(scope)).rejects.toMatchObject({ code: "paused" })
+    })
+
+  test("pressing Take over again while Resume is still under way keeps the run paused", async () => {
+    const fake = fixture()
+    await fake.session.beforeStep(await fake.acquire())
+    await fake.session.pause("button")
+    const ending = deferred()
+    fake.state.endWait = ending.promise
+    const resuming = fake.session.resume().catch((error) => error)
+    await flush()
+    void fake.session.pause("button")
+    ending.resolve()
+    expect(await resuming).toMatchObject({ code: "stopped" })
+    expect(fake.session.state().phase).toBe("paused")
+  })
+
+  test("a run that ends at once never publishes itself as still holding the computer", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    const seen: (string | undefined)[] = []
+    fake.session.subscribe((state) => seen.push(state.holder?.sessionID))
+    await fake.session.stop("stopped", "stop_shortcut")
+    expect(seen.every((holder) => holder === undefined)).toBe(true)
+  })
+
   test("stop-session fails one queued call while another waits and the holder keeps working", async () => {
     const fake = fixture()
     const scope = await fake.acquire()

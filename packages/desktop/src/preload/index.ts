@@ -232,8 +232,13 @@ const api: ElectronAPI = {
     recheck: () => ipcRenderer.invoke("computer-recheck"),
     inputSetup: (action) => ipcRenderer.invoke("computer-input-setup", action),
     onSetupRequest: (cb) => {
-      const handler = (_: unknown, request: Parameters<typeof cb>[0]) => cb(request)
+      const handler = () =>
+        void ipcRenderer.invoke("computer-setup-take").then(
+          (request?: Parameters<typeof cb>[0]) => request && cb(request),
+          () => {},
+        )
       ipcRenderer.on("computer-setup-request", handler)
+      handler()
       return () => ipcRenderer.removeListener("computer-setup-request", handler)
     },
     openPane: (id) => ipcRenderer.invoke("computer-open-pane", id),

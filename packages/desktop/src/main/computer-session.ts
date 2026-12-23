@@ -824,8 +824,9 @@ export function createComputerSession(input: {
   function pause(reason: Computer.PauseReason, holder?: string, ask?: Computer.ComputerState["ask"]) {
     const run = state.run
     if (!run) return Promise.resolve()
-    if (state.current.phase === "paused" && state.current.pause === reason) return Promise.resolve()
+    // The same reason again still ends a Resume that is under way, such as a second lock while it waits.
     advance(run)
+    if (state.current.phase === "paused" && state.current.pause === reason) return Promise.resolve()
     run.typing = undefined
     state.current = {
       ...state.current,
@@ -865,7 +866,9 @@ export function createComputerSession(input: {
    */
   async function recover() {
     const run = state.run
-    if (!state.broken || (run && state.current.phase !== "paused")) return false
+    // A replacement that failed to start leaves nothing that is broken, only the paused task that still needs one.
+    if (!state.broken && state.current.problem !== "helper_restart") return false
+    if (run && state.current.phase !== "paused") return false
     if (state.locked) throw new ComputerError("locked", "The computer is locked.")
     if (run) await refreshHelper(run, advance(run))
     else await recoverHelper()
@@ -875,7 +878,7 @@ export function createComputerSession(input: {
   /** Windows: whether the mouse and keyboard check has to pass before Resume. It only says so, and stays paused. */
   function inputCheck(required: boolean) {
     const run = state.run
-    if (!run || state.current.phase !== "paused" || state.broken) return
+    if (!run || state.current.phase !== "paused" || state.broken || state.current.problem === "helper_restart") return
     const problem = required ? "input_check" : undefined
     if (state.current.problem === problem) return
     state.current = { ...state.current, problem }
@@ -893,6 +896,7 @@ export function createComputerSession(input: {
     await endNative(run)
     if (state.run !== run || run.revision !== revision)
       throw new ComputerError("stopped", "This computer lease has ended.")
+    if (state.locked) throw new ComputerError("locked", "The computer is locked.")
     run.pausedAt = undefined
     if (run.pausedTimer !== undefined) clock.clearTimeout(run.pausedTimer)
     run.pausedTimer = undefined
@@ -916,7 +920,7 @@ export function createComputerSession(input: {
   /** `problem` says why a run ended that nobody stopped; it is shown until the ended state is cleared. */
   function stop(reason: "stopped" | "timeout" = "stopped", problem?: "stop_shortcut") {
     const run = state.run
-    rejectQueue()
+    rejectQueue(!run)
     if (!run) return Promise.resolve()
     detach(run)
     const stopped = halt()

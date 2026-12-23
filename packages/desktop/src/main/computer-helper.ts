@@ -693,6 +693,10 @@ export class ComputerHelper implements HelperClient {
 
   async request<T>(op: Computer.HelperOpName, args?: Record<string, unknown>, timeoutMs?: number): Promise<T> {
     const permission = ["permissions.status", "permissions.request", "permissions.reset", "input.setup"].includes(op)
+    // Setup's status is read every second. During a task a read never starts a process: the person's Resume does.
+    if (op === "input.setup" && args?.action === "status" && this.active)
+      if (!this.greeting && !this.starting && !this.refreshing)
+        throw new HelperUnavailableError("helper_missing", "The computer helper is not running.")
     const starting =
       this.needsResume && permission
         ? (this.refreshing ?? (this.greeting ? Promise.resolve(this.greeting) : this.refreshPermissions()))

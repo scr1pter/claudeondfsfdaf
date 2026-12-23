@@ -7,6 +7,7 @@ import type { ElectronAPI } from "../preload/types"
 const invokes: unknown[][] = []
 const listeners = new Map<string, Set<(event: unknown, value: unknown) => void>>()
 const state: { api?: ElectronAPI } = {}
+const taken = { next: (): string | undefined => undefined }
 mock.module("electron", () => ({
   contextBridge: {
     exposeInMainWorld(name: string, api: ElectronAPI) {
@@ -15,7 +16,10 @@ mock.module("electron", () => ({
     },
   },
   ipcRenderer: {
-    invoke: async (...args: unknown[]) => void invokes.push(args),
+    invoke: async (...args: unknown[]) => {
+      invokes.push(args)
+      if (args[0] === "computer-setup-take") return taken.next()
+    },
     send: () => {},
     on(name: string, callback: (event: unknown, value: unknown) => void) {
       listeners.set(name, (listeners.get(name) ?? new Set()).add(callback))
@@ -33,6 +37,7 @@ test("window.api.computer invokes exactly the section 2.9 channels, and Linux re
   const computer = state.api!.computer
   expect(computer.supported).toBe(process.platform !== "linux")
   expect(Object.keys(computer).sort()).toEqual([...Computer.PLATFORM_KEYS].sort())
+  computer.onSetupRequest!(() => {})()
   await computer.status()
   await computer.state()
   await computer.command("stop-session", { sessionID: "ses_a" })
@@ -51,6 +56,7 @@ test("window.api.computer invokes exactly the section 2.9 channels, and Linux re
   await computer.unblock("app:macos:com.apple.iwork.numbers")
   await computer.deleteScreenshots()
   expect(invokes).toEqual([
+    ["computer-setup-take"],
     ["computer-status"],
     ["computer-state"],
     ["computer-command", "stop-session", { sessionID: "ses_a" }],
@@ -105,11 +111,19 @@ test("a screenshot deletion arrives on its own channel, outside window.api.compu
   expect(Object.keys(state.api!.computer)).not.toContain("onComputerScreenshotsRemoved")
 })
 
-test("a setup request arrives on its own channel, and unsubscribing stops it", () => {
+test("a setup request is only a signal: the window takes what waits, also when it opened later", async () => {
+  const waiting: (string | undefined)[] = ["stop-shortcut", undefined, "check-input"]
+  taken.next = () => waiting.shift()
   const seen: unknown[] = []
   const stop = state.api!.computer.onSetupRequest!((value) => seen.push(value))
-  for (const listener of listeners.get("computer-setup-request") ?? []) listener({ sender: "ignored" }, "check-input")
+  await Bun.sleep(0)
+  expect(seen).toEqual(["stop-shortcut"])
+  const signal = () => [...(listeners.get("computer-setup-request") ?? [])].forEach((listener) => listener({}, "x"))
+  signal()
+  await Bun.sleep(0)
+  signal()
+  await Bun.sleep(0)
+  expect(seen).toEqual(["stop-shortcut", "check-input"])
   stop()
-  for (const listener of listeners.get("computer-setup-request") ?? []) listener({}, "check-input")
-  expect(seen).toEqual(["check-input"])
+  expect(listeners.get("computer-setup-request")?.size ?? 0).toBe(0)
 })

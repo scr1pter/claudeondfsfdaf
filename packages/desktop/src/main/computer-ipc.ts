@@ -28,6 +28,8 @@ export type ComputerIpcService = {
   block(app: { key: string; name: string }): Promise<void>
   unblock(key: string): Promise<void>
   deleteScreenshots(): Promise<{ removed: number }>
+  /** What a banner button or a notification asked Vector's window to open, given once. */
+  takeSetup(): Computer.SetupRequest | undefined
 }
 
 const STATE_CHANNEL = "computer-state-changed"
@@ -98,6 +100,7 @@ export function registerComputerIpc<E>(
     if (!setup) throw new Error("Input setup is unavailable.")
     return setup(action)
   })
+  add("computer-setup-take", () => current().takeSetup())
   add("computer-open-pane", (id: unknown) => {
     if (typeof id !== "string" || !PANES.has(id)) throw new Error("That settings pane is unavailable.")
     return current().openPane(id as Pane)

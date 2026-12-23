@@ -42,6 +42,7 @@ export type ComputerAvailability = { available: true } | { available: false; rea
 const ENGINE_MS = 5_000
 const LEASES_MAX = 64
 const INPUT_WATCH_MS = 1_000
+const SETUP_WAIT_MS = 60_000
 const POWER_EVENTS = [
   "lock-screen",
   "unlock-screen",
@@ -557,8 +558,9 @@ export type ComputerStartupDeps = {
   focused(): boolean
   open(target: ComputerNotifyTarget): void
   front(): void
-  /** Brings Vector's own window forward and asks it to open this. False when there is no window to ask. */
-  setup?(request: Computer.SetupRequest): boolean
+  /** Brings Vector's own window forward and signals it to take the waiting request. False when there is no window. */
+  setup?(): boolean
+  now?(): number
   trayChanged(): void
   overlayPreload?: string
   /** Tests replace the screenshot retention timers; the prune request uses the global fetch. */
@@ -622,6 +624,7 @@ function limited(
     block: (app) => (settings ? settings.block(app) : off()),
     unblock: (key) => (settings ? settings.unblock(key) : off()),
     // Screenshots taken before Hands became unavailable still follow the schedule, and Delete all still works.
+    takeSetup: () => undefined,
     deleteScreenshots: () => (retention ? retention.deleteAll() : off()),
   }
   return {
@@ -842,12 +845,19 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
   }
   takeovers.current = takeover
 
+  // The window may still have to open, so the request waits here until the app takes it (computer-setup-take).
+  const pending: { request?: Computer.SetupRequest; at: number } = { at: 0 }
+  function askSetup(request: Computer.SetupRequest) {
+    pending.request = request
+    pending.at = (deps.now ?? Date.now)()
+    return deps.setup?.() === true
+  }
   const notify = createComputerNotify({
     show: (message, onClick) => deps.notification(message, onClick),
     enabled: () => settings.get().prefs.notify,
     focused: () => deps.focused(),
     open: (target) => deps.open(target),
-    setup: (request) => void deps.setup?.(request),
+    setup: askSetup,
     front: () => deps.front(),
   })
   const mirror = createAskMirror({ controller, holder: (lease) => leases.get(lease) })
@@ -910,13 +920,18 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     deps.power.on(name, callback)
     return () => deps.power.removeListener(name, callback)
   })
+  /** The permission view can be an earlier read's answer, so the running helper itself has the last word. */
+  async function inputReady() {
+    if (!windowsInputReady(await permissions.list())) return false
+    return permissions.inputSetup("status").then(Computer.inputSetupReady, () => false)
+  }
   async function trustedControl(action: Computer.OverlayAction, requestID?: string) {
     // A fresh Windows helper has verified no mouse and keyboard yet, so it starts first and the check below decides.
     const replaced = action === "resume" && platform === "win32" && (await controller.recover())
     if (
       (action === "resume" || action === "hand-over" || action === "not-now") &&
       platform === "win32" &&
-      !windowsInputReady(await permissions.list())
+      !(await inputReady())
     ) {
       controller.inputCheck(true)
       if (replaced) return false
@@ -924,6 +939,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     }
     return executor.control(action, requestID)
   }
+  const checkInput = () => controller.state().problem === "input_check" && askSetup("check-input")
   const detachOverlayControls = setComputerOverlayControls({
     banner: () => overlay.banner(),
     state: () => controller.state(),
@@ -931,8 +947,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     hover: (on) => overlay.hover(on),
     async act(action, requestID) {
       if (action === "stop" || action === "takeover" || action === "resume") return trustedControl(action)
-      if (action === "check-input")
-        return controller.state().problem === "input_check" && deps.setup?.("check-input") === true
+      if (action === "check-input") return checkInput()
       if (action === "hand-over" || action === "not-now") return trustedControl(action, requestID)
       const ask = controller.state().ask
       const reply = bannerReply(action, requestID, ask)
@@ -1180,7 +1195,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       const previous = settings.get()
       const checked = checkedPatch(patch, previous, platform)
-      if (platform === "win32" && checked.enabled === true && !windowsInputReady(await permissions.list()))
+      if (platform === "win32" && checked.enabled === true && !(await inputReady()))
         throw new ComputerError("unavailable", `Calibrate input detection before enabling ${Hands.NAME}.`)
       const next = { ...previous.prefs, ...checked }
       if ((checked.enabled === true || checked.stopChord !== undefined) && stopShortcut(next) === "taken")
@@ -1201,13 +1216,19 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       return permissions.recheck().then(observed)
     },
+    takeSetup() {
+      const request = pending.request
+      pending.request = undefined
+      const age = (deps.now ?? Date.now)() - pending.at
+      return age >= 0 && age <= SETUP_WAIT_MS ? request : undefined
+    },
     async inputSetup(action) {
       alive()
       if (platform !== "win32")
         throw new ComputerError("unsupported_action", "Input calibration is only available on Windows.")
       if (action !== "status") await controller.pause("button")
-      // With no task there is no Resume to press, and nothing uncertain to repeat: the check itself starts afresh.
-      if (action === "start" && !controller.state().holder) await controller.recover()
+      // The person asked for the check, so it may start a fresh helper. A paused task stays paused.
+      if (action === "start") await controller.recover()
       const setup = await permissions.inputSetup(action)
       alive()
       controller.inputCheck(!Computer.inputSetupReady(setup))
@@ -1224,6 +1245,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     async apps(query) {
       alive()
       if (elevation.value !== false || !enabled(settings.get())) return []
+      if (!controller.state().holder) await controller.recover()
       const [running, installed] = await Promise.all([backend.apps(), backend.apps({ installed: true })])
       alive()
       const live = new Set(running.map((app) => Computer.appKey(app.identity)))
@@ -1364,6 +1386,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     service,
     tray: () => computerTrayState(controller.state()),
     trayCommand(command) {
+      if (command === "check-input") return void checkInput()
       void trustedControl(command).catch(() => {})
     },
     attach(engine) {

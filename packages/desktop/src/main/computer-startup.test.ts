@@ -372,8 +372,11 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
   function setup(overrides: Parameters<typeof fixture>[0] = {}) {
     const probe: { slow: boolean; elevated: boolean | undefined } = { slow: false, elevated: false }
     const requests: { op: string; action?: string }[] = []
+    const launches = { fail: 0, tried: 0 }
     const fakes: ReturnType<typeof createFakeHelper>[] = []
     const spawn = (): HelperChannel => {
+      launches.tried++
+      if (launches.fail-- > 0) throw new Error("The synthetic helper did not start.")
       const data = new Set<(bytes: Uint8Array) => void>()
       const exits = new Set<(event: { code?: number; signal?: string }) => void>()
       const fake = createFakeHelper(
@@ -435,6 +438,7 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       ...f,
       requests,
       probe,
+      launches,
       fakes,
       get fake() {
         return fakes.at(-1)!
@@ -590,7 +594,7 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
 
   test("a lost mouse and keyboard check is offered by name, opens in Vector and never resumes by itself", async () => {
     const asked: Computer.SetupRequest[] = []
-    await holding({ setup: (request) => asked.push(request) > 0 }, async (f) => {
+    await holding({ setup: () => asked.push("check-input") > 0 }, async (f) => {
       await f.runtime.service.command("takeover")
       await settled(() => f.requests.some((item) => item.op === "input.setup" && item.action === "status"))
       expect(f.runtime.service.state()).toMatchObject({ phase: "paused" })
@@ -622,6 +626,82 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect(f.fakes).toHaveLength(1)
     expect(await runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
     expect(f.fakes).toHaveLength(2)
+  })
+
+  test("a fresh helper that fails to start is tried again only by the person", async () => {
+    await holding({}, async (f) => {
+      f.fake.control({ type: "broken" })
+      await f.runtime.service.command("takeover")
+      await f.runtime.service.inputSetup!("status").catch(() => {})
+      f.launches.fail = 1
+      const tried = f.launches.tried
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.launches.tried).toBe(tried + 1)
+      await new Promise((resolve) => setTimeout(resolve, 1_400))
+      await f.runtime.service.inputSetup!("status").catch(() => {})
+      expect(f.launches.tried).toBe(tried + 1)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.launches.tried).toBe(tried + 2)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+    })
+  })
+
+  test("starting the check from another conversation also replaces a paused run's broken helper", async () => {
+    await holding({}, async (f) => {
+      f.fake.control({ type: "broken" })
+      await f.runtime.service.command("takeover")
+      await f.runtime.service.inputSetup!("status").catch(() => {})
+      expect(await f.runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+      expect(f.fakes).toHaveLength(2)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+    })
+  })
+
+  test("a check passed on the old helper never opens the way for its replacement", async () => {
+    for (const turns of [0, 7, 14, 17, 20, 23]) {
+      await holding({}, async (f) => {
+        expect((await f.runtime.service.permissions()).windows?.inputSetup?.state).toBe("ready")
+        f.fake.control({ type: "broken" })
+        await f.runtime.service.command("takeover")
+        await f.runtime.service.inputSetup!("status").catch(() => {})
+        const resuming = f.runtime.service.command("resume").catch((error) => error)
+        while (f.fakes.length < 2) await Promise.resolve()
+        for (let i = 0; i < turns; i++) await Promise.resolve()
+        const other = f.runtime.service.permissions().catch(() => {})
+        // Refused at the check itself: past it, the run would go on and fail for want of a banner window.
+        expect(await resuming).not.toBeInstanceOf(Error)
+        await other
+        expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+      })
+    }
+  })
+
+  test("the app list works again after a helper broke with no task", async () => {
+    const f = setup({ prefs: { enabled: true, consentedAt: 1 } })
+    const runtime = await f.start()
+    expect((await runtime.service.apps()).length).toBeGreaterThan(0)
+    f.fake.control({ type: "broken" })
+    await runtime.service.inputSetup!("status").catch(() => {})
+    expect((await runtime.service.apps()).length).toBeGreaterThan(0)
+  })
+
+  test("what a notification asks for waits until a window takes it, once and only for a short time", async () => {
+    const clock = { now: 1_000 }
+    const f = setup({ now: () => clock.now, setup: () => true })
+    const runtime = await f.start()
+    expect(runtime.service.takeSetup()).toBeUndefined()
+    await holding({ now: () => clock.now, setup: () => true }, async (held) => {
+      held.fake.control({ type: "input_setup_lost" })
+      await held.runtime.service.command("takeover")
+      await settled(() => held.runtime.service.state().problem === "input_check")
+      await overlay("check-input")
+      expect(held.runtime.service.takeSetup()).toBe("check-input")
+      expect(held.runtime.service.takeSetup()).toBeUndefined()
+      await overlay("check-input")
+      clock.now += 60_001
+      expect(held.runtime.service.takeSetup()).toBeUndefined()
+    })
   })
 
   test("Resume replaces a helper that cannot recover, and never carries the old check over", async () => {

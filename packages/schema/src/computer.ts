@@ -2079,6 +2079,7 @@ export const IPC_CHANNELS = Object.freeze([
   "computer-permissions",
   "computer-recheck",
   "computer-input-setup",
+  "computer-setup-take",
   "computer-open-pane",
   "computer-reset",
   "computer-apps",
