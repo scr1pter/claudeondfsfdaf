@@ -184,6 +184,8 @@ function Review(props: {
   const readMain = async () => {
     const turn = ++asked
     setMain((value) => ({ state: value.diff ? "ready" : "loading", diff: value.diff }))
+    // Without the agent the bridge has no folder to read, and answers as if nothing had changed there.
+    if (props.missing) return setMain({ state: "failed", diff: "" })
     const next = await ctx.bridge.workspaces.mainDiff(id()).then(
       (value) => ({ state: "ready" as const, diff: value }),
       () => ({ state: "failed" as const, diff: "" }),
@@ -413,13 +415,14 @@ function Review(props: {
         <Show
           when={external()}
           fallback={
-            <VxsButton
+            <ActionButton
               kind="ghost"
               title={t("vxs.review.openVectorTip")}
-              onClick={() => ctx.bridge.open.workspace(id())}
+              off={props.missing}
+              press={() => ctx.bridge.open.workspace(id())}
             >
               {t("vxs.review.openVector")}
-            </VxsButton>
+            </ActionButton>
           }
         >
           <VxsButton
@@ -430,12 +433,13 @@ function Review(props: {
           </VxsButton>
         </Show>
         <Show when={working()}>
-          <VxsButton
+          <ActionButton
             kind="danger"
-            onClick={() => void report(ctx.bridge, id(), () => ctx.bridge.workspaces.stop(id()))}
+            off={props.missing}
+            press={() => void report(ctx.bridge, id(), () => ctx.bridge.workspaces.stop(id()))}
           >
             {copy().stopLabel}
-          </VxsButton>
+          </ActionButton>
         </Show>
         <Show when={webLink(props.record.pullRequestUrl)}>
           {(url) => (
