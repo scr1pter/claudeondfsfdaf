@@ -121,10 +121,66 @@ test("Compact now is sent once while the engine has not answered, and a request 
   await page.waitForTimeout(500)
   expect(sent).toHaveLength(1)
   engine.answer!(500)
-  await expect(page.getByText("Couldn’t compact the conversation")).toBeVisible()
   await expect(compact(page)).toHaveText("Compact now")
+  await expect(compact(page)).toHaveAccessibleDescription("Couldn’t compact the conversation. Try again.")
+  await expect(pane(page).getByRole("status")).toHaveText("Couldn’t compact the conversation. Try again.")
   await compact(page).click()
   await expect.poll(() => sent.length).toBe(2)
+  await expect(compact(page)).toHaveAccessibleDescription("Summarises the conversation so far to free space.")
+})
+
+test("Compacting ends with the summary, not with the run that goes on, and a cut request is no failure then", async ({
+  page,
+}) => {
+  const events: unknown[] = []
+  const push = (type: string, properties: unknown) =>
+    events.push({ directory: projects[0]!.directory, payload: { type, properties } })
+  await openPane(page, { events: () => events.splice(0) })
+  const engine: { cut?: () => void } = {}
+  await page.route(new RegExp(`/session/${WARN_ID}/summarize(?:\\?|$)`), async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    await new Promise<void>((resolve) => (engine.cut = resolve))
+    return route.abort()
+  })
+  await compact(page).click()
+  await expect(compact(page)).toHaveText("Compacting")
+  await expect.poll(() => engine.cut !== undefined).toBe(true)
+  const after = scenario({ header: true, compacted: 0 }).mock.pageMessages(WARN_ID, 100).items.slice(-2) as {
+    info: { id: string; time: object }
+  }[]
+  push("session.status", { sessionID: WARN_ID, status: { type: "busy" } })
+  for (const message of after) push("message.updated", { info: message.info })
+  await expect(compact(page)).toHaveText("Compact now")
+  await expect(compact(page)).toHaveAccessibleDescription("Available when the run is done.")
+  await expect(pane(page).getByText(/^Compacted/)).toBeVisible()
+  engine.cut!()
+  await page.waitForTimeout(500)
+  push("session.status", { sessionID: WARN_ID, status: { type: "idle" } })
+  await expect(compact(page)).toHaveAccessibleDescription("Summarises the conversation so far to free space.")
+})
+
+test("after a compaction the old size says so until a reply was measured", async ({ page }) => {
+  await openPane(page, { options: { compacted: 5, after: "prompt", status: "busy" } })
+  await expect(fact(page, "Usage")).toHaveText("38%")
+  await expect(pane(page).getByText(/^Compacted .+ The next reply shows the new size\.$/)).toBeVisible()
+  // It was so when the pane opened: nothing to read out.
+  await expect(pane(page).getByRole("status")).toBeEmpty()
+})
+
+test("the first measured reply after a compaction shows the new size and the button is back", async ({ page }) => {
+  await openPane(page, { options: { compacted: 5, after: "reply" } })
+  await expect(fact(page, "Usage")).toHaveText("15%")
+  await expect(pane(page).getByText(/^Compacted/)).toHaveCount(0)
+  await expect(compact(page)).not.toHaveAttribute("aria-disabled", "true")
+})
+
+test("a compacted session of which only the summary is loaded does not say that nothing happened", async ({ page }) => {
+  await openPane(page, { options: { compacted: 180, paged: true } })
+  await expect(pane(page).getByRole("img", { name: "Not measured since the compaction" })).toBeVisible()
+  await expect(pane(page).getByText(/^Compacted/)).toBeVisible()
+  await details(page).click()
+  await expect(fact(page, "Model")).toHaveText("Unavailable")
+  await expect(fact(page, "Provider")).toHaveText("Unavailable")
 })
 
 test("Compact now waits, says why and stays in reach of the keyboard while the agent works", async ({ page }) => {
@@ -153,7 +209,6 @@ test("a session that was just compacted says so, keeps the last measured size an
   await expect(part(page, "Conversation, 15%")).toBeVisible()
   await expect(fact(page, "Usage")).toHaveText("38%")
   await expect(fact(page, "Messages")).toHaveText("16")
-  await expect(pane(page).getByRole("status")).toHaveText("The conversation was compacted.")
 })
 
 test("while the conversation is being compacted the button says so and does not start a second one", async ({
@@ -169,8 +224,14 @@ test("while the conversation is being compacted the button says so and does not 
   await expect(pane(page).getByText(/^Compacted/)).toHaveCount(0)
 })
 
+test("a compaction that ends while the pane is open is told to a screen reader", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW))
+  await openPane(page, { options: { compacted: -1 } })
+  await expect(pane(page).getByRole("status")).toHaveText("The conversation was compacted.")
+})
+
 test("Auto-compact turned off is not promised", async ({ page }) => {
-  await openPane(page, { options: { manual: true } })
+  await openPane(page, { options: { compaction: { auto: false } } })
   await expect(pane(page).getByText("Auto-compact is off.")).toBeVisible()
   await expect(pane(page).getByText("Vector compacts on its own")).toHaveCount(0)
   await expect(compact(page)).not.toHaveAttribute("aria-disabled", "true")
@@ -278,6 +339,7 @@ test("a session with no messages says that nothing was measured", async ({ page 
   await expect(fact(page, "Messages")).toHaveText("0")
   await details(page).click()
   await expect(fact(page, "Model")).toHaveText("No model selected")
+  await expect(pane(page).getByText("Chat usage breakdown")).toHaveCount(0)
 })
 
 test("a model that lists no context size gives shares of what is in use", async ({ page }) => {
@@ -303,11 +365,18 @@ test("replies without a size do not read as a session that has none", async ({ p
   await expect(fact(page, "Provider")).toHaveText("Unavailable")
 })
 
+test("a configured size to compact at is not called the limit", async ({ page }) => {
+  await openPane(page, { options: { compaction: { max_context: 64_000 } } })
+  await expect(
+    pane(page).getByText("Vector compacts on its own. That can be well before the model’s limit."),
+  ).toBeVisible()
+})
+
 test("a very large model is not promised to compact near its limit", async ({ page }) => {
   await openPane(page, { options: { own: "large" } })
   await expect(pane(page).getByRole("img", { name: "8% of context used" })).toBeVisible()
   await expect(
-    pane(page).getByText("Vector compacts on its own. With a context this large, that can be well before the limit."),
+    pane(page).getByText("Vector compacts on its own. That can be well before the model’s limit."),
   ).toBeVisible()
 })
 

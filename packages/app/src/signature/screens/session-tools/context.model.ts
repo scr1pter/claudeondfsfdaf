@@ -60,8 +60,8 @@ export function contextFill(input: { messages: readonly Message[]; parts: Parts;
   }
   const words = sum(all, "user", "assistant")
   const other = sum(all, "other")
-  // Messages estimated above the total are fitted into it. What the rounding then leaves is not the system's size.
-  const over = sum(sizes, "system", "user", "assistant", "tool") >= input.total
+  // An estimate that comes to the total, or within 1% of it, was too high: what is left then is not the system's size.
+  const over = sum(sizes, "system", "user", "assistant", "tool") >= input.total * 0.99
   const tools = sum(all, "tool")
   const memory = share(words, ["user", "assistant"], (part) => recallOf(part) !== undefined)
   const files = share(tools, ["tool"], (part) => part.type === "tool" && part.tool === "read")

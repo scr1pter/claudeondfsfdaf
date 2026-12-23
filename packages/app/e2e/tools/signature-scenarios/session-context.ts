@@ -24,8 +24,10 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   own?: "limited" | "unlimited" | "large" | "removed"
   /** The conversation was compacted this many minutes ago and nothing was sent since; with `status: "busy"` it still is. */
   compacted?: number
-  /** Auto-compact is turned off in the configuration. */
-  manual?: boolean
+  /** With `compacted`: what came after it. A prompt no reply has answered yet, or one with a reply of 30,000 tokens. */
+  after?: "prompt" | "reply"
+  /** The configuration's own word on auto-compact. */
+  compaction?: { auto?: boolean; max_context?: number }
   /** The session's title. */
   title?: string
   /** The latest request's own system prompt. */
@@ -146,25 +148,45 @@ function conversation(options: Options) {
   })
   if (options.compacted === undefined) return said
   const at = minutes(options.compacted)
+  const running = options.status === "busy" && !options.after
   return [
     ...said,
     {
       ...user(count, [part(count, "compaction", { type: "compaction", auto: false })]),
       info: { ...user(count, []).info, time: { created: at - 9_000 } },
     },
-    assistant(count + 1, [part(count + 1, "text", { type: "text", text: "The evidence check is in place." })], {
-      summary: true,
-      mode: "compaction",
-      agent: "compaction",
-      time: { created: at - 8_000, ...(options.status === "busy" ? {} : { completed: at }) },
-      // The engine writes the size of the request that made the summary on it once it is done.
-      tokens: {
-        input: options.status === "busy" ? 0 : 21_000,
-        output: options.status === "busy" ? 0 : 900,
-        reasoning: 0,
-        cache: { read: 0, write: 0 },
+    assistant(
+      count + 1,
+      [
+        part(count + 1, "text", {
+          type: "text",
+          text: `The evidence check is in place.${options.paged ? "\n\nNothing else changed.".repeat(60) : ""}`,
+        }),
+      ],
+      {
+        summary: true,
+        mode: "compaction",
+        agent: "compaction",
+        time: { created: at - 8_000, ...(running ? {} : { completed: at }) },
+        // The engine writes the size of the request that made the summary on it once it is done.
+        tokens: {
+          input: running ? 0 : 21_000,
+          output: running ? 0 : 900,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
       },
-    }),
+    ),
+    ...(options.after
+      ? [user(count + 2, [part(count + 2, "text", { type: "text", text: "Go on with the next step." })])]
+      : []),
+    ...(options.after === "reply"
+      ? [
+          assistant(count + 3, [part(count + 3, "text", { type: "text", text: "The next step is done." })], {
+            tokens: { input: 29_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]
+      : []),
   ]
 }
 
@@ -251,9 +273,9 @@ export default function scenario(options: Options = {}): Scenario {
           sessions.filter((row) => !("parentID" in row) && (!wanted || row.directory === wanted)),
         )
       })
-      if (!options.manual) return
+      if (!options.compaction) return
       await page.route(/\/config(?:\?|$)/, (route) =>
-        data(route) ? json(route, { compaction: { auto: false } }) : route.fallback(),
+        data(route) ? json(route, { compaction: options.compaction }) : route.fallback(),
       )
     },
   }

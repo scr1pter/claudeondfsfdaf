@@ -38,10 +38,15 @@ describe("contextFill", () => {
     expect(sizes).toEqual({ system: 0, memory: 0, conversation: 300, files: 200, output: 100 })
   })
 
-  test("what the fitting rounds away is not the system's size", () => {
-    const sizes = fill({ a: [text(700)], b: [text(700), tool("read", 700)] }, 1_000)
-    expect(sizes.system).toBe(0)
-    expect(Object.values(sizes).reduce((sum, size) => sum + size, 0)).toBe(1_000)
+  test("what an estimate that was too high leaves over is not the system's size", () => {
+    const check = (size: number) => {
+      const sizes = fill({ a: [text(size)], b: [text(size), tool("read", size)] }, 1_000)
+      expect(Object.values(sizes).reduce((sum, value) => sum + value, 0)).toBe(1_000)
+      return sizes.system
+    }
+    expect(check(700)).toBe(0)
+    expect(check(332)).toBe(0)
+    expect(check(300)).toBe(100)
   })
 
   test("leaves out ignored text and tool results that were cleared", () => {

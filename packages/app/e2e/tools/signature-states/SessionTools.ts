@@ -7,6 +7,7 @@
 
 import { cloudHost, liveSample } from "./More"
 import { CHILD_ROUTE, goneRoute } from "../signature-scenarios/session-context"
+import type { WantedControl } from "../signature-controls"
 import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
@@ -140,7 +141,7 @@ const states: BoardStates = {
 }
 
 /** What the button check (signature-controls.ts) may find on one side only. */
-export const controls = [
+export const controls: WantedControl[] = [
   {
     problem: "extra",
     role: "button",
@@ -148,6 +149,20 @@ export const controls = [
     state: "view=context",
     reason: "what today's Context tab lists and the board leaves out (the ledger, the token mix, model economics)",
   },
-] as const
+  {
+    problem: "different",
+    role: "button",
+    name: "Send",
+    state: "view=docks",
+    reason: "the suggestion needs text in the box, and with text the button sends while a turn runs, as today",
+  },
+  {
+    problem: "different",
+    role: "button",
+    name: "Send",
+    state: "view=docks2",
+    reason: "the suggestion needs text in the box, and with text the button can send",
+  },
+]
 
 export default states
