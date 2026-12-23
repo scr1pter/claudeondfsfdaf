@@ -1,0 +1,89 @@
+// The chat draws whatever an agent, a tool or a file made it say. Some texts take the Markdown reader seconds or
+// minutes (3 KB of `[a](` take five): those are tried out in a worker and stay text, in both looks (U45).
+// Run: bunx playwright test e2e/signature/chat-markdown.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import scenario from "../tools/signature-scenarios/panels"
+import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
+
+function withAnswer(base: Scenario, text: string): Scenario {
+  const messages = base.mock.pageMessages
+  return {
+    ...base,
+    mock: {
+      ...base.mock,
+      pageMessages: (id, limit, before) => {
+        const page = messages(id, limit, before) as {
+          items: { info: { id: string; role: string }; parts: unknown[] }[]
+        }
+        const last = page.items.findLastIndex((item) => item.info.role === "assistant")
+        return {
+          ...page,
+          items: page.items.map((item, index) =>
+            index === last
+              ? {
+                  ...item,
+                  parts: [
+                    ...item.parts,
+                    { id: "prt_z_answer", sessionID: id, messageID: item.info.id, type: "text", text },
+                  ],
+                }
+              : item,
+          ),
+        }
+      },
+    },
+  }
+}
+
+async function open(page: Page, signature: boolean, text: string) {
+  const setup = withAnswer(scenario(), text)
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: signature, storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const hostile = [
+  { name: "links that never close", text: `START ${"[a](".repeat(3_000)}` },
+  { name: "a long list", text: `START\n\n${"- a\n".repeat(60_000)}` },
+  { name: "thousands of formulas", text: `START ${"\\(x^2\\) ".repeat(6_000)}` },
+  { name: "deep quotes", text: `START\n\n${"> ".repeat(8_000)}a` },
+  { name: "a tag full of spaces", text: `START\n\n<div>\n<a${" ".repeat(100_000)}>x</a></div>` },
+]
+
+for (const signature of [true, false]) {
+  const look = signature ? "flag on" : "flag off"
+
+  for (const { name, text } of hostile)
+    test(`${look}: ${name} stay text and the window goes on`, async ({ page }) => {
+      await open(page, signature, text)
+      const plain = page.locator('[data-slot="markdown-plain"]')
+      await expect(plain).toContainText("START")
+      // Still text once its trial is over, and the window answers.
+      await page.waitForTimeout(3_000)
+      await expect(plain).toHaveCount(1)
+      const started = Date.now()
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))))
+      expect(Date.now() - started).toBeLessThan(1_500)
+    })
+
+  test(`${look}: a very long ordinary answer is drawn, with its code coloured`, async ({ page }) => {
+    const step = (index: number) =>
+      `## Step ${index}\n\nThe **reader** has a [note][n].\n\n\`\`\`ts\nexport const read${index} = (path: string) => Bun.file(path).text()\n\`\`\`\n\n- one\n- two\n\n`
+    await open(
+      page,
+      signature,
+      `${Array.from({ length: 220 }, (_, i) => step(i)).join("")}[n]: https://example.test/\n`,
+    )
+    const answer = page.locator('[data-component="markdown"]', { hasText: "Step 219" })
+    await expect(answer.locator("h2")).toHaveCount(220)
+    await expect(answer.locator('[data-slot="markdown-plain"]')).toHaveCount(0)
+    await expect(answer.locator("pre")).toHaveCount(220)
+    await expect(answer.locator("pre").last().locator("span[style*='--syntax-']").first()).toBeAttached()
+    await expect(answer.getByRole("link", { name: "note" }).last()).toHaveAttribute("href", "https://example.test/")
+    await expect(answer).not.toContainText("[n]:")
+  })
+}

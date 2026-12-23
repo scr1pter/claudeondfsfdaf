@@ -8,7 +8,7 @@ const LIMIT = 400
 // Cleaning and drawing take time for each element, and the code inside a list or HTML is coloured in the window.
 const PARTS = 40_000
 const CODE = 60_000
-const STOP = 2_000
+const STOP = 1_000
 const START = 10_000
 const IDLE = 30_000
 const KEPT = 4_000_000
