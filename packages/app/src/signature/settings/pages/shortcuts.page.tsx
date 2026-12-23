@@ -116,7 +116,7 @@ function ShortcutsPage() {
   }
   const used = () => {
     // Every command that could run, listed here or not: a hidden one's keys are taken all the same (⌘T opens a tab).
-    const ids = new Set([...list().keys(), ...command.options.map((option) => option.id)])
+    const ids = new Set([...list().keys(), ...[...command.catalog, ...command.options].map((option) => option.id)])
     const map = usedFor(
       command,
       settings,
@@ -138,21 +138,18 @@ function ShortcutsPage() {
   const list = createMemo(() => {
     language.locale()
     const found = listFor(command, overrides(), language.t("command.palette"))
-    // `hidden` keeps a command out of ⌘K, and today's list skips those. A board row stays all the same (a pane that
-    // has its own ⌘K entry is hidden); no other hidden command is listed. The saved catalog forgets that flag (U43A),
-    // so what is hidden and not mounted while Settings is open is named here.
-    const known = new Set([...command.catalog, ...command.options].map((option) => option.id))
-    const hidden = new Set(command.options.filter((option) => option.hidden).map((option) => option.id))
+    // `hidden` keeps a command out of ⌘K. A board row stays all the same (a pane that has its own ⌘K entry is hidden);
+    // no other hidden command is listed, also when its page is not open and only the saved catalog knows it.
+    const known = new Map([...command.catalog, ...command.options].map((option) => [option.id, !!option.hidden]))
     for (const [id, key] of NAMES)
       if (known.has(id)) found.set(id, { title: ctx.t(key), group: found.get(id)?.group ?? "General" })
-    const unmounted = (id: string) =>
-      id === "review.open" || (id.startsWith("panels.open.") && !command.options.some((option) => option.id === id))
-    return new Map([...found].filter(([id]) => NAMES.has(id) || (!hidden.has(id) && !unmounted(id) && id !== LEFT_OUT)))
+    return new Map([...found].filter(([id]) => NAMES.has(id) || (!known.get(id) && id !== LEFT_OUT)))
   })
   // A command this page does not list still has a name to refuse with: its own, or none worth showing (the tabs).
   const title = (id: string) =>
     list().get(id)?.title ??
-    (command.options.find((option) => option.id === id)?.title || ctx.t("vxs.settings.shortcuts.another"))
+    ([...command.options, ...command.catalog].find((option) => option.id === id)?.title ||
+      ctx.t("vxs.settings.shortcuts.another"))
   const sections = createMemo(() => {
     const extra = [...list().keys()].filter((id) => !NAMES.has(id)).sort((a, b) => title(a).localeCompare(title(b)))
     return [

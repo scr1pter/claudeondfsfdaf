@@ -51,6 +51,15 @@ const states: BoardStates = {
           { x: 621, y: 509, width: 400, height: 18, note: "/computeragent stands where the board draws /computer" },
         ],
       },
+      // U23, U43A.4. The same rows in ⌘K: --region 631,96,642,264.
+      palette: {
+        scenarioOptions: { hands: {}, engineHands: { available: true }, cloud: {} },
+        actions: [
+          { do: "press", key: "Meta+k" },
+          { do: "type", selector: '[data-vxs-screen="palette"] input', text: "use" },
+          { do: "wait", selector: '[data-vxs-screen="palette"] [data-kind="command"]' },
+        ],
+      },
       // U43B. The dialog alone: --region 512,264,496,372.
       firstrun: {
         scenario: "hands",

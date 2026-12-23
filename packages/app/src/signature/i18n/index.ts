@@ -10,6 +10,7 @@ import { panels } from "./panels"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { commands } from "./commands"
 import { settings } from "./settings"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
@@ -22,8 +23,8 @@ import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { palette } from "./palette"
 import { artifacts } from "./artifacts"
-import { commands } from "./commands"
 import { settingsAbout } from "./settings-about"
 import { settingsAccessibility } from "./settings-accessibility"
 import { settingsNotifications } from "./settings-notifications"
@@ -37,6 +38,7 @@ export const signature = {
   ...composer,
   ...panels,
   ...tree,
+  ...commands,
   ...cloud,
   ...automations,
   ...editor,
@@ -52,10 +54,10 @@ export const signature = {
   ...settingsReview,
   ...tasks,
   ...hands,
+  ...palette,
   ...research,
   ...newSession,
   ...artifacts,
-  ...commands,
   ...settingsAbout,
   ...settingsAccessibility,
   ...settingsNotifications,

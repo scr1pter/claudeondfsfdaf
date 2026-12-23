@@ -125,9 +125,9 @@ export function listFor(command: CommandContext, map: KeybindMap, palette: strin
   const out = new Map<string, KeybindMeta>()
   out.set(PALETTE_ID, { title: palette, group: "General" })
 
+  // A hidden command keeps its row here: ⌘T, ⌘W and Home can be changed in today's dialog and nowhere else.
   for (const opt of command.catalog) {
     if (opt.id.startsWith("suggested.")) continue
-    if (opt.hidden) continue
     out.set(opt.id, { title: opt.title, group: groupFor(opt.id) })
   }
 

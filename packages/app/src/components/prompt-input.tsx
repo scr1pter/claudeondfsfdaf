@@ -1268,7 +1268,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (!query.trim()) return [...references, ...agents, ...feature, ...apps, ...mcpResources, ...pinned]
       // That refresh reuses this query's file search instead of searching again.
       if (fileSearch?.query !== query)
-        fileSearch = { query, paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query) }
+        fileSearch = {
+          query,
+          paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query),
+        }
       const paths = await fileSearch.paths
       const fileOptions: AtOption[] = paths
         .filter((path) => !seen.has(path))
@@ -1352,31 +1355,47 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     prompt.set(parts, promptLength(parts))
   }
 
-  /** `started` runs once the job has started or is queued; closing the box, or a refusal, never does. */
-  const openCloud = (text: string, started?: (cut: boolean) => void) => {
-    const note = slashNotes().cloud
-    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
-    // The box takes words of its own, so zero data retention is asked before it opens. The engine keeps the agent off
-    // the cloud computer by the same rule (ZdrState.webOff).
+  /**
+   * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
+   * same rule (ZdrState.webOff). A conversation that began under it stays shut until its status is read.
+   */
+  const cloudShut = () => {
     const retention = zdr.status()
-    if (retention && (retention.enabled || zdrSticky()) && !retention.web)
-      return void showToast({
-        title: language.t("vxs.commands.cloud.zdr"),
-        variant: "error",
-        actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
-      })
-    const held = zdrHeld()
-    if (held) return void showZdrRefusal(held, zdrSend())
+    if (!(retention?.enabled || zdrSticky()) || retention?.web) return false
+    showToast({
+      title: language.t("vxs.commands.cloud.zdr"),
+      variant: "error",
+      actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
+    })
+    return true
+  }
+
+  /**
+   * Opens the box that starts a cloud job. It takes words of its own, so zero data retention is asked before it opens,
+   * and again at Start. `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
+   */
+  const showCloud = (text: string, started?: (cut: boolean) => void) => {
+    if (cloudShut()) return
     dialog.show(() => (
       <DialogRunOnCloudComputer
         computer={cloudComputer}
         prompt={text}
+        shut={cloudShut}
         onStarted={(cut) => {
           if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
           started?.(cut)
         }}
       />
     ))
+  }
+
+  const openCloud = (text: string, started?: (cut: boolean) => void) => {
+    const note = slashNotes().cloud
+    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    if (cloudShut()) return
+    const held = zdrHeld()
+    if (held) return void showZdrRefusal(held, zdrSend())
+    showCloud(text, started)
   }
 
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
@@ -1499,6 +1518,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           // From the engine's list, not the menu: the menu is built from the commands that ask this.
           return sync().data.command.some((item) => item.name === id && isVectors(item))
         },
+        rows: slashMenu,
       }),
     )
   })
@@ -1917,7 +1937,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   /** False when the queue did not take the message, so its words stay. The queue says why itself; without one, this does. */
   const enqueue = (draft: FollowupDraft) => {
     if (props.onQueue) return props.onQueue(draft) !== false
-    showToast({ title: language.t("vxs.commands.queue.none.title"), description: language.t("vxs.commands.queue.none") })
+    showToast({
+      title: language.t("vxs.commands.queue.none.title"),
+      description: language.t("vxs.commands.queue.none"),
+    })
     return false
   }
 
@@ -2534,7 +2557,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
-            where={props.where ?? <SignatureWhere computer={cloudComputer} prompt={delegationPromptText} />}
+            where={
+              props.where ?? (
+                <SignatureWhere computer={cloudComputer} runOnCloud={() => openCloud(delegationPromptText())} />
+              )
+            }
           />
         </Match>
         <Match when={props.controls.newLayoutDesigns}>
@@ -2900,7 +2927,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onStop={() => dictation?.stop()}
                   />
                 </Show>
-                <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                <HostedRunButton computer={cloudComputer} onRun={() => showCloud(delegationPromptText())} />
                 <button
                   data-action="prompt-attach"
                   type="button"
@@ -3109,7 +3136,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       onStop={() => dictation?.stop()}
                     />
                   </Show>
-                  <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                  <HostedRunButton computer={cloudComputer} onRun={() => showCloud(delegationPromptText())} />
                   <button
                     data-action="prompt-attach"
                     type="button"
