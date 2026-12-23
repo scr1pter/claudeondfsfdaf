@@ -1,5 +1,6 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { Dialog } from "@vectordevai/ui/dialog"
+import { toaster } from "@vectordevai/ui/toast"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
@@ -583,7 +584,13 @@ export function useHostedStart(
   const shut = async () => {
     const again = () => void start()
     if (await input.shut?.(again)) return true
-    if (zdr && !(await zdr.ensure(5_000))) {
+    const checking =
+      zdr && zdr.known() !== "read"
+        ? showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
+        : undefined
+    const read = (await zdr?.ensure(5_000)) ?? true
+    if (checking !== undefined) toaster.dismiss(checking)
+    if (!read) {
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
@@ -597,8 +604,15 @@ export function useHostedStart(
     return true
   }
 
+  // Done by Morning's form says so when it was closed before its job went; closing today's dialog is a plain Cancel.
+  const dropped = () => {
+    if (signature() && mode() === "morning")
+      showToast({ title: language.t("vxs.codium.morning.refused"), variant: "error" })
+  }
+
   const start = async () => {
-    if (busy() || closed) return
+    if (busy()) return
+    if (closed) return dropped()
     setProblem(undefined)
     setUnsure(false)
     const text = prompt().trim()
@@ -608,7 +622,7 @@ export function useHostedStart(
     try {
       if (await shut()) return
       // Closed while it was asked: nothing starts.
-      if (closed) return
+      if (closed) return dropped()
       if (mode() === "now") {
         const answer = await computer.request({
           kind: "start",

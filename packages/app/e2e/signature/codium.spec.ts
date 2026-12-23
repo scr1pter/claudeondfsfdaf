@@ -27,7 +27,7 @@ type Seed = {
   settings?: Record<string, unknown>
   turns?: ReturnType<typeof codiumTurns>
   /** What the engine answers about zero data retention, each time it is asked. Undefined: the read fails. */
-  retention?: () => Partial<ZdrStatus> | undefined
+  retention?: () => Partial<ZdrStatus> | undefined | Promise<Partial<ZdrStatus>>
 }
 
 /** Codium turns in another chat, which the page hears of on its connection to the server as each one ends. */
@@ -82,8 +82,8 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
     },
   })
   if (retention)
-    await page.route(/\/zdr(?:\?|$)/, (route) => {
-      const answer = retention()
+    await page.route(/\/zdr(?:\?|$)/, async (route) => {
+      const answer = await retention()
       if (!answer) return route.abort()
       return route.fulfill({
         headers: { "access-control-allow-origin": "*" },
@@ -492,6 +492,31 @@ test("zero data retention switched on with a question in the message box's place
   expect(await calls(page, "start")).toHaveLength(0)
 })
 
+test("the form closed while zero data retention is asked queues nothing, and says so", async ({ page }) => {
+  const turns = codiumTurns()
+  const off = { enabled: false, web: false }
+  const engine: { answer?: Promise<Partial<ZdrStatus>> } = {}
+  await open(page, {}, { turns, retention: () => engine.answer ?? off })
+  await openForm(page)
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("It builds")
+  const held = Promise.withResolvers<Partial<ZdrStatus>>()
+  engine.answer = held.promise
+  const asked = page.waitForRequest(/\/zdr(?:\?|$)/)
+  turns.send("server.instance.disposed", { directory: projects[0]!.directory })
+  await asked
+  await form(page).getByRole("button", { name: "Queue it" }).click()
+  await expect(toast(page)).toContainText("Checking zero data retention…")
+  await page.keyboard.press("Escape")
+  await expect(form(page)).toHaveCount(0)
+  held.resolve(off)
+  await expect(toast(page)).toContainText("The job was not queued")
+  await expect(toast(page)).not.toContainText("Checking zero data retention…")
+  expect(await calls(page, "queue")).toHaveLength(0)
+})
+
 test("a question in the message box's place leaves the form able to queue its job", async ({ page }) => {
   const turns = codiumTurns()
   await open(page, {}, { turns })
@@ -731,10 +756,9 @@ test("a used-up month: the plan, the day it renews, and another model", async ({
   )
   await limit(page).getByRole("button", { name: "Choose another model" }).focus()
   await page.keyboard.press("Enter")
-  await expect(
-    page.locator('[data-vxs-chips="model"], [data-component="model-picker"], [role="menu"], [role="listbox"]').first(),
-  ).toBeVisible()
+  await expect(page.locator('[data-vxs-picker="popover"]')).toBeVisible()
   await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-picker="popover"]')).toHaveCount(0)
 })
 
 test("Change plan opens Settings, Account, with the monthly plans open", async ({ page }) => {
