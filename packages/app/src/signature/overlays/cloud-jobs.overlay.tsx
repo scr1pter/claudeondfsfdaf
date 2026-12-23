@@ -6,7 +6,7 @@ import { useModal } from "../screens/codium/modal"
 const Jobs = lazy(() => import("../screens/codium/jobs"))
 
 function CloudJobs(props: OverlayProps<Omit<ComponentProps<typeof Jobs>, "close">>) {
-  useModal()
+  useModal(() => props.close())
   return (
     <Suspense>
       <Jobs {...props} />

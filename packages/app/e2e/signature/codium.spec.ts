@@ -2,6 +2,7 @@
 // only (e2e/tools/signature-scenarios/codium.ts): no job is queued, no pull request opens and nothing is bought.
 // Run: bunx playwright test e2e/signature/codium.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, NOW, projects } from "../tools/signature-scenarios/base"
 import scenario, {
   JOBS,
@@ -24,6 +25,8 @@ type Seed = {
   sidebar?: number
   settings?: Record<string, unknown>
   turns?: ReturnType<typeof codiumTurns>
+  /** What the engine answers about zero data retention, each time it is asked. */
+  retention?: () => Partial<ZdrStatus>
 }
 
 /** Codium turns in another chat, which the page hears of on its connection to the server as each one ends. */
@@ -33,6 +36,7 @@ function codiumTurns() {
     sent.push({ directory: projects[0]!.directory, payload: { type, properties } })
   return {
     sent,
+    send,
     end: () => {
       const id = `msg_turn_${sent.length}`
       const created = NOW + sent.length
@@ -47,7 +51,10 @@ function codiumTurns() {
 async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
   const inner = scenario(options)
   const events = () => [...(inner.mock.events?.() ?? []), ...(seed.turns?.sent ?? [])]
-  const setup = seed.turns ? { ...inner, mock: { ...inner.mock, events, eventRetry: 200 } } : inner
+  const live = seed.turns ? { events, eventRetry: 200 } : {}
+  const retention = seed.retention
+  const capabilities = retention ? { capabilities: { zeroDataRetention: true } } : {}
+  const setup = { ...inner, mock: { ...inner.mock, ...live, ...capabilities } }
   await page.setViewportSize({ width: seed.width ?? 1520, height: seed.height ?? 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await page.clock.setFixedTime(new Date(NOW))
@@ -60,6 +67,24 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
       ...(seed.sidebar ? { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: seed.sidebar }) } : {}),
     },
   })
+  if (retention)
+    await page.route(/\/zdr(?:\?|$)/, (route) =>
+      route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: {
+          attested: [],
+          forced: false,
+          locked: false,
+          held: [],
+          problems: [],
+          unreadable: [],
+          legacy: [],
+          models: [],
+          review: { privacy: "standard", attested: [] },
+          ...retention(),
+        },
+      }),
+    )
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -324,6 +349,53 @@ test("Escape held down closes the form and leaves the work in the chat alone", a
   // A press of its own still stops it, as ever.
   await page.keyboard.press("Escape")
   await expect.poll(() => stopped.length).toBeGreaterThan(0)
+})
+
+test("zero data retention switched on while the form is open keeps the job here", async ({ page }) => {
+  const turns = codiumTurns()
+  const retention = { enabled: false, web: false }
+  await open(page, {}, { turns, retention: () => retention })
+  await openForm(page)
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("It builds")
+  const asked = page.waitForResponse(
+    async (response) => /\/zdr(\?|$)/.test(response.url()) && (await response.json()).enabled,
+  )
+  retention.enabled = true
+  turns.send("server.instance.disposed", { directory: projects[0]!.directory })
+  await asked
+  await form(page).getByRole("button", { name: "Queue it" }).click()
+  await expect(toast(page)).toContainText("nothing goes to your cloud computer")
+  await expect(form(page).getByLabel("What should Vector do?")).toHaveValue("Fix the site")
+  expect(await calls(page, "queue")).toHaveLength(0)
+  // Its button leads to the setting, which takes the form's place, as it does with today's dialog.
+  await toast(page).getByRole("button", { name: "Settings" }).click()
+  const settings = page.getByRole("dialog").filter({ hasText: "Let the agent use the web" })
+  await expect(settings).toBeVisible()
+  await expect(form(page)).toHaveCount(0)
+  await page.keyboard.press("Tab")
+  await expect.poll(() => inside(settings)).toBe(true)
+})
+
+test("the form and the jobs close when the page goes elsewhere", async ({ page }) => {
+  await open(page)
+  const first = page.url()
+  await page.keyboard.press("Alt+ArrowDown")
+  await expect(page).not.toHaveURL(first)
+  for (const [dialog, show] of [
+    [form, openForm],
+    [jobs, (page: Page) => link(page).click()],
+  ] as const) {
+    await show(page)
+    await expect(dialog(page)).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(first)
+    await expect(dialog(page)).toHaveCount(0)
+    await page.goForward()
+    await expect(page).not.toHaveURL(first)
+  }
 })
 
 test("a job that would take more than the month cannot be queued", async ({ page }) => {

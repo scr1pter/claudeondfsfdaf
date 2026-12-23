@@ -6,7 +6,7 @@ import { useModal } from "../screens/codium/modal"
 const Form = lazy(() => import("../screens/codium/morning-form"))
 
 function Morning(props: OverlayProps<Omit<ComponentProps<typeof Form>, "close">>) {
-  useModal()
+  useModal(() => props.close())
   return (
     <Suspense>
       <Form {...props} />
