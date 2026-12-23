@@ -630,7 +630,7 @@ export const dict = {
   "context.parts.limitDefault": "Default",
   "context.parts.limitWithin": "Within {{tokens}}",
   "context.parts.limitWhole": "Whole window",
-  "context.parts.limitNote": "Applies to every session. Saving reloads Vector, which stops background commands.",
+  "context.parts.limitNote": "Applies to every session. Saving reloads Vector and ends background commands.",
   "context.parts.limitBusy": "Applies to every session. You can change it when nothing is running.",
   "context.parts.limitFailed": "Could not save your change",
   "context.parts.until": "{{size}} until auto-compact",
