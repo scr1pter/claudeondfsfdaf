@@ -289,6 +289,10 @@ test("a plugin's key goes to the vault and is never shown or kept", async ({ pag
   const browse = screen(page).getByRole("button", { name: "Browse plugins" })
   await browse.click()
   const plugins = dialog(page, "Plugins")
+  // The whole catalog scrolls inside the dialog, between its title and its last line.
+  const body = plugins.locator('[data-vxs="dialog-body"]')
+  expect(await body.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1000)
+  await expect(plugins.getByText(/^Plugins run as MCP servers/)).toBeInViewport({ ratio: 1 })
   const card = plugins.locator('[data-plugin="github"]')
   await card.getByRole("button", { name: "Connect GitHub" }).click()
   const field = card.locator('input[type="password"]').first()

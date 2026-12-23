@@ -869,9 +869,13 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="loop"] [
   overflow-wrap: anywhere;
 }
 
-/* The reviews that ran, under the loops and the two buttons. */
+/* The reviews that ran, under the loops and the two buttons, in a box of their own when there are many. */
 html[data-shell="signature"] [data-vxs-connections="table"] [data-part="runs"] {
+  max-height: 320px;
+  overflow: hidden auto;
   margin-top: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-part="run"] {
@@ -950,6 +954,11 @@ html[data-shell="signature"] [data-vxs-connections="footnote"] {
 }
 
 /* ---- Dialogs ---- */
+/* The dialogs' contents are the dialog's own flex items: its header and foot stay, its body scrolls. */
+html[data-shell="signature"] [data-vxs-connections="dialog"] {
+  display: contents;
+}
+
 html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="add"] {
   display: flex;
   align-items: center;
