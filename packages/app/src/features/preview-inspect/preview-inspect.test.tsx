@@ -324,6 +324,21 @@ describe("picking an element in Preview", () => {
     expect(document.activeElement).toBe(view.pick())
   })
 
+  test("Escape stops picking and leaves the keyboard where the user took it", async () => {
+    const bridge = desktop()
+    const view = await mount(true, bridge.page)
+    const message = document.createElement("input")
+    document.body.append(message)
+    view.pick()!.focus()
+    view.pick()!.click()
+    await settle()
+    message.focus()
+    message.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+    bridge.tell({ contextId: CTX, type: "stopped", reason: "user" })
+    expect(view.strip()).toBeNull()
+    expect(document.activeElement === message).toBe(true)
+  })
+
   test("the agent on the page or a page that does not answer is said under the toolbar", async () => {
     const answers: PreviewReport.Result[] = [
       { ok: false, reason: "agent" },

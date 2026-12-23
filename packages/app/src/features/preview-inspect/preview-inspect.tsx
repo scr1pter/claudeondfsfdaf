@@ -92,7 +92,10 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
     setPicking("off")
     setTarget(undefined)
     if (reason === "picked") return command.trigger("input.focus")
-    if (state.fromButton) refs.pick?.focus()
+    // The strip took the button's focus. A keyboard that has gone elsewhere since, such as to the message, stays there.
+    const focused = document.activeElement
+    if (state.fromButton && (!focused || focused === document.body || props.tools?.contains(focused)))
+      refs.pick?.focus()
     if (reason === "agent" || reason === "failed") return tell(language.t(`preview.pick.${reason}`))
     setSaid(language.t("preview.pick.stopped"))
   }
