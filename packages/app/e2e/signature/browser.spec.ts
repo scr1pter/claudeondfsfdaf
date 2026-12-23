@@ -141,6 +141,17 @@ test("Esc stops the run from the panel, but not from a field or over the screens
   await expect(browser(page)).toBeVisible()
 })
 
+test("Esc after a click in the chat stops the run and leaves the panel open", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  // The menu Browser was picked in keeps Esc, and the focus, until it has gone.
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await page.getByText("I’ll open the Codium page at 768 px").click()
+  await expect(page.locator("#review-panel").locator(":focus")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect.poll(() => posts(/\/abort$/).length).toBe(1)
+  await expect(browser(page)).toBeVisible()
+})
+
 test("Esc in the composer stops the run and leaves the panel open", async ({ page }) => {
   const { posts } = await open(page, { browser: "driving" })
   await page.locator('[data-component="prompt-input"]').first().click()

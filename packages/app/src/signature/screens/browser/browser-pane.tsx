@@ -187,7 +187,6 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   })
   onCleanup(
     onEscape({
-      panel: () => section,
       active: () => browser.phase() === "driving" && !browser.covered() && !dialog.active,
       stop: browser.stop,
     }),

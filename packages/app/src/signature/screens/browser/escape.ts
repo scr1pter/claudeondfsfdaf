@@ -4,7 +4,6 @@
 // is there first, since the module loads before any panel is drawn: Esc is the run's Stop here and closes nothing.
 
 type Stop = {
-  panel(): HTMLElement | undefined
   /** Whether Esc is the run's Stop now: Vector drives, and nothing of the app stands over the page. */
   active(): boolean
   stop(): void
@@ -20,10 +19,11 @@ globalThis.window?.addEventListener(
     if (document.querySelector(OVER)) return
     const target = event.target
     if (!(target instanceof HTMLElement)) return
-    // The composer stops the run by itself. Only the panel is kept from closing with it.
-    if (target.closest('[data-component="prompt-input"]')) return event.preventDefault()
-    if (target.isContentEditable || target.closest("input, textarea, select")) return
-    if (target !== document.body && !state.current.panel()?.contains(target)) return
+    if (target.isContentEditable || target.closest("input, textarea, select")) {
+      // The composer stops the run by itself. Only the panel is kept from closing with it.
+      if (target.closest('[data-component="prompt-input"]')) event.preventDefault()
+      return
+    }
     event.preventDefault()
     if (!event.repeat) state.current.stop()
   },
