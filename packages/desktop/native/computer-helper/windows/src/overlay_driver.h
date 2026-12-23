@@ -132,6 +132,9 @@ struct OverlayDriverResult {
   std::wstring stage, cause;
   // Emitted only beside stage and cause, and only when every fact is in range and coherent.
   std::optional<OverlayDriverUiaFailure> uia;
+  // Emitted only beside a pass that had to repeat its first observation: the attempt that answered.
+  // A pass at the first attempt adds nothing, and a failure names its attempt in uia.
+  std::optional<OverlayDriverUiaRootAttempt> root_attempt{};
   int exit_code() const noexcept;
   JsonObject wire() const;
 };

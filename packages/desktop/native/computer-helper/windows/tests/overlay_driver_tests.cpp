@@ -412,6 +412,15 @@ size_t run_overlay_driver_tests() {
   test([] {
     const OverlayDriverResult passed{true, false, {}, L"post", L"unknown"}; const auto success = passed.wire();
     require(passed.exit_code() == 0 && success.Size() == 4 && success.GetNamedBoolean(L"ok") && !success.HasKey(L"stage") && !success.HasKey(L"cause"), "overlay-driver.success-never-carries-diagnostics");
+    // Only a pass that had to repeat its first observation says so, with one word and no new outcome.
+    for (size_t index = 0; index <= overlay_driver_uia_root_attempts.size(); ++index) {
+      const auto attempt = static_cast<OverlayDriverUiaRootAttempt>(index); const bool named_attempt = index > 0 && index < overlay_driver_uia_root_attempts.size();
+      const OverlayDriverResult repeated{true, false, {}, {}, {}, {}, attempt}; const auto report = repeated.wire();
+      require(repeated.exit_code() == 0 && report.GetNamedBoolean(L"ok") && report.Size() == (named_attempt ? 5u : 4u) && report.HasKey(L"rootAttempt") == named_attempt &&
+        (!named_attempt || named(report, L"rootAttempt") == overlay_driver_uia_root_attempts[index]), "overlay-driver.repeated-success-names-its-attempt");
+      for (const auto& other : {OverlayDriverResult{false, true, L"noninteractive_desktop", {}, {}, {}, attempt}, OverlayDriverResult{false, false, L"native_failure", L"files", L"std_exception", {}, attempt}, OverlayDriverResult{true, true, L"noninteractive_desktop", {}, {}, {}, attempt}})
+        require(!other.wire().HasKey(L"rootAttempt"), "overlay-driver.only-success-names-its-attempt");
+    }
     const OverlayDriverResult skip{false, true, L"noninteractive_desktop", L"desktop", L"std_exception"}; const auto skipped = skip.wire();
     require(skip.exit_code() == 77 && skipped.Size() == 6 && skipped.GetNamedBoolean(L"skipped") && !skipped.HasKey(L"stage") && !skipped.HasKey(L"cause"), "overlay-driver.skip-never-carries-diagnostics");
     const OverlayDriverResult incoherent{false, true, L"input_post_failed", L"post", L"unknown"}; const auto sanitized = incoherent.wire();

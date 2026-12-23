@@ -12,6 +12,7 @@ import {
   parseComputerSmokeNativeDiagnostic,
   parseComputerSmokeReport,
   type ComputerSmokeDriverCause,
+  type ComputerSmokeDriverRetry,
   type ComputerSmokeDriverStage,
   type ComputerSmokeDriverUiaFailure,
 } from "./computer-overlay-smoke-report"
@@ -38,6 +39,8 @@ type Observation = {
   uia: ComputerSmokeDriverUiaFailure | null
   cause?: ComputerSmokeDriverCause
   reason?: string
+  /** A passed Stop that had to make its first observation again, and the attempt that answered. */
+  rootAttempt?: ComputerSmokeDriverRetry["rootAttempt"]
 }
 
 export function computerStopRepeatCount(value: string) {
@@ -104,7 +107,7 @@ export function observeComputerStop(result: SmokeProcess): Observation {
     )
       return invalid("inconsistent_stop")
     if (check.skipped) return { ...empty, status: "skipped", reason: check.reason }
-    if (check.ok) return { ...empty, status: "passed" }
+    if (check.ok) return { ...empty, status: "passed", ...(stop.rootAttempt ? { rootAttempt: stop.rootAttempt } : {}) }
     const hf7 =
       (stop.stage === "uia-root-element" ||
         stop.stage === "uia-runtime-id" ||

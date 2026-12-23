@@ -225,7 +225,15 @@ describe("independent overlay source admission", () => {
         "failure->root_attempt = static_cast<OverlayDriverUiaRootAttempt>(diagnostic->root_attempt); " +
         "failure->root_exited = diagnostic->root_exited; }",
     )
-    expect(driver.match(/root_(attempt|exited)\s*=/g)).toHaveLength(2)
+    // A pass names its attempt only when it had to repeat the observation, and the smoke passes that on.
+    expect(driver.replace(/\s+/g, " ")).toContain(
+      'require(confirmed_up, L"cleanup_failed"); OverlayDriverResult passed{true, false, {}}; ' +
+        "if (uia_diagnostic->root_attempt) passed.root_attempt = static_cast<OverlayDriverUiaRootAttempt>(uia_diagnostic->root_attempt); return passed;",
+    )
+    expect(driver.match(/root_(attempt|exited)\s*=/g)).toHaveLength(3)
+    expect(
+      await readFile(fileURLToPath(new URL("./computer-overlay-smoke-native.ts", import.meta.url)), "utf8"),
+    ).toContain("...computerSmokeDriverFailure(result), ...computerSmokeDriverRetry(result) }")
     expect(driver).toContain(
       "catch (...) { sample_stop(uia, uia_diagnostic, OverlayDriverLookup::first, stage, uia_failure); throw; }",
     )

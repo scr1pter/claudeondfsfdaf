@@ -348,7 +348,10 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
     require(confirmed_up, L"cleanup_failed");
     stage = Stage::cleanup; if (backend.forget_release) backend.forget_release(release);
   } catch (...) { guardian->retire(*ticket, !attempted); (void)guardian->drain(300); throw; }
-  require(confirmed_up, L"cleanup_failed"); return {true, false, {}};
+  require(confirmed_up, L"cleanup_failed");
+  OverlayDriverResult passed{true, false, {}};
+  if (uia_diagnostic->root_attempt) passed.root_attempt = static_cast<OverlayDriverUiaRootAttempt>(uia_diagnostic->root_attempt);
+  return passed;
 }
 caller_token_acl::Observation bootstrap_token_diagnostic(HANDLE output, HANDLE token, const char* route) {
   const auto proof = caller_token_acl::observe(token);
@@ -634,6 +637,8 @@ JsonObject OverlayDriverResult::wire() const {
     result.Insert(L"stage", JsonValue::CreateStringValue(stage)); result.Insert(L"cause", JsonValue::CreateStringValue(cause));
     if (uia) if (const auto detail = uia_failure_wire(*uia)) result.Insert(L"uia", *detail);
   }
+  if (coherent && ok && root_attempt && *root_attempt != OverlayDriverUiaRootAttempt::initial && static_cast<size_t>(*root_attempt) < overlay_driver_uia_root_attempts.size())
+    result.Insert(L"rootAttempt", JsonValue::CreateStringValue(winrt::hstring(overlay_driver_uia_root_attempts[static_cast<size_t>(*root_attempt)])));
   return result;
 }
 int run_overlay_driver(const OverlayDriverOptions& options, HANDLE input, HANDLE output) noexcept {

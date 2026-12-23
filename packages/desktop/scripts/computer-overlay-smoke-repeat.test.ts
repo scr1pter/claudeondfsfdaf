@@ -61,6 +61,35 @@ test("counts only the closed, observed first-root signature and validated native
   })
 })
 
+test("a pass that had to be repeated says which attempt answered, and stays a pass", async () => {
+  const repeated = (rootAttempt: string) => ({
+    ...good,
+    stdout: [driver({ ok: true, rootAttempt }, 0), report()].join("\n") + "\n",
+  })
+  for (const rootAttempt of ["replacement", "second-replacement", "third-replacement"])
+    expect(observeComputerStop(repeated(rootAttempt))).toEqual({
+      status: "passed",
+      stage: null,
+      uia: null,
+      rootAttempt,
+    })
+  for (const rootAttempt of ["initial", "fourth-replacement", ""])
+    expect(observeComputerStop(repeated(rootAttempt)).reason).toBe("malformed_evidence")
+  const lines: string[] = []
+  const samples = [good, repeated("replacement")]
+  expect(
+    await measureComputerStop(
+      "2",
+      async () => samples.shift()!,
+      (line) => lines.push(line),
+      { stageAvailable: true, now: () => 0 },
+    ),
+  ).toBe(0)
+  expect(lines[0]).not.toContain("rootAttempt")
+  expect(lines[1]).toContain('"rootAttempt":"replacement"')
+  expect(lines[2]).toContain('"usable":2,"passed":2')
+})
+
 test("reports which first attempt failed, and at which lookup, without changing its classification", () => {
   // The line that Windows printed on 23 December 2026: the first point query, before it could be tried again.
   const hit = { ...uia, call: "hit" }
