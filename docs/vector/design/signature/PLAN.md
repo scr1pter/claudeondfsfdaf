@@ -6,7 +6,7 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
 
-**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 61 units before the release; On-call and the iOS Simulator come after it.
+**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 62 units before the release; On-call and the iOS Simulator come after it.
 
 ## 2. See the designs
 
@@ -60,7 +60,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 | **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
 | **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
-| **U58** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)) | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
+| **U58** | Import sign-ins from Chrome into Vector's browser, on a Mac (branch `redesign-signins`; [details](build/features/import-signins.md)) | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
 
 The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
@@ -75,7 +75,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
 | **U24A** | Model picker | Models view=picker, search; account=codium, free, keys; local, limit=true | now | M |
 | **U57** | Button check: a tool that compares every control on a board with the app, then clicks each one and reports those that do nothing | no board: unit tests on two small test pages | now | M |
-| **U58** | Make the sidebar smaller: drag its edge from 460 down to 228 px, on to the 52 px icon rail, and on to hidden; also by keyboard | no board changes at rest; Chat sidebar=expanded, rail, hidden stay as they are | now | M |
+| **U59** | Make the sidebar smaller (branch `redesign-u58`): drag its edge from 460 down to 228 px, on to the 52 px icon rail, and on to hidden; also by keyboard | no board changes at rest; Chat sidebar=expanded, rail, hidden stay as they are | now | M |
 
 **Settings: every page**
 
@@ -201,7 +201,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 **By the owner**
 - Match the boards exactly. Fewer controls, never clutter.
-- The sidebar starts at 383 px. Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U58).
+- The sidebar starts at 383 px. Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U59).
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its project.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
 - Codium shows percentages only, never tokens or prices.
