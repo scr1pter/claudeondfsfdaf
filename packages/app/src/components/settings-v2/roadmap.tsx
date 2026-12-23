@@ -2,7 +2,7 @@ import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { For, Show, createMemo, createSignal, onMount } from "solid-js"
 import { usePlatform } from "@/context/platform"
-import type { VectorRoadmapRequest } from "@/vector-account"
+import type { VectorRoadmapRequest, VectorRoadmapResult } from "@/vector-account"
 import {
   ballotLine,
   choiceTitle,
@@ -23,8 +23,10 @@ import "./settings-roadmap.css"
  * The desktop main process holds the account token and asks vectordev.ai, which decides who may vote from the plan;
  * this page shows its answer and never decides anything itself.
  */
-export function SettingsRoadmapV2() {
-  const platform = usePlatform()
+/** The page's state and its three requests, for today's page and the Signature one. */
+export function createRoadmapVote(
+  account: () => ((request: VectorRoadmapRequest) => Promise<VectorRoadmapResult>) | undefined,
+) {
   const [roadmap, setRoadmap] = createSignal<Roadmap>()
   const [loading, setLoading] = createSignal(true)
   const [busy, setBusy] = createSignal(false)
@@ -39,7 +41,7 @@ export function SettingsRoadmapV2() {
   })
 
   const send = async (request: VectorRoadmapRequest) => {
-    const ask = platform.vectorAccount?.roadmap
+    const ask = account()
     if (!ask) return
     setBusy(true)
     setError(undefined)
@@ -86,6 +88,41 @@ export function SettingsRoadmapV2() {
   }
 
   onMount(() => void send({ kind: "read" }))
+
+  return {
+    roadmap,
+    loading,
+    busy,
+    error,
+    title,
+    setTitle,
+    detail,
+    setDetail,
+    choice,
+    setPicked,
+    canVote,
+    vote,
+    nominate,
+  }
+}
+
+export function SettingsRoadmapV2() {
+  const platform = usePlatform()
+  const {
+    roadmap,
+    loading,
+    busy,
+    error,
+    title,
+    setTitle,
+    detail,
+    setDetail,
+    choice,
+    setPicked,
+    canVote,
+    vote,
+    nominate,
+  } = createRoadmapVote(() => platform.vectorAccount?.roadmap)
 
   return (
     <section class="settings-v2-page settings-roadmap-page" data-component="settings-roadmap">

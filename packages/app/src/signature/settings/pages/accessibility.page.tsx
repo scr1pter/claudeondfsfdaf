@@ -1,0 +1,104 @@
+// Settings › Accessibility (Settings-More page=a11y). The values and what they change are today's
+// (context/settings.tsx; today's page is the accessibility half of settings-v2/general.tsx).
+import { useSettings } from "@/context/settings"
+import { useFrameContext } from "../../frame/frame-context"
+import { defineSettingsPage } from "../../registry/settings-pages"
+import { SettingsPage, SettingsRow, SettingsSection, SettingsSwitch } from "../parts"
+import { settingsEntry } from "../search-index"
+import "./accessibility.page.css"
+
+const MIN = 0.85
+const MAX = 1.35
+
+function AccessibilityPage() {
+  const ctx = useFrameContext()
+  const settings = useSettings()
+  const scale = () => settings.accessibility.uiScale()
+  const percent = () => `${Math.round(scale() * 100)}%`
+  const fraction = () => Math.min(1, Math.max(0, (scale() - MIN) / (MAX - MIN)))
+
+  return (
+    <SettingsPage
+      eyebrow={ctx.t("vxs.settings.accessibility.eyebrow")}
+      title={ctx.t("vxs.settings.accessibility.title")}
+      subtitle={ctx.t("vxs.settings.accessibility.subtitle")}
+    >
+      <SettingsSection
+        title="vxs.settings.accessibility.display"
+        description={ctx.t("vxs.settings.accessibility.display.text")}
+      >
+        <SettingsRow title={ctx.t("vxs.settings.accessibility.scale")}>
+          {(row) => (
+            <div data-vxs-scale style={{ "--vxs-scale": fraction() }}>
+              <div data-part="slider">
+                <input
+                  type="range"
+                  min={MIN}
+                  max={MAX}
+                  step={0.05}
+                  value={scale()}
+                  aria-labelledby={row["aria-labelledby"]}
+                  aria-valuetext={percent()}
+                  onInput={(event) => settings.accessibility.setUIScale(Number(event.currentTarget.value))}
+                />
+                <span data-part="track" aria-hidden="true" />
+                <span data-part="fill" aria-hidden="true" />
+                <span data-part="thumb" aria-hidden="true" />
+              </div>
+              <span data-part="value" aria-hidden="true">
+                {percent()}
+              </span>
+            </div>
+          )}
+        </SettingsRow>
+        <SettingsRow title={ctx.t("vxs.settings.accessibility.contrast")}>
+          {(row) => (
+            <SettingsSwitch
+              {...row}
+              checked={settings.accessibility.highContrast()}
+              onChange={settings.accessibility.setHighContrast}
+            />
+          )}
+        </SettingsRow>
+        <SettingsRow title={ctx.t("vxs.settings.accessibility.motion")}>
+          {(row) => (
+            <SettingsSwitch
+              {...row}
+              checked={settings.appearance.reduceAnimations()}
+              onChange={settings.appearance.setReduceAnimations}
+            />
+          )}
+        </SettingsRow>
+        <SettingsRow title={ctx.t("vxs.settings.accessibility.focus")}>
+          {(row) => (
+            <SettingsSwitch
+              {...row}
+              checked={settings.accessibility.focusIndicators()}
+              onChange={settings.accessibility.setFocusIndicators}
+            />
+          )}
+        </SettingsRow>
+        <SettingsRow title={ctx.t("vxs.settings.accessibility.targets")}>
+          {(row) => (
+            <SettingsSwitch
+              {...row}
+              checked={settings.accessibility.largerClickTargets()}
+              onChange={settings.accessibility.setLargerClickTargets}
+            />
+          )}
+        </SettingsRow>
+      </SettingsSection>
+    </SettingsPage>
+  )
+}
+
+export default defineSettingsPage({
+  ...settingsEntry("accessibility"),
+  component: AccessibilityPage,
+  search: [
+    {
+      section: "vxs.settings.accessibility.display",
+      keywords: ["scaling", "contrast", "motion", "focus", "click targets", "screen reader"],
+    },
+  ],
+})

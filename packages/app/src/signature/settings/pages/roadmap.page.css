@@ -1,0 +1,232 @@
+/* Settings › Roadmap vote (Settings-More page=roadmap). */
+html[data-shell="signature"] [data-vxs-roadmap="note"],
+html[data-shell="signature"] [data-vxs-roadmap="error"] {
+  margin: 0;
+  padding-top: 12px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="error"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] {
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] > button {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 52px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 9px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--vxs-text);
+  font-family: var(--vxs-font-ui);
+  text-align: left;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] > button + button {
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] > button:not(:disabled):hover {
+  background: var(--vxs-row-hover);
+}
+
+@layer base {
+  html[data-shell="signature"] [data-vxs-roadmap="options"] > button:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: -2px !important;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [data-part="ring"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 1.5px solid var(--vxs-text-3);
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [data-part="dot"] {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [aria-checked="true"] [data-part="ring"] {
+  border-color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [aria-checked="true"] [data-part="dot"] {
+  background: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [data-part="words"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [data-part="line"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [data-part="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [data-part="badge"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-active-border);
+  border-radius: 9px;
+  background: var(--vxs-active-fill);
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="options"] [data-part="detail"] {
+  display: block;
+  margin-top: 2px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="actions"] {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* The boards grey a button that cannot be pressed instead of fading it. */
+html[data-shell="signature"] [data-vxs-roadmap="actions"] [data-component="vxs-button"]:disabled {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] [data-part="total"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 200px) 40px;
+  gap: 12px;
+  align-items: center;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] [data-part="title"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] [data-part="bar"] {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] [data-part="bar"] > span {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--vxs-accent);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] [data-part="percent"] {
+  text-align: right;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] p {
+  margin: 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] [data-part="result"]:first-of-type {
+  margin-top: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="results"] [data-part="free"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="form"] {
+  padding-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="form"] > [data-vxs-roadmap="note"] {
+  padding-top: 0;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="form"] label {
+  display: block;
+  margin-bottom: 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="form"] input + label {
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="form"] input,
+html[data-shell="signature"] [data-vxs-roadmap="form"] textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  transition: border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="form"] input {
+  height: 28px;
+  padding: 0 10px;
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-roadmap="form"] textarea {
+  padding: 6px 10px;
+  resize: none;
+  font: 400 13px/20px var(--vxs-font-ui);
+}
+
+@layer base {
+  html[data-shell="signature"] [data-vxs-roadmap="form"] input:focus-visible,
+  html[data-shell="signature"] [data-vxs-roadmap="form"] textarea:focus-visible {
+    outline: none !important;
+    border-color: rgba(182, 159, 247, 0.45);
+  }
+}

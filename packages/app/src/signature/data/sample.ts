@@ -3,6 +3,7 @@
 // verb counts). The gate tools seed them through localStorage (e2e/tools/signature-states). A production build never
 // reads them: there `signatureSample()` is always empty.
 import { Option, Schema } from "effect"
+import type { UpdaterState } from "@/updater"
 
 export const SAMPLE_KEY = "vector.signature.sample.v1"
 /** The per-tweak key the board states write, for example `{ "founding": true }`. */
@@ -41,12 +42,22 @@ export type SignatureSample = {
         /** A label group ("Morning queue") instead of a repository. */
         label?: boolean
         branch?: string
-        sessions: { id?: string; title: string; state: "running" | "queued" | "ready" | "done"; ago?: number; time?: string }[]
+        sessions: {
+          id?: string
+          title: string
+          state: "running" | "queued" | "ready" | "done"
+          ago?: number
+          time?: string
+        }[]
       }[]
     }[]
   }
   /** Settings: the version and the kind of build in the navigation's foot, rows shown or left out, and row counts. */
   settings?: { version?: string; desktop?: boolean; pages?: Record<string, boolean>; counts?: Record<string, number> }
+  /** Settings › Roadmap vote: the answer vectordev.ai gives, which a web build has no way to ask for. */
+  roadmap?: unknown
+  /** Settings › Updates & about: the running version and the updater's state. */
+  updater?: { version: string; state: UpdaterState }
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
