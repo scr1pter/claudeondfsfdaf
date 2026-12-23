@@ -19,6 +19,13 @@ On the Vector agents' shared machine every bun workload goes through the serial 
 /home/user/.tools/vector-serial bun run test:acceptance
 ```
 
+In a cloud container the shell is root's. VectorScope's Git verifier refuses a root process, so the specs that need it
+(`quality/vectorscope-local.spec.ts`) run as an ordinary user, through the lock as well:
+
+```sh
+e2e/acceptance/as-user.sh bun run test:acceptance quality/vectorscope-local.spec.ts
+```
+
 The suite is not part of CI. A first run takes a few minutes longer while Vite optimizes every dependency into
 `node_modules/.vite-acceptance`; later runs reuse it.
 
