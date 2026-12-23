@@ -1,0 +1,11 @@
+/* Settings pages of U37 (General, Providers, Appearance, Browser): what the shared parts do not draw. */
+
+/* A line of buttons inside a section: General's Restore, the add form under Browser. */
+html[data-shell="signature"] [data-u37="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
