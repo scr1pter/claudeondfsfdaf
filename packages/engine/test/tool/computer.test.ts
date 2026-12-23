@@ -3230,6 +3230,47 @@ toolTests.instance("the reading is of the app that was asked for, not of whateve
   ),
 )
 
+toolTests.instance("a batch that moves to a second app reads back the app it ended on", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      const other: Computer.MacIdentity = { ...appIdentity, bundleId: "com.example.Sheets", name: "Sheets" }
+      desktop.grants.set(Computer.appKey(other), "interact")
+      yield* execute({ action: "read_ui", app: "Notes" }, unseeing)
+      const read: unknown[] = []
+      const acts = { count: 0 }
+      desktop.handle = ({ body }) => {
+        if (body.command === "readUi") read.push(body)
+        if (body.command === "listApps")
+          return {
+            apps: [desktop.identity, appIdentity].map((identity) => ({
+              identity,
+              name: identity.name,
+              running: true,
+              frontmost: identity === desktop.identity,
+              category: desktop.category,
+              verdict: "granted",
+              windows: [],
+            })),
+          }
+        if (body.command !== "act" || ++acts.count !== 1) return
+        desktop.identity = other
+        return {
+          done: 1,
+          state: desktop.state,
+          pending: { index: 1, kind: "app", inspect: { ...desktop.inspect, app: other } },
+        }
+      }
+      const result = yield* execute(
+        { action: "click", actions: [{ action: "click", ref: "ui_1" }, { action: "key", keys: "tab" }] },
+        unseeing,
+      )
+      expect(result.metadata.code).toBeUndefined()
+      expect(read).toHaveLength(1)
+      expect(read[0]).toMatchObject({ app: { key: Computer.appKey(other) } })
+    }),
+  ),
+)
+
 toolTests.instance("moving the focus counts as a change in the text read back", () =>
   toolCase(({ desktop, execute }) =>
     Effect.gen(function* () {
