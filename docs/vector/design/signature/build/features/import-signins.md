@@ -2,7 +2,7 @@
 
 No board draws this. It adds one row to Settings › Browser › Profile (`canvas/Settings-General.dc.html`, `page=browser`) and one link to the empty browser pane. File order: [shared.md](shared.md). Paths starting `main/` are `packages/desktop/src/main/`.
 
-- **Claim** U59: the lead builds it. U37B and U20 leave the row and the link out.
+- **Claim** U59: builder A builds it. U37B and U20 leave the row and the link out.
 - **By Dec 28:** steps 1 to 4, on a Mac. If it is late it stays hidden; it never holds up the release.
 
 ## 1. What the person sees and does
