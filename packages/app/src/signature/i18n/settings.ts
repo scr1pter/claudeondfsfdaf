@@ -1,5 +1,7 @@
 // Settings: the frame, the navigation and the shared parts (U17). A page's own words go in its unit's file
 // (i18n/settings-<page>.ts), not here.
+import { Hands } from "@vectordevai/schema/hands"
+
 export const settings = {
   "vxs.settings.title": "Settings",
   "vxs.settings.close": "Close settings",
@@ -31,7 +33,7 @@ export const settings = {
   "vxs.settings.page.github": "GitHub",
   "vxs.settings.page.subagents": "Agents",
   "vxs.settings.page.playbooks": "Playbooks",
-  "vxs.settings.page.hands": "Vector Hands",
+  "vxs.settings.page.hands": Hands.NAME,
   "vxs.settings.page.providers": "Providers & keys",
   "vxs.settings.page.models": "Default models",
   "vxs.settings.page.review": "Vectorscope",

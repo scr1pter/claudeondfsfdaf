@@ -4,9 +4,9 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 ## 1. The goal
 
-Vector gets a new look and seven new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
+Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
 
-**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** the 65 units below.
+**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 61 units before the release; On-call and the iOS Simulator come after it.
 
 ## 2. See the designs
 
@@ -24,22 +24,20 @@ Vector gets a new look and seven new features, and **ships by January 1, 2027**.
 | Dec 30 | Fix it. Read all the code once more |
 | Dec 31 | Switch the new design on and open the final pull request into `main` |
 
-Builder A's 52 units are about 40.25 days of work for one agent, so it needs about ten agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead moves screens that nobody has started to B and C that day.
+Builder A's 51 units are about 37 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
 
-**If we run late, cut in this order:** touch in the simulator, if it is not proven by Dec 28; the agent driving the simulator (U46C); the real simulator (U46B, so the pane stays hidden); the live cloud screen inside the pane (second half of U49) and the real On-call list (U47B); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
+**If we run late, cut in this order:** importing sign-ins (U58); the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
 ## 4. Who builds what
 
 | Builder | Account | Takes |
 |---|---|---|
-| **A** | Claude (2) | **Every screen, except the two the lead had already started.** All of Settings, the editor, every pane, dialog, menu and button |
-| **Lead** | Claude (1) | New session and Home, the frame, bringing in `main`, reviewing and merging, the final check |
-| **B** | Codex (1) | Work without a screen: the first full test run, the real simulator, the real On-call list, the old browser tests |
-| **C** | Codex (2) | Reviews Builder A's finished pull requests with fresh eyes, oldest first: runs the compare and the button check itself, and writes down what is off |
+| **A** | Claude (2) | **The whole redesign: every board, copied into the app and working.** All of Settings, the editor, every pane, dialog, menu and button. **It also builds the Plan and Artifacts features completely,** with everything behind them |
+| **Lead** | Claude (1) | What has no board: bringing in `main`, importing sign-ins from Chrome, the browser tests, the frame check, the final check |
 
-**Builder A:** run about ten units at once, each with its own agent and worktree, and a second agent that reviews it. Take the units that nobody has claimed and whose "After" is merged, the XL ones first. Finish and merge a unit before starting more than ten.
+The two Codex accounts are a reserve. They build nothing unless the owner says so.
 
-**B and C take a screen only when the lead moves it to them in this file.** That happens on Dec 24 if we are behind (section 3).
+**Builder A:** run ten to twelve units at once, each with its own agent and worktree. Take the units that nobody has claimed and whose "After" is merged, the XL ones first. **You merge everything you build into `redesign` yourself,** also when it touches the frame, sidebar, header, message box or registries. Never wait for the lead. An agent that did not build the unit reviews it first (section 7). Finish and merge before you start more.
 
 ### What a finished screen is
 
@@ -58,13 +56,15 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
-| **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
 | **M2A** | Bring `main`, with pull requests #190, #192 and #193, into `redesign` ([how](build/features/new-screens.md)) | no board | started | S |
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
+| **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
+| **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
+| **U58** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)) | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
 
 The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
-### Builder A: every screen
+### Builder A: every board, plus the Plan and Artifacts features
 
 **First: other units wait for these**
 
@@ -72,6 +72,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 |---|---|---|---|---|
 | **U17** | Settings frame, navigation and the shared page parts | Settings-General shell=route, page=general (frame and nav only), branches=true, false | now | M |
 | **U07B** | Shortcuts, links and other screens open the new places; `ctx.openPanel(id)`, pane badges and Live marks ([details](build/features/shared.md), section 2) | no board; the old design must not change | now | L |
+| **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
 | **U24A** | Model picker | Models view=picker, search; account=codium, free, keys; local, limit=true | now | M |
 | **U57** | Button check: a tool that compares every control on a board with the app, then clicks each one and reports those that do nothing | no board: unit tests on two small test pages | now | M |
 
@@ -102,8 +103,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U22B** | Browser logs for Inspect (desktop) | no board: unit tests on the reader | now | S |
 | **U22A** | Browser: Inspect view | Browser-C state (5), device (4), drawer (4), pick=true, false | U20 | L |
 | **U44** | Plan pane ([details](build/features/plan-pane.md)) | Plan state=ready, drafting, running, done, stopped, empty; edit=true | now | XL |
-| **U45** | Artifacts pane ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
-| **U46A** | iOS Simulator: the pane, on a fake simulator ([details](build/features/simulator.md)) | Simulator state (8), logs=true | now | XL |
+| **U45** | Artifacts pane, and its row in the sidebar where the boards show On-call ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
 | **U49** | Cloud computer pane ([details](build/features/cloud-computer.md)) | Codium view=watch, control | now | L |
 
 **The session: editor, terminals, menus and dialogs**
@@ -133,7 +133,6 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U26B** | Workflow and Race dialogs | Workflows surface=workflow (list, form, sent), race | U19, U25A | M |
 | **U26C** | Review sheet and merge | Workflows surface=review, merge | U07B, U19, U25A | M |
 | **U32** | Codium: Done by Morning, jobs, alert, limit | Codium view=morning, jobs, alert, limit | U19, U38B | M |
-| **U47A** | On-call: requests, rules, sources, setup ([details](build/features/oncall.md)) | Oncall view=inbox, rules, sources, setup, empty; request (4); duty=on, off | now | XL |
 | **U31A** | Connections | Connections filter (5), selected (4), local=true, dialog=mcp, plugins | now | M |
 | **U31B** | Automations | Automations view=list, create, created, empty | now | M |
 | **U36** | Getting started, Help drawer, feedback, notes, update | More open=getting; menu=feedback, notes, update | now | M |
@@ -142,16 +141,6 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U30A** | First run steps | Onboarding step=signin, connect, connect-key, connect-oauth, connect-custom, folder, clone, trust, ready | U14 | M |
 | **U30B** | Launch, error, unreachable, crash | Onboarding step=launch, error, unreachable, crash | U14 | M |
 | **U56** | Screens no board shows: Permissions, Zero data retention, engine stopped, MCP sign-in, notices ([details](build/features/new-screens.md)) | no board: recipe audit; the states come from its document | now for steps 2, 13, 14 and 16; U17 and M2A for the rest | XL |
-
-### Builder B: no screens
-
-| Unit | What | Match these boards and states | After | Size |
-|---|---|---|---|---|
-| **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
-| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | now | L |
-| **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | now | XL |
-| **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
-| **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 
 ### Finish: from Dec 29, led by the lead
 
@@ -163,21 +152,34 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U54** | Read all the code once more | no board | U51, U52, U53B | M |
 | **U55** | Switch the new design on, delete the old deploy console, open the final pull request | flag on by default | U54 | M |
 
+### After the release: On-call and the iOS Simulator
+
+Do not start these before Jan 1. The owner moved both to after the release on Dec 23.
+
+| Unit | What | Match these boards and states | After | Size |
+|---|---|---|---|---|
+| **U47A** | On-call: requests, rules, sources, setup ([details](build/features/oncall.md)) | Oncall view=inbox, rules, sources, setup, empty; request (4); duty=on, off | the release | XL |
+| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | the release | L |
+| **U46A** | iOS Simulator: the pane, on a fake simulator ([details](build/features/simulator.md)) | Simulator state (8), logs=true | the release; started on the branch `redesign-u46a` | XL |
+| **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | the release | XL |
+| **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
+
 ## 6. The new features
 
 Each has one file with its states, data, safety rules and tests. Read it before you build, after [shared.md](build/features/shared.md), which holds what they have in common. Steps such as U44.2 are for your own helpers; **only the whole units in section 5 can be claimed.**
 
 | Feature | What a person gets | To see it on Jan 1 |
 |---|---|---|
-| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/computer` lets Vector use your apps, `/cloud` runs work on the cloud computer, `/browser` and `/simulator` open a pane, `/plan` asks for a plan first. Computer use is a command, not a button. | Nothing extra. `/computer` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
+| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/computer` lets Vector use your apps, `/cloud` runs work on the cloud computer, `/browser` opens the browser, `/plan` asks for a plan first. Computer use is a command, not a button. | Nothing extra. `/computer` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
 | [Plan](build/features/plan-pane.md) | Vector writes numbered steps and changes nothing until you approve. You can edit or comment on a step, then watch each one run. | Nothing extra |
 | [Artifacts](build/features/artifacts.md) | One pane with everything Vector made that you can look at: pages, documents, diagrams, reports, screenshots. | Nothing extra |
-| [iOS Simulator](build/features/simulator.md) | Build, run and tap your iPhone app beside the chat. Needs a Mac with Xcode. | A Mac with Xcode |
-| [On-call](build/features/oncall.md) | Requests from Slack, Linear, Jira and GitHub, and failed production checks, in one list. Vector picks them up and opens pull requests for you to review. It never merges or deploys. | Shows its setup page. Outside requests stay off |
 | [Walkthrough](build/features/walkthrough.md) | A 30-second tour of four places after the first reply. | Nothing extra |
 | [Cloud computer](build/features/cloud-computer.md) | Watch Vector work on the cloud computer beside the chat, take over, give it back. | A plan with a cloud computer |
+| [Import sign-ins](build/features/import-signins.md) | Bring your sign-ins from Chrome into Vector's browser, for the sites you pick. | A Mac with Chrome |
 
 **Build the "/" menu first** (U43A step 1): each command appears by itself once its feature is merged.
+
+[On-call](build/features/oncall.md) and the [iOS Simulator](build/features/simulator.md) come after the release: their files wait there.
 
 Two more files cover what is not new: [Research](build/features/research.md), which gets the new look, and [screens no board shows](build/features/new-screens.md). [feature-parity.md](build/features/feature-parity.md) lists every feature of today's app and where it lives in the new design. Use it to make sure nothing is lost.
 
@@ -188,7 +190,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 1. **Claim a unit** by pushing the branch `redesign-uNN`. If it exists, the unit is taken.
 2. **One pull request per unit, into `redesign`,** opened as a draft at the start.
 3. **Finish** with the compare result of every state, the button check once U57 is merged, board and app pictures side by side, the tests you ran, and what is left.
-4. **Merge your own unit** when it is finished (section 4), a second agent has reviewed it and checks are green. The lead merges anything that touches the frame, sidebar, header, message box or registries. If the lead has not answered in four hours, merge it yourself once the second agent has also compared the Chat, More and Simulator boards.
+4. **Merge your own unit into `redesign`** when it is finished (section 4), an agent that did not build it has reviewed it, and checks are green. Merge one at a time. If it touches the frame, sidebar, header, message box or registries, that agent also compares the Chat, More and Simulator boards before and after. Nobody waits for the lead. Only the lead opens and merges the pull request into `main`, with the owner's yes.
 5. **Never wait for an answer.** Take the default in section 8, or what the board shows. Write it in the pull request and go on.
 6. **Push at least every two hours.** When your usage runs low, push and write the next step in your status file, so anyone can take over.
 
@@ -202,6 +204,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its project.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
 - Codium shows percentages only, never tokens or prices.
+- On-call comes after the release. **Artifacts takes its place:** the fourth row of the sidebar is Artifacts, where many boards draw On-call. Until then nothing in the app mentions On-call, and the Live row that came from Slack is left out too. The boards are not redrawn. For the sidebar's position compare with the More board, which also has six rows; the Chat board has five, so its lower rows sit 30 px higher.
 
 **Defaults, until the owner says otherwise**
 - If two boards disagree about a shared part, the Chat board wins. A unit's own board wins for its own content.
@@ -212,14 +215,16 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.
+- The iOS Simulator comes after the release too. Until then it has no pane, no "/simulator" row, no shortcut and no icon in the header, even where a board draws one. The Simulator board still counts for comparing the frame around it.
+- The Artifacts row opens a full screen, as On-call would have: the same list on the left and the same preview on the right. Inside a session the pane beside the chat stays as its board shows.
 - Plan files are ignored by git. Delete in Artifacts removes the list entry, never the file. Public links leave pictures out.
-- On-call registers Slack first. Publishing from this computer waits for a security review.
+- Publishing from this computer waits for a security review. When On-call is built, it registers Slack first.
 - **Open:** "Manual" says it asks before edits and commands, but today it does not. Until the owner decides, do not change it, and write nothing new that claims it asks.
 
 ## 9. Also needed before release
 
 - **Pull requests into `main`:** #190, #192 and #193 were merged on Dec 23. The lead is bringing them into `redesign` now (M2A). #191 has seven commits left.
-- **Only the owner can do:** Stripe, the app signing certificates, and a check of the iOS Simulator on a Mac with Xcode.
+- **Only the owner can do:** Stripe and the app signing certificates.
 
 ## 10. Where to look things up
 
