@@ -8,6 +8,7 @@ import { reloadWhenIdle } from "@/components/settings-v2/memory-skills"
 import {
   BADGE_TITLES,
   badges,
+  fared,
   LEARNING,
   PENDING_DAYS,
   sections,
@@ -20,9 +21,10 @@ import {
   why,
 } from "@/components/settings-v2/memory-skills-model"
 import { SettingsRow } from "../../settings/parts"
-import { createRead, useBrain } from "./brain"
-import { days, typographic } from "./format"
+import { useBrain } from "./brain"
+import { days, shortDate, typographic } from "./format"
 import { Action, Caption, Choice, Confirm, Diamond, escape, Gate, Meter, More, Tag, useReturn, Words } from "./parts"
+import { createOnce, useHandOver } from "./read"
 
 type SkillEntry = MemoryEntry & { skill: MemorySkill }
 type Change = Omit<Parameters<VectorClient["memory"]["skills"]["update"]>[0], "memoryID">
@@ -40,8 +42,8 @@ const DRAFTER_DONE = {
 export default function SkillsTab() {
   const brain = useBrain()
   const t = brain.t
-  const list = createRead(brain.version, () =>
-    brain.directory() ? brain.client()?.memory.skills.list({ filter: "all" }, { throwOnError: false }) : undefined,
+  const list = brain.read((client) =>
+    brain.directory() ? client.memory.skills.list({ filter: "all" }, { throwOnError: false }) : undefined,
   )
   const groups = createMemo(() => {
     const all = sections((list.value?.skills ?? []).filter((entry) => entry.skill))
@@ -118,10 +120,14 @@ export default function SkillsTab() {
 
 function useSkill(entry: () => SkillEntry) {
   const brain = useBrain()
+  const once = createOnce()
   return {
     update: (change: Change, done: string) =>
-      brain.act((client) => client.memory.skills.update({ ...change, memoryID: entry().id }), done),
-    forget: () => brain.act((client) => client.memory.skills.forget({ memoryID: entry().id }), brain.t("vxs.brain.forgotten")),
+      once(() => brain.act((client) => client.memory.skills.update({ ...change, memoryID: entry().id }), done)),
+    forget: () =>
+      once(() =>
+        brain.act((client) => client.memory.skills.forget({ memoryID: entry().id }), brain.t("vxs.brain.forgotten")),
+      ),
   }
 }
 
@@ -130,13 +136,17 @@ function Draft(props: { entry: SkillEntry }) {
   const t = brain.t
   const skill = useSkill(() => props.entry)
   const [editing, setEditing] = createSignal(false)
-  const detail = createRead(brain.version, () =>
-    brain.client()?.memory.skills.get({ memoryID: props.entry.id }, { throwOnError: false }),
-  )
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
+  const detail = brain.read((client) => client.memory.skills.get({ memoryID: props.entry.id }, { throwOnError: false }))
   const runs = createMemo(() => (detail.value?.evidence ?? []).filter((item) => item.type === "run"))
   const left = () => PENDING_DAYS - days(props.entry.createdAt)
   return (
-    <article data-brain="draft" aria-label={t("vxs.brain.skills.draft.label", { name: props.entry.skill.name })}>
+    <article
+      ref={(element) => (root = element)}
+      data-brain="draft"
+      aria-label={t("vxs.brain.skills.draft.label", { name: props.entry.skill.name })}
+    >
       <div data-part="head">
         <Diamond />
         <span data-part="name" title={props.entry.skill.description}>
@@ -148,7 +158,9 @@ function Draft(props: { entry: SkillEntry }) {
         </Show>
         <span data-part="end" title={t("vxs.brain.skills.draft.expires.title", { days: PENDING_DAYS })}>
           {left() > 0
-            ? t(left() === 1 ? "vxs.brain.skills.draft.expires.one" : "vxs.brain.skills.draft.expires", { days: left() })
+            ? t(left() === 1 ? "vxs.brain.skills.draft.expires.one" : "vxs.brain.skills.draft.expires", {
+                days: left(),
+              })
             : t("vxs.brain.skills.draft.expires.now")}
         </span>
       </div>
@@ -166,6 +178,14 @@ function Draft(props: { entry: SkillEntry }) {
       </Show>
       <Show when={props.entry.skill.instructionLikeFailure}>
         <p data-part="line">{t("vxs.brain.skills.instruction", { reason: SKILLS.instructionLike })}</p>
+      </Show>
+      <Show when={props.entry.skill.failure}>
+        {(failure) => (
+          <>
+            <p data-part="line">{t("vxs.brain.skills.failure")}</p>
+            <pre data-part="steps">{failure()}</pre>
+          </>
+        )}
       </Show>
       <Show when={!editing()} fallback={<SkillEditor entry={props.entry} onClose={() => setEditing(false)} />}>
         <pre data-part="steps">{props.entry.skill.procedure}</pre>
@@ -203,7 +223,7 @@ function Draft(props: { entry: SkillEntry }) {
   )
 }
 
-type Opened = "edit" | "versions" | "share" | "forget"
+type Opened = "edit" | "steps" | "versions" | "share" | "forget"
 
 function SkillRow(props: { entry: SkillEntry }) {
   const brain = useBrain()
@@ -240,16 +260,21 @@ function SkillRow(props: { entry: SkillEntry }) {
     ].join(" · ")
   }
   const close = () => setOpen(undefined)
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
 
   return (
-    <article data-brain="item" aria-label={info().name}>
+    <article ref={(element) => (root = element)} data-brain="item" aria-label={info().name}>
       <div data-brain="row" data-height="52">
         <div data-part="text">
           <div data-part="line">
             <span data-part="mono" title={info().description}>
               {info().name}
             </span>
-            <Show when={active()} fallback={<Tag>{t(info().sharedPath ? "vxs.brain.skills.shared" : "vxs.brain.archived")}</Tag>}>
+            <Show
+              when={active()}
+              fallback={<Tag>{t(info().sharedPath ? "vxs.brain.skills.shared" : "vxs.brain.archived")}</Tag>}
+            >
               <Tag>{t("vxs.brain.skills.version", { version: info().version })}</Tag>
               <Show when={info().sharedPath}>
                 <Tag>{t("vxs.brain.skills.shared")}</Tag>
@@ -263,7 +288,9 @@ function SkillRow(props: { entry: SkillEntry }) {
               </For>
             </Show>
           </div>
-          <div data-part="meta">{meta()}</div>
+          <div data-part="meta" title={fared(info().uses)}>
+            {meta()}
+          </div>
         </div>
         <Show when={active()}>
           <Meter
@@ -276,6 +303,7 @@ function SkillRow(props: { entry: SkillEntry }) {
           />
         </Show>
         <More label={t("vxs.brain.more", { name: info().name })} title={t("vxs.brain.skills.more.title")}>
+          <VxsMenuItem onSelect={() => setOpen("steps")}>{t("vxs.brain.skills.body")}</VxsMenuItem>
           <Show when={active()}>
             <VxsMenuItem onSelect={() => setOpen("edit")}>{t("vxs.brain.edit")}</VxsMenuItem>
             <VxsMenuItem onSelect={() => setOpen("versions")}>{t("vxs.brain.skills.versions")}</VxsMenuItem>
@@ -306,6 +334,11 @@ function SkillRow(props: { entry: SkillEntry }) {
         <Match when={open() === "edit"}>
           <Under>
             <SkillEditor entry={props.entry} onClose={close} />
+          </Under>
+        </Match>
+        <Match when={open() === "steps"}>
+          <Under>
+            <Body entry={props.entry} onClose={close} />
           </Under>
         </Match>
         <Match when={open() === "versions"}>
@@ -339,6 +372,48 @@ function SkillRow(props: { entry: SkillEntry }) {
 
 function Under(props: { children: JSX.Element }) {
   return <div data-brain="under">{props.children}</div>
+}
+
+/** What a skill holds, to read without changing it, and how its loads went. */
+function Body(props: { entry: SkillEntry; onClose: () => void }) {
+  const t = useBrain().t
+  const info = () => props.entry.skill
+  let root: HTMLDivElement | undefined
+  useReturn(() => root)
+  return (
+    <div
+      ref={(element) => (root = element)}
+      role="group"
+      aria-label={t("vxs.brain.skills.body")}
+      onKeyDown={(event) => escape(event, props.onClose)}
+    >
+      <p>{info().description}</p>
+      <p>{fared(info().uses)}</p>
+      <pre data-brain="pre">{info().procedure}</pre>
+      <Show when={info().checks.length > 0}>
+        <p>{t("vxs.brain.skills.checks", { checks: info().checks.join(", ") })}</p>
+      </Show>
+      <Show when={info().commands.length > 0}>
+        <p>{t("vxs.brain.skills.runs", { commands: info().commands.join(", ") })}</p>
+      </Show>
+      <Show when={info().failure}>
+        {(failure) => (
+          <>
+            <p>{t("vxs.brain.skills.failure")}</p>
+            <pre data-brain="pre">{failure()}</pre>
+          </>
+        )}
+      </Show>
+      <Action
+        kind="ghost"
+        data-focus=""
+        ref={(element: HTMLButtonElement) => queueMicrotask(() => element.focus())}
+        onClick={props.onClose}
+      >
+        {t("vxs.brain.close")}
+      </Action>
+    </div>
+  )
 }
 
 function SkillEditor(props: { entry: SkillEntry; onClose: () => void }) {
@@ -407,9 +482,7 @@ function Versions(props: { entry: SkillEntry; onClose: () => void }) {
   const brain = useBrain()
   const t = brain.t
   const skill = useSkill(() => props.entry)
-  const detail = createRead(brain.version, () =>
-    brain.client()?.memory.skills.get({ memoryID: props.entry.id }, { throwOnError: false }),
-  )
+  const detail = brain.read((client) => client.memory.skills.get({ memoryID: props.entry.id }, { throwOnError: false }))
   return (
     <Gate state={detail.state()} has={!!detail.value} retry={detail.retry}>
       <ul data-brain="versions" aria-label={t("vxs.brain.skills.versions")}>
@@ -449,17 +522,19 @@ function Share(props: { entry: SkillEntry; onClose: () => void }) {
   const t = brain.t
   const [force, setForce] = createSignal(false)
   const [refusal, setRefusal] = createSignal("")
-  const file = createRead(brain.version, () =>
-    brain
-      .client()
-      ?.memory.skills.sharePreview({ memoryID: props.entry.id }, { throwOnError: false })
-      .then((result) => {
-        if (result.error) setRefusal(errorMessage(result.error))
-        return result
-      }),
+  const once = createOnce()
+  const file = brain.read((client) =>
+    client.memory.skills.sharePreview({ memoryID: props.entry.id }, { throwOnError: false }).then((result) => {
+      if (result.error) setRefusal(errorMessage(result.error))
+      return result
+    }),
   )
   return (
-    <div data-brain="share" role="group" aria-label={t("vxs.brain.skills.share.label", { name: props.entry.skill.name })}>
+    <div
+      data-brain="share"
+      role="group"
+      aria-label={t("vxs.brain.skills.share.label", { name: props.entry.skill.name })}
+    >
       <p>
         <Words text={t("vxs.brain.skills.share.text", { path: sharePath(props.entry.skill.name) })} />{" "}
         {typographic(SKILLS.share)}
@@ -482,9 +557,14 @@ function Share(props: { entry: SkillEntry; onClose: () => void }) {
           disabled={!file.value || (file.value.exists && !force())}
           onClick={async () => {
             const client = brain.client()
-            const shared = await brain.act(
-              (current) => current.memory.skills.share({ memoryID: props.entry.id, force: force() }),
-              t("vxs.brain.skills.share.done", { path: sharePath(props.entry.skill.name), next: typographic(SKILLS.shared) }),
+            const shared = await once(() =>
+              brain.act(
+                (current) => current.memory.skills.share({ memoryID: props.entry.id, force: force() }),
+                t("vxs.brain.skills.share.done", {
+                  path: sharePath(props.entry.skill.name),
+                  next: typographic(SKILLS.shared),
+                }),
+              ),
             )
             if (!shared) return
             if (client) void reloadWhenIdle(client)
@@ -499,8 +579,4 @@ function Share(props: { entry: SkillEntry; onClose: () => void }) {
       </div>
     </div>
   )
-}
-
-export function shortDate(at: number) {
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }

@@ -1,17 +1,7 @@
 // What every tab of the Memory page shares: the engine client of the repository used last, the owner's memory
 // settings, one version number that reads everything again after a change, and the line that says what happened.
 import type { MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
-import {
-  batch,
-  createContext,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  useContext,
-  type Accessor,
-} from "solid-js"
-import { createStore, reconcile } from "solid-js/store"
+import { createContext, createEffect, createMemo, createSignal, useContext } from "solid-js"
 import { errorMessage } from "@/components/settings-v2/memory"
 import { useGlobal } from "@/context/global"
 import { usePlatform, type Platform, type VaultPlatform } from "@/context/platform"
@@ -19,55 +9,14 @@ import { useServer } from "@/context/server"
 import { useFrameContext } from "../../frame/frame-context"
 import { useSettingsRepository } from "../../settings/page-data"
 import { memoryChanged } from "./count"
+import { createRead, type Answer } from "./read"
 
-export type ReadState = "loading" | "ready" | "refused" | "offline" | "failed"
-type Answer<T> = { data?: T; error?: unknown; response?: Response }
+export type { ReadState } from "./read"
 export type Act = <T>(
   run: (client: VectorClient) => Promise<{ error?: unknown; data?: T }>,
   done: string | ((data: T | undefined) => string),
 ) => Promise<boolean>
 export type BrainStatus = { tone: "ok" | "error"; text: string }
-
-/**
- * One read from the engine. A second read keeps the first one's rows (matched by id), so a row that did not change
- * keeps its focus and its open editor. A read that fails after one that worked keeps what was shown.
- */
-export function createRead<T>(version: Accessor<number>, call: () => Promise<Answer<T>> | undefined) {
-  const [state, setState] = createSignal<ReadState>("loading")
-  const [store, setStore] = createStore<{ value?: T }>({})
-  const [again, setAgain] = createSignal(0)
-  const turn = { last: 0 }
-  createEffect(() => {
-    version()
-    again()
-    const reading = call()
-    const mine = ++turn.last
-    if (!reading) return
-    void reading
-      .catch((error: unknown): Answer<T> => ({ error }))
-      .then((result) => {
-        if (mine !== turn.last) return
-        const data = result.error === undefined ? result.data : undefined
-        batch(() => {
-          if (data !== undefined) setStore(reconcile({ value: data }, { key: "id" }))
-          setState(data !== undefined ? "ready" : failure(result.response))
-        })
-      })
-  })
-  onCleanup(() => turn.last++)
-  return {
-    state,
-    get value() {
-      return store.value
-    },
-    retry: () => setAgain((value) => value + 1),
-  }
-}
-
-function failure(response: Response | undefined): ReadState {
-  if (!response) return "offline"
-  return response.status === 401 || response.status === 403 ? "refused" : "failed"
-}
 
 declare global {
   interface Window {
@@ -100,10 +49,26 @@ export function createBrain() {
     memoryChanged()
   }
 
-  const read = createRead(version, () => client()?.memory.settings.get({}, { throwOnError: false }))
+  // What every read is about: another server or repository never shows the last one's answer.
+  const place = createMemo(() => JSON.stringify([server.key, directory() ?? ""]))
+  /** One read of this page. `question` names what else its answer depends on, `tick` asks again without a change. */
+  const readFrom = <T,>(
+    call: (client: VectorClient) => Promise<Answer<T>> | undefined,
+    options?: { question?: () => string; tick?: () => number },
+  ) =>
+    createRead<T>(
+      () => [version(), options?.tick?.()],
+      () => {
+        const current = client()
+        return current ? call(current) : undefined
+      },
+      () => place() + (options?.question?.() ?? ""),
+    )
+
+  const settings = readFrom((current) => current.memory.settings.get({}, { throwOnError: false }))
   // What the engine answered to the last change, until the settings are read again.
   createEffect(() => {
-    if (read.value) setAnswered({ ...read.value })
+    setAnswered(settings.value ? { ...settings.value } : undefined)
   })
 
   // Every change goes through the engine, which checks the user's edits as it checks the agent's.
@@ -135,7 +100,10 @@ export function createBrain() {
     clear: () => setStatus(undefined),
     act,
     settings: answered,
-    settingsState: read.state,
+    settingsState: settings.state,
+    /** Shows settings the engine just confirmed, until they are read again. */
+    settle: (next: MemorySettings) => setAnswered(next),
+    read: readFrom,
     vault: () => platform.vault ?? (import.meta.env.DEV ? window.__vectorBrainVault : undefined),
     /** The account's plan, when it can be read here. */
     plan: () =>

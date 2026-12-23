@@ -34,12 +34,12 @@ import {
 import { clearOutcomes } from "@/features/economics/economics-repository"
 import { sessionHref } from "@/utils/session-route"
 import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
-import { createRead, useBrain, type Brain } from "./brain"
-import { days, memoryGroups, memorySource, typographic } from "./format"
+import { useBrain, type Brain } from "./brain"
+import { days, memoryGroups, memorySource, shortDate, typographic } from "./format"
 import { EraseRow, LearnAbout, MemoryFile, Transfer } from "./memory-tools"
 import { Action, Caption, Choice, Confirm, Diamond, Editor, Gate, Glyph, More, Tag } from "./parts"
+import { createOnce, useHandOver } from "./read"
 import { ReviewMemory } from "./review-memory"
-import { shortDate } from "./skills"
 
 export type Scope = "repository" | "personal"
 type NewKind = (typeof MEMORY_KINDS)[number]["value"]
@@ -50,7 +50,9 @@ const SHOWN = { learned: 3, files: 3, archived: 2 }
 export default function MemoryTab() {
   const brain = useBrain()
   const t = brain.t
-  const [scope, setScope] = createSignal<Scope>(brain.directory() ? "repository" : "personal")
+  // Until the user picks one, it follows whether a repository is open.
+  const [picked, setPicked] = createSignal<Scope>()
+  const scope = createMemo((): Scope => (brain.directory() ? (picked() ?? "repository") : "personal"))
   const [filter, setFilter] = createSignal<MemoryFilter>("active")
   const [query, setQuery] = createSignal("")
   const [search, setSearch] = createSignal("")
@@ -59,13 +61,13 @@ export default function MemoryTab() {
     const timer = setTimeout(() => setSearch(words), 200)
     onCleanup(() => clearTimeout(timer))
   })
-  const list = createRead(brain.version, () =>
-    brain
-      .client()
-      ?.memory.list(
+  const list = brain.read(
+    (client) =>
+      client.memory.list(
         { scope: scope(), filter: "all", ...(search() ? { query: search() } : {}) },
         { throwOnError: false },
       ),
+    { question: scope },
   )
   const entries = createMemo(() =>
     (list.value?.entries ?? []).filter((entry) => entry.scope === scope() && entry.kind !== "skill"),
@@ -121,12 +123,10 @@ export default function MemoryTab() {
           label={t("vxs.brain.memory.whose")}
           value={scope()}
           options={[
-            ...(brain.directory()
-              ? [{ value: "repository" as const, label: t("vxs.brain.memory.repository") }]
-              : []),
+            ...(brain.directory() ? [{ value: "repository" as const, label: t("vxs.brain.memory.repository") }] : []),
             { value: "personal" as const, label: t("vxs.brain.memory.mine") },
           ]}
-          onChange={setScope}
+          onChange={setPicked}
         />
         <div data-brain="search">
           <span data-part="icon" aria-hidden="true">
@@ -148,7 +148,12 @@ export default function MemoryTab() {
           />
         </div>
       </div>
-      <div data-brain="filters" data-section="vxs.brain.section.memory" role="group" aria-label={t("vxs.brain.memory.show")}>
+      <div
+        data-brain="filters"
+        data-section="vxs.brain.section.memory"
+        role="group"
+        aria-label={t("vxs.brain.memory.show")}
+      >
         <h2 data-brain="hidden" tabIndex={-1}>
           {t("vxs.brain.section.memory")}
         </h2>
@@ -176,7 +181,9 @@ export default function MemoryTab() {
           <h3 data-brain="caption">{t("vxs.brain.memory.review")}</h3>
           <Show
             when={waiting().length > 0}
-            fallback={<p data-brain="quiet">{t(search() ? "vxs.brain.memory.none" : "vxs.brain.memory.review.none")}</p>}
+            fallback={
+              <p data-brain="quiet">{t(search() ? "vxs.brain.memory.none" : "vxs.brain.memory.review.none")}</p>
+            }
           >
             <div data-brain="list" data-strong="">
               <For each={waiting()}>{(entry) => <WaitingRow entry={entry} files={list.value?.files} />}</For>
@@ -290,9 +297,7 @@ function AddMemory(props: { scope: Scope }) {
         autocomplete="off"
         maxlength={1000}
         aria-label={t("vxs.brain.memory.new")}
-        placeholder={t(
-          props.scope === "repository" ? "vxs.brain.memory.new.repository" : "vxs.brain.memory.new.mine",
-        )}
+        placeholder={t(props.scope === "repository" ? "vxs.brain.memory.new.repository" : "vxs.brain.memory.new.mine")}
         value={text()}
         onInput={(event) => setText(event.currentTarget.value)}
       />
@@ -307,9 +312,7 @@ function AddMemory(props: { scope: Scope }) {
 function Group(props: { title: string; entries: readonly MemoryEntry[]; files?: MemoryFiles; limit?: number }) {
   const brain = useBrain()
   const [all, setAll] = createSignal(false)
-  const shown = createMemo(() =>
-    all() || !props.limit ? props.entries : props.entries.slice(0, props.limit),
-  )
+  const shown = createMemo(() => (all() || !props.limit ? props.entries : props.entries.slice(0, props.limit)))
   const rest = () => props.entries.length - shown().length
   let host: HTMLDivElement | undefined
   return (
@@ -401,11 +404,12 @@ function more(t: Brain["t"], entry: MemoryEntry) {
 
 function useEntry(entry: () => MemoryEntry) {
   const brain = useBrain()
+  const once = createOnce()
   return {
     update: (change: Omit<Parameters<VectorClient["memory"]["update"]>[0], "memoryID">, done: string) =>
-      brain.act((client) => client.memory.update({ ...change, memoryID: entry().id }), done),
+      once(() => brain.act((client) => client.memory.update({ ...change, memoryID: entry().id }), done)),
     forget: () =>
-      brain.act((client) => client.memory.remove({ memoryID: entry().id }), brain.t("vxs.brain.forgotten")),
+      once(() => brain.act((client) => client.memory.remove({ memoryID: entry().id }), brain.t("vxs.brain.forgotten"))),
   }
 }
 
@@ -431,11 +435,19 @@ function WaitingRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
   const t = brain.t
   const act = useEntry(() => props.entry)
   const evidence = useEvidence(() => props.entry)
-  const [editing, setEditing] = createSignal(false)
+  const [open, setOpen] = createSignal<Box>()
+  const close = () => setOpen(undefined)
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
   // Why it waits matters when it came from outside; "Vector offered to keep it" is what every row here says already.
   const why = () => (props.entry.hold && props.entry.hold !== "suggested" ? holdLabel(props.entry.hold) : undefined)
   return (
-    <article data-brain="item" data-entry={props.entry.id} aria-label={entryText(props.entry)}>
+    <article
+      ref={(element) => (root = element)}
+      data-brain="item"
+      data-entry={props.entry.id}
+      aria-label={entryText(props.entry)}
+    >
       <div data-brain="row" data-waiting="">
         <Diamond />
         <div data-part="text">
@@ -450,16 +462,22 @@ function WaitingRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
           </div>
           <Show when={why()}>{(text) => <div data-part="meta">{typographic(text())}</div>}</Show>
         </div>
+        <More label={t("vxs.brain.memory.more")} title={t("vxs.brain.memory.more.waiting")}>
+          <VxsMenuItem onSelect={() => setOpen("details")}>{t("vxs.brain.memory.details")}</VxsMenuItem>
+          <Show when={forgettable(props.entry)}>
+            <VxsMenuSeparator />
+            <VxsMenuItem danger onSelect={() => setOpen("forget")}>
+              {t("vxs.brain.forget.open")}
+            </VxsMenuItem>
+          </Show>
+        </More>
         <Show when={editable(props.entry)}>
-          <Action kind="ghost" onClick={() => setEditing(true)}>
+          <Action kind="ghost" onClick={() => setOpen("edit")}>
             {t("vxs.brain.edit")}
           </Action>
         </Show>
         <Show when={rejectable(props.entry)}>
-          <Action
-            kind="ghost"
-            onClick={() => void act.update({ action: "reject" }, t("vxs.brain.memory.rejected"))}
-          >
+          <Action kind="ghost" onClick={() => void act.update({ action: "reject" }, t("vxs.brain.memory.rejected"))}>
             {t("vxs.brain.reject")}
           </Action>
         </Show>
@@ -480,17 +498,7 @@ function WaitingRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
           </Action>
         </Show>
       </div>
-      <Show when={editing()}>
-        <div data-brain="under">
-          <Editor
-            label={t("vxs.brain.memory.edit")}
-            value={props.entry.text}
-            max={1000}
-            onSave={(text) => act.update({ text }, t("vxs.brain.memory.edited"))}
-            onClose={() => setEditing(false)}
-          />
-        </div>
-      </Show>
+      <Opened entry={props.entry} evidence={evidence()} files={props.files} open={open()} onClose={close} />
     </article>
   )
 }
@@ -500,11 +508,18 @@ function EntryRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
   const t = brain.t
   const act = useEntry(() => props.entry)
   const evidence = useEvidence(() => props.entry)
-  const [open, setOpen] = createSignal<"edit" | "forget" | "details">()
+  const [open, setOpen] = createSignal<Box>()
   const close = () => setOpen(undefined)
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
   const active = () => props.entry.status === "active"
   return (
-    <article data-brain="item" data-entry={props.entry.id} aria-label={entryText(props.entry)}>
+    <article
+      ref={(element) => (root = element)}
+      data-brain="item"
+      data-entry={props.entry.id}
+      aria-label={entryText(props.entry)}
+    >
       <div data-brain="row">
         <div data-part="text">
           <div data-part="line">
@@ -528,7 +543,7 @@ function EntryRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
               {t(props.entry.pinned ? "vxs.brain.unpin" : "vxs.brain.pin")}
             </VxsMenuItem>
           </Show>
-          <Show when={editable(props.entry) && active()}>
+          <Show when={editable(props.entry)}>
             <VxsMenuItem onSelect={() => setOpen("edit")}>{t("vxs.brain.edit")}</VxsMenuItem>
           </Show>
           <VxsMenuItem onSelect={() => setOpen("details")}>{t("vxs.brain.memory.details")}</VxsMenuItem>
@@ -555,37 +570,54 @@ function EntryRow(props: { entry: MemoryEntry; files?: MemoryFiles }) {
           </Show>
         </More>
       </div>
-      <Switch>
-        <Match when={open() === "edit"}>
-          <div data-brain="under">
-            <Editor
-              label={t("vxs.brain.memory.edit")}
-              value={props.entry.text}
-              max={1000}
-              onSave={(text) => act.update({ text }, t("vxs.brain.memory.edited"))}
-              onClose={close}
-            />
-          </div>
-        </Match>
-        <Match when={open() === "forget"}>
-          <div data-brain="under">
-            <Confirm
-              label={t("vxs.brain.memory.forget.label")}
-              confirm={t("vxs.brain.forget")}
-              onConfirm={async () => {
-                if (await act.forget()) close()
-              }}
-              onCancel={close}
-            >
-              {t("vxs.brain.memory.forget.question")}
-            </Confirm>
-          </div>
-        </Match>
-        <Match when={open() === "details"}>
-          <Details entry={props.entry} evidence={evidence()} files={props.files} onClose={close} />
-        </Match>
-      </Switch>
+      <Opened entry={props.entry} evidence={evidence()} files={props.files} open={open()} onClose={close} />
     </article>
+  )
+}
+
+type Box = "edit" | "forget" | "details"
+
+/** The box a row's buttons and menu open under it. */
+function Opened(props: {
+  entry: MemoryEntry
+  evidence: readonly MemoryEvidence[]
+  files?: MemoryFiles
+  open?: Box
+  onClose: () => void
+}) {
+  const t = useBrain().t
+  const act = useEntry(() => props.entry)
+  return (
+    <Switch>
+      <Match when={props.open === "edit"}>
+        <div data-brain="under">
+          <Editor
+            label={t("vxs.brain.memory.edit")}
+            value={props.entry.text}
+            max={1000}
+            onSave={(text) => act.update({ text }, t("vxs.brain.memory.edited"))}
+            onClose={props.onClose}
+          />
+        </div>
+      </Match>
+      <Match when={props.open === "forget"}>
+        <div data-brain="under">
+          <Confirm
+            label={t("vxs.brain.memory.forget.label")}
+            confirm={t("vxs.brain.forget")}
+            onConfirm={async () => {
+              if (await act.forget()) props.onClose()
+            }}
+            onCancel={props.onClose}
+          >
+            {t("vxs.brain.memory.forget.question")}
+          </Confirm>
+        </div>
+      </Match>
+      <Match when={props.open === "details"}>
+        <Details entry={props.entry} evidence={props.evidence} files={props.files} onClose={props.onClose} />
+      </Match>
+    </Switch>
   )
 }
 
@@ -617,9 +649,7 @@ function Details(props: {
         </p>
       </Show>
       <Show
-        when={
-          props.entry.scope === "personal" && (props.entry.kind === "preference" || props.entry.kind === "term")
-        }
+        when={props.entry.scope === "personal" && (props.entry.kind === "preference" || props.entry.kind === "term")}
       >
         <div data-part="facet">
           <Choice<MemoryFacet>
@@ -673,7 +703,10 @@ function Details(props: {
           <Confirm
             label={ERASE_SESSION.there}
             confirm={t("vxs.brain.erase")}
-            onConfirm={() => eraseSession(brain, sessionID())}
+            onConfirm={async () => {
+              // Another session may have taught it too: then the entry stays, and the question is answered.
+              if (await eraseSession(brain, sessionID())) setErasing(false)
+            }}
             onCancel={() => setErasing(false)}
           >
             {ERASE_SESSION.confirm}
@@ -696,4 +729,3 @@ export function eraseSession(brain: Brain, sessionID: string) {
     (count) => ERASE_SESSION.done(count ?? 0),
   )
 }
-

@@ -2,7 +2,7 @@
 // are used from there and are not repeated here.
 export const brain = {
   "vxs.brain.subtitle":
-    "What Vector remembers, the skills it learned and the defaults it tuned. Anything new waits for your review.",
+    "What Vector remembers, the skills it learned and the defaults it tuned. What needs your review is marked.",
   "vxs.brain.tabs": "Memory sections",
   "vxs.brain.tab.memory": "Memory",
   "vxs.brain.tab.skills": "Skills",
@@ -84,6 +84,8 @@ export const brain = {
   "vxs.brain.skills.weight.often": "Offered to the agent often · weight {{weight}}",
   "vxs.brain.skills.weight.rarely": "Offered to the agent rarely · weight {{weight}}",
   "vxs.brain.skills.more.title": "Edit, archive, share or forget",
+  "vxs.brain.skills.body": "Steps and commands",
+  "vxs.brain.skills.checks": "Checks it passes: {{checks}}",
   "vxs.brain.skills.versions": "Versions",
   "vxs.brain.skills.version.restore": "Restore version {{version}}",
   "vxs.brain.skills.version.restored": "Restored version {{version}} as a new version.",
@@ -168,9 +170,11 @@ export const brain = {
   "vxs.brain.section.versions": "Versions and restore",
   "vxs.brain.backup.versions.text": "Each version holds your memory, learned skills and workflow insights.",
   "vxs.brain.backup.versions.none": "No backup is kept there yet.",
+  "vxs.brain.backup.versions.show": "Show versions",
+  "vxs.brain.backup.versions.refresh": "Refresh versions",
+  "vxs.brain.backup.size": "Size: {{size}}.",
   "vxs.brain.backup.now": "Back up now",
-  "vxs.brain.backup.documents":
-    "Documents are not part of a restore: add their files again for Vector to read them.",
+  "vxs.brain.backup.documents": "Documents are not part of a restore: add their files again for Vector to read them.",
   "vxs.brain.backup.at.tonight": "Tonight {{time}}",
   "vxs.brain.backup.at.today": "Today {{time}}",
   "vxs.brain.backup.at.yesterday": "Yesterday {{time}}",
@@ -186,8 +190,7 @@ export const brain = {
   "vxs.brain.backup.forget.confirm": "Forget this version",
   "vxs.brain.backup.forget.question": "Forget this version for good? Nothing can restore it afterwards.",
   "vxs.brain.section.code": "Recovery code",
-  "vxs.brain.backup.code.text":
-    "Shown once when the vault was made. You need it to restore on another computer.",
+  "vxs.brain.backup.code.text": "Shown once when the vault was made. You need it to restore on another computer.",
   "vxs.brain.backup.code.label": "Your Brain Vault recovery code",
   "vxs.brain.backup.code.field": "Recovery code",
   "vxs.brain.backup.code.copied": "Copied the recovery code. Keep it somewhere other than this computer.",
@@ -223,7 +226,7 @@ export const brain = {
 
   "vxs.brain.memory.learn": "Let Vector learn as it works",
   "vxs.brain.memory.learn.on":
-    "Vector will learn as it works. New entries wait for your review before it uses them.",
+    "Vector learns as it works and uses it from the next request. Outside content waits for your review.",
   "vxs.brain.memory.learn.off": "Vector will not add to its memory.",
   "vxs.brain.memory.learn.done": "Vector will learn as it works.",
   "vxs.brain.memory.untrusted":
@@ -273,6 +276,7 @@ export const brain = {
   "vxs.brain.memory.undo": "Undo",
   "vxs.brain.memory.more": "More actions for this entry",
   "vxs.brain.memory.more.title": "Pin, archive or forget",
+  "vxs.brain.memory.more.waiting": "Where it came from, or forget",
   "vxs.brain.memory.details": "Where it came from",
   "vxs.brain.memory.quote": "From your words: “{{quote}}”",
   "vxs.brain.memory.facet": "What it is about",
@@ -281,10 +285,13 @@ export const brain = {
   "vxs.brain.memory.forget.label": "Forget this entry",
   "vxs.brain.memory.forget.question": "Forget this for good? Vector will not learn it again.",
 
-  "vxs.brain.review.text":
-    "What Vectorscope learned from your reviews here: preferences to follow and checks to run.",
+  "vxs.brain.review.text": "What Vectorscope learned from your reviews here: preferences to follow and checks to run.",
   "vxs.brain.review.use": "Use in reviews",
-  "vxs.brain.review.on": "Reviews of this repository will use the entries below, from the next review on.",
+  "vxs.brain.review.on": "Reviews of this repository will use the approved entries below, from the next review on.",
+  "vxs.brain.review.on.notYet":
+    "Reviews of this repository may use the entries below once this engine brings them into reviews. It does not yet.",
+  "vxs.brain.review.notYet": "Stored entries are not included in reviews yet.",
+  "vxs.brain.review.private": "Private, not used in reviews",
   "vxs.brain.review.off": "Reviews of this repository will stop using these entries. They stay here.",
   "vxs.brain.review.on.confirm": "Use them",
   "vxs.brain.review.off.confirm": "Stop using them",
@@ -305,18 +312,21 @@ export const brain = {
   "vxs.brain.about.off": "Vector will not learn {{what}}.",
 
   "vxs.brain.file.title": "Your memory file",
-  "vxs.brain.file.text":
-    "Vector reads this file on this computer in every repository. Edit it by hand when you like.",
+  "vxs.brain.file.text": "Vector reads this file on this computer in every repository. Edit it by hand when you like.",
   "vxs.brain.file.desktop": "Your memory file can be edited in the Vector desktop app.",
   "vxs.brain.file.entries": "{{count}} entries",
   "vxs.brain.file.entries.one": "1 entry",
+  "vxs.brain.file.sent":
+    "Vector sends up to about 800 tokens of it with each request to the model provider you selected, and the rest only when it bears on the request. Never to a guest’s session or a model that may train on prompts.",
+  "vxs.brain.file.updated": "Updated {{date}}.",
+  "vxs.brain.file.show": "Show everything",
+  "vxs.brain.file.hide": "Hide it",
   "vxs.brain.file.add": "Add local memory",
   "vxs.brain.file.edit": "Edit local memory",
   "vxs.brain.file.advice":
     "Store preferences and stable working conventions only. Do not put passwords, API keys, tokens, or private personal data here.",
   "vxs.brain.file.erase": "Erase everything",
-  "vxs.brain.file.erase.question":
-    "This deletes Vector’s local memory file. Vector cannot restore it after deletion.",
+  "vxs.brain.file.erase.question": "This deletes Vector’s local memory file. Vector cannot restore it after deletion.",
 
   "vxs.brain.transfer.text":
     "Export what Vector keeps as Markdown to read, or as JSON to import on another computer. Never the files of your documents. What you import waits for your approval, so a changed file cannot put memory in use, and what you forgot is not imported again.",
@@ -343,6 +353,7 @@ export const brain = {
   "vxs.brain.erase.title": "Choose what to erase: this repository’s memory, one session’s, or everything",
   "vxs.brain.erase.what": "What to erase",
   "vxs.brain.erase.which": "Which session",
+  "vxs.brain.erase.sessions.none": "No session in this repository to choose.",
   "vxs.brain.erase.repository": "What Vector learned here",
   "vxs.brain.erase.research": "Research in this repository",
   "vxs.brain.erase.session": "What one session taught it",
@@ -375,8 +386,7 @@ export const brain = {
   "vxs.brain.documents.copies.on": "Vector keeps a copy of each file you add from now on.",
   "vxs.brain.documents.copies.off": "Off: Vector reads each file where it is.",
   "vxs.brain.documents.copies.off.done": "Vector no longer keeps copies, and deleted the ones it kept.",
-  "vxs.brain.documents.worker":
-    "Large documents need Vector’s background reader, which could not start here.",
+  "vxs.brain.documents.worker": "Large documents need Vector’s background reader, which could not start here.",
   "vxs.brain.documents.version": "Read as next version",
   "vxs.brain.documents.look": "Needs a look",
   "vxs.brain.documents.look.text":
@@ -414,8 +424,7 @@ export const brain = {
   "vxs.brain.helpers.documents.text":
     "Suggests decisions, constraints and contracts from your documents, for your review.",
   "vxs.brain.helpers.bootstrap": "Bootstrap this repository",
-  "vxs.brain.helpers.bootstrap.text":
-    "Reads this repository once and suggests what Vector should remember about it.",
+  "vxs.brain.helpers.bootstrap.text": "Reads this repository once and suggests what Vector should remember about it.",
   "vxs.brain.helpers.prepare": "Prepare preview",
   "vxs.brain.helpers.again": "Prepare the preview",
   "vxs.brain.helpers.preparing": "Preparing local preview…",
@@ -430,6 +439,9 @@ export const brain = {
   "vxs.brain.helpers.pending":
     "Documents still being read on this computer: {{count}}. Prepare the preview again when they are ready.",
   "vxs.brain.helpers.empty": "No documents are ready for a model yet.",
+  "vxs.brain.helpers.some": "{{count}} of your {{total}} documents.",
+  "vxs.brain.helpers.next": "Next documents",
+  "vxs.brain.helpers.unread": "Vector could not prepare this one. Nothing of it is sent.",
   "vxs.brain.helpers.send": "Send these documents to the model",
   "vxs.brain.helpers.sending": "Asking the model…",
   "vxs.brain.helpers.result": "Suggestions waiting for your review: {{count}}.",
@@ -442,8 +454,7 @@ export const brain = {
   "vxs.brain.helpers.invalid": "This preview is no longer valid. Prepare it again.",
   "vxs.brain.helpers.changed":
     "A setting, the service or the repository changed. Prepare a new preview before sending anything else.",
-  "vxs.brain.helpers.unprepared":
-    "Vector could not prepare the preview. Nothing was sent to a model. Try again.",
+  "vxs.brain.helpers.unprepared": "Vector could not prepare the preview. Nothing was sent to a model. Try again.",
   "vxs.brain.helpers.saved": "Saved in your personal Brain settings.",
   "vxs.brain.helpers.unsaved": "Vector could not confirm that this setting was saved. Try again.",
   "vxs.brain.helpers.off": "Turn these helpers off",
@@ -460,6 +471,9 @@ export const brain = {
   "vxs.brain.research.focused": "Focused research report",
   "vxs.brain.research.source": "1 source",
   "vxs.brain.research.sources": "{{count}} sources",
+  "vxs.brain.research.note": "1 note",
+  "vxs.brain.research.notes": "{{count}} notes",
+  "vxs.brain.research.retain": "Runs you do not keep are deleted after {{days}} days.",
   "vxs.brain.research.kept": "kept in memory",
   "vxs.brain.research.notKept": "not kept in memory yet",
   "vxs.brain.research.keep.done": "Kept: the report is used like your other private documents.",
@@ -483,6 +497,7 @@ export const brain = {
   "vxs.brain.search.resume": "Resume embedding",
   "vxs.brain.search.remove": "Remove model",
 
+  "vxs.brain.document.gone": "This document is gone.",
   "vxs.brain.document.back": "All documents",
   "vxs.brain.document.progress": "Progress",
   "vxs.brain.document.show": "What to show",

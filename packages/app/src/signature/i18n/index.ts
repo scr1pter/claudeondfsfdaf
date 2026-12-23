@@ -35,6 +35,7 @@ import { settingsShortcuts } from "./settings-shortcuts"
 import { settingsModels } from "./settings-models"
 import { brain } from "./brain"
 import { context } from "./context"
+import { brainSession } from "./brain-session"
 
 export const signature = {
   ...frame,
@@ -73,6 +74,7 @@ export const signature = {
   ...settingsModels,
   ...brain,
   ...context,
+  ...brainSession,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

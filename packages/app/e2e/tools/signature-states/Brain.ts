@@ -1,42 +1,85 @@
-// Brain board states (U29A). tab=chat and tab=consent are U29B's: that unit adds its values here.
+// Brain board states: the Memory page (U29A), and memory in a session, tab=chat and tab=consent (U29B).
 import { openSettings, settingsSample } from "../signature-scenarios/settings"
-import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
+import { cloudHost, liveSample } from "./More"
+import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
 
 const open = openSettings("memory")
 const sample = settingsSample("more")
-const tab = (value: string): StatePatch => ({
-  actions: [
-    { do: "click", selector: `[data-brain="tabs"] [data-tab="${value}"]` },
-    { do: "wait", selector: `[data-vxs-brain][data-tab="${value}"]` },
-  ],
+const SAMPLE_KEY = "vector.signature.sample.v1"
+const sessionSample = JSON.stringify({
+  account: { name: "You", plan: "Max" },
+  verbs: { automations: "2:00", oncall: { needs: 1, working: 2, until: "6:00 PM" }, vectorscope: 3 },
+  live: liveSample,
+  tree: { hosts: [cloudHost] },
 })
+/** The Memory page in Settings, then these steps on it. */
+const page = (actions: Action[]): StatePatch => ({
+  ...open,
+  scenario: "brain",
+  scenarioOptions: { ...open.scenarioOptions, ...sample.scenarioOptions },
+  storage: sample.storage,
+  actions: [...(open.actions ?? []), ...actions],
+})
+const select = (value: string): Action[] => [
+  { do: "click", selector: `[data-brain="tabs"] [data-tab="${value}"]` },
+  { do: "wait", selector: `[data-vxs-brain][data-tab="${value}"]` },
+]
+const tab = (value: string) => page(select(value))
+
+// U29B. The session behind these two is the sidebar's and the transcript's units'; the gate's parts are the lines under
+// the reply, the ask, the message box and the question (--region, see docs/vector/design/signature/build/status/u29b.md).
+const inSession: StatePatch = {
+  route: "session",
+  scenario: "brain-session",
+  storage: { [SAMPLE_KEY]: sessionSample },
+}
+const FOOTER = '[data-brain-session="turn"] [data-slot="knowledge-footer-trigger"]'
+const BOX = '[data-component="prompt-input"]'
+
+/** Opens what the reply used, pastes the long text beside the PDF and types the board's message over it. */
+const bringIn: Action[] = [
+  { do: "wait", selector: '[data-brain-session="chip"]' },
+  { do: "click", selector: FOOTER },
+  { do: "click", selector: BOX },
+  { do: "wait", selector: '[data-action="prompt-remember"]' },
+  { do: "press", key: "F9" },
+  { do: "wait", selector: '[data-action="prompt-remember-paste"]' },
+  { do: "press", key: "ControlOrMeta+a" },
+  { do: "type", selector: BOX, text: "Use these tiers when you update the plan cards." },
+  // The board has no focus in the box and no pointer over the page.
+  { do: "click", selector: "[data-vxs-header]" },
+]
 
 const states: BoardStates = {
   board: "Brain",
   viewport: { width: 1520, height: 900 },
   defaults: { tab: "skills", guard: "false" },
-  base: {
-    ...open,
-    scenario: "brain",
-    scenarioOptions: { ...open.scenarioOptions, ...sample.scenarioOptions },
-    storage: { ...sample.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
-  },
+  base: { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) } },
   tweaks: {
     tab: {
       skills: tab("skills"),
-      memory: { actions: [{ do: "wait", selector: '[data-brain="item"]' }] },
+      memory: page([{ do: "wait", selector: '[data-brain="item"]' }]),
       insights: tab("insights"),
       documents: tab("documents"),
-      document: {
-        actions: [
-          ...tab("documents").actions!,
-          { do: "click", selector: '[data-brain="link"]' },
-          { do: "wait", selector: '[data-brain="record"]' },
-          { do: "click", selector: '[data-brain="record"]:nth-of-type(2) button' },
-          { do: "wait", selector: '[data-brain="record"] textarea' },
-        ],
-      },
+      document: page([
+        ...select("documents"),
+        { do: "click", selector: '[data-brain="link"]' },
+        { do: "wait", selector: '[data-brain="record"]' },
+        { do: "click", selector: '[data-brain="record"]:nth-of-type(2) button' },
+        { do: "wait", selector: '[data-brain="record"] textarea' },
+      ]),
       backup: tab("backup"),
+      chat: {
+        ...inSession,
+        scenarioOptions: { files: [".vector/agents/review.md"], draft: true },
+        actions: bringIn,
+        masks: [{ x: 1272, y: 812, width: 30, height: 30, note: "the send button: with text in the box it sends" }],
+      },
+      consent: {
+        ...inSession,
+        scenarioOptions: { files: [".vector/agents/review.md"], draft: true, consent: true, held: true },
+        actions: [...bringIn, { do: "press", key: "F10" }, { do: "wait", selector: '[data-brain-session="consent"]' }],
+      },
     },
     guard: { false: {}, true: { scenarioOptions: { held: true } } },
   },

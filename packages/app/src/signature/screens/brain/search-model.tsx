@@ -20,25 +20,25 @@ import {
   sourceLabel,
 } from "@/components/settings-v2/memory-documents-model"
 import { modelID } from "@/components/settings-v2/memory-search-model"
-import { createRead, useBrain } from "./brain"
+import { useBrain } from "./brain"
 import { typographic } from "./format"
-import { Action, Gate, Meter, Panel, Tag, usePolling } from "./parts"
+import { Action, Gate, Meter, Panel, Tag } from "./parts"
+import { createOnce, usePolling } from "./read"
 
 export function SearchModel() {
   const brain = useBrain()
   const t = brain.t
   const [tick, setTick] = createSignal(0)
-  const status = createRead(
-    () => brain.version() + tick(),
-    () => brain.client()?.memory.model.get({}, { throwOnError: false }),
-  )
+  const status = brain.read((client) => client.memory.model.get({}, { throwOnError: false }), { tick })
+  const once = createOnce()
   usePolling(
     createMemo(() => modelPolling(status.value)),
+    status.pending,
     POLL,
     () => setTick((value) => value + 1),
   )
   const act = (memoryModelPayload: MemoryModelPayload, done: string) =>
-    void brain.act((client) => client.memory.model.update({ memoryModelPayload }), typographic(done))
+    void once(() => brain.act((client) => client.memory.model.update({ memoryModelPayload }), typographic(done)))
   const ready = () => status.value?.state === "ready"
   const embedded = () => {
     const count = status.value?.embedded

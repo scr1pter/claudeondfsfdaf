@@ -1,5 +1,6 @@
 // What Vectorscope learned from the user's reviews of this repository. Vectorscope owns it: the exact change is asked
 // from the engine, shown, and sent only after the user confirms it. Its other actions are on Vectorscope's own page.
+import { ReviewMemoryControl } from "@vectordevai/schema/review-memory"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useGlobal } from "@/context/global"
@@ -67,7 +68,12 @@ export function ReviewMemory() {
                 {t("vxs.brain.review.use")}
                 <p role="status">{typographic(message())}</p>
               </div>
-              <SettingsSwitch aria-label={t("vxs.brain.review.use")} checked={false} disabled onChange={() => undefined} />
+              <SettingsSwitch
+                aria-label={t("vxs.brain.review.use")}
+                checked={false}
+                disabled
+                onChange={() => undefined}
+              />
             </div>
           </>
         }
@@ -96,6 +102,9 @@ function Verified(props: { selection: ReviewMemorySelection; listen: (retired: (
   onCleanup(() => controller.dispose())
   const [asked, setAsked] = createSignal(false)
   const enabled = () => state.value.read?.state.enabled ?? false
+  // Not every engine brings the entries into reviews yet; the words never promise what this one does not do.
+  const used = () => props.selection.reviewContext === true
+  const entries = () => state.value.read?.state.entries ?? []
   const preview = () => (state.value.preview?.operation === "configure" ? state.value.preview : undefined)
 
   return (
@@ -105,6 +114,9 @@ function Verified(props: { selection: ReviewMemorySelection; listen: (retired: (
           {t("vxs.brain.review.use")}
           <Show when={state.value.message}>
             <p role="status">{typographic(state.value.message)}</p>
+          </Show>
+          <Show when={!used()}>
+            <p>{t("vxs.brain.review.notYet")}</p>
           </Show>
         </div>
         <SettingsSwitch
@@ -120,7 +132,15 @@ function Verified(props: { selection: ReviewMemorySelection; listen: (retired: (
       <Show when={preview()}>
         {(change) => (
           <div data-brain="confirm" data-lined="" role="group" aria-label={t("vxs.brain.review.use")}>
-            <p>{t(change().payload.enabled ? "vxs.brain.review.on" : "vxs.brain.review.off")}</p>
+            <p>
+              {t(
+                !change().payload.enabled
+                  ? "vxs.brain.review.off"
+                  : used()
+                    ? "vxs.brain.review.on"
+                    : "vxs.brain.review.on.notYet",
+              )}
+            </p>
             <div data-brain="buttons">
               <Action
                 kind="primary"
@@ -160,11 +180,14 @@ function Verified(props: { selection: ReviewMemorySelection; listen: (retired: (
         </div>
       </Show>
       <ul data-brain="reviewed" aria-label={t("vxs.brain.section.review")}>
-        <For each={state.value.read?.state.entries ?? []}>
+        <For each={entries()}>
           {(entry) => (
             <li title={entry.reason}>
               <span data-part="kind">{t(KIND[entry.kind])}</span>
               <span data-part="words">{entry.text}</span>
+              <Show when={entry.visibility === "private"}>
+                <span data-part="kind">{t("vxs.brain.review.private")}</span>
+              </Show>
               <Show when={entry.status === "proposed"}>
                 <span data-part="kind">{t("vxs.brain.review.waits")}</span>
               </Show>
@@ -172,6 +195,28 @@ function Verified(props: { selection: ReviewMemorySelection; listen: (retired: (
           )}
         </For>
       </ul>
+      <Show when={state.value.offset > 0 || entries().length >= ReviewMemoryControl.LIMIT.page}>
+        <div data-brain="buttons">
+          <Action
+            kind="ghost"
+            disabled={!!state.value.busy || state.value.offset === 0}
+            onClick={() => void controller.refresh(Math.max(0, state.value.offset - ReviewMemoryControl.LIMIT.page))}
+          >
+            {t("vxs.brain.document.previous")}
+          </Action>
+          <Action
+            kind="ghost"
+            disabled={
+              !!state.value.busy ||
+              entries().length < ReviewMemoryControl.LIMIT.page ||
+              state.value.offset + ReviewMemoryControl.LIMIT.page > ReviewMemoryControl.LIMIT.records
+            }
+            onClick={() => void controller.refresh(state.value.offset + ReviewMemoryControl.LIMIT.page)}
+          >
+            {t("vxs.brain.document.next")}
+          </Action>
+        </div>
+      </Show>
     </>
   )
 }

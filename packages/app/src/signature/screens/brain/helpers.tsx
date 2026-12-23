@@ -1,6 +1,6 @@
 // Brain helpers: whether Codium may help, and the two that ask a model. Both show what a model would receive first,
 // and only the user's own button sends it. The consent's words are the app's, unchanged.
-import type { MemoryBootstrap, MemoryDocument } from "@vectordevai/sdk/v2/client"
+import type { MemoryBootstrap, MemoryDistillEstimate, MemoryDocument, VectorClient } from "@vectordevai/sdk/v2/client"
 import { Billing } from "@vectordevai/schema/billing"
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -38,10 +38,25 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     running: boolean
     saving: boolean
     preview?: MemoryBootstrap
+    /** Where in the user's documents this preview starts and the next one would, and what could not be prepared. */
+    from: number
+    next: number
+    failed: string[]
     note: string
     error: string
     results: { id: string; title: string; records: number; failed: boolean }[]
-  }>({ model: "", preparing: false, running: false, saving: false, note: "", error: "", results: [] })
+  }>({
+    model: "",
+    preparing: false,
+    running: false,
+    saving: false,
+    from: 0,
+    next: 0,
+    failed: [],
+    note: "",
+    error: "",
+    results: [],
+  })
   const life = { alive: true, generation: 0 }
   onCleanup(() => {
     life.alive = false
@@ -112,54 +127,86 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     if (!life.alive) return
     setState("saving", false)
     if (saved.state !== "saved") return brain.fail(t("vxs.brain.helpers.unsaved"))
+    // The engine's own answer counts at once, so nothing goes on with the choice before it.
+    brain.settle(saved.settings)
     brain.say(t("vxs.brain.helpers.saved"))
     brain.refresh()
   }
 
   const readable = () =>
-    props.documents
-      .filter((document) => statusTone(document) === "good" || document.status === "partial")
-      .slice(0, LIMIT.documents)
+    props.documents.filter((document) => statusTone(document) === "good" || document.status === "partial")
+  const codium = (estimate: MemoryDistillEstimate) =>
+    estimate.costKind === "codium" || Billing.isCodium(estimate.model?.split("/")[0])
+  /** What Send would really send: a document a model can read, and for Codium only with the user's own yes. */
+  const sendable = (document: MemoryBootstrap["documents"][number]) =>
+    runnableEstimate(document.estimate) &&
+    (!codium(document.estimate) || (settings()?.codiumHelpers === "on" && offered()))
+  /**
+   * The next documents a model could learn something from, from `from` on: at most as many as one preview holds. Those
+   * its rules covered already take no place, unless there is nothing else to show.
+   */
+  const estimate = async (client: VectorClient, model: { model?: string }, from: number) => {
+    const all = readable()
+    const start = from < all.length ? from : 0
+    const found: MemoryBootstrap["documents"] = []
+    const empty: MemoryBootstrap["documents"] = []
+    const failed: string[] = []
+    const seen = { at: start }
+    while (seen.at < all.length && found.length < LIMIT.documents) {
+      const document = all[seen.at]!
+      seen.at++
+      const result = await client.memory.distill
+        .estimate({ documentID: document.id, ...model, maxTokens: String(LIMIT.tokens) }, { throwOnError: false })
+        .catch(() => ({ data: undefined }))
+      if (!result.data) {
+        failed.push(document.title)
+        // An engine that answers none of them is not asked about every document.
+        if (failed.length >= LIMIT.documents) break
+        continue
+      }
+      const item = { id: document.id, title: document.title, estimate: result.data }
+      if (runnableEstimate(result.data)) found.push(item)
+      else empty.push(item)
+    }
+    const documents = found.length > 0 ? found : empty.slice(0, LIMIT.documents)
+    if (documents.length === 0 && failed.length > 0) return undefined
+    return {
+      preview: { type: "ready" as const, queued: 0, pending: 0, maxTokens: LIMIT.tokens, documents },
+      from: start,
+      next: seen.at < all.length ? seen.at : 0,
+      failed,
+    }
+  }
   // The user's documents ask the default model when none is chosen; the first look at a repository needs a named one.
   const ready = (kind: Kind) => kind === "documents" || !!state.model || offered()
-  const prepare = async (kind: Kind) => {
+  const prepare = async (kind: Kind, from = 0) => {
     const client = brain.client()
     if (!client || state.preparing || state.running || !ready(kind)) return
     const generation = ++life.generation
     const model = state.model ? { model: state.model } : {}
-    setState({ preparing: true, preview: undefined, results: [], note: "", error: "" })
-    const preview = await (kind === "bootstrap"
-      ? client.memory.bootstrap.prepare(model, { throwOnError: false }).then((result) => result.data)
-      : Promise.all(
-          readable().map((document) =>
-            client.memory.distill
-              .estimate(
-                { documentID: document.id, ...model, maxTokens: String(LIMIT.tokens) },
-                { throwOnError: false },
-              )
-              .then((result) =>
-                result.data ? { id: document.id, title: document.title, estimate: result.data } : undefined,
-              ),
-          ),
-        ).then((all) => {
-          const found = all.filter((item) => item !== undefined)
-          if (found.length < all.length) return undefined
-          return { type: "ready" as const, queued: 0, pending: 0, maxTokens: LIMIT.tokens, documents: found }
-        })
+    setState({ preparing: true, preview: undefined, results: [], failed: [], note: "", error: "" })
+    const made = await (
+      kind === "bootstrap"
+        ? client.memory.bootstrap
+            .prepare(model, { throwOnError: false })
+            .then((result) => (result.data ? { preview: result.data, from: 0, next: 0, failed: [] } : undefined))
+        : estimate(client, model, from)
     ).catch(() => undefined)
     if (!life.alive) return
     setState("preparing", false)
     if (generation !== life.generation || brain.client() !== client) return
-    if (!preview || !boundedBootstrap(preview)) return setState("error", t("vxs.brain.helpers.unprepared"))
-    setState("preview", preview)
+    if (!made || !boundedBootstrap(made.preview)) return setState("error", t("vxs.brain.helpers.unprepared"))
+    setState(made)
   }
   const send = async () => {
     const client = brain.client()
-    const preview = state.preview
-    if (!client || !preview || state.running || state.preparing) return
+    const shown = state.preview
+    if (!client || !shown || state.running || state.preparing || state.saving) return
+    const preview = { ...shown, documents: shown.documents.filter(sendable) }
     const generation = life.generation
     const current = () =>
       life.alive &&
+      !state.saving &&
       generation === life.generation &&
       brain.client() === client &&
       settings()?.distillation === true
@@ -167,9 +214,8 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     const result = await runBrainBootstrap(preview, {
       current: async (estimate) => {
         if (!current()) return false
-        const codium = estimate.costKind === "codium" || Billing.isCodium(estimate.model?.split("/")[0])
         // Codium helps only with the owner's own yes, read again right before each document is sent.
-        if (codium && (settings()?.codiumHelpers !== "on" || !offered() || !(await fresh()))) return false
+        if (codium(estimate) && (settings()?.codiumHelpers !== "on" || !offered() || !(await fresh()))) return false
         return current()
       },
       send: (request) => client.memory.distill.run(request, { throwOnError: false }),
@@ -211,9 +257,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     <div data-brain="helper" data-helper={kind}>
       <SettingsRow
         title={t(kind === "documents" ? "vxs.brain.helpers.documents" : "vxs.brain.helpers.bootstrap")}
-        description={t(
-          kind === "documents" ? "vxs.brain.helpers.documents.text" : "vxs.brain.helpers.bootstrap.text",
-        )}
+        description={t(kind === "documents" ? "vxs.brain.helpers.documents.text" : "vxs.brain.helpers.bootstrap.text")}
       >
         <Action
           aria-expanded={state.open === kind}
@@ -280,14 +324,25 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
               <Show when={preview().documents.length === 0}>
                 <p>{t("vxs.brain.helpers.empty")}</p>
               </Show>
+              <Show when={kind() === "documents" && (state.from > 0 || state.next > 0)}>
+                <p>{t("vxs.brain.helpers.some", { count: preview().documents.length, total: readable().length })}</p>
+              </Show>
               <ul data-brain="sends">
+                <For each={state.failed}>
+                  {(title) => (
+                    <li>
+                      <span data-part="title">{title}</span>
+                      <span data-part="meta">{t("vxs.brain.helpers.unread")}</span>
+                    </li>
+                  )}
+                </For>
                 <For each={preview().documents}>
                   {(document) => (
                     <li>
                       <span data-part="title">{document.title}</span>
                       <span data-part="meta">{distillEstimateLabel(document.estimate)}</span>
                       <Show
-                        when={document.estimate.costKind === "codium" && settings()?.codiumHelpers !== "on"}
+                        when={codium(document.estimate) && runnableEstimate(document.estimate) && !sendable(document)}
                       >
                         <span data-part="meta">{t("vxs.brain.helpers.codiumOff")}</span>
                       </Show>
@@ -330,7 +385,10 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
           <Show
             when={state.preview}
             fallback={
-              <Action disabled={state.preparing || state.running || !ready(kind())} onClick={() => void prepare(kind())}>
+              <Action
+                disabled={state.preparing || state.running || !ready(kind())}
+                onClick={() => void prepare(kind())}
+              >
                 {t("vxs.brain.helpers.again")}
               </Action>
             }
@@ -338,14 +396,17 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
             {(preview) => (
               <Action
                 kind="primary"
-                disabled={
-                  state.running || !preview().documents.some((document) => runnableEstimate(document.estimate))
-                }
+                disabled={state.running || state.saving || !preview().documents.some(sendable)}
                 onClick={() => void send()}
               >
                 {t(state.running ? "vxs.brain.helpers.sending" : "vxs.brain.helpers.send")}
               </Action>
             )}
+          </Show>
+          <Show when={kind() === "documents" && !!state.preview && (state.from > 0 || state.next > 0)}>
+            <Action disabled={state.running} onClick={() => void prepare("documents", state.next)}>
+              {t("vxs.brain.helpers.next")}
+            </Action>
           </Show>
           <Action kind="ghost" disabled={state.running} onClick={close}>
             {t(state.results.length > 0 ? "vxs.brain.close" : "vxs.brain.cancel")}
@@ -398,9 +459,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
           </Show>
           <Show when={settings()?.distillation === false}>
             <SettingsRow title={t("vxs.brain.helpers.isOff")} description={t("vxs.brain.helpers.isOff.text")}>
-              <Action
-                onClick={() => void brain.configure({ distillation: true }, t("vxs.brain.helpers.saved"))}
-              >
+              <Action onClick={() => void brain.configure({ distillation: true }, t("vxs.brain.helpers.saved"))}>
                 {t("vxs.brain.helpers.on")}
               </Action>
             </SettingsRow>

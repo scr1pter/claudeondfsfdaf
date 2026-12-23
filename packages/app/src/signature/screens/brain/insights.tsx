@@ -6,6 +6,7 @@ import {
   controls,
   cost,
   MODES,
+  passRate,
   sized,
   tierLabel,
   WORKFLOW,
@@ -15,7 +16,7 @@ import { modelVariantLabel } from "@/context/model-variant"
 import { clearOutcomes } from "@/features/economics/economics-repository"
 import { useProviders } from "@/hooks/use-providers"
 import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
-import { createRead, useBrain } from "./brain"
+import { useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, Caption, Confirm, Gate, Tag } from "./parts"
 
@@ -32,8 +33,8 @@ export default function InsightsTab() {
   const providers = useProviders(brain.directory)
   const [resetting, setResetting] = createSignal(false)
   const [size, setSize] = createSignal<Size>("all")
-  const insights = createRead(brain.version, () =>
-    brain.directory() ? brain.client()?.memory.workflow.get({}, { throwOnError: false }) : undefined,
+  const insights = brain.read((client) =>
+    brain.directory() ? client.memory.workflow.get({}, { throwOnError: false }) : undefined,
   )
   const now = () => controls(brain.settings(), insights.value)
   const tiers = createMemo(() => sized(insights.value?.tiers ?? []))
@@ -77,7 +78,12 @@ export default function InsightsTab() {
 
   return (
     <>
-      <SettingsRow title={t("vxs.brain.insights.mode")} description={t(MODE_NOTE[now().mode])}>
+      <SettingsRow
+        title={t("vxs.brain.insights.mode")}
+        description={
+          <span title={typographic(`${WORKFLOW.intro} ${WORKFLOW.privacy}`)}>{t(MODE_NOTE[now().mode])}</span>
+        }
+      >
         <SettingsSegmented
           label={t("vxs.brain.insights.mode")}
           value={now().mode}
@@ -88,13 +94,17 @@ export default function InsightsTab() {
       </SettingsRow>
       <SettingsRow
         title={t("vxs.brain.insights.explore")}
-        description={t(
-          now().mode === "off"
-            ? "vxs.brain.insights.explore.needs"
-            : now().explore
-              ? "vxs.brain.insights.explore.on"
-              : "vxs.brain.insights.explore.off",
-        )}
+        description={
+          <span title={typographic(WORKFLOW.explore)}>
+            {t(
+              now().mode === "off"
+                ? "vxs.brain.insights.explore.needs"
+                : now().explore
+                  ? "vxs.brain.insights.explore.on"
+                  : "vxs.brain.insights.explore.off",
+            )}
+          </span>
+        }
       >
         {(row) => (
           <SettingsSwitch
@@ -226,7 +236,11 @@ export default function InsightsTab() {
                         })
                       : tierLabel(tier.tier)}
                   </h3>
-                  <div data-brain="arms" role="table" aria-label={t("vxs.brain.insights.table", { size: tierLabel(tier.tier) })}>
+                  <div
+                    data-brain="arms"
+                    role="table"
+                    aria-label={t("vxs.brain.insights.table", { size: tierLabel(tier.tier) })}
+                  >
                     <div role="row" data-head="">
                       <span role="columnheader">{t("vxs.brain.insights.column.setting")}</span>
                       <span role="columnheader">{t("vxs.brain.insights.column.runs")}</span>
@@ -249,7 +263,7 @@ export default function InsightsTab() {
                             <Show when={mark(item)}>{(label) => <Tag>{label()}</Tag>}</Show>
                           </span>
                           <span role="cell">{item.rows}</span>
-                          <span role="cell">
+                          <span role="cell" title={passRate(item)}>
                             {item.passRate === undefined || item.signal <= 0
                               ? t("vxs.brain.insights.none")
                               : `${Math.round(item.passRate * 100)}%`}

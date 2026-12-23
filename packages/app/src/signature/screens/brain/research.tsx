@@ -6,8 +6,10 @@ import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordev
 import { createSignal, For, Show } from "solid-js"
 import { downloadResearch, type ReportFormat } from "@/features/research/report-download"
 import { CITE_PREFIX, HELD, reportMarkdown, size, statusLabel } from "@/features/research/research-model"
-import { createRead, useBrain } from "./brain"
+import { useBrain } from "./brain"
+import { shortDate } from "./format"
 import { Action, Caption, Confirm, Gate } from "./parts"
+import { createOnce, useHandOver } from "./read"
 
 const FORMATS: readonly { value: ReportFormat; label: string }[] = [
   { value: "markdown", label: "Markdown" },
@@ -19,8 +21,8 @@ const FORMATS: readonly { value: ReportFormat; label: string }[] = [
 export function Research() {
   const brain = useBrain()
   const t = brain.t
-  const list = createRead(brain.version, () =>
-    brain.directory() ? brain.client()?.memory.research.list({}, { throwOnError: false }) : undefined,
+  const list = brain.read((client) =>
+    brain.directory() ? client.memory.research.list({}, { throwOnError: false }) : undefined,
   )
   return (
     <>
@@ -38,7 +40,7 @@ export function Research() {
                 limit: size(list.value?.limit ?? 0),
               })}
             >
-              <For each={list.value?.runs}>{(item) => <Run item={item} />}</For>
+              <For each={list.value?.runs}>{(item) => <Run item={item} retain={list.value?.retain ?? 30} />}</For>
             </div>
           </Show>
         </Gate>
@@ -47,11 +49,24 @@ export function Research() {
   )
 }
 
-function Run(props: { item: MemoryResearchList["runs"][number] }) {
+function Run(props: { item: MemoryResearchList["runs"][number]; retain: number }) {
   const brain = useBrain()
   const t = brain.t
   const [open, setOpen] = createSignal<"report" | "forget">()
+  const once = createOnce()
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
   const run = () => props.item.run
+  const facts = () =>
+    [
+      shortDate(run().created_at),
+      t(props.item.sources === 1 ? "vxs.brain.research.source" : "vxs.brain.research.sources", {
+        count: props.item.sources,
+      }),
+      t(props.item.notes === 1 ? "vxs.brain.research.note" : "vxs.brain.research.notes", { count: props.item.notes }),
+      size(props.item.bytes),
+      ...(run().kept ? [] : [t("vxs.brain.research.retain", { days: props.retain })]),
+    ].join(" · ")
   const download = async (format: ReportFormat) => {
     const client = brain.client()
     if (!client) return
@@ -66,7 +81,7 @@ function Run(props: { item: MemoryResearchList["runs"][number] }) {
     )
   }
   return (
-    <article data-brain="item" data-run={run().id} aria-label={run().question}>
+    <article ref={(element) => (root = element)} data-brain="item" data-run={run().id} aria-label={run().question}>
       <div data-brain="row" data-height="52">
         <div data-part="text">
           <div data-part="line">
@@ -80,7 +95,10 @@ function Run(props: { item: MemoryResearchList["runs"][number] }) {
               {run().question}
             </button>
           </div>
-          <div data-part="meta" title={run().kept ? undefined : HELD}>
+          <div
+            data-part="meta"
+            title={run().kept ? undefined : `${HELD} ${t("vxs.brain.research.retain", { days: props.retain })}`}
+          >
             {[
               t(run().depth === "deep" ? "vxs.brain.research.deep" : "vxs.brain.research.focused"),
               t(props.item.sources === 1 ? "vxs.brain.research.source" : "vxs.brain.research.sources", {
@@ -93,9 +111,11 @@ function Run(props: { item: MemoryResearchList["runs"][number] }) {
         <Show when={!run().kept}>
           <Action
             onClick={() =>
-              void brain.act(
-                (client) => client.memory.research.keep({ runID: run().id }),
-                t("vxs.brain.research.keep.done"),
+              void once(() =>
+                brain.act(
+                  (client) => client.memory.research.keep({ runID: run().id }),
+                  t("vxs.brain.research.keep.done"),
+                ),
               )
             }
           >
@@ -122,10 +142,7 @@ function Run(props: { item: MemoryResearchList["runs"][number] }) {
             label={t("vxs.brain.research.forget.label")}
             confirm={t("vxs.brain.forget")}
             onConfirm={() =>
-              brain.act(
-                (client) => client.memory.research.forget({ runID: run().id }),
-                t("vxs.brain.research.forgot"),
-              )
+              brain.act((client) => client.memory.research.forget({ runID: run().id }), t("vxs.brain.research.forgot"))
             }
             onCancel={() => setOpen(undefined)}
           >
@@ -134,20 +151,21 @@ function Run(props: { item: MemoryResearchList["runs"][number] }) {
         </div>
       </Show>
       <Show when={open() === "report"}>
-        <Report runID={run().id} />
+        <Report runID={run().id} facts={facts()} />
       </Show>
     </article>
   )
 }
 
-function Report(props: { runID: string }) {
+function Report(props: { runID: string; facts: string }) {
   const brain = useBrain()
   const t = brain.t
-  const detail = createRead(brain.version, () =>
-    brain.client()?.memory.research.get({ runID: props.runID }, { throwOnError: false }),
-  )
+  const detail = brain.read((client) => client.memory.research.get({ runID: props.runID }, { throwOnError: false }), {
+    question: () => props.runID,
+  })
   return (
     <div data-brain="under" data-report="">
+      <p>{props.facts}</p>
       <Gate state={detail.state()} has={!!detail.value} retry={detail.retry}>
         <Show when={detail.value?.report} fallback={<p>{t("vxs.brain.research.noReport")}</p>}>
           {(report) => (
@@ -168,14 +186,15 @@ function Report(props: { runID: string }) {
             {(source) => (
               <li>
                 <span>
-                  {[source.id, source.title || source.url, source.site, statusLabel(source)].filter(Boolean).join(" · ")}
+                  {[source.id, source.title || source.url, source.site, statusLabel(source)]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
                 <Action
                   kind="ghost"
                   onClick={() =>
                     void brain.act(
-                      (client) =>
-                        client.memory.research.forgetSource({ runID: props.runID, sourceID: source.id }),
+                      (client) => client.memory.research.forgetSource({ runID: props.runID, sourceID: source.id }),
                       t("vxs.brain.research.source.forgot", { source: source.id }),
                     )
                   }

@@ -2,6 +2,7 @@
 // desktop's main process encrypts and holds the key; this only asks it, and shows what it answered.
 import { createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import {
+  bytes,
   GITHUB_COPY,
   lastLine,
   readOnlyLine,
@@ -18,9 +19,8 @@ import type { VaultPlatform, VaultResult, VaultStatus, VaultVersions } from "@/c
 import { onCodiumChange } from "@/vector-account"
 import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
-import { days, typographic } from "./format"
+import { days, shortDate, typographic } from "./format"
 import { Action, Confirm, Head, Meter } from "./parts"
-import { shortDate } from "./skills"
 
 type Listing = Extract<VaultVersions, { ok: true }>
 
@@ -58,14 +58,16 @@ function Backup(props: { vault: VaultPlatform }) {
     return found?.ok ? found : undefined
   })
 
-  const load = () =>
-    props.vault.versions().then(
-      (next) => {
-        setVersions(next)
-        setStatus(next.status)
-      },
-      () => brain.fail(t("vxs.brain.backup.failed")),
-    )
+  // A change of place, a restore or a delete makes an answer on its way out of date.
+  const turn = { last: 0 }
+  const load = async () => {
+    const mine = ++turn.last
+    const next = await props.vault.versions().catch(() => undefined)
+    if (mine !== turn.last) return
+    if (!next) return brain.fail(t("vxs.brain.backup.failed"))
+    setVersions(next)
+    setStatus(next.status)
+  }
   const placed = (current: VaultStatus | undefined) =>
     !!current && (current.backend === "vector" ? !!offer() || current.hasVault : !!current.githubRepo)
   // Until Brain Vault starts, the desktop answers a stand-in marked `starting`, which must not replace a real answer
@@ -87,29 +89,34 @@ function Backup(props: { vault: VaultPlatform }) {
   onCleanup(onCodiumChange(() => void refetch()))
 
   const act = async <T extends VaultResult>(work: () => Promise<T>, after?: (result: T) => void) => {
-    if (busy()) return
+    if (busy()) return undefined
     setBusy(true)
     // A call that throws carries the bridge's own error, which was never written for the person.
     const result = await work().catch(() => undefined)
     setBusy(false)
     if (!result) {
       brain.fail(t("vxs.brain.backup.failed"))
-      return
+      return undefined
     }
     setStatus(result.status)
     if (result.message && result.ok) brain.say(result.message)
     if (!result.ok) brain.fail(result.message)
     after?.(result)
+    return result.ok
   }
-  const configure = (input: Parameters<VaultPlatform["configure"]>[0]) =>
-    act(
+  const configure = (input: Parameters<VaultPlatform["configure"]>[0]) => {
+    if (busy()) return
+    if (input.enabled === undefined) turn.last++
+    return act(
       () => props.vault.configure(input),
       (result) => {
         if (!result.ok || input.enabled !== undefined) return
         setVersions(undefined)
-        if (result.status.hasVault && placed(result.status)) void load()
+        // Another computer's vault may be there already: its versions are how this one gets its memory back.
+        if (placed(result.status)) void load()
       },
     )
+  }
   const saveRepo = () => {
     const value = repo().trim()
     if (value === (status()?.githubRepo ?? "")) return
@@ -121,11 +128,14 @@ function Backup(props: { vault: VaultPlatform }) {
       () => props.vault.backup(),
       (result) => {
         if (result.code) setCode(result.code)
-        if (result.ok) void load()
+        // A refused first backup may mean that a vault is there already, so what it holds shows then too.
+        if (result.ok || (!result.status.hasVault && placed(result.status))) void load()
       },
     )
-  const restore = (version: string, key: string) =>
-    act(
+  const restore = (version: string, key: string) => {
+    if (busy()) return Promise.resolve(undefined)
+    turn.last++
+    return act(
       () =>
         props.vault
           .restore({ version, ...(key ? { code: key } : {}) })
@@ -136,6 +146,7 @@ function Backup(props: { vault: VaultPlatform }) {
         brain.refresh()
       },
     )
+  }
 
   return (
     <Show
@@ -207,12 +218,11 @@ function Backup(props: { vault: VaultPlatform }) {
             </SettingsRow>
             <Show when={current().backend === "vector" ? listing()?.usage : undefined}>
               {(usage) => {
-                const used = () => Math.min(100, Math.round((usage().usedBytes / Math.max(1, usage().quotaBytes)) * 100))
+                const used = () =>
+                  Math.min(100, Math.round((usage().usedBytes / Math.max(1, usage().quotaBytes)) * 100))
                 return (
                   <SettingsRow
-                    title={
-                      <span title={usageLine(listing())}>{t("vxs.brain.backup.used", { percent: used() })}</span>
-                    }
+                    title={<span title={usageLine(listing())}>{t("vxs.brain.backup.used", { percent: used() })}</span>}
                     description={
                       <span title={vectorCopy(offer())}>
                         {plan.latest?.plan
@@ -267,15 +277,24 @@ function Backup(props: { vault: VaultPlatform }) {
             <Head
               title="vxs.brain.section.versions"
               text={
-                current().running || !current().hasVault ? lastLine(current(), now()) : t("vxs.brain.backup.versions.text")
+                current().running || !current().hasVault
+                  ? lastLine(current(), now())
+                  : t("vxs.brain.backup.versions.text")
               }
               actions={
-                <Action
-                  disabled={busy() || !current().secure || !placed(current()) || !!current().running}
-                  onClick={() => void backup()}
-                >
-                  {t("vxs.brain.backup.now")}
-                </Action>
+                <>
+                  <Show when={!current().hasVault && placed(current())}>
+                    <Action kind="ghost" disabled={busy()} onClick={() => void load()}>
+                      {t(versions() ? "vxs.brain.backup.versions.refresh" : "vxs.brain.backup.versions.show")}
+                    </Action>
+                  </Show>
+                  <Action
+                    disabled={busy() || !current().secure || !placed(current()) || !!current().running}
+                    onClick={() => void backup()}
+                  >
+                    {t("vxs.brain.backup.now")}
+                  </Action>
+                </>
               }
             />
             <Show when={versions()?.ok === false}>
@@ -333,7 +352,7 @@ function Backup(props: { vault: VaultPlatform }) {
               <Action
                 kind="remove"
                 title={t("vxs.brain.backup.delete.title")}
-                disabled={!current().hasVault || busy()}
+                disabled={!(current().hasVault || listing()) || busy()}
                 onClick={() => setAsking("delete")}
               >
                 {t("vxs.brain.backup.delete")}
@@ -349,8 +368,9 @@ function Backup(props: { vault: VaultPlatform }) {
                 label={t("vxs.brain.backup.delete.label")}
                 confirm={t("vxs.brain.backup.delete.confirm")}
                 busy={busy()}
-                onConfirm={() =>
-                  act(
+                onConfirm={() => {
+                  turn.last++
+                  return act(
                     () => props.vault.remove(),
                     (result) => {
                       if (!result.ok) return
@@ -358,7 +378,7 @@ function Backup(props: { vault: VaultPlatform }) {
                       setVersions(undefined)
                     },
                   )
-                }
+                }}
                 onCancel={() => setAsking(undefined)}
               >
                 {t("vxs.brain.backup.delete.question")}
@@ -385,8 +405,8 @@ function Version(props: {
   latest: boolean
   now: number
   busy: boolean
-  restore: (code: string) => Promise<void>
-  forget: () => Promise<void>
+  restore: (code: string) => Promise<boolean | undefined>
+  forget: () => Promise<boolean | undefined>
 }) {
   const brain = useBrain()
   const t = brain.t
@@ -396,14 +416,16 @@ function Version(props: {
   let opener: HTMLButtonElement | undefined
   const close = () => {
     setOpen(undefined)
+    setKey("")
     opener?.focus()
   }
+  const size = () => (props.snapshot.bytes ? bytes(props.snapshot.bytes) : undefined)
   return (
     <article data-brain="item" aria-label={label()}>
       <div data-brain="row" data-height="48">
         <div data-part="text">
           <div data-part="title">{label()}</div>
-          <div data-part="meta">
+          <div data-part="meta" title={size()}>
             {t(props.mine ? "vxs.brain.backup.from.here" : "vxs.brain.backup.from.other")}
             <Show when={props.latest}> · {t("vxs.brain.backup.latest")}</Show>
           </div>
@@ -422,6 +444,7 @@ function Version(props: {
       <Show when={open() === "restore"}>
         <div data-brain="under" role="group" aria-label={t("vxs.brain.backup.restore.label", { version: label() })}>
           <p>{RESTORE_COPY}</p>
+          <Show when={size()}>{(value) => <p>{t("vxs.brain.backup.size", { size: value() })}</p>}</Show>
           <Show when={!props.mine}>
             <p>{t("vxs.brain.backup.other")}</p>
             <input
@@ -439,8 +462,8 @@ function Version(props: {
               kind="primary"
               disabled={props.busy || (!props.mine && !key().trim())}
               onClick={async () => {
-                await props.restore(key().trim())
-                close()
+                // A refused code stays in the box, to be corrected.
+                if (await props.restore(key().trim())) close()
               }}
             >
               {t("vxs.brain.backup.restore.confirm")}
@@ -461,8 +484,7 @@ function Version(props: {
             confirm={t("vxs.brain.backup.forget.confirm")}
             busy={props.busy}
             onConfirm={async () => {
-              await props.forget()
-              setOpen(undefined)
+              if (await props.forget()) close()
             }}
             onCancel={close}
           >

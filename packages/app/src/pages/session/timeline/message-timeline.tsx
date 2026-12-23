@@ -693,6 +693,17 @@ export function MessageTimeline(props: {
     )
   }
 
+  // Signature draws what the turn used from memory under its reply (screens/brain/in-session.tsx), so the turn's own row
+  // is for a turn with no finished reply to draw it under.
+  const memoryUnderReply = (userMessageID: string) => {
+    if (!vxs()) return false
+    const id = assistantCopyPartID(userMessageID)
+    const reply = (assistantMessagesByParent().get(userMessageID) ?? emptyAssistantMessages).find((message) =>
+      getMsgParts(message.id).some((part) => part.id === id),
+    )
+    return typeof reply?.time.completed === "number"
+  }
+
   const renderAssistantPartGroup = (row: Accessor<TimelineRowMap["AssistantPart"]>, onSizeChange?: () => void) => {
     // This runs inside the insert effect of the row's JSX, so a tracked read of the row would remount the whole group
     // (a run card losing its DOM as its run grows) whenever the row object changes. The row key carries the group
@@ -1041,7 +1052,9 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={memoryUsedRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <KnowledgeFooter parts={getMsgParts(memoryUsedRow().userMessageID)} />
+              <Show when={!memoryUnderReply(memoryUsedRow().userMessageID)}>
+                <KnowledgeFooter parts={getMsgParts(memoryUsedRow().userMessageID)} />
+              </Show>
             </div>
           </TimelineRowFrame>
         )

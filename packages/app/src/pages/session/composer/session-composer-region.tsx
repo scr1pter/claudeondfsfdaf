@@ -37,6 +37,7 @@ import {
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
 import { useSignature } from "@/signature/flag"
+import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -206,7 +207,13 @@ export function SessionComposerRegion(props: {
                 fallback={
                   <div>
                     <Dynamic
-                      component={signature() ? SignatureToolAsk : SessionPermissionDock}
+                      component={
+                        !signature()
+                          ? SessionPermissionDock
+                          : request().permission === PermissionPolicy.PROMPT_SOURCE
+                            ? SignaturePromptSourceAsk
+                            : SignatureToolAsk
+                      }
                       request={request()}
                       responding={controller.state.permissionResponding()}
                       onDecide={decide}

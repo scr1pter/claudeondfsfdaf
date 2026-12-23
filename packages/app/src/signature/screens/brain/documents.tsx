@@ -31,16 +31,21 @@ import {
   uploadMode,
   visibilityLabel,
   warningLabel,
+  type ReviewRow,
 } from "@/components/settings-v2/memory-documents-model"
 import { ServerConnection } from "@/context/server"
 import { SettingsRow, SettingsSwitch } from "../../settings/parts"
-import { createRead, useBrain } from "./brain"
+import { useBrain } from "./brain"
 import { DocumentPage } from "./document"
 import { typographic } from "./format"
 import { Helpers } from "./helpers"
-import { Action, Caption, Confirm, Diamond, Gate, Glyph, More, Tag, usePolling } from "./parts"
+import { Action, Caption, Confirm, Diamond, Gate, Glyph, More, Tag } from "./parts"
+import { createOnce, useHandOver, usePolling } from "./read"
 import { Research } from "./research"
 import { SearchModel } from "./search-model"
+
+/** Held parts and suggestions the engine lists at most (REVIEW in its brain/knowledge.ts). */
+const LISTED = 200
 
 type Note = { id: number; text: string; file?: File }
 
@@ -73,32 +78,54 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
   const [tick, setTick] = createSignal(0)
   const [notes, setNotes] = createSignal<Note[]>([])
   const [over, setOver] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
-  const picker: { add?: HTMLInputElement; replace?: HTMLInputElement; target?: MemoryDocument; next: number } = {
-    next: 0,
-  }
-  const version = () => brain.version() + tick()
-  const list = createRead(version, () =>
-    brain.directory() ? brain.client()?.memory.documents.list({}, { throwOnError: false }) : undefined,
+  const [sending, setSending] = createSignal(0)
+  const busy = () => sending() > 0
+  const picker: {
+    add?: HTMLInputElement
+    replace?: HTMLInputElement
+    target?: MemoryDocument
+    next: number
+    queue: Promise<unknown>
+  } = { next: 0, queue: Promise.resolve() }
+  const list = brain.read(
+    (client) => (brain.directory() ? client.memory.documents.list({}, { throwOnError: false }) : undefined),
+    { tick },
+  )
+  const looks = brain.read(
+    (client) => (brain.directory() ? client.memory.review.list({}, { throwOnError: false }) : undefined),
+    { tick },
   )
   usePolling(
     createMemo(() => polling(list.value)),
+    createMemo(() => list.pending() || looks.pending()),
     POLL,
     () => setTick((value) => value + 1),
   )
   const shown = createMemo(() => (list.value?.documents ?? []).filter((document) => document.status !== "superseded"))
   // Conflicts, drift and held parts. A model's suggestions are not repeated here: their document's row counts them.
-  const looks = createRead(version, () =>
-    brain.directory() ? brain.client()?.memory.review.list({}, { throwOnError: false }) : undefined,
-  )
   const rows = createMemo(() =>
     reviewRows((looks.value ?? []).filter((item) => item.kind !== "held" || item.detail.suggested !== true)),
   )
+  // The engine's own count on a document is of its held passages, so suggestions are counted from the review list.
+  const suggestions = createMemo(() => {
+    const held = (looks.value ?? []).filter((item) => item.kind === "held" && item.detail.type !== "document")
+    const documents = held.flatMap((item) =>
+      item.detail.suggested === true && typeof item.detail.document === "string" ? [item.detail.document] : [],
+    )
+    return {
+      over: held.length >= LISTED,
+      count: (id: string) => documents.filter((document) => document === id).length,
+    }
+  })
+  // When the review list cannot be read, the documents themselves still say what they hold.
+  const unlisted = () => {
+    const failed = looks.state() !== "ready" && looks.state() !== "loading"
+    return failed && !looks.value ? needsLook(shown()) : []
+  }
   const settings = () => brain.settings()
   const ready = () => brain.settingsState() === "ready"
 
-  const note = (input: Omit<Note, "id">) =>
-    setNotes((all) => [{ ...input, id: ++picker.next }, ...all].slice(0, 6))
+  const note = (input: Omit<Note, "id">) => setNotes((all) => [{ ...input, id: ++picker.next }, ...all].slice(0, 6))
   const send = async (file: File, replace = false) => {
     const client = brain.client()
     if (!client) return
@@ -122,11 +149,13 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
       ...(why.reason === "version" ? { file } : {}),
     })
   }
-  // One at a time, in the order they were dropped.
-  const add = async (files: readonly File[]) => {
-    setBusy(true)
-    await files.reduce<Promise<unknown>>((before, file) => before.then(() => send(file)), Promise.resolve())
-    setBusy(false)
+  // One at a time, in the order they were dropped, whatever is dropped while others are on their way.
+  const add = (files: readonly File[]) => {
+    setSending((count) => count + files.length)
+    picker.queue = files.reduce<Promise<unknown>>(
+      (before, file) => before.then(() => send(file)).finally(() => setSending((count) => count - 1)),
+      picker.queue,
+    )
   }
 
   return (
@@ -134,21 +163,22 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
       data-brain="drop"
       data-over={over() ? "" : undefined}
       onDragOver={(event) => {
-        if (!brain.directory()) return
+        // Always taken here: elsewhere the window would open the file, or attach it to the message.
         event.preventDefault()
         event.stopPropagation()
-        if (event.dataTransfer) event.dataTransfer.dropEffect = "copy"
+        if (event.dataTransfer) event.dataTransfer.dropEffect = brain.directory() ? "copy" : "none"
+        if (!brain.directory()) return
         setOver(true)
       }}
       onDragLeave={(event) => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setOver(false)
       }}
       onDrop={(event) => {
-        if (!brain.directory()) return
         event.preventDefault()
         event.stopPropagation()
         setOver(false)
-        void add(Array.from(event.dataTransfer?.files ?? []))
+        if (!brain.directory()) return brain.fail(t("vxs.brain.documents.noRepository"))
+        add(Array.from(event.dataTransfer?.files ?? []))
       }}
     >
       <div data-brain="intro">
@@ -173,7 +203,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? [])
             event.currentTarget.value = ""
-            void add(files)
+            add(files)
           }}
         />
         <input
@@ -208,9 +238,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
               void brain.configure(
                 { repositoryDocs },
                 t(
-                  repositoryDocs
-                    ? "vxs.brain.documents.repository.on.done"
-                    : "vxs.brain.documents.repository.off.done",
+                  repositoryDocs ? "vxs.brain.documents.repository.on.done" : "vxs.brain.documents.repository.off.done",
                 ),
               )
             }
@@ -267,54 +295,13 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
         </For>
       </div>
 
-      <Show when={rows().length > 0 || (looks.state() !== "ready" && needsLook(shown()).length > 0)}>
+      <Show when={rows().length > 0 || unlisted().length > 0}>
         <h3 data-brain="caption" title={t("vxs.brain.documents.look.text")}>
           {t("vxs.brain.documents.look")}
         </h3>
         <div data-brain="list" data-strong="">
-          <For each={rows()}>
-            {(row) => (
-              <article data-brain="item" aria-label={row.title}>
-                <div data-brain="row" data-waiting="">
-                  <Diamond />
-                  <div data-part="text">
-                    <div data-part="title">{row.title}</div>
-                    <div data-part="meta">{typographic(row.text)}</div>
-                    <div data-brain="buttons">
-                      <For each={row.actions}>
-                        {(choice) => (
-                          <Action
-                            kind={choice.action === "dismiss" || choice.action === "reject" ? "ghost" : "secondary"}
-                            onClick={() =>
-                              void brain.act(
-                                (client) =>
-                                  client.memory.review.resolve({
-                                    itemID: row.id,
-                                    action: choice.action,
-                                    ...(choice.winner ? { winner: choice.winner } : {}),
-                                  }),
-                                typographic(choice.done),
-                              )
-                            }
-                          >
-                            {choice.label}
-                          </Action>
-                        )}
-                      </For>
-                      <Show when={row.document}>
-                        {(document) => (
-                          <Action kind="ghost" onClick={() => props.onOpen(document())}>
-                            {t("vxs.brain.open")}
-                          </Action>
-                        )}
-                      </Show>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            )}
-          </For>
-          <For each={looks.state() === "ready" ? [] : needsLook(shown())}>
+          <For each={rows()}>{(row) => <LookRow row={row} onOpen={props.onOpen} />}</For>
+          <For each={unlisted()}>
             {(item) => (
               <article data-brain="item" aria-label={item.title}>
                 <div data-brain="row" data-waiting="">
@@ -332,10 +319,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
       </Show>
 
       <Caption title="vxs.brain.section.documents" />
-      <Show
-        when={brain.directory()}
-        fallback={<p data-brain="quiet">{t("vxs.brain.documents.noRepository")}</p>}
-      >
+      <Show when={brain.directory()} fallback={<p data-brain="quiet">{t("vxs.brain.documents.noRepository")}</p>}>
         <Gate state={list.state()} has={!!list.value} retry={list.retry}>
           <Show when={shown().length > 0} fallback={<p data-brain="quiet">{t("vxs.brain.documents.none")}</p>}>
             <div data-brain="list">
@@ -343,6 +327,8 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
                 {(document) => (
                   <DocumentRow
                     document={document}
+                    suggestions={suggestions().count(document.id)}
+                    over={suggestions().over}
                     returned={props.from === document.id}
                     onOpen={(review) => props.onOpen(document.id, review)}
                     onReplace={() => {
@@ -366,8 +352,61 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
   )
 }
 
+/** Something held, or a disagreement between documents, code and memory, with what the user can answer. */
+function LookRow(props: { row: ReviewRow; onOpen: (id: string) => void }) {
+  const brain = useBrain()
+  const once = createOnce()
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
+  return (
+    <article ref={(element) => (root = element)} data-brain="item" aria-label={props.row.title}>
+      <div data-brain="row" data-waiting="">
+        <Diamond />
+        <div data-part="text">
+          <div data-part="title">{props.row.title}</div>
+          <div data-part="meta">{typographic(props.row.text)}</div>
+          <div data-brain="buttons">
+            <For each={props.row.actions}>
+              {(choice) => (
+                <Action
+                  kind={choice.action === "dismiss" || choice.action === "reject" ? "ghost" : "secondary"}
+                  onClick={() =>
+                    void once(() =>
+                      brain.act(
+                        (client) =>
+                          client.memory.review.resolve({
+                            itemID: props.row.id,
+                            action: choice.action,
+                            ...(choice.winner ? { winner: choice.winner } : {}),
+                          }),
+                        typographic(choice.done),
+                      ),
+                    )
+                  }
+                >
+                  {choice.label}
+                </Action>
+              )}
+            </For>
+            <Show when={props.row.document}>
+              {(document) => (
+                <Action kind="ghost" onClick={() => props.onOpen(document())}>
+                  {brain.t("vxs.brain.open")}
+                </Action>
+              )}
+            </Show>
+          </div>
+        </div>
+      </div>
+    </article>
+  )
+}
+
 function DocumentRow(props: {
   document: MemoryDocument
+  /** What a model suggested from it that waits for the user, and whether the engine may hold more than it listed. */
+  suggestions: number
+  over: boolean
   /** The user just came back from this document, so its link takes the focus. */
   returned: boolean
   onOpen: (review: boolean) => void
@@ -376,8 +415,14 @@ function DocumentRow(props: {
   const brain = useBrain()
   const t = brain.t
   const [forgetting, setForgetting] = createSignal(false)
+  const once = createOnce()
+  let root: HTMLElement | undefined
+  useHandOver(() => root)
   const act = (action: "approve" | "reject" | "reindex" | "pause" | "resume", done: string) =>
-    void brain.act((client) => client.memory.documents.update({ documentID: props.document.id, action }), done)
+    void once(() =>
+      brain.act((client) => client.memory.documents.update({ documentID: props.document.id, action }), done),
+    )
+  const waiting = () => `${props.suggestions}${props.over ? "+" : ""}`
   const meta = () => {
     const tone = statusTone(props.document)
     const label = typographic(statusLabel(props.document))
@@ -391,9 +436,9 @@ function DocumentRow(props: {
             })
           : undefined,
       tone === "good" ? t("vxs.brain.documents.read") : (working ?? label),
-      props.document.stats.held > 0
-        ? t(props.document.stats.held === 1 ? "vxs.brain.documents.suggestion" : "vxs.brain.documents.suggestions", {
-            count: props.document.stats.held,
+      props.suggestions > 0
+        ? t(waiting() === "1" ? "vxs.brain.documents.suggestion" : "vxs.brain.documents.suggestions", {
+            count: waiting(),
           })
         : undefined,
     ]
@@ -401,7 +446,12 @@ function DocumentRow(props: {
       .join(" · ")
   }
   return (
-    <article data-brain="item" data-document={props.document.id} aria-label={props.document.title}>
+    <article
+      ref={(element) => (root = element)}
+      data-brain="item"
+      data-document={props.document.id}
+      aria-label={props.document.title}
+    >
       <div data-brain="row" data-height="52">
         <span data-part="file" aria-hidden="true">
           <VxsIcon name="file" size={16} />
@@ -431,7 +481,10 @@ function DocumentRow(props: {
             {(warning) => <div data-part="meta">{typographic(warningLabel(warning, props.document))}</div>}
           </For>
         </div>
-        <More label={t("vxs.brain.documents.more", { name: props.document.title })} title={t("vxs.brain.documents.more.title")}>
+        <More
+          label={t("vxs.brain.documents.more", { name: props.document.title })}
+          title={t("vxs.brain.documents.more.title")}
+        >
           <VxsMenuItem onSelect={() => props.onOpen(false)}>{t("vxs.brain.open")}</VxsMenuItem>
           <Show when={pausable(props.document)}>
             <VxsMenuItem onSelect={() => act("pause", t("vxs.brain.documents.paused"))}>
@@ -463,9 +516,9 @@ function DocumentRow(props: {
           </Action>
           <Action onClick={() => act("approve", t("vxs.brain.documents.approved"))}>{t("vxs.brain.approve")}</Action>
         </Show>
-        <Show when={!approvable(props.document) && props.document.stats.held > 0}>
+        <Show when={!approvable(props.document) && props.suggestions > 0}>
           <Action kind="tint" onClick={() => props.onOpen(true)}>
-            {t("vxs.brain.documents.review", { count: props.document.stats.held })}
+            {t("vxs.brain.documents.review", { count: waiting() })}
           </Action>
         </Show>
       </div>

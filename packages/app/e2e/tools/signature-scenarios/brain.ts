@@ -2,7 +2,8 @@
 // Memory page makes, so each control can be used and not only looked at. Nothing here is a real account, key or host.
 //
 // Options: `held` puts two prompt files on hold; `guest` refuses the owner's routes; `empty` starts with nothing;
-// `down` fails every read; `vault` picks where backups go; `document` is unused by the engine and names the state only.
+// `down` fails every read; `vault` picks where backups go
+// ("other" is a vault another computer made, which this one has not opened yet); `document` is unused by the engine and names the state only.
 import type { Page, Route } from "@playwright/test"
 import type {
   MemoryDocument,
@@ -31,7 +32,7 @@ type Options = Parameters<typeof settingsScenario>[0] & {
   guest?: boolean
   empty?: boolean
   down?: boolean
-  vault?: "vector" | "github" | "none"
+  vault?: "vector" | "github" | "none" | "other"
 }
 
 const entry = (
@@ -258,11 +259,7 @@ const skills = (): MemoryEntry[] => [
   }),
 ]
 
-const arm = (
-  effort: string,
-  split: "solo" | "subagents",
-  rows: number,
-): MemoryWorkflowArm => ({
+const arm = (effort: string, split: "solo" | "subagents", rows: number): MemoryWorkflowArm => ({
   arm: { effortTier: "thorough", effort, split, providerID: "vector-plan", modelID: "vector/codium-auto" },
   rows,
   weight: rows,
@@ -336,7 +333,7 @@ const documents = (): MemoryDocument[] => [
       passages: 42,
       records: 19,
       kinds: { ...noKinds, requirement: 7, constraint: 3, decision: 2, question: 1 },
-      held: 6,
+      held: 0,
       linked: 3,
       embedded: 0,
     },
@@ -408,18 +405,38 @@ const record = (
 
 const suggested = { status: "proposed", hold: "suggested", origin: "distilled" } as const
 const records = (): MemoryRecord[] => [
-  record("r7c2k9m4x8q1d", "requirement", 3, "Usage display", "Show how much of the month’s Codium is used as a percentage.", {
-    pinned: true,
-    uses: 4,
-    runs: 4,
-    passed: 3,
-  }),
-  record("r3n8w5t2h6v9a", "constraint", 5, "Brain helpers", "Brain helpers share a separate cap of about 10% of the month’s Codium.", {
-    uses: 2,
-    runs: 2,
-    passed: 2,
-  }),
-  record("r9b4f7s1z5e2k", "decision", 7, "Plans", "Plus includes four smaller models; Max and Ultra add the larger ones."),
+  record(
+    "r7c2k9m4x8q1d",
+    "requirement",
+    3,
+    "Usage display",
+    "Show how much of the month’s Codium is used as a percentage.",
+    {
+      pinned: true,
+      uses: 4,
+      runs: 4,
+      passed: 3,
+    },
+  ),
+  record(
+    "r3n8w5t2h6v9a",
+    "constraint",
+    5,
+    "Brain helpers",
+    "Brain helpers share a separate cap of about 10% of the month’s Codium.",
+    {
+      uses: 2,
+      runs: 2,
+      passed: 2,
+    },
+  ),
+  record(
+    "r9b4f7s1z5e2k",
+    "decision",
+    7,
+    "Plans",
+    "Plus includes four smaller models; Max and Ultra add the larger ones.",
+  ),
   record("r2y6p8j3g7c5m", "requirement", 9, "Alerts", "Warn once when 80% of the month’s Codium is used.", { uses: 1 }),
   record("r5h1x9d4w2n8t", "question", 12, "Rollover", "Does unused Codium carry over to the next month?"),
   ...[
@@ -508,10 +525,21 @@ const vaultStatus = (options: Options): VaultStatus => ({
   enabled: true,
   backend: options.vault === "github" ? "github" : "vector",
   ...(options.vault === "github" ? { githubRepo: "octocat/brain-vault" } : {}),
-  hasVault: options.vault !== "none",
-  last: { version: "v3", at: Date.parse("2026-12-09T02:00:00Z"), files: 3, sentBytes: 180_000 },
-  nextAt: Date.parse("2026-12-10T02:00:00Z"),
+  hasVault: options.vault !== "none" && options.vault !== "other",
+  ...(options.vault === "other"
+    ? {}
+    : {
+        last: { version: "v3", at: Date.parse("2026-12-09T02:00:00Z"), files: 3, sentBytes: 180_000 },
+        nextAt: Date.parse("2026-12-10T02:00:00Z"),
+      }),
 })
+
+declare global {
+  interface Window {
+    /** The versions the page asked the fake vault to restore. */
+    __vectorRestored?: string[]
+  }
+}
 
 /** A backups bridge and a memory file in the page, for the parts only the desktop app has. */
 async function desktop(page: Page, options: Options) {
@@ -519,6 +547,7 @@ async function desktop(page: Page, options: Options) {
     (input) => {
       const vault = {
         status: input.status,
+        mine: !input.other,
         versions: input.empty
           ? []
           : [
@@ -535,9 +564,18 @@ async function desktop(page: Page, options: Options) {
           return answer("Saved.")
         },
         backup: async () => {
+          if (!vault.mine)
+            return {
+              ok: false as const,
+              message: "Brain Vault already holds a vault. Restore it with its recovery code.",
+              status: { ...vault.status },
+            }
           const made = !vault.status.hasVault
           vault.status = { ...vault.status, hasVault: true }
-          vault.versions = [{ id: `v${vault.versions.length + 1}`, createdAt: Date.now(), bytes: 181_000 }, ...vault.versions]
+          vault.versions = [
+            { id: `v${vault.versions.length + 1}`, createdAt: Date.now(), bytes: 181_000 },
+            ...vault.versions,
+          ]
           return { ...answer("Backed up."), ...(made ? { code: "SAMPLE-CODE-NOT-REAL" } : {}) }
         },
         versions: async () => ({
@@ -545,26 +583,37 @@ async function desktop(page: Page, options: Options) {
           label: "Brain Vault",
           snapshots: vault.versions,
           usage: { usedBytes: 50_000_000, quotaBytes: 1_000_000_000 },
-          mine: true,
+          mine: vault.mine,
           status: { ...vault.status },
         }),
-        restore: async (request) => ({
-          ...answer("Restored."),
-          totals: {
-            restored: 14,
-            active: 13,
-            pinned: 1,
-            waiting: 2,
-            skills: 2,
-            insights: 0,
-            known: 0,
-            refused: 0,
-            documents: 0,
-            unreadable: 0,
-            version: request.version ?? "v3",
-            newer: false,
-          },
-        }),
+        restore: async (request) => {
+          Object.assign(window, { __vectorRestored: [...(window.__vectorRestored ?? []), request.version ?? "newest"] })
+          if (!vault.mine && request.code !== "SAMPLE-CODE-NOT-REAL")
+            return {
+              ok: false as const,
+              message: "That recovery code does not open this vault.",
+              status: { ...vault.status },
+            }
+          vault.mine = true
+          vault.status = { ...vault.status, hasVault: true }
+          return {
+            ...answer("Restored."),
+            totals: {
+              restored: 14,
+              active: 13,
+              pinned: 1,
+              waiting: 2,
+              skills: 2,
+              insights: 0,
+              known: 0,
+              refused: 0,
+              documents: 0,
+              unreadable: 0,
+              version: request.version ?? "v3",
+              newer: false,
+            },
+          }
+        },
         forget: async (version) => {
           vault.versions = vault.versions.filter((item) => item.id !== version)
           return answer("Forgot that version.")
@@ -602,7 +651,7 @@ async function desktop(page: Page, options: Options) {
         },
       })
     },
-    { plan, status: vaultStatus(options), empty: options.vault === "none" },
+    { plan, status: vaultStatus(options), empty: options.vault === "none", other: options.vault === "other" },
   )
 }
 
@@ -642,8 +691,14 @@ function engine(options: Options) {
   }
   const waiting = (item: MemoryEntry) => item.status === "proposed" || item.status === "quarantined"
   const away = (item: MemoryEntry) => item.status === "archived" || item.status === "superseded"
-  const refused = (message: string): Reply => ({ status: 400, body: { name: "MemoryError", data: { code: "refused", message } } })
-  const missing: Reply = { status: 404, body: { name: "MemoryError", data: { code: "not-found", message: "It is not in memory any more." } } }
+  const refused = (message: string): Reply => ({
+    status: 400,
+    body: { name: "MemoryError", data: { code: "refused", message } },
+  })
+  const missing: Reply = {
+    status: 404,
+    body: { name: "MemoryError", data: { code: "not-found", message: "It is not in memory any more." } },
+  }
 
   const list = (query: URLSearchParams): Reply => {
     const scope = query.get("scope")
@@ -698,7 +753,9 @@ function engine(options: Options) {
     if (share === "share") {
       const path = `.vector/skills/${found.skill.name}/SKILL.md`
       if (request.method === "GET")
-        return { body: { path, exists: false, text: `---\nname: ${found.skill.name}\n---\n\n${found.skill.procedure}\n` } }
+        return {
+          body: { path, exists: false, text: `---\nname: ${found.skill.name}\n---\n\n${found.skill.procedure}\n` },
+        }
       Object.assign(found.skill, { sharedPath: path })
       return { body: { path, trust: "changed", reload: "when-idle" } }
     }
@@ -764,7 +821,14 @@ function engine(options: Options) {
     if (action === "distill" && request.method === "GET")
       return { body: { enabled: true, model: "Codium Auto", sections: 4, costKind: "codium" } }
     if (action === "distill") {
-      const made = record("r1m7d4n9s3e6x", "constraint", 6, "Brain helpers", "Helpers stop for the month once their share is used.", suggested)
+      const made = record(
+        "r1m7d4n9s3e6x",
+        "constraint",
+        6,
+        "Brain helpers",
+        "Helpers stop for the month once their share is used.",
+        suggested,
+      )
       state.records = [...state.records.filter((item) => item.id !== made.id), made]
       return {
         body: {
@@ -883,11 +947,20 @@ function engine(options: Options) {
     const found = state.records.find((item) => item.id === id)
     if (!found) return missing
     if (request.method === "GET")
-      return { body: { record: found, anchors: [], conflicts: [], history: [{ at: ago(2), action: "learned", actor: "vector" }] } }
+      return {
+        body: {
+          record: found,
+          anchors: [],
+          conflicts: [],
+          history: [{ at: ago(2), action: "learned", actor: "vector" }],
+        },
+      }
     const action = request.body.action
     if (action === "forget") state.records = state.records.filter((item) => item !== found)
     Object.assign(found, {
-      ...(typeof request.body.text === "string" ? { quote: request.body.text, card: request.body.text, userEdited: true } : {}),
+      ...(typeof request.body.text === "string"
+        ? { quote: request.body.text, card: request.body.text, userEdited: true }
+        : {}),
       ...(typeof request.body.pinned === "boolean" ? { pinned: request.body.pinned } : {}),
       ...(action === "not-applicable" ? { status: "archived" } : {}),
       ...(action === "restore" ? { status: "active" } : {}),
@@ -899,7 +972,18 @@ function engine(options: Options) {
     const scope = `vrs1_${"c".repeat(64)}`
     const base = { repository: "repo_sample", scope }
     const previewId = "6f9c1c52-6f2f-4a7e-9d0a-1f6f0f3f7a11"
-    const own = { reason: "Said in a review", visibility: "repository", citations: [], approvedBy: "owner", approvedAt: ago(8), createdAt: ago(8), updatedAt: ago(8), origin: "owner", status: "active", paths: ["*"] } as const
+    const own = {
+      reason: "Said in a review",
+      visibility: "repository",
+      citations: [],
+      approvedBy: "owner",
+      approvedAt: ago(8),
+      createdAt: ago(8),
+      updatedAt: ago(8),
+      origin: "owner",
+      status: "active",
+      paths: ["*"],
+    } as const
     if (request.path[2] === "prepare") {
       const command = request.body.command as { enabled: boolean; expected: number }
       state.review.pending = command.enabled
@@ -948,7 +1032,29 @@ function engine(options: Options) {
     if (second === "records") return recordRoute(request)
     if (second === "review") {
       const found = state.records.find((item) => item.id === third)
-      if (!third) return { body: [] }
+      if (!third)
+        return {
+          body: state.records
+            .filter((item) => item.hold)
+            .map((item) => ({
+              id: item.id,
+              kind: "held",
+              a: item.id,
+              subject: state.documents.find((document) => document.id === item.document)?.title ?? item.document,
+              detail: {
+                type: "record",
+                hold: item.hold,
+                document: item.document,
+                title: state.documents.find((document) => document.id === item.document)?.title ?? item.document,
+                page: item.page,
+                text: item.card,
+                suggested: item.origin === "distilled",
+              },
+              status: "open",
+              createdAt: item.createdAt,
+              updatedAt: item.updatedAt,
+            })),
+        }
       if (!found) return missing
       if (request.body.action === "approve") Object.assign(found, { status: "active", hold: undefined })
       if (request.body.action !== "approve") state.records = state.records.filter((item) => item !== found)
@@ -958,7 +1064,13 @@ function engine(options: Options) {
       if (request.method === "GET") return { body: state.model }
       const option = state.model.options![0]!
       const next: Record<string, Partial<MemoryModelStatus>> = {
-        download: { state: "ready", model: option.id, variant: "int8", paused: false, embedded: { done: 33, total: 50 } },
+        download: {
+          state: "ready",
+          model: option.id,
+          variant: "int8",
+          paused: false,
+          embedded: { done: 33, total: 50 },
+        },
         pause: { paused: true },
         resume: { paused: false },
         remove: { state: "absent", model: undefined, embedded: undefined },
@@ -980,7 +1092,12 @@ function engine(options: Options) {
       if (!third && request.method === "GET")
         return {
           body: {
-            runs: state.research.map((item) => ({ run: item.run, sources: 12, notes: item.notes.length, bytes: item.bytes })),
+            runs: state.research.map((item) => ({
+              run: item.run,
+              sources: 12,
+              notes: item.notes.length,
+              bytes: item.bytes,
+            })),
             bytes: 48_000,
             limit: 200_000_000,
             retain: 30,
@@ -1026,7 +1143,14 @@ function engine(options: Options) {
             : state.memory.map((item) => `- ${item.entry.text}`).join("\n"),
       }
     if (second === "import") {
-      const added = entry({ id: "mimport1x7", kind: "fact", text: "Imported from a sample file", origin: "import", status: "proposed", days: 0 })
+      const added = entry({
+        id: "mimport1x7",
+        kind: "fact",
+        text: "Imported from a sample file",
+        origin: "import",
+        status: "proposed",
+        days: 0,
+      })
       state.memory = [...state.memory, { entry: added, evidence: [] }]
       return { body: { entries: [added], known: 2, refused: 0, over: 0 } }
     }
@@ -1057,8 +1181,10 @@ function engine(options: Options) {
   }
 
   return (request: Request): Reply => {
-    if (options.down) return { status: 500, body: { name: "UnknownError", data: { message: "The sample engine is down." } } }
-    if (options.guest) return { status: 403, body: { name: "ForbiddenError", data: { message: "Only the owner can do this." } } }
+    if (options.down)
+      return { status: 500, body: { name: "UnknownError", data: { message: "The sample engine is down." } } }
+    if (options.guest)
+      return { status: 403, body: { name: "ForbiddenError", data: { message: "Only the owner can do this." } } }
     if (request.path[0] === "experimental") return reviewMemory({ ...request, path: request.path })
     if (request.path[0] === "config") {
       if (request.path[2] === "approve") state.held = []
@@ -1087,7 +1213,11 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
-      capabilities: { ...mock.capabilities, vectorscopeReviewMemoryControls: true },
+      capabilities: {
+        ...mock.capabilities,
+        vectorscopeReviewMemoryControls: true,
+        vectorscopeReviewMemoryContext: true,
+      },
       globalConfig: { ...mock.globalConfig, experimental: { ...mock.globalConfig?.experimental, vectorscope: true } },
     } as Scenario["mock"],
     setup: async (page, baseURL) => {

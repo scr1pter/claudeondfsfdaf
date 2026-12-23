@@ -8,9 +8,12 @@ export function days(at: number, now = Date.now()) {
   return Math.max(0, Math.floor((now - at) / DAY))
 }
 
-/** Typographic apostrophes, for sentences written before the boards used them. */
+/** Typographic apostrophes and quotes, for sentences written before the boards used them. */
 export function typographic(text: string) {
-  return text.replace(/(\w)'(\w)/g, "$1’$2").replace(/(\w)'(?=\s|$)/g, "$1’")
+  return text
+    .replace(/(\w)'(\w)/g, "$1’$2")
+    .replace(/(^|[\s(])'(?=\w)/g, "$1‘")
+    .replace(/(\w)'(?=\s|$|[.,;:!?)])/g, "$1’")
 }
 
 /** Text split at its backticks, so commands draw in the code font. An unpaired backtick stays text. */
@@ -53,4 +56,9 @@ export function tabStep(key: string, index: number, count: number) {
   if (key === "Home") return 0
   if (key === "End") return count - 1
   return undefined
+}
+
+/** "Nov 3", as the lists show a day. */
+export function shortDate(at: number) {
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }

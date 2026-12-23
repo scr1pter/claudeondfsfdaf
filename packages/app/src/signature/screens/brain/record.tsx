@@ -14,6 +14,7 @@ import {
 import { useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, escape, Glyph, More, Tag } from "./parts"
+import { createOnce, useHandOver } from "./read"
 
 export function RecordCard(props: { record: MemoryRecord; anchors: readonly MemoryAnchor[] }) {
   const brain = useBrain()
@@ -22,13 +23,22 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
   const [draft, setDraft] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   let root: HTMLElement | undefined
-  const update = (
-    patch: Omit<Parameters<VectorClient["memory"]["records"]["update"]>[0], "recordID">,
-    done: string,
-  ) => brain.act((client) => client.memory.records.update({ ...patch, recordID: props.record.id }), done)
+  useHandOver(() => root)
+  const once = createOnce()
+  const update = (patch: Omit<Parameters<VectorClient["memory"]["records"]["update"]>[0], "recordID">, done: string) =>
+    once(() => brain.act((client) => client.memory.records.update({ ...patch, recordID: props.record.id }), done))
   const resolve = (action: "approve" | "reject", done: string) =>
-    void brain.act((client) => client.memory.review.resolve({ itemID: props.record.id, action }), done)
+    void once(() => brain.act((client) => client.memory.review.resolve({ itemID: props.record.id, action }), done))
   const suggested = () => suggestion(props.record)
+  const linked = () =>
+    props.anchors.length > 0
+      ? t("vxs.brain.record.linked", {
+          files: props.anchors
+            .slice(0, 3)
+            .map((anchor) => `${anchor.path}${anchor.line ? `:${anchor.line}` : ""}`)
+            .join(", "),
+        })
+      : undefined
   const active = () => props.record.status === "active"
   const archived = () => props.record.status === "archived"
   const status = () => typographic(recordStatusLabel(props.record))
@@ -79,21 +89,10 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
         <p data-part="meta">“{props.record.quote}”</p>
       </Show>
       <Show when={!suggested()}>
-        <p
-          data-part="meta"
-          title={
-            props.anchors.length > 0
-              ? t("vxs.brain.record.linked", {
-                  files: props.anchors
-                    .slice(0, 3)
-                    .map((anchor) => `${anchor.path}${anchor.line ? `:${anchor.line}` : ""}`)
-                    .join(", "),
-                })
-              : undefined
-          }
-        >
+        <p data-part="meta" title={linked()}>
           {recordUsage(props.record)}
         </p>
+        <Show when={open() ? linked() : undefined}>{(files) => <p data-part="meta">{files()}</p>}</Show>
       </Show>
       <div data-part="actions">
         <Show
@@ -115,7 +114,7 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
               {t("vxs.brain.record.drop")}
             </Action>
           </Show>
-          <Show when={!suggested() && !archived()}>
+          <Show when={!archived()}>
             <Action
               kind="ghost"
               data-opener=""

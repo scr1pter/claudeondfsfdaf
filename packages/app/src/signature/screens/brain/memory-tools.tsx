@@ -2,7 +2,7 @@
 // tidying and erasing.
 import type { MemoryImportResult, MemorySettings } from "@vectordevai/sdk/v2/client"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { errorMessage } from "@/components/settings-v2/memory"
 import {
   ABOUT,
@@ -19,10 +19,10 @@ import { clearOutcomes } from "@/features/economics/economics-repository"
 import { createLocalMemoryEditor } from "@/features/memory/local-memory-editor"
 import { formatBytes, localMemoryApi } from "@/features/memory/local-memory-panel"
 import { SettingsRow, SettingsSwitch } from "../../settings/parts"
-import { createRead, useBrain } from "./brain"
-import { typographic } from "./format"
+import { useBrain } from "./brain"
+import { shortDate, typographic } from "./format"
 import { eraseSession, type Scope } from "./memory"
-import { Action, Choice, Confirm, escape, Panel, useReturn } from "./parts"
+import { Action, Choice, Confirm, escape, Gate, Panel, useReturn } from "./parts"
 
 const LEARNER_DONE = {
   off: "vxs.brain.about.model.off",
@@ -87,6 +87,7 @@ export function MemoryFile(props: { path?: string }) {
   const brain = useBrain()
   const t = brain.t
   const editor = createLocalMemoryEditor(localMemoryApi)
+  const [showing, setShowing] = createSignal(false)
   onMount(() => void editor.refresh())
   onCleanup(editor.cancelEdit)
   // The bridge edits this computer's file, which only the built-in server reads.
@@ -109,7 +110,7 @@ export function MemoryFile(props: { path?: string }) {
         }
       >
         <p data-lead="">{t("vxs.brain.file.text")}</p>
-        <div data-part="path">
+        <div data-part="path" title={t("vxs.brain.file.sent")}>
           {editor.state()?.path ?? props.path ?? "MEMORY.md"}
           <Show when={editor.state()?.exists ? editor.state() : undefined}>
             {(state) => (
@@ -124,6 +125,19 @@ export function MemoryFile(props: { path?: string }) {
             )}
           </Show>
         </div>
+        <Show when={showing() && !editor.editing() ? editor.state()?.content : undefined}>
+          {(content) => (
+            <>
+              <p data-brain="note">
+                {t("vxs.brain.file.sent")}
+                <Show when={editor.state()?.updatedAt}>
+                  {(at) => <> {t("vxs.brain.file.updated", { date: shortDate(Date.parse(at())) })}</>}
+                </Show>
+              </p>
+              <pre data-brain="pre">{content()}</pre>
+            </>
+          )}
+        </Show>
         <Show when={editor.editing()}>
           <FileEditor editor={editor} />
         </Show>
@@ -143,11 +157,12 @@ export function MemoryFile(props: { path?: string }) {
             <Action kind="ghost" onClick={editor.edit}>
               {t(editor.state()?.exists === false ? "vxs.brain.file.add" : "vxs.brain.file.edit")}
             </Action>
-            <Action
-              kind="remove"
-              disabled={!editor.state()?.exists}
-              onClick={() => editor.setConfirming(true)}
-            >
+            <Show when={editor.state()?.exists && editor.state()?.content}>
+              <Action kind="ghost" aria-expanded={showing()} onClick={() => setShowing(!showing())}>
+                {t(showing() ? "vxs.brain.file.hide" : "vxs.brain.file.show")}
+              </Action>
+            </Show>
+            <Action kind="remove" disabled={!editor.state()?.exists} onClick={() => editor.setConfirming(true)}>
               {t("vxs.brain.file.erase")}
             </Action>
           </div>
@@ -242,7 +257,9 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
     if (!client || items.length === 0) return
     setBusy(true)
     // A few at a time: one import brings in at most 500.
-    const batches = Array.from({ length: Math.ceil(items.length / 8) }, (_, index) => items.slice(index * 8, index * 8 + 8))
+    const batches = Array.from({ length: Math.ceil(items.length / 8) }, (_, index) =>
+      items.slice(index * 8, index * 8 + 8),
+    )
     const results = await batches.reduce(
       async (chain, batch) => [
         ...(await chain),
@@ -325,9 +342,7 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
 
 /** Hands a file to the browser's own download. */
 export function save(name: string, text: string, format: "markdown" | "json") {
-  const url = URL.createObjectURL(
-    new Blob([text], { type: format === "json" ? "application/json" : "text/markdown" }),
-  )
+  const url = URL.createObjectURL(new Blob([text], { type: format === "json" ? "application/json" : "text/markdown" }))
   const link = document.createElement("a")
   link.href = url
   link.download = name
@@ -341,12 +356,17 @@ export function EraseRow() {
   const brain = useBrain()
   const t = brain.t
   const [open, setOpen] = createSignal(false)
-  const [what, setWhat] = createSignal<Erase>(brain.directory() ? "repository" : "personal")
+  const [picked, setPicked] = createSignal<Erase>()
+  // Without a repository only what is about the user, or everything, can be chosen.
+  const what = createMemo((): Erase => {
+    const chosen = picked() ?? "repository"
+    return brain.directory() || chosen === "personal" || chosen === "all" ? chosen : "personal"
+  })
   const [session, setSession] = createSignal<string>()
-  const sessions = createRead(brain.version, () =>
-    open() && brain.directory()
-      ? brain.client()?.session.list({ roots: true, limit: 20 }, { throwOnError: false })
-      : undefined,
+  // A session of another repository is not one of this list.
+  createEffect(on(brain.directory, () => setSession(undefined), { defer: true }))
+  const sessions = brain.read((client) =>
+    open() && brain.directory() ? client.session.list({ roots: true, limit: 100 }, { throwOnError: false }) : undefined,
   )
   const options = () => [
     ...(brain.directory()
@@ -407,7 +427,7 @@ export function EraseRow() {
               label={t("vxs.brain.erase.what")}
               value={what()}
               options={options()}
-              onChange={setWhat}
+              onChange={setPicked}
             />
             <Show when={what() === "session" && chosen()}>
               {(id) => (
@@ -423,6 +443,11 @@ export function EraseRow() {
               )}
             </Show>
           </div>
+          <Show when={what() === "session" && !chosen()}>
+            <Gate state={sessions.state()} has={!!sessions.value} retry={sessions.retry}>
+              <p data-brain="quiet">{t("vxs.brain.erase.sessions.none")}</p>
+            </Gate>
+          </Show>
           <Confirm
             label={t("vxs.brain.erase.what")}
             confirm={t("vxs.brain.erase")}

@@ -5,7 +5,7 @@ import { takeMemoryTab } from "@/components/settings-v2/memory"
 import { SettingsPage } from "../../settings/parts"
 import { parseSettingsRest } from "../../settings/search-index"
 import { parsePlacePath } from "../../registry/places"
-import { BrainContext, createBrain, createRead } from "./brain"
+import { BrainContext, createBrain } from "./brain"
 import BackupTab from "./backup"
 import DocumentsTab from "./documents"
 import { tabStep } from "./format"
@@ -23,7 +23,9 @@ export default function BrainPage() {
     const place = parsePlacePath(brain.ctx.pathname())
     return place ? parseSettingsRest(place.rest ?? "").section : undefined
   }
-  const [tab, setTab] = createSignal<BrainTab>(sectionTab(section()) ?? requestedTab(takeMemoryTab()) ?? "memory")
+  // Always taken, so a request the address answers already does not wait for the next visit.
+  const asked = requestedTab(takeMemoryTab())
+  const [tab, setTab] = createSignal<BrainTab>(sectionTab(section()) ?? asked ?? "memory")
   // A section in the address opens its tab; the frame then scrolls to it and gives it the focus.
   createEffect(
     on(section, (next) => {
@@ -31,9 +33,7 @@ export default function BrainPage() {
       if (found) setTab(found)
     }),
   )
-  const stats = createRead(brain.version, () =>
-    brain.client()?.memory.list({ filter: "review" }, { throwOnError: false }),
-  )
+  const stats = brain.read((client) => client.memory.list({ filter: "review" }, { throwOnError: false }))
   const waiting = (value: BrainTab) => {
     if (value === "memory") return stats.value?.stats.review ?? 0
     if (value === "skills") return stats.value?.stats.skills.review ?? 0

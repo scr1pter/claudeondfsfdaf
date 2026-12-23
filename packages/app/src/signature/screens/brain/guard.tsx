@@ -5,7 +5,7 @@ import { createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { approval, outcome, refreshes } from "@/components/prompt-trust-model"
 import { useServerSDK } from "@/context/server-sdk"
-import { createRead, useBrain } from "./brain"
+import { useBrain } from "./brain"
 import { Action, Diamond } from "./parts"
 
 export function Guard() {
@@ -20,10 +20,7 @@ export function Guard() {
   const [host, setHost] = createSignal<HTMLElement>()
   let marker: HTMLSpanElement | undefined
   let review: HTMLButtonElement | undefined
-  const status = createRead(
-    () => brain.version() + tick(),
-    () => brain.client()?.config.promptTrust.get({}, { throwOnError: false }),
-  )
+  const status = brain.read((client) => client.config.promptTrust.get({}, { throwOnError: false }), { tick })
   const files = () => status.value?.files ?? []
   const shown = () => files().length > 0 && kept() !== JSON.stringify(approval(files()))
   const timer: { id?: ReturnType<typeof setTimeout> } = {}
@@ -68,7 +65,8 @@ export function Guard() {
     if (result === "changed") brain.fail(t("vxs.brain.guard.changed"))
     if (result === "failed") brain.fail(t("vxs.brain.guard.failed"))
     setTick((value) => value + 1)
-    leave()
+    // The question goes away only when it was answered; otherwise the button keeps the focus for another try.
+    if (result === "approved") leave()
   }
   const leave = () => document.querySelector<HTMLElement>('[data-brain="tabs"] [aria-selected="true"]')?.focus()
   return (
@@ -117,7 +115,7 @@ export function Guard() {
                     </For>
                   </ul>
                   <div data-brain="buttons">
-                    <Action kind="primary" disabled={pending()} onClick={() => void approve()}>
+                    <Action kind="primary" aria-disabled={pending()} onClick={() => void approve()}>
                       {t(pending() ? "vxs.brain.guard.approving" : "vxs.brain.approve")}
                     </Action>
                     <Action

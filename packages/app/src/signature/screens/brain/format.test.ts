@@ -11,7 +11,7 @@ describe("the Memory page's own words", () => {
   })
 
   test("straight apostrophes become typographic ones, and nothing else changes", () => {
-    expect(typographic("Vector's rules, the runs' cost, 'quoted'")).toBe("Vector’s rules, the runs’ cost, 'quoted’")
+    expect(typographic("Vector's rules, the runs' cost, 'quoted'")).toBe("Vector’s rules, the runs’ cost, ‘quoted’")
     expect(typographic("no marks here")).toBe("no marks here")
   })
 

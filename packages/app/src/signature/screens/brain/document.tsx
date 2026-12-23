@@ -1,6 +1,11 @@
 // One document as Vector read it: what it learned from it, its outline, its pages as text, its links to the code and
 // its history. The app never shows the original file, only what was read, and always as plain text.
-import type { MemoryDistillEstimate, MemoryDocumentDetail, MemoryRecord } from "@vectordevai/sdk/v2/client"
+import type {
+  MemoryAnchor,
+  MemoryDistillEstimate,
+  MemoryDocumentDetail,
+  MemoryRecord,
+} from "@vectordevai/sdk/v2/client"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createEffect, createMemo, createSignal, For, Match, on, Show, Switch } from "solid-js"
 import {
@@ -37,9 +42,10 @@ import {
   warningLabel,
   type RecordKind,
 } from "@/components/settings-v2/memory-documents-model"
-import { createRead, useBrain } from "./brain"
+import { useBrain } from "./brain"
 import { tabStep, typographic } from "./format"
 import { Action, Diamond, Gate, Glyph, Tag, useReturn } from "./parts"
+import { createOnce } from "./read"
 import { RecordCard } from "./record"
 
 const VIEWS = [
@@ -57,14 +63,15 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
   const t = brain.t
   const [view, setView] = createSignal<View>("learned")
   const [page, setPage] = createSignal(1)
-  const detail = createRead(brain.version, () =>
-    brain.client()?.memory.documents.get({ documentID: props.documentID }, { throwOnError: false }),
+  const detail = brain.read(
+    (client) => client.memory.documents.get({ documentID: props.documentID }, { throwOnError: false }),
+    { question: () => props.documentID },
   )
   const buttons: HTMLButtonElement[] = []
+  const once = createOnce()
   const decide = async (action: "approve" | "reject", done: string) => {
-    const kept = await brain.act(
-      (client) => client.memory.documents.update({ documentID: props.documentID, action }),
-      done,
+    const kept = await once(() =>
+      brain.act((client) => client.memory.documents.update({ documentID: props.documentID, action }), done),
     )
     if (kept && action === "reject") props.onBack()
   }
@@ -79,7 +86,7 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
         <VxsIcon name="chevron-left" size={14} stroke-width="1.75" />
         {t("vxs.brain.document.back")}
       </Action>
-      <Gate state={detail.state()} has={!!detail.value} retry={detail.retry}>
+      <Gate state={detail.state()} has={!!detail.value} retry={detail.retry} gone={t("vxs.brain.document.gone")}>
         <Show when={detail.value}>
           {(current) => (
             <>
@@ -131,10 +138,7 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
                   <Action onClick={() => void decide("approve", t("vxs.brain.documents.approved"))}>
                     {t("vxs.brain.approve")}
                   </Action>
-                  <Action
-                    kind="ghost"
-                    onClick={() => void decide("reject", forgottenLabel(current().document.title))}
-                  >
+                  <Action kind="ghost" onClick={() => void decide("reject", forgottenLabel(current().document.title))}>
                     {t("vxs.brain.reject")}
                   </Action>
                 </div>
@@ -206,23 +210,23 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
   const t = brain.t
   const [kind, setKind] = createSignal<RecordKind>()
   const [reviewing, setReviewing] = createSignal(props.review)
+  const once = createOnce()
   const [extra, setExtra] = createSignal<{ records: MemoryRecord[]; cursor?: string }>({ records: [] })
-  const held = createRead(brain.version, () =>
-    brain
-      .client()
-      ?.memory.records.list({ document: props.documentID, status: "held", limit: "100" }, { throwOnError: false }),
+  const held = brain.read((client) =>
+    client.memory.records.list({ document: props.documentID, status: "held", limit: "100" }, { throwOnError: false }),
   )
   const suggested = createMemo(() => (held.value?.records ?? []).filter(suggestion))
-  const filtered = createRead(brain.version, () => {
-    const chosen = kind()
-    if (!chosen) return undefined
-    return brain
-      .client()
-      ?.memory.records.list(
+  const filtered = brain.read(
+    (client) => {
+      const chosen = kind()
+      if (!chosen) return undefined
+      return client.memory.records.list(
         { document: props.documentID, kind: chosen, status: "all", limit: "50" },
         { throwOnError: false },
       )
-  })
+    },
+    { question: () => kind() ?? "" },
+  )
   // What was paged in belongs to the list it was read from; a change or another kind starts again.
   createEffect(on([kind, brain.version], () => setExtra({ records: [] }), { defer: true }))
   const first = () => (kind() ? filtered.value : props.detail.records)
@@ -273,10 +277,12 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
             <Action
               data-plus=""
               onClick={() =>
-                void brain.act(
-                  (client) =>
-                    client.memory.documents.update({ documentID: props.documentID, action: "keep-suggestions" }),
-                  t("vxs.brain.record.kept.all"),
+                void once(() =>
+                  brain.act(
+                    (client) =>
+                      client.memory.documents.update({ documentID: props.documentID, action: "keep-suggestions" }),
+                    t("vxs.brain.record.kept.all"),
+                  ),
                 )
               }
             >
@@ -305,9 +311,9 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
           )}
         </For>
       </div>
-      <Show when={!kind() || filtered.value} fallback={<p data-brain="quiet">{t("vxs.brain.loading")}</p>}>
+      <Gate state={kind() ? filtered.state() : "ready"} has={!kind() || !!filtered.value} retry={filtered.retry}>
         <Show
-          when={records().length > 0}
+          when={records().length > 0 || cursor()}
           fallback={
             <p data-brain="quiet" data-first="">
               {t(
@@ -327,7 +333,7 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
             </Show>
           </div>
         </Show>
-      </Show>
+      </Gate>
     </>
   )
 }
@@ -453,15 +459,15 @@ function Outline(props: { detail: MemoryDocumentDetail; onPage: (page: number) =
 function Pages(props: { detail: MemoryDocumentDetail; page: number; onPage: (page: number) => void }) {
   const brain = useBrain()
   const t = brain.t
-  const read = createRead(brain.version, () =>
-    props.detail.document.pages
-      ? brain
-          .client()
-          ?.memory.documents.page(
+  const read = brain.read(
+    (client) =>
+      props.detail.document.pages
+        ? client.memory.documents.page(
             { documentID: props.detail.document.id, page: String(props.page) },
             { throwOnError: false },
           )
-      : undefined,
+        : undefined,
+    { question: () => `${props.detail.document.id} ${props.page}` },
   )
   return (
     <Show
@@ -501,12 +507,9 @@ function Pages(props: { detail: MemoryDocumentDetail; page: number; onPage: (pag
           <Gate state={read.state()} has={!!read.value} retry={read.retry}>
             <Show when={read.value}>
               {(shown) => (
-                <div data-brain="sheet" aria-busy={shown().page !== props.page}>
+                <div data-brain="sheet">
                   <p data-part="meta">{pageHeading(shown())}</p>
-                  <For
-                    each={shown().passages}
-                    fallback={<p data-part="meta">{t("vxs.brain.document.page.empty")}</p>}
-                  >
+                  <For each={shown().passages} fallback={<p data-part="meta">{t("vxs.brain.document.page.empty")}</p>}>
                     {(passage) => (
                       <section>
                         <Show when={passage.section}>
@@ -544,8 +547,7 @@ function Pages(props: { detail: MemoryDocumentDetail; page: number; onPage: (pag
 }
 
 function Links(props: { detail: MemoryDocumentDetail }) {
-  const brain = useBrain()
-  const t = brain.t
+  const t = useBrain().t
   return (
     <Show
       when={props.detail.anchors.length > 0}
@@ -557,51 +559,69 @@ function Links(props: { detail: MemoryDocumentDetail }) {
     >
       <div data-brain="list" data-spaced="">
         <For each={codeLinks(props.detail.anchors, props.detail.records.records)}>
-          {(group) => (
-            <article data-brain="record" aria-label={group.record?.card ?? group.owner}>
-              <div data-part="head">
-                <Show when={group.record}>{(record) => <Tag>{recordKindLabel(record().kind)}</Tag>}</Show>
-                <span data-part="space" />
-                <span data-part="id">{group.owner}</span>
-              </div>
-              <Show when={group.record}>
-                {(record) => (
-                  <p data-part="words">
-                    <For each={evidence(record().card, group.anchors[0]?.symbol)}>
-                      {(span) => (
-                        <Show when={span.mark} fallback={span.text}>
-                          <mark>{span.text}</mark>
-                        </Show>
-                      )}
-                    </For>
-                  </p>
-                )}
-              </Show>
-              <For each={group.anchors}>
-                {(anchor) => (
-                  <div data-part="link">
-                    <span data-part="meta">{typographic(anchorLine(anchor))}</span>
-                    <Show when={group.record}>
-                      <Action
-                        kind="ghost"
-                        onClick={() =>
-                          void brain.act(
-                            (client) => client.memory.records.update({ recordID: group.owner, unlink: anchor.id }),
-                            t("vxs.brain.document.unlinked"),
-                          )
-                        }
-                      >
-                        {t("vxs.brain.document.unlink")}
-                      </Action>
-                    </Show>
-                  </div>
-                )}
-              </For>
-            </article>
-          )}
+          {(group) => <LinkGroup owner={group.owner} record={group.record} anchors={group.anchors} />}
         </For>
       </div>
     </Show>
+  )
+}
+
+/** One record with the code it is linked to. One that is not in the document's first records is read on its own. */
+function LinkGroup(props: {
+  owner: string
+  record?: Pick<MemoryRecord, "id" | "kind" | "card">
+  anchors: readonly MemoryAnchor[]
+}) {
+  const brain = useBrain()
+  const t = brain.t
+  const once = createOnce()
+  const found = brain.read(
+    (client) =>
+      props.record ? undefined : client.memory.records.get({ recordID: props.owner }, { throwOnError: false }),
+    { question: () => props.owner },
+  )
+  const record = () => props.record ?? found.value?.record
+  return (
+    <article data-brain="record" aria-label={record()?.card ?? props.owner}>
+      <div data-part="head">
+        <Show when={record()}>{(shown) => <Tag>{recordKindLabel(shown().kind)}</Tag>}</Show>
+        <span data-part="space" />
+        <span data-part="id">{props.owner}</span>
+      </div>
+      <Show when={record()}>
+        {(shown) => (
+          <p data-part="words">
+            <For each={evidence(shown().card, props.anchors[0]?.symbol)}>
+              {(span) => (
+                <Show when={span.mark} fallback={span.text}>
+                  <mark>{span.text}</mark>
+                </Show>
+              )}
+            </For>
+          </p>
+        )}
+      </Show>
+      <For each={props.anchors}>
+        {(anchor) => (
+          <div data-part="link">
+            <span data-part="meta">{typographic(anchorLine(anchor))}</span>
+            <Action
+              kind="ghost"
+              onClick={() =>
+                void once(() =>
+                  brain.act(
+                    (client) => client.memory.records.update({ recordID: props.owner, unlink: anchor.id }),
+                    t("vxs.brain.document.unlinked"),
+                  ),
+                )
+              }
+            >
+              {t("vxs.brain.document.unlink")}
+            </Action>
+          </div>
+        )}
+      </For>
+    </article>
   )
 }
 
@@ -636,6 +656,7 @@ function Forget(props: { title: string; documentID: string; onGone: () => void }
   const brain = useBrain()
   const t = brain.t
   const [asking, setAsking] = createSignal(false)
+  const once = createOnce()
   let opener: HTMLButtonElement | undefined
   const cancel = () => {
     setAsking(false)
@@ -670,9 +691,11 @@ function Forget(props: { title: string; documentID: string; onGone: () => void }
           <Action
             kind="danger"
             onClick={async () => {
-              const gone = await brain.act(
-                (client) => client.memory.documents.remove({ documentID: props.documentID }),
-                forgottenLabel(props.title),
+              const gone = await once(() =>
+                brain.act(
+                  (client) => client.memory.documents.remove({ documentID: props.documentID }),
+                  forgottenLabel(props.title),
+                ),
               )
               if (gone) props.onGone()
             }}

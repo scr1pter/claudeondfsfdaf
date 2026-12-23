@@ -15,7 +15,6 @@ import {
   createUniqueId,
   For,
   Match,
-  on,
   onCleanup,
   onMount,
   Show,
@@ -27,6 +26,9 @@ import {
 import type { VxsKey } from "../../i18n"
 import { useBrain, type ReadState } from "./brain"
 import { codeParts } from "./format"
+import { createOnce } from "./read"
+
+export { Glyph } from "./glyph"
 
 /** A button of this page. `remove` is the board's quiet red one: no border, for what leads to a confirmation. */
 export function Action(props: Omit<VxsButtonProps, "kind"> & { kind?: VxsButtonProps["kind"] | "remove" }) {
@@ -77,31 +79,6 @@ export function Tag(props: ParentProps<{ dot?: "needs" | "ready" | "failed"; acc
       {props.children}
     </span>
   )
-}
-
-/** The page's small stroked marks, as the board draws them inside its buttons. */
-export function Glyph(props: { name: "plus" | "check" | "undo" }) {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox={props.name === "undo" ? "0 0 16 16" : "0 0 24 24"}
-      fill="none"
-      stroke="currentColor"
-      stroke-width={props.name === "undo" ? "1.4" : "2"}
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <path d={GLYPHS[props.name]} />
-    </svg>
-  )
-}
-
-const GLYPHS = {
-  plus: "M12 5.5v13M5.5 12h13",
-  check: "M5.5 12.5l4 4 9-9",
-  undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a4 4 0 0 1 0 8H8",
 }
 
 /** The mark of what waits for the user. The words beside it say so too. */
@@ -156,11 +133,18 @@ export function useReturn(box: () => HTMLElement | undefined) {
  * answers no, and the focus goes back to what opened it when that is still there.
  */
 export function Confirm(
-  props: ParentProps<{ label: string; confirm: string; onConfirm: () => unknown; onCancel: () => void; busy?: boolean }>,
+  props: ParentProps<{
+    label: string
+    confirm: string
+    onConfirm: () => unknown
+    onCancel: () => void
+    busy?: boolean
+  }>,
 ) {
   const brain = useBrain()
   let root: HTMLDivElement | undefined
   let cancel: HTMLButtonElement | undefined
+  const once = createOnce()
   useReturn(() => root)
   onMount(() => cancel?.focus())
   return (
@@ -178,7 +162,7 @@ export function Confirm(
     >
       <p>{props.children}</p>
       <div data-brain="buttons">
-        <Action kind="danger" disabled={props.busy} onClick={() => void props.onConfirm()}>
+        <Action kind="danger" disabled={props.busy} onClick={() => void once(async () => !!(await props.onConfirm()))}>
           {props.confirm}
         </Action>
         <Action
@@ -325,17 +309,6 @@ export function Editor(props: {
   )
 }
 
-/** Asks again every so often while the engine is still working on something. */
-export function usePolling(busy: () => boolean, every: number, ask: () => void) {
-  createEffect(
-    on(busy, (working) => {
-      if (!working) return
-      const timer = setInterval(ask, every)
-      onCleanup(() => clearInterval(timer))
-    }),
-  )
-}
-
 /** Escape closes the row's own box and not Settings around it. */
 export function escape(event: KeyboardEvent, close: () => void) {
   if (event.key !== "Escape") return
@@ -344,11 +317,32 @@ export function escape(event: KeyboardEvent, close: () => void) {
   close()
 }
 
-/** A part's content once it is read, and what to say until then or when it cannot be read. */
-export function Gate(props: ParentProps<{ state: ReadState; has: boolean; retry: () => void }>) {
+/**
+ * A part's content once it is read, and what to say until then or when it cannot be read. A later read that fails keeps
+ * the content and says so over it. `gone` is what to say when the thing itself is not there any more.
+ */
+export function Gate(props: ParentProps<{ state: ReadState; has: boolean; retry: () => void; gone?: string }>) {
   const brain = useBrain()
+  const failed = () => props.state !== "loading" && props.state !== "ready"
+  const words = () =>
+    props.state === "gone" && props.gone
+      ? props.gone
+      : brain.t(props.state === "offline" ? "vxs.brain.offline" : "vxs.brain.failed")
+  const problem = () => (
+    <div data-brain="failed" role="alert">
+      <p>{words()}</p>
+      <Action onClick={props.retry}>{brain.t("vxs.brain.retry")}</Action>
+    </div>
+  )
   return (
-    <Switch fallback={props.children}>
+    <Switch
+      fallback={
+        <>
+          <Show when={failed()}>{problem()}</Show>
+          {props.children}
+        </>
+      }
+    >
       <Match when={!props.has && props.state === "loading"}>
         <p data-brain="quiet" role="status">
           {brain.t("vxs.brain.loading")}
@@ -359,12 +353,7 @@ export function Gate(props: ParentProps<{ state: ReadState; has: boolean; retry:
           {brain.t("vxs.brain.refused")}
         </p>
       </Match>
-      <Match when={!props.has}>
-        <div data-brain="failed" role="alert">
-          <p>{brain.t(props.state === "offline" ? "vxs.brain.offline" : "vxs.brain.failed")}</p>
-          <Action onClick={props.retry}>{brain.t("vxs.brain.retry")}</Action>
-        </div>
-      </Match>
+      <Match when={!props.has || (props.state === "gone" && props.gone)}>{problem()}</Match>
     </Switch>
   )
 }
@@ -397,7 +386,13 @@ export function StatusLine() {
 }
 
 /** A thin bar. Its words say the same as its length. */
-export function Meter(props: { label: string; value: number; width: number; tone?: "accent" | "needs"; live?: boolean }) {
+export function Meter(props: {
+  label: string
+  value: number
+  width: number
+  tone?: "accent" | "needs"
+  live?: boolean
+}) {
   return (
     <div
       data-brain="meter"
