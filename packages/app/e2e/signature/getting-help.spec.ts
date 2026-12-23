@@ -45,7 +45,8 @@ async function open(page: Page, input: Input = {}) {
       mock: {
         ...setup.mock,
         ...(input.agents === 0 ? { sessionStatus: {} } : {}),
-        ...(input.zdr ? { capabilities: { zeroDataRetention: true } } : {}),
+        // An engine that says nothing of its flags holds every question for the help assistant.
+        capabilities: { zeroDataRetention: Boolean(input.zdr) },
       },
     },
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
@@ -55,6 +56,8 @@ async function open(page: Page, input: Input = {}) {
   await input.before?.(page)
   await seedSignature(page, {
     on: input.on ?? true,
+    // The flags below say for each test what is known of the tour.
+    tour: true,
     storage: {
       ...setup.storage,
       ...(input.notes ? { [NOTES_KEY]: JSON.stringify({ version: "0.0.1" }) } : {}),
@@ -146,9 +149,8 @@ test.describe("Getting started", () => {
     await expect(steps.nth(1)).toContainText("vector is open.")
     await expect(steps.nth(2)).toContainText("To do: Try a safe first task")
     const places = dialog.getByRole("list", { name: "Where things are" }).getByRole("listitem")
-    // Scheduled runs join them with the Automations place.
-    await expect(places).toHaveCount(10)
-    await expect(dialog).not.toContainText("Automations")
+    await expect(places).toHaveCount(11)
+    await expect(places.filter({ hasText: "Scheduled runs" })).toContainText("Sidebar › Automations")
     // Places the redesign retired, and words the app does not use.
     await expect(dialog).not.toContainText(/deploy|vector cloud|\bprojects?\b|\bteam\b/i)
   })
@@ -630,6 +632,8 @@ test.describe("the Help drawer", () => {
       { json: ["zeroDataRetention"] },
       { json: "ok" },
       { json: { zeroDataRetention: "no" } },
+      { status: 200, contentType: "text/html", body: "<!doctype html><title>Vector</title>" },
+      { status: 404, json: { error: "Not found" } },
       { status: 500, json: { zeroDataRetention: false } },
       "none" as const,
     ]) {
@@ -639,33 +643,8 @@ test.describe("the Help drawer", () => {
       await expect(field(page)).toHaveValue("Where is Settings?")
       expect(asked, JSON.stringify(answer)).toHaveLength(0)
     }
-    // Flags without it: an engine from before zero data retention.
+    // Other flags without it: an engine from before zero data retention.
     await flagsAnswer(page, { json: { workflows: true } })
-    await enter(page)
-    await expect(help(page).getByRole("log")).toContainText("Answer 1")
-    expect(asked).toHaveLength(1)
-  })
-
-  test("a missing flags route is an old engine only when the zero data retention route is missing too", async ({
-    page,
-  }) => {
-    const engine: { answer: Parameters<Route["fulfill"]>[0] } = { answer: { json: status(true) } }
-    const asked = await noteQuestions(page)
-    await open(page, { zdr: (route) => route.fulfill({ headers: CORS, ...engine.answer }) })
-    await flagsAnswer(page, { status: 404, json: { error: "Not found" } })
-    await openHelp(page)
-    await page.keyboard.type("Where is Settings?")
-    await enter(page)
-    const alert = help(page).getByRole("alert")
-    await expect(alert).toContainText("off while zero data retention is on")
-    for (const answer of [{ json: {} }, { status: 500, json: {} }, { json: status(false) }]) {
-      engine.answer = answer
-      await enter(page)
-      await expect(alert, JSON.stringify(answer)).toContainText("Your question was not sent.")
-      await expect(field(page)).toHaveValue("Where is Settings?")
-    }
-    expect(asked).toHaveLength(0)
-    engine.answer = { status: 404, json: { error: "Not found" } }
     await enter(page)
     await expect(help(page).getByRole("log")).toContainText("Answer 1")
     expect(asked).toHaveLength(1)
@@ -766,7 +745,8 @@ test.describe("the Help drawer", () => {
     await expect(help(page).getByRole("button", { name: /Deploy|Vector Cloud/ })).toHaveCount(0)
     await entry(/^Push to GitHub/).click()
     await expect(help(page)).toContainText("Ask Vector to push, or use the terminal")
-    await expect(entry(/^Scheduled runs/)).toHaveCount(0)
+    await entry(/^Scheduled runs/).click()
+    await expect(help(page)).toContainText("Sidebar › Automations")
     await help(page).getByRole("button", { name: "Open the docs site" }).click()
     expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual([
       "https://vectordev.ai/docs",

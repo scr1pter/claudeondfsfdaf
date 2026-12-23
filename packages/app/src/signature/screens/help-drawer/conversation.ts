@@ -5,7 +5,7 @@ import { batch } from "solid-js"
 import { createStore } from "solid-js/store"
 import { FLAGS, parseCapabilities } from "@/features/background-tasks/engine-capabilities"
 import { askAssistant, ZDR_REFUSAL, type HelpTurn } from "@/features/help/help-assistant"
-import { outcomeOf } from "@/features/zdr/use-zdr"
+import { zdrChange } from "@/features/zdr/use-zdr"
 
 const [conversation, setConversation] = createStore({
   turns: [] as HelpTurn[],
@@ -52,25 +52,18 @@ export async function askHelp(input: {
 
 /**
  * Holds a question while zero data retention is on, or while the engine does not say (`unread`), which counts as on: the
- * assistant is a model no agreement covers. The engine is read at the moment of every question.
- *
- * Only two answers mean an engine that has none to be on: flags that leave it out, and no such route. An empty answer
- * reaches here as `{}` and is no flags; a web server in front of the engine can answer 404 too, so GET /zdr must be
- * missing as well.
+ * assistant is a model no agreement covers. The engine is read at the moment of every question. One from before zero
+ * data retention counts as off only when it reports its other flags: an empty answer reaches here as `{}`, and an error,
+ * a missing route or a page of HTML can come from a web server in front of it.
  */
 export const retentionHold = (engine: VectorClient, unread: string) => async () => {
   const options = () => ({ throwOnError: false as const, signal: AbortSignal.timeout(30_000) })
   const flags = await engine.experimental.capabilities.get(undefined, options()).catch(() => undefined)
-  const missing = flags?.response?.status === 404
-  if (!missing && !(flags?.response?.ok && saysFlags(flags.data))) return unread
-  if (!missing && !parseCapabilities(flags.data).zeroDataRetention) return undefined
-  const zdr = await engine.zdr.get(undefined, options()).catch(() => undefined)
-  if (missing && zdr?.response?.status === 404) return undefined
-  const outcome = zdr && outcomeOf(zdr)
-  if (!outcome || !("status" in outcome)) return unread
-  if (outcome.status.enabled) return ZDR_REFUSAL
-  // Flags that are missing beside a status that is there: something in between answers, so only "on" is believed.
-  return missing ? unread : undefined
+  if (!flags?.response?.ok || !saysFlags(flags.data)) return unread
+  if (!parseCapabilities(flags.data).zeroDataRetention) return undefined
+  const outcome = await zdrChange(() => engine.zdr.get(undefined, options()))
+  if (!("status" in outcome)) return unread
+  return outcome.status.enabled ? ZDR_REFUSAL : undefined
 }
 
 const saysFlags = (data: unknown) =>
