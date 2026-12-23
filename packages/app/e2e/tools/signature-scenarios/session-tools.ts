@@ -13,6 +13,8 @@ import sidebarScenario from "./sidebar"
 type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   /** The three terminals the board draws, with the dev server's in front. */
   terminals?: boolean
+  /** Gets what is typed in a terminal, as the shell would. */
+  shell?: (typed: string) => void
 }
 
 const directory = projects[0]!.directory
@@ -302,7 +304,7 @@ const json = (route: Route, body: unknown) =>
 const reads = (route: Route) =>
   route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
 
-async function terminals(page: Page) {
+async function terminals(page: Page, shell?: (typed: string) => void) {
   const listed = TERMINALS.map((item) => ({
     id: item.id,
     title: item.title,
@@ -329,6 +331,7 @@ async function terminals(page: Page) {
   await page.routeWebSocket(/\/pty\/[^/]+\/connect/, (socket) => {
     const id = new URL(socket.url()).pathname.split("/")[2]
     socket.send(TERMINALS.find((item) => item.id === id)?.output ?? "")
+    socket.onMessage((typed) => shell?.(typed.toString()))
   })
 }
 
@@ -412,7 +415,7 @@ export default function scenario(options: Options = {}): Scenario {
           HITS.filter((hit) => new RegExp(pattern, "i").test(hit.lines.text)),
         )
       })
-      if (options.terminals) await terminals(page)
+      if (options.terminals) await terminals(page, options.shell)
       if (!busy) return
       // The desktop bridge, and only the workspace list the editor polls.
       await page.addInitScript((worker) => {
