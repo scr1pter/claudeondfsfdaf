@@ -1,9 +1,10 @@
 // The frame's persisted stores, created once. <SignatureStores/> is mounted in app.tsx beside SignatureRootAttribute
 // (inside SettingsProvider, above the router), so every route and the frame read the same stores. Before it mounts
 // (fixtures, tests) the hooks fall back to in-memory stores with the defaults.
-import { createEffect, createSignal, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
+import { defaultView, type ViewOptions } from "../sidebar/tree/model"
 import { useSignature } from "../flag"
 import { movePin, pinKey, PINNED_KEY, withPin, withoutPin, type PinnedState } from "./pinned-store"
 import {
@@ -23,10 +24,16 @@ export type AppearanceState = { translucent: boolean }
 export const APPEARANCE_KEY = "shell.appearance"
 export const APPEARANCE_STORAGE_KEY = `vector.global.dat:${APPEARANCE_KEY}`
 
+/** The sidebar tree's own state: one store, so every reader and writer sees the same view options. */
+type TreeState = { view: ViewOptions; host: string; unread: string[]; collapsed: string[] }
+export const TREE_KEY = "shell.tree"
+const emptyTree = (): TreeState => ({ view: defaultView(), host: "", unread: [], collapsed: [] })
+
 type Stores = {
   sidebar: [SidebarState, SetStoreFunction<SidebarState>]
   pinned: [PinnedState, SetStoreFunction<PinnedState>]
   appearance: [AppearanceState, SetStoreFunction<AppearanceState>]
+  tree: [TreeState, SetStoreFunction<TreeState>]
   ready: () => boolean
 }
 
@@ -34,24 +41,34 @@ const fallback: Stores = {
   sidebar: createStore(defaultSidebarState()),
   pinned: createStore<PinnedState>({ keys: [] }),
   appearance: createStore<AppearanceState>({ translucent: true }),
+  tree: createStore(emptyTree()),
   ready: () => true,
 }
 const [current, setCurrent] = createSignal<Stores>()
 const stores = () => current() ?? fallback
+
+/** What the resize handle shows while it is dragged. Never stored: the release does that, once. */
+type SidebarPreview = { mode: SidebarMode; width?: number }
+const [preview, setPreview] = createSignal<SidebarPreview>()
 
 /** Mount once, in app.tsx. Creates the stores, migrates the old width once, and sets html[data-vxs-glass]. */
 export function SignatureStores() {
   const sidebar = persisted(Persist.global(SIDEBAR_KEY), createStore(defaultSidebarState()))
   const pinned = persisted(Persist.global(PINNED_KEY), createStore<PinnedState>({ keys: [] }))
   const appearance = persisted(Persist.global(APPEARANCE_KEY), createStore<AppearanceState>({ translucent: true }))
+  const tree = persisted(Persist.global(TREE_KEY), createStore(emptyTree()))
   const ready = () => sidebar[3]() && pinned[3]() && appearance[3]()
   setCurrent({
     sidebar: [sidebar[0], sidebar[1]],
     pinned: [pinned[0], pinned[1]],
     appearance: [appearance[0], appearance[1]],
+    tree: [tree[0], tree[1]],
     ready,
   })
-  onCleanup(() => setCurrent(undefined))
+  onCleanup(() => {
+    setPreview(undefined)
+    setCurrent(undefined)
+  })
 
   createEffect(() => {
     if (!sidebar[3]() || sidebar[0].carried) return
@@ -77,17 +94,47 @@ export function SignatureStores() {
 
 export function useShellSidebar() {
   const store = () => stores().sidebar[0]
-  const set = (patch: Partial<SidebarState>) => stores().sidebar[1]((state) => ({ ...state, ...patch }))
+  // Any other change (⌘B, the toggle, Settings) ends a drag: what it sets is what shows.
+  const set = (patch: Partial<SidebarState>) =>
+    batch(() => {
+      setPreview(undefined)
+      stores().sidebar[1]((state) => ({ ...state, ...patch }))
+    })
+  const stored = (): SidebarMode => (isSidebarMode(store().mode) ? store().mode : "expanded")
+  // A memo: a drag sets the preview every frame, and what reads only the mode (the command list) must not run again.
+  const mode = createMemo(() => preview()?.mode ?? stored())
+  const width = () => clampSidebarWidth(preview()?.width ?? store().width)
   return {
-    mode: (): SidebarMode => (isSidebarMode(store().mode) ? store().mode : "expanded"),
-    width: () => clampSidebarWidth(store().width),
+    mode,
+    width,
     /** The column the sidebar takes, which is also the stage's left edge. */
-    column: () =>
-      sidebarColumnWidth({ mode: isSidebarMode(store().mode) ? store().mode : "expanded", width: store().width }),
+    column: () => sidebarColumnWidth({ mode: mode(), width: width() }),
     setMode: (mode: SidebarMode) => set(mode === "expanded" ? { mode } : { mode, collapsed: mode }),
     setWidth: (width: number) => set({ width: clampSidebarWidth(width) }),
+    /** What the toggle collapses to: Settings › Appearance, "When the sidebar is hidden". */
+    collapsed: (): "rail" | "hidden" => (store().collapsed === "rail" ? "rail" : "hidden"),
+    /** A sidebar that is collapsed now changes to the choice right away. */
+    setCollapsed: (collapsed: "rail" | "hidden") =>
+      set(stored() === "expanded" ? { collapsed } : { collapsed, mode: collapsed }),
     toggle: () =>
       set(toggledSidebar({ mode: store().mode, collapsed: store().collapsed === "rail" ? "rail" : "hidden" })),
+    /** True from the resize handle's press to its release or cancel. */
+    dragging: () => preview() !== undefined,
+    preview: (next: SidebarPreview) => setPreview(next),
+    cancel: () => setPreview(undefined),
+    /**
+     * Stores what a resize ended on. A full width is kept as the one to open to; a rail or hidden sidebar leaves that
+     * width alone and becomes what the toggle goes back to.
+     */
+    settle: (next: SidebarPreview) => {
+      const from = stored()
+      if (next.mode !== "expanded") return set(next.mode === from ? {} : { mode: next.mode, collapsed: next.mode })
+      set({
+        mode: next.mode,
+        ...(next.width === undefined ? {} : { width: clampSidebarWidth(next.width) }),
+        ...(from === "expanded" ? {} : { collapsed: from }),
+      })
+    },
     ready: () => stores().ready(),
   }
 }
@@ -110,5 +157,18 @@ export function useShellAppearance() {
   return {
     translucent: () => stores().appearance[0].translucent !== false,
     setTranslucent: (value: boolean) => stores().appearance[1]("translucent", value),
+  }
+}
+
+export function useShellTree() {
+  return stores().tree
+}
+
+/** The sidebar's row density: the View menu's, and Settings › Appearance binds to the same one. */
+export function useShellDensity() {
+  const view = () => ({ ...defaultView(), ...stores().tree[0].view })
+  return {
+    density: () => view().density,
+    setDensity: (density: ViewOptions["density"]) => stores().tree[1]("view", { ...view(), density }),
   }
 }

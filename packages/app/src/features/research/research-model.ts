@@ -620,6 +620,8 @@ export type OpenSources = {
   readonly runID?: string
   readonly source?: string
   readonly note?: string
+  /** The Signature shell's pane shows the report itself instead of the sources. */
+  readonly view?: "report"
 }
 
 // Sites as research_plan keeps them: trimmed, lowercased, each once.
