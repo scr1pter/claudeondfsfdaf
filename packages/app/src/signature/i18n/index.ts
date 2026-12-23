@@ -6,6 +6,7 @@ import { panels } from "./panels"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { agents } from "./agents"
 
 export const signature = {
   ...frame,
@@ -15,6 +16,7 @@ export const signature = {
   ...panels,
   ...tree,
   ...research,
+  ...agents,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

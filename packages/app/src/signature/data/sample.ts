@@ -45,6 +45,8 @@ export type SignatureSample = {
       }[]
     }[]
   }
+  /** The Agent Dashboard's cloud computer sessions; `age` is minutes since one started, `progress` 0 to 100. */
+  agents?: { cloud?: { title: string; activity: string; progress: number; age: number }[] }
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
