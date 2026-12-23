@@ -362,7 +362,7 @@ class NativeScenario final {
     UserInputCallbacks callbacks;
     callbacks.physical = [weak](const auto& event, const auto& session, bool takeover) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->physical_input(event, session, takeover); };
     callbacks.stop = [weak](auto by, const auto& session) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->stop_from_physical_input(by, session); };
-    callbacks.detection = [weak](bool alive, auto reason, const auto& session) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->input_detection(alive, reason, session); };
+    callbacks.detection = [weak](bool alive, auto reason, const auto& session, auto detail) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->input_detection(alive, reason, session, detail); };
     callbacks.readiness_changed = [weak](const auto& session) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; if (server) server->foreground_readiness_changed(session); };
     state->detector = std::make_shared<UserInputService>(guardian->tag(), std::move(callbacks));
     Dispatcher::Options options;

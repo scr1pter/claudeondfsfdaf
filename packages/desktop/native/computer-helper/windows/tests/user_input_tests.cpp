@@ -25,13 +25,13 @@ struct TimerQueue {
 };
 struct Fixture {
   uint64_t now=1000;ServerSession session;UserInputListenerStatus listener{true,true,true,1,1};WindowsSurfaceState environment=WindowsSurfaceState::ready;
-  bool start_ok=true,probe_ok=true,backend_closed=false,inline_events=false;uint64_t environment_age=0;
+  bool start_ok=true,probe_ok=true,backend_closed=false,inline_events=false,no_window=false;uint64_t environment_age=0;UserInputLoss moved=UserInputLoss::none;
   size_t starts=0,closes=0,samples=0,wakes=0;
   std::function<void(UserInputSample)> receiver;std::function<void(UserInputHealthReceipt)> health_receiver;
   WorkQueue events,observations;TimerQueue timers{now};std::vector<UserInputHealthChallenge> probes;
   struct Physical{JsonObject document;ServerSession session;bool takeover,locally_halted;};
   struct Stop{std::wstring by;ServerSession session;bool locally_halted;};
-  struct Detection{bool alive;std::wstring reason;ServerSession session;};
+  struct Detection{bool alive;std::wstring reason;ServerSession session;std::wstring detail;};
   std::vector<Physical> physical;std::vector<Stop> stops;std::vector<Detection> detection;
   std::unique_ptr<UserInputService> service;
   explicit Fixture(bool begin=true){
@@ -40,13 +40,13 @@ struct Fixture {
     UserInputBackend backend;
     backend.start=[this](auto callback,auto health){++starts;receiver=std::move(callback);health_receiver=std::move(health);return start_ok;};
     backend.status=[this]{return listener;};
-    backend.environment=[this]{++samples;return UserInputEnvironment{environment,now>=environment_age?now-environment_age:0,listener.context_generation};};
+    backend.environment=[this]{++samples;return UserInputEnvironment{environment,now>=environment_age?now-environment_age:0,listener.context_generation,no_window,moved};};
     backend.health=[this](const UserInputHealthChallenge& request){probes.push_back(request);return probe_ok;};
     backend.close=[this]{if(!backend_closed){backend_closed=true;++closes;}};
     UserInputCallbacks callbacks;
     callbacks.physical=[this](const auto& document,const auto& authority,bool takeover){physical.push_back({document,authority,takeover,!service->foreground_ready(authority)});return true;};
     callbacks.stop=[this](auto by,const auto& authority){stops.push_back({std::wstring(by),authority,!service->foreground_ready(authority)});return true;};
-    callbacks.detection=[this](bool alive,auto reason,const auto& authority){detection.push_back({alive,std::wstring(reason),authority});return true;};
+    callbacks.detection=[this](bool alive,auto reason,const auto& authority,auto detail){detection.push_back({alive,std::wstring(reason),authority,std::wstring(detail)});return true;};
     callbacks.readiness_changed=[this](const auto&){++wakes;};
     service=std::make_unique<UserInputService>(private_marker,std::move(callbacks),std::move(backend),
       [this](auto body){if(inline_events)body();else events.jobs.push_back(std::move(body));},[this](auto ms,auto body){return timers.add(ms,std::move(body));},[this]{return now;},
@@ -69,6 +69,7 @@ struct Fixture {
   void calibrate(){check(service->setup_start(),"user-input.explicit-trusted-setup-start");advance(100);ack();point(0,0);point(2,0);key(VK_LSHIFT,UserInputModifier::shift_left);key(VK_LSHIFT,UserInputModifier::shift_left,UserInputOrigin::hardware,false);
     const auto status=service->setup_status();check(status.state==UserInputSetupState::ready && status.mouse && status.keyboard,"user-input.actual-two-class-gesture-and-typed-health-calibrate");}
   void ready(){ack();point(0,0,1,2,UserInputOrigin::injected);check(service->foreground_ready(session),"user-input.calibration-and-exact-session-health-required");}
+  std::wstring lost()const{const auto fields=user_input_setup_fields(service->setup_status(),true);return fields.HasKey(L"lost")?std::wstring(fields.GetNamedString(L"lost")):L"";}
   bool failed(std::wstring_view reason)const{return std::any_of(detection.begin(),detection.end(),[&](const auto& value){return !value.alive && value.reason==reason;});}
 };}
 
@@ -195,6 +196,29 @@ size_t run_user_input_tests(){
   test([]{Fixture f(false);check(f.service->start(),"user-input.listener-start");f.drain();check(f.service->setup_start(),"user-input.setup-arm");f.advance(100);f.ack();f.point(0,0);f.point(2,0);f.key(VK_SHIFT,UserInputModifier::shift_right);f.key('A');f.key(VK_SHIFT,UserInputModifier::shift_right,UserInputOrigin::hardware,false);check(!f.service->setup_status().keyboard,"user-input.intervening-ordinary-key-invalidates-shift-gesture-without-history");f.key(VK_SHIFT,UserInputModifier::shift_right);f.key(VK_SHIFT,UserInputModifier::shift_right,UserInputOrigin::hardware,false);check(f.service->setup_status().state==UserInputSetupState::ready,"user-input.generic-native-vk-shift-and-actual-side-pair-calibrate");});
   test([]{Fixture f;f.ready();const auto count=f.wakes;f.ack(f.probes.back());check(f.wakes==count && f.service->foreground_ready(f.session),"user-input.duplicate-health-ack-cannot-publish-or-renew-again");f.probe_ok=false;f.advance(2000);check(!f.service->foreground_ready(f.session) && f.service->setup_status().state==UserInputSetupState::unavailable,"user-input.health-queue-refusal-invalidates-calibration-without-retry");});
   test([]{Fixture f;const auto request=f.probes.back();f.now=request.deadline_ms;f.health_receiver(f.receipt(request));check(!f.service->foreground_ready(f.session) && f.service->setup_status().state==UserInputSetupState::unavailable,"user-input.exact-deadline-ack-is-rejected-even-before-timeout-callback");});
+  test([]{
+    using Break=std::function<void(Fixture&)>;
+    const std::array<std::pair<std::wstring_view,Break>,8> cases{{
+      {L"locked_or_prompt",[](Fixture& f){f.environment=WindowsSurfaceState::secure_desktop;f.advance(100);}},
+      {L"elevated_app",[](Fixture& f){f.environment=WindowsSurfaceState::elevated;f.advance(100);}},
+      {L"no_window",[](Fixture& f){f.environment=WindowsSurfaceState::unavailable;f.no_window=true;f.advance(100);}},
+      {L"unknown",[](Fixture& f){f.environment=WindowsSurfaceState::unavailable;f.advance(100);}},
+      {L"device_changed",[](Fixture& f){++f.listener.context_generation;auto value=f.sample(UserInputKind::configuration,UserInputOrigin::unknown);value.loss=UserInputLoss::device_changed;f.emit(value);}},
+      {L"device_changed",[](Fixture& f){++f.listener.context_generation;f.moved=UserInputLoss::device_changed;f.advance(100);}},
+      {L"listener_lost",[](Fixture& f){f.listener.alive=false;f.advance(100);}},
+      {L"check_expired",[](Fixture& f){f.advance(500,false,true);}},
+    }};
+    for(const auto& [name,lose]:cases){Fixture f;f.ready();check(f.lost().empty(),"user-input.a-check-that-counts-reports-no-loss");lose(f);
+      check(!f.service->foreground_ready(f.session) && f.service->setup_status().state==UserInputSetupState::unavailable && f.lost()==name,"user-input.lost-check-names-its-cause");
+      check(!f.detection.empty() && !f.detection.back().alive && f.detection.back().detail==name,"user-input.lost-check-event-carries-its-cause");
+      f.environment=WindowsSurfaceState::elevated;f.listener.alive=true;f.advance(1000);
+      check(f.lost()==name && !f.service->foreground_ready(f.session),"user-input.first-cause-stays-and-restores-nothing");
+      f.environment=WindowsSurfaceState::ready;f.advance(1000);check(f.lost()==name && !f.service->foreground_ready(f.session),"user-input.known-cause-never-renews-the-check");
+      f.no_window=false;f.advance(100);check(f.service->setup_start() && f.lost().empty(),"user-input.new-check-forgets-the-old-cause");}
+  });
+  test([]{Fixture f;f.ready();f.service->setup_reset();f.advance(100);check(f.lost().empty() && !f.detection.empty() && !f.detection.back().alive && f.detection.back().detail.empty(),"user-input.a-requested-reset-names-no-loss");});
+  test([]{const UserInputSetupStatus status{UserInputSetupState::unavailable,false,false,UserInputLoss::no_window};
+    check(user_input_setup_fields(status,false).Size()==3 && user_input_setup_fields(status,true).Size()==4,"user-input.setup-reply-adds-the-loss-only-on-request");});
   if(!failures.empty()){std::string message="user-input.pure-groups-failed";for(const auto label:failures){message+="; ";message+=label;}throw std::runtime_error(message);}
   return groups;
 }

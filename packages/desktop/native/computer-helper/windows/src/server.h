@@ -90,7 +90,7 @@ class Dispatcher final {
   bool closed() const;
   bool physical_input(const JsonObject& event, const ServerSession& expected, bool takeover);
   bool stop_from_physical_input(std::wstring_view by, const ServerSession& expected);
-  bool input_detection(bool alive, std::wstring_view reason, const ServerSession& expected);
+  bool input_detection(bool alive, std::wstring_view reason, const ServerSession& expected, std::wstring_view detail = {});
   void foreground_readiness_changed(const ServerSession& expected);
   void notify_display_change();
 

@@ -631,6 +631,13 @@ size_t run_server_tests() {
     require(event.GetNamedBoolean(L"alive") && !event.HasKey(L"reason") && fixture.releases == releases && fixture.dispatcher->session_snapshot()->observation_epoch == current.observation_epoch, "server.positive-health-is-observation-without-release-or-authority-change");
   });
   test([] {
+    for (const auto detail : {L"", L"device_changed"}) {
+      Fixture fixture; fixture.begin(4); require(fixture.dispatcher->input_detection(false, L"probe_missing", *fixture.dispatcher->session_snapshot(), detail), "server.detection-loss-accepts-a-detail"); fixture.outputs();
+      const auto event = fixture.event(L"input_detection");
+      require(event.GetNamedString(L"reason") == L"probe_missing" && event.GetNamedString(L"detail", L"") == detail && event.HasKey(L"detail") == (*detail != 0), "server.detection-detail-is-optional-and-separate-from-the-reason");
+    }
+  });
+  test([] {
     for (const auto reason : {L"probe_missing", L"elevated_foreground", L"secure_desktop"}) {
       Fixture fixture; fixture.begin(4); const auto expected = *fixture.dispatcher->session_snapshot(); const auto releases = fixture.releases;
       require(fixture.dispatcher->input_detection(false, reason, expected), "server.current-windows-detection-loss-admitted");

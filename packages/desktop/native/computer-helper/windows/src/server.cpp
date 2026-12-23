@@ -730,12 +730,13 @@ bool Dispatcher::stop_from_physical_input(std::wstring_view by, const ServerSess
   state_->cancel_active(L"stopped", L"Physical Stop ended this task."); state_->cancel_queue(true, L"stopped"); state_->changed_session();
   JsonObject fields; fields.Insert(L"by", JsonValue::CreateStringValue(by)); state_->release_input({}, false, event_document(L"stop", fields)); state_->pump(); return true;
 }
-bool Dispatcher::input_detection(bool alive, std::wstring_view reason, const ServerSession& expected) {
+bool Dispatcher::input_detection(bool alive, std::wstring_view reason, const ServerSession& expected, std::wstring_view detail) {
   std::lock_guard lock(state_->mutex);
   if (state_->ended || !state_->session || !state_->matches(expected) || state_->session->mode != L"foreground" ||
       (alive ? !reason.empty() : reason != L"probe_missing" && reason != L"elevated_foreground" && reason != L"secure_desktop")) return false;
   JsonObject fields; fields.Insert(L"alive", JsonValue::CreateBooleanValue(alive));
   if (!alive) fields.Insert(L"reason", JsonValue::CreateStringValue(reason));
+  if (!alive && !detail.empty()) fields.Insert(L"detail", JsonValue::CreateStringValue(detail));
   const auto event = event_document(L"input_detection", fields);
   if (alive) {
     if (!state_->options.native_event_current(event, state_->session)) return false;
