@@ -32,7 +32,8 @@ const FREEZE_CSS = `*,*::before,*::after{animation:none!important;transition:non
 aside.shrink-0[class~="mt-[-6px]"]{display:none!important}`
 
 export type ShotInput = {
-  state: Pick<State, "viewport" | "route" | "scenario" | "scenarioOptions" | "storage" | "settings" | "actions" | "masks">
+  state: Pick<State, "viewport" | "route" | "scenario" | "scenarioOptions" | "storage" | "settings" | "actions" | "masks"> &
+    Partial<Pick<State, "launching">>
   out: string
   baseURL?: string
   /** Default true. False shoots the old shell (the baselines). */
@@ -173,7 +174,8 @@ export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise
         })
         const path = state.route in scenario.paths ? scenario.paths[state.route as keyof Scenario["paths"]] : state.route
         await page.goto(path)
-        await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+        // The launch screen goes when the app is ready.
+        if (!state.launching) await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
         await page.evaluate(() => document.fonts.ready)
         await page.addStyleTag({ content: FREEZE_CSS })
         if (input.wall) await drawWall(page, input.wall, viewport)

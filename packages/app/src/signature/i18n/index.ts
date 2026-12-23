@@ -17,6 +17,7 @@ import { hands } from "./hands"
 import { settingsGeneral } from "./settings-general"
 import { artifacts } from "./artifacts"
 import { commands } from "./commands"
+import { startup } from "./startup"
 
 export const signature = {
   ...frame,
@@ -37,6 +38,7 @@ export const signature = {
   ...newSession,
   ...artifacts,
   ...commands,
+  ...startup,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

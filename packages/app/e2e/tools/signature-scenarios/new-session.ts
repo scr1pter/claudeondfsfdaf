@@ -23,6 +23,8 @@ export type NewSessionOptions = ScenarioOptions & {
   offline?: boolean
   /** The engine has no research agent in vector-codium, so Deep research cannot run there. */
   noResearch?: boolean
+  /** The second server of the startup fixture (127.0.0.1:4097): it refuses, or it never answers. */
+  other?: "down" | "silent"
   /** The open project has a very long name, and five more follow it. */
   long?: boolean
 }
@@ -138,6 +140,11 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         )
       if (options.offline)
         await page.route(/\/global\/health(?:\?|$)/, (route) => (data(route) ? json(route, {}, 503) : route.fallback()))
+      if (options.other) {
+        await page.route(/127\.0\.0\.1:4097\//, (route) => (options.other === "down" ? route.abort() : undefined))
+        // The start check asks for ten seconds and keeps an answer for a moment, so it needs a clock that runs.
+        await page.clock.setSystemTime(new Date(NOW))
+      }
     },
     paths: { ...inner.paths, home: "/", "new-session": options.first ? "/" : `/${base64Encode(directory)}/session` },
   }
