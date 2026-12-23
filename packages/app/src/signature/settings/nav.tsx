@@ -7,11 +7,9 @@ import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-j
 import { usePlatform } from "@/context/platform"
 import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
-import { settingsPages } from "../registry/load.glob"
-import { visibleSettingsPages } from "../registry/settings-pages"
-import { settingsShown } from "./facts"
 import { settingsCounts } from "./page-data"
-import { filterSettingsRows, settingsRail, settingsRow, settingsRows } from "./search-index"
+import { shownSettingsPages, shownSettingsRows } from "./rows"
+import { filterSettingsRows, settingsRail, settingsRow } from "./search-index"
 
 export function SettingsNav(props: { page: string; onPick: (page: string) => void }) {
   const ctx = useFrameContext()
@@ -36,14 +34,8 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
     onCleanup(() => observer.disconnect())
   })
 
-  const pages = createMemo(() => visibleSettingsPages(settingsPages.list(), ctx))
-  const rows = createMemo(() => {
-    // A page nobody has built yet has a row too: shell.tsx opens today's dialog for it.
-    const unbuilt = (id: string) => !settingsPages.get(id) && settingsShown(id)
-    // The boards' sample draws the finished navigation.
-    const there = (id: string) => !!sample() || !!settingsPages.get(id)
-    return settingsRows(pages(), unbuilt, there)
-  })
+  const pages = createMemo(() => shownSettingsPages(ctx))
+  const rows = createMemo(() => shownSettingsRows(ctx))
   const groups = createMemo(() => filterSettingsRows(rows(), pages(), query(), ctx.t))
   const clear = () => {
     setQuery("")
