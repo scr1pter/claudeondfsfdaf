@@ -728,7 +728,10 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
   }
   const firstRequestLimits = new Map<string, number>()
   const tracks = new Map<string, Track>()
-  const reservations = new Map<string, { turn: number; finalize: number }>()
+  // `undecided` is set while a pass has no request out and may be about to give its share back: from the moment its
+  // reply is billed, or its next request refused, until it reserves again, waits for another pass or ends. Only its own
+  // bookkeeping runs in between.
+  const reservations = new Map<string, { turn: number; finalize: number; undecided?: Deferred.Deferred<void> }>()
   const sessionIDs: SessionID[] = []
   const state = {
     spent: 0,
@@ -784,27 +787,54 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     }
   }
 
+  const settleShare = (pass: PassIdentity) => {
+    const reservation = reservations.get(passKey(pass))
+    if (!reservation?.undecided) return
+    Deferred.doneUnsafe(reservation.undecided, Exit.void)
+    reservation.undecided = undefined
+  }
+  const release = (pass: PassIdentity) => {
+    settleShare(pass)
+    reservations.delete(passKey(pass))
+  }
   // Reservations are estimates, not billed spend. Replace this specialist's old reservation in one synchronous
   // operation: parallel specialists must not each spend the same remainder, including a pending finalization.
+  // When only an undecided share stands in the way, the specialist is neither admitted nor refused. It gets what to wait
+  // for and asks again. Until then the share counts in full, so the cap holds as before.
   const reserve = (
     pass: PassIdentity,
     turn: number,
     finalize: number,
     at: Pick<OverCap, "phase" | "site" | "sessionID">,
-  ) => {
+  ): boolean | Effect.Effect<void> => {
     if (!capped) return true
-    const others = [...reservations].reduce(
-      (total, [owner, amount]) => total + (owner === passKey(pass) ? 0 : amount.turn + amount.finalize),
-      0,
-    )
-    if (
-      state.spent + state.uncertain + others + turn + finalize > dollarLimit &&
-      !lift({ pass: pass.name, ...lensField(pass), estimateUsd: turn + finalize, ...at })
-    )
+    const others = [...reservations].flatMap(([owner, amount]) => (owner === passKey(pass) ? [] : [amount]))
+    const sum = (amounts: typeof others) =>
+      amounts.reduce((total, amount) => total + (amount.turn + amount.finalize), 0)
+    const over = state.spent + state.uncertain + sum(others) + turn + finalize - dollarLimit
+    const undecided = others.filter((amount) => amount.undecided)
+    if (over > 0 && sum(undecided) >= over) {
+      // A pass that waits is no longer one to wait for, so two passes never wait for each other.
+      settleShare(pass)
+      return Effect.raceAll(undecided.flatMap((amount) => (amount.undecided ? [Deferred.await(amount.undecided)] : [])))
+    }
+    if (over > 0 && !lift({ pass: pass.name, ...lensField(pass), estimateUsd: turn + finalize, ...at })) {
+      // The refused pass goes on to its finalizer, or ends.
+      const own = reservations.get(passKey(pass))
+      if (own) own.undecided ??= Deferred.makeUnsafe<void>()
       return false
+    }
+    settleShare(pass)
     reservations.set(passKey(pass), { turn, finalize })
     return true
   }
+  const reserveWhenSettled = (...request: Parameters<typeof reserve>): Effect.Effect<boolean> =>
+    Effect.suspend(() => {
+      const reserved = reserve(...request)
+      return typeof reserved === "boolean"
+        ? Effect.succeed(reserved)
+        : reserved.pipe(Effect.andThen(reserveWhenSettled(...request)))
+    })
   const nextCost = (track: Pick<Track, "context" | "cached" | "price" | "cost">) => {
     const cost = track.cost && Session.costAt(track.cost, track.context + NEXT_STEP_SLACK)
     const price = track.price && ((cost && SpendGuard.priceOf(cost)) ?? track.price)
@@ -1052,7 +1082,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           steps: 0,
         } satisfies Asked<T>
       }
-      if (!reserve(spec, firstCost, firstCost, { phase: "turn", site: "pass" })) {
+      if (!(yield* reserveWhenSettled(spec, firstCost, firstCost, { phase: "turn", site: "pass" }))) {
         observe({
           type: "attempt",
           ...observedPass,
@@ -1205,13 +1235,13 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           }
           track.cost = request.model.cost
           const estimate = nextCost(track)
-          if (
-            !reserve(track, estimate, track.finalizing ? 0 : estimate, {
-              phase,
-              site: "attempt",
-              sessionID: session.id,
-            })
-          ) {
+          const reserved = reserve(track, estimate, track.finalizing ? 0 : estimate, {
+            phase,
+            site: "attempt",
+            sessionID: session.id,
+          })
+          if (Effect.isEffect(reserved)) return reserved
+          if (!reserved) {
             track.stop = "budget"
             track.denied = true
             observe({ ...attempt, admitted: false, stop: "budget", estimateUsd: estimate })
@@ -1258,7 +1288,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
                       firstBudgetRefused = true
                       track.stop = "budget"
                       track.denied = true
-                      reservations.delete(passKey(track))
+                      release(track)
                       observe({ ...attempt, admitted: false, stop: "budget", estimateUsd: 0 })
                     },
                   },
@@ -1299,8 +1329,13 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
               }
               track.context = result.complete ? result.context : Math.max(track.context, result.context)
               track.cached = result.complete ? result.cached : 0
+              // A failed attempt is retried or finalized, so it keeps its share.
               if (capped)
-                reservations.set(passKey(track), { turn: 0, finalize: track.finalizing ? 0 : nextCost(track) })
+                reservations.set(passKey(track), {
+                  turn: 0,
+                  finalize: track.finalizing ? 0 : nextCost(track),
+                  ...(result.complete ? { undecided: Deferred.makeUnsafe<void>() } : {}),
+                })
             },
           }
         },
@@ -1360,7 +1395,13 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       // released. The finalizer must still fit beside every other specialist's admitted work.
       if (track.lens && track.attempts >= track.cap)
         return done(undefined, "stopped", track.stop ?? "steps", track.stop ?? "steps")
-      if (!reserve(track, nextCost(track), 0, { phase: "finalize", site: "finalizer", sessionID: session.id })) {
+      if (
+        !(yield* reserveWhenSettled(track, nextCost(track), 0, {
+          phase: "finalize",
+          site: "finalizer",
+          sessionID: session.id,
+        }))
+      ) {
         observe({
           type: "attempt",
           ...observedPass,
@@ -1386,7 +1427,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       const status = track.stop === "timeout" ? "timeout" : track.stop ? "stopped" : "ok"
       return done(finalValue, status, track.stop, track.stop)
     }).pipe(
-      Effect.ensuring(Effect.sync(() => reservations.delete(passKey(spec)))),
+      Effect.ensuring(Effect.sync(() => release(spec))),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterrupts(cause),
         (cause) =>
