@@ -165,6 +165,10 @@ export function notifyScheduledRunFinished(run: Pick<ScheduledAgentRecord, "titl
     deps?.openVector()
   })
   notification.on("failed", () => void notices.delete(notification))
+  // One the person dismissed gets no click. One Windows timed out waits in the Action Center, where it still can.
+  notification.on("close", (event) => {
+    if (event.reason !== "timedOut") notices.delete(notification)
+  })
   notices.set(notification, Date.now())
   notification.show()
 }
