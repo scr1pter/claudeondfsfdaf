@@ -36,7 +36,7 @@ export type SessionContextPanelProps = {
   switching: string | undefined
   onSwitch: (server: string) => void
   /** Where auto-compact runs; left out where the choice cannot be offered. */
-  limit?: { blocked: boolean; saving: boolean; onChange: (limit: number | undefined) => void }
+  limit?: { blocked: boolean; onChange: (limit: number | undefined) => void }
 }
 
 /** What the session's context is made of, and what can be done about it. */
@@ -419,7 +419,7 @@ function Measured(props: SessionContextPanelProps & { info: SessionContext }) {
                 }}
                 value={(option) => String(option.value ?? "default")}
                 label={(option) => option.label}
-                disabled={limit().blocked || limit().saving}
+                disabled={limit().blocked}
                 onSelect={(option) => {
                   if (option && option.value !== props.info.compact.limit) limit().onChange(option.value)
                 }}
