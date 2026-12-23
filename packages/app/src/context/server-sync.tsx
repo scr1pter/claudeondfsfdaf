@@ -11,7 +11,17 @@ import type {
 import { showToast } from "@/utils/toast"
 import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
-import { type Accessor, batch, createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
+import {
+  type Accessor,
+  batch,
+  createEffect,
+  createMemo,
+  createSignal,
+  getOwner,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
@@ -431,8 +441,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const updated = event.type === "session.updated" ? event.properties.info.id : undefined
     // Read before the session store writes the event into the objects the list holds too.
     const wasActive =
-      !!updated &&
-      !!children.children[key]?.[0].session.some((item) => item.id === updated && !item.time.archived)
+      !!updated && !!children.children[key]?.[0].session.some((item) => item.id === updated && !item.time.archived)
 
     session.apply(event)
 

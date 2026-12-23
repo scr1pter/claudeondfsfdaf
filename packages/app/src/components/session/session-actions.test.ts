@@ -32,8 +32,7 @@ describe("session actions", () => {
       { id: "other" },
       { id: "other-busy", parentID: "other" },
     ]
-    const dropped = (...busy: string[]) =>
-      [...archivedTreeIDs(sessions, "root", (id) => busy.includes(id))].sort()
+    const dropped = (...busy: string[]) => [...archivedTreeIDs(sessions, "root", (id) => busy.includes(id))].sort()
     expect(dropped()).toEqual(["between", "busy", "busy-idle", "idle", "root"])
     expect(dropped("busy", "other-busy")).toEqual(["busy-idle", "idle", "root"])
     // The session itself always leaves, also while it works.
