@@ -383,6 +383,7 @@ function desktopComputer(api: ElectronAPI["computer"]): NonNullable<Platform["co
     block: (app) => api.block(app),
     unblock: (key) => api.unblock(key),
     deleteScreenshots: () => api.deleteScreenshots(),
+    appearance: (skin) => (api.appearance ? api.appearance(skin) : Promise.resolve()),
   }
 }
 

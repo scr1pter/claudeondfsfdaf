@@ -239,6 +239,7 @@ const api: ElectronAPI = {
     block: (app) => ipcRenderer.invoke("computer-block", { key: app.key, name: app.name }),
     unblock: (key) => ipcRenderer.invoke("computer-unblock", key),
     deleteScreenshots: () => ipcRenderer.invoke("computer-delete-screenshots"),
+    appearance: (skin) => ipcRenderer.invoke("computer-appearance", skin),
   },
   onComputerOpen: (cb) => {
     const handler = (_: unknown, href: string) => cb(href)
