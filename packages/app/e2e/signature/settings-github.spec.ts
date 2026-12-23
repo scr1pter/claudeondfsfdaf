@@ -237,24 +237,31 @@ test("over an agent's session the launcher starts agents for the session it work
   expect((await created())[0]).toMatchObject({ sourcePath: projects[2]!.directory, parentSessionId: "ses_hands_0" })
 })
 
-test("a page that is not built opens today's dialog at its tab, and Playbooks has its own row", async ({ page }) => {
+test("a page that is not built opens today's dialog at its tab, and one within another selects that one's row", async ({
+  page,
+}) => {
   await open(page)
   const row = (name: string) =>
     page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true })
-  await row("Keyboard shortcuts").click()
+  await row("Repository trust").click()
   const dialog = page.getByRole("dialog")
-  await expect(dialog.getByRole("tab", { name: "Shortcuts" })).toHaveAttribute("aria-selected", "true")
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText(projects[0]!.directory)
   await expect(page).toHaveURL(/\/place\/settings\/github$/)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
   await expect(root(page)).toBeVisible()
-  await row("Agents").press("Enter")
-  await expect(dialog).toBeVisible()
+  await row("Default models").press("Enter")
+  await expect(dialog.getByRole("tab", { name: "Default models" })).toHaveAttribute("aria-selected", "true")
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
-  await row("Playbooks").click()
+  await expect(row("Playbooks")).toHaveCount(0)
+  await page.evaluate(() => {
+    history.pushState(null, "", "/place/settings/playbooks")
+    dispatchEvent(new PopStateEvent("popstate", { state: null }))
+  })
   await expect(root(page).getByRole("heading", { level: 1 })).toHaveText("Subagents and subagent specialists")
-  await expect(row("Playbooks")).toHaveAttribute("aria-current", "page")
+  await expect(row("Agents")).toHaveAttribute("aria-current", "page")
 })
 
 test("flag off: today's dialog over such a draft acts on the draft's repository", async ({ page }) => {

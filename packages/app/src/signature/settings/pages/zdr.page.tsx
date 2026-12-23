@@ -68,8 +68,11 @@ function Zdr() {
   const supported = () => serverSync().capabilities().zeroDataRetention
   const current = () => (supported() ? reader.status() : undefined)
   const pending = () => sending().some((client) => client === reader.client())
-  const setPending = (client: VectorClient, on: boolean) =>
+  const mounted = { now: true, sent: false }
+  const setPending = (client: VectorClient, on: boolean) => {
+    if (on) mounted.sent = true
     setSending((list) => (on ? [...list, client] : list.filter((other) => other !== client)))
+  }
   const error = () => (problem()?.client === reader.client() ? (problem()?.text ?? "") : "")
   const [column, setColumn] = createSignal<HTMLElement>()
   const name = (id: string) => brandProviderName(id, serverSync().data.provider.all.get(id)?.name)
@@ -77,7 +80,6 @@ function Zdr() {
     const status = current()
     return status ? providerRows(status, name) : []
   })
-  const mounted = { now: true }
   const changed = ctx.t("vxs.settings.zdr.changed")
 
   // A question is about the server it was asked on: when the page or that server goes away, so does the question.
@@ -86,8 +88,14 @@ function Zdr() {
     ctx.overlays.close("zdr-agreement")
   }
   createEffect(on([reader.client, supported], closeDialogs, { defer: true }))
-  // A change sent before this page was left and opened again: read what it did.
-  createEffect(on(pending, (now, before) => before && !now && reader.refresh()))
+  // A change sent before this page was left and opened again: read what it did. This page shows the answer to its own.
+  createEffect(
+    on(pending, (now, before) => {
+      if (!before || now) return
+      if (!mounted.sent) reader.refresh()
+      mounted.sent = false
+    }),
+  )
   onCleanup(() => {
     mounted.now = false
     setProblem(undefined)
