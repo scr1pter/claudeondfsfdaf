@@ -10,7 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { getStore, removeStoreFile } from "./store"
-import { PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { readAlongside, reopenedBounds, type AlongsideStore } from "./alongside"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
@@ -133,6 +134,12 @@ export function getPinchZoomEnabled() {
   return getStore().get(PINCH_ZOOM_ENABLED_KEY) === true
 }
 
+/** The size a main window had before it was set beside another app; see alongside.ts. */
+export const alongsideStore: AlongsideStore = {
+  read: () => readAlongside(getStore().get(ALONGSIDE_KEY)),
+  write: (value) => (value ? getStore().set(ALONGSIDE_KEY, value) : getStore().delete(ALONGSIDE_KEY)),
+}
+
 export function getWindowID(win: BrowserWindow) {
   return windowIDs.get(win)
 }
@@ -191,12 +198,17 @@ export function createMainWindow(id: string = randomUUID()) {
     defaultHeight: 800,
   })
 
+  const bounds = reopenedBounds(
+    id,
+    { x: state.x, y: state.y, width: state.width, height: state.height },
+    alongsideStore,
+  )
   const mode = tone()
   const win = new BrowserWindow({
-    x: state.x,
-    y: state.y,
-    width: state.width,
-    height: state.height,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     show: false,
     autoHideMenuBar: true,
     title: "Vector",

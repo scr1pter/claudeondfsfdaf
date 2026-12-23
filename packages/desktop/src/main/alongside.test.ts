@@ -1,0 +1,193 @@
+import { describe, expect, test } from "bun:test"
+import { Computer } from "@vectordevai/schema/computer"
+import { createAlongside, readAlongside, reopenedBounds, type AlongsideSaved } from "./alongside"
+
+const BEFORE = { x: 100, y: 60, width: 1400, height: 900 }
+const DOCKED = { x: 40, y: 60, width: 1180, height: 900 }
+const NOTES = { x: 1010, y: 170, width: 520, height: 600 }
+
+function state(patch: Partial<Computer.ComputerState> = {}): Computer.ComputerState {
+  return {
+    phase: "working",
+    backend: "local-macos",
+    mode: "background",
+    apps: [{ key: "app:macos:com.apple.notes", name: "Notes" }],
+    queue: [],
+    escStops: false,
+    stopChord: "Command+Shift+Escape",
+    lease: 1,
+    reduceMotion: false,
+    ...patch,
+  }
+}
+
+function fixture(patch: Partial<Parameters<typeof createAlongside>[0]> = {}) {
+  const window = { bounds: { ...BEFORE }, normal: true, destroyed: false, moves: 0 }
+  const store: { value?: AlongsideSaved; writes: (AlongsideSaved | undefined)[] } = { writes: [] }
+  const asked: string[] = []
+  const alongside = createAlongside({
+    window: () => ({
+      id: "main",
+      isDestroyed: () => window.destroyed,
+      isNormal: () => window.normal,
+      getBounds: () => ({ ...window.bounds }),
+      setBounds(bounds) {
+        // The record is on disk before the window moves.
+        if (window.moves === 0) expect(store.value).toEqual({ windowID: "main", before: BEFORE, docked: DOCKED })
+        window.moves++
+        window.bounds = { ...bounds }
+      },
+    }),
+    target: async (current) => {
+      asked.push(current.apps.at(-1)!.key)
+      return NOTES
+    },
+    workArea: () => ({ x: 0, y: 25, width: 1600, height: 975 }),
+    skin: () => "signature",
+    saved: {
+      read: () => store.value,
+      write(value) {
+        store.value = value
+        store.writes.push(value)
+      },
+    },
+    ...patch,
+  })
+  return {
+    window,
+    store,
+    asked,
+    alongside,
+    async state(patch: Partial<Computer.ComputerState> = {}) {
+      alongside.state(state(patch))
+      for (let index = 0; index < 5; index++) await Promise.resolve()
+    },
+  }
+}
+
+describe("createAlongside", () => {
+  test("docks once on the first background work, stays through a pause and goes back when the run ends", async () => {
+    for (const phase of ["done", "stopped", "handoff", "ready", "off"] as const) {
+      const f = fixture()
+      await f.state()
+      expect(f.window.bounds).toEqual(DOCKED)
+      await f.state({ step: "Typing in Notes" })
+      await f.state({ phase: "paused", pause: "button" })
+      await f.state({ phase: "asking" })
+      await f.state({ apps: [{ key: "app:macos:com.apple.mail", name: "Mail" }] })
+      expect(f.asked).toHaveLength(1)
+      expect(f.window.bounds).toEqual(DOCKED)
+      await f.state({ phase })
+      expect(f.window.bounds, phase).toEqual(BEFORE)
+      expect(f.store.value).toBeUndefined()
+      // After a handoff the same run goes on, and the window stays where the person has it.
+      await f.state()
+      expect(f.window.moves, phase).toBe(2)
+    }
+  })
+
+  test("a new run docks again", async () => {
+    const f = fixture()
+    await f.state()
+    await f.state({ lease: 2 })
+    expect(f.window.moves).toBe(3)
+    expect(f.window.bounds).toEqual(DOCKED)
+    expect(f.store.value?.before).toEqual(BEFORE)
+  })
+
+  test("never in the foreground, in the classic look, or before an app is in use", async () => {
+    const foreground = fixture()
+    await foreground.state({ mode: "foreground" })
+    const classic = fixture({ skin: () => "classic" })
+    await classic.state()
+    const early = fixture()
+    await early.state({ apps: [] })
+    await early.state({ phase: "waiting" })
+    for (const f of [foreground, classic, early]) expect([f.asked, f.window.moves]).toEqual([[], 0])
+    await early.state()
+    expect(early.window.bounds).toEqual(DOCKED)
+  })
+
+  test("a window the person moved or maximized stays theirs", async () => {
+    const moved = fixture()
+    await moved.state()
+    moved.window.bounds = { ...DOCKED, x: 60 }
+    await moved.state({ phase: "done" })
+    expect(moved.window.bounds).toEqual({ ...DOCKED, x: 60 })
+    expect(moved.store.value).toBeUndefined()
+    const full = fixture()
+    await full.state()
+    full.window.normal = false
+    await full.state({ phase: "done" })
+    expect(full.window.moves).toBe(1)
+  })
+
+  test("a quit puts it back, and a run that ended while the app was looked up moves nothing", async () => {
+    const quit = fixture()
+    await quit.state()
+    quit.alongside.dispose()
+    expect(quit.window.bounds).toEqual(BEFORE)
+    await quit.state({ lease: 9 })
+    expect(quit.window.moves).toBe(2)
+
+    const late = Promise.withResolvers<typeof NOTES>()
+    const ended = fixture({ target: () => late.promise })
+    await ended.state()
+    await ended.state({ phase: "stopped" })
+    late.resolve(NOTES)
+    await ended.state({ phase: "stopped" })
+    expect(ended.window.moves).toBe(0)
+    expect(ended.store.writes).toEqual([])
+  })
+
+  test("a failed lookup leaves the window alone and does not break the run", async () => {
+    const f = fixture({ target: () => Promise.reject(new Error("helper stopped")) })
+    await f.state()
+    await f.state({ phase: "done" })
+    expect(f.window.moves).toBe(0)
+  })
+
+  test("a window closed while docked keeps its record for the next time it opens", async () => {
+    const f = fixture()
+    await f.state()
+    f.window.destroyed = true
+    await f.state({ phase: "done" })
+    expect(f.store.value).toEqual({ windowID: "main", before: BEFORE, docked: DOCKED })
+  })
+})
+
+describe("after a crash or a restart", () => {
+  const store = (value: AlongsideSaved | undefined) => {
+    const held = { value }
+    return { held, read: () => held.value, write: (next: AlongsideSaved | undefined) => void (held.value = next) }
+  }
+  const record = { windowID: "main", before: BEFORE, docked: DOCKED }
+
+  test("a window that closed docked opens at its old size, and the record is used once", () => {
+    const saved = store(record)
+    expect(reopenedBounds("main", DOCKED, saved)).toEqual(BEFORE)
+    expect(saved.held.value).toBeUndefined()
+    expect(reopenedBounds("main", DOCKED, saved)).toEqual(DOCKED)
+  })
+
+  test("a window moved since keeps its place, and another window leaves the record alone", () => {
+    const saved = store(record)
+    expect(reopenedBounds("other", DOCKED, saved)).toEqual(DOCKED)
+    expect(saved.held.value).toEqual(record)
+    expect(reopenedBounds("main", { ...DOCKED, x: 90 }, saved)).toEqual({ ...DOCKED, x: 90 })
+    expect(saved.held.value).toBeUndefined()
+  })
+
+  test("a damaged record counts as none", () => {
+    expect(readAlongside(record)).toEqual(record)
+    for (const value of [
+      undefined,
+      "x",
+      {},
+      { ...record, windowID: 1 },
+      { ...record, before: { ...BEFORE, width: 0 } },
+      { ...record, docked: { ...DOCKED, x: "40" } },
+    ])
+      expect(readAlongside(value)).toBeUndefined()
+  })
+})

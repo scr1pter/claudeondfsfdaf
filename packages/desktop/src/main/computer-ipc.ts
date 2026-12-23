@@ -28,6 +28,7 @@ export type ComputerIpcService = {
   block(app: { key: string; name: string }): Promise<void>
   unblock(key: string): Promise<void>
   deleteScreenshots(): Promise<{ removed: number }>
+  appearance(skin: Computer.Appearance): void
 }
 
 const STATE_CHANNEL = "computer-state-changed"
@@ -117,6 +118,10 @@ export function registerComputerIpc<E>(
   })
   add("computer-unblock", (key: unknown) => current().unblock(text(key, 1024)))
   add("computer-delete-screenshots", () => current().deleteScreenshots())
+  add("computer-appearance", (skin: unknown) => {
+    if (!Schema.is(Computer.Appearance)(skin)) throw new Error("That appearance is unavailable.")
+    return current().appearance(skin)
+  })
 }
 
 type Window = {

@@ -208,6 +208,11 @@ export function MessageTimeline(props: {
   const language = useLanguage()
   const backgroundTasks = useBackgroundTasks()
   const computerState = useComputerState()
+  // Desktop main draws the glow and the banner and does not know which shell is on, so the app tells it.
+  const shell = useSignature()
+  createEffect(
+    () => void computerState?.desktop?.appearance?.(shell() ? "signature" : "classic").catch(() => undefined),
+  )
   // Task parts render as Background tasks chips: one per phase, drawn at its
   // first task part, so the phase's other task parts render nothing. Running,
   // completed and errored calls alike; parts outside the model fall back.
@@ -1378,14 +1383,10 @@ export function MessageTimeline(props: {
                                   <DropdownMenu.Item onSelect={() => void actions.share(id)}>
                                     <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.rename(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => actions.rename(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.remove(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => actions.remove(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
                                 </DropdownMenu.Content>

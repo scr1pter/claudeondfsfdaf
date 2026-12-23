@@ -20,6 +20,7 @@ import { ComputerHelper, HelperUnavailableError } from "./computer-helper"
 import { broadcastComputerState, broadcastScreenshotsRemoved, type ComputerIpcService } from "./computer-ipc"
 import { createComputerNotify, type ComputerNotification, type ComputerNotifyTarget } from "./computer-notify"
 import { createComputerOverlay } from "./computer-overlay"
+import { createAlongside } from "./alongside"
 import { setComputerOverlayControls } from "./computer-overlay-ipc"
 import { createComputerPermissions } from "./computer-permissions"
 import { createComputerPolicy } from "./computer-policy"
@@ -551,6 +552,8 @@ export type ComputerStartupDeps = {
   }
   exclusions(): { vectorPids: readonly number[]; vectorWindowIds: readonly string[] }
   windows(): readonly Window[]
+  /** Vector's own window, for setting it beside the app in use; without it no window ever moves. */
+  alongside?: Pick<Parameters<typeof createAlongside>[0], "window" | "workArea" | "saved">
   trustedUrl(url?: string): boolean
   notification(message: ComputerNotification, onClick: () => void): void
   focused(): boolean
@@ -620,6 +623,7 @@ function limited(
     unblock: (key) => (settings ? settings.unblock(key) : off()),
     // Screenshots taken before Hands became unavailable still follow the schedule, and Delete all still works.
     deleteScreenshots: () => (retention ? retention.deleteAll() : off()),
+    appearance() {},
   }
   return {
     environment: {},
@@ -713,8 +717,10 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     rootOf: (sessionID, directory) =>
       connection.engine ? connection.engine.rootOf(sessionID, directory) : Promise.resolve(undefined),
   })
+  const look: { skin: Computer.Appearance } = { skin: "classic" }
   const overlay = createComputerOverlay({
     platform,
+    skin: () => look.skin,
     ...(deps.overlayPreload ? { preloadPath: deps.overlayPreload } : {}),
   })
   const keepAwake = createComputerKeepAwake({ blocker: deps.displayBlocker })
@@ -812,6 +818,21 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     open: (target) => deps.open(target),
     front: () => deps.front(),
   })
+  const alongside =
+    deps.alongside &&
+    createAlongside({
+      ...deps.alongside,
+      skin: () => look.skin,
+      async target(state) {
+        const key = state.apps.at(-1)?.key
+        const window = (await backend.apps())
+          .find((app) => Computer.appKey(app.identity) === key)
+          ?.windows.find((item) => item.onScreen && !item.minimized)
+        if (!window) return undefined
+        const bounds = platform === "win32" && deps.toDip ? deps.toDip(window.bounds) : window.bounds
+        return { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h }
+      },
+    })
   const mirror = createAskMirror({ controller, holder: (lease) => leases.get(lease) })
 
   function view(): Computer.ComputerState {
@@ -838,6 +859,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     notify.state(state)
     mirror.state(state)
     retention.observe(state)
+    alongside?.state(state)
     changed()
   })
   const power = POWER_EVENTS.map((name) => {
@@ -1172,6 +1194,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       return retention.deleteAll()
     },
+    appearance(skin) {
+      look.skin = skin
+    },
   }
 
   /**
@@ -1288,6 +1313,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       detachOverlayControls()
       connection.abort?.abort()
       unsubscribe()
+      alongside?.dispose()
       for (const off of power) off()
       // Revocation is synchronous; helper and bridge teardown cannot leave a live lease while awaiting I/O.
       executor.close()

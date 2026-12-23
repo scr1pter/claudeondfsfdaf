@@ -61,6 +61,11 @@ const states: BoardStates = {
         actions: [{ do: "wait", selector: '[data-slot="vxs-hands-thumb"]' }],
       },
     },
+    // U43B. Vector set beside the app it works in. The board draws the docked window 1180 wide; a state can't set that
+    // size, so the numbers in build/status/u43b.md come from a shot at 1180 x 900.
+    mode: {
+      alongside: { scenarioOptions: { status: "busy", run: "alongside" } },
+    },
   },
 }
 

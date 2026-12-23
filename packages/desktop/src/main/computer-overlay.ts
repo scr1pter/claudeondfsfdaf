@@ -97,6 +97,8 @@ export function createComputerOverlay(options: {
   preloadPath?: string
   electron?: OverlayElectron
   clock?: OverlayClock
+  /** Read once when a run's overlays open, so a run never changes its look half way. */
+  skin?(): Computer.Appearance
 }) {
   const time = options.clock ?? clock
   const windows = new Map<string, OverlayWindow>()
@@ -104,6 +106,7 @@ export function createComputerOverlay(options: {
   const waits = new Set<() => void>()
   const state: {
     current?: Computer.ComputerState
+    skin: Computer.Appearance
     target?: Rect
     cursor: Cursor
     cursorDisplay?: ComputerOverlayLayout.Display
@@ -119,6 +122,7 @@ export function createComputerOverlay(options: {
     listening: boolean
     dependencies?: OverlayElectron
   } = {
+    skin: "classic",
     cursor: { kind: "hide", visible: false },
     aside: ComputerOverlayLayout.HOME,
     realPointer: false,
@@ -195,7 +199,7 @@ export function createComputerOverlay(options: {
     const current = state.current
     if (!current || record.intentional || record.window.isDestroyed()) return
     if (record.kind === "banner") {
-      const view = ComputerOverlayPage.bannerView(current)
+      const view = ComputerOverlayPage.bannerView(current, state.skin)
       if (view) {
         record.window.webContents.send("computer-overlay-state", view)
         const requestID = current.ask?.requestID
@@ -350,14 +354,12 @@ export function createComputerOverlay(options: {
     }
   }
 
-  function bannerBounds() {
-    return (
-      state.display &&
-      ComputerOverlayLayout.bannerBounds(
-        state.display,
-        ComputerOverlayLayout.BANNER.max,
-        state.aside.aside ? "bottom" : "top",
-      )
+  function bannerBounds(place: "top" | "bottom" = state.aside.aside ? "bottom" : "top") {
+    if (!state.current || !state.display) return undefined
+    return ComputerOverlayLayout.bannerBounds(
+      state.display,
+      ComputerOverlayPage.bannerWidth(state.current, state.skin),
+      place,
     )
   }
 
@@ -397,10 +399,15 @@ export function createComputerOverlay(options: {
     }
     for (const display of displays)
       for (const strip of ComputerOverlayLayout.stripBounds(display))
-        put(`${display.id}:${strip.edge}`, "glow", strip.bounds, ComputerOverlayPage.glowStripPage(strip.edge))
-    put("banner", "banner", bannerBounds()!, ComputerOverlayPage.bannerPage())
+        put(
+          `${display.id}:${strip.edge}`,
+          "glow",
+          strip.bounds,
+          ComputerOverlayPage.glowStripPage(strip.edge, state.skin),
+        )
+    put("banner", "banner", bannerBounds()!, ComputerOverlayPage.bannerPage(state.skin))
     if (windows.has("cursor") || (state.cursor.visible && state.cursor.kind !== "hide" && state.cursorDisplay))
-      put("cursor", "cursor", state.cursorDisplay?.bounds ?? primary.bounds, ComputerOverlayPage.cursorPage())
+      put("cursor", "cursor", state.cursorDisplay?.bounds ?? primary.bounds, ComputerOverlayPage.cursorPage(state.skin))
     await Promise.all([...windows.values()].filter((record) => wanted.has(record.key)).map((record) => record.ready))
     if (epoch !== state.epoch || !state.current) return
     for (const [key, record] of windows)
@@ -473,6 +480,7 @@ export function createComputerOverlay(options: {
       return Promise.resolve()
     }
     if (state.current && state.current.lease !== current.lease) close()
+    if (!state.current) state.skin = options.skin?.() ?? "classic"
     if (state.fadeTimer !== undefined) {
       time.clearTimeout(state.fadeTimer)
       state.fadeTimer = undefined
@@ -484,8 +492,8 @@ export function createComputerOverlay(options: {
   }
 
   function step(point?: ComputerOverlayLayout.Point) {
-    if (!state.current || !state.display) return
-    const home = ComputerOverlayLayout.bannerBounds(state.display, ComputerOverlayLayout.BANNER.max)
+    const home = bannerBounds("top")
+    if (!home) return
     state.aside = ComputerOverlayLayout.stepAside(state.aside, home, point, time.now())
     const bounds = bannerBounds()
     const banner = windows.get("banner")

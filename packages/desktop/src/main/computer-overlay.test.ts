@@ -201,6 +201,7 @@ function fixture(
   count = 1,
   platform: NodeJS.Platform = "darwin",
   preloadPath: string | undefined = "/app/out/preload/computer-overlay.js",
+  skin?: () => Computer.Appearance,
 ) {
   const clock = manualClock()
   const screen = new FakeScreen(Array.from({ length: count }, (_, index) => display(index + 1)))
@@ -230,7 +231,7 @@ function fixture(
       }
     },
   }
-  const overlay = createComputerOverlay({ platform, preloadPath, electron, clock: clock.clock })
+  const overlay = createComputerOverlay({ platform, preloadPath, electron, clock: clock.clock, skin })
   return {
     clock,
     screen,
@@ -742,4 +743,33 @@ describe("computer overlay windows", () => {
     }
     f.overlay.close()
   })
+})
+
+test("a run opens in the look the app chose, keeps it to its end, and the next run takes the new one", async () => {
+  const look: { skin: Computer.Appearance } = { skin: "classic" }
+  const f = fixture(1, "darwin", undefined, () => look.skin)
+  const paused = state({ phase: "paused", pause: "button" })
+  const view = () => f.banner().webContents.messages.at(-1)!.view
+  await f.open()
+  expect(f.banner().url).toBe(ComputerOverlayPage.pageUrl(ComputerOverlayPage.bannerPage()))
+  expect(f.banner().bounds.width).toBe(640)
+  const first = f.banner()
+  look.skin = "signature"
+  await f.finish(f.overlay.update(paused))
+  expect(f.banner()).toBe(first)
+  expect(view()).not.toHaveProperty("hint")
+
+  await f.open(state({ lease: 2 }))
+  expect(f.banner()).not.toBe(first)
+  expect(f.live().map((window) => window.url)).toEqual(
+    [
+      ...(["top", "right", "bottom", "left"] as const).map((edge) =>
+        ComputerOverlayPage.glowStripPage(edge, "signature"),
+      ),
+      ComputerOverlayPage.bannerPage("signature"),
+    ].map(ComputerOverlayPage.pageUrl),
+  )
+  expect(f.banner().bounds).toEqual({ x: 320, y: 32, width: 560, height: 40 })
+  await f.finish(f.overlay.update({ ...paused, lease: 2 }))
+  expect(view()).toMatchObject({ hint: "Resume when you’re done" })
 })
