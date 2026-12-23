@@ -17,7 +17,7 @@ export const importSignins = {
   "vxs.browser.import.noMatch": "No site matches your search.",
   "vxs.browser.import.count": "{{count}} selected",
   "vxs.browser.import.keychain":
-    "macOS may ask for your Mac password so its own tool “security” can open “Chrome Safe Storage”. Vector never sees that password. Choose Allow, not Always Allow: other programs could then open it too.",
+    "macOS may ask for your Mac password so its own tool “security” can open “Chrome Safe Storage”. Vector never sees that password. Choose Allow, not Always Allow, or other programs could open it too.",
   "vxs.browser.import.run": "Import",
   "vxs.browser.import.cancel": "Cancel",
   "vxs.browser.import.running": "Importing",
