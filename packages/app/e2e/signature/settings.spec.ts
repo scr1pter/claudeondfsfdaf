@@ -52,6 +52,21 @@ test("the navigation lists the board's rows, and a row opens its page", async ({
   await expect(root(page).getByRole("heading", { level: 1 })).toHaveText("Keyboard shortcuts")
 })
 
+test("every row works with the keyboard and opens its own page", async ({ page }) => {
+  await open(page, { board: "more", width: 1520 })
+  const rows = await nav(page)
+    .locator("[data-settings-page]")
+    .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.settingsPage!))
+  expect(rows).toHaveLength(22)
+  for (const id of rows) {
+    await nav(page).locator(`[data-settings-page="${id}"]`).focus()
+    await page.keyboard.press(id === "general" ? "Space" : "Enter")
+    await expect(page).toHaveURL(new RegExp(`/place/settings/${id}$`))
+    await expect(nav(page).locator('[aria-current="page"]')).toHaveAttribute("data-settings-page", id)
+    await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
+  }
+})
+
 test("a page without a row selects the row it belongs to", async ({ page }) => {
   await open(page, { settings: "playbooks", board: "more" })
   await expect(row(page, "Agents")).toHaveAttribute("aria-current", "page")
@@ -93,9 +108,7 @@ test("Escape clears a search first, then closes; Close goes back past every Sett
   await expect(page).toHaveURL(session)
 })
 
-test("narrow stages: Default models has the icon rail, other pages below 744 px", async ({
-  page,
-}) => {
+test("narrow stages: Default models has the icon rail, other pages below 744 px", async ({ page }) => {
   await open(page)
   expect(await width(page)).toBe(224)
   await row(page, "Default models").click()

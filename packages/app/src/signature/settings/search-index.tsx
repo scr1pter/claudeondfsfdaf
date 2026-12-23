@@ -244,7 +244,7 @@ export function settingsEntry(id: SettingsPageId) {
 }
 
 /** Names other surfaces use for a page: today's `computer` tab, and the ids on the boards. */
-const aliases: Record<string, SettingsPageId> = {
+const aliases: Record<string, SettingsPageId | undefined> = {
   computer: "hands",
   env: "servers",
   keys: "shortcuts",
