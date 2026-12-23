@@ -204,8 +204,8 @@ class Runtime final {
 struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   struct Registration { uint32_t deadline; bool requires_session; bool mutating; Handler handler; };
   struct Queued { Request request; uint64_t generation; };
-  struct Authority { uint64_t generation; std::optional<ServerSession> session; bool requires_session; bool mutating; };
-  struct Active { Request request; Registration registration; Authority authority; uint64_t token; uint64_t deadline_at; Cancel timer; };
+  struct Authority { uint64_t generation; std::optional<ServerSession> session; bool requires_session; bool mutating; bool acted = false; };
+  struct Active { Request request; Registration registration; Authority authority; uint64_t token; uint64_t deadline_at; Cancel timer; std::shared_ptr<std::atomic<bool>> acted = std::make_shared<std::atomic<bool>>(false); };
   struct Warmup { uint64_t ticket, request_id, generation, deadline_at; std::optional<ServerSession> session; uint32_t attempts = 0; Cancel timer; };
   enum class WarmupStatus { ready, waiting, expired };
   struct Terminal { Request request; std::wstring code, message; uint64_t deadline_at; std::wstring reason = {}; };
@@ -424,7 +424,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
         if (output.authority && (!observed(*output.authority) || output.publication != publication)) {
           const auto id = safe_integer(field(output.document, L"id"));
           // A retired native event is dropped; it must never become an id=0 request response.
-          delivered = !id || (options.send && options.send(response_failure(*id, L"changed", L"The native observation changed before delivery."), {}));
+          delivered = !id || (options.send && options.send(response_failure(*id, L"changed", output.authority->acted ? L"The action was done, but the screen changed before its answer. Look at the screen before trying again." : L"The native observation changed before delivery.", output.authority->acted ? std::wstring_view(L"outcome_unknown") : std::wstring_view{}), {}));
         } else if (output.document.HasKey(L"event") && !options.native_event_current(output.document, output.authority ? output.authority->session : std::optional<ServerSession>{})) delivered = true;
         else delivered = options.send && options.send(output.document, output.image);
       } catch (...) { delivered = false; }
@@ -441,13 +441,18 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     if (outputs.empty()) output_scheduled = false;
     else options.output_execute([weak = weak_from_this()] { if (const auto self = weak.lock()) self->drain_output(); });
   }
-  void cancel_active(std::wstring_view code, std::wstring_view message) {
+  static constexpr std::wstring_view spent_message = L"An earlier action has an unknown result. Computer use must start again before it can act.";
+  static constexpr std::wstring_view maybe_done = L" Part of it may have happened: look at the screen before trying again.";
+  // `known` is the reason that the operation itself gave, when its answer arrived too late to be used.
+  void cancel_active(std::wstring_view code, std::wstring_view text, std::wstring_view known = {}) {
     if (!active) return;
+    const bool acted = active->acted->load(); const std::wstring reason(known.empty() && acted ? std::wstring_view(L"outcome_unknown") : known);
+    const auto message = std::wstring(text) + std::wstring(acted ? maybe_done : std::wstring_view{});
     const auto request = active->request; const bool deferred = active->registration.mutating && (options.prepare_release_all || options.release_all_async);
     if (active->timer) active->timer(); active.reset();
     pending_bytes -= std::min(pending_bytes, request.encoded_bytes);
-    if (deferred) pending_terminals.push_back({request, std::wstring(code), std::wstring(message), cleanup_deadline()});
-    else fail(request, code, message);
+    if (deferred) pending_terminals.push_back({request, std::wstring(code), message, cleanup_deadline(), reason});
+    else fail(request, code, message, reason);
   }
   void cancel_queue(bool only_mutations, std::wstring_view code = L"changed") {
     std::vector<Request> cancelled;
@@ -492,13 +497,13 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
       }
     });
   }
-  void expire(uint64_t selected) {
+  void expire(uint64_t selected, std::wstring_view known = {}) {
     std::lock_guard lock(mutex);
     if (!active || active->token != selected) return;
     cleanup(L"timeout");
     const bool mutating = active->registration.mutating;
     if (mutating) { halted = true; cancel_queue(true, L"stopped"); }
-    cancel_active(L"timeout", L"The native operation timed out."); if (mutating) release_input(); pump();
+    cancel_active(L"timeout", L"The native operation timed out.", known); if (mutating) release_input(); pump();
   }
   bool builtin_request(const Request& request) {
     const auto& args = request.args;
@@ -605,7 +610,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
       pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, code, L"The native operation is not currently available.", unproven ? release_unproven : std::wstring_view{}); pump(); return;
     }
     if (const auto spent = registration.mutating ? options.spent() : std::wstring_view{}; !spent.empty()) {
-      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"unavailable", L"An earlier action has an unknown result. Computer use must start again before it can act.", spent); pump(); return;
+      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"unavailable", spent_message, spent); pump(); return;
     }
     if (registration.mutating && session->revision && (text(field(queued.request.args, L"sessionId"), 256) != session->id || safe_integer(field(queued.request.args, L"phaseRevision")) != session->revision)) {
       pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"changed", L"The computer session phase changed."); pump(); return;
@@ -643,7 +648,14 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
           }
           return;
         }
-        request = self->active->request; handler = self->active->registration.handler; context.session = clone_session(self->active->authority.session); }
+        // An older operation may have ended without an answer after this one was admitted.
+        if (const auto spent = self->active->registration.mutating ? self->options.spent() : std::wstring_view{}; !spent.empty()) {
+          const auto blocked = std::move(self->active->request);
+          if (self->active->timer) self->active->timer(); self->active.reset();
+          self->pending_bytes -= std::min(self->pending_bytes, blocked.encoded_bytes);
+          self->fail(blocked, L"unavailable", spent_message, spent); self->pump(); return;
+        }
+        request = self->active->request; handler = self->active->registration.handler; context.session = clone_session(self->active->authority.session); context.acted = self->active->acted; }
       context.is_current = [weak, selected] { const auto state = weak.lock(); if (!state) return false; std::lock_guard lock(state->mutex); return state->current(selected); };
       context.with_current = [weak, selected](const Task& body) { const auto state = weak.lock(); if (!state) return false; std::lock_guard lock(state->mutex); if (!state->current(selected)) return false; body(); return true; };
       try { handler(request, context, [weak, selected](Result result) { if (const auto state = weak.lock()) state->complete(selected, std::move(result)); }); }
@@ -653,10 +665,12 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   void complete(uint64_t selected, Result result) {
     std::lock_guard lock(mutex);
     if (!active || active->token != selected) return;
-    if (options.now() >= active->deadline_at) { expire(selected); return; }
-    if (!current(selected)) { const bool mutating = active->registration.mutating; cancel_active(L"changed", L"The computer session changed during the operation."); if (mutating) release_input(); pump(); return; }
+    if (const auto failure = std::get_if<Failure>(&result); failure && failure->reason.empty() && active->acted->load()) { failure->reason = L"outcome_unknown"; failure->message += maybe_done; }
+    const auto late = std::get_if<Failure>(&result); const std::wstring known = late ? late->reason : std::wstring{};
+    if (options.now() >= active->deadline_at) { expire(selected, known); return; }
+    if (!current(selected)) { const bool mutating = active->registration.mutating; cancel_active(L"changed", L"The computer session changed during the operation.", known); if (mutating) release_input(); pump(); return; }
     const auto request = active->request;
-    const auto authority = active->authority;
+    auto authority = active->authority; authority.acted = active->acted->load();
     if (active->timer) active->timer(); active.reset(); pending_bytes -= std::min(pending_bytes, request.encoded_bytes);
     if (const auto failure = std::get_if<Failure>(&result)) {
       cleanup(L"error");

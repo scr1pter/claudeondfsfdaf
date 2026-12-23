@@ -633,6 +633,33 @@ size_t run_server_tests() {
     require(event.GetNamedBoolean(L"alive") && !event.HasKey(L"reason") && fixture.releases == releases && fixture.dispatcher->session_snapshot()->observation_epoch == current.observation_epoch, "server.positive-health-is-observation-without-release-or-authority-change");
   });
   test([] {
+    // Whatever ends an operation that already acted, its answer says so. One that did nothing stays a plain refusal.
+    for (const bool acted : {true, false}) for (const int end : {0, 1, 2, 3, 4, 5}) {
+      Fixture fixture; OperationContext context; Dispatcher::Completion done;
+      fixture.dispatcher->register_handler(L"input.click", 1000, true, true, [&](const auto&, const auto& value, auto finish) { context = value; done = finish; });
+      fixture.begin(); fixture.receive(2, L"input.click"); fixture.drain(); context.acted->store(acted);
+      if (end == 0) require(fixture.dispatcher->stop_from_physical_input(L"chord", *fixture.dispatcher->session_snapshot()), "server.acted-stop");
+      if (end == 1) fixture.advance(1000);
+      if (end == 2) fixture.receive(3, L"cancel");
+      if (end == 3) { fixture.ready = false; done(Reply{}); }
+      if (end == 4) done(Failure{L"failed", L"fixture"});
+      if (end == 5) { done(Reply{}); fixture.receive(3, L"session.end"); }
+      fixture.drain(); const auto reply = fixture.reply(2);
+      require(!reply.GetNamedBoolean(L"ok") && reply.HasKey(L"reason") == acted && (!acted || reply.GetNamedString(L"reason") == L"outcome_unknown") && !reply.HasKey(L"restart"), "server.ended-operation-says-what-it-did");
+    }
+    // An answer that arrives too late still names its reason.
+    Fixture fixture; Dispatcher::Completion done;
+    fixture.dispatcher->register_handler(L"ui.perform", 1000, true, true, [&](const auto&, const auto&, auto finish) { done = finish; });
+    fixture.begin(); fixture.receive(2, L"ui.perform"); fixture.drain(); fixture.ready = false; done(Failure{L"changed", L"fixture", L"action_unconfirmed"}); fixture.drain();
+    require(fixture.reply(2).GetNamedString(L"reason") == L"action_unconfirmed" && fixture.reply(2).GetNamedBoolean(L"restart"), "server.late-answer-keeps-its-reason");
+  });
+  test([] {
+    // An operation admitted before the helper was spent must not start after it.
+    Fixture fixture; size_t acted = 0; fixture.dispatcher->register_handler(L"input.click", 1000, true, true, [&](const auto&, const auto&, auto done) { ++acted; done(Reply{}); });
+    fixture.begin(); fixture.receive(2, L"input.click"); fixture.spent = L"action_unconfirmed"; fixture.drain();
+    require(acted == 0 && fixture.code(2, L"unavailable") && fixture.reply(2).GetNamedString(L"reason") == L"action_unconfirmed", "server.admitted-operation-does-not-start-when-spent");
+  });
+  test([] {
     // After an action that nobody can account for, no later request, release or session lets this helper act again.
     Fixture fixture; size_t acted = 0, looked = 0;
     for (const auto op : {L"input.click", L"ui.perform", L"app.activate"}) fixture.dispatcher->register_handler(op, 1000, true, true, [&](const auto&, const auto&, auto done) { ++acted; done(Reply{}); });

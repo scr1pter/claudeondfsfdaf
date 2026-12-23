@@ -345,7 +345,7 @@ void AccessibilityService::mutate(const JsonObject& args, const OperationContext
           if(!backend_.mutation_current)failure(L"changed");
           const auto metadata_gate=[valid=backend_.mutation_current,session] {return valid(session);};
           require_uia_mutation_gate(metadata_gate);
-          attempted = true;
+          attempted = true; context.acted->store(true);
           accepted = backend_.uia.commit(prepared.native, prepared.facts.name, setting ? std::wstring_view{} : std::wstring_view(*payload), setting ? std::optional<std::wstring>(*payload) : std::nullopt,metadata_gate);
         } else {
           // Explicit injected backends run the same fresh-fact fence synchronously. Production uses
@@ -355,11 +355,11 @@ void AccessibilityService::mutate(const JsonObject& args, const OperationContext
           WindowsSessionPolicy(session).require(window, operation, live.native.security.password);
           if (live.native.security.password) failure(L"secure_field");
           current(context);if(backend_.mutation_current && !backend_.mutation_current(session))failure(L"changed");
-          attempted = true;
+          attempted = true; context.acted->store(true);
           accepted = setting ? backend_.uia.set_value(record.element, *payload) : backend_.uia.perform(record.element, *payload);
         }
       }, prepared.native.security.password);
-      if (!attempted) failure(L"changed"); current(context);
+      context.acted->store(accepted); if (!attempted) failure(L"changed"); current(context);
       const auto actual_window = backend_.windows.observe(window.hwnd);
       if (!same_windows_window(actual_window, window) || !backend_.windows.current(actual_window)) failure(L"changed");
       if (!setting) {
@@ -376,6 +376,7 @@ void AccessibilityService::mutate(const JsonObject& args, const OperationContext
       if (!took && *value != *original) failure(L"changed");
       JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(took)); return Reply{fields, {}};
     } catch (const Failure& error) {
+      if (!accepted && error.reason.empty()) context.acted->store(false);
       // The app accepted the action, so a later refusal must not read as if nothing had happened.
       if (!accepted || !error.reason.empty()) throw;
       throw Failure{L"changed", L"The accessibility action was accepted, but its effect could not be checked. Look at the screen before trying again.", L"outcome_unknown"};

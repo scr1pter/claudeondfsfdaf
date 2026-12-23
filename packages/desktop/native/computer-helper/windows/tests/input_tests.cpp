@@ -226,7 +226,7 @@ struct Fixture {
     backend.post_batch = [this](auto posted,const std::function<bool()>& current) {
       check(inside, "input.native-batch-only-inside-current-authority");
       if(during_native_preparation)during_native_preparation();
-      if(!current || !current())throw Failure{L"changed",L"Synthetic native input authority changed."};
+      if(!current || !current())throw InputPrePostRefusal{Failure{L"changed",L"Synthetic native input authority changed."}};
       batches.emplace_back(posted.begin(), posted.end());
       size_t accepted = batch_result == InputPostResult::accepted ? posted.size() : (reflect_uncertain ? 1U : 0U);
       for (size_t index = 0; index < accepted; ++index) { events.push_back(posted[index]); guardian->event(posted[index]); }
@@ -1053,6 +1053,11 @@ size_t run_input_tests() {
     // The guardian starts with the first input. Until then it is not lost, and nothing may be refused for it.
     Fixture fresh; check(!fresh.guardian->alive() && !fresh.service->spent(), "input.unstarted-guardian-is-not-a-lost-one"); success(fresh.take(L"input.click")); check(!fresh.service->spent(), "input.finished-click-spends-nothing");
     Fixture gone; gone.guardian->ready_result = false; failure(gone.take(L"input.click"), L"unavailable"); check(gone.service->spent(), "input.lost-guardian-is-final");
+    // Text that was refused before the native call was never typed: it names no unknown result and ends nothing.
+    Fixture untyped; untyped.during_native_preparation = [&] { untyped.live = false; }; failure(untyped.take(L"input.type"), L"changed");
+    check(untyped.batches.empty() && reason(*untyped.result).empty() && !untyped.service->spent() && !untyped.guardian->ledger.pending(), "input.refused-text-is-not-final");
+    Fixture still; int posts = 0; still.during_native_preparation = [&] { if (++posts == 2) still.live = false; }; failure(still.take(L"input.scroll"), L"changed");
+    check(reason(*still.result).empty(), "input.refused-scroll-did-nothing");
     // Nothing was pressed here, so nothing says that it was.
     Fixture none; none.post_result = InputPostResult::not_posted; failure(none.take(L"input.key"), L"failed"); check(reason(*none.result).empty() && !none.service->spent(), "input.refused-post-did-nothing");
     Fixture before; before.point_current = false; before.send(L"input.click"); check(before.result && std::holds_alternative<Failure>(*before.result) && reason(*before.result).empty() && before.events.empty(), "input.refused-click-did-nothing");

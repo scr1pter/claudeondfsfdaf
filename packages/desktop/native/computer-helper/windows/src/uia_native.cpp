@@ -858,10 +858,11 @@ struct RecoveringUia {
     if (lost(used)) unknown_result();
     unavailable();
   }
+  // An answer of false means that the app was never asked to do anything.
   template<class Body> bool act(bool refusal_proves_nothing_happened, Body body) {
     const auto used = begin_question(); if (!alive(*used)) unavailable();
     const auto unknown = [&] { std::lock_guard lock(mutex); acted = true; if (!alive(*used)) unconfirmed = true; return unconfirmed; };
-    try { const bool result = body(*used); (void)unknown(); return result; }
+    try { const bool result = body(*used); if (result || !alive(*used)) (void)unknown(); return result; }
     catch (const Failure& failure) { if (refusal_proves_nothing_happened && failure.code == L"no_ui_tree") throw; if (unknown()) unknown_result(); throw; }
     catch (...) { if (unknown()) unknown_result(); throw; }
   }

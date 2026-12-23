@@ -1,5 +1,6 @@
 #pragma once
 #include "protocol.h"
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -29,6 +30,9 @@ struct OperationContext {
   std::function<bool()> is_current;
   // Every actual mutation must execute inside this short authority fence.
   std::function<bool(const std::function<void()>&)> with_current;
+  // Set while this operation has clicked, typed or acted, or may have. Whatever ends the operation, its answer then
+  // says so. Moving the pointer alone does not count.
+  std::shared_ptr<std::atomic<bool>> acted = std::make_shared<std::atomic<bool>>(false);
 };
 
 class Dispatcher final {

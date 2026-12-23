@@ -146,8 +146,6 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
     std::optional<InputNativeChord> chord; std::optional<std::vector<InputMenuShortcut>> menus; std::wstring layout;
     std::vector<OwnedTicket> tickets;
     std::atomic<bool> expired{false}, finished{false}, timer_armed{false}, full_chord{false}, cleanup_started{false}, release_proven{false};
-    // Something was pressed, typed, scrolled or dragged, or may have been. Moving the pointer alone does not count.
-    std::atomic<bool> acted{false};
     InputService::Cancel cancel, cancel_inspection; uint64_t started=0; std::atomic<uint64_t> hold_started_ms{0};
     Flight(InputRequest value, ServerSession snapshot, OperationContext current, Dispatcher::Completion completion)
       : request(std::move(value)),session(std::move(snapshot)),context(std::move(current)),done(std::move(completion)) {}
@@ -196,7 +194,7 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
   }
   void finish(const std::shared_ptr<Flight>& flight, Dispatcher::Result result) {
     if (flight->finished.exchange(true)) return;
-    if (const auto refused=std::get_if<Failure>(&result); refused && flight->acted.load()) {
+    if (const auto refused=std::get_if<Failure>(&result); refused && flight->context.acted->load()) {
       refused->message+=L" Part of it may have happened: look at the screen before trying again.";
       if (refused->reason.empty()) refused->reason=L"outcome_unknown";
     }
@@ -443,13 +441,13 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
     try { commit(flight,point,[&] {
       (void)journal.press(flight->lease,ticket.id,ticket.ticket.release,[&] {
         arm(flight); const auto kind=ticket.ticket.release.kind==InputReleaseKind::mouse_button?InputEventKind::button_down:InputEventKind::key_down;
-        attempted(flight,ticket); outcome=InputPostResult::uncertain;const bool before=flight->acted.exchange(true);
+        attempted(flight,ticket); outcome=InputPostResult::uncertain;const bool before=flight->context.acted->exchange(true);
         try { outcome=backend.post({kind,point?point->point:POINT{},ticket.ticket.release,0,0,backend.tag},flight->context.is_current); }
         catch (const InputPrePostRefusal& error) {
           if (error.code!=L"changed" && error.code!=L"elevated" && error.code!=L"secure_desktop" && error.code!=L"unavailable") throw;
           refusal=static_cast<const Failure&>(error); outcome=InputPostResult::not_posted;
         }
-        if (outcome==InputPostResult::not_posted) { attempted(flight,ticket,false); flight->acted.store(before); }
+        if (outcome==InputPostResult::not_posted) { attempted(flight,ticket,false); flight->context.acted->store(before); }
         return outcome;
       });
     }); } catch (...) { if (refusal) retire_refused(); if (outcome==InputPostResult::uncertain) { std::lock_guard lock(mutex); faulted=true; } throw; }
@@ -472,9 +470,10 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
   }
   void event(const std::shared_ptr<Flight>& flight,const WindowsPointOwner& point,InputPostedEvent event) {
     event.tag=backend.tag; commit(flight,point,[&] { journal.post(flight->lease,[&] {
-      const bool scroll=event.kind==InputEventKind::scroll; const bool before=scroll?flight->acted.exchange(true):flight->acted.load();
-      const auto outcome=backend.post(event,flight->context.is_current);
-      if (scroll && outcome==InputPostResult::not_posted) flight->acted.store(before); return outcome;
+      const bool scroll=event.kind==InputEventKind::scroll; const bool before=scroll?flight->context.acted->exchange(true):flight->context.acted->load();
+      InputPostResult outcome;
+      try { outcome=backend.post(event,flight->context.is_current); } catch (const InputPrePostRefusal&) { flight->context.acted->store(before); throw; }
+      if (scroll && outcome==InputPostResult::not_posted) flight->context.acted->store(before); return outcome;
     }); });
   }
   void run_pointer(const std::shared_ptr<Flight>& flight) {
@@ -509,15 +508,20 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
           std::vector<OwnedTicket> tickets; std::vector<InputPostedEvent> events;
           for (size_t unit=0;unit<count;++unit) { const InputRelease release{InputReleaseKind::unicode_key,VK_PACKET,static_cast<WORD>(chunk[index+unit]),false,0}; tickets.push_back(reserve(flight,release)); events.push_back({InputEventKind::unicode_down,{},release,0,0,backend.tag}); events.push_back({InputEventKind::unicode_up,{},release,0,0,backend.tag}); }
           if (!flight->prepared || !observations.fresh(*flight->prepared,20)) (void)keyboard(flight,false);
-          InputPostResult outcome=InputPostResult::not_posted;
+          InputPostResult outcome=InputPostResult::not_posted; std::optional<Failure> refusal;
           try { commit(flight,{},[&] { journal.post(flight->lease,[&] {
             for (const auto& ticket:tickets) attempted(flight,ticket);
-            const bool before=flight->acted.exchange(true);
-            outcome=InputPostResult::uncertain; outcome=backend.post_batch(events,flight->context.is_current);
-            if (outcome==InputPostResult::not_posted) flight->acted.store(before);
+            const bool before=flight->context.acted->exchange(true);
+            outcome=InputPostResult::uncertain;
+            // A refusal before the only native call proves that nothing was typed, so it must not end input for good.
+            try { outcome=backend.post_batch(events,flight->context.is_current); }
+            catch (const InputPrePostRefusal& error) { refusal=error; outcome=InputPostResult::not_posted; }
+            if (outcome==InputPostResult::not_posted) flight->context.acted->store(before);
             if (outcome==InputPostResult::not_posted) for (const auto& ticket:tickets) attempted(flight,ticket,false);
             return outcome;
-          }); }); } catch (...) { if (outcome==InputPostResult::uncertain) { std::lock_guard lock(mutex); faulted=true; } throw; }
+          }); }); } catch (...) { if (outcome==InputPostResult::uncertain) { std::lock_guard lock(mutex); faulted=true; } if (!refusal) throw; }
+          for (const auto& ticket:tickets) if (refusal) backend.guardian->retire(ticket.ticket,true);
+          if (refusal) throw *refusal;
           for (const auto& ticket:tickets) {
             if (outcome!=InputPostResult::accepted) { backend.guardian->retire(ticket.ticket,outcome==InputPostResult::not_posted); if (outcome==InputPostResult::uncertain) { std::lock_guard lock(mutex); faulted=true; } failed(); }
             if (!backend.guardian->observed(ticket.ticket,true,50)) late_receipt(flight);
