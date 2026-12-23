@@ -1,0 +1,129 @@
+// The Signature model picker's two surfaces (Models board, U24). The popover is what every model chip and field opens
+// (ModelSelectorPopoverV2 draws it while the Signature shell is on); the dialog is for "Choose model" where no model
+// chip is on the page. body.tsx draws the inside of both.
+
+import { Dialog } from "@kobalte/core/dialog"
+import { Popover } from "@kobalte/core/popover"
+import { VxsPopover, VxsPopoverContent } from "@vectordevai/ui/signature/recipes/popover"
+import { useDialog } from "@vectordevai/ui/context/dialog"
+import { createSignal, type ComponentProps } from "solid-js"
+import type { ModelSelectorModelState, ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
+import { useCommand } from "@/context/command"
+import { useLanguage } from "@/context/language"
+import { useLocal } from "@/context/local"
+import { ModelPickerBody } from "./body"
+
+const WIDTH = 360
+
+// In the composer the picker stands above the box, over the chip's left edge: the board leaves 8 px between them.
+const BOX = '[data-vxs-composer="box"]'
+const ROW = '[data-component="vxs-chip-row"]'
+
+function composerBox(trigger: HTMLElement | undefined) {
+  return trigger?.closest(ROW)?.parentElement?.querySelector<HTMLElement>(BOX) ?? undefined
+}
+
+export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorPopoverV2>) {
+  const model = props.model ?? useLocal().model
+  const language = useLanguage()
+  const command = useCommand()
+  const [own, setOwn] = createSignal(false)
+  const [trigger, setTrigger] = createSignal<HTMLElement>()
+  // Kobalte places a popover on whole pixels; the chip can start between two, and the picker's edge follows the chip's.
+  const [nudge, setNudge] = createSignal(0)
+  const open = () => props.open ?? own()
+  // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
+  const after: { run?: () => void } = {}
+  const change = (value: boolean) => {
+    if (value) after.run = undefined
+    setOwn(value)
+    props.onOpenChange?.(value)
+  }
+  const leave = (run: () => void) => {
+    after.run = run
+    change(false)
+  }
+  // The composer's chip is the one that "Choose model" opens: its host holds the open state.
+  const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
+  return (
+    <VxsPopover
+      open={open()}
+      onOpenChange={change}
+      placement={chip() ? "top-start" : (props.placement ?? "top-start")}
+      gutter={chip() ? 8 : 6}
+      overflowPadding={8}
+      getAnchorRect={(anchor) => {
+        const from = anchor?.getBoundingClientRect()
+        if (!from) return undefined
+        const box = chip() ? composerBox(anchor)?.getBoundingClientRect() : undefined
+        const top = Math.min(from.top, box?.top ?? from.top)
+        setNudge(chip() ? from.left - Math.round(from.left) : 0)
+        return { x: from.left, y: top, width: from.width, height: from.bottom - top }
+      }}
+    >
+      <Popover.Trigger
+        as={props.triggerAs ?? "div"}
+        {...props.triggerProps}
+        ref={setTrigger}
+        onKeyDown={(event: KeyboardEvent) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+          event.preventDefault()
+          change(true)
+        }}
+      >
+        {props.children}
+      </Popover.Trigger>
+      <Popover.Portal mount={props.portalMount}>
+        <VxsPopoverContent
+          portal={false}
+          data-vxs-picker="popover"
+          width={WIDTH}
+          aria-label={language.t("vxs.models.title")}
+          style={{ "margin-left": `${nudge()}px`, "z-index": props.overlayZIndex }}
+          onCloseAutoFocus={(event: Event) => {
+            const run = after.run
+            if (!run) return
+            after.run = undefined
+            event.preventDefault()
+            requestAnimationFrame(run)
+          }}
+        >
+          <ModelPickerBody
+            model={model}
+            provider={props.provider}
+            fixed={props.fixedCatalog}
+            keys={chip() ? command.keybind("model.choose") : undefined}
+            leave={leave}
+            onEscape={() => (props.onClose ? leave(props.onClose) : change(false))}
+            onPicked={() => props.onClose?.()}
+          />
+        </VxsPopoverContent>
+      </Popover.Portal>
+    </VxsPopover>
+  )
+}
+
+/** "Choose model" where no model chip is on the page to open its popover. */
+export function SignatureModelDialog(props: { provider?: string; model?: ModelSelectorModelState }) {
+  const model = props.model ?? useLocal().model
+  const language = useLanguage()
+  const dialog = useDialog()
+  return (
+    <Dialog.Content
+      data-vxs="popover"
+      data-vxs-picker="dialog"
+      style={{ width: `${WIDTH}px` }}
+      aria-label={language.t("vxs.models.title")}
+    >
+      <ModelPickerBody
+        model={model}
+        provider={props.provider}
+        leave={(next) => {
+          dialog.close()
+          next()
+        }}
+        onEscape={() => dialog.close()}
+      />
+    </Dialog.Content>
+  )
+}
