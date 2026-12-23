@@ -128,6 +128,17 @@ const api: ElectronAPI = {
     liveView: (input) => ipcRenderer.invoke("hosted-live-view", input),
     files: (input) => ipcRenderer.invoke("hosted-files", input),
     open: (input) => ipcRenderer.invoke("hosted-open", input),
+    pane: {
+      open: (input) => ipcRenderer.invoke("hosted-pane-open", input),
+      place: (input) => ipcRenderer.send("hosted-pane-place", input),
+      focus: (id) => ipcRenderer.send("hosted-pane-focus", id),
+      close: (id) => ipcRenderer.send("hosted-pane-close", id),
+      onChange: (callback) => {
+        const handler = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state)
+        ipcRenderer.on("hosted-pane-changed", handler)
+        return () => ipcRenderer.removeListener("hosted-pane-changed", handler)
+      },
+    },
   },
   askHelpAssistant: (input) => ipcRenderer.invoke("help-assistant-ask", input),
   agentTeams: {
