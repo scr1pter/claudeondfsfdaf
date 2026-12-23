@@ -187,6 +187,13 @@ test("flag on: after a press on a caption the keys still drive the picker", asyn
   await page.keyboard.press("ArrowDown")
   expect(await active(picker)).not.toBe(before)
   await expect(searchOf(picker)).toBeFocused()
+  // Enter works from the search alone, so nothing is highlighted while the focus is elsewhere.
+  const list = picker.locator('[data-slot="picker"]')
+  await expect(list).toHaveAttribute("data-nav", "key")
+  await caption.click()
+  await expect(list).toHaveAttribute("data-nav", "rest")
+  await searchOf(picker).focus()
+  await expect(list).toHaveAttribute("data-nav", "key")
   await caption.click()
   await page.keyboard.type("luna")
   await expect(searchOf(picker)).toHaveValue("luna")

@@ -345,7 +345,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   // reached stays.
   const onMouseLeave = () => {
     if (nav() !== "pointer") return
-    setNav(searching() ? "key" : "rest")
+    setNav(searching() && document.activeElement === refs.search ? "key" : "rest")
     setPicked("")
   }
   // A press on a row or a button leaves the focus in the search, so typing and the arrow keys still drive the list.
@@ -359,8 +359,6 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     // Bound to the element itself: Solid's own handlers run at the document, after the app's shortcuts could have.
     surface.addEventListener("keydown", onKeyDown)
     root.addEventListener("mousedown", onMouseDown)
-    // The dialog can be open, with the focus on itself, before its inside is there.
-    if (document.activeElement === surface) refs.search?.focus()
     onCleanup(() => {
       surface.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("mousedown", onMouseDown)
@@ -483,6 +481,9 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
           placeholder={language.t("vxs.models.search")}
           value={search()}
           onInput={(event) => setSearch(event.currentTarget.value)}
+          // Enter only works from here, so the row it would take is only highlighted while the focus is here.
+          onFocus={() => setNav(picked() || searching() ? "key" : "rest")}
+          onBlur={() => nav() === "key" && setNav("rest")}
         />
         <Show when={props.keys}>
           <span data-slot="keys" aria-hidden="true">
