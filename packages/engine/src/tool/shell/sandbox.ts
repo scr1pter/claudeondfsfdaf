@@ -15,6 +15,7 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
 import { OpenFolders } from "@vectordevai/core/open-folders"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
 import { lazy } from "@/util/lazy"
@@ -469,6 +470,24 @@ function namedOnPath() {
     .filter((folder) => path.isAbsolute(folder))
     .map((folder) => path.join(folder, "bwrap"))
     .filter((file) => which("bwrap", { PATH: path.dirname(file) }) === file)
+}
+
+/** Whether Vector Local is on with Web access None, which it also is while the policy is still being resolved. */
+export function webNone() {
+  const policy = Egress.policy()
+  return policy.enabled && policy.web === "none"
+}
+
+/**
+ * The sandbox Vector Local requires for a command: Web access None's, or its own while it is on and this computer has
+ * one (localSandbox), which keeps the command from writing what decides Vector Local. Undefined where none is required.
+ * The bubblewrap probed here is the one wrap takes for this command, never one in a folder it may write.
+ */
+export function vectorLocal(input: Omit<CommandInput, "allowNetwork">, trusted = rootOnly): Offline | undefined {
+  if (webNone()) return offline(input)
+  return localSandbox(process.platform, trusted, writableFolders(input)) && !ProcessIsolation.required()
+    ? local(input, trusted)
+    : undefined
 }
 
 /**

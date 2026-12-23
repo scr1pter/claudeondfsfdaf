@@ -129,6 +129,7 @@ import { reviewMemoryHandlers } from "./handlers/review-memory"
 import { teamsHandlers } from "./handlers/teams"
 import { Teams } from "@vectordevai/core/teams"
 import { VectorTeams } from "@/teams"
+import { EngineLocalShell } from "@/tool/shell/local-shell"
 import { fileHandlers } from "./handlers/file"
 import { globalHandlers } from "./handlers/global"
 import { instanceHandlers } from "./handlers/instance"
@@ -148,6 +149,7 @@ import { sessionHandlers } from "./handlers/session"
 import { syncHandlers } from "./handlers/sync"
 import { tuiHandlers } from "./handlers/tui"
 import { handlers } from "@vectordevai/server/handlers"
+import { LocalShell } from "@vectordevai/core/local-mode/shell"
 import { buildLocationServiceMap, LocationServiceMap } from "@vectordevai/core/location-services"
 import { layer as locationLayer } from "@vectordevai/server/location"
 import { sessionLocationLayer } from "@vectordevai/server/middleware/session-location"
@@ -374,7 +376,10 @@ export function createRoutes(
   everywherePreferencesPath?: string,
   attachEverywhereSession?: EverywhereSession.Attach,
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
-  const locationServiceMapV2 = buildLocationServiceMap([[Teams.node, VectorTeams.node]])
+  const locationServiceMapV2 = buildLocationServiceMap([
+    [Teams.node, VectorTeams.node],
+    [LocalShell.node, EngineLocalShell.node],
+  ])
 
   return Layer.mergeAll(
     rootApiRoutes,
