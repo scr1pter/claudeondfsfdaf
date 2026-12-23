@@ -34,11 +34,7 @@ async function open(page: Page, options: WorkflowReviewOptions = {}, input: { on
 async function fromDrawer(page: Page) {
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
   await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
-  await page.locator("button", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
-  await page
-    .getByRole("button", { name: /^Review (&|and) merge/ })
-    .first()
-    .click()
+  await page.getByRole("button", { name: "Review and merge Swarm worker 2" }).click()
   const sheet = page.getByRole("dialog", { name: FIRST })
   await expect(sheet).toBeFocused()
   return sheet

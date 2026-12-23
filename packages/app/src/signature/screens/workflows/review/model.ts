@@ -99,12 +99,7 @@ export function reviewFiles(changes: Changes): ReviewFile[] {
     }
   })
   const shown = new Set(files.flatMap((file) => [file.path, file.target]))
-  return [
-    ...files,
-    ...changes.changedFiles
-      .filter((path) => !shown.has(path) && !shown.has(unquotePath(path)))
-      .map((path) => unseenFile(unquotePath(path))),
-  ]
+  return [...files, ...changes.changedFiles.filter((path) => !shown.has(path)).map(unseenFile)]
 }
 
 function unseenFile(path: string): ReviewFile {

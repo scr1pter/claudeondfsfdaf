@@ -100,8 +100,9 @@ function perform(
     if (stopped) return stopped
     bridge.workspaces.clearError()
     await act()
-    // Read at once, as the next list clears it. It is shared with that list, so the agent's own record comes first.
+    // Taken over at once: it is shared with the other surfaces and with the list, so the agent's own record comes first.
     const error = bridge.workspaces.error()
+    bridge.workspaces.clearError()
     const record = await listed(() => bridge.parallelRecords().find((item) => item.id === id))
     if (record && isClosed(record)) setSettled((all) => ({ ...all, [id]: record }))
     if (record && worked(record)) return
@@ -170,6 +171,7 @@ export const mergeRunApproved = (
     bridge.workspaces.clearError()
     await bridge.runs.mergeSelection(id, selection)
     const error = bridge.workspaces.error()
+    bridge.workspaces.clearError()
     const after = await listed(() => bridge.swarmRuns().find((item) => item.id === id))
     if (after && (after.status === "merged" || (!after.error && selectionGone(after, keys)))) return
     return failure(error || after?.error || "", "vxs.review.failed")
@@ -181,5 +183,6 @@ export async function report(bridge: Bridge, id: string, act: () => Promise<void
   bridge.workspaces.clearError()
   await act()
   const error = bridge.workspaces.error()
+  bridge.workspaces.clearError()
   if (error) setReviewNote(id, { text: error, tone: "failed" })
 }

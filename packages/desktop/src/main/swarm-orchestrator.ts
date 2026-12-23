@@ -530,6 +530,7 @@ export async function mergeSwarmRun(id: string, force = false) {
     ...current,
     status: "merged",
     currentStep: "Swarm changes merged into main",
+    error: undefined,
     completedAt: now(),
     summary: `Merged the swarm's ${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? "" : "s"} into the repository.`,
     logs: [...current.logs, `${now()}  Aggregate diff merged into the repository.`].slice(-240),

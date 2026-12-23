@@ -313,6 +313,26 @@ describe("merging a workspace Vector closed part-way through", () => {
     expect(await Bun.file(join(sourcePath, "later.md")).exists()).toBe(false)
   })
 
+  test.skipIf(process.platform === "win32")("names with a quote or a line break are listed as they are and merge", async () => {
+    await writeFile(join(sourcePath, "a.txt"), "a\n")
+    await writeFile(join(sourcePath, 'b"c.txt'), "b\n")
+    await commitAll(sourcePath)
+    const created = await workspace(sourcePath)
+    const names = ['b"c.txt', 'new"one.md', "x\nl.md"]
+    for (const name of names) await writeFile(join(created.isolatedPath, name), "agent\n")
+    const reviewed = await refreshParallelWorkspace(created.id)
+    expect(reviewed.changedFiles.toSorted()).toEqual(names)
+    // Its block would read as one of another file, "x".
+    expect(parseUnifiedDiff(reviewed.diff).map((file) => file.path)).not.toContain("x")
+    const part = await mergeParallelWorkspaceSelection(created.id, { files: ['new"one.md'] })
+    expect(part.error).toBeUndefined()
+    const merged = await mergeParallelWorkspace(created.id)
+
+    expect(merged.error).toBeUndefined()
+    expect(merged.mergeState).toBe("merged")
+    for (const name of names) expect(await Bun.file(join(sourcePath, name)).text()).toBe("agent\n")
+  })
+
   test("two copies merging into one folder at once cannot both pass the conflict check", async () => {
     await writeFile(join(sourcePath, "shared.txt"), "base\n")
     const first = await workspace(sourcePath, "First")

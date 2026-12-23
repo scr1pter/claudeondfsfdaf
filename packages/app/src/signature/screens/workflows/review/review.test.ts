@@ -219,11 +219,12 @@ describe("what is on screen", () => {
       "café.png",
       "plain.ts",
     ])
-    const [spaced] = files("", ['"my file.bin"'])
-    expect([spaced!.name, spaced!.unseen]).toEqual(["my file.bin", true])
-    expect(approvedSelection([spaced!], new Set(spaced!.keys)).files).toEqual(["my file.bin"])
+    // The desktop's list has the names as they are, even one that is in quotes itself.
+    const [plain] = files("", ['"my file.bin"'])
+    expect([plain!.name, plain!.unseen]).toEqual(['"my file.bin"', true])
+    expect(approvedSelection([plain!], new Set(plain!.keys)).files).toEqual(['"my file.bin"'])
     const quoted = 'diff --git "a/x\\"y.ts" "b/x\\"y.ts"\n--- "a/x\\"y.ts"\n+++ "b/x\\"y.ts"\n@@ -1 +1 @@\n-a\n+b'
-    expect(files(quoted, ['"x\\"y.ts"']).map((file) => file.path)).toEqual(['x"y.ts'])
+    expect(files(quoted, ['x"y.ts']).map((file) => file.path)).toEqual(['x"y.ts'])
   })
 
   test("checks that never ran did not pass", () => {

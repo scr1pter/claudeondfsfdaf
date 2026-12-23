@@ -736,6 +736,11 @@ export default function NewLayout(props: ParentProps) {
   const [parallelFilter, setParallelFilter] = createSignal("")
   const [parallelBusy, setParallelBusy] = createSignal(false)
   const [parallelError, setParallelError] = createSignal("")
+  // What a reload reported, every 1.5 s while agents run. The Signature shell keeps it apart, so that a reload takes back
+  // only its own message and a failed action's stays until the next action. Today's app has one message for both.
+  const [parallelReloadError, setParallelReloadError] = createSignal("")
+  const reportReload = (message: string) => (signature() ? setParallelReloadError(message) : setParallelError(message))
+  const parallelMessage = () => parallelError() || parallelReloadError()
   // Stop can take seconds while workers release their workspaces; the button says so instead of looking dead.
   const [stoppingSwarms, setStoppingSwarms] = createSignal<ReadonlySet<string>>(new Set())
   const byokProviders = useProviders()
@@ -2021,7 +2026,7 @@ export default function NewLayout(props: ParentProps) {
     const api = swarmApi()
     if (!api) return [] as SwarmRunRecord[]
     const records = await api.list(scope).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      reportReload(error instanceof Error ? error.message : String(error))
       return [] as SwarmRunRecord[]
     })
     const current = activeWorkspaceScope()
@@ -2089,21 +2094,15 @@ export default function NewLayout(props: ParentProps) {
   })
   onCleanup(() => workspaceOutcomes.dispose())
 
-  // What the last reload itself reported. In the Signature shell a reload, every 1.5 s while agents run, takes back only
-  // that, so the message of a failed action stays until the next action. Today's app empties the error each time.
-  let reloadError = ""
   const loadParallelWorkspaces = async (scope = activeWorkspaceScope()) => {
     const api = parallelApi()
     if (!api) {
-      setParallelError(PARALLEL_CONNECTION_MESSAGE)
+      reportReload(PARALLEL_CONNECTION_MESSAGE)
       return
     }
-    if (!signature() || parallelError() === reloadError) setParallelError("")
-    reloadError = ""
+    reportReload("")
     const records = await api.list(scope).catch((error: unknown) => {
-      if (signature() && parallelError()) return []
-      reloadError = error instanceof Error ? error.message : String(error)
-      setParallelError(reloadError)
+      reportReload(error instanceof Error ? error.message : String(error))
       return [] as ParallelWorkspaceRecord[]
     })
     const runs = await loadSwarmRuns(scope)
@@ -2127,6 +2126,8 @@ export default function NewLayout(props: ParentProps) {
     const key = taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     if (key === loadedEngineeringScope) return
     loadedEngineeringScope = key
+    // Another task: what failed in the last one is not said here.
+    if (signature()) setParallelError("")
     setParallelRecords([])
     setParallelSelectedID(undefined)
     setSwarmRuns([])
@@ -2181,7 +2182,7 @@ export default function NewLayout(props: ParentProps) {
     }
     const scope = activeWorkspaceScope()
     const record = await api.refresh(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      reportReload(error instanceof Error ? error.message : String(error))
       return undefined
     })
     const routedRequest = parallelWorkspaceIDFromRoute() === id
@@ -4023,9 +4024,9 @@ export default function NewLayout(props: ParentProps) {
         }}
         chat={
           <div>
-            <Show when={parallelError()}>
+            <Show when={parallelMessage()}>
               <div class="vector-agent-chat-error" role="alert">
-                {parallelError()}
+                {parallelMessage()}
               </div>
             </Show>
             <Show when={record().error && !failedCheck()}>
@@ -4374,8 +4375,11 @@ export default function NewLayout(props: ParentProps) {
     macDesktop,
     update: { pending: updateAction.update, install: updateAction.install, runningAgents: updateAction.runningAgents },
     workspaces: {
-      error: parallelError,
-      clearError: () => setParallelError(""),
+      error: parallelMessage,
+      clearError: () => {
+        setParallelError("")
+        setParallelReloadError("")
+      },
       busy: parallelBusy,
       selected: selectedParallelWorkspace,
       select: (id) => {
@@ -4594,7 +4598,8 @@ export default function NewLayout(props: ParentProps) {
                       />
                       <h1 class="mt-4 text-[14px] font-semibold text-white/82">Opening isolated agent workspace</h1>
                       <p class="mt-1.5 text-[11.5px] leading-5 text-white/40">
-                        {parallelError() || "Vector is reconnecting to this workspace and loading its latest activity."}
+                        {parallelMessage() ||
+                          "Vector is reconnecting to this workspace and loading its latest activity."}
                       </p>
                       <div class="mt-4 flex justify-center gap-2">
                         <button
@@ -5417,12 +5422,12 @@ export default function NewLayout(props: ParentProps) {
                 </p>
               </Show>
 
-              <Show when={parallelError()}>
+              <Show when={parallelMessage()}>
                 <div
                   role="alert"
                   class="rounded-[10px] border border-rose-400/25 bg-rose-400/[0.08] px-3 py-2 text-[12px] leading-5 text-rose-200"
                 >
-                  {parallelError()}
+                  {parallelMessage()}
                 </div>
               </Show>
             </div>
@@ -6169,9 +6174,9 @@ export default function NewLayout(props: ParentProps) {
                 />
               </label>
 
-              <Show when={parallelError() && !surfaces.launcher.open()}>
+              <Show when={parallelMessage() && !surfaces.launcher.open()}>
                 <div class="mb-3 rounded-[12px] border border-rose-400/25 bg-rose-400/[0.08] px-3 py-2 text-[12px] leading-5 text-rose-200">
-                  {parallelError()}
+                  {parallelMessage()}
                 </div>
               </Show>
 
@@ -6351,9 +6356,9 @@ export default function NewLayout(props: ParentProps) {
                         ? "Workers merge validated results into a hidden staging workspace. Your main files remain unchanged until you approve the aggregate diff."
                         : "This agent receives its own isolated copy of the repository. Your main files stay unchanged until you review and merge."}
                     </div>
-                    <Show when={parallelError()}>
+                    <Show when={parallelMessage()}>
                       <div class="rounded-[10px] border border-rose-400/25 bg-rose-400/[0.08] px-3 py-2 text-[12px] leading-5 text-rose-200">
-                        {parallelError()}
+                        {parallelMessage()}
                       </div>
                     </Show>
                     <button

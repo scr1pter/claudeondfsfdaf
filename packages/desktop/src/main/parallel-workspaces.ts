@@ -1390,6 +1390,9 @@ export function isInternalWorkspaceFile(file: string) {
 // to the file: without them a hunk gets another ID than the one a selective merge works out from Git's own output.
 const trimDiff = (diff: string) => diff.replace(/\n+$/, "")
 
+// A line break in a name would make the block read as another file's, so such a file is listed without its content.
+const UNPRINTABLE = /[\u0000-\u001f\u007f]/
+
 // -z gives every name as it is. "status" puts one with a space in quotes, and then no file has that name.
 async function untrackedPaths(cwd: string) {
   const listed = await runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd, { allowFailure: true })
@@ -1399,14 +1402,13 @@ async function untrackedPaths(cwd: string) {
 async function gitDiff(record: ParallelWorkspaceRecord) {
   const untrackedFiles = (await untrackedPaths(record.isolatedPath)).filter((file) => !isInternalWorkspaceFile(file))
   const baseCommit = record.baseCommit ?? "HEAD"
-  const trackedFiles = await runGit(["diff", "--name-only", baseCommit, "--"], record.isolatedPath, {
+  const trackedFiles = await runGit(["diff", "--name-only", "-z", baseCommit, "--"], record.isolatedPath, {
     allowFailure: true,
   })
   const changedFiles = [
     ...new Set([
       ...trackedFiles.stdout
-        .split("\n")
-        .map((line) => line.trim())
+        .split("\0")
         .filter(Boolean)
         .filter((file) => !isInternalWorkspaceFile(file)),
       ...untrackedFiles,
@@ -1418,7 +1420,7 @@ async function gitDiff(record: ParallelWorkspaceRecord) {
   const blocks = [trimDiff(diff.stdout)]
   for (const file of untrackedFiles) {
     const fullPath = join(record.isolatedPath, file)
-    if (!TEXT_EXTENSIONS.has(extension(file))) continue
+    if (!TEXT_EXTENSIONS.has(extension(file)) || UNPRINTABLE.test(file)) continue
     const text = await textPreview(fullPath)
     if (!text) continue
     blocks.push(`diff --git a/${file} b/${file}`)
@@ -1451,7 +1453,7 @@ export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
   const blocks = [trimDiff(diff.stdout)]
   for (const file of untrackedFiles) {
     const fullPath = join(sourcePath, file)
-    if (!TEXT_EXTENSIONS.has(extension(file))) continue
+    if (!TEXT_EXTENSIONS.has(extension(file)) || UNPRINTABLE.test(file)) continue
     const text = await textPreview(fullPath)
     if (!text) continue
     blocks.push(`diff --git a/${file} b/${file}`)
@@ -3170,14 +3172,11 @@ async function restoreBeforeMerge(sourcePath: string, checkpoint: string, file: 
 
 async function mergeGitWorktree(record: ParallelWorkspaceRecord, force: boolean, checkpointPath: string) {
   const patch = (
-    await runGit(["diff", "--binary", record.baseCommit ?? "HEAD", "--"], record.isolatedPath, { allowFailure: true })
+    await runGit(["diff", "--no-ext-diff", "--binary", record.baseCommit ?? "HEAD", "--"], record.isolatedPath, {
+      allowFailure: true,
+    })
   ).stdout
-  const untracked = (
-    await runGit(["ls-files", "--others", "--exclude-standard"], record.isolatedPath, { allowFailure: true })
-  ).stdout
-    .split("\n")
-    .map((item) => item.trim())
-    .filter(Boolean)
+  const untracked = await untrackedPaths(record.isolatedPath)
 
   // An untracked file in the worktree may collide with the user's own
   // uncommitted-untracked file in main. Overwriting silently is data loss —
@@ -3208,12 +3207,13 @@ async function mergeGitWorktree(record: ParallelWorkspaceRecord, force: boolean,
   // Every path the patch writes, both sides of a rename included.
   const patched = pending
     ? (
-        await runGit(["diff", "--name-only", "--no-renames", record.baseCommit ?? "HEAD", "--"], record.isolatedPath, {
-          allowFailure: true,
-        })
+        await runGit(
+          ["diff", "--name-only", "--no-renames", "-z", record.baseCommit ?? "HEAD", "--"],
+          record.isolatedPath,
+          { allowFailure: true },
+        )
       ).stdout
-        .split("\n")
-        .map((item) => item.trim())
+        .split("\0")
         .filter(Boolean)
     : []
   await recordMergeStarted(record, checkpointPath, [...new Set([...patched, ...untracked])], patched)
