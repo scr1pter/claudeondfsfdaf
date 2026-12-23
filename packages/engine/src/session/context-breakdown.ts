@@ -341,6 +341,31 @@ function grouped(parts: readonly Leaf[]): SessionContext.Group[] {
   })
 }
 
+/**
+ * What a guest the session is open to sees of it. How much Vector remembers of the owner counts with the system prompt,
+ * and the owner's rules files outside the project, whose paths lie in their home, go unnamed.
+ */
+export function forGuest(info: SessionContext.Info): SessionContext.Info {
+  const own = info.groups.filter((group) => group.key === "system" || group.key === "memory")
+  const system = own.reduce((total, group) => total + group.tokens, 0)
+  return {
+    ...info,
+    groups: [
+      ...(system > 0 ? [{ key: "system" as const, tokens: system }] : []),
+      ...info.groups
+        .filter((group) => !own.includes(group))
+        .map((group) =>
+          group.key === "rules" && group.items
+            ? {
+                ...group,
+                items: group.items.filter((item) => !item.name.startsWith("~/") && !path.isAbsolute(item.name)),
+              }
+            : group,
+        ),
+    ],
+  }
+}
+
 const RULES = "Instructions from: "
 const MEMORY = "<vector_memory>\n"
 const SERVERS = "<mcp_instructions>\n"

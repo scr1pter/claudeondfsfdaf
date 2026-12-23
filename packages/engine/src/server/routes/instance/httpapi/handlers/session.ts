@@ -178,7 +178,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     const context = Effect.fn("SessionHttpApi.context")(function* (ctx: { params: { sessionID: SessionID } }) {
-      return yield* breakdown.get(yield* requireSession(ctx.params.sessionID))
+      const info = yield* breakdown.get(yield* requireSession(ctx.params.sessionID))
+      return (yield* RequestOwner.owner) ? info : SessionContextBreakdown.forGuest(info)
     })
 
     const diff = Effect.fn("SessionHttpApi.diff")(function* (ctx: {

@@ -9,10 +9,14 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { Database } from "@vectordevai/core/database/database"
+import { ModelV2 } from "@vectordevai/core/model"
+import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
+import { MessageID } from "@/session/schema"
 import { Session } from "@/session/session"
+import { Storage } from "@/storage/storage"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { eventResponse } from "@/server/routes/instance/httpapi/handlers/event"
 import { globalEventResponse } from "@/server/routes/instance/httpapi/handlers/global"
@@ -25,7 +29,14 @@ import { pollWithTimeout, testEffect } from "../lib/effect"
 import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 
 const services = AppNodeBuilder.build(
-  LayerNode.group([Session.node, SessionAudience.node, EventV2Bridge.node, CrossSpawnSpawner.node, Database.node]),
+  LayerNode.group([
+    Session.node,
+    SessionAudience.node,
+    EventV2Bridge.node,
+    CrossSpawnSpawner.node,
+    Database.node,
+    Storage.node,
+  ]),
 )
 const it = testEffect(Layer.mergeAll(services, httpApiLayer))
 const relay = { "x-vector-guest-request": "1", "content-type": "application/json" }
@@ -72,6 +83,82 @@ it.instance(
       expect(rows.map((item) => item.id)).not.toContain(root.id)
       for (const route of ["/event", "/api/agent"])
         expect((yield* requestInDirectory(route, work, { headers: relay })).status).toBe(403)
+    }),
+  options,
+)
+
+it.instance(
+  "a guest reads an open session's context without the owner's own files and memory",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const sessions = yield* Session.Service
+      const storage = yield* Storage.Service
+      const session = yield* sessions.create({ title: "open" })
+      const user = MessageID.ascending()
+      const answer = MessageID.ascending()
+      yield* sessions.updateMessage({
+        id: user,
+        sessionID: session.id,
+        role: "user",
+        time: { created: Date.now() },
+        agent: "build",
+        model: { providerID: ProviderV2.ID.make("test"), modelID: ModelV2.ID.make("test") },
+      })
+      yield* sessions.updateMessage({
+        id: answer,
+        sessionID: session.id,
+        role: "assistant",
+        parentID: user,
+        mode: "build",
+        agent: "build",
+        path: { cwd: directory, root: directory },
+        cost: 0,
+        tokens: { input: 1_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        modelID: ModelV2.ID.make("test"),
+        providerID: ProviderV2.ID.make("test"),
+        time: { created: Date.now(), completed: Date.now() },
+      })
+      yield* storage.write(["session_context", session.id], {
+        records: [
+          {
+            messageID: answer,
+            fixed: {
+              system: 40,
+              rules: [
+                { name: "AGENTS.md", size: 25 },
+                { name: "~/private-client.md", size: 15 },
+              ],
+              memory: 20,
+              skills: 0,
+              tools: { size: 0, count: 0 },
+              mcp: [],
+            },
+            messages: { summary: 0, prompts: 0, replies: 0, results: 0, files: 0, notes: 0 },
+          },
+        ],
+      })
+      const read = (headers?: Record<string, string>) =>
+        requestInDirectory(`/session/${session.id}/context`, directory, { headers }).pipe(
+          Effect.flatMap((response) => response.json),
+        )
+      expect(yield* read()).toMatchObject({
+        tokens: 1_000,
+        groups: [
+          { key: "system", tokens: 400 },
+          { key: "rules", tokens: 400, items: [{ name: "AGENTS.md" }, { name: "~/private-client.md" }] },
+          { key: "memory", tokens: 200 },
+        ],
+      })
+      const guest = yield* read(relay)
+      expect(guest).toMatchObject({
+        tokens: 1_000,
+        groups: [
+          { key: "system", tokens: 600 },
+          { key: "rules", tokens: 400, items: [{ name: "AGENTS.md", tokens: 250 }] },
+        ],
+      })
+      expect(JSON.stringify(guest)).not.toContain("private-client")
     }),
   options,
 )

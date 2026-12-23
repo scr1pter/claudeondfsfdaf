@@ -381,6 +381,39 @@ describe("room", () => {
   })
 })
 
+describe("forGuest", () => {
+  test("names no file outside the project, folds saved memory into the system prompt, and keeps the total", () => {
+    const info: SessionContext.Info = {
+      state: "measured",
+      tokens: 1_000,
+      input: 1_000,
+      compact: { auto: true, reserved: 0 },
+      groups: [
+        { key: "system", tokens: 300 },
+        {
+          key: "rules",
+          tokens: 200,
+          items: [
+            { name: "docs/AGENTS.md", tokens: 90 },
+            { name: "~/notes/private-client.md", tokens: 60 },
+            { name: "/srv/rules/private-client.md", tokens: 50 },
+          ],
+        },
+        { key: "memory", tokens: 100 },
+        { key: "prompts", tokens: 400 },
+      ],
+      codium: false,
+    }
+    const seen = SessionContextBreakdown.forGuest(info)
+    expect(seen.groups).toEqual([
+      { key: "system", tokens: 400 },
+      { key: "rules", tokens: 200, items: [{ name: "docs/AGENTS.md", tokens: 90 }] },
+      { key: "prompts", tokens: 400 },
+    ])
+    expect(total(seen)).toBe(total(info))
+  })
+})
+
 describe("apportion", () => {
   test("whole tokens add up to the total, with the largest remainders rounded up", () => {
     expect(apportion([{ size: 1 }, { size: 1 }, { size: 1 }], 10).map((part) => part.size)).toEqual([4, 3, 3])
