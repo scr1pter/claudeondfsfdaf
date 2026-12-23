@@ -165,6 +165,26 @@ describe("ZdrBody.bodyRefusal", () => {
     )
   })
 
+  test("allows the options these SDKs copy into the body, only in the shape Vector sets", () => {
+    for (const [sdk, key, allowed, refused] of [
+      ["@ai-sdk/openai-compatible", "thinking", { type: "disabled" }, { type: "disabled", store: true }],
+      ["@ai-sdk/openai-compatible", "thinking", { type: "adaptive" }, { type: "auto" }],
+      ["@ai-sdk/openai-compatible", "thinking", { type: "enabled", clear_thinking: false }, "enabled"],
+      ["@ai-sdk/openai-compatible", "promptCacheKey", "ses_fixture", { id: "ses_fixture" }],
+      ["@ai-sdk/openai-compatible", "serviceTier", "priority", ["priority"]],
+      ["@ai-sdk/openai-compatible", "store", false, true],
+      ["@ai-sdk/amazon-bedrock", "promptCacheKey", "ses_fixture", 1],
+      ["@ai-sdk/amazon-bedrock", "reasoningEffort", "medium", { effort: "medium" }],
+      ["@ai-sdk/amazon-bedrock", "textVerbosity", "low", null],
+    ] as const) {
+      const item = fixture(sdk)
+      expect(ZdrBody.bodyRefusal(item.format, { ...item.body, [key]: allowed }), `${sdk} ${key}`).toBeUndefined()
+      expect(ZdrBody.bodyRefusal(item.format, { ...item.body, [key]: refused }), `${sdk} ${key}`).toBe(
+        "unchecked-request",
+      )
+    }
+  })
+
   test("refuses OpenAI's stored prompts, background answers and results a hosted tool left", () => {
     for (const item of REQUESTS.filter((request) => ["openai-responses", "openai-chat"].includes(request.format)))
       for (const [key, value] of [
@@ -623,6 +643,9 @@ describe("ZdrBody.accountRefusal", () => {
   test("allows a request to the project the agreement names", () => {
     for (const [url, npm] of [
       [CLAUDE, "@ai-sdk/google-vertex/anthropic"],
+      // The version every Claude model has in Vertex's catalog.
+      [CLAUDE.replace("claude-sonnet-4-5", "claude-sonnet-4-5@20250929"), "@ai-sdk/google-vertex/anthropic"],
+      [CLAUDE.replace("claude-sonnet-4-5", "claude-opus-4-6@default"), "@ai-sdk/google-vertex/anthropic"],
       [GEMINI, "@ai-sdk/google-vertex"],
       [
         "https://aiplatform.eu.rep.googleapis.com/v1/projects/acme-prod/locations/europe-west4/publishers/google/models/gemini-2.5-pro:generateContent",

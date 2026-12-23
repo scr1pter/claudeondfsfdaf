@@ -87,10 +87,10 @@ export function check(request: {
 /**
  * Why a request in this format may not go to this path: "unchecked-request" unless it ends with the format's endpoint
  * after any base path, and "unreadable-body" for a path that is not text. `path` is the request's URL or path. Every
- * segment must be plain (letters, digits, `.`, `_`, `~`, `-`, `:`, and the `%3A` Bedrock writes for a colon in a model
- * ID), so another percent-encoding (`%2F` included), a backslash, an empty, `.` or `..` segment, and a query or fragment
- * are refused, and the endpoint is matched in its own case. The one query allowed is Azure's `api-version`, on OpenAI's
- * formats. Batch and stored-file paths are zdrPathRefusal's.
+ * segment must be plain (letters, digits, `.`, `_`, `~`, `-`, `:`, the `@` before a Claude model's version on Vertex, and
+ * the `%3A` Bedrock writes for a colon in a model ID), so another percent-encoding (`%2F` included), a backslash, an
+ * empty, `.` or `..` segment, and a query or fragment are refused, and the endpoint is matched in its own case. The one
+ * query allowed is Azure's `api-version`, on OpenAI's formats. Batch and stored-file paths are zdrPathRefusal's.
  */
 export function pathRefusal(format: Format, path: unknown): RouteRefusal | undefined {
   if (typeof path !== "string") return "unreadable-body"
@@ -106,7 +106,8 @@ export function pathRefusal(format: Format, path: unknown): RouteRefusal | undef
  *   "plugins", as is a model that searches the web by design (pluginRefusal);
  * - `previous_response_id` and `conversation`, which refer to what the provider stored, are "provider-options";
  * - any other top-level key the format's SDK does not send for Vector's calls is "unchecked-request", and so is a
- *   Bedrock `additionalModelRequestFields` key or a Responses `include` value outside the reviewed ones;
+ *   Bedrock `additionalModelRequestFields` key or a Responses `include` value outside the reviewed ones, or an option
+ *   an SDK copies into the body in another shape than Vector's (COPIED);
  * - a `model` other than `modelID`, when the caller names the one it decided on, is "fallback-models";
  * - a tool other than a function, or a tool choice that names anything but a function, is "server-tool" (OpenAI
  *   Responses' custom tool is a function that takes text, which Vector runs itself);
@@ -251,6 +252,33 @@ type Rules = {
   readonly nested?: (fields: Record<string, unknown>) => RouteRefusal | undefined
 }
 
+// Options Vector sets (transform.ts) that an SDK does not know and copies into the body under the option's own name, with
+// the one shape Vector gives each. None asks the provider to keep anything: a cache key, an effort, a length or a
+// service level, as text; `store`, only to turn it off; and the `thinking` switch of MiniMax's and Z.ai's models.
+const text = (value: unknown) => typeof value === "string"
+const COPIED = {
+  promptCacheKey: text,
+  reasoningEffort: text,
+  textVerbosity: text,
+  serviceTier: text,
+  store: (value: unknown) => value === false,
+  thinking: (value: unknown) => {
+    const fields = record(value)
+    return (
+      fields !== undefined &&
+      ["enabled", "disabled", "adaptive"].includes(String(fields.type)) &&
+      Object.keys(fields).every((key) => key === "type" || key === "clear_thinking") &&
+      (fields.clear_thinking === undefined || typeof fields.clear_thinking === "boolean")
+    )
+  },
+}
+const COMPATIBLE_COPIED = ["promptCacheKey", "serviceTier", "store", "thinking"] as const
+const BEDROCK_COPIED = ["promptCacheKey", "reasoningEffort", "textVerbosity"] as const
+
+function copiedRefusal(fields: Record<string, unknown>, keys: readonly (keyof typeof COPIED)[]) {
+  return keys.some((key) => fields[key] !== undefined && !COPIED[key](fields[key])) ? "unchecked-request" : undefined
+}
+
 // The prompt cache settings of OpenAI's own formats, which directOpenAiRetention (privacy.ts) decides on.
 const CACHE_KEYS = ["prompt_cache_key", "prompt_cache_retention", "prompt_cache_options"]
 // OpenAI-style Chat Completions keys every SDK below shares.
@@ -282,7 +310,8 @@ const RESPONSES = {
 
 const RULES: Readonly<Record<Format, Rules>> = {
   // @ai-sdk/openai-compatible 2.0.41's chat model, which Cerebras, Together and DeepInfra share, and which sends
-  // `stream_options` when provider.ts sets includeUsage. Its endpoint follows any base path (`/v1`, `/v1/openai`).
+  // `stream_options` when provider.ts sets includeUsage. Its endpoint follows any base path (`/v1`, `/v1/openai`). It
+  // copies an option it does not know into the body (COPIED).
   "openai-compatible": {
     ...CHAT,
     endpoint: endsWith("chat", "completions"),
@@ -297,7 +326,9 @@ const RULES: Readonly<Record<Format, Rules>> = {
       "verbosity",
       "stream",
       "stream_options",
+      ...COMPATIBLE_COPIED,
     ],
+    nested: (fields) => copiedRefusal(fields, COMPATIBLE_COPIED),
   },
   // @ai-sdk/openai 3.0.53's Responses model, which @ai-sdk/azure and @ai-sdk/amazon-bedrock/mantle share. `store` and
   // the prompt cache keys are allowed because privacy.ts's directOpenAiRetention, which sees every allowed request
@@ -364,6 +395,7 @@ const RULES: Readonly<Record<Format, Rules>> = {
       "toolConfig",
       "additionalModelRequestFields",
       "additionalModelResponseFieldPaths",
+      ...BEDROCK_COPIED,
     ],
     tools: (fields) => {
       if (fields.toolConfig === undefined) return []
@@ -385,6 +417,8 @@ const RULES: Readonly<Record<Format, Rules>> = {
     content: ["system", "messages"],
     skip: ["input", "json"],
     nested: (fields) => {
+      const copied = copiedRefusal(fields, BEDROCK_COPIED)
+      if (copied) return copied
       const config = fields.toolConfig === undefined ? {} : record(fields.toolConfig)
       if (!config) return "unreadable-body"
       if (Object.keys(config).some((key) => key !== "tools" && key !== "toolChoice")) return "unchecked-request"
@@ -537,7 +571,7 @@ const API_VERSION = /\?api-version=[A-Za-z0-9._-]+$/
 const PLAIN_CHOICES: readonly unknown[] = ["auto", "none", "required", "any", "NONE", "REQUIRED"]
 const WEB_TOOL = /^web_(?:search|fetch)_\d{8}$/
 const SEARCH_MODELS = [/(?:^|\/)compound(?:[-_.:]|$)/, /(?:^|\/)sonar(?:[-_.:]|$)/, /(?:^|\/)perplexity\//]
-const SEGMENT = /^(?:[A-Za-z0-9._~:-]|%3A)+$/
+const SEGMENT = /^(?:[A-Za-z0-9._~:@-]|%3A)+$/
 const VERTEX_HOST = /(?:^|[.-])aiplatform\.(?:[a-z0-9-]+\.)*googleapis\.com$/
 const AZURE_HOST = /^([a-z0-9-]+)\.(?:openai|cognitiveservices|services\.ai|[a-z0-9-]+\.models\.ai)\.azure\.com$/
 const ACCOUNT_SDKS: Readonly<Record<string, "vertex" | "azure">> = {
