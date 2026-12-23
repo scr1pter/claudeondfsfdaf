@@ -298,9 +298,6 @@ const api: ElectronAPI = {
   setZoomFactor: (factor) => ipcRenderer.invoke("set-zoom-factor", factor),
   getUsageSharing: () => ipcRenderer.invoke("get-usage-sharing"),
   setUsageSharing: (enabled) => ipcRenderer.invoke("set-usage-sharing", enabled),
-  getBrowserRemember: () => ipcRenderer.invoke("get-browser-remember"),
-  setBrowserRemember: (remember) => ipcRenderer.invoke("set-browser-remember", remember),
-  clearBrowserData: () => ipcRenderer.invoke("clear-browser-data"),
   getBackgroundMode: () => ipcRenderer.invoke("get-background-mode"),
   setBackgroundMode: (mode) => ipcRenderer.invoke("set-background-mode", mode),
   getPinchZoomEnabled: () => ipcRenderer.invoke("get-pinch-zoom-enabled"),
@@ -330,6 +327,29 @@ const api: ElectronAPI = {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
+  },
+  browserWindow: {
+    open: (input) => ipcRenderer.invoke("browser-window-open", input),
+    close: (contextId) => ipcRenderer.invoke("browser-window-close", contextId),
+    list: () => ipcRenderer.invoke("browser-window-list"),
+    onChange: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window", handler)
+      return () => ipcRenderer.removeListener("browser-window", handler)
+    },
+    showChat: (href) => ipcRenderer.invoke("browser-window-chat", href),
+    onShow: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window-show", handler)
+      return () => ipcRenderer.removeListener("browser-window-show", handler)
+    },
+    chatCard: (input) => ipcRenderer.invoke("browser-chat-card", input),
+    stepPill: (pill) => ipcRenderer.invoke("browser-step-pill", pill),
+  },
+  browserData: {
+    sites: () => ipcRenderer.invoke("browser-data-sites"),
+    clear: (site) => ipcRenderer.invoke("browser-data-clear", site),
+    remember: (on) => ipcRenderer.invoke("browser-data-remember", on),
   },
   parallelWorkspaces: {
     list: (scope) => ipcRenderer.invoke("parallel-workspaces-list", scope),

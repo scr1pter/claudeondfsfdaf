@@ -472,6 +472,17 @@ export type BrowserAgentActivity = {
   closed: boolean
 }
 
+/** The step Vector is on, drawn over the page. */
+export type BrowserStepPill = {
+  tone: "driving" | "paused" | "waiting"
+  step: string
+  text: string
+  bounds: BrowserAgentBounds
+}
+
+/** What Vector's own browser keeps on this computer: the sites with cookies, and whether sign-ins outlive Vector. */
+export type BrowserSites = { sites: string[]; remember: boolean }
+
 export type BrowserAgentBounds = { x: number; y: number; width: number; height: number }
 
 export type BrowserAutomationRun = {
@@ -550,7 +561,15 @@ export type BrowserAutomationRun = {
   settled?: { navigated: boolean; idle: boolean; waitedMs: number }
 }
 
-export type BrowserAgentTab = { id: string; url: string; title: string; active: boolean; loading: boolean }
+export type BrowserAgentTab = {
+  id: string
+  url: string
+  title: string
+  active: boolean
+  loading: boolean
+  /** The user keeps this page from Vector (setShared). */
+  private?: boolean
+}
 
 export type BrowserAgentDialog = {
   type: "alert" | "confirm" | "prompt" | "beforeunload"
@@ -630,6 +649,7 @@ export type BrowserAgentInput = {
     | "openTab"
     | "switchTab"
     | "closeTab"
+    | "setShared"
     | "readLogs"
   url?: string
   allowExternal?: boolean
@@ -645,8 +665,10 @@ export type BrowserAgentInput = {
   deltaY?: number
   bounds?: BrowserAgentBounds
   visible?: boolean
-  /** A tab handle from listTabs (tab_N), for switchTab and closeTab. */
+  /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string
+  /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
+  shared?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */
@@ -1040,9 +1062,6 @@ export type ElectronAPI = {
   setZoomFactor: (factor: number) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
-  getBrowserRemember: () => Promise<boolean>
-  setBrowserRemember: (remember: boolean) => Promise<void>
-  clearBrowserData: () => Promise<void>
   getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference | undefined>
   setBackgroundMode: (mode: import("../main/background-mode").BackgroundModePreference) => Promise<void>
   getPinchZoomEnabled: () => Promise<boolean>
@@ -1058,6 +1077,28 @@ export type ElectronAPI = {
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
+  /** The browser in a window of its own, and the chat card over the page in the full view. */
+  browserWindow: {
+    open: (input: { contextId: string; route: string }) => Promise<void>
+    /** Closes it, which hands its tabs back. */
+    close: (contextId: string) => Promise<void>
+    /** The tasks whose browser is in its own window. */
+    list: () => Promise<string[]>
+    onChange: (cb: (event: { contextId: string; open: boolean }) => void) => () => void
+    /** From a second copy of the app: brings the window with the chat forward, at `href` or at what the chat asks. */
+    showChat: (href?: string) => Promise<void>
+    onShow: (cb: (event: { contextId?: string; href?: string }) => void) => () => void
+    /** Shows the card or moves it; without bounds it goes away. */
+    chatCard: (input: { route: string; bounds?: BrowserAgentBounds; focus?: boolean }) => Promise<void>
+    /** The step over the page; without one it goes away. */
+    stepPill: (pill?: BrowserStepPill) => Promise<void>
+  }
+  browserData: {
+    sites: () => Promise<BrowserSites>
+    /** Clears one listed site, or everything Vector's browser keeps. */
+    clear: (site?: string) => Promise<BrowserSites>
+    remember: (on: boolean) => Promise<BrowserSites>
+  }
   parallelWorkspaces: {
     list: (scope?: { sourcePath?: string; parentSessionId?: string }) => Promise<ParallelWorkspaceRecord[]>
     create: (input: CreateParallelWorkspaceInput) => Promise<ParallelWorkspaceRecord>
