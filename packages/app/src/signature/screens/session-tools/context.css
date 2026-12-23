@@ -131,7 +131,7 @@ html[data-shell="signature"] [data-vxs-context] [data-slot="part"] {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 36px;
+  min-height: 36px;
   color: var(--vxs-text-row);
 }
 
@@ -146,6 +146,7 @@ html[data-shell="signature"] [data-vxs-context] [data-slot="part"][data-part="fr
 html[data-shell="signature"] [data-vxs-context] [data-slot="part"] [data-slot="name"] {
   flex: 1;
   min-width: 0;
+  padding: 9px 0;
   font: 400 13px/18px var(--vxs-font-ui);
 }
 
@@ -212,6 +213,7 @@ html[data-shell="signature"] [data-vxs-context] [data-slot="facts"] > div + div 
 html[data-shell="signature"] [data-vxs-context] [data-slot="facts"] dt {
   flex: none;
   max-width: 60%;
+  padding: 10px 0;
   color: var(--vxs-text-2);
 }
 
@@ -324,7 +326,7 @@ html[data-shell="signature"] [data-vxs-context] [data-slot="model-facts"] {
   color: var(--vxs-text-2);
 }
 
-/* ---- A narrow pane: the bars give way, then the sides ---- */
+/* ---- A narrow pane: the bars get shorter, then go (the percentages stay) ---- */
 
 @container vxscontext (max-width: 420px) {
   html[data-shell="signature"] [data-vxs-context] [data-slot="scroll"] {
@@ -333,6 +335,18 @@ html[data-shell="signature"] [data-vxs-context] [data-slot="model-facts"] {
 
   html[data-shell="signature"] [data-vxs-context] [data-slot="bar-track"] {
     width: 72px;
+  }
+}
+
+@container vxscontext (max-width: 300px) {
+  html[data-shell="signature"] [data-vxs-context] [data-slot="bar-track"] {
+    display: none;
+  }
+
+  html[data-shell="signature"] [data-vxs-context] [data-slot="summary"] {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
   }
 }
 

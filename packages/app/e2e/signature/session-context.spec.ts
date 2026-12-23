@@ -289,7 +289,16 @@ test("a very long title and system prompt stay inside the pane at every width", 
         scroll.scrollWidth <= scroll.clientWidth &&
         Array.from(node.querySelectorAll("dt, dd, p, [data-slot=part] > *, button")).every((item) => {
           const box = item.getBoundingClientRect()
-          return box.width > 0 && box.left >= edge.left && box.right <= edge.right + 0.5
+          const next = item.nextElementSibling?.getBoundingClientRect()
+          // In a row the words stop before what stands beside them, and the row is as high as they are.
+          const row = item.closest("[data-slot=part], dl > div")
+          return (
+            box.left >= edge.left &&
+            box.right <= edge.right + 0.5 &&
+            item.scrollWidth <= item.clientWidth + 1 &&
+            (!row || !next || next.width === 0 || box.right <= next.left + 0.5) &&
+            (!row || row.scrollHeight <= row.clientHeight)
+          )
         })
       )
     })
@@ -298,6 +307,9 @@ test("a very long title and system prompt stay inside the pane at every width", 
   const shares = await pane(page).locator('[data-slot="part"] [data-slot="percent"]').allTextContents()
   expect(shares.reduce((sum, text) => sum + parseInt(text), 0)).toBe(100)
   await page.setViewportSize({ width: 1000, height: 700 })
+  await expect.poll(inside).toBe(true)
+  await page.setViewportSize({ width: 860, height: 760 })
+  await expect.poll(async () => (await pane(page).boundingBox())?.width).toBeLessThan(420)
   await expect.poll(inside).toBe(true)
   await page.setViewportSize({ width: 2200, height: 1100 })
   await expect.poll(inside).toBe(true)
