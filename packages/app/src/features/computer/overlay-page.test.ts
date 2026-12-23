@@ -433,6 +433,19 @@ test("the Signature banner narrows only where its words fit", () => {
   for (const phase of PHASES) expect(width({ phase })).toBe(640)
 })
 
+test("the Signature banner is as tall as its question needs; every other banner is one row", () => {
+  const height = (title: string, width: number, skin?: Computer.Appearance) =>
+    ComputerOverlayPage.bannerHeight(state({ phase: "asking", ask: { ...ask("sensitive"), title } }), width, skin)
+  const long = "Vector Hands wants to click “Send message to everyone in the company” in Notes"
+  expect(height("Keep going?", 640, "signature")).toBe(40)
+  expect(height(long, 640, "signature")).toBeGreaterThan(40)
+  expect(height(long, 441, "signature")).toBeGreaterThan(height(long, 640, "signature"))
+  expect(height("W".repeat(256), 368, "signature")).toBeLessThan(800)
+  expect(height(long, 441)).toBe(40)
+  for (const phase of PHASES.filter((phase) => !["asking", "handoff", "waiting"].includes(phase)))
+    expect(ComputerOverlayPage.bannerHeight(state({ phase }), 441, "signature"), phase).toBe(40)
+})
+
 describe("page script", () => {
   type Act = { action: string; requestID?: string }
   let acts: Act[]

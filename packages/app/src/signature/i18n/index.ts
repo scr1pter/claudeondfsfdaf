@@ -2,7 +2,9 @@
 import { composer } from "./composer"
 import { frame } from "./frame"
 import { header } from "./header"
+import { newSession } from "./new-session"
 import { panels } from "./panels"
+import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { settings } from "./settings"
@@ -16,6 +18,9 @@ import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { settingsGeneral } from "./settings-general"
+import { artifacts } from "./artifacts"
+import { commands } from "./commands"
 
 export const signature = {
   ...frame,
@@ -35,6 +40,11 @@ export const signature = {
   ...settingsReview,
   ...tasks,
   ...hands,
+  ...settingsGeneral,
+  ...research,
+  ...newSession,
+  ...artifacts,
+  ...commands,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

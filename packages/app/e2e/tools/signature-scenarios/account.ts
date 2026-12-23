@@ -17,6 +17,8 @@ export type AccountOptions = {
   codium?: "plan" | "none" | "ending" | "soon" | "downgrade" | "update-card" | "confirm-payment" | "founding"
   /** How a billing request ends: on the website (default), failed, or with the window still open. */
   billing?: "website" | "failed" | "open"
+  /** Signing out cannot be finished: the desktop answers with the account still signed in. */
+  stuck?: boolean
   /** Also the bug reports this computer sent. */
   reports?: boolean
   /** Fields over the Codium status, and over its plan: a page's own case (Usage's "Today", its history). */
@@ -72,6 +74,8 @@ export default function scenario(options: Options = {}): Scenario {
               ? signedIn
               : { ...signedOut, pending: input.who === "pending" }) as Record<string, unknown>,
             calls: [] as unknown[],
+            /** Set by a spec: the plan can no longer be read. */
+            offline: false,
             /** The fresh sign-in in the browser came back with its confirmation. */
             confirm: () => change({ ...state.account, deletion: "confirmed" }),
           }
@@ -89,9 +93,11 @@ export default function scenario(options: Options = {}): Scenario {
             status: async () => state.account,
             start: step("start", () => ({ ...signedOut, pending: true })),
             cancel: step("cancel", () => signedOut),
-            logout: step("logout", () => signedOut),
+            logout: step("logout", () => (input.stuck ? { ...state.account, error: "Could not finish." } : signedOut)),
             codium: async () =>
-              state.account.authenticated ? input.status : { ...input.status, signedIn: false, plan: undefined },
+              state.offline && call("codium")
+                ? { ...input.status, plan: undefined, error: "Offline" }
+                : state.account.authenticated ? input.status : { ...input.status, signedIn: false, plan: undefined },
             offers: async () => input.offers,
             billing: async (request: unknown) => {
               call("billing", request)
@@ -128,6 +134,7 @@ export default function scenario(options: Options = {}): Scenario {
         },
         {
           who,
+          stuck: options.stuck,
           email: options.email,
           billing: options.billing ?? "website",
           status: "plan" in status ? { ...status, plan: { ...(status.plan as object), ...options.codiumPlan } } : status,

@@ -42,8 +42,14 @@ const states: BoardStates = {
           { do: "type", selector: '[data-component="prompt-input"]', text: "/" },
           { do: "wait", selector: '[data-vxs-composer="popover"] [role="option"]' },
         ],
+        // Hands is not set up on this Mac yet, and the plan has a cloud computer.
+        scenarioOptions: { hands: {}, engineHands: { available: true }, cloud: {} },
         // The drawn words promise a move that does not exist yet (build/features/commands.md 2 and 9).
-        masks: [{ x: 677, y: 537, width: 560, height: 18, note: "the /cloud row's words wait for U43C" }],
+        masks: [
+          { x: 677, y: 537, width: 560, height: 18, note: "the /cloud row's words wait for U43C" },
+          // The owner named the command /computeragent, a longer word than the drawn /computer, which moves its words.
+          { x: 621, y: 509, width: 400, height: 18, note: "/computeragent stands where the board draws /computer" },
+        ],
       },
       // U43B. The dialog alone: --region 512,264,496,372.
       firstrun: {

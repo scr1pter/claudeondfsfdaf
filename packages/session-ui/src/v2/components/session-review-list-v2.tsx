@@ -1,5 +1,5 @@
 import { checksum } from "@vectordevai/core/util/encode"
-import { getDirectory, getFilename } from "@vectordevai/core/util/path"
+import { getFilename } from "@vectordevai/core/util/path"
 import type { SnapshotFileDiff, VcsFileDiff } from "@vectordevai/sdk/v2"
 import { useI18n } from "@vectordevai/ui/context/i18n"
 import { Icon } from "@vectordevai/ui/icon"
@@ -9,6 +9,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onMount, type JS
 import { normalize } from "../../components/session-diff"
 import { mediaKindFromPath } from "../../pierre/media"
 import { reviewSnippet, type ReviewSnippetRow } from "./session-review-snippet"
+import { ReviewDirectory } from "./session-review-directory"
 import "./session-review-v2.css"
 
 type ReviewDiff = (SnapshotFileDiff & { file: string }) | VcsFileDiff
@@ -43,6 +44,8 @@ export type SessionReviewListV2Props = {
   /** Shown instead of rows when there are no diffs: loading, empty and no-git states. */
   empty?: JSX.Element
   footer?: JSX.Element
+  /** The Signature shell's list: the board's tooltips. */
+  signature?: boolean
 }
 
 const FILTER_THRESHOLD = 8
@@ -142,7 +145,10 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
     >
       <Show when={props.diffs.length > 0 || switchable()}>
         <div data-slot="session-review-v2-summary">
-          <span data-slot="session-review-v2-summary-label">
+          <span
+            data-slot="session-review-v2-summary-label"
+            title={props.signature && switchable() ? i18n.t("ui.sessionReviewV2.chooseChanges") : undefined}
+          >
             <Show when={switchable()} fallback={summary()}>
               <SelectV2
                 class="session-review-v2-mode"
@@ -228,6 +234,8 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                     <button
                       type="button"
                       data-slot="session-review-v2-file-row"
+                      data-status={diff()?.status}
+                      title={props.signature ? file : undefined}
                       aria-expanded={expandable() ? expanded() : undefined}
                       aria-controls={expandable() ? snippetID : undefined}
                       data-opened={props.lastOpened === file ? "" : undefined}
@@ -241,12 +249,16 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                       <span data-slot="session-review-v2-file-name">
                         {getFilename(file)}
                         <Show when={file.includes("/")}>
-                          <span>{getDirectory(file)}</span>
+                          <span>
+                            <ReviewDirectory file={file} />
+                          </span>
                         </Show>
                       </span>
                       <Show when={comments() > 0}>
                         <span
                           data-slot="session-review-v2-comment-count"
+                          role={props.signature ? "img" : undefined}
+                          aria-label={props.signature ? plural("ui.sessionReviewV2.comments", comments()) : undefined}
                           title={plural("ui.sessionReviewV2.comments", comments())}
                         >
                           <Icon name="comment" />
@@ -261,7 +273,10 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                         type="button"
                         id={snippetID}
                         data-slot="session-review-v2-snippet"
-                        aria-label={i18n.t("ui.sessionReviewV2.openDiffFor", { file: getFilename(file) })}
+                        aria-label={i18n.t(
+                          props.signature ? "ui.sessionReviewV2.openTheDiffOf" : "ui.sessionReviewV2.openDiffFor",
+                          { file: getFilename(file) },
+                        )}
                         onClick={() => props.onOpenFile(file)}
                       >
                         <Show when={snippet()}>
