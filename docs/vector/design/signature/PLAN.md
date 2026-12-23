@@ -12,7 +12,7 @@ Vector gets a new look and seven new features, and **ships by January 1, 2027**.
 
 - **Pictures:** branch [`redesign-boards`](https://github.com/scr1pter/claudeondfsfdaf/tree/redesign-boards). 30 boards in 351 states, one folder per board.
 - **The boards themselves:** [`canvas/`](canvas). [HOW-TO.md](HOW-TO.md) has the command that draws any state.
-- **The live canvas on claude.ai,** if the owner shared it with you: good for clicking through a screen. It has not caught up yet, so where it differs from `canvas/`, build what `canvas/` shows. Ignore its sidebar (narrower, and it lists running sessions twice): the lead builds the sidebar.
+- **The live canvas on claude.ai,** if the owner shared it with you: good for clicking through a screen. It matches `canvas/` as of Dec 23. If they ever differ, `canvas/` wins.
 
 ## 3. The dates
 
@@ -37,7 +37,9 @@ This needs about ten agents at once, two or three per account. **Check on the ev
 | **B** | Codex (1) | Vectorscope, session tools, Agent Dashboard, Workflows, On-call, Cloud computer |
 | **C** | Codex (2) | Model picker, Changes, Search, the Settings pages |
 
-Work down your own table from the top, two or three units at once. If your next unit is waiting for another, take one from the shared table. When your table is done, take any unit nobody has claimed, whoever's table it is in.
+**Builder A has far more usage than the others on Dec 23 and 24,** so it runs eight to ten units at once, each with its own agent and worktree, and a second agent that reviews it. Start with U17, U07B, U19, U20, U22B, U43A, U44 and U45, which need nothing. Then take U43B, the free units in the shared table, and, once U17 is merged, the Settings pages in Builder C's table that nobody has claimed.
+
+Everyone else: work down your own table from the top, two or three units at once. If your next unit is waiting for another, take one from the shared table. When your table is done, take any unit nobody has claimed, whoever's table it is in.
 
 ## 5. The work
 
