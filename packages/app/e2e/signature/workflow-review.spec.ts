@@ -468,7 +468,7 @@ test("an installed agent's conversation: its words, its tool calls and whose age
 test("a rename, a new mode and a name with a space are said and sent as they are", async ({ page }) => {
   const sheet = await openSheet(page, {
     agent: {
-      changedFiles: ["src/new name.ts", "run.sh", '"art/my logo.bin"'],
+      changedFiles: ["src/new name.ts", "run.sh", "art/my logo.bin"],
       diff: [
         "diff --git a/src/old name.ts b/src/new name.ts",
         "similarity index 100%",

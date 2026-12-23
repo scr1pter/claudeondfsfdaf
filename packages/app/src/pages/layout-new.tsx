@@ -740,7 +740,11 @@ export default function NewLayout(props: ParentProps) {
   // only its own message and a failed action's stays until the next action. Today's app has one message for both.
   const [parallelReloadError, setParallelReloadError] = createSignal("")
   const reportReload = (message: string) => (signature() ? setParallelReloadError(message) : setParallelError(message))
-  const parallelMessage = () => parallelError() || parallelReloadError()
+  const parallelMessage = () => [...new Set([parallelError(), parallelReloadError()])].filter(Boolean).join("\n")
+  // Today's app needs no such step: its next reload empties the message anyway.
+  const startAgentAction = () => {
+    if (signature()) setParallelError("")
+  }
   // Stop can take seconds while workers release their workspaces; the button says so instead of looking dead.
   const [stoppingSwarms, setStoppingSwarms] = createSignal<ReadonlySet<string>>(new Set())
   const byokProviders = useProviders()
@@ -2906,6 +2910,7 @@ export default function NewLayout(props: ParentProps) {
       reportDesktopOnlyParallel()
       return
     }
+    startAgentAction()
     const record = await api.stop(id).catch((error: unknown) => {
       setParallelError(error instanceof Error ? error.message : String(error))
       return undefined
@@ -2926,6 +2931,7 @@ export default function NewLayout(props: ParentProps) {
       })
       return
     }
+    startAgentAction()
     setParallelBusy(true)
     const updated = await api.pullRequest(record.id).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
@@ -2960,6 +2966,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const committing = Boolean(commit?.message?.trim())
+    startAgentAction()
     setParallelBusy(true)
     showToast({
       title: committing ? "Committing workspace" : "Merging workspace",
@@ -3054,6 +3061,7 @@ export default function NewLayout(props: ParentProps) {
       reportDesktopOnlyParallel()
       return
     }
+    startAgentAction()
     const discarded = await api.discard(record.id).catch((error: unknown) => {
       setParallelError(error instanceof Error ? error.message : String(error))
       return undefined
