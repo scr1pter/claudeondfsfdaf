@@ -322,7 +322,7 @@ html[data-shell="signature"] [data-vxs-part="inspect-note"] {
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
-  width: 280px;
+  width: min(280px, calc(100cqw - 24px));
   padding: 8px;
   border: 1px solid var(--vxs-raised-border);
   border-radius: 10px;
@@ -483,6 +483,8 @@ html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [role="tablist"] {
   align-items: center;
   gap: 2px;
   min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
 }
 
 html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="gap"] {
@@ -826,9 +828,29 @@ html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="server
 }
 
 @container vxsbrowser (max-width: 430px) {
-  html[data-shell="signature"] [data-vxs-part="browser-controls"][data-inspect] [data-rotate],
+  html[data-shell="signature"]
+    [data-vxs-part="browser-controls"][data-inspect]
+    [data-slot="shared"]
+    > :not([aria-hidden]),
   html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="bar"] [data-slot="send"] {
     display: none;
+  }
+}
+
+/* Narrower still, down to the 240 px it can be dragged to, the devices take a line of their own. */
+@container vxsbrowser (max-width: 400px) {
+  html[data-shell="signature"] [data-vxs-part="browser-controls"][data-inspect] {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 7px;
+  }
+
+  html[data-shell="signature"] [data-vxs-part="browser-controls"][data-inspect] [data-vxs-part="browser-address"] {
+    flex: 1 0 calc(100% - 108px);
+  }
+
+  html[data-shell="signature"] [data-vxs-part="browser-controls"][data-inspect] [data-slot="devices"] {
+    margin: 0 auto 0 0;
   }
 }
 
@@ -846,7 +868,14 @@ html[data-shell="signature"]
 html[data-shell="signature"]
   [data-vxs-composer="box"][data-layout="inline"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
   > [data-slot="editor"] {
-  flex-basis: 140px;
+  flex-basis: 80px;
+}
+
+/* Where the line has no room left for them, the buttons stand at the end of the next one. */
+html[data-shell="signature"]
+  [data-vxs-composer="box"][data-layout="inline"]:has(> [data-slot="above"] > [data-slot="picks"]:only-child)
+  > [data-slot="end"] {
+  margin-left: auto;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picks"] {

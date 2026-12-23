@@ -2,7 +2,7 @@
 export const browserInspect = {
   "vxs.inspect.label": "Inspect",
   "vxs.inspect.on": "Inspect is on: device sizes and console",
-  "vxs.inspect.off": "Inspect: device sizes and console",
+  "vxs.inspect.menu": "Inspect device sizes and console",
   "vxs.inspect.loaded": "Page loaded",
   "vxs.inspect.sizes": "Device size",
   "vxs.inspect.size.phone": "Phone 375",

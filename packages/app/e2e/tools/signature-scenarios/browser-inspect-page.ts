@@ -6,6 +6,9 @@ const PLANS = ["Plus", "Pro", "Max", "Ultra"]
 const badge = (where: string) => `<span class="badge ${where}">Most popular</span>`
 const line = (width: string) => `<span class="line" style="width:${width}"></span>`
 
+/** Vector's pointer, over the Pro card. The scenario places it on the drawn page: it does not shrink with it. */
+const POINTER = `<span data-pointer="68 384" aria-hidden="true" style="position: absolute; z-index: 2; width: 14px; height: 14px; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif"><svg width="14" height="14" viewBox="0 0 14 14" style="display:block"><path d="M1.6 1.2v10.4l2.9-2.8 1.9 4 1.9-.9-1.9-3.9h4z" fill="#A58CF2" stroke="#FFFFFF" stroke-width="1.2" stroke-linejoin="round"></path></svg><span style="position: absolute; left: 12px; top: 14px; padding: 1px 4px; border-radius: 4px; background: #7C5CE6; color: #FFFFFF; font-size: 10px; line-height: 12px; font-weight: 600; white-space: nowrap">Vector</span></span>`
+
 /** `driving` shows where Vector's pointer is. */
 export const inspectPage = (driving: boolean) =>
   `<div class="codium-page"><style>
@@ -24,8 +27,6 @@ export const inspectPage = (driving: boolean) =>
 .codium-page .lines { margin-top: 14px; display: flex; flex-direction: column; gap: 10px }
 .codium-page .line { display: block; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.08) }
 .codium-page .choose { margin-top: auto; align-self: flex-start; height: 28px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 7px; background: #ECEBEF; font-size: 12px; line-height: 16px; font-weight: 600; color: #161519; white-space: nowrap }
-.codium-page .pointer { position: absolute; z-index: 2; --z: var(--zoom, 1); left: calc(51px + (round(68px * var(--z), 1px) - 68px * var(--z)) / var(--z)); top: calc(29px + (round(384px * var(--z), 1px) - 384px * var(--z)) / var(--z)); width: 14px; height: 14px; transform: scale(calc(1 / var(--zoom, 1))); transform-origin: 0 0 }
-.codium-page .pointer span { position: absolute; left: 12px; top: 14px; padding: 1px 4px; border-radius: 4px; background: #7C5CE6; color: #FFFFFF; font-size: 10px; line-height: 12px; font-weight: 600; white-space: nowrap }
 @container (max-width: 999px) {
   .codium-page .nav, .codium-page .hero { padding-left: 24px; padding-right: 24px }
   .codium-page .hero h1 { font-size: 28px; line-height: 34px }
@@ -45,12 +46,8 @@ export const inspectPage = (driving: boolean) =>
 <div class="hero"><h1>Vector Codium</h1><div>Coding models included in one plan.</div></div>
 <div class="cards">${PLANS.map(
     (name) =>
-      `<div class="plan-card ${name.toLowerCase()}" data-label="div.plan-card">${name === "Pro" ? badge("above") : ""}<div class="name"><span>${name}</span>${name === "Pro" ? badge("beside") : ""}</div><div class="lines">${line("80%")}${line("64%")}${line("72%")}</div><span class="choose">Choose ${name}</span>${
-        name === "Pro" && driving
-          ? `<span class="pointer" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 14 14" style="display:block"><path d="M1.6 1.2v10.4l2.9-2.8 1.9 4 1.9-.9-1.9-3.9h4z" fill="#A58CF2" stroke="#FFFFFF" stroke-width="1.2" stroke-linejoin="round"></path></svg><span>Vector</span></span>`
-          : ""
-      }</div>`,
-  ).join("")}</div></div>`
+      `<div class="plan-card ${name.toLowerCase()}" data-label="div.plan-card">${name === "Pro" ? badge("above") : ""}<div class="name"><span>${name}</span>${name === "Pro" ? badge("beside") : ""}</div><div class="lines">${line("80%")}${line("64%")}${line("72%")}</div><span class="choose">Choose ${name}</span></div>`,
+  ).join("")}</div>${driving ? POINTER : ""}</div>`
 
 const at = "2026-12-23T12:41:00.000Z"
 const request = (id: string, path: string, type: string, status: number, durationMs: number, kb?: number) => ({

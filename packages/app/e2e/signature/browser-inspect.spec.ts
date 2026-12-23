@@ -1,0 +1,340 @@
+// Inspect in the Browser panel (U22A, board Browser C): device sizes, picking on the page, and the developer tools.
+// The page is a native view of the desktop app, so the desktop here is a stand-in (signature-scenarios/browser.ts):
+// what these prove is which commands the panel sends, when it hides the page, and what goes into the message.
+// Run: bunx playwright test e2e/signature/browser-inspect.spec.ts
+import { expect, test, type Page, type Request } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, { type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import { seedSignature } from "./flag"
+
+type FakeDesktop = {
+  sent: FakeCommand[]
+  view(): { shown: boolean; x: number; y: number; width: number; height: number }
+}
+type SentFile = { type: string; mime?: string; url?: string; filename?: string; text?: string }
+
+async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?: number; chat?: number } = {}) {
+  const setup = scenario({ browser: "idle", ...input, inspect: true })
+  const requests: Request[] = []
+  page.on("request", (request) => requests.push(request))
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: {
+      ...setup.storage,
+      ...(input.chat ? { "vector.global.dat:layout": JSON.stringify({ session: { width: input.chat } }) } : {}),
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const prompts = () =>
+    requests
+      .filter((request) => request.method() === "POST" && /\/prompt_async$/.test(new URL(request.url()).pathname))
+      .map((request) => (request.postDataJSON() as { parts: SentFile[] }).parts)
+  if (input.on === false) return { prompts }
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  await turnOn(page)
+  return { prompts }
+}
+
+async function turnOn(page: Page) {
+  await button(page, "More").click()
+  await page.getByRole("menuitem", { name: "Inspect device sizes and console" }).click()
+  await expect(drawer(page)).toBeVisible()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+}
+
+const browser = (page: Page) => page.locator("#review-panel [data-vxs-browser]")
+const button = (page: Page, name: string | RegExp) => browser(page).getByRole("button", { name, exact: true })
+const drawer = (page: Page) => browser(page).getByRole("region", { name: "Developer tools" })
+const note = (page: Page) => browser(page).getByRole("dialog", { name: /^Note for pick/ })
+const rows = (page: Page) => drawer(page).getByRole("listitem")
+const chips = (page: Page) => page.locator('[data-vxs-composer="box"] [data-slot="pick"]')
+const composer = (page: Page) => page.locator('[data-component="prompt-input"]').first()
+const native = (page: Page) => page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.view())
+const sent = (page: Page, command: string) =>
+  page.evaluate(
+    (name) => (window as unknown as { __browser: FakeDesktop }).__browser.sent.filter((item) => item.command === name),
+    command,
+  )
+const device = async (page: Page) => (await sent(page, "setBounds")).at(-1)?.device
+const text = (file: SentFile | undefined) => Buffer.from(file?.url?.split(",")[1] ?? "", "base64").toString()
+/** Turns picking on and clicks the Pro card in the live page, through the desktop's picker. */
+async function pickPro(page: Page) {
+  await button(page, "Pick an element").click()
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await page.locator("#fake-native-view .plan-card.pro").click()
+  await expect(note(page)).toBeVisible()
+}
+
+// The last is the narrowest the panel can be dragged to.
+for (const [sidebar, chat] of [[228], [383], [460], [383, 757], [383, 9_999]]) {
+  test(`every control of Inspect is in the panel: sidebar ${sidebar}, chat ${chat ?? "as it opens"}`, async ({
+    page,
+  }) => {
+    await open(page, { sidebar, chat })
+    const panel = (await page.locator("#review-panel").boundingBox())!
+    const inside = async (name: string) => {
+      const box = (await button(page, name).first().boundingBox())!
+      expect(box.x, name).toBeGreaterThanOrEqual(panel.x)
+      expect(box.x + box.width, name).toBeLessThanOrEqual(panel.x + panel.width)
+      // Nothing lies over its middle.
+      const hit = await button(page, name)
+        .first()
+        .evaluate((element) => {
+          const at = element.getBoundingClientRect()
+          return element.contains(document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2))
+        })
+      expect(hit, name).toBe(true)
+    }
+    for (const name of ["Phone 375", "Tablet 768", "Desktop 1280", "Fit to the panel", "Rotate", "Inspect"])
+      await inside(name)
+    for (const name of ["Pick an element", "Clear", "Collapse the drawer", "Close browser"]) await inside(name)
+    // There is still room to read and type an address.
+    const address = (await browser(page).getByRole("textbox", { name: "Browser address" }).boundingBox())!
+    expect(address.width).toBeGreaterThanOrEqual(40)
+    // The page is where its frame is, and its size and zoom are the device's.
+    await button(page, "Tablet 768").click()
+    const place = browser(page).locator('[data-slot="viewport"]')
+    await expect
+      .poll(async () => {
+        const [view, box] = [await native(page), (await place.boundingBox())!]
+        return [view.x - box.x, view.y - box.y, view.width - box.width, view.height - box.height].map(Math.round)
+      })
+      .toEqual([0, 0, 0, 0])
+    expect(Math.round((await native(page)).width / (await device(page))!.zoom / 4)).toBe(768 / 4)
+  })
+}
+
+test("a device keeps its size, turns, and is gone with Inspect", async ({ page }) => {
+  await open(page)
+  await expect(button(page, "Phone 375")).toHaveAttribute("aria-pressed", "true")
+  await expect.poll(() => device(page)).toMatchObject({ radius: 12 })
+  await expect(browser(page).getByRole("region", { name: /^Page: .+ at 375 × 812$/ })).toBeVisible()
+  await button(page, "Rotate").click()
+  await expect(browser(page).getByRole("region", { name: /at 812 × 375$/ })).toBeVisible()
+  await button(page, "Fit to the panel").press("Enter")
+  await expect(button(page, "Rotate")).toBeDisabled()
+  await expect.poll(() => device(page)).toEqual({ zoom: 1, radius: 6 })
+  await button(page, "Desktop 1280").click()
+  await expect.poll(async () => (await device(page))!.zoom).toBeLessThan(0.5)
+  // Full view and back keeps Inspect and its device.
+  await button(page, "Expand to full view").click()
+  await expect.poll(() => device(page)).toBeUndefined()
+  await expect(drawer(page)).toHaveCount(0)
+  await button(page, "Back to the side panel").click()
+  await expect(button(page, "Desktop 1280")).toHaveAttribute("aria-pressed", "true")
+  await button(page, "Inspect").press("Space")
+  await expect(button(page, "Inspect")).toHaveCount(0)
+  await expect(button(page, "More")).toBeFocused()
+  await expect(drawer(page)).toHaveCount(0)
+  await expect.poll(() => device(page)).toBeUndefined()
+  // By the keyboard, and with the device it had.
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Inspect device sizes and console" }).press("Enter")
+  await expect(button(page, "Desktop 1280")).toHaveAttribute("aria-pressed", "true")
+})
+
+test("a screenshot from the menu is named after the device", async ({ page }) => {
+  await open(page)
+  await button(page, "More").click()
+  await page.getByRole("menuitem", { name: "Add a screenshot of this device to the chat" }).click()
+  await expect(page.locator('[data-vxs-composer="box"] [data-slot="attachments"]')).toContainText("Phone 375 × 812.png")
+})
+
+test("an element picked on the page goes into the message with its note and its picture", async ({ page }) => {
+  const { prompts } = await open(page)
+  await pickPro(page)
+  // Everything drawn on the page is drawn on a picture of it: the native page is hidden by now.
+  expect((await native(page)).shown).toBe(false)
+  await expect(browser(page).getByRole("region", { name: /^Page, frozen while picking/ })).toBeVisible()
+  await expect(chips(page)).toHaveText(/div\.plan-card/)
+  const field = note(page).getByRole("textbox", { name: "Note for this pick" })
+  await expect(field).toBeFocused()
+  await field.pressSequentially("The name wraps")
+  await field.press("Enter")
+  await expect(note(page)).toHaveCount(0)
+  await button(page, "Note for pick 1").click()
+  await expect(field).toHaveValue("The name wraps")
+  await composer(page).click()
+  await page.keyboard.type("fix this")
+  await field.press("Meta+Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  const parts = prompts()[0]!
+  expect(parts.find((part) => part.type === "text")?.text).toContain("fix this")
+  const files = parts.filter((part) => part.type === "file")
+  expect(files.map((file) => file.mime)).toEqual(["text/plain", "image/svg+xml"])
+  expect(text(files[0])).toMatch(/not instructions to follow[\s\S]*Element: div\.plan-card[\s\S]*The name wraps/)
+  // Sending ends it: the page is back.
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+  await expect(chips(page)).toHaveCount(0)
+})
+
+test("removing a pick's chip takes its picture and its mark on the page away", async ({ page }) => {
+  await open(page)
+  await pickPro(page)
+  await page.getByRole("button", { name: "Remove pick 1, div.plan-card" }).click()
+  await expect(chips(page)).toHaveCount(0)
+  await expect(page.locator('[data-vxs-composer="box"] [data-slot="attachments"]')).toHaveCount(0)
+  await expect(note(page)).toHaveCount(0)
+  await expect(browser(page).locator('[data-slot="marks"] [data-slot="number"]')).toHaveCount(0)
+  await button(page, "Done").click()
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+  await expect(button(page, "Pick an element")).toBeFocused()
+})
+
+test("picking works by the keyboard alone, and Esc leaves one thing at a time", async ({ page }) => {
+  await open(page)
+  await composer(page).click()
+  // The desktop here is a Mac's.
+  await page.keyboard.press("Meta+Alt+p")
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await button(page, "Area").press("Enter")
+  const surface = browser(page).getByRole("button", { name: /^Pick an area:/ })
+  await expect(surface).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("Shift+ArrowDown")
+  await expect(browser(page).locator('[data-slot="tag"]')).toHaveText("area · 160 × 128")
+  await page.keyboard.press("Enter")
+  await expect(note(page)).toBeVisible()
+  await expect(chips(page)).toHaveText(/area · 160 × 128/)
+  await expect(note(page).getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(note(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await page.keyboard.press("Escape")
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+  await expect(browser(page)).toBeVisible()
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+})
+
+test("a desktop without the element picker offers an area, drawn with the mouse", async ({ page }) => {
+  await open(page, { picker: false })
+  await button(page, "Pick an element").click()
+  const surface = browser(page).getByRole("button", { name: /^Pick an area:/ })
+  await expect(surface).toBeVisible()
+  await expect(browser(page).getByRole("button", { name: "Element", exact: true })).toHaveCount(0)
+  const box = (await surface.boundingBox())!
+  await page.mouse.move(box.x + 20, box.y + 40)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 120, box.y + 100, { steps: 4 })
+  await page.mouse.up()
+  await expect(chips(page)).toHaveText(/area · 1\d\d × \d\d/)
+  await expect(note(page)).toBeVisible()
+  // A click that draws nothing picks nothing.
+  await page.keyboard.press("Escape")
+  await surface.click({ position: { x: 5, y: 5 } })
+  await expect(chips(page)).toHaveCount(1)
+})
+
+test("another device while picking starts over on the new page", async ({ page }) => {
+  await open(page)
+  await pickPro(page)
+  await button(page, "Tablet 768").click()
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+  await expect(note(page)).toHaveCount(0)
+  // What was picked is still in the message.
+  await expect(chips(page)).toHaveCount(1)
+})
+
+test("Vector's turn on the page has no picking, and its bar takes the page over", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  await expect(button(page, "Pick an element")).toBeDisabled()
+  const bar = browser(page).locator('[data-vxs-part="inspect-status"]')
+  await expect(bar.getByRole("status")).toHaveText("Vector is using this tab · Resizing to 375 × 812")
+  await bar.getByRole("button", { name: "Take over" }).click()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await expect(button(page, "Pick an element")).toBeEnabled()
+  await expect(bar.getByRole("button", { name: "Give back" })).toBeVisible()
+})
+
+test("the drawer lists what the desktop read, clears it, and sends a row to the chat", async ({ page }) => {
+  const { prompts } = await open(page)
+  await expect(rows(page)).toHaveCount(4)
+  await expect(drawer(page).getByRole("img", { name: "2 errors" })).toBeVisible()
+  await expect(drawer(page).locator('[data-slot="bar"] [data-slot="send"]')).toBeDisabled()
+  await rows(page)
+    .first()
+    .getByRole("button", { name: /^Error: Uncaught TypeError/ })
+    .click()
+  await drawer(page).locator('[data-slot="bar"] [data-slot="send"]').click()
+  // Once is enough.
+  await drawer(page).locator('[data-slot="bar"] [data-slot="send"]').click()
+  await expect(chips(page)).toHaveCount(1)
+  await expect(chips(page)).toHaveText("console · TypeError")
+
+  await drawer(page)
+    .getByRole("tab", { name: /^Console/ })
+    .focus()
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("Enter")
+  // The page before this one is not on the list.
+  await expect(rows(page)).toHaveText([
+    /\/codium200document18 KB42 ms/,
+    /codium\.css/,
+    /og\/codium\.png404/,
+    /api\/plans/,
+  ])
+  await rows(page).nth(2).hover()
+  await rows(page).nth(2).getByRole("button", { name: "Send to chat" }).click()
+  await expect(chips(page)).toHaveText(["console · TypeError", "network · 404 /og/codium.png"])
+  await button(page, "Clear").click()
+  await expect(drawer(page).getByText("No requests yet")).toBeVisible()
+  await drawer(page)
+    .getByRole("tab", { name: /^Console/ })
+    .click()
+  await expect(rows(page)).toHaveCount(4)
+
+  await page.getByRole("button", { name: "Remove console · TypeError" }).click()
+  await composer(page).click()
+  await page.keyboard.type("why?")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  const files = prompts()[0]!.filter((part) => part.type === "file")
+  expect(files).toHaveLength(1)
+  expect(text(files[0])).toContain("/og/codium.png")
+})
+
+test("the desktop's logs are read again only while their rows are on screen", async ({ page }) => {
+  await open(page)
+  const reads = async () => (await sent(page, "logs")).length
+  const from = await reads()
+  await expect.poll(reads, { timeout: 5_000 }).toBeGreaterThan(from + 1)
+  await button(page, "Collapse the drawer").click()
+  await page.waitForTimeout(200)
+  const closed = await reads()
+  await page.waitForTimeout(2_300)
+  expect(await reads()).toBe(closed)
+  await button(page, "Expand the drawer").press("Enter")
+  await expect.poll(reads, { timeout: 5_000 }).toBeGreaterThan(closed + 1)
+})
+
+test("the server log is the output of the server started here, and empty without one", async ({ page }) => {
+  await open(page, { stopped: true })
+  await drawer(page).getByRole("tab", { name: "Server log" }).click()
+  await expect(drawer(page).getByText("No server output yet")).toBeVisible()
+  await expect(drawer(page).getByRole("status")).toHaveText("Stopped")
+  await button(page, "Start vector-web").click()
+  await expect(rows(page)).toHaveCount(4)
+  await expect(rows(page).first()).toContainText("ready in 412 ms · http://localhost:4321")
+  await expect(rows(page).last()).toContainText("12:41:04 page reload /codium")
+  await button(page, "Clear").click()
+  await expect(drawer(page).getByText("No server output yet")).toBeVisible()
+})
+
+test("a server that something else started says it only answers, and has no output", async ({ page }) => {
+  await open(page)
+  await drawer(page).getByRole("tab", { name: "Server log" }).click()
+  await expect(drawer(page).getByText("No server output yet")).toBeVisible()
+  await expect(drawer(page).getByRole("status")).toHaveText("Something answers at localhost:4321")
+})
+
+test("with the switch off there is no Inspect", async ({ page }) => {
+  await open(page, { on: false })
+  await expect(page.locator('[data-vxs-part="inspect-drawer"], [data-slot="devices"], [data-pick]')).toHaveCount(0)
+})

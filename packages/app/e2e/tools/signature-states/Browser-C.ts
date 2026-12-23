@@ -2,8 +2,8 @@
 // The page and the desktop's element picker are stand-ins (signature-scenarios/browser.ts); what is picked, noted,
 // drawn and listed is the panel's own.
 //
-// Each state is reached the way a user reaches it: Browser is opened from the Panels menu, Inspect is turned on, the
-// device or the drawer's tab is chosen, and an element is picked on the page and given a note.
+// Each state is reached the way a user reaches it: Browser is opened from the Panels menu, Inspect is turned on from its
+// More menu, the device or the drawer's tab is chosen, and an element is picked on the page and given a note.
 
 import { SIDEBAR_KEY, type Action, type BoardStates, type Mask } from "./types"
 
@@ -15,7 +15,8 @@ const open: Action[] = [
   { do: "click", selector: '[data-vxs-tool="panels"]' },
   { do: "click", selector: '[data-vxs-panels-menu] [role="menuitemradio"]:has-text("Browser")' },
   { do: "wait", selector: "#review-panel:not([inert]) [data-vxs-browser]" },
-  { do: "click", selector: `${TOOLS} button[aria-label="Inspect"]` },
+  { do: "click", selector: '[data-vxs-browser] button[aria-label="More"]' },
+  { do: "click", selector: '[role="menuitem"]:has-text("Inspect device sizes and console")' },
   { do: "wait", selector: DRAWER },
   away,
 ]

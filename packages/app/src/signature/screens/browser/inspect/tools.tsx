@@ -1,8 +1,7 @@
-// Inspect's buttons in row 2: the device sizes, Rotate, Inspect itself and Pick.
+// Inspect's buttons in row 2: the device sizes, Rotate, Inspect itself (off; the More menu turns it on) and Pick.
 import { For, Show } from "solid-js"
 import { useCommand } from "@/context/command"
 import type { BrowserController } from "../controller"
-import { browserRuns } from "../control-store"
 import { PickGlyph } from "../glyphs"
 import { canRotate, type DeviceId } from "./devices"
 import { DeviceGlyph, InspectGlyph, RotateGlyph } from "./glyphs"
@@ -56,16 +55,23 @@ export function InspectTools(props: { browser: BrowserController; inspect: Inspe
         >
           <RotateGlyph />
         </button>
-      </Show>
-      <Show when={props.inspect.available && !browserRuns(props.browser.sessionKey)}>
         <button
           type="button"
           data-slot="tool"
           data-hover
           aria-label={t("vxs.inspect.label")}
-          aria-pressed={props.inspect.active()}
-          title={t(props.inspect.active() ? "vxs.inspect.on" : "vxs.inspect.off")}
-          onClick={props.inspect.toggle}
+          aria-pressed={true}
+          title={t("vxs.inspect.on")}
+          onClick={(event) => {
+            // This button goes with Inspect: the focus moves to the menu that turns it on again.
+            event.currentTarget
+              .closest("[data-vxs-browser]")
+              ?.querySelector<HTMLElement>(
+                `[data-vxs-part="browser-tabs"] button[aria-label="${t("vxs.browser.more")}"]`,
+              )
+              ?.focus({ preventScroll: true })
+            props.inspect.toggle()
+          }}
         >
           <InspectGlyph />
         </button>

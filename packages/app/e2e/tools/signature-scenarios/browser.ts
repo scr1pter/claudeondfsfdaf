@@ -350,8 +350,13 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
     if (!page) return
     page.style.width = now.zoom === 1 ? "100%" : `${Math.round(width / now.zoom)}px`
     page.style.height = now.zoom === 1 ? "100%" : `${Math.round(height / now.zoom)}px`
-    page.style.setProperty("--zoom", String(now.zoom))
     page.style.transform = now.zoom === 1 ? "" : `scale(${now.zoom})`
+    const pointer = view().querySelector<HTMLElement>("[data-pointer]")
+    if (!pointer) return
+    const [x, y] = pointer.dataset.pointer!.split(" ").map((value) => Math.round(Number(value) * now.zoom))
+    pointer.style.left = `${x}px`
+    pointer.style.top = `${y}px`
+    view().append(pointer)
   }
   /** The page as a picture, at its own size. */
   const picture = () => {
@@ -637,12 +642,24 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
   // The dev server answers once something is open on it, or once a test starts it.
   const server = { up: state !== "empty" && !options.stopped }
   const encoded = base64Encode(SITE.directory)
+  // A pick is sent with its picture, so Inspect's models take pictures.
+  const provider = inner.mock.provider as { all: { models: Record<string, object> }[] }
+  const seeing = {
+    ...provider,
+    all: provider.all.map((item) => ({
+      ...item,
+      models: Object.fromEntries(
+        Object.entries(item.models).map(([id, model]) => [id, { ...model, modalities: { input: ["text", "image"] } }]),
+      ),
+    })),
+  }
   return {
     ...inner,
     directory: SITE.directory,
     sessionID: TABLET_ID,
     mock: {
       ...inner.mock,
+      ...(options.inspect ? { provider: seeing } : {}),
       sessions,
       sessionStatus: {
         ...(inner.mock.sessionStatus as Record<string, unknown>),

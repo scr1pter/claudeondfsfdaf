@@ -594,6 +594,10 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
       >
         {t(props.inspect.framed() ? "vxs.inspect.shot" : "vxs.browser.menu.shot")}
       </VxsMenuItem>
+      {/* The plain page's row 2 has no place for Inspect's button (board Browser A), so it is turned on here. */}
+      <Show when={props.inspect.available && !props.inspect.active() && !browserRuns(props.browser.sessionKey)}>
+        <VxsMenuItem onSelect={props.inspect.toggle}>{t("vxs.inspect.menu")}</VxsMenuItem>
+      </Show>
       <VxsMenuSeparator />
       <VxsMenuItem disabled={!url()} onSelect={external}>
         {t("vxs.browser.menu.external")}
