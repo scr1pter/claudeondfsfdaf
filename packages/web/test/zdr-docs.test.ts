@@ -48,7 +48,9 @@ test("the zero data retention page says what Vector checks, cannot verify and do
   expect(page).toContain(
     "If one is deleted or changed, Vector keeps the stricter setting, writes the copy again and says so",
   )
+  expect(page).toContain("It looks for a copy changed to other settings only when it starts, and only the Vector that wrote")
   expect(page).toContain("because nothing is left that says it was on.")
+  expect(page).toContain("folder while Vector is open, restart Vector for a block in it to count.")
   expect(page).not.toMatch(/guarantee|compliant|certified/i)
 })
 

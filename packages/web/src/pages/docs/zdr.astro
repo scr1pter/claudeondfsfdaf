@@ -168,11 +168,12 @@ export const prerender = true
           <p>
             Vector keeps two copies of the settings in effect, in its state folder and its data folder, updated whenever
             a change applies. If one is deleted or changed, Vector keeps the stricter setting, writes the copy again and
-            says so in Settings → Zero data retention and <code>vector zdr status</code>. A program that deletes both
-            copies and the <code>zdr</code> key from your config file while Vector is closed does turn it off, because
-            nothing is left that says it was on. If
-            your config file cannot be read or parsed, those settings stay in effect until it can. If you never turned zero data retention on on this
-            computer, a config file Vector cannot read leaves it off.
+            says so in Settings → Zero data retention and <code>vector zdr status</code>. It looks for a copy changed to
+            other settings only when it starts, and only the Vector that wrote the copy again says so, until you change
+            a setting there or close it. A program that deletes both copies and the <code>zdr</code> key from your
+            config file while Vector is closed does turn it off, because nothing is left that says it was on. If your
+            config file cannot be read or parsed, those settings stay in effect until it can. If you never turned zero
+            data retention on on this computer, a config file Vector cannot read leaves it off.
           </p>
 
           <h2 id="cli">The vector zdr command</h2>
@@ -207,7 +208,8 @@ export const prerender = true
             its agreements, <code>"web": true</code> and <code>"enabled": false</code> are not used. Settings → Zero
             data retention and <code>vector zdr status</code> say so. If you then turn zero data retention off in one,
             Vector also turns it off in that file, and removes the block when it says nothing else; the other stays on
-            until you confirm the change there.
+            until you confirm the change there. If you create the <code>~/.vector</code> folder while Vector is open,
+            restart Vector for a block in it to count.
           </p>
           <dl class="doc-rows">
             <div><dt>enabled</dt><dd>On unless it is <code>false</code>. A <code>zdr</code> block without it is on.</dd></div>
