@@ -18,8 +18,42 @@ export type Github = {
   fails?: string
 }
 
+/** The desktop app's GitLab bridge, signed in. A push lands in `__sessionDialogs.pushed`. */
+async function gitlab(page: Page) {
+  await page.addInitScript(
+    (repos) => {
+      const target = window as unknown as {
+        api?: Record<string, unknown>
+        __sessionDialogs?: { pushed: unknown[]; opened: unknown[] }
+      }
+      const seen = (target.__sessionDialogs ??= { pushed: [], opened: [] })
+      target.api = {
+        ...target.api,
+        gitlab: {
+          repos: { list: async () => repos },
+          pushOauth: async (value: unknown) => {
+            seen.pushed.push(value)
+            return { ok: true, url: "https://gitlab.com/you/vector", log: "$ git push" }
+          },
+          auth: { status: async () => ({ configured: true, authenticated: true, login: "you" }) },
+        },
+      }
+    },
+    REPOS.map((repo, index) => ({
+      id: index + 1,
+      name: repo.name,
+      pathWithNamespace: repo.fullName,
+      private: repo.private,
+      lastActivityAt: repo.pushedAt,
+      webUrl: `https://gitlab.com/${repo.fullName}`,
+      httpUrl: `https://gitlab.com/${repo.fullName}.git`,
+    })),
+  )
+}
+
 type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   github?: Github
+  gitlab?: boolean
   /** Sentences of a commit message that repeat what Vector knows about the owner; `fails` cannot check. */
   repeats?: string[] | "fails"
   /** A public copy that already exists. */
@@ -390,6 +424,7 @@ export default function scenario(options: Options = {}): Scenario {
         target.__sessionDialogs ??= { pushed: [], opened: [] }
       })
       if (options.github) await github(page, options.github)
+      if (options.gitlab) await gitlab(page)
       // The second server does not answer, and no request leaves for it.
       await page.route("https://build-box.example/**", (route) => route.abort())
       if (options.hands)

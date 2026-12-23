@@ -161,6 +161,29 @@ test("push: a message that repeats what Vector knows waits for the person's word
   await expect(push.getByRole("log")).toContainText("git push")
 })
 
+test("push: both hosts are in the palette, and GitLab gets the choice made", async ({ page }) => {
+  await open(page, { github: { state: "repos" }, gitlab: true })
+  // ⌘K also searches files; the scenario's own answer is no list.
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  const palette = async (words: string) => {
+    // The scenario is a Mac.
+    await page.keyboard.press("Meta+k")
+    await page.getByRole("dialog").getByRole("textbox").fill(words)
+    await page.getByRole("dialog").getByText(words, { exact: true }).first().click()
+  }
+  await palette("Push to GitHub…")
+  await expect(dialog(page, "push").getByRole("heading", { name: "Push to GitHub" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog(page, "push")).toHaveCount(0)
+  await palette("Push to GitLab…")
+  const push = dialog(page, "push")
+  await expect(push.getByRole("heading", { name: "Push to GitLab" })).toBeVisible()
+  await push.getByRole("radio", { name: /you\/vector-hands/ }).click()
+  await push.getByRole("button", { name: "Commit & push" }).click()
+  await expect(push.getByRole("button", { name: "Open on GitLab" })).toBeVisible()
+  expect((await seen(page)).pushed).toMatchObject([{ repo: { pathWithNamespace: "you/vector-hands" } }])
+})
+
 test("push: an account without repositories makes a private one", async ({ page }) => {
   await open(page, { github: { state: "empty" } })
   await pick(page, "Push to GitHub…")
