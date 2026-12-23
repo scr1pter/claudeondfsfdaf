@@ -25,6 +25,7 @@ import { PassThrough } from "node:stream"
 import { Duration, Semaphore } from "effect"
 import launch from "cross-spawn"
 import { untrustedChildEnvironment } from "./child-environment"
+import { GitGuard } from "./git-guard"
 import { OwnedProcess } from "./owned-process"
 import { ProcessIsolation } from "./process-isolation"
 import { taskkill, taskkillArgs } from "./windows-system"
@@ -189,6 +190,7 @@ const toPlatformError = (
     module: "ChildProcess",
     method,
     pathOrDescriptor: cmd,
+    description: err instanceof GitGuard.Refused ? err.message : undefined,
     syscall: err.syscall,
     cause: err,
   })
@@ -234,18 +236,24 @@ export function captureOutput(proc: Pick<NodeChildProcess.ChildProcess, "stdout"
 
 // The engine's own git (its snapshots, status, worktrees) is started by name and runs outside any sandbox, in a
 // repository an agent may write. A git found in a PATH folder there, or through a relative entry, would run in its
-// place, so it is the one UntrustedGit.outside takes, or none. A hosted or native child finds its own inside its
-// isolation, and a shell command line is the shell tool's, which the sandbox wraps.
+// place, so it is the one UntrustedGit.outside takes, or none. With Vector Local on, GitGuard also keeps it out of
+// settings a command may have left for it. A hosted or native child finds its own inside its isolation, and a shell
+// command line is the shell tool's, which the sandbox wraps.
 function program(command: ChildProcess.StandardCommand, opts: NodeChildProcess.SpawnOptions) {
-  if (command.command !== "git" || opts.shell || ProcessIsolation.required()) return command.command
+  if (command.command !== "git" || opts.shell || ProcessIsolation.required())
+    return { file: command.command, args: command.args }
+  const cwd = typeof opts.cwd === "string" ? opts.cwd : process.cwd()
   // As cross-spawn looks a name up: on the child's PATH, or this process's where the child has none.
   const search = opts.env?.PATH ?? opts.env?.Path ?? process.env.PATH ?? process.env.Path
-  const git = UntrustedGit.outside(typeof opts.cwd === "string" ? opts.cwd : process.cwd(), { PATH: search })
-  if (git !== undefined) return git
-  throw Object.assign(new Error("git is not on PATH outside the repository it runs in"), {
-    code: "ENOENT",
-    syscall: "spawn git",
-  })
+  const git = UntrustedGit.outside(cwd, { PATH: search })
+  if (git === undefined)
+    throw Object.assign(new Error("git is not on PATH outside the repository it runs in"), {
+      code: "ENOENT",
+      syscall: "spawn git",
+    })
+  const refused = GitGuard.refusal(command.args, cwd)
+  if (refused !== undefined) throw new GitGuard.Refused(refused)
+  return { file: git, args: GitGuard.args(command.args) }
 }
 
 export const make = Effect.gen(function* () {
@@ -447,7 +455,8 @@ export const make = Effect.gen(function* () {
             throw new Error(ProcessIsolation.REFUSAL)
           return { ...selected, cancellation: "native-owner" as const, release: nativeStopPolicy(command.options) }
         }
-        const selected = ProcessIsolation.launch(program(command, opts), command.args, {
+        const started = program(command, opts)
+        const selected = ProcessIsolation.launch(started.file, started.args, {
           cwd: typeof opts.cwd === "string" ? opts.cwd : undefined,
           shell: opts.shell,
           env: opts.env,

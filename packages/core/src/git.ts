@@ -9,6 +9,7 @@ import { FSUtil } from "./fs-util"
 import { AppProcess } from "./process"
 import { makeGlobalNode } from "./effect/app-node"
 import { File } from "./file"
+import { GitGuard } from "./git-guard"
 import { KeyedMutex } from "./effect/keyed-mutex"
 import { Egress } from "./local-mode/egress"
 
@@ -1117,9 +1118,6 @@ export const refusal = Effect.fnUntraced(function* (
 
 const SUBMODULE_URL = "^submodule\\..*\\.url$"
 
-// git's own options that take the next argument as their value, before the subcommand.
-const GLOBAL_VALUED = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"])
-
 // Options of the subcommands that connect that take the next argument as their value. Any other option is a flag or
 // carries its value after "=".
 const FETCH_VALUED = [
@@ -1148,7 +1146,7 @@ const VALUED: Readonly<Record<string, ReadonlySet<string>>> = {
  * or a URL, which covers an option this does not know taking a value.
  */
 function connects(args: readonly string[]) {
-  const start = globalEnd(args)
+  const start = GitGuard.subcommandAt(args)
   const subcommand = args[start]
   if (subcommand === undefined) return undefined
   const valued = VALUED[subcommand] ?? new Set<string>()
@@ -1209,12 +1207,6 @@ function connects(args: readonly string[]) {
     return undefined
   }
   return undefined
-}
-
-// Where the subcommand starts: past git's own options, and the value of each that takes one.
-function globalEnd(args: readonly string[]): number {
-  const at = args.findIndex((word, index) => !word.startsWith("-") && !GLOBAL_VALUED.has(args[index - 1] ?? ""))
-  return at < 0 ? args.length : at
 }
 
 /**

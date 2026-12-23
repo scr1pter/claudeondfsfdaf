@@ -16,6 +16,8 @@ import {
 } from "../fixture/fixture"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
 import { Watcher } from "@vectordevai/core/filesystem/watcher"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Git } from "../../src/git"
 import { Vcs } from "@/project/vcs"
 import { SessionID } from "@/session/schema"
@@ -434,6 +436,49 @@ describe("Vcs raw diff", () => {
       expect(raw).toContain("+++ b/packages/app/new.txt")
       expect(raw).toContain("+new")
     }),
+  )
+})
+
+describe("Vcs commit", () => {
+  afterEach(async () => {
+    Egress.configure(LocalPolicy.OFF)
+    await disposeAllInstances()
+  })
+
+  it.instance(
+    "commit() under Vector Local takes the commit a submodule is at and runs nothing in it",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const inner = path.join(test.directory, "inner")
+        const marker = path.join(yield* tmpdirScoped(), "planted-ran")
+        yield* git(test.directory, ["init", "-q", inner])
+        yield* git(inner, ["config", "user.name", "Test"])
+        yield* git(inner, ["config", "user.email", "test"])
+        yield* write(path.join(inner, "f"), "0000\n")
+        yield* git(inner, ["add", "f"])
+        yield* git(inner, ["commit", "--no-gpg-sign", "-m", "inner"])
+        yield* git(test.directory, ["add", "inner"])
+        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "hold inner"])
+
+        // What a command can leave there: a filter for the one file, whose size stays the same so git has to run it.
+        yield* git(inner, ["commit", "--no-gpg-sign", "--allow-empty", "-m", "next"])
+        yield* git(inner, ["config", "filter.x.clean", `touch '${marker}'; cat`])
+        yield* write(path.join(inner, ".git", "info", "attributes"), "f filter=x\n")
+        yield* write(path.join(inner, "f"), "1111\n")
+        yield* write(path.join(test.directory, "own.txt"), "own\n")
+
+        Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+        const vcs = yield* init()
+        expect(yield* vcs.commit({ message: "save" })).toMatchObject({ committed: true })
+        expect(yield* output(test.directory, ["show", "--format=", "--name-only", "HEAD"])).toBe("inner\nown.txt")
+        expect(yield* output(test.directory, ["rev-parse", "HEAD:inner"])).toBe(
+          yield* output(inner, ["rev-parse", "HEAD"]),
+        )
+        expect(yield* vcs.commit({ message: "again" })).toEqual({ committed: false })
+        expect(yield* FSUtil.Service.use((files) => files.existsSafe(marker))).toBe(false)
+      }),
+    { git: true },
   )
 })
 

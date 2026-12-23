@@ -30,7 +30,9 @@ import { LockFs } from "@vectordevai/core/util/lock-fs"
 import { Global } from "@vectordevai/core/global"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { IsolationCopy } from "@vectordevai/core/isolation/copy"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { ReadOnlyGit } from "@vectordevai/core/read-only-git"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { SessionAudience } from "@vectordevai/core/session/audience"
@@ -1104,6 +1106,34 @@ export const make = Effect.gen(function* () {
     skipped: [...new Set([...(record.initialSkipped ?? []), ...files])],
     error: `${files.length} nonignored output${files.length === 1 ? " exceeds" : "s exceed"} the capture limit or cannot be captured. The checkout and its bytes have been retained; resume and reduce or move these outputs before merging or discarding.`,
   })
+  /**
+   * Whether a submodule checked out in `directory`, or one inside it, holds work its own commits do not. With Vector
+   * Local on, git status does not look inside one (core git-guard.ts), so this asks there, with every filter its config
+   * names turned off: a file one would rewrite then counts as changed, and the checkout is kept.
+   */
+  const submoduleWork: (directory: string) => Effect.Effect<boolean, Error> = Effect.fnUntraced(function* (directory) {
+    for (const file of GitGuard.submodules((yield* command(directory, ["ls-files", "--stage", "-z"])).toString())) {
+      const nested = path.join(directory, file)
+      if (!(yield* io(() => present(path.join(nested, ".git"))))) continue
+      const names = yield* run(nested, [
+        "config",
+        "--name-only",
+        "-z",
+        "--get-regexp",
+        "^filter\\..*\\.(clean|process|required)$",
+      ])
+      const off = nuls(names.stdout).map((name, at) => [`GIT_CONFIG_KEY_${at}`, name])
+      const env = {
+        ...Object.fromEntries(off),
+        ...Object.fromEntries(off.map((_, at) => [`GIT_CONFIG_VALUE_${at}`, ""])),
+        GIT_CONFIG_COUNT: String(off.length),
+      }
+      if ((yield* command(nested, ["status", "--porcelain", "-z", "--untracked-files=all"], { env })).length)
+        return true
+      if (yield* submoduleWork(nested)) return true
+    }
+    return false
+  })
   const assertCaptured = Effect.fn("TaskIsolation.assertCaptured")(function* (record: Record) {
     yield* verify(record)
     const omitted = yield* unsupported(record)
@@ -1146,7 +1176,8 @@ export const make = Effect.gen(function* () {
       (yield* text(record.directory, ["rev-parse", "HEAD"])) !== record.tip ||
       status.some(
         (line) => !record.links.some((file) => line.slice(3) === file || line.slice(3).startsWith(`${file}/`)),
-      )
+      ) ||
+      (Egress.policy().enabled && (yield* submoduleWork(record.directory)))
     )
       return yield* err("unsaved", "The checkout changed after it was saved; it has been retained.")
   })
@@ -1329,11 +1360,26 @@ export const make = Effect.gen(function* () {
       }
       eligible.push(file)
     }
-    if (eligible.length)
-      yield* command(cwd, ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], {
-        env: { GIT_INDEX_FILE: index },
-        stdin: Stream.make(Buffer.from(eligible.join("\0") + "\0")),
-      })
+    const held = new Set(
+      Egress.policy().enabled
+        ? GitGuard.submodules(
+            (yield* command(cwd, ["ls-files", "--stage", "-z"], { env: { GIT_INDEX_FILE: index } })).toString(),
+          )
+        : [],
+    )
+    const staged = [
+      { args: ["update-index", "--remove", "-z", "--stdin"], files: eligible.filter((file) => held.has(file)) },
+      {
+        args: ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+        files: eligible.filter((file) => !held.has(file)),
+      },
+    ]
+    for (const { args, files } of staged)
+      if (files.length)
+        yield* command(cwd, args, {
+          env: { GIT_INDEX_FILE: index },
+          stdin: Stream.make(Buffer.from(files.join("\0") + "\0")),
+        })
     return skipped
   })
 

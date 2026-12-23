@@ -93,8 +93,11 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             Linux, a program a command leaves running in the background stops when that command ends. In a linked
             working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs read-only,
             so <code>git commit</code> and new branches fail there, and Vector says so after the failed command: commit
-            from your own terminal, or turn Vector Local off. A terminal the agent opened before you turned Vector
-            Local on runs outside the sandbox, so Vector asks before the agent types into it again.
+            from your own terminal, or turn Vector Local off. In every checkout, the repository's Git config and hooks
+            are read-only too, because Git runs the programs they name: a command there cannot run
+            <code>git remote add</code>, set a branch to track another or install a hook, and Vector says so when one
+            tries. Filters you set up yourself, such as Git LFS, keep working. A terminal the agent opened before you
+            turned Vector Local on runs outside the sandbox, so Vector asks before the agent types into it again.
           </p>
 
           <h2 id="servers">Model servers</h2>

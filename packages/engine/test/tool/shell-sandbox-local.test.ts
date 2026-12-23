@@ -346,7 +346,7 @@ describe("the shell sandbox while Vector Local is on", () => {
   )
 
   liveUnless(!starts)(
-    "a command the sandbox cannot wrap is refused, never run unwrapped, even when a command in the sandbox caused it",
+    "a command the sandbox cannot wrap is refused, never run unwrapped, and none in the sandbox can cause it by moving .git",
     () =>
       Effect.gen(function* () {
         const dir = yield* tmpdirScoped({ git: true })
@@ -355,17 +355,16 @@ describe("the shell sandbox while Vector Local is on", () => {
         const marker = path.join(dir, "ran")
         const tool = yield* shell().pipe(provideInstance(dir))
         const before = readFileSync(config, "utf8")
-        // From inside the sandbox, where the checkout is writable: a .git file whose worktree metadata Vector cannot
-        // read (a folder where it reads a file), which fails building the next command's sandbox.
+        // A .git file whose worktree metadata Vector cannot read (a folder where it reads a file) fails building the
+        // next command's sandbox. The checkout is writable from inside the sandbox, but its .git cannot be moved aside.
+        const plant = "mv .git .git-real && printf 'gitdir: .x\\n' > .git && mkdir -p .x/commondir .x/gitdir"
         const planted = yield* tool
-          .execute(
-            {
-              command: "mv .git .git-real && printf 'gitdir: .x\\n' > .git && mkdir -p .x/commondir .x/gitdir",
-            },
-            context("ses_sandbox_local_unwrapped"),
-          )
+          .execute({ command: plant }, context("ses_sandbox_local_unwrapped"))
           .pipe(provideInstance(dir))
-        expect(planted.metadata.exit).toBe(0)
+        expect(planted.metadata.exit).not.toBe(0)
+        expect(existsSync(path.join(dir, ".git", "config"))).toBe(true)
+        // Outside the sandbox, as a terminal opened before Vector Local was on, it still can be.
+        expect(Bun.spawnSync(["/bin/sh", "-c", plant], { cwd: dir }).exitCode).toBe(0)
         expect(
           Sandbox.local({ shell: "/bin/sh", command: "true", cwd: dir, env: process.env, workspaceRoot: dir }),
         ).toMatchObject({ type: "refused", reason: expect.stringContaining("sandbox profile could not be built") })

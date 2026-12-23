@@ -2166,19 +2166,18 @@ export const ShellTool = Tool.define(
       if (code !== null && code !== 0) meta.push(`Command exited with code ${code}`)
       const raw = list.map((item) => item.text).join("")
       // The opt-in sandbox and Vector Local's, at any Web access, keep a linked worktree's shared git stores read-only,
-      // so say why a commit there failed and what lifts it. An unattended run's own notice says it writes no Git
-      // metadata.
+      // and every checkout's Git config and hooks, so say why a command that writes them failed and what lifts it. An
+      // unattended run's own notice says it writes no Git metadata.
       const local = offline?.type === "sandboxed" && offline.notice !== Sandbox.UNATTENDED_NOTICE
       const opted = !offline && Sandbox.sandboxEnabled() && !ProcessIsolation.required()
+      const failed = { output: start + raw, code, sandbox: local ? ("local" as const) : ("shell" as const) }
       const linked =
         local || opted
-          ? Sandbox.linkedWorktreeNotice({
+          ? (Sandbox.linkedWorktreeNotice({
+              ...failed,
               command: input.command,
               workspaceRoot: input.workspaceRoot,
-              output: start + raw,
-              code,
-              sandbox: local ? "local" : "shell",
-            })
+            }) ?? Sandbox.checkoutSettingsNotice(failed))
           : undefined
       if (linked) meta.push(linked)
       const end = headAndTail({ head: start, rest: raw, total, cut, ...limits })
