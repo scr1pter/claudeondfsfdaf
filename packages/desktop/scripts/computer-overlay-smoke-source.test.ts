@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -215,6 +215,13 @@ describe("independent overlay source admission", () => {
     expect(rootFailure).toContain(
       "failure = OverlayDriverUiaFailure{lookup, OverlayDriverUiaCall::root, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};",
     )
+    // Only these two lines carry which first root lookup failed, and how the wait before it ended, into the report.
+    expect(rootFailure.replace(/\s+/g, " ")).toContain(
+      "diagnostic->failure_status(available)}; if (lookup == OverlayDriverLookup::first) { " +
+        "failure->root_attempt = static_cast<OverlayDriverUiaRootAttempt>(diagnostic->root_attempt); " +
+        "failure->root_exited = diagnostic->root_exited; }",
+    )
+    expect(driver.match(/root_(attempt|exited)\s*=/g)).toHaveLength(2)
     expect(driver).toContain(
       "observe_stop(uia, window, *request, stage, uia_diagnostic, OverlayDriverLookup::first, uia_failure, first_root)",
     )
@@ -270,6 +277,40 @@ describe("independent overlay source admission", () => {
     expect(phases("bool first_root_running(WindowsUiaPhase phase)", "default: return false;").toSorted()).toEqual(
       [...new Set(running)].toSorted(),
     )
+  })
+  test("only the Stop driver retries a first root, and never beside an actor that has not exited", async () => {
+    const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
+    const users = async (name: string) =>
+      (
+        await Promise.all(
+          (await readdir(native)).map(async (file) => ({
+            file,
+            text: await readFile(path.join(native, file), "utf8"),
+          })),
+        )
+      )
+        .filter((source) => source.text.includes(name))
+        .map((source) => source.file)
+        .toSorted()
+    expect(await users("observe_first_uia_root")).toEqual(["overlay_driver.cpp", "uia_native.cpp", "uia_native.h"])
+    expect(await users("wait_exited")).toEqual(["uia_native.cpp", "uia_native.h"])
+    const implementation = await readFile(path.join(native, "uia_native.cpp"), "utf8")
+    // The actor's thread says so last, after it released its interfaces and left COM.
+    expect(implementation).toMatch(
+      /CoUninitialize\(\);\n\s*\{ std::lock_guard lock\(actor->mutex\); actor->thread = 0; actor->exited = true; actor->condition\.notify_all\(\); \}\n\s*\}\)\.detach\(\);/,
+    )
+    expect(implementation.match(/exited = true/g)).toHaveLength(2)
+    const retry = implementation.slice(implementation.indexOf("UiaElement observe_first_uia_root("))
+    const steps = [
+      "if (backend.close) backend.close();",
+      "diagnostic->root_exited = first_root_exited(backend, deadline, still_current);",
+      "if (diagnostic->root_exited == true) first_root_pause(windows_uia_root_pauses[retry - 1], deadline, still_current, pause_until);",
+      "if (diagnostic->root_exited == true && still_current()) {",
+      "replacement = open(replacement_diagnostic, deadline);",
+    ].map((step) => retry.indexOf(step))
+    expect(steps[0]).toBeGreaterThanOrEqual(0)
+    expect(steps).toEqual(steps.toSorted((left, right) => left - right))
+    expect(retry.match(/open\(replacement_diagnostic/g)).toHaveLength(1)
   })
   test("only keyboard focusability uses its documented negative default and cannot authorize focus", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")

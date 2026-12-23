@@ -48,6 +48,8 @@ struct UiaActor {
   std::vector<IUIAutomationElement*> retired;
   std::atomic_bool revoked{false};
   bool closed = false, quarantined = false;
+  // thread is also zero before the thread starts, so only exited says that it has ended.
+  bool exited = false;
   DWORD thread = 0;
   winrt::handle thread_handle;
   void retire(IUIAutomationElement* value) noexcept {
@@ -260,7 +262,7 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
       }
       if (const auto live = weak.lock()) { live->structural_ = nullptr; live->walker_ = nullptr; live->automation_ = nullptr; }
       if (SUCCEEDED(initialized)) CoUninitialize();
-      { std::lock_guard lock(actor->mutex); actor->thread = 0; actor->condition.notify_all(); }
+      { std::lock_guard lock(actor->mutex); actor->thread = 0; actor->exited = true; actor->condition.notify_all(); }
     }).detach();
     return self;
   }
@@ -271,6 +273,9 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
     DWORD thread = 0; std::deque<std::function<void()>> discarded;
     { std::lock_guard lock(actor_->mutex); if (actor_->closed) return; actor_->closed = true; discarded.swap(actor_->jobs); thread = actor_->thread; actor_->condition.notify_all(); }
     if (thread) (void)CoCancelCall(thread, 0);
+  }
+  bool wait_exited(WindowsUiaDeadline deadline) const {
+    std::unique_lock lock(actor_->mutex); return actor_->condition.wait_until(lock, deadline, [&] { return actor_->exited; });
   }
   template<class Body> auto call(Body body, WindowsUiaDeadline outer_deadline = WindowsUiaDeadline::max()) -> std::invoke_result_t<Body> {
     using Result = std::invoke_result_t<Body>;
@@ -661,6 +666,7 @@ WindowsUiaBackend WindowsUiaBackend::system(std::shared_ptr<WindowsUiaDiagnostic
   backend.close = [native] { native->close(); };
   backend.menu_shortcuts = [native](const auto& root) { try { return native->call([native, root] { return native->menus(root); }); } catch (...) { return std::optional<std::vector<UiaMenuShortcut>>{}; } };
   backend.available = [native] { return native->available(); };
+  backend.wait_exited = [native](WindowsUiaDeadline deadline) { return native->wait_exited(deadline); };
   backend.commit = [native](const auto& observed, const auto& name, std::wstring_view action, const std::optional<std::wstring>& text,const std::function<bool()>& metadata_gate) {
     const auto attempted = std::make_shared<std::atomic_bool>(false);
     try { return native->call([native, observed, name, action = std::wstring(action), text, attempted,metadata_gate] { return native->commit(observed, name, action, text, attempted,metadata_gate); }); }
@@ -701,44 +707,84 @@ bool first_root_running(WindowsUiaPhase phase) noexcept {
     default: return false;
   }
 }
+// Looks at the refusal that the caller's handler is holding. True only when the lookup's own ticket ran out
+// while it was running, whichever side saw that first. The caller has no root yet, and a fresh actor repeats
+// the whole lookup, so nothing from this attempt can be returned.
+bool first_root_expired(const WindowsUiaBackend& backend, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic) {
+  try { throw; }
+  catch (const Failure& failure) { if (failure.code != L"no_ui_tree" || !diagnostic) return false; }
+  catch (...) { return false; }
+  bool retired = false;
+  try { retired = backend.available && !backend.available(); } catch (...) {}
+  if (!retired || diagnostic->failure_status(false)) return false;
+  const auto expiry = diagnostic->failure_expiry(false);
+  return (expiry == WindowsUiaExpiry::caller_wait || expiry == WindowsUiaExpiry::worker_current) &&
+    first_root_running(diagnostic->failure_phase(false));
+}
+// Kept free for the Stop after its root: the hit and its checks, the guardian's start, refresh, DOWN and UP.
+// In 424 passing CI runs the driver took 2.8 s at most from its spawn to its result.
+constexpr std::chrono::seconds first_root_rest{5};
+// The longest time without a look at the authority, in the wait and in the pause below.
+constexpr std::chrono::milliseconds first_root_slice{100};
+// A retired actor may still be inside its late call. CoCancelCall ends only a pending outgoing COM call, and the
+// in-process setup makes none, so that call ends by itself or not at all. Empty means that authority ended the wait.
+std::optional<bool> first_root_exited(const WindowsUiaBackend& backend, WindowsUiaDeadline deadline, const std::function<bool()>& still_current) {
+  const auto limit = deadline - first_root_rest;
+  while (backend.wait_exited && still_current()) {
+    const auto now = std::chrono::steady_clock::now();
+    if (backend.wait_exited(std::min(limit, now + first_root_slice))) return true;
+    if (now >= limit) return false;
+  }
+  return {};
+}
+// Gives a provider that is busy for a moment time before the next lookup, never past the limit of the wait above.
+// Each slice ends at a planned moment, so waking late does not add up. Lost authority ends the pause.
+void first_root_pause(std::chrono::milliseconds length, WindowsUiaDeadline deadline, const std::function<bool()>& still_current,
+  const std::function<void(WindowsUiaDeadline)>& pause_until) {
+  auto next = std::chrono::steady_clock::now();
+  const auto until = std::min(deadline - first_root_rest, next + length);
+  while (next < until && still_current()) {
+    next = std::min(until, next + first_root_slice);
+    pause_until(next);
+  }
+}
 }
 
 UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<WindowsUiaDiagnostic>& diagnostic,
   const WindowsWindow& window, WindowsUiaDeadline deadline, const std::function<bool()>& current,
-  const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open) {
+  const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open,
+  const std::function<void(WindowsUiaDeadline)>& pause_until) {
   const auto still_current = [&] {
     try {
       return std::chrono::steady_clock::now() < deadline && current() && std::chrono::steady_clock::now() < deadline;
     } catch (...) { return false; }
   };
+  std::exception_ptr last_failure;
   try { return backend.root(window); }
-  catch (const Failure& failure) {
-    if (failure.code != L"no_ui_tree" || !diagnostic) throw;
-    bool retired = false;
-    try { retired = backend.available && !backend.available(); } catch (...) {}
-    if (!retired || diagnostic->failure_status(false)) throw;
-    // The lookup's own ticket ran out while it was running, whichever side saw that first. The caller has
-    // no root yet, and the fresh actor repeats the whole lookup, so nothing from this attempt can be returned.
-    const auto expiry = diagnostic->failure_expiry(false);
-    if (expiry != WindowsUiaExpiry::caller_wait && expiry != WindowsUiaExpiry::worker_current) throw;
-    if (!first_root_running(diagnostic->failure_phase(false))) throw;
-    if (!still_current()) throw;
-
-    // A retired actor may still return late. Its ticket and snapshot belong only to the first attempt.
-    const auto first_failure = std::current_exception();
+  catch (...) {
+    if (!first_root_expired(backend, diagnostic)) throw;
+    last_failure = std::current_exception();
+  }
+  for (size_t retry = 1; retry <= windows_uia_root_retries && still_current(); ++retry) {
+    // The retired actor's ticket and snapshot belong only to its own attempt. A fresh actor beside it could wait
+    // for what the late call holds and spend its ticket there, so its thread exits first or no actor opens.
     WindowsUiaBackend replacement;
     std::shared_ptr<WindowsUiaDiagnostic> replacement_diagnostic;
     try {
       if (backend.close) backend.close();
-      if (std::chrono::steady_clock::now() < deadline) {
+      diagnostic->root_exited = first_root_exited(backend, deadline, still_current);
+      if (diagnostic->root_exited == true) first_root_pause(windows_uia_root_pauses[retry - 1], deadline, still_current, pause_until);
+      if (diagnostic->root_exited == true && still_current()) {
         replacement_diagnostic = std::make_shared<WindowsUiaDiagnostic>();
+        replacement_diagnostic->root_attempt = retry;
+        replacement_diagnostic->root_exited = true;
         replacement = open(replacement_diagnostic, deadline);
       }
-    } catch (...) { /* Keep the original refusal if a fresh actor could not be created. */ }
+    } catch (...) { /* Keep the last refusal if a fresh actor could not be created. */ }
     const auto discard = [&] { try { if (replacement.close) replacement.close(); } catch (...) {} };
     if (!replacement.root || !still_current()) {
       discard();
-      throw;
+      break;
     }
     const auto adopt = [&] {
       backend = std::move(replacement);
@@ -749,15 +795,18 @@ UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<Wi
     catch (...) {
       if (!replacement_diagnostic->ticket_queued.load(std::memory_order_relaxed)) {
         discard();
-        std::rethrow_exception(first_failure);
+        break;
       }
       adopt();
-      throw;
+      if (!first_root_expired(backend, diagnostic)) throw;
+      last_failure = std::current_exception();
+      continue;
     }
     adopt();
     if (!still_current()) unavailable();
     return root;
   }
+  std::rethrow_exception(last_failure);
 }
 
 namespace {
