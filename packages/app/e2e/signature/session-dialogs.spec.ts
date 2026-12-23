@@ -1,9 +1,10 @@
 // The session dialogs, the status popover and the find bar (U35): what each one says, what it sends and what the
 // keyboard does. Nothing here reaches a real service: pushes land in the fake GitHub bridge and shares, forks and
 // deletes in routed requests. Run: bunx playwright test e2e/signature/session-dialogs.spec.ts (CI only).
-import { expect, test, type Page, type Request } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { KNOWN, OLD_LINKS, SHARE_URL } from "../tools/signature-scenarios/session-dialogs"
+import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
 type Seen = { pushed: Record<string, unknown>[]; opened: string[] }
@@ -11,12 +12,18 @@ type Seen = { pushed: Record<string, unknown>[]; opened: string[] }
 async function open(
   page: Page,
   options: Parameters<typeof scenario>[0] = {},
-  input: { on?: boolean; width?: number } = {},
+  input: { on?: boolean; width?: number; sidebar?: number } = {},
 ) {
   const setup = scenario(options)
   await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { on: input.on ?? true, storage: setup.storage })
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: {
+      ...setup.storage,
+      ...(input.sidebar ? { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar }) } : {}),
+    },
+  })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -652,6 +659,25 @@ test("a narrow window holds every dialog, and the find bar stays in the chat", a
   expect(bar!.x).toBeGreaterThanOrEqual(0)
   expect(bar!.x + bar!.width).toBeLessThanOrEqual(480)
 })
+
+for (const sidebar of [228, 460])
+  test(`beside a ${sidebar} px sidebar the find bar and the status popover stay over the chat`, async ({ page }) => {
+    await open(page, {}, { width: 1200, sidebar })
+    const inside = async (part: Locator) => {
+      const box = (await part.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(sidebar)
+      expect(box.x + box.width).toBeLessThanOrEqual(1200)
+    }
+    await page.keyboard.press("ControlOrMeta+f")
+    const find = page.getByRole("search", { name: "Find in chat" })
+    await find.getByRole("searchbox").fill("evidence")
+    await inside(find)
+    await page.keyboard.press("Escape")
+    await page.getByRole("button", { name: "Status: Ready. Server configurations" }).click()
+    const status = page.locator("[data-vxs-status-popover]")
+    await expect(status).toBeVisible()
+    await inside(status)
+  })
 
 test("flag off: today's dialogs, find bar and header stay", async ({ page }) => {
   await open(page, { oldLinks: OLD_LINKS }, { on: false })
