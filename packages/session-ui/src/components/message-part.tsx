@@ -1433,19 +1433,14 @@ function HighlightedText(props: {
 
   return (
     <For each={segments()}>
-      {(segment, index) => (
+      {(segment) => (
         <Show
           when={segment.type === "computer"}
-          fallback={
-            <span data-highlight={segment.type}>
-              {/* The pill brings its own space. */}
-              {segments()[index() - 1]?.type === "computer" ? segment.text.replace(/^ /, "") : segment.text}
-            </span>
-          }
+          fallback={<span data-highlight={segment.type}>{segment.text}</span>}
         >
           <span data-highlight="computer">
             <VxsIcon name="hands" size={12} />
-            {segment.text.slice(1)}
+            <span>{segment.text.slice(1)}</span>
           </span>
         </Show>
       )}

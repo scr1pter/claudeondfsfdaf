@@ -2,7 +2,7 @@
 // computer is always the fake one (features/computer/fake-platform.ts), which only records what it is asked.
 // Run: bunx playwright test e2e/signature/hands.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { calls, pushState } from "../utils/fake-computer"
+import { calls, pushState, type ComputerTestWindow } from "../utils/fake-computer"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { computerState, NOTES_DRAFT, type HandsOptions } from "../tools/signature-scenarios/hands"
 import { seedSignature } from "./flag"
@@ -68,6 +68,10 @@ test("consent leads to the permissions, which name what is missing and hold Cont
   await expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled()
   await dialog.getByRole("button", { name: "Open System Settings at Screen Recording" }).click()
   await dialog.getByRole("button", { name: "Open System Settings at Accessibility" }).click()
+  // The dialog looks again every two seconds; a focused button keeps the focus through that.
+  await dialog.getByRole("button", { name: "Open System Settings at Accessibility" }).focus()
+  await page.waitForTimeout(2_500)
+  await expect(dialog.getByRole("button", { name: "Open System Settings at Accessibility" })).toBeFocused()
   await dialog.getByRole("button", { name: "Check again" }).click()
   await expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled()
   // Consent is stored once. Computer use itself stays off, and no command went out.
@@ -95,14 +99,54 @@ test("only Finish turns it on, and the message stays as it was", async ({ page }
   expect(made.filter((call) => call.method === "command")).toEqual([])
 })
 
+test("every step can be done with the keyboard alone", async ({ page }) => {
+  await open(page, { granted: true })
+  await ask(page)
+  const reach = async (name: string, dialog: ReturnType<typeof setup>) => {
+    const button = dialog.getByRole("button", { name, exact: true })
+    // Tab stays in the dialog, so every button comes round within a few presses.
+    await expect(async () => {
+      await page.keyboard.press("Tab")
+      await expect(button).toBeFocused({ timeout: 50 })
+    }).toPass({ intervals: [0], timeout: 5_000 })
+    return button
+  }
+  const consent = setup(page, "Let Vector use your apps")
+  await expect(consent).toBeFocused()
+  await reach("Not now", consent)
+  await reach("Close", consent)
+  await reach("Turn on Vector Hands", consent)
+  await page.keyboard.press("Enter")
+  const permissions = setup(page, "Permissions")
+  await reach("Check again", permissions)
+  await reach("Continue", permissions)
+  await page.keyboard.press("Space")
+  const last = setup(page, "Try it")
+  await reach("Finish", last)
+  await page.keyboard.press("Enter")
+  await expect(last).toHaveCount(0)
+  expect((await calls(page)).at(-1)).toMatchObject({ method: "setPrefs", prefs: { enabled: true } })
+})
+
+const looks = (page: Page) =>
+  page.evaluate(() => [...(window as ComputerTestWindow).__vectorE2E!.computerControl!.looks])
+
+test("the desktop learns which look its glow and banner take", async ({ page }) => {
+  await open(page, { status: "busy", run: "screen" })
+  await expect(run(page)).toBeVisible()
+  expect((await looks(page)).at(-1)).toBe("signature")
+})
+
 const run = (page: Page) => page.locator('[data-component="computer-run"]')
 
-test("the chat shows what the computer does now, its last two pictures and, on a click, every step", async ({ page }) => {
+test("the chat shows what the computer does now, its last two pictures and, on a click, every step", async ({
+  page,
+}) => {
   await open(page, { status: "busy", run: "screen" })
   const row = run(page).getByRole("button", { name: /^Vector Hands/ })
   await expect(row).toHaveText(/Vector Hands\s*Typing in Codium bugs · Notes\s*9 actions/)
   await expect(page.locator('[data-highlight="computer"]')).toHaveText("Hands")
-  await expect(page.locator('[data-slot="user-message-text"]').last()).toHaveText(`Hands${NOTES_DRAFT}`)
+  await expect(page.locator('[data-slot="user-message-text"]').last()).toHaveText(`Hands ${NOTES_DRAFT}`)
   // The row says what happens; no second row says "Thinking" under it.
   await expect(page.locator('[data-vxs-row="thinking"]')).toHaveCount(0)
   const pictures = run(page).getByRole("button", { name: /^Step/ })
@@ -133,9 +177,7 @@ test("taking over, and another conversation's run, change the row's words", asyn
 
 test("a stopped run says so and how long it took", async ({ page }) => {
   await open(page, { run: "stopped" })
-  await expect(run(page).getByRole("button", { name: /^Vector Hands/ })).toHaveText(
-    /Vector Hands\s*Stopped by you\s*1m 48s/,
-  )
+  await expect(run(page).getByRole("button", { name: /^Vector Hands/ })).toHaveText(/Vector Hands\s*Stopped\s*1m 48s/)
 })
 
 test("with the switch off, the chat keeps today's card", async ({ page }) => {
@@ -143,6 +185,7 @@ test("with the switch off, the chat keeps today's card", async ({ page }) => {
   await expect(run(page).locator('[data-slot="computer-run-title"]')).toContainText("Vector Hands · Notes · 9 actions")
   await expect(run(page).locator('[data-slot="computer-run-thumb"]')).toHaveCount(1)
   await expect(page.locator('[data-highlight="computer"], [data-slot^="vxs-hands"]')).toHaveCount(0)
+  expect(await looks(page)).not.toContain("signature")
 })
 
 test("with the switch off, today's dialog opens", async ({ page }) => {

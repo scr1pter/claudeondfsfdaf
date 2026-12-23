@@ -22,7 +22,7 @@ function state(patch: Partial<Computer.ComputerState> = {}): Computer.ComputerSt
 }
 
 function fixture(patch: Partial<Parameters<typeof createAlongside>[0]> = {}) {
-  const window = { bounds: { ...BEFORE }, normal: true, destroyed: false, moves: 0 }
+  const window = { bounds: { ...BEFORE }, normal: true, destroyed: false, moves: 0, normalAgain: [] as (() => void)[] }
   const store: { value?: AlongsideSaved; writes: (AlongsideSaved | undefined)[] } = { writes: [] }
   const asked: string[] = []
   const alongside = createAlongside({
@@ -37,6 +37,7 @@ function fixture(patch: Partial<Parameters<typeof createAlongside>[0]> = {}) {
         window.moves++
         window.bounds = { ...bounds }
       },
+      whenNormal: (callback) => void window.normalAgain.push(callback),
     }),
     target: async (current) => {
       asked.push(current.apps.at(-1)!.key)
@@ -108,18 +109,45 @@ describe("createAlongside", () => {
     expect(early.window.bounds).toEqual(DOCKED)
   })
 
-  test("a window the person moved or maximized stays theirs", async () => {
+  test("a window the person moved stays theirs", async () => {
     const moved = fixture()
     await moved.state()
     moved.window.bounds = { ...DOCKED, x: 60 }
     await moved.state({ phase: "done" })
     expect(moved.window.bounds).toEqual({ ...DOCKED, x: 60 })
     expect(moved.store.value).toBeUndefined()
-    const full = fixture()
-    await full.state()
-    full.window.normal = false
-    await full.state({ phase: "done" })
-    expect(full.window.moves).toBe(1)
+  })
+
+  test("a window minimized or full screen when the run ends gets its size back when it shows again", async () => {
+    const f = fixture()
+    await f.state()
+    f.window.normal = false
+    await f.state({ phase: "done" })
+    expect(f.window.bounds).toEqual(DOCKED)
+    // Kept until then, so a quit meanwhile gives the size back too.
+    expect(f.store.value?.before).toEqual(BEFORE)
+    f.window.normal = true
+    f.window.normalAgain.forEach((callback) => callback())
+    expect(f.window.bounds).toEqual(BEFORE)
+    expect(f.store.value).toBeUndefined()
+  })
+
+  test("nothing moves when the person took over, or was asked, while the app was looked up", async () => {
+    for (const patch of [{ phase: "paused" }, { phase: "asking" }, { mode: "foreground" }] as const) {
+      const lookups = [Promise.withResolvers<typeof NOTES>(), Promise.withResolvers<typeof NOTES>()]
+      const pending = [...lookups]
+      const f = fixture({ target: () => pending.shift()!.promise })
+      await f.state()
+      await f.state(patch)
+      lookups[0]!.resolve(NOTES)
+      await f.state(patch)
+      expect(f.window.moves).toBe(0)
+      // Back at work behind the windows, it looks again.
+      await f.state()
+      lookups[1]!.resolve(NOTES)
+      await f.state()
+      expect(f.window.bounds).toEqual(DOCKED)
+    }
   })
 
   test("a quit puts it back, and a run that ended while the app was looked up moves nothing", async () => {
@@ -167,14 +195,14 @@ describe("after a crash or a restart", () => {
     const saved = store(record)
     expect(reopenedBounds("main", DOCKED, saved)).toEqual(BEFORE)
     expect(saved.held.value).toBeUndefined()
-    expect(reopenedBounds("main", DOCKED, saved)).toEqual(DOCKED)
+    expect(reopenedBounds("main", DOCKED, saved)).toBeUndefined()
   })
 
   test("a window moved since keeps its place, and another window leaves the record alone", () => {
     const saved = store(record)
-    expect(reopenedBounds("other", DOCKED, saved)).toEqual(DOCKED)
+    expect(reopenedBounds("other", DOCKED, saved)).toBeUndefined()
     expect(saved.held.value).toEqual(record)
-    expect(reopenedBounds("main", { ...DOCKED, x: 90 }, saved)).toEqual({ ...DOCKED, x: 90 })
+    expect(reopenedBounds("main", { ...DOCKED, x: 90 }, saved)).toBeUndefined()
     expect(saved.held.value).toBeUndefined()
   })
 

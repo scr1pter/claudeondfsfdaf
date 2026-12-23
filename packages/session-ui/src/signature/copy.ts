@@ -5,7 +5,7 @@
 export const vxsCopy = {
   shellPassed: "passed",
   shellFailed: "failed",
-  handsStopped: "Stopped by you",
+  handsStopped: "Stopped",
   handsStep: (step: number, label: string) => `Step ${step} · ${label}`,
 }
 

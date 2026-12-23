@@ -192,8 +192,8 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
   height: 20px;
-  margin-right: 4px;
   padding: 0 6px 0 5px;
   border-radius: 6px;
   background: rgba(182, 159, 247, 0.14);
@@ -202,6 +202,14 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message
   font-weight: 500;
   vertical-align: 1px;
   color: var(--vxs-accent-text);
+}
+
+/* A long app name is cut; it never wraps over the line below. */
+html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message"] [data-highlight="computer"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="user-message-attachments"] {

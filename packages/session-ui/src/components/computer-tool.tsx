@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Index, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, Index, Show, type JSX } from "solid-js"
 import type { FilePart, Part as PartType, ToolPart } from "@vectordevai/sdk/v2"
 import { Hands } from "@vectordevai/core/computer/hands"
 import { Collapsible } from "@vectordevai/ui/collapsible"
@@ -209,26 +209,26 @@ function SignatureThumbs(props: {
   return (
     <Show when={thumbs().length}>
       <div data-slot="vxs-hands-thumbs">
-        <For each={thumbs()}>
+        <Index each={thumbs()}>
           {(thumb) => (
             <Show
-              when={thumb.image}
+              when={thumb().image}
               fallback={<span data-slot="computer-run-removed">{props.t("ui.tool.computer.screenshotRemoved")}</span>}
             >
               {(image) => (
                 <button
                   type="button"
                   data-slot="vxs-hands-thumb"
-                  aria-label={vxsCopy.handsStep(thumb.step, thumb.label)}
-                  title={vxsCopy.handsStep(thumb.step, thumb.label)}
-                  onClick={() => props.preview(thumb.part, image())}
+                  aria-label={vxsCopy.handsStep(thumb().step, thumb().label)}
+                  title={vxsCopy.handsStep(thumb().step, thumb().label)}
+                  onClick={() => props.preview(thumb().part, image())}
                 >
                   <img src={image().url} alt="" width={94} height={58} decoding="async" />
                 </button>
               )}
             </Show>
           )}
-        </For>
+        </Index>
       </div>
     </Show>
   )

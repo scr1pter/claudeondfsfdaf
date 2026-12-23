@@ -1,7 +1,18 @@
 // The first-run question of computer use and its two follow-up steps (Commands state=firstrun; Settings-More
 // dialog=hands-setup and hands-try), over the same controller as today's dialog: consent, the permission checks and
 // what Finish saves are the controller's, and nothing here starts computer use.
-import { type ComponentProps, createMemo, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js"
+import {
+  type ComponentProps,
+  createMemo,
+  For,
+  Index,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  type JSX,
+} from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dialog } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
@@ -170,25 +181,28 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
                 onChange={props.controller.inputSetupChanged}
               />
             </Show>
+            {/* The controller looks again every two seconds; Index keeps a focused button in place meanwhile. */}
             {/* Once both are granted, the last step only names them; a row that needs something keeps its card. */}
             <Show
               when={step() === "try" && rows().every((row) => !row.status || row.status === "granted")}
               fallback={
-                <For each={rows()}>
-                  {(row) => <PermissionRow row={row} t={t} busy={busy()} controller={props.controller} state={store.state} />}
-                </For>
+                <Index each={rows()}>
+                  {(row) => (
+                    <PermissionRow row={row()} t={t} busy={busy()} controller={props.controller} state={store.state} />
+                  )}
+                </Index>
               }
             >
               <Show when={rows().some((row) => row.status)}>
                 <div role="list" aria-label={t("computer.onboarding.permissions")} data-part="granted">
-                  <For each={rows().filter((row) => row.status)}>
+                  <Index each={rows().filter((row) => row.status)}>
                     {(row) => (
-                      <div role="listitem" data-onboarding-row={row.id} data-permission={row.id}>
-                        <span>{t(row.title)}</span>
-                        <Status status={row.status!} t={t} />
+                      <div role="listitem" data-onboarding-row={row().id} data-permission={row().id}>
+                        <span>{t(row().title)}</span>
+                        <Status status={row().status!} t={t} />
                       </div>
                     )}
-                  </For>
+                  </Index>
                 </div>
               </Show>
             </Show>
@@ -326,7 +340,15 @@ function Status(props: { status: keyof typeof STATUS; t: Translate }) {
   return (
     <span role="status" data-part="status" data-granted={props.status === "granted" ? "" : undefined}>
       <Show when={props.status === "granted"} fallback={<Diamond />}>
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
           <circle cx="6" cy="6" r="4.75" />
           <path d="M3.9 6.1l1.4 1.4 2.8-2.9" stroke-linecap="round" stroke-linejoin="round" />
         </svg>

@@ -356,11 +356,15 @@ export function createComputerOverlay(options: {
 
   function bannerBounds(place: "top" | "bottom" = state.aside.aside ? "bottom" : "top") {
     if (!state.current || !state.display) return undefined
-    return ComputerOverlayLayout.bannerBounds(
+    const bounds = ComputerOverlayLayout.bannerBounds(
       state.display,
       ComputerOverlayPage.bannerWidth(state.current, state.skin),
       place,
     )
+    if (state.skin !== "signature") return bounds
+    // A wider banner grows to the left only, so Stop stays under the pointer when an ask opens.
+    const drawn = ComputerOverlayLayout.bannerBounds(state.display, ComputerOverlayLayout.BANNER.signature, place)
+    return { ...bounds, x: Math.max(Math.round(state.display.workArea.x), drawn.x + drawn.width - bounds.width) }
   }
 
   async function render() {

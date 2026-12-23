@@ -1383,10 +1383,14 @@ export function MessageTimeline(props: {
                                   <DropdownMenu.Item onSelect={() => void actions.share(id)}>
                                     <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item onSelect={() => actions.rename(id)}>
+                                  <DropdownMenu.Item
+                                    onSelect={() => actions.rename(id)}
+                                  >
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item onSelect={() => actions.remove(id)}>
+                                  <DropdownMenu.Item
+                                    onSelect={() => actions.remove(id)}
+                                  >
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
                                 </DropdownMenu.Content>

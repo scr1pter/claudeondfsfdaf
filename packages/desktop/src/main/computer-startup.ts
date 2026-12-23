@@ -1313,12 +1313,13 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       detachOverlayControls()
       connection.abort?.abort()
       unsubscribe()
-      alongside?.dispose()
       for (const off of power) off()
       // Revocation is synchronous; helper and bridge teardown cannot leave a live lease while awaiting I/O.
       executor.close()
       takeover.close()
       overlay.close()
+      // After everything is released: a store that cannot write must not hold that up.
+      alongside?.dispose()
       connection.closing = Promise.allSettled([bridge.stop(), backend.close()]).then(() => {})
       return connection.closing
     },

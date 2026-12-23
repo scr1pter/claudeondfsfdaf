@@ -198,11 +198,12 @@ export function createMainWindow(id: string = randomUUID()) {
     defaultHeight: 800,
   })
 
-  const bounds = reopenedBounds(
+  const before = reopenedBounds(
     id,
     { x: state.x, y: state.y, width: state.width, height: state.height },
     alongsideStore,
   )
+  const bounds = before ?? state
   const mode = tone()
   const win = new BrowserWindow({
     x: bounds.x,
@@ -251,6 +252,8 @@ export function createMainWindow(id: string = randomUUID()) {
   })
 
   state.manage(win)
+  // The saved state still holds the docked size until the next close, which a crash would skip.
+  if (before) state.saveState(win)
   registerWindow(win, id)
   wireZoom(win)
 

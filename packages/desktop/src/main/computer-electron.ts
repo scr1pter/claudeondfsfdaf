@@ -140,6 +140,21 @@ export function electronComputerDeps(input: {
           isNormal: () => win.isNormal() && !win.isFullScreen(),
           getBounds: () => win.getBounds(),
           setBounds: (bounds) => win.setBounds(bounds),
+          whenNormal: (callback) => {
+            const normal = () => {
+              if (win.isDestroyed() || !win.isNormal() || win.isFullScreen()) return
+              off()
+              callback()
+            }
+            const off = () => {
+              win.off("restore", normal)
+              win.off("unmaximize", normal)
+              win.off("leave-full-screen", normal)
+            }
+            win.on("restore", normal)
+            win.on("unmaximize", normal)
+            win.on("leave-full-screen", normal)
+          },
         }
       },
       workArea: (target) => screen.getDisplayMatching(target).workArea,

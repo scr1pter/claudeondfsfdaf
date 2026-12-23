@@ -770,6 +770,10 @@ test("a run opens in the look the app chose, keeps it to its end, and the next r
     ].map(ComputerOverlayPage.pageUrl),
   )
   expect(f.banner().bounds).toEqual({ x: 320, y: 32, width: 560, height: 40 })
+  // An ask takes the full width to the left, so Stop stays where it was.
+  await f.finish(f.overlay.update(state({ lease: 2, phase: "asking", ask: ask() })))
+  expect(f.banner().bounds).toEqual({ x: 240, y: 32, width: 640, height: 40 })
   await f.finish(f.overlay.update({ ...paused, lease: 2 }))
+  expect(f.banner().bounds.width).toBe(560)
   expect(view()).toMatchObject({ hint: "Resume when you’re done" })
 })

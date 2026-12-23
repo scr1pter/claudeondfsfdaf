@@ -12,6 +12,8 @@ export type AlongsideWindow = {
   isNormal(): boolean
   getBounds(): Rect
   setBounds(bounds: Rect): void
+  /** Calls back once, when the window next leaves full screen, or is unmaximized or brought back. */
+  whenNormal(callback: () => void): void
 }
 
 /** Written before the window moves, so a crash, a quit or a closed window can still give the old size back. */
@@ -34,7 +36,14 @@ export function createAlongside(deps: {
   skin(): Computer.Appearance
   saved: AlongsideStore
 }) {
-  const run: { lease?: number; asked?: string; measured: boolean; docked?: AlongsideWindow; closed: boolean } = {
+  const run: {
+    lease?: number
+    state?: Computer.ComputerState
+    asked?: string
+    measured: boolean
+    docked?: AlongsideWindow
+    closed: boolean
+  } = {
     measured: false,
     closed: false,
   }
@@ -42,17 +51,30 @@ export function createAlongside(deps: {
   function restore() {
     const window = run.docked
     run.docked = undefined
+    if (window) putBack(window)
+  }
+
+  function putBack(window: AlongsideWindow) {
     // A closed window keeps its record: createMainWindow gives the size back when it opens again.
-    if (!window || window.isDestroyed()) return
+    if (window.isDestroyed()) return
     const saved = deps.saved.read()
     if (saved?.windowID !== window.id) return
-    if (window.isNormal() && sameBounds(window.getBounds(), saved.docked)) window.setBounds(saved.before)
+    // Minimized, maximized or full screen, it still has the docked size underneath: put it back once that shows.
+    if (!window.isNormal()) return window.whenNormal(() => run.docked || putBack(window))
+    if (sameBounds(window.getBounds(), saved.docked)) window.setBounds(saved.before)
     deps.saved.write(undefined)
   }
 
   async function dock(state: Computer.ComputerState) {
     const target = await deps.target(state).catch(() => undefined)
-    if (!target || run.closed || run.measured || run.lease !== state.lease) return
+    if (run.closed || run.measured || run.lease !== state.lease) return
+    // The person may have taken over, or been asked something, while the app was looked up: nothing moves under their
+    // pointer. The next background step looks again.
+    if (!run.state || !docks(run.state)) {
+      run.asked = undefined
+      return
+    }
+    if (!target) return
     run.measured = true
     const window = deps.window()
     if (!window || window.isDestroyed()) return
@@ -71,16 +93,20 @@ export function createAlongside(deps: {
     deps.saved.write({ windowID: window.id, before, docked: window.getBounds() })
   }
 
+  function docks(state: Computer.ComputerState) {
+    return state.phase === "working" && state.mode === "background" && deps.skin() === "signature"
+  }
+
   return {
     state(state: Computer.ComputerState) {
       if (run.closed) return
+      run.state = state
       if (run.lease !== state.lease || !STAYS.has(state.phase)) restore()
       if (run.lease !== state.lease) Object.assign(run, { lease: state.lease, asked: undefined, measured: false })
       // A run that handed over or ended does not dock again.
       if (!STAYS.has(state.phase)) run.measured = true
       const app = state.apps.at(-1)?.key
-      if (run.measured || state.phase !== "working" || state.mode !== "background" || !app || run.asked === app) return
-      if (deps.skin() !== "signature") return
+      if (run.measured || !docks(state) || !app || run.asked === app) return
       run.asked = app
       void dock(state)
     },
@@ -100,12 +126,12 @@ export function readAlongside(value: unknown): AlongsideSaved | undefined {
   return { windowID: value.windowID, before: value.before, docked: value.docked }
 }
 
-/** The bounds a main window opens with: the size it had before a run, when it last closed still docked. */
-export function reopenedBounds(id: string, bounds: Rect, saved: AlongsideStore): Rect {
+/** The size a main window had before a run, when it last closed still docked; nothing when its own is right. */
+export function reopenedBounds(id: string, bounds: Rect, saved: AlongsideStore) {
   const record = saved.read()
-  if (record?.windowID !== id) return bounds
+  if (record?.windowID !== id) return undefined
   saved.write(undefined)
-  return sameBounds(bounds, record.docked) ? record.before : bounds
+  return sameBounds(bounds, record.docked) ? record.before : undefined
 }
 
 function isRect(value: unknown): value is Rect {

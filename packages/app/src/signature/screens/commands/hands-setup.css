@@ -139,7 +139,11 @@ html[data-shell="signature"] [data-vxs-screen="hands-setup"] [data-part="granted
   min-height: 32px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="hands-setup"] [data-part="granted"] > [role="listitem"] > span:first-child {
+html[data-shell="signature"]
+  [data-vxs-screen="hands-setup"]
+  [data-part="granted"]
+  > [role="listitem"]
+  > span:first-child {
   flex: 1;
   min-width: 0;
   font: 400 13px/18px var(--vxs-font-ui);
