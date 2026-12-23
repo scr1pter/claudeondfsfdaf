@@ -12,11 +12,13 @@ import { parsePlacePath } from "../../registry/places"
 import { SettingsGlyph, SpinnerGlyph, UpdateGlyph } from "../glyphs"
 import { shortcut } from "../keys"
 import { accountWords, useAccountRow } from "./account"
+import { AccountPopover } from "./account-popover"
 import { SidebarHelpMenu } from "./help-menu"
 
 export function SidebarFooter() {
   const ctx = useFrameContext()
-  const account = useAccountRow()
+  const reading = useAccountRow()
+  const account = reading.row
   const [footer, setFooter] = createSignal<HTMLElement>()
   const pending = () => ctx.bridge.update.pending() ?? signatureSample().update
   const restart = createUpdateRestart({
@@ -42,12 +44,7 @@ export function SidebarFooter() {
   }
 
   return (
-    <div
-      data-vxs-part="sidebar-footer"
-      data-vector-nav-footer
-      data-update={pending() ? "" : undefined}
-      ref={setFooter}
-    >
+    <div data-vxs-part="sidebar-footer" data-vector-nav-footer data-update={pending() ? "" : undefined} ref={setFooter}>
       <Switch>
         <Match when={account().kind === "workspace"}>
           <span data-vxs-part="account-plain">{ctx.t("vxs.sidebar.account.workspace")}</span>
@@ -70,41 +67,45 @@ export function SidebarFooter() {
         </Match>
         <Match when={signedIn()}>
           {(row) => (
-            <button
-              type="button"
-              data-component="vxs-account-chip"
-              data-vector-account-chip
-              aria-label={ctx.t("vxs.sidebar.account.label", {
+            <AccountPopover
+              footer={footer}
+              label={ctx.t("vxs.sidebar.account.label", {
                 name: accountWords(row(), ctx.t("vxs.sidebar.account.foundingMember")),
               })}
               title={[row().name, ...(row().plan ? [row().plan] : [])].join(" · ")}
-              onClick={() => ctx.bridge.open.account()}
+              usage={row().usage}
+              codium={reading.codium()}
+              onOpen={reading.refresh}
+              face={() => (
+                <>
+                  <Show
+                    when={row().photo}
+                    fallback={
+                      <span data-slot="avatar" aria-hidden="true">
+                        {row().initial}
+                      </span>
+                    }
+                  >
+                    {(photo) => <img data-slot="avatar" src={photo()} alt="" decoding="async" draggable={false} />}
+                  </Show>
+                  <span data-slot="text">
+                    <span data-slot="name">{row().name}</span>
+                    <Show when={row().plan}>
+                      <span data-slot="plan" data-vector-account-plan>
+                        <span data-slot="dot" aria-hidden="true">
+                          {" · "}
+                        </span>
+                        {row().plan}
+                      </span>
+                    </Show>
+                  </span>
+                </>
+              )}
             >
-              <Show
-                when={row().photo}
-                fallback={
-                  <span data-slot="avatar" aria-hidden="true">
-                    {row().initial}
-                  </span>
-                }
-              >
-                {(photo) => <img data-slot="avatar" src={photo()} alt="" decoding="async" draggable={false} />}
-              </Show>
-              <span data-slot="text">
-                <span data-slot="name">{row().name}</span>
-                <Show when={row().plan}>
-                  <span data-slot="plan" data-vector-account-plan>
-                    <span data-slot="dot" aria-hidden="true">
-                      {" · "}
-                    </span>
-                    {row().plan}
-                  </span>
-                </Show>
-              </span>
               <Show when={row().founding}>
                 <span data-slot="founding">{ctx.t("vxs.sidebar.account.founding")}</span>
               </Show>
-            </button>
+            </AccountPopover>
           )}
         </Match>
       </Switch>
@@ -148,7 +149,7 @@ export function SidebarFooter() {
       <span data-vxs-part="update-status" role="status" aria-live="polite">
         {restart.announcement()}
       </span>
-      <VxsDialog open={restart.confirming()} onOpenChange={(open) => restart.setConfirming(open)} width={420}>
+      <VxsDialog alert open={restart.confirming()} onOpenChange={(open) => restart.setConfirming(open)} width={420}>
         <VxsDialogHeader
           title={ctx.t("vxs.sidebar.update.confirm", { version: pending()?.version ?? "" })}
           closeLabel={ctx.t("vxs.sidebar.update.close")}
@@ -159,7 +160,7 @@ export function SidebarFooter() {
             : ctx.t("vxs.sidebar.update.stopsMany", { count: restart.stopping() })}
         </VxsDialogBody>
         <VxsDialogFooter>
-          <VxsButton kind="secondary" onClick={() => restart.setConfirming(false)}>
+          <VxsButton kind="secondary" data-vxs-safe onClick={() => restart.setConfirming(false)}>
             {ctx.t("vxs.sidebar.update.later")}
           </VxsButton>
           <VxsButton
