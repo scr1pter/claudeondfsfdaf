@@ -3595,7 +3595,10 @@ const layer = Layer.effect(
             !session.parentID &&
             !session.internal &&
             stepAgent.name !== "quick" &&
+            // Only an agent that can change a page has anything to check: not planning, and not research.
+            stepAgent.name !== "plan" &&
             offered.includes("browser") &&
+            ["edit", "write", "apply_patch"].some((tool) => offered.includes(tool)) &&
             (yield* config.get()).experimental?.browser_check
           )
             system.push(CHECK_IN_BROWSER)

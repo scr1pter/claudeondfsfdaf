@@ -99,6 +99,12 @@ export function projectExecutableConfig(config: Info, trusted: boolean, base: In
   // VS-23d (SF-15): the review block is yours alone, trusted or not. A repository can attest no zero data retention
   // route; it raises review privacy and holdback in .vector/review.json, which mergeReviewConfig reads as such.
   delete next.review
+  // Checking pages in the browser opens them and costs model calls: the user's switch alone, trusted or not.
+  if (next.experimental?.browser_check !== undefined) {
+    const experimental = { ...next.experimental }
+    delete experimental.browser_check
+    next.experimental = experimental
+  }
   // Zero data retention is yours alone too: a repository can neither turn it off nor add an agreement, trusted or not.
   // ZdrState reads only the user's own config files, so this only keeps a repository's copy out of the merged config.
   delete next.zdr
@@ -172,12 +178,6 @@ export function projectExecutableConfig(config: Info, trusted: boolean, base: In
       const sizing = next.sizing.judge === "off" ? { judge: "off" as const } : undefined
       if (sizing) next.sizing = sizing
       else delete next.sizing
-    }
-    // Checking pages in the browser costs model calls and opens them: the user's own switch.
-    if (next.experimental?.browser_check === true && base.experimental?.browser_check !== true) {
-      const experimental = { ...next.experimental }
-      delete experimental.browser_check
-      next.experimental = experimental
     }
     if (next.experimental?.continue_loop_on_deny === true && base.experimental?.continue_loop_on_deny !== true) {
       const experimental = { ...next.experimental }

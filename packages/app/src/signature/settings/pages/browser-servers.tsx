@@ -80,13 +80,15 @@ export function LocalServers() {
         gone()
         check()
       })
-      .catch(() =>
+      .catch(() => {
+        // Nothing answers any more, so there is nothing left to stop (the engine restarted, say).
+        if (!state.up[id]) return gone()
         showVxsToast({
           title: ctx.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
           variant: "pill",
           duration: 4000,
-        }),
-      )
+        })
+      })
   }
 
   return (
