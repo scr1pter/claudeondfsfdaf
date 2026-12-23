@@ -54,6 +54,7 @@ describe("browser permission rules", () => {
     expect(newSitesPatch({ browser_external: "ask", browser_interact: { "*": "ask" } }, "read")).toEqual({
       browser_external: "allow",
       browser_interact: { "*": "deny" },
+      "browser:read": { "*": "allow" },
     })
     expect(sitesWritable({ browser_external: "ask" })).toBe(false)
     expect(newSites({ browser_external: "allow", browser_interact: "deny" })).toBe("read")
@@ -214,5 +215,46 @@ describe("browser permission rules", () => {
       sites({ browser_external: { "*": "allow", ...own }, browser_interact: { "*": "allow", ...own } }),
     ).toHaveLength(1000)
     expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
+  test("Read only for an imported site lets all of its addresses be read, and Read only for new sites none of them", () => {
+    const own = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
+    const every = (value: "allow" | "deny") => Object.fromEntries(Object.keys(own).map((key) => [key, value]))
+    const rules = { browser_external: { "*": "allow", ...own }, browser_interact: { "*": "allow", ...own } }
+    expect(sitePatch(rules, "https://a.example", "read")["browser:read"]).toEqual({ "*": "deny", ...every("allow") })
+    expect(sitePatch(rules, "https://a.example", "use")).not.toHaveProperty(["browser:read"])
+    expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", ...every("deny") })
+    const read = { ...rules, "browser:read": { "*": "deny", ...every("allow") } }
+    expect(sitePatch(read, "https://a.example", "blocked")["browser:read"]).toEqual(every("deny"))
+    // An address of the site with a row of its own is not let be read by the site's choice.
+    const beside = { ...rules, browser_interact: { ...rules.browser_interact, "https://b.a.example": "deny" } }
+    const entries = Object.entries(sitePatch(beside, "https://a.example", "read")["browser:read"] ?? {})
+    expect(entries.at(-1)).toEqual(["https://b.a.example", "deny"])
+  })
+
+  test("only Read only writes browser:read, and the other choices take it back", () => {
+    expect(newSitesPatch({}, "block")).not.toHaveProperty(["browser:read"])
+    expect(sitePatch({}, "https://a.example", "blocked")).not.toHaveProperty(["browser:read"])
+    expect(sitePatch({}, "https://a.example", "read")["browser:read"]).toEqual({
+      "*": "deny",
+      "https://a.example": "allow",
+    })
+    const read = { "browser:read": { "*": "allow" } }
+    expect(newSitesPatch(read, "ask")["browser:read"]).toEqual({ "*": "deny" })
+    expect(sitePatch(read, "https://a.example", "use")["browser:read"]).toEqual({ "https://a.example": "deny" })
+  })
+
+  test("Read only for new sites lets no listed site be read that could not be before", () => {
+    const rules = { browser_external: { "*": "ask", "https://a.example": "ask" }, browser_interact: { "*": "deny" } }
+    expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
+  })
+
+  test("an allow for everything does not count as a rule that lets a listed site be read", () => {
+    const rules = {
+      "*": "allow",
+      browser_external: { "*": "ask", "https://a.example": "allow" },
+      browser_interact: { "*": "ask", "https://a.example": "deny" },
+    }
+    expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
   })
 })

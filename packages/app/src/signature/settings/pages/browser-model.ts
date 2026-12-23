@@ -3,6 +3,7 @@
 // it. As in the engine, the rules are read in the file's order, a wildcard permission such as "*" included, and the
 // last one that matches wins; so nothing here may write a rule that lands after, and undoes, one the user made.
 import { SiteRules } from "@vectordevai/core/permission/site-rules"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { siteAddresses } from "@/features/browser-agent/import-signins"
 
@@ -10,7 +11,7 @@ export type SiteAccess = "use" | "read" | "blocked"
 export type NewSites = "ask" | "allow" | "read" | "block"
 
 type Action = "ask" | "allow" | "deny"
-type Permission = "browser" | "browser_external" | "browser_interact"
+type Permission = "browser" | "browser_external" | "browser_interact" | "browser:read"
 /** The config's `permission`, in the file's order. */
 export type BrowserRules = Record<string, unknown>
 
@@ -78,7 +79,25 @@ export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
   return {
     browser_external: patch("browser_external", NEW_SITES[choice][0]),
     browser_interact: patch("browser_interact", NEW_SITES[choice][1]),
+    ...(choice === "read" || rules["browser:read"] !== undefined ? { "browser:read": readRules(rules, choice) } : {}),
   }
+}
+
+// "Read only" refuses acting on a site, which covers reading it too; `browser:read` is what lets the engine read it
+// anyway (tool/browser.ts). Written only by that choice, so a config without it stays as strict as it was. The choice
+// is for sites not in the list: a listed site that nothing lets be read keeps it that way.
+function readRules(rules: BrowserRules, choice: NewSites): Record<string, Action> {
+  if (choice !== "read") return { "*": "deny" }
+  return { "*": "allow", ...Object.fromEntries(unread(rules).map((key) => [key, "deny" as const])) }
+}
+
+/** The addresses of listed sites that nothing lets be read. */
+const unread = (rules: BrowserRules) => {
+  const named = patterns(rules)
+  const read = reader({ "browser:read": rules["browser:read"] ?? {} }, "browser:read")
+  return sites(rules)
+    .flatMap((site) => addresses(named, site.key))
+    .filter((key) => read(key) !== "allow")
 }
 
 const isLocal = (url: URL) =>
@@ -110,6 +129,10 @@ const together = (keys: ReadonlySet<string>, key: string) => {
   ]
 }
 
+// Without those second places, which say nothing of their own.
+const addresses = (keys: ReadonlySet<string>, key: string) =>
+  together(keys, key).filter((item) => !item.startsWith("*") || !keys.has(item.slice(1)))
+
 const patterns = (rules: BrowserRules) =>
   new Set(
     (["browser_external", "browser_interact"] as const).flatMap((permission) => {
@@ -138,8 +161,7 @@ export function sites(rules: BrowserRules): Site[] {
       // A rule the engine adds for an address the agent chose after reading the web is not a site anyone decided on.
       .filter((key) => key !== "*" && !grouped.has(key) && !key.startsWith(PermissionPolicy.AFTER_WEB))
       .map((key) => {
-        // A rule's second place in the list says nothing of its own.
-        const keys = together(named, key).filter((item) => !item.startsWith("*") || !named.has(item.slice(1)))
+        const keys = addresses(named, key)
         const opens = agreed(external, keys)
         const acts = agreed(interact, keys)
         const url = URL.canParse(key) ? new URL(key) : undefined
@@ -182,14 +204,29 @@ const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
  */
 export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess | "removed") {
   // The row of an imported site stands for its subdomains too.
-  const keys = together(patterns(rules), key)
+  const named = patterns(rules)
   const host = SiteRules.namedHost(key)?.host
+  const chosen = (permission: Permission, own: BrowserRules, keys: readonly string[], value: Action) =>
+    Object.fromEntries(SiteRules.choose(SiteRules.read([own], permission), host, keys, value))
   const patch = (permission: Permission, value: Action): Record<string, Action> => ({
     ...(rules[permission] === undefined ? { "*": action(rules, permission, "*") } : {}),
-    ...Object.fromEntries(SiteRules.choose(SiteRules.read([rules], permission), host, keys, value)),
+    ...chosen(permission, rules, together(named, key), value),
   })
+  const read = rules["browser:read"]
+  const keys = addresses(named, key)
+  // A listed address of the site that nothing lets be read keeps it that way: it comes after what the site gets.
+  const others =
+    access === "read"
+      ? unread(rules).filter((item) => !keys.includes(item) && keys.some((own) => Wildcard.match(item, own)))
+      : []
+  const reading: Record<string, Action> = {
+    ...(read === undefined ? { "*": "deny" as const } : {}),
+    ...chosen("browser:read", { "browser:read": read ?? {} }, keys, access === "read" ? "allow" : "deny"),
+    ...Object.fromEntries(others.map((item) => [item, "deny" as const])),
+  }
   return {
     browser_external: patch("browser_external", SITE[access][0]),
     browser_interact: patch("browser_interact", SITE[access][1]),
+    ...(access === "read" || read !== undefined ? { "browser:read": reading } : {}),
   }
 }

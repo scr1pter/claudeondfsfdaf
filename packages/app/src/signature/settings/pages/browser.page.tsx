@@ -4,7 +4,7 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
@@ -39,6 +39,7 @@ import {
   type Site,
   type SiteAccess,
 } from "./browser-model"
+import { LocalServers } from "./browser-servers"
 
 function BrowserPage() {
   const ctx = useFrameContext()
@@ -47,6 +48,11 @@ function BrowserPage() {
       <Access />
       <Profile />
       <Links />
+      <Checks />
+      {/* Reading the repository's files must not blank the rest of the page. */}
+      <Suspense>
+        <LocalServers />
+      </Suspense>
     </SettingsPage>
   )
 }
@@ -57,7 +63,9 @@ function Access() {
   const serverSync = useServerSync()
   const heading = createUniqueId()
   // Until the engine's config is read, nothing may be written: a "*" added blind would undo the rules in the file.
-  const loaded = () => !!serverSync().globalConfig() && !serverSync().globalConfigFailed()
+  // A company lock on `permission` puts the person's own rules out of force and refuses every write.
+  const locked = () => !!serverSync().globalConfig()?.locked?.includes("permission")
+  const loaded = () => !!serverSync().globalConfig() && !serverSync().globalConfigFailed() && !locked()
   const rules = (): BrowserRules => {
     const permission = serverSync().globalConfig()?.permission
     return typeof permission === "object" && permission ? (permission as BrowserRules) : {}
@@ -69,7 +77,9 @@ function Access() {
 
   const save = (permission: Record<string, unknown>, done: string) =>
     void serverSync()
-      .updateConfig({ permission: permission as NonNullable<ReturnType<typeof serverSync>["data"]["config"]["permission"]> })
+      .updateConfig({
+        permission: permission as NonNullable<ReturnType<typeof serverSync>["data"]["config"]["permission"]>,
+      })
       .then(() => showVxsToast({ title: done, variant: "pill", duration: 2400 }))
       .catch((error: unknown) =>
         showVxsToast({
@@ -84,6 +94,9 @@ function Access() {
 
   return (
     <SettingsSection title="vxs.settings.browser.access" description={ctx.t("vxs.settings.browser.access.text")}>
+      <Show when={locked()}>
+        <SettingsNote kind="text">{ctx.t("vxs.settings.browser.locked")}</SettingsNote>
+      </Show>
       <SettingsRow title={ctx.t("vxs.settings.browser.use")} description={ctx.t("vxs.settings.browser.use.text")}>
         {(row) => (
           <SettingsSwitch
@@ -107,7 +120,11 @@ function Access() {
             placeholder={ctx.t("vxs.settings.browser.custom")}
             disabled={!loaded() || !on() || !newSitesWritable(rules())}
             options={[
-              { value: "ask", label: ctx.t("vxs.settings.browser.new.ask"), note: ctx.t("vxs.settings.browser.default") },
+              {
+                value: "ask",
+                label: ctx.t("vxs.settings.browser.new.ask"),
+                note: ctx.t("vxs.settings.browser.default"),
+              },
               { value: "allow", label: ctx.t("vxs.settings.browser.new.allow") },
               { value: "read", label: ctx.t("vxs.settings.browser.read") },
               { value: "block", label: ctx.t("vxs.settings.browser.new.block") },
@@ -127,7 +144,7 @@ function Access() {
         </div>
         <div data-part="description">
           {ctx.t(
-            newSites(rules()) === "ask" ? "vxs.settings.browser.sites.text" : "vxs.settings.browser.sites.text.new",
+            newSites(rules()) === "ask" ? "vxs.settings.browser.sites.text" : "vxs.settings.browser.sites.text.decided",
           )}
         </div>
         <SettingsCard label={ctx.t("vxs.settings.browser.sites")}>
@@ -319,12 +336,62 @@ function Links() {
   )
 }
 
+/** The engine adds the instruction to check pages only while this is on (session/prompt.ts). */
+function Checks() {
+  const ctx = useFrameContext()
+  const platform = usePlatform()
+  const language = useLanguage()
+  const serverSync = useServerSync()
+  const config = () => serverSync().globalConfig()
+  const on = () => !!config()?.experimental?.browser_check
+  const usable = () => {
+    const permission = config()?.permission
+    return (
+      !!config() &&
+      !config()?.locked?.includes("experimental") &&
+      browserOn(typeof permission === "object" && permission ? (permission as BrowserRules) : {})
+    )
+  }
+  return (
+    <Show when={platform.browserProfile || desktopBrowser()}>
+      <SettingsSection title="vxs.settings.browser.checks" description={ctx.t("vxs.settings.browser.checks.text")}>
+        <SettingsRow title={ctx.t("vxs.settings.browser.check")} description={ctx.t("vxs.settings.browser.check.text")}>
+          {(row) => (
+            <SettingsSwitch
+              {...row}
+              checked={on()}
+              disabled={!usable()}
+              onChange={(value) =>
+                void serverSync()
+                  .updateConfig({ experimental: { browser_check: value } })
+                  .then(() => announce(ctx.t("vxs.settings.browser.saved")))
+                  .catch((error: unknown) =>
+                    showVxsToast({
+                      title: ctx.t("vxs.settings.browser.failed"),
+                      description: formatServerError(error, language.t),
+                      dismissLabel: language.t("common.dismiss"),
+                    }),
+                  )
+              }
+            />
+          )}
+        </SettingsRow>
+      </SettingsSection>
+    </Show>
+  )
+}
+
 export default defineSettingsPage({
   ...settingsEntry("browser"),
   component: BrowserPage,
   search: [
     { section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] },
-    { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data", "import", "chrome"] },
+    {
+      section: "vxs.settings.browser.profile",
+      keywords: ["cookies", "sign in", "clear", "browsing data", "import", "chrome"],
+    },
     { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
+    { section: "vxs.settings.browser.checks", keywords: ["check", "verify", "errors", "page"] },
+    { section: "vxs.settings.browser.servers", keywords: ["dev server", "localhost", "stop"] },
   ],
 })

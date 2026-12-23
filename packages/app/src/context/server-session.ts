@@ -797,7 +797,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       case "session.updated": {
         const info = (event.properties as { info: Session }).info
         remember(info)
-        if (info.time.archived) evict([info.id])
+        // An archived session keeps updating: a rename, a message, each agent step. What it holds stays for as long as it
+        // is open, works or waits for an answer.
+        if (info.time.archived && !protectedSessions().has(info.id)) evict([info.id])
         return
       }
       case "session.deleted": {

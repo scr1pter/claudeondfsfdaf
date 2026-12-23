@@ -10,7 +10,10 @@ import { ResearchStore } from "@vectordevai/core/research/store"
 import { WebFetchRequest } from "@vectordevai/core/util/webfetch-request"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 
+import { Config } from "@/config/config"
+import { Permission } from "@/permission"
 import { SessionCleanup } from "@/session/cleanup"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { BrowserBridge } from "./browser-bridge"
 import { Tool } from "./tool"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -625,6 +628,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
     const store = Option.getOrUndefined(yield* Effect.serviceOption(ResearchStore.Service))
     // Present wherever the registry builds the tools (the terminal tool requires it there).
     const guests = Option.getOrUndefined(yield* Effect.serviceOption(FreeModelGuests.Service))
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     return {
       description: DESCRIPTION,
       parameters: Parameters,
@@ -776,16 +780,22 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         // web an address the agent chose that is new asks each time.
         webAccess("agent-browser", targetUrl)
         const after = opening && (yield* newAddress(targetUrl, ctx))
-        yield* ctx.ask({
-          permission: opening ? "browser_external" : "browser_interact",
-          patterns: [after ? `${PermissionPolicy.AFTER_WEB}${targetUrl}` : origin],
-          always: after ? [] : [origin],
-          metadata: {
-            action: params.action,
-            url: targetUrl,
-            ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
-          },
-        })
+        // The ask for a new address names the whole address, which a rule that blocks the site does not match: a
+        // blocked site is refused here, on its own name, and never asked about.
+        if (after && (yield* denied("browser_external", origin, ctx)))
+          yield* ctx.ask({ permission: "browser_external", patterns: [origin], always: [], metadata: {} })
+        const reading = !opening && (READING.has(params.action) || params.action === "screenshot")
+        if (!reading || !(yield* readOnly(origin, ctx)))
+          yield* ctx.ask({
+            permission: opening ? "browser_external" : "browser_interact",
+            patterns: [after ? `${PermissionPolicy.AFTER_WEB}${targetUrl}` : origin],
+            always: after ? [] : [origin],
+            metadata: {
+              action: params.action,
+              url: targetUrl,
+              ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
+            },
+          })
         const sensitive = describeSensitiveBrowserAction(params, current)
         if (sensitive) {
           yield* ctx.ask({
@@ -795,6 +805,37 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
             metadata: { action: params.action, url: targetUrl, description: sensitive },
           })
         }
+      })
+    }
+
+    function denied(permission: string, pattern: string, ctx: Tool.Context) {
+      return ctx.deniedResources
+        ? ctx.deniedResources({ permission, patterns: [pattern] }).pipe(Effect.map((found) => found.length > 0))
+        : Effect.succeed(false)
+    }
+
+    // "Read only" (Settings › Browser) refuses acting on a site and still lets the page be read and captured. It is
+    // honoured only as the person's own global config says it: `browser:read` allow (a name no tool of a server can
+    // take) beside their own refusal to act and their own leave to open. A repository, an agent or a session cannot
+    // grant it, and without it a refusal covers reading, as it always has. A refusal to act that is not one of their own
+    // (a company's, a repository's, an agent's, a session's) covers reading too.
+    function readOnly(origin: string, ctx: Tool.Context) {
+      return Effect.gen(function* () {
+        if (!config) return false
+        if (Config.lockedKeys().includes("permission")) return false
+        const own = Permission.fromConfig((yield* config.getGlobal()).permission ?? {})
+        const read = own.findLast((rule) => rule.permission === "browser:read" && Wildcard.match(origin, rule.pattern))
+        if (read?.action !== "allow") return false
+        if (Permission.evaluate("browser_interact", origin, own).action !== "deny") return false
+        if (Permission.evaluate("browser_external", origin, own).action !== "allow") return false
+        // The refusal must also be the one in effect: a later "ask" from elsewhere keeps its question.
+        if (!ctx.denyRules || !(yield* denied("browser_interact", origin, ctx))) return false
+        const theirs = (yield* ctx.denyRules("browser_interact", origin)).every((rule) =>
+          own.some(
+            (item) => item.action === "deny" && item.permission === rule.permission && item.pattern === rule.pattern,
+          ),
+        )
+        return theirs && !(yield* denied("browser_external", origin, ctx))
       })
     }
 
