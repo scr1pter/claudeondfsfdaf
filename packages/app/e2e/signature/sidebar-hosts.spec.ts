@@ -25,7 +25,7 @@ const session = (id: string, title: string, ago = 9 * MINUTE) => ({
 const nightly = () => session("ses_box", "Sign the nightly build")
 /** Sessions from weeks ago, more than the first read brings. */
 const old = () =>
-  Array.from({ length: 70 }, (_, index) => session(`ses_old_${index}`, `Old build ${index}`, (40 + index) * DAY))
+  Array.from({ length: 120 }, (_, index) => session(`ses_old_${index}`, `Old build ${index}`, (40 + index) * DAY))
 const ask = {
   id: "per_box",
   sessionID: "ses_ask",
@@ -49,10 +49,12 @@ async function fakeServer() {
     permissions: [] as unknown[],
     /** The session list answers with an error. */
     broken: false,
+    /** Holds back the answers to the lists, statuses and requests until it resolves. */
+    held: undefined as Promise<void> | undefined,
     read: [] as string[],
   }
   const send = (stream: http.ServerResponse, event: unknown) => stream.write(`data: ${JSON.stringify(event)}\n\n`)
-  const server = http.createServer((request, response) => {
+  const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://fake")
     if (request.method === "OPTIONS") return void response.writeHead(204, cors).end()
     const json = (body: unknown, status = 200) =>
@@ -67,10 +69,15 @@ async function fakeServer() {
     if (url.pathname === "/global/health") return json({ healthy: true, version: "2.0.0" })
     if (url.pathname === "/session") {
       if (state.broken) return json({ name: "UnknownError" }, 500)
-      return json(state.sessions.slice(0, Number(url.searchParams.get("limit") ?? state.sessions.length)))
+      const list = state.sessions.slice(0, Number(url.searchParams.get("limit") ?? 100))
+      await state.held
+      return json(list)
     }
-    if (url.pathname === "/session/status") return json(state.status)
-    if (url.pathname === "/permission") return json(state.permissions)
+    if (url.pathname === "/session/status" || url.pathname === "/permission") {
+      const answer = url.pathname === "/permission" ? state.permissions : state.status
+      await state.held
+      return json(answer)
+    }
     const found = state.sessions.find((item) => url.pathname === `/session/${item.id}`)
     if (found) return json(found)
     if (url.pathname === "/provider") return json({ all: [], connected: [], default: {} })
@@ -83,9 +90,9 @@ async function fakeServer() {
   return Object.assign(state, {
     url: `http://127.0.0.1:${port}`,
     name: `127.0.0.1:${port}`,
-    /** The reads of the session list, with (first) or without (all) a limit. */
+    /** The reads of the session list: the recent ones, or all. */
     lists: (whole: boolean) =>
-      state.read.filter((url) => url.startsWith("/session?") && url.includes("limit=") !== whole).length,
+      state.read.filter((url) => url.startsWith("/session?") && /limit=50(&|$)/.test(url) !== whole).length,
     emit: (type: string, properties: unknown) =>
       streams.forEach((stream) => send(stream, { directory, payload: { id: "evt", type, properties } })),
     back: () => listen(port),
@@ -175,6 +182,34 @@ test("its rows follow its events", async ({ page, box }) => {
   await expect(row(page, box.name, /^Notarize/)).toHaveCount(0)
   box.emit("session.deleted", { sessionID: "ses_box", info: nightly() })
   await expect(row(page, box.name, /^Sign the nightly build/)).toHaveCount(0)
+})
+
+test("what happens while a server is read is not undone by its older answers", async ({ page, box }) => {
+  box.sessions = [nightly(), session("ses_ask", "Sign the disk image")]
+  box.status = { ses_box: { type: "busy" }, ses_ask: { type: "busy" } }
+  box.permissions = [ask]
+  const gate = Promise.withResolvers<void>()
+  box.held = gate.promise
+  await open(page, [box])
+  await expect.poll(() => box.read.some((url) => url.startsWith("/permission"))).toBe(true)
+  const made = session("ses_new", "Notarize", 0)
+  box.emit("session.status", { sessionID: "ses_box", status: { type: "idle" } })
+  box.emit("permission.replied", { sessionID: "ses_ask", requestID: ask.id, reply: "once" })
+  box.emit("session.created", { sessionID: made.id, info: made })
+  // The app applies events in frames.
+  await page.waitForTimeout(500)
+  gate.resolve()
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+  await expect(row(page, box.name, "Sign the disk image, Running")).toBeVisible()
+  await expect(row(page, box.name, "Notarize, Done")).toBeVisible()
+})
+
+test("a repository whose first read failed is read again", async ({ page, box }) => {
+  box.broken = true
+  await open(page, [box])
+  await expect.poll(() => box.lists(false)).toBeGreaterThan(0)
+  box.broken = false
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible({ timeout: 30_000 })
 })
 
 test("a server that comes back shows what changed meanwhile", async ({ page, box }) => {
@@ -272,7 +307,7 @@ test("older sessions are read when Show more is pressed, not before, and a faile
   await expect(more).toBeVisible()
   box.broken = false
   await more.click()
-  await expect(host(page, box.name).getByText("Old build 69")).toBeVisible()
+  await expect(host(page, box.name).getByText("Old build 119")).toBeVisible()
   expect(box.lists(true)).toBe(2)
   await expect(more).toHaveCount(0)
 })

@@ -11,8 +11,8 @@
 // menus act on the current server, so they stay away from these.
 import { getFilename } from "@vectordevai/core/util/path"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
-import { batch, createEffect, createMemo, on, onCleanup, untrack } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { batch, createEffect, createMemo, onCleanup, untrack } from "solid-js"
+import { createStore } from "solid-js/store"
 import { SESSION_RECENT_LIMIT } from "@/context/global-sync/types"
 import { useGlobal, type ServerCtx } from "@/context/global"
 import { useLanguage } from "@/context/language"
@@ -23,6 +23,9 @@ import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
 import type { TreeGroup, TreeHost } from "./use-tree"
+
+/** "All": without a limit the server stops at a hundred. */
+export const EVERY_SESSION = 10_000
 
 /** The id of another server's session or repository in the tree. */
 export const onServer = (server: ServerConnection.Key, id: string) => `${server} ${id}`
@@ -63,111 +66,191 @@ export function useServerHosts(input: {
     ...(project.sandboxes ?? []),
   ]
 
-  const read = async (key: ServerConnection.Key, ctx: ServerCtx, directory: string, whole: boolean) => {
-    const id = onServer(key, pathKey(directory))
-    const client = ctx.sdk.client
+  // Reads a server's checkouts and follows its events, until it leaves the list or becomes the current one.
+  const follow = (key: ServerConnection.Key, ctx: ServerCtx) => {
     const session = ctx.sync.session
-    const [found, statuses, permissions, questions] = await Promise.all([
-      client.session
-        .list({ directory, roots: true, ...(whole ? {} : { limit: SESSION_RECENT_LIMIT }) })
-        .catch(() => undefined),
-      client.session.status({ directory }).catch(() => undefined),
-      client.permission.list({ directory }).catch(() => undefined),
-      client.question.list({ directory }).catch(() => undefined),
-    ])
-    // The server left the list, or became the current one, while it was read.
-    if (!Array.isArray(found?.data) || !untrack(keys).includes(key)) return false
-    const sessions = found.data.filter((item) => !!item?.id && !!item.time)
-    batch(() => {
-      setLists(id, { sessions: sessions.filter(listed), more: !whole && sessions.length >= SESSION_RECENT_LIMIT })
+    const reads = new Set<{ checkout: string; sessions: Map<string, Session | undefined>; newer: Set<string> }>()
+    const retries = new Set<ReturnType<typeof setTimeout>>()
+    const state = { gone: false }
+
+    /** Resolves to whether the sessions came. Each answer counts as it arrives; what an event said meanwhile is newer. */
+    const read = async (directory: string, all: boolean) => {
+      const id = onServer(key, pathKey(directory))
+      const reading = { checkout: id, sessions: new Map<string, Session | undefined>(), newer: new Set<string>() }
+      reads.add(reading)
       // What the server does not name any more has ended while nobody listened.
-      const known = new Set([
-        ...sessions.map((item) => item.id),
-        ...Object.values(untrack(() => ({ ...session.data.info }))).flatMap((item) =>
-          item && pathKey(item.directory) === pathKey(directory) ? [item.id] : [],
-        ),
-      ])
-      const status = statuses?.data
-      if (status) {
-        known.forEach((item) => {
-          if (!status[item] && untrack(() => session.data.session_working(item)))
-            session.set("session_status", item, { type: "idle" })
+      const seed = <T>(
+        kind: string,
+        named: Record<string, T>,
+        ended: (item: string) => void,
+        set: (item: string, value: T) => void,
+      ) => {
+        if (state.gone) return
+        const held = [
+          ...(untrack(() => lists[id])?.sessions.map((item) => item.id) ?? []),
+          ...Object.values(untrack(() => ({ ...session.data.info }))).flatMap((item) =>
+            item && pathKey(item.directory) === pathKey(directory) ? [item.id] : [],
+          ),
+        ]
+        const old = (item: string) => !reading.newer.has(`${kind} ${item}`)
+        batch(() => {
+          new Set(held).forEach((item) => {
+            if (!(item in named) && old(item)) ended(item)
+          })
+          Object.entries(named).forEach(([item, value]) => {
+            if (old(item)) set(item, value)
+          })
         })
-        Object.entries(status).forEach(([item, value]) => session.set("session_status", item, value))
       }
       const asks = <T extends PermissionRequest | QuestionRequest>(
+        kind: "permission" | "question",
         items: T[] | undefined,
-        held: Record<string, T[] | undefined>,
         set: (item: string, value: T[]) => void,
       ) => {
         if (!Array.isArray(items)) return
-        const waiting = new Set(items.map((item) => item.sessionID))
-        known.forEach((item) => {
-          if (!waiting.has(item) && untrack(() => held[item]?.length)) set(item, [])
-        })
-        waiting.forEach((item) =>
-          set(
-            item,
-            items.filter((ask) => ask.sessionID === item).sort((a, b) => (a.id < b.id ? -1 : 1)),
+        const sorted = items.toSorted((a, b) => (a.id < b.id ? -1 : 1))
+        seed(
+          kind,
+          Object.fromEntries(
+            items.map((ask) => [ask.sessionID, sorted.filter((it) => it.sessionID === ask.sessionID)]),
           ),
+          (item) => {
+            if (untrack(() => session.data[kind][item]?.length)) set(item, [])
+          },
+          set,
         )
       }
-      asks(permissions?.data, session.data.permission, (item, value) => session.set("permission", item, value))
-      asks(questions?.data, session.data.question, (item, value) => session.set("question", item, value))
-    })
-    return true
-  }
+      const client = ctx.sdk.client
+      const [listing] = await Promise.all([
+        client.session
+          .list({ directory, roots: true, limit: all ? EVERY_SESSION : SESSION_RECENT_LIMIT })
+          .then((result) => {
+            if (state.gone || !Array.isArray(result.data)) return false
+            const found = result.data.filter((item) => !!item?.id && !!item.time)
+            const ids = new Set(found.map((item) => item.id))
+            // The list has no helpers: the ones that came by event stay with their session.
+            const helpers = (untrack(() => lists[id])?.sessions ?? []).filter(
+              (item) => item.parentID && ids.has(item.parentID) && !ids.has(item.id),
+            )
+            setLists(id, {
+              sessions: [
+                ...[...found, ...helpers].filter((item) => !reading.sessions.has(item.id)),
+                ...[...reading.sessions.values()].flatMap((item) => (item ? [item] : [])),
+              ].filter(listed),
+              more: !all && found.length >= SESSION_RECENT_LIMIT,
+            })
+            return true
+          })
+          .catch(() => false),
+        client.session
+          .status({ directory })
+          .then(
+            (result) =>
+              result.data &&
+              seed(
+                "session",
+                result.data,
+                (item) => {
+                  if (untrack(() => session.data.session_working(item)))
+                    session.set("session_status", item, { type: "idle" })
+                },
+                (item, value) => session.set("session_status", item, value),
+              ),
+          )
+          .catch(() => undefined),
+        client.permission
+          .list({ directory })
+          .then((result) => asks("permission", result.data, (item, value) => session.set("permission", item, value)))
+          .catch(() => undefined),
+        client.question
+          .list({ directory })
+          .then((result) => asks("question", result.data, (item, value) => session.set("question", item, value)))
+          .catch(() => undefined),
+      ])
+      reads.delete(reading)
+      return listing
+    }
 
-  const follow = (key: ServerConnection.Key, ctx: ServerCtx) => {
-    const asked = new Set<string>()
+    /** Reads a checkout; while its sessions do not come from a server that answers, again after a growing pause. */
+    const load = async (directory: string, pause = 10_000) => {
+      if (await read(directory, whole.has(onServer(key, pathKey(directory))))) return
+      if (state.gone || !untrack(() => global.servers.health[key]?.healthy)) return
+      const retry = setTimeout(() => {
+        retries.delete(retry)
+        void load(directory, Math.min(pause * 2, 300_000))
+      }, pause)
+      retries.add(retry)
+    }
+    const forget = () => {
+      retries.forEach(clearTimeout)
+      retries.clear()
+    }
+
     const unlisten = ctx.sdk.event.listen((event) => {
       const id = onServer(key, pathKey(event.name))
-      if (!lists[id]) return
       const change = event.details
+      const during = [...reads].filter((item) => item.checkout === id)
+      if (
+        change.type === "session.status" ||
+        change.type === "permission.asked" ||
+        change.type === "permission.replied" ||
+        change.type === "question.asked" ||
+        change.type === "question.replied" ||
+        change.type === "question.rejected"
+      ) {
+        const kind = change.type.slice(0, change.type.indexOf("."))
+        return during.forEach((item) => item.newer.add(`${kind} ${change.properties.sessionID}`))
+      }
       if (change.type !== "session.created" && change.type !== "session.updated" && change.type !== "session.deleted")
         return
       const info = change.properties.info
-      setLists(
-        id,
-        produce((list) => {
-          if (!list) return
-          const at = list.sessions.findIndex((item) => item.id === info.id)
-          if (change.type === "session.deleted" || !listed(info)) {
-            if (at !== -1) list.sessions.splice(at, 1)
-            return
-          }
-          list.sessions.splice(at === -1 ? list.sessions.length : at, 1, info)
-        }),
-      )
+      const kept = change.type !== "session.deleted" && listed(info) ? info : undefined
+      during.forEach((item) => item.sessions.set(info.id, kept))
+      if (!lists[id]) return
+      setLists(id, "sessions", (sessions) => {
+        const at = sessions.findIndex((item) => item.id === info.id)
+        if (at === -1) return kept ? [...sessions, kept] : sessions
+        return kept ? sessions.with(at, kept) : sessions.toSpliced(at, 1)
+      })
     })
-    onCleanup(unlisten)
-    createEffect(
-      on(
-        () => [global.servers.health[key]?.healthy === true, ctx.sync.reconnects()] as const,
-        () => asked.clear(),
-        { defer: true },
-      ),
-    )
-    createEffect(() => {
-      ctx.sync.reconnects()
-      if (!global.servers.health[key]?.healthy) return
-      ctx.projects
-        .list()
-        .flatMap(checkouts)
-        .filter((directory) => !asked.has(directory))
-        .forEach((directory) => {
-          asked.add(directory)
-          void read(key, ctx, directory, whole.has(onServer(key, pathKey(directory))))
-        })
+
+    const asked = new Set<string>()
+    createEffect((before: number | undefined) => {
+      const count = ctx.sync.reconnects()
+      const healthy = global.servers.health[key]?.healthy === true
+      if (!healthy || count !== before) {
+        asked.clear()
+        forget()
+      }
+      if (healthy)
+        ctx.projects
+          .list()
+          .flatMap(checkouts)
+          .filter((directory) => !asked.has(directory))
+          .forEach((directory) => {
+            asked.add(directory)
+            void load(directory)
+          })
+      return count
     })
+
+    onCleanup(() => {
+      state.gone = true
+      unlisten()
+      forget()
+    })
+    return { read }
   }
 
   // One set of effects per server, kept while it is in the list and not the current one.
-  createMemo(() =>
-    keys().map((key) => {
-      const conn = untrack(() => connection(key))
-      if (conn) follow(key, global.ensureServerCtx(conn))
-    }),
+  const followed = createMemo(
+    () =>
+      new Map(
+        keys().flatMap((key) => {
+          const conn = untrack(() => connection(key))
+          return conn ? [[key, follow(key, global.ensureServerCtx(conn))] as const] : []
+        }),
+      ),
   )
 
   const hosts = createMemo(() =>
@@ -242,28 +325,45 @@ export function useServerHosts(input: {
     }),
   )
 
+  const ids = createMemo(
+    () =>
+      new Set(
+        keys().flatMap((key) =>
+          global
+            .ensureServerCtx(connection(key)!)
+            .projects.list()
+            .flatMap(checkouts)
+            .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions.map((item) => item.id) ?? []),
+        ),
+      ),
+    undefined,
+    { equals: (a, b) => a.size === b.size && [...a].every((id) => b.has(id)) },
+  )
+
   return {
     hosts,
+    /** Whether another host lists this session id too. */
+    twin: (id: string) => ids().has(id),
     /**
      * "Show N more" of another server's repository: reads its older sessions, all at once as the current server's are.
      * Undefined when the group is not one of these; false when the read failed.
      */
     unfold: (group: TreeGroup) => {
-      const found = keys().flatMap((key) => {
+      const found = [...followed()].flatMap(([key, server]) => {
         const conn = connection(key)
         if (!conn) return []
-        const ctx = global.ensureServerCtx(conn)
-        return ctx.projects
-          .list()
+        return global
+          .ensureServerCtx(conn)
+          .projects.list()
           .filter((project) => onServer(key, project.worktree) === group.key)
-          .map((project) => ({ key, ctx, directories: checkouts(project) }))
+          .map((project) => ({ key, server, directories: checkouts(project) }))
       })[0]
       if (!found) return
       return Promise.all(
         found.directories
           .filter((directory) => lists[onServer(found.key, pathKey(directory))]?.more)
           .map(async (directory) => {
-            const done = await read(found.key, found.ctx, directory, true)
+            const done = await found.server.read(directory, true)
             if (done) whole.add(onServer(found.key, pathKey(directory)))
             return done
           }),
