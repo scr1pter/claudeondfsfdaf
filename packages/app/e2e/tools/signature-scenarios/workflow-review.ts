@@ -2,8 +2,8 @@
 // and logs, and one coordinated run waiting for review. `window.api` is a stand-in for the desktop kept in this file:
 // it notes every call and changes only its own records, so nothing is ever merged, pushed or started.
 //
-// The board gives each file counts (+96 −12) far above the few lines it draws. The fake diffs carry the missing ones
-// before the first hunk, where the app counts them and draws nothing.
+// The board gives each file counts (+96 −12) far above the few lines it draws. Each fake hunk carries the missing ones
+// as blank lines after the drawn ones, as many as its own header says.
 
 import { parseReviewDiff } from "../../../src/utils/unified-diff"
 import baseScenario, { NOW, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
@@ -134,20 +134,22 @@ function body(rows: Row[]) {
 
 export const fileDiff = (file: File) => {
   const lines = body(file.rows)
+  const before = Number(/^@@ -\d+,(\d+)/.exec(file.hunk)![1])
   const missing = (sign: string, total: number) =>
-    Array.from({ length: total - lines.filter((line) => line.startsWith(sign)).length }, () => `${sign} `)
+    Array.from({ length: total - lines.filter((line) => line.startsWith(sign)).length }, () => sign)
   return [
     `diff --git a/${file.path} b/${file.path}`,
-    ...missing("+", file.added),
-    ...missing("-", file.removed),
     `--- a/${file.path}`,
     `+++ b/${file.path}`,
     file.hunk,
     ...lines,
+    ...missing("-", file.removed),
+    ...missing("+", file.added),
+    ...missing(" ", before - file.removed),
   ].join("\n")
 }
-export const swarmDiffs = swarmFiles.map(fileDiff)
-const recheckDiffs = recheckFiles.map(fileDiff)
+/** Trimmed, as the desktop keeps it. */
+const gitDiff = (files: File[]) => files.map(fileDiff).join("\n").trim()
 
 const checks = ["Typecheck", "Test", "Lint"].map((label) => ({
   id: label.toLowerCase(),
@@ -187,7 +189,7 @@ const agent = (input: Record<string, unknown> & { files: File[]; seconds: number
     terminalOutput: [],
     browserResults: [],
     changedFiles: files.map((file) => file.path),
-    diff: files.map(fileDiff).join("\n"),
+    diff: gitDiff(files),
     validationPassed: true,
     validationReport: { startedAt: "", completedAt: "", passed: true, hadChecks: true, checks, failureSummary: "" },
     ...rest,
@@ -201,6 +203,7 @@ const agents = [
     files: swarmFiles,
     seconds: 842,
     ago: 60,
+    swarmRole: "worker",
     gitBranch: "vector-parallel/swarm-worker-2-4b1e9c07",
     riskLevel: "medium",
     previewUrl: "http://localhost:5174/",
@@ -251,7 +254,7 @@ const run = {
   createdAt: new Date(NOW - 900_000).toISOString(),
   updatedAt: new Date(NOW - 60_000).toISOString(),
   changedFiles: swarmFiles.map((file) => file.path),
-  diff: swarmDiffs.join("\n"),
+  diff: gitDiff(swarmFiles),
   riskLevel: "medium",
   summary: "",
   logs: [],
@@ -279,6 +282,8 @@ export type ReviewDesk = {
   main: string
   /** The next call of this name fails with these words. */
   fail: Record<string, string>
+  /** The next merge of this name comes back blocked, as the desktop answers a conflict: a record with its reason. */
+  block: Record<string, string>
   /** A call of this name waits until `release(name)`. */
   hold: Record<string, boolean>
   release(name: string): void
@@ -298,6 +303,7 @@ function installDesk(input: {
     runs: input.runs,
     main: input.main,
     fail: {},
+    block: {},
     hold: {},
     release: (name) => {
       desk.hold[name] = false
@@ -318,26 +324,65 @@ function installDesk(input: {
     const item = list.find((entry) => entry.id === id)!
     return copy(Object.assign(item, patch, { revision: Number(item.revision) + 1 }))
   }
-  // As the desktop does: what was approved leaves the diff, and the last part closes the workspace. Every fake file
-  // has one hunk.
-  const without = (diff: string, selection: { hunkIds: string[]; files: string[] }) =>
-    diff.split(/\n(?=diff --git )/).filter((block) => {
-      const path = block.match(/^diff --git a\/(\S+)/)![1]!
-      return !selection.files.includes(path) && !selection.hunkIds.includes(input.hunks[path]!)
-    })
+  // As the desktop does: what was approved leaves the diff. Every fake file has one hunk.
+  const without = (from: Record<string, unknown>, selection: { hunkIds: string[]; files: string[] }) => {
+    // `git status` puts a name with a space in quotes; the merge looks it up without them.
+    const stays = (listed: string, path = listed.replace(/^"(.*)"$/, "$1")) =>
+      !selection.files.includes(path) && !selection.hunkIds.includes(input.hunks[path] ?? "")
+    return {
+      changedFiles: (from.changedFiles as string[]).filter((path) => stays(path)),
+      diff: String(from.diff)
+        .split(/\n(?=diff --(?:git|vector) )/)
+        .filter((block) => stays(block.match(/^diff --(?:git|vector) a\/(\S+)/)?.[1] ?? ""))
+        .join("\n"),
+    }
+  }
+  const now = () => new Date(Date.now()).toISOString()
+  const files = (count: number) => `${count} changed file${count === 1 ? "" : "s"}`
+  /** One read and removed. */
+  const blocked = (name: string) => {
+    const words = desk.block[name]
+    delete desk.block[name]
+    return words
+  }
+  const find = (id: string) => {
+    const found = desk.agents.find((item) => item.id === id)
+    if (!found) throw new Error("Parallel workspace was not found.")
+    return found
+  }
+  const target = (id: string) => (find(id).swarmRole === "worker" ? "swarm staging" : "the repository")
+  const paths = (id: string) => find(id).changedFiles as string[]
+  const log = (id: string, line: string) => [line, ...(find(id).logs as string[])]
+  // A closed workspace keeps its count and its summary, and loses its diff.
+  const closed = { progress: 100, diff: "", changedFiles: [] }
+  // Each answer has the fields the desktop's own function sets (parallel-workspaces.ts, swarm-orchestrator.ts).
   const parallelWorkspaces = {
     list: async () => copy(desk.agents),
     refresh: async (id: string) => {
       await enter("refresh")
-      return copy(desk.agents.find((item) => item.id === id)!)
+      return copy(find(id))
     },
     stop: async (id: string) => {
       await enter("stop", id)
-      return change(desk.agents, id, { status: "stopped", lastAction: "Stopped" })
+      return change(desk.agents, id, {
+        status: "stopped",
+        lastAction: "Workspace stopped",
+        lastActivityAt: now(),
+        logs: log(id, `Stopped at ${now()}.`),
+      })
     },
     followUp: async (id: string, text: string) => {
       await enter("followUp", id, text)
-      return change(desk.agents, id, { status: "editing" })
+      const turns = (find(id).turns as unknown[] | undefined) ?? []
+      return change(desk.agents, id, {
+        status: "queued",
+        progress: 0,
+        error: undefined,
+        lastAction: "Sending your message to the agent",
+        lastActivityAt: now(),
+        turns: [...turns, { id: `turn-${turns.length}`, role: "user", text, at: now(), state: "done" }],
+        logs: log(id, `Follow-up message sent at ${now()}.`),
+      })
     },
     mainDiff: async () => {
       await enter("mainDiff")
@@ -345,30 +390,69 @@ function installDesk(input: {
     },
     merge: async (id: string) => {
       await enter("merge", id)
+      const words = blocked("merge")
+      if (words)
+        return change(desk.agents, id, {
+          status: "failed",
+          lastAction: "Merge blocked",
+          lastActivityAt: now(),
+          mergeFailure: "conflict",
+          error: words,
+          logs: log(id, `Merge blocked: ${words}`),
+        })
       return change(desk.agents, id, {
+        ...closed,
         status: "merged",
         mergeState: "merged",
-        diff: "",
-        finalSummary: "Merged 3 changed files into swarm staging.",
+        error: undefined,
+        lastAction: `Merged into ${target(id)}`,
+        finalSummary: `Merged ${files(paths(id).length)} into ${target(id)}.`,
+        logs: log(id, `Merged at ${now()}. Worktree cleaned up.`),
       })
     },
     mergeSelection: async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
       await enter("mergeSelection", id, selection)
-      const left = without(String(desk.agents.find((item) => item.id === id)!.diff), selection)
+      const words = blocked("mergeSelection")
+      if (words)
+        return change(desk.agents, id, {
+          status: "needs review",
+          lastAction: "Selective merge blocked",
+          lastActivityAt: now(),
+          error: words,
+          logs: log(id, `Selective merge blocked: ${words}`),
+        })
+      const left = without(find(id), selection)
+      const complete = !left.changedFiles.length
       return change(desk.agents, id, {
-        diff: left.join("\n"),
-        changedFilesCount: left.length,
-        finalSummary: `${left.length} changed file${left.length === 1 ? "" : "s"} remain in isolated review.`,
-        ...(left.length ? {} : { status: "merged", mergeState: "merged" }),
+        ...left,
+        ...(complete ? closed : {}),
+        changedFilesCount: left.changedFiles.length,
+        status: complete ? "merged" : "needs review",
+        mergeState: complete ? "merged" : "none",
+        error: undefined,
+        lastAction: complete ? "All approved changes merged" : "Approved changes merged; review remains",
+        finalSummary: complete
+          ? `All approved changes were merged into ${target(id)}.`
+          : `${files(left.changedFiles.length)} remain in isolated review.`,
       })
     },
     pullRequest: async (id: string) => {
       await enter("pullRequest", id)
-      return change(desk.agents, id, { pullRequestUrl: "https://example.com/pull/2191" })
+      return change(desk.agents, id, {
+        pullRequestUrl: "https://example.com/pull/2191",
+        lastAction: "Pull request ready for review",
+        logs: log(id, "Opened pull request: https://example.com/pull/2191"),
+      })
     },
     discard: async (id: string) => {
       await enter("discard", id)
-      return change(desk.agents, id, { status: "discarded", mergeState: "discarded", diff: "" })
+      return change(desk.agents, id, {
+        ...closed,
+        status: "discarded",
+        mergeState: "discarded",
+        lastAction: "Discarded isolated workspace",
+        logs: log(id, `Discarded at ${now()}.`),
+      })
     },
     remove: async () => copy(desk.agents),
   }
@@ -376,7 +460,16 @@ function installDesk(input: {
     list: async () => copy(desk.runs),
     mergeSelection: async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
       await enter("run.mergeSelection", id, selection)
-      return change(desk.runs, id, { status: "merged", currentStep: "All approved changes merged" })
+      const words = blocked("run.mergeSelection")
+      const current = desk.runs.find((item) => item.id === id)!
+      const left = words ? { diff: current.diff, changedFiles: current.changedFiles } : without(current, selection)
+      const complete = !(left.changedFiles as string[]).length
+      return change(desk.runs, id, {
+        ...left,
+        status: complete ? "merged" : "needs review",
+        currentStep: complete ? "All approved changes merged" : "Approved changes merged; review remains",
+        error: words,
+      })
     },
   }
   Object.defineProperty(window, "api", { configurable: true, value: { parallelWorkspaces, swarmOrchestrator } })
@@ -384,21 +477,18 @@ function installDesk(input: {
 }
 
 function openWhenReady(open: { workspace?: string; run?: string }) {
-  performance.setResourceTimingBufferSize(10_000)
-  // By the address the page itself loaded: after an edit the dev server adds a time to it, and the bare one would be a
-  // second copy of the module.
-  const load = (path: string) =>
-    import(
-      performance
-        .getEntriesByType("resource")
-        .map((entry) => entry.name)
-        .findLast((name) => new URL(name).pathname === path) ?? path
-    )
+  // The dev server adds a time to the address of an edited module, and its bare address would load a second copy, with
+  // a list of overlays the app never reads. So the address is the one the app's own module imports. (The page's list of
+  // requests has it too, but is empty under the gate's fixed clock.)
+  const load = async (name: string) => {
+    const source = await fetch("/src/signature/frame/frame-context.ts").then((response) => response.text())
+    return import(new RegExp(`from "([^"]*/${name}\\.tsx[^"]*)"`).exec(source)![1]!)
+  }
   const ready = async () => {
     if (!document.querySelector("[data-vxs-sidebar]") || document.querySelector("#vector-launch")) return false
-    const bridge = (await load("/src/signature/frame/shell-bridge.tsx")).useShellBridge()
+    const bridge = (await load("shell-bridge")).useShellBridge()
     if (!(open.run ? bridge.swarmRuns() : bridge.parallelRecords()).length) return false
-    const overlays = await load("/src/signature/frame/overlays.tsx")
+    const overlays = await load("overlays")
     overlays.openSignatureOverlay("selective-review", open)
     return true
   }
@@ -423,7 +513,9 @@ export default function scenario(options: WorkflowReviewOptions = {}): Scenario 
         ],
         runs: [run],
         main: options.main ?? "",
-        hunks: Object.fromEntries(parseReviewDiff(swarmDiffs.join("\n")).map((file) => [file.path, file.hunks[0]!.id])),
+        hunks: Object.fromEntries(
+          parseReviewDiff(gitDiff(swarmFiles), { exact: true }).map((file) => [file.path, file.hunks[0]!.id]),
+        ),
       })
       if (options.open) await page.addInitScript(openWhenReady, options.open)
     },

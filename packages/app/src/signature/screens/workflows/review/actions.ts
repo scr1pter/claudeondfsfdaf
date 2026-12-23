@@ -8,7 +8,7 @@ import { createSignal } from "solid-js"
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
 import type { MergeSelection, RunActions, ShellBridge } from "@/signature/frame/shell-bridge"
 import type { VxsKey } from "@/signature/i18n"
-import { isClosed, isWorking, selectionHolds } from "./model"
+import { isClosed, isWorking, sameChanges, selectionGone, selectionHolds, type Changes } from "./model"
 
 export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard"
 /** What the person is told: one of ours, or the desktop's own words. */
@@ -24,7 +24,22 @@ const [settled, setSettled] = createSignal<Record<string, ParallelWorkspaceRecor
 
 export const pendingStep = (id: string) => pending()[id]
 export const reviewNote = (id: string) => notes()[id]
-export const setReviewNote = (id: string, note?: ReviewNote) => setNotes((all) => ({ ...all, [id]: note }))
+export const setReviewNote = (id: string, note?: ReviewNote) => {
+  if (note && !watching.get(id)) missed.add(id)
+  if (!note) missed.delete(id)
+  setNotes((all) => ({ ...all, [id]: note }))
+}
+const watching = new Map<string, number>()
+const missed = new Set<string>()
+/**
+ * A review of this agent or run is on screen until the returned function is called. What an earlier one said is
+ * cleared; what came while none was open stays, as nobody has read it.
+ */
+export function watchReview(id: string) {
+  if (!missed.delete(id)) setReviewNote(id)
+  watching.set(id, (watching.get(id) ?? 0) + 1)
+  return () => void watching.set(id, watching.get(id)! - 1)
+}
 /** The agent as the bridge lists it, or as its merge or discard left it when the list is behind. */
 export function reviewRecord(bridge: Pick<ShellBridge, "parallelRecords">, id: string) {
   const listed = bridge.parallelRecords().find((record) => record.id === id)
@@ -47,8 +62,8 @@ async function exclusively(id: string, step: ReviewStep, run: () => Promise<Revi
   return !note
 }
 
-/** Whether the agent is still the one on screen; `holds` compares its diff. */
-async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (diff: string) => boolean) {
+/** Whether the agent is still the one on screen; `holds` compares what it changed. */
+async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (changes: Changes) => boolean) {
   bridge.workspaces.clearError()
   await bridge.workspaces.refresh(id)
   const error = bridge.workspaces.error()
@@ -58,63 +73,71 @@ async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (diff:
   if (!record) return warning("vxs.review.missing")
   if (isClosed(record)) return warning("vxs.review.alreadyClosed")
   if (isWorking(record)) return warning("vxs.review.stillWorking")
-  if (!holds(record.diff)) return warning(step === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
+  if (!holds(record)) return warning(step === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
 }
 
-const done: Record<ReviewStep, (record: ParallelWorkspaceRecord) => boolean> = {
-  merge: (record) => record.mergeState === "merged",
-  // A blocked selective merge comes back as a record with its reason.
-  selection: (record) => isClosed(record) || !record.error,
-  pullRequest: (record) => !!record.pullRequestUrl,
-  discard: (record) => record.mergeState === "discarded",
+type Worked = (record: ParallelWorkspaceRecord) => boolean
+
+/** One failed list empties the bridge's records until the next one: an outcome is looked for that long. */
+const LIST_MS = 4_000
+async function listed<T>(find: () => T | undefined, until = Date.now() + LIST_MS): Promise<T | undefined> {
+  const found = find()
+  if (found || Date.now() > until) return found
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  return listed(find, until)
 }
 
 function perform(
   bridge: Bridge,
   id: string,
   step: ReviewStep,
-  holds: (diff: string) => boolean,
+  holds: (changes: Changes) => boolean,
   act: () => Promise<void>,
+  worked: Worked,
 ) {
   return exclusively(id, step, async () => {
     const stopped = await check(bridge, id, step, holds)
     if (stopped) return stopped
     bridge.workspaces.clearError()
     await act()
+    // Read at once, as the next list clears it. It is shared with that list, so the agent's own record comes first.
     const error = bridge.workspaces.error()
-    const record = bridge.parallelRecords().find((item) => item.id === id)
+    const record = await listed(() => bridge.parallelRecords().find((item) => item.id === id))
     if (record && isClosed(record)) setSettled((all) => ({ ...all, [id]: record }))
-    if (record && !error && done[step](record)) return
+    if (record && worked(record)) return
     return failure(error || record?.error || "", "vxs.review.failed")
   })
 }
 
-/** Each takes the diff that was on screen when the person confirmed. All return true when it worked. */
-export const mergeAll = (bridge: Bridge, id: string, diff: string) =>
+/** Each takes the changes that were on screen when the person confirmed. All return true when it worked. */
+export const mergeAll = (bridge: Bridge, id: string, shown: Changes) =>
   perform(
     bridge,
     id,
     "merge",
-    (current) => current === diff,
+    (current) => sameChanges(current, shown),
     () => bridge.workspaces.merge(id),
+    (record) => record.mergeState === "merged",
   )
 
-export const openPullRequest = (bridge: Bridge, id: string, diff: string) =>
+export const openPullRequest = (bridge: Bridge, id: string, shown: Changes) =>
   perform(
     bridge,
     id,
     "pullRequest",
-    (current) => current === diff,
+    (current) => sameChanges(current, shown),
     () => bridge.workspaces.pullRequest(id),
+    (record) => !!record.pullRequestUrl,
   )
 
-export const discardAll = (bridge: Bridge, id: string, diff: string) =>
+export const discardAll = (bridge: Bridge, id: string, shown: Changes) =>
   perform(
     bridge,
     id,
     "discard",
-    (current) => current === diff,
+    (current) => sameChanges(current, shown),
     () => bridge.workspaces.discard(id),
+    (record) => record.mergeState === "discarded",
   )
 
 /** `keys` name the approved parts by their content (model.ts); every one must still be there. */
@@ -123,8 +146,10 @@ export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelect
     bridge,
     id,
     "selection",
-    (diff) => selectionHolds(diff, keys),
+    (changes) => selectionHolds(changes, keys),
     () => bridge.workspaces.mergeSelection(id, selection),
+    // A blocked one comes back as a record with its reason; one that threw leaves the record, and the parts, as is.
+    (record) => isClosed(record) || (!record.error && selectionGone(record, keys)),
   )
 
 /**
@@ -141,12 +166,13 @@ export const mergeRunApproved = (
     const run = bridge.swarmRuns().find((item) => item.id === id)
     if (!run) return warning("vxs.review.missing")
     if (run.status !== "needs review") return warning("vxs.review.runClosed")
-    if (!selectionHolds(run.diff, keys)) return warning("vxs.review.changed")
+    if (!selectionHolds(run, keys)) return warning("vxs.review.changed")
     bridge.workspaces.clearError()
     await bridge.runs.mergeSelection(id, selection)
-    const after = bridge.swarmRuns().find((item) => item.id === id)
-    const error = bridge.workspaces.error() || (after?.status === "merged" ? "" : (after?.error ?? ""))
-    if (error || !after) return failure(error, "vxs.review.failed")
+    const error = bridge.workspaces.error()
+    const after = await listed(() => bridge.swarmRuns().find((item) => item.id === id))
+    if (after && (after.status === "merged" || (!after.error && selectionGone(after, keys)))) return
+    return failure(error || after?.error || "", "vxs.review.failed")
   })
 
 /** Stop and Send report through the same line. */

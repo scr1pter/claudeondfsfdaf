@@ -18,7 +18,6 @@
 @import "./screens/browser/browser.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";
-@import "./screens/commands/hands-setup.css";
 @import "./screens/workflows/review/review.css";
 @import "./screens/workflows/runs/runs.css";
 @import "./screens/palette/palette.css";
@@ -27,3 +26,4 @@
 @import "./session/new-session.css";
 @import "./panels/changes.css";
 @import "./screens/artifacts/artifacts.css";
+@import "./screens/commands/hands-setup.css";

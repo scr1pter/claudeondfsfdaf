@@ -22,7 +22,6 @@ import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
-import { hands } from "./hands"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { palette } from "./palette"
@@ -32,6 +31,7 @@ import { settingsAccessibility } from "./settings-accessibility"
 import { settingsNotifications } from "./settings-notifications"
 import { settingsRoadmap } from "./settings-roadmap"
 import { settingsShortcuts } from "./settings-shortcuts"
+import { hands } from "./hands"
 
 export const signature = {
   ...frame,
@@ -55,7 +55,6 @@ export const signature = {
   ...settingsEverywhere,
   ...settingsReview,
   ...tasks,
-  ...hands,
   ...workflowReview,
   ...workflowRuns,
   ...palette,
@@ -67,6 +66,7 @@ export const signature = {
   ...settingsNotifications,
   ...settingsRoadmap,
   ...settingsShortcuts,
+  ...hands,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */
