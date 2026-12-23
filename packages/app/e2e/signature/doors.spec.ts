@@ -8,7 +8,7 @@ import scenario, { installScenario, projects } from "../tools/signature-scenario
 import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
-const PLACES = ["settings", "vectorscope", "agent-dashboard", "connections", "automations", "oncall", "search"]
+const PLACES = ["settings", "vectorscope", "agent-dashboard", "connections", "automations", "search"]
 const OVERLAYS = [
   "launcher",
   "coordinated-runs",
@@ -23,14 +23,18 @@ const SAMPLE = "vector.signature.sample.v1"
 async function open(
   page: Page,
   fixtures: DoorFixtures,
-  input: { on?: boolean; storage?: Record<string, string> } = {},
+  input: { on?: boolean; storage?: Record<string, string>; settings?: Record<string, unknown>; path?: "home" } = {},
 ) {
   const setup = scenario()
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await installDoorFixtures(page, fixtures)
-  await seedSignature(page, { on: input.on ?? true, storage: { ...setup.storage, ...input.storage } })
-  await page.goto(setup.paths.session)
+  await seedSignature(page, {
+    on: input.on ?? true,
+    settings: input.settings,
+    storage: { ...setup.storage, ...input.storage },
+  })
+  await page.goto(setup.paths[input.path ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return setup
 }
@@ -55,7 +59,6 @@ test("flag on: the sidebar's openers reach the registered places", async ({ page
   for (const [name, id] of [
     ["Search", "search"],
     ["Automations", "automations"],
-    ["On-call", "oncall"],
     ["Vectorscope", "vectorscope"],
   ] as const) {
     await verb(page, name).click()
@@ -163,26 +166,72 @@ test("flag on: the /mcp command reaches the same place as the More menu", async 
 })
 
 test("flag on: feeds run while their screen is closed", async ({ page }) => {
-  await open(page, { places: ["oncall"] })
+  await open(page, { places: ["search"] })
   await expect(page.locator("html")).toHaveAttribute("data-feed", "ran")
 })
 
-test("flag on: today's toasts land in the redesign's one region and can be closed", async ({ page }) => {
-  const setup = await open(page, {})
-  await page.goto(setup.paths.home)
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page.locator('[data-vxs="toast-region"]')).toHaveCount(1)
+type ShowToast = (options: { title: string; actions?: { label: string; onClick: () => void }[] }) => void
+
+test("flag on: a toast of either kind shows once, in the redesign's one region, and its buttons work", async ({
+  page,
+}) => {
+  await open(page, { toast: true }, { path: "home" })
+  const region = page.locator('[data-vxs="toast-region"]')
+  await expect(region).toHaveCount(1)
   await expect(page.locator('[data-component="toast-v2-region"]')).toHaveCount(0)
-  // Without a task there is nothing to launch agents for, and the launcher says so in a toast.
+  // Today's: without a task there is nothing to launch agents for, and the launcher says so in a toast.
   await page.evaluate(() =>
     window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
   )
-  const toast = page.locator('[data-vxs="toast-region"] li')
-  await expect(toast).toContainText("Open a repository first")
-  // Today's launcher opens all the same; the toast stays above it.
+  const today = region.getByRole("status").filter({ hasText: "Open a repository first" })
+  await expect(today).toHaveCount(1)
+  await expect(page.getByText("Open a repository first", { exact: true })).toHaveCount(1)
+  // The redesign's, while today's is still there.
+  await page.evaluate(() =>
+    (globalThis as unknown as { showVxsToast: ShowToast }).showVxsToast({
+      title: "Saved",
+      actions: [{ label: "Undo", onClick: () => (document.documentElement.dataset.undone = "yes") }],
+    }),
+  )
+  const saved = region.getByRole("status").filter({ hasText: "Saved" })
+  await expect(saved).toHaveCount(1)
+  await expect(today).toHaveCount(1)
+  // One look: the same card.
+  const look = (node: Element) => {
+    const style = getComputedStyle(node)
+    return [style.width, style.backgroundColor, style.borderRadius, style.borderTopColor, style.boxShadow]
+  }
+  expect(await today.evaluate(look)).toEqual(await saved.evaluate(look))
+  // Today's launcher opens all the same; the toasts stay above it and their buttons work.
   await expect(page.locator("[data-vector-agent-launcher-overlay]")).toBeVisible()
-  await toast.getByRole("button").first().click()
-  await expect(toast).toHaveCount(0)
+  await saved.getByRole("button", { name: "Undo" }).click()
+  await expect(page.locator("html")).toHaveAttribute("data-undone", "yes")
+  await expect(saved).toHaveCount(0)
+  await today.getByRole("button", { name: "Dismiss" }).click()
+  await expect(today).toHaveCount(0)
+})
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a first launch ${on ? "leaves today's checklist closed" : "opens the checklist"}`, async ({
+    page,
+  }) => {
+    await open(page, {}, { on, path: "home", storage: { "vector.onboarding.v1": "{}" } })
+    const checklist = page.getByRole("button", { name: "Close getting started" })
+    if (!on) return expect(checklist).toBeVisible()
+    // It opens 600 ms after the start.
+    await page.waitForTimeout(1_500)
+    await expect(checklist).toHaveCount(0)
+  })
+
+test("flag on: a shortcut the person recorded replaces the default one", async ({ page }) => {
+  await open(page, {}, { settings: { keybinds: { "sidebar.toggle": "mod+shift+u" } } })
+  const sidebar = page.locator('[data-vxs-part="sidebar-verbs"]')
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press(`${await mod(page)}+KeyB`)
+  await page.waitForTimeout(300)
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press(`${await mod(page)}+Shift+KeyU`)
+  await expect(sidebar).toBeHidden()
 })
 
 const chat = (page: Page) =>
@@ -192,7 +241,7 @@ test("flag on: the panel opens as wide as its first pane's board and keeps that 
   await open(page, { panes: ["plan"] })
   const stage = await page.locator("[data-vector-session-split]").evaluate((node) => (node as HTMLElement).offsetWidth)
   await page.locator('[data-vxs-tool="panels"]').click()
-  await page.getByRole("menuitemradio", { name: /^On-call/ }).click()
+  await page.getByRole("menuitemradio", { name: /^More/ }).click()
   await expect(door(page, "pane:plan")).toBeVisible()
   await expect.poll(() => chat(page)).toBe(stage - 656)
   const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
@@ -218,7 +267,7 @@ test("flag on: the panel opens as wide as its first pane's board and keeps that 
   await expect.poll(() => chat(page)).toBe(stage - 537 - 60)
   await strip.getByRole("button", { name: "Close panel" }).click()
   await page.locator('[data-vxs-tool="panels"]').click()
-  await page.getByRole("menuitemradio", { name: /^On-call/ }).click()
+  await page.getByRole("menuitemradio", { name: /^More/ }).click()
   await expect.poll(() => chat(page)).toBe(stage - 537 - 60)
 })
 
@@ -228,8 +277,8 @@ test("flag on: a pane's command opens it, runs onCommand, and from the palette h
   await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
   const run = async () => {
     await page.keyboard.press(`${await mod(page)}+KeyK`)
-    await page.getByRole("dialog").getByRole("textbox").fill("Toggle On-call")
-    await page.getByRole("dialog").getByText("Toggle On-call").first().click()
+    await page.getByRole("dialog").getByRole("textbox").fill("Toggle More")
+    await page.getByRole("dialog").getByText("Toggle More").first().click()
   }
   await run()
   await expect(door(page, "pane:plan")).toBeVisible()

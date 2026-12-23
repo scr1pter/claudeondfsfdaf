@@ -141,6 +141,8 @@ export type ShellBridge = {
   review: Omit<ComponentProps<typeof PullRequests>, "open" | "onClose" | "projectPath">
   /** The repository the open session or draft belongs to; undefined when none is open. */
   repository: Accessor<string | undefined>
+  /** The repository the person worked in last, whatever is open now. */
+  lastRepository: Accessor<string | undefined>
   /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
   sessionDirectory: Accessor<string | undefined>
   gettingStarted: { steps: Accessor<ProgressStep[]>; done: Accessor<number>; dismiss(): void }
@@ -256,6 +258,7 @@ const empty: ShellBridge = {
   conversations: { list: () => [], refresh: idle },
   review: { onReview: async () => undefined },
   repository: () => undefined,
+  lastRepository: () => undefined,
   sessionDirectory: () => undefined,
   gettingStarted: { steps: () => [], done: () => 0, dismiss: noop },
   open: {

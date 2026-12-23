@@ -6,13 +6,15 @@ import type { Page } from "@playwright/test"
 
 const KEY = "vector.e2e.doors"
 
-export type DoorFixtures = { places?: string[]; overlays?: string[]; settings?: string[]; panes?: string[] }
+export type DoorFixtures = { places?: string[]; overlays?: string[]; settings?: string[]; panes?: string[]; toast?: boolean }
 
 /** The module with each registry's list extended by the page's stand-ins. */
-export function withDoorFixtures(code: string) {
-  return `${code.replaceAll("fromModules(", "withFixtures(")}
+export function withDoorFixtures(code: string, toast = "@vectordevai/ui/signature/recipes/toast") {
+  return `import { showVxsToast } from "${toast}"
+${code.replaceAll("fromModules(", "withFixtures(")}
 function withFixtures(kind, modules) {
   const wanted = JSON.parse(globalThis.localStorage?.getItem("${KEY}") ?? "{}")
+  if (wanted.toast) globalThis.showVxsToast = showVxsToast
   const box = (door) => (props) => {
     const node = document.createElement("div")
     node.dataset.door = door
@@ -42,7 +44,7 @@ function withFixtures(kind, modules) {
     })),
     panel: (wanted.panes ?? []).map((id, index) => ({
       id,
-      label: "vxs.sidebar.verb.oncall",
+      label: "vxs.sidebar.verb.more",
       glyph: "globe",
       order: 30 + index,
       badge: () => ({ text: "2/5", dot: true, label: "2 of 5 steps" }),
@@ -63,6 +65,9 @@ export async function installDoorFixtures(page: Page, fixtures: DoorFixtures) {
   // The dev server only: the test build's modules are bundled, and already rewritten.
   await page.route(/\/signature\/registry\/load\.glob\.ts(\?.*)?$/, async (route) => {
     const response = await route.fetch()
-    await route.fulfill({ response, body: withDoorFixtures(await response.text()) })
+    // The dev server has already resolved the imports, so the toast's address is taken from a module that has it.
+    const frame = await route.fetch({ url: new URL("/src/signature/frame/frame-root.tsx", route.request().url()).href })
+    const toast = /from "([^"]*\/recipes\/toast\.tsx[^"]*)"/.exec(await frame.text())?.[1]
+    await route.fulfill({ response, body: withDoorFixtures(await response.text(), toast) })
   })
 }

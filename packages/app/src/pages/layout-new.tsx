@@ -128,7 +128,7 @@ import {
 } from "@/features/onboarding/onboarding-progress"
 import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/workspace-navigation"
-import { useSignature } from "@/signature/flag"
+import { readSignatureMirror, useSignature } from "@/signature/flag"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
@@ -3577,7 +3577,12 @@ export default function NewLayout(props: ParentProps) {
     if (flags.tour || flags.dismissed || flags.taskCompleted) return
     // Activation is short and dismissible. The exhaustive spotlight tour is
     // still available from Getting started, but never takes over first launch.
-    setTimeout(() => surfaces.gettingStarted.show(), 600)
+    // The redesign has its own first-run card on Home, and keeps the checklist under More. Settings can load later than
+    // the timer (desktop); until then the mirror of the last start answers.
+    setTimeout(() => {
+      if (settings.ready() ? signature() : readSignatureMirror()) return
+      surfaces.gettingStarted.show()
+    }, 600)
   })
 
   const closeOnboarding = () => {
@@ -4336,6 +4341,7 @@ export default function NewLayout(props: ParentProps) {
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
     repository: () => activeWorkspaceScope().sourcePath || undefined,
+    lastRepository: () => server.projects.last(),
     sessionDirectory: () => activeSessionDirectory() || coveredDirectory() || undefined,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {

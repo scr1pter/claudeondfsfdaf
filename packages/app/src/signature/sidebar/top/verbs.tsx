@@ -31,14 +31,6 @@ export function SidebarVerbs() {
       ...(state.working > 0 ? [ctx.t("vxs.sidebar.verb.oncall.working", { count: state.working })] : []),
     ]
   }
-  /** How the tooltip ends: on or off, and until when. */
-  const oncallHours = () => {
-    const state = oncall()
-    if (state?.off)
-      return ctx.t(state.off === "setup" ? "vxs.sidebar.verb.oncall.setup" : "vxs.sidebar.verb.oncall.off")
-    if (state?.until) return ctx.t("vxs.sidebar.verb.oncall.until", { time: state.until })
-    if (state?.next) return ctx.t("vxs.sidebar.verb.oncall.offUntil", { time: state.next })
-  }
   const open = () => sidebarFacts().vectorscopeOpen ?? 0
 
   return (
@@ -76,12 +68,13 @@ export function SidebarVerbs() {
         <VxsRow
           glyph={<OncallGlyph />}
           aria-label={[ctx.t("vxs.sidebar.verb.oncall"), ...oncallWords()].join(", ")}
-          title={[ctx.t("vxs.sidebar.verb.oncall"), ...oncallWords(), oncallHours()].filter(Boolean).join(" · ")}
+          title={[
+            ctx.t("vxs.sidebar.verb.oncall"),
+            ...oncallWords(),
+            ...(oncall()?.until ? [ctx.t("vxs.sidebar.verb.oncall.until", { time: oncall()?.until ?? "" })] : []),
+          ].join(" · ")}
           meta={
-            <Show
-              when={(oncall()?.needs ?? 0) > 0}
-              fallback={oncall()?.working || oncall()?.next?.replace(/\s?[AP]M$/i, "") || undefined}
-            >
+            <Show when={(oncall()?.needs ?? 0) > 0}>
               <span data-vxs-part="verb-needs">
                 <span data-slot="mark">
                   <DiamondGlyph size={10} />
@@ -91,7 +84,7 @@ export function SidebarVerbs() {
             </Show>
           }
           selected={onPlace("oncall")}
-          onClick={() => openDoor("oncall")}
+          onClick={() => ctx.openPlace("oncall")}
         >
           {ctx.t("vxs.sidebar.verb.oncall")}
         </VxsRow>

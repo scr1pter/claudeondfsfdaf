@@ -54,6 +54,19 @@ test("with the switch off every door is today's surface", () => {
   expect(hasDoor("vectorscope")).toBe(false)
 })
 
+test("Settings opens page by page: a page nobody has built opens today's dialog", () => {
+  const some = doors({ places: ["settings"], pages: ["usage"] })
+  openDoor("settings", { rest: "usage/limits" }, some.today("usage"))
+  openDoor("settings", { rest: "trust" }, some.today("trust"))
+  // No page asked for is General.
+  openDoor("settings", {}, some.today("general"))
+  expect(some.calls).toEqual(["place settings usage/limits", "today trust", "today general"])
+
+  const general = doors({ places: ["settings"], pages: ["general"] })
+  openDoor("settings", {}, general.today("general"))
+  expect(general.calls).toEqual(["place settings"])
+})
+
 test("before NewLayout is there, a door is today's surface", () => {
   const calls: string[] = []
   openDoor("settings", {}, () => calls.push("today"))
@@ -62,7 +75,7 @@ test("before NewLayout is there, a door is today's surface", () => {
 })
 
 test("a Settings page nobody has added opens today's dialog at the tab it has there", () => {
-  const { calls, today } = doors({ places: ["settings"], pages: ["usage"] })
+  const { calls, today } = doors({ places: ["settings"], pages: ["general", "usage"] })
   openDoor("settings", {}, today("settings"))
   openDoor("settings", { rest: "usage/heatmap" }, today("usage"))
   openDoor("settings", { rest: "hands" }, today("hands"))

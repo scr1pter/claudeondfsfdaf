@@ -10,7 +10,7 @@ export type PlaceDoor =
   | "agent-dashboard"
   | "connections"
   | "automations"
-  | "oncall"
+  | "artifacts"
   | "search"
 
 export type OverlayDoor =
@@ -58,9 +58,10 @@ export function provideDoors(value: DoorHost) {
 
 function doorKind(value: DoorHost | undefined, id: DoorID, rest?: string) {
   if (!value?.on()) return
-  // Settings is built page by page: a page nobody has added yet still opens in today's dialog.
+  // Settings is built page by page: a page nobody has added yet still opens in today's dialog. Without a page it is
+  // General, in both designs.
   if (value.hasPlace(id))
-    return id === "settings" && rest && !value.hasSettingsPage(rest.split("/")[0]!) ? undefined : "place"
+    return id === "settings" && !value.hasSettingsPage((rest || "general").split("/")[0]!) ? undefined : "place"
   return value.hasOverlay(id) ? "overlay" : undefined
 }
 

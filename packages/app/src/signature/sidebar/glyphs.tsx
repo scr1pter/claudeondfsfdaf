@@ -78,8 +78,8 @@ export const AutomationsGlyph = () => (
   </Line>
 )
 
-export const OncallGlyph = (props: { size?: number }) => (
-  <Line size={props.size ?? 16}>
+export const OncallGlyph = () => (
+  <Line size={16}>
     <circle cx="12" cy="12" r="8.5" />
     <path d="M6.5 12h2.6l1.6-3.2 2.8 6.4 1.6-3.2h2.4" />
   </Line>
