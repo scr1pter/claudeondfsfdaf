@@ -54,7 +54,10 @@ function withFixtures(kind, modules) {
     })),
     feed: wanted.places ? [{ id: "e2e", run: () => { document.documentElement.dataset.feed = "ran" } }] : [],
   }
-  return [...fromModules(kind, modules), ...(made[kind] ?? [])]
+  // A stand-in takes the place of a real file with its id, so these tests stay the same as screens are built.
+  const standIns = made[kind] ?? []
+  const taken = new Set(standIns.map((item) => item.id))
+  return [...fromModules(kind, modules).filter((item) => !taken.has(item.id)), ...standIns]
 }
 `
 }
