@@ -47,8 +47,12 @@ async function open(page: Page, options: ResearchOptions, size = { width: 1520, 
       body: "true",
     })
   })
-  const layout = chat ? { "vector.global.dat:layout": JSON.stringify({ session: { width: chat } }) } : {}
-  await seedSignature(page, { storage: { ...setup.storage, ...layout } })
+  await seedSignature(page, {
+    storage: {
+      ...setup.storage,
+      ...(chat && { "vector.global.dat:layout": JSON.stringify({ session: { width: chat } }) }),
+    },
+  })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return sent
