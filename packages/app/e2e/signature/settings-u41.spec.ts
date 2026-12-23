@@ -120,6 +120,13 @@ test("keys already in use are refused and named, and Escape stops recording with
   await key(page, "sidebar.toggle").click()
   await page.keyboard.press("Meta+n")
   await expect(alert).toContainText("already assigned to New session")
+
+  // So are the keys of commands that are not listed: Back is named, and ⌘T still opens a tab.
+  await page.keyboard.press("Meta+BracketLeft")
+  await expect(alert).toContainText("already assigned to Back")
+  await page.keyboard.press("Meta+t")
+  await expect(alert).toContainText("⌘T is already assigned to")
+  await expect(key(page, "sidebar.toggle")).toHaveText("Press keys")
 })
 
 test("searching the shortcuts keeps the rows that match", async ({ page }) => {
