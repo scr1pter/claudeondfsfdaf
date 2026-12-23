@@ -50,7 +50,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
 | **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
-| **M2A** | Bring pull requests #191, #192 and #193 into `redesign` ([how](build/features/new-screens.md)) | no board | now, on a trial branch | S |
+| **M2A** | Bring `main`, with pull requests #190, #192 and #193, into `redesign` ([how](build/features/new-screens.md)) | no board | started | S |
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 
 The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
@@ -198,7 +198,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 ## 9. Also needed before release
 
-- **Pull requests into `main`:** #190, then #191, #192, #193. Merging the last three updates the live website, so the owner says yes first. Most of U56 waits for them. If they are still open on Dec 24, the lead merges their branch into `redesign` only, which leaves the website alone.
+- **Pull requests into `main`:** #190, #192 and #193 were merged on Dec 23. The lead is bringing them into `redesign` now (M2A). #191 has seven commits left.
 - **Only the owner can do:** Stripe, the app signing certificates, and a check of the iOS Simulator on a Mac with Xcode.
 
 ## 10. Where to look things up
