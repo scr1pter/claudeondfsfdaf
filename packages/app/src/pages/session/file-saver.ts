@@ -1,4 +1,4 @@
-// Saves what the user types in the Signature code editor, one queue per file. The disk also changes from outside (an
+// Saves what the user types in the code editor, one queue per file. The disk also changes from outside (an
 // agent, git, another program), so every save reads the file first and writes only over the text the edit was made on.
 // Anything else is a conflict: the draft is kept, nothing is written, and the user's next key decides for the draft.
 
@@ -154,7 +154,13 @@ export function createFileSaver(input: Owner) {
   const check = (path: string) => {
     const entry = entries.get(path)
     if (!entry) return Promise.resolve()
-    return enqueue(path, entry, async () => meet(path, entry, await entry.disk.read()))
+    // Not read, nothing lost: the next save reads again, and says so if it cannot.
+    return enqueue(path, entry, () =>
+      entry.disk.read().then(
+        (text) => meet(path, entry, text),
+        () => undefined,
+      ),
+    )
   }
 
   return {

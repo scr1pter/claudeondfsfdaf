@@ -671,6 +671,8 @@ export function MonacoCodeEditor(props: {
   let given: string | undefined
   // The value it came from: the same, but for a file with mixed line endings.
   let givenFrom: string | undefined
+  // Text from outside comes in under the caret where the page saves only what was typed.
+  const follows = () => props.look !== undefined || props.languageService?.syncFile !== undefined
   let registeredUri: string | undefined
   let diagnosticsTimer: ReturnType<typeof setTimeout> | undefined
   // An agent edit being replayed as typing (see playTyping).
@@ -834,9 +836,9 @@ export function MonacoCodeEditor(props: {
       given = givenFrom = value
       return
     }
-    if (props.look && value === givenFrom && model.getValue() === given) return
+    if (follows() && value === givenFrom && model.getValue() === given) return
     givenFrom = value
-    const kept = props.look && editor.hasTextFocus() ? editor.getSelections() : undefined
+    const kept = follows() && editor.hasTextFocus() ? editor.getSelections() : undefined
     applyingExternal = true
     model.pushEditOperations(
       editor.getSelections(),
@@ -990,7 +992,7 @@ export function MonacoCodeEditor(props: {
     // Sync the agent's text in BEFORE painting: applyExternal replaces the whole
     // model range, which drags every decoration inside it to the end of the
     // edit. Painting first would collapse the stripes onto one line.
-    const untouched = props.look !== undefined && current.getValue() === given
+    const untouched = follows() && current.getValue() === given
     if (!editor.hasTextFocus() || untouched) {
       const replay =
         !editor.hasTextFocus() &&

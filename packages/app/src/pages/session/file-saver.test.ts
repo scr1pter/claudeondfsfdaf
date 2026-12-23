@@ -242,6 +242,22 @@ describe("file saver", () => {
     expect(it.seen.conflicts).toEqual([])
   })
 
+  test("a check that cannot read the file says nothing, and the next save still works", async () => {
+    const it = setup()
+    const read = { fail: true }
+    const disk = () => ({
+      ...it.file("c")(),
+      read: () => (read.fail ? Promise.reject(new Error("no")) : Promise.resolve("start")),
+    })
+    it.saver.shown("c", "start", disk)
+    await it.saver.check("c")
+    expect(it.seen.failures).toBe(0)
+    read.fail = false
+    it.saver.typed("c", "typed")
+    expect(await it.saver.save("c")).toBe(true)
+    expect(it.disk.get("c")).toBe("typed")
+  })
+
   test("a failed save is said, keeps the draft, and the next key tries again", async () => {
     const it = setup()
     it.slow.fail = true
