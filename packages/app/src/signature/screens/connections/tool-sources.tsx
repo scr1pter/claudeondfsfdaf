@@ -372,10 +372,11 @@ export function useConnectedReader(input: {
         },
         reset,
       ),
-    // A pick is saved at once, so one that could not be saved goes back to what is.
+    // A pick is saved at once, so one that could not be saved goes back to what is. The hook saves only while the
+    // engine still reports `connections`: up to 1.99.112 an engine refuses the whole settings file for this key.
     save: (patch) =>
       serverSync()
-        .updateConfig({ connect: patch.connect })
+        .updateConfig(patch)
         .then(
           () => undefined,
           (error: unknown) => {

@@ -46,8 +46,11 @@ async function open(page: Page, input: Setup = {}) {
   if (input.idle) setup.mock.sessionStatus = {}
   const events: unknown[] = []
   setup.mock.events = () => events.splice(0)
+  const emit = (payload: object, directory = "global") => void events.push({ directory, payload })
   /** The engine starts again, as it does after every saved setting, and says so. */
-  const restart = () => void events.push({ directory: "global", payload: { type: "global.disposed", properties: {} } })
+  const restart = () => emit({ type: "global.disposed", properties: {} })
+  const flags = { current: setup.mock.capabilities as object }
+  setup.mock.capabilities = () => flags.current as Record<string, unknown>
   setup.mock.questions = input.questions ?? []
   if (input.permissions) setup.mock.permissions = input.permissions
   if (input.review) {
@@ -96,7 +99,7 @@ async function open(page: Page, input: Setup = {}) {
   await page.goto(input.path ?? setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.locator("[data-vxs-sidebar]").waitFor()
-  return { mcp, saved, setup, restart }
+  return { mcp, saved, setup, flags, emit, restart }
 }
 
 /** The engine's MCP routes, with a memory. */
@@ -328,6 +331,34 @@ test("settings that cannot be read again after a save go, and the focus is on Re
   await expect(screen(page).getByText(/^Could not load connected tools/)).toBeVisible()
   await expect(screen(page).getByRole("button", { name: "Refresh connected tools" })).toBeFocused()
 })
+
+// `connect` is a key that published engines up to 1.99.112 refuse, with the whole settings file: config-skew.test.ts.
+for (const [when, directory, type] of [
+  ["the engine", "global", "global.disposed"],
+  ["the repository", "/Users/you/vector", "server.instance.disposed"],
+] as const)
+  test(`review settings are never saved once ${when} came back without connected tools`, async ({ page }) => {
+    const app = await open(page, { path: "/place/connections" })
+    const before = screen(page).getByRole("button", { name: /^Before a commit/ })
+    const cap = screen(page).getByRole("textbox", { name: "Review cap in dollars" })
+    await before.click()
+    await page.getByRole("menuitemradio", { name: "Run", exact: true }).click()
+    const ask = page.getByRole("alertdialog").filter({ has: page.getByRole("button", { name: "Save anyway" }) })
+    await expect(ask).toBeVisible()
+
+    // The question is open and the engine does not have the connected workspace any more.
+    app.flags.current = { workflows: true }
+    const read = page.waitForResponse(/\/experimental\/capabilities/)
+    app.emit({ type, properties: { directory } }, directory)
+    await read
+    await expect(cap).toHaveCount(0)
+    await ask.getByRole("button", { name: "Save anyway" }).click()
+    await expect(ask).toHaveCount(0)
+    await expect(tool(page, "browser")).toBeVisible()
+    await expect(screen(page).getByText("Review loops")).toHaveCount(0)
+    await page.waitForTimeout(500)
+    expect(app.saved).toEqual([])
+  })
 
 test("a cap typed while the engine starts again is saved once it is back", async ({ page }) => {
   const app = await open(page, { path: "/place/connections", idle: true, review: { max_cost_usd: 3 } })

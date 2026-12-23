@@ -37,8 +37,6 @@ export const settingsPlaybooks = {
   "vxs.settings.playbooks.tools.text": "Every tool the agent can reach, where it runs and where it sends code.",
   "vxs.settings.playbooks.tools.counts": "{{project}} · {{count}} tools · {{local}} run on this computer",
   "vxs.settings.playbooks.tools.open": "Open",
-  "vxs.settings.playbooks.tools.loading": "Loading connected tools…",
-  "vxs.settings.playbooks.tools.close": "Close",
   "vxs.settings.playbooks.ask.on": "Turn workflows on?",
   "vxs.settings.playbooks.ask.off": "Turn workflows off?",
   "vxs.settings.playbooks.cancel": "Cancel",
