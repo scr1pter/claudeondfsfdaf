@@ -227,6 +227,12 @@ const OUTSIDE = {
     sends: "it sends your question to vectordev.ai",
     instead: " The Vector docs answer most questions without it.",
   },
+  // The browser version only: the desktop app writes speech out on this computer.
+  dictation: {
+    name: "Dictation",
+    sends: "your browser may send what you say to its maker's speech service",
+    instead: " The desktop app writes it out on your computer.",
+  },
 }
 
 /** What is off, why, and what to use instead, for a service zero data retention holds. */

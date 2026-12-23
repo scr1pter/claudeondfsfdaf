@@ -1,11 +1,22 @@
 import { readdir, rm } from "node:fs/promises"
 import path from "node:path"
 import type { Page, Route } from "@playwright/test"
-import { expect, harness, newSession, openProject, restartEngine, test } from "../helpers"
+import {
+  composer,
+  expect,
+  harness,
+  newSession,
+  openProject,
+  restartEngine,
+  sendPrompt,
+  test,
+  waitForReply,
+} from "../helpers"
 
 // What the app itself would send to a service no agreement covers, under zero data retention: a question for the help
-// assistant, which goes to vectordev.ai. It stays off while zero data retention is on and while the app cannot tell. The
-// help service is answered here, so a question that gets out is counted.
+// assistant, which goes to vectordev.ai, and speech, which the browser version hands to the browser's own recognition.
+// Both stay off while it is on and while the app cannot tell. The help service is answered here, so a question that
+// gets out is counted, and the page gets a speech engine that counts how often it listens.
 
 test.use({
   allowedErrors: { "the specs make the engine's zero data retention answer fail": /\/zdr\b|status of 500/ },
@@ -15,6 +26,8 @@ const HELP_ON =
   "The help assistant is off while zero data retention is on, because it sends your question to vectordev.ai. The Vector docs answer most questions without it."
 const HELP_UNKNOWN =
   "Vector can't tell whether zero data retention is on. The help assistant stays off until it can, because it sends your question to vectordev.ai. The Vector docs answer most questions without it."
+const DICTATION =
+  "because your browser may send what you say to its maker's speech service. The desktop app writes it out on your computer."
 
 test.afterEach(async () => {
   await setZdr(false)
@@ -75,6 +88,56 @@ test("the help assistant sends no question until the app knows zero data retenti
   expect(sent).toHaveLength(1)
   expect(sent[0]).toMatchObject({ messages: [{ role: "user", content: "How do I add a model?" }] })
   expect(JSON.stringify(sent)).not.toContain("customer list")
+})
+
+test("dictation in the browser stays off under zero data retention, and in a conversation that started under it", async ({
+  page,
+  model,
+}) => {
+  await page.addInitScript(() => {
+    class Recognition {
+      onresult?: (event: unknown) => void
+      onend?: () => void
+      start() {
+        const scope = window as unknown as { listened?: number }
+        scope.listened = (scope.listened ?? 0) + 1
+        setTimeout(() => {
+          this.onresult?.({ results: [Object.assign([{ transcript: "spoken words" }], { isFinal: true })] })
+          this.onend?.()
+        }, 50)
+      }
+      stop() {}
+      abort() {}
+    }
+    Object.assign(window, { webkitSpeechRecognition: Recognition })
+    navigator.mediaDevices.getUserMedia = async () => new MediaStream()
+  })
+  const listened = () => page.evaluate(() => (window as unknown as { listened?: number }).listened ?? 0)
+  const mic = page.locator('[data-action="prompt-mic"]')
+  await setZdr(true)
+  await openProject(page)
+  await newSession(page)
+  await expect(mic).toHaveAttribute("title", `Dictation is off while zero data retention is on, ${DICTATION}`)
+  await expect(mic).toBeDisabled()
+  await model.text("Noted.")
+  await sendPrompt(page, "Remember the plan")
+  await waitForReply(page, "Noted.")
+  await expect(mic).toBeDisabled()
+
+  // Turned off, the conversation that started under it keeps it off, and a new one offers it.
+  await setZdr(false)
+  await expect(mic).toHaveAttribute(
+    "title",
+    `Dictation is off in this conversation, because it started under zero data retention and your browser may send what you say to its maker's speech service. The desktop app writes it out on your computer.`,
+  )
+  await expect(mic).toBeDisabled()
+  expect(await listened()).toBe(0)
+  await openProject(page)
+  await newSession(page)
+  await expect(mic).toHaveAttribute("title", "Dictate prompt")
+  await mic.click()
+  await expect(composer(page)).toContainText("spoken words")
+  expect(await listened()).toBe(1)
 })
 
 /** Turns zero data retention on or off as its owner, over the engine's own route. */

@@ -99,7 +99,7 @@ import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { showToast } from "@/utils/toast"
-import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
+import { dictationAvailable, dictationOff, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
 import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
@@ -536,6 +536,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
   const micAvailable = createMemo(() => dictationAvailable())
+  const micOff = () => dictationOff(zdr.hold(zdrStarted()))
+  // Turned on while the browser listens: nothing more of what is said goes to it.
+  createEffect(() => {
+    if (!micOff()) return
+    dictation?.cancel()
+    dictation = undefined
+  })
 
   // One engine per runtime, chosen by the shared dictation service: desktop
   // always records natively and transcribes on-device with Whisper (Electron's
@@ -551,6 +558,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     dictationStarting = true
     try {
       const handle = await startDictation({
+        hold: () => zdr.holdNow(zdrStarted),
         onState: (state) => {
           if (voiceDisposed) return
           setListening(state === "listening")
@@ -2476,9 +2484,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <button
                     data-action="prompt-mic"
                     type="button"
-                    class="grid size-9 shrink-0 place-items-center rounded-full text-v2-icon-icon-muted transition hover:bg-white/[0.06] hover:text-v2-text-text-base"
-                    title="Dictate prompt"
+                    class="grid size-9 shrink-0 place-items-center rounded-full text-v2-icon-icon-muted transition hover:bg-white/[0.06] hover:text-v2-text-text-base disabled:opacity-40"
+                    title={micOff() ?? "Dictate prompt"}
                     aria-label="Dictate prompt"
+                    disabled={micOff() !== undefined}
                     onClick={() => void startVoiceInput()}
                   >
                     <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
@@ -2685,9 +2694,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <button
                       data-action="prompt-mic"
                       type="button"
-                      class="grid size-9 shrink-0 place-items-center rounded-full text-text-muted transition hover:bg-white/[0.06] hover:text-text-strong"
-                      title="Dictate prompt"
+                      class="grid size-9 shrink-0 place-items-center rounded-full text-text-muted transition hover:bg-white/[0.06] hover:text-text-strong disabled:opacity-40"
+                      title={micOff() ?? "Dictate prompt"}
                       aria-label="Dictate prompt"
+                      disabled={micOff() !== undefined}
                       onClick={() => void startVoiceInput()}
                     >
                       <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">

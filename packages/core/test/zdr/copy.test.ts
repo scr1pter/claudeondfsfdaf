@@ -119,6 +119,9 @@ describe("ZdrCopy", () => {
     expect(ZdrCopy.outside("cloud-computer", "started")).toBe(
       "Running on your cloud computer is off in this conversation, because it started under zero data retention and it sends your prompt to vectordev.ai.",
     )
+    expect(ZdrCopy.outside("dictation", "started")).toBe(
+      "Dictation is off in this conversation, because it started under zero data retention and your browser may send what you say to its maker's speech service. The desktop app writes it out on your computer.",
+    )
     expect(ZdrCopy.outside("cloud-computer", "unknown")).toBe(
       "Vector can't tell whether zero data retention is on. Running on your cloud computer stays off until it can, because it sends your prompt to vectordev.ai.",
     )
