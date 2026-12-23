@@ -241,6 +241,20 @@ test("does not start under the Editor, and does back in the session", async ({ p
   await expect(card(page, "welcome")).toBeVisible()
 })
 
+test("comes in a session that was reached by going back from another one's Editor", async ({ page }) => {
+  const session = await open(page)
+  const url = page.url()
+  await page.locator("[data-vxs-sidebar]").getByText("Recheck keyboard focus across menu reads").first().click()
+  await expect(page).not.toHaveURL(url)
+  await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
+  await expect(page.locator("[data-vector-codespace]").first()).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(url)
+  await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
+  await session.finish()
+  await expect(card(page, "welcome")).toBeVisible()
+})
+
 test("a toast over the message box does not keep it away", async ({ page }) => {
   const session = await open(page)
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()

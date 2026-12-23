@@ -18,7 +18,7 @@ describe("the tour's order", () => {
   })
 })
 
-test("the words are the board's, but for the second sentence of stop 1", () => {
+test("the words are the board's, but for the second sentence of stop 1 and one word of stop 2", () => {
   expect(STOPS.map((stop) => [signature[stop.title], signature[stop.body]])).toEqual([
     ["Ask for anything", "Type what you want and press Enter. Choose Plan to see the steps first."],
     ["Your work lives here", "Sessions sit under their repositories. Live shows what’s running and what needs you."],

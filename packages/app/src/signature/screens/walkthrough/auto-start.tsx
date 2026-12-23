@@ -8,7 +8,6 @@ import { useSync } from "@/context/sync"
 import { successfulActivationFromSession } from "@/features/onboarding/onboarding-progress"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useLiveItems } from "../../data/live-items"
-import { useFrameContext } from "../../frame/frame-context"
 import { openSignatureOverlay, openSignatureOverlays } from "../../frame/overlays"
 import { tourSeen } from "./seen"
 import { shouldStart } from "./should-start"
@@ -28,7 +27,6 @@ export function WalkthroughAutoStart() {
 }
 
 function Watch() {
-  const ctx = useFrameContext()
   const params = useSessionLayout().params
   const sync = useSync()
   const prompt = usePrompt()
@@ -40,7 +38,10 @@ function Watch() {
       (sync().data.message[id] ?? []).map((info) => ({ info, parts: sync().data.part[info.id] ?? [] })),
     )
   const working = (id?: string) => Boolean(id && sync().data.session_working(id))
-  /** Getting started and today's sheets have no dialog's role: something lies over the message box then. */
+  /**
+   * The Editor, Getting started and today's sheets have no dialog's role: something lies over the session's message box
+   * then. The Editor has a message box too, and the bridge's mode can still say Editor after it was left by going back.
+   */
   const covered = () => {
     const box = document.querySelector("[data-vxs-prompt]")
     if (!box) return true
@@ -51,7 +52,6 @@ function Watch() {
     return !top || !box.contains(top)
   }
   const busy = () =>
-    ctx.bridge.workspaceMode() !== "agent" ||
     Boolean(dialog.active) ||
     openSignatureOverlays().length > 0 ||
     live.summary().needs > 0 ||
