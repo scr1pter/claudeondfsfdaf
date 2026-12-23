@@ -139,7 +139,7 @@ test("notification switches and quiet hours write today's settings", async ({ pa
   await expect.poll(async () => (await stored(page)).notifications?.quietHours).toBeNull()
   await expect(content(page).getByRole("button", { name: /From/ })).toHaveCount(0)
   // Sound effects went off above, so the sound choices give way to today's note; back on, they can be chosen.
-  await expect(content(page).locator("[data-vxs-sounds-off]")).toBeVisible()
+  await expect(content(page).locator("[data-vxs-sounds-off]")).toContainText("Sound effects is off")
   await toggle(page, "Sound effects").press(" ")
   await content(page)
     .getByRole("button", { name: /Agent sound/ })

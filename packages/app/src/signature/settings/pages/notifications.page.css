@@ -14,7 +14,7 @@ html[data-shell="signature"] [data-vxs-quiet] [data-vxs-settings="select"] {
 
 html[data-shell="signature"] [data-vxs-sounds-off] {
   padding: 12px 0;
-  color: var(--vxs-text-muted);
+  color: var(--vxs-text-2);
   font: 400 13px/18px var(--vxs-font-ui);
 }
 

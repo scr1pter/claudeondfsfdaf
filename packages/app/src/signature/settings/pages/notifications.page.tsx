@@ -4,6 +4,7 @@ import { createResource, For, onCleanup, Show } from "solid-js"
 import {
   DEFAULT_QUIET_HOURS,
   PHONE_ALERT_EVENTS,
+  PHONE_ALERT_WHEN,
   phoneAlertsOffered,
   QUIET_TIMES,
   timeLabel,
@@ -81,6 +82,11 @@ function NotificationsPage() {
   const offered = () => sample() || phoneAlertsOffered(plan())
   // Which events go to the phone is chosen only on a computer that can send them.
   const sends = () => sample() || !!platform.phoneAlerts
+  // This computer sends alerts once a phone is paired with it, whether or not Vector Remote is on
+  // (desktop main/remote-link.ts alertKey); only then does the sentence about open windows matter.
+  const [remote, { mutate }] = createResource(() => platform.remote?.status().catch(() => undefined))
+  onCleanup(platform.remote?.onChange((status) => mutate(status)) ?? (() => {}))
+  const paired = () => (remote.latest?.phones.length ?? 0) > 0
   const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))
   return (
     <SettingsPage
@@ -129,7 +135,12 @@ function NotificationsPage() {
       <Show when={offered()}>
         <SettingsSection
           title="vxs.settings.notifications.phone"
-          description={ctx.t("vxs.settings.notifications.phone.text")}
+          description={
+            <>
+              {ctx.t("vxs.settings.notifications.phone.text")}
+              <Show when={paired()}> {PHONE_ALERT_WHEN}</Show>
+            </>
+          }
         >
           <Show when={sends()}>
             <For each={PHONE_ALERT_EVENTS}>
@@ -202,6 +213,9 @@ export default defineSettingsPage({
   search: [
     { section: "vxs.settings.notifications.here", keywords: ["sound", "desktop", "errors"] },
     { section: "vxs.settings.notifications.phone", keywords: ["phone", "push", "quiet hours", "alerts"] },
-    { section: "vxs.settings.notifications.advanced", keywords: ["permission notifications", "agent sound"] },
+    {
+      section: "vxs.settings.notifications.advanced",
+      keywords: ["permission notifications", "agent sound", "permission sound", "error sound"],
+    },
   ],
 })
