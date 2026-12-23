@@ -27,7 +27,7 @@ function GettingStarted(props: OverlayProps) {
   const steps = () => ctx.bridge.gettingStarted.steps()
   const count = () => ({ done: ctx.bridge.gettingStarted.done(), total: steps().length })
   const plan = () => {
-    const row = account()
+    const row = account.row()
     return row.kind === "account" && row.subscribed ? row.plan : undefined
   }
   /** Leaves by the person's own hand, and does what they chose. */

@@ -19,7 +19,7 @@ import { openComputerSettings } from "./computer-settings"
 import type { ComputerStartupDeps } from "./computer-startup"
 import { getStore } from "./store"
 import { updateTray } from "./tray"
-import { getMainWindow, isTrustedRendererUrl, restoreMainWindows } from "./windows"
+import { alongsideStore, getMainWindow, getWindowID, isTrustedRendererUrl, restoreMainWindows } from "./windows"
 
 // Electron drops a notification's click handler when the object is collected, so shown ones are held until closed.
 const notifications = new Set<Notification>()
@@ -121,6 +121,17 @@ export function electronComputerDeps(input: {
         `/${base64Encode(target.directory)}/session/${encodeURIComponent(target.sessionID)}`,
       )
     },
+    setup: () => {
+      const win = getMainWindow() ?? restoreMainWindows()[0]
+      if (!win) return false
+      if (process.platform === "darwin") app.focus({ steal: true })
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      // A window that is still opening takes the waiting request itself once the app is up.
+      win.webContents.send("computer-setup-request")
+      return true
+    },
     front: () => {
       const win = getMainWindow()
       if (!win) return
@@ -128,6 +139,37 @@ export function electronComputerDeps(input: {
       if (win.isMinimized()) win.restore()
       win.show()
       win.focus()
+    },
+    alongside: {
+      window: () => {
+        const win = getMainWindow()
+        const id = win && getWindowID(win)
+        if (!win || !id) return undefined
+        return {
+          id,
+          isDestroyed: () => win.isDestroyed(),
+          isNormal: () => win.isNormal() && !win.isFullScreen(),
+          getBounds: () => win.getBounds(),
+          setBounds: (bounds) => win.setBounds(bounds),
+          whenNormal: (callback) => {
+            const normal = () => {
+              if (win.isDestroyed() || !win.isNormal() || win.isFullScreen()) return
+              off()
+              callback()
+            }
+            const off = () => {
+              win.off("restore", normal)
+              win.off("unmaximize", normal)
+              win.off("leave-full-screen", normal)
+            }
+            win.on("restore", normal)
+            win.on("unmaximize", normal)
+            win.on("leave-full-screen", normal)
+          },
+        }
+      },
+      workArea: (target) => screen.getDisplayMatching(target).workArea,
+      saved: alongsideStore,
     },
     trayChanged: () => void updateTray(),
     warn: (message, ...fields) => input.warn(message, ...fields),

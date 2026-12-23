@@ -19,7 +19,8 @@ import { createComputerGrants } from "./computer-grants"
 import { ComputerHelper, HelperUnavailableError } from "./computer-helper"
 import { broadcastComputerState, broadcastScreenshotsRemoved, type ComputerIpcService } from "./computer-ipc"
 import { createComputerNotify, type ComputerNotification, type ComputerNotifyTarget } from "./computer-notify"
-import { createComputerOverlay } from "./computer-overlay"
+import { createComputerOverlay, createRunSkin } from "./computer-overlay"
+import { createAlongside } from "./alongside"
 import { setComputerOverlayControls } from "./computer-overlay-ipc"
 import { createComputerPermissions } from "./computer-permissions"
 import { createComputerPolicy } from "./computer-policy"
@@ -41,6 +42,8 @@ export type ComputerAvailability = { available: true } | { available: false; rea
 
 const ENGINE_MS = 5_000
 const LEASES_MAX = 64
+const INPUT_WATCH_MS = 1_000
+const SETUP_WAIT_MS = 60_000
 const POWER_EVENTS = [
   "lock-screen",
   "unlock-screen",
@@ -551,11 +554,16 @@ export type ComputerStartupDeps = {
   }
   exclusions(): { vectorPids: readonly number[]; vectorWindowIds: readonly string[] }
   windows(): readonly Window[]
+  /** Vector's own window, for setting it beside the app in use; without it no window ever moves. */
+  alongside?: Pick<Parameters<typeof createAlongside>[0], "window" | "workArea" | "saved">
   trustedUrl(url?: string): boolean
   notification(message: ComputerNotification, onClick: () => void): void
   focused(): boolean
   open(target: ComputerNotifyTarget): void
   front(): void
+  /** Brings Vector's own window forward and signals it to take the waiting request. False when there is no window. */
+  setup?(): boolean
+  now?(): number
   trayChanged(): void
   overlayPreload?: string
   /** Tests replace the screenshot retention timers; the prune request uses the global fetch. */
@@ -619,7 +627,9 @@ function limited(
     block: (app) => (settings ? settings.block(app) : off()),
     unblock: (key) => (settings ? settings.unblock(key) : off()),
     // Screenshots taken before Hands became unavailable still follow the schedule, and Delete all still works.
+    takeSetup: () => undefined,
     deleteScreenshots: () => (retention ? retention.deleteAll() : off()),
+    appearance() {},
   }
   return {
     environment: {},
@@ -673,25 +683,47 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       ...(deps.resourcesPath ? { resourcesPath: deps.resourcesPath } : {}),
       ...(deps.hashes ? { hashes: deps.hashes } : {}),
     })
-  const elevated = await (
-    deps.elevated
+  // Three answers, kept apart: administrator, not administrator, and undefined when the check gave no answer. Only a
+  // plain "not administrator" lets Hands do anything.
+  const checkElevated = () =>
+    (deps.elevated
       ? deps.elevated()
       : platform === "win32"
-        ? helper.probe().then((view) => view.elevated !== false)
+        ? helper.probe().then((view) => view.elevated)
         : processElevated(platform)
-  ).catch(() => true)
+    ).catch(() => undefined)
+  const elevation: { value?: boolean; learned?: () => void } = { value: await checkElevated() }
+  function learn(value: boolean | undefined) {
+    if (value === undefined || elevation.value !== undefined) return
+    elevation.value = value
+    elevation.learned?.()
+  }
   const permissions = createComputerPermissions({
     platform,
     helperVersion: identity.helperVersion,
-    helper,
+    helper: {
+      async probe() {
+        const view = await helper.probe()
+        // A later probe that answers settles a check that could not be made at startup.
+        if (platform === "win32" && !deps.elevated) learn(view.elevated)
+        return view
+      },
+      request: (op, args, timeoutMs) => helper.request(op, args, timeoutMs),
+      refreshPermissions: () => helper.refreshPermissions(),
+    },
     settings,
     promptStore: deps.promptStore,
     signing: () => helper.runtimeSigningKind(),
     vector: deps.systemPreferences,
     openExternal: (url) => deps.openExternal(url),
-    elevated: () => elevated,
+    elevated: () => elevation.value,
   })
-  const availability = computerAvailability({ platform, release: deps.release, elevated, policy: policy.get() })
+  const availability = computerAvailability({
+    platform,
+    release: deps.release,
+    elevated: elevation.value === true,
+    policy: policy.get(),
+  })
   if (!availability.available) return limited(availability.reason, platform, settings, permissions, helper, retention)
 
   const kind = platform === "win32" ? "local-windows" : "local-macos"
@@ -713,8 +745,11 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     rootOf: (sessionID, directory) =>
       connection.engine ? connection.engine.rootOf(sessionID, directory) : Promise.resolve(undefined),
   })
+  const look: { skin: Computer.Appearance } = { skin: "classic" }
+  const runSkin = createRunSkin(() => look.skin)
   const overlay = createComputerOverlay({
     platform,
+    skin: runSkin,
     ...(deps.overlayPreload ? { preloadPath: deps.overlayPreload } : {}),
   })
   const keepAwake = createComputerKeepAwake({ blocker: deps.displayBlocker })
@@ -801,17 +836,52 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     controller,
     backend,
     shortcuts: deps.shortcuts,
-    onUnavailable: (reason) => deps.warn("Computer stop shortcut unavailable", reason),
+    onUnavailable(reason) {
+      shortcut.ok = undefined
+      deps.warn("Computer stop shortcut unavailable", reason)
+    },
   })
+  // Setup tries the shortcut once after consent, again while it is taken, and whenever another one is chosen.
+  const shortcut: { ok?: string } = {}
+  function stopShortcut(prefs: Computer.ComputerPrefs) {
+    if (!prefs.consentedAt) return
+    if (shortcut.ok === prefs.stopChord) return "ok"
+    const result = takeover.testShortcut(prefs.stopChord)
+    shortcut.ok = result === "ok" ? prefs.stopChord : undefined
+    return result
+  }
   takeovers.current = takeover
 
+  // The window may still have to open, so the request waits here until the app takes it (computer-setup-take).
+  const pending: { request?: Computer.SetupRequest; at: number } = { at: 0 }
+  function askSetup(request: Computer.SetupRequest) {
+    pending.request = request
+    pending.at = (deps.now ?? Date.now)()
+    return deps.setup?.() === true
+  }
   const notify = createComputerNotify({
     show: (message, onClick) => deps.notification(message, onClick),
     enabled: () => settings.get().prefs.notify,
     focused: () => deps.focused(),
     open: (target) => deps.open(target),
+    setup: askSetup,
     front: () => deps.front(),
   })
+  const alongside =
+    deps.alongside &&
+    createAlongside({
+      ...deps.alongside,
+      skin: runSkin,
+      async target(state) {
+        const key = state.apps.at(-1)?.key
+        const window = (await backend.apps())
+          .find((app) => Computer.appKey(app.identity) === key)
+          ?.windows.find((item) => item.onScreen && !item.minimized)
+        if (!window) return undefined
+        const bounds = platform === "win32" && deps.toDip ? deps.toDip(window.bounds) : window.bounds
+        return { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h }
+      },
+    })
   const mirror = createAskMirror({ controller, holder: (lease) => leases.get(lease) })
 
   function view(): Computer.ComputerState {
@@ -820,7 +890,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     const resolved = settings!.get()
     return {
       ...state,
-      phase: enabled(resolved) ? "ready" : "off",
+      phase: elevation.value === false && enabled(resolved) ? "ready" : "off",
       stopChord: Computer.clean(resolved.prefs.stopChord, 64),
       reduceMotion: resolved.prefs.reduceMotion,
     }
@@ -834,26 +904,66 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       // The tray reads live state when it is next opened.
     }
   }
+  // While a Windows run is paused, main keeps reading whether the check still holds, so the banner and the run card
+  // offer it by name. It is lost after a lock, sleep, an administrator prompt or a new mouse. Reading never resumes.
+  const inputWatch: { timer?: ReturnType<typeof setInterval>; reading: boolean } = { reading: false }
+  function watchInput(state: Computer.ComputerState) {
+    if (platform !== "win32") return
+    if (connection.closed || !state.holder || state.phase !== "paused") {
+      clearInterval(inputWatch.timer)
+      inputWatch.timer = undefined
+      return
+    }
+    if (inputWatch.timer !== undefined) return
+    inputWatch.timer = setInterval(() => void readInput(), INPUT_WATCH_MS)
+    inputWatch.timer.unref?.()
+    void readInput()
+  }
+  async function readInput() {
+    if (inputWatch.reading) return
+    inputWatch.reading = true
+    await permissions.inputSetup("status").then(
+      (setup) => {
+        if (!connection.closed) controller.inputCheck(!Computer.inputSetupReady(setup))
+      },
+      () => {},
+    )
+    inputWatch.reading = false
+  }
   const unsubscribe = controller.subscribe((state) => {
+    watchInput(state)
     notify.state(state)
     mirror.state(state)
     retention.observe(state)
     changed()
+    // Last: it writes to disk, and a disk that cannot take it must not keep the state from the app's window.
+    alongside?.state(state)
   })
   const power = POWER_EVENTS.map((name) => {
     const callback = () => controller.powerEvent(name)
     deps.power.on(name, callback)
     return () => deps.power.removeListener(name, callback)
   })
+  /** The permission view can be an earlier read's answer, so the running helper itself has the last word. */
+  async function inputReady() {
+    if (!windowsInputReady(await permissions.list())) return false
+    return permissions.inputSetup("status").then(Computer.inputSetupReady, () => false)
+  }
   async function trustedControl(action: Computer.OverlayAction, requestID?: string) {
+    // A fresh Windows helper has verified no mouse and keyboard yet, so it starts first and the check below decides.
+    const replaced = action === "resume" && platform === "win32" && (await controller.recover())
     if (
       (action === "resume" || action === "hand-over" || action === "not-now") &&
       platform === "win32" &&
-      !windowsInputReady(await permissions.list())
-    )
+      !(await inputReady())
+    ) {
+      controller.inputCheck(true)
+      if (replaced) return false
       throw new ComputerError("unavailable", `Calibrate input detection before resuming ${Hands.NAME}.`)
+    }
     return executor.control(action, requestID)
   }
+  const checkInput = () => controller.state().problem === "input_check" && askSetup("check-input")
   const detachOverlayControls = setComputerOverlayControls({
     banner: () => overlay.banner(),
     state: () => controller.state(),
@@ -861,6 +971,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     hover: (on) => overlay.hover(on),
     async act(action, requestID) {
       if (action === "stop" || action === "takeover" || action === "resume") return trustedControl(action)
+      if (action === "check-input") return checkInput()
       if (action === "hand-over" || action === "not-now") return trustedControl(action, requestID)
       const ask = controller.state().ask
       const reply = bannerReply(action, requestID, ask)
@@ -886,15 +997,22 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
         ? windowsInputReady(view)
         : view.rows.length === 2 && view.rows.every((row) => row.status === "granted"))
     if (!granted && controller.state().holder) void controller.pause("helper").catch(() => {})
-    return view
+    const stop = stopShortcut(settings!.get().prefs)
+    return stop ? { ...view, stopShortcut: stop } : view
   }
 
-  async function availabilityNow(): Promise<{ reason?: Computer.UnavailableReason; hello?: Computer.HelperHello }> {
+  async function availabilityNow(): Promise<{
+    reason?: Computer.UnavailableReason
+    problem?: "elevation_unchecked"
+    hello?: Computer.HelperHello
+  }> {
     if (connection.closed) return { reason: "helper_missing" }
     if (!policy.get().enabled) {
       void controller.refreshSettings().catch(() => {})
       return { reason: "policy_disabled" }
     }
+    if (elevation.value === undefined) return { reason: "helper_missing", problem: "elevation_unchecked" }
+    if (elevation.value) return { reason: "elevated" }
     if (!probe.healthy) return { reason: "helper_missing" }
     // Before consent no helper starts (INV-C1); onboarding reads its own fresh probe.
     if (!enabled(settings!.get())) {
@@ -950,6 +1068,13 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
 
   const tracked: ComputerExecutor = {
     async run(request, key) {
+      if (!["release", "cancel"].includes(request.command) && elevation.value !== false)
+        throw new ComputerError(
+          "unavailable",
+          elevation.value
+            ? `Vector is running as administrator, so ${Hands.NAME} is off.`
+            : `Vector could not check whether it is running as administrator, so ${Hands.NAME} is off.`,
+        )
       if (!["release", "cancel"].includes(request.command) && (!connection.connected || connection.closed))
         return Promise.reject(new ComputerError("unavailable", "The engine's event stream is not connected."))
       if (["acquire", "act", "openApp"].includes(request.command)) {
@@ -1046,7 +1171,14 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     changed()
     const next = settings!.get()
     void controller.refreshSettings().catch(() => {})
-    if (!enabled(previous) && enabled(next)) void backend.hello().catch(() => {})
+    if (!enabled(previous) && enabled(next)) greet()
+  }
+  function greet() {
+    if (elevation.value === false && enabled(settings!.get())) void backend.hello().catch(() => {})
+  }
+  elevation.learned = () => {
+    changed()
+    if (connection.abort) greet()
   }
   function regrant() {
     if (connection.closed) return
@@ -1059,6 +1191,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       return {
         available: !current.reason,
         ...(current.reason ? { reason: current.reason } : {}),
+        ...(current.problem ? { problem: current.problem } : {}),
         backend: kind,
         ...(current.hello
           ? { helper: { version: current.hello.helper.version, protocol: Computer.PROTOCOL, signing: await signing() } }
@@ -1086,8 +1219,11 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       const previous = settings.get()
       const checked = checkedPatch(patch, previous, platform)
-      if (platform === "win32" && checked.enabled === true && !windowsInputReady(await permissions.list()))
+      if (platform === "win32" && checked.enabled === true && !(await inputReady()))
         throw new ComputerError("unavailable", `Calibrate input detection before enabling ${Hands.NAME}.`)
+      const next = { ...previous.prefs, ...checked }
+      if ((checked.enabled === true || checked.stopChord !== undefined) && stopShortcut(next) === "taken")
+        throw new ComputerError("unavailable", "Another app may be using that Stop shortcut. Choose another.")
       if (checked.enabled === false) await controller.stop()
       const saved = await settings.setPrefs(checked)
       alive()
@@ -1098,17 +1234,28 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       return permissions.list().then(observed)
     },
-    recheck: () => {
+    async recheck() {
+      alive()
+      if (elevation.value === undefined && (platform !== "win32" || deps.elevated)) learn(await checkElevated())
       alive()
       return permissions.recheck().then(observed)
+    },
+    takeSetup() {
+      const request = pending.request
+      pending.request = undefined
+      const age = (deps.now ?? Date.now)() - pending.at
+      return age >= 0 && age <= SETUP_WAIT_MS ? request : undefined
     },
     async inputSetup(action) {
       alive()
       if (platform !== "win32")
         throw new ComputerError("unsupported_action", "Input calibration is only available on Windows.")
       if (action !== "status") await controller.pause("button")
+      // The person asked for the check, so it may start a fresh helper. A paused task stays paused.
+      if (action === "start") await controller.recover()
       const setup = await permissions.inputSetup(action)
       alive()
+      controller.inputCheck(!Computer.inputSetupReady(setup))
       return setup
     },
     openPane: (id) => {
@@ -1121,7 +1268,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     },
     async apps(query) {
       alive()
-      if (!enabled(settings.get())) return []
+      if (elevation.value !== false || !enabled(settings.get())) return []
       const [running, installed] = await Promise.all([backend.apps(), backend.apps({ installed: true })])
       alive()
       const live = new Set(running.map((app) => Computer.appKey(app.identity)))
@@ -1171,6 +1318,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     deleteScreenshots: () => {
       alive()
       return retention.deleteAll()
+    },
+    appearance(skin) {
+      look.skin = skin
     },
   }
 
@@ -1262,6 +1412,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     service,
     tray: () => computerTrayState(controller.state()),
     trayCommand(command) {
+      if (command === "check-input") return void checkInput()
       void trustedControl(command).catch(() => {})
     },
     attach(engine) {
@@ -1270,7 +1421,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       connection.abort = new AbortController()
       void events(engine, connection.abort.signal)
       retention.attach(computerPrune(engine))
-      if (enabled(settings.get())) void backend.hello().catch(() => {})
+      greet()
     },
     engineExit() {
       if (connection.closed) return
@@ -1282,6 +1433,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       if (connection.closing) return connection.closing
       connection.closed = true
       clearInterval(policyTimer)
+      clearInterval(inputWatch.timer)
       connection.drain?.close()
       notify.close()
       retention.stop()
@@ -1294,6 +1446,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       takeover.close()
       overlay.close()
       connection.closing = Promise.allSettled([bridge.stop(), backend.close()]).then(() => {})
+      // After everything is released: a store that cannot write must not hold that up.
+      alongside?.dispose()
       return connection.closing
     },
   }
