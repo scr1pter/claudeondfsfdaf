@@ -1,0 +1,157 @@
+// The automations this computer keeps, and what a person can do with them, whichever design draws them. One caller per
+// window is enough: it reads the desktop scheduler again on a timer and whenever the window gets the focus.
+import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { useModels } from "@/context/models"
+import { showToast } from "@/utils/toast"
+import { automationsApi } from "./automations-api"
+import type { AutomationInput, AutomationRecord } from "./schedule-model"
+
+export function useAutomations(input: {
+  /** The automations screen is on: read more often. */
+  open: Accessor<boolean>
+  /** Reads what should make the list be read again at once, such as the repository on screen. */
+  watch?: () => void
+}) {
+  const models = useModels()
+  const [automations, setAutomations] = createSignal<AutomationRecord[]>([])
+  const [automationsError, setAutomationsError] = createSignal("")
+  // Nothing scheduled and not read yet are both an empty list; a screen must not say the first for the second.
+  const [loaded, setLoaded] = createSignal(false)
+  let automationRefresh = 0
+
+  async function refreshAutomations() {
+    const api = automationsApi()
+    if (!api) return
+    const refresh = ++automationRefresh
+    // Home is the global automation surface. Passing no scope is deliberate:
+    // changing the selected repository must not hide schedules elsewhere.
+    const next = await api.list(undefined).catch((error: unknown) => {
+      if (refresh === automationRefresh) {
+        setAutomationsError(
+          `Vector could not refresh automations: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+      return undefined
+    })
+    if (!next || refresh !== automationRefresh) return
+    setAutomations(next)
+    setAutomationsError("")
+    setLoaded(true)
+  }
+
+  createEffect(() => {
+    if (!automationsApi()) return
+    input.watch?.()
+    void refreshAutomations()
+    // The summary line reads "next run in 2 hours", so it has to keep being
+    // recomputed or it silently freezes on a home screen left open all day.
+    // Slow cadence when the panel is closed, since nothing else is watching.
+    const timer = setInterval(() => void refreshAutomations(), input.open() ? 10_000 : 60_000)
+    const focus = () => void refreshAutomations()
+    globalThis.window?.addEventListener("focus", focus)
+    onCleanup(() => {
+      clearInterval(timer)
+      globalThis.window?.removeEventListener("focus", focus)
+    })
+  })
+
+  async function createAutomation(input: AutomationInput) {
+    const api = automationsApi()
+    if (!api) return false
+    await models.ready.promise
+    // A Codium model the plan no longer includes stays in recents, but every unattended run on it would be refused.
+    const recent = models.recent.list().find((item) => {
+      const model = models.find(item)
+      return model && !ModelPlanStatus.isLocked(model)
+    })
+    if (!recent) {
+      showToast({
+        variant: "error",
+        title: "Choose a model first",
+        description: "Start or open a session and choose the model Vector should use for unattended runs.",
+      })
+      return false
+    }
+    const variant = models.variant.get(recent)
+    return api
+      .create({
+        ...input,
+        model: { providerID: recent.providerID, id: recent.modelID, variant },
+      })
+      .then(async () => {
+        await refreshAutomations()
+        return true
+      })
+      .catch((error: unknown) => {
+        showToast({
+          variant: "error",
+          title: "Could not create that automation",
+          description: error instanceof Error ? error.message : String(error),
+        })
+        return false
+      })
+  }
+
+  function toggleAutomationPause(id: string, paused: boolean) {
+    const api = automationsApi()
+    if (!api) return
+    // Older desktop builds expose only cancel, which can pause but cannot put a
+    // cancelled automation back on its schedule. Saying so beats a Resume button
+    // that quietly does nothing.
+    if (!api.setPaused) {
+      if (!paused) {
+        showToast({
+          variant: "error",
+          title: "Resuming needs a newer Vector",
+          description: "This build can pause an automation but cannot re-arm it. Update Vector to resume it.",
+        })
+        return
+      }
+      void Promise.resolve(api.cancel(id))
+        .then(() => refreshAutomations())
+        .catch((error: unknown) => {
+          showToast({
+            variant: "error",
+            title: "Could not pause that automation",
+            description: error instanceof Error ? error.message : String(error),
+          })
+        })
+      return
+    }
+    void api
+      .setPaused(id, paused)
+      .then(() => refreshAutomations())
+      .catch((error: unknown) => {
+        showToast({
+          variant: "error",
+          title: `Could not ${paused ? "pause" : "resume"} that automation`,
+          description: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }
+
+  function deleteAutomation(id: string) {
+    const api = automationsApi()
+    if (!api) return
+    void api
+      .remove(id)
+      .then(setAutomations)
+      .catch((error: unknown) => {
+        showToast({
+          variant: "error",
+          title: "Could not delete that automation",
+          description: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }
+
+  return {
+    records: automations,
+    error: automationsError,
+    loaded,
+    create: createAutomation,
+    togglePause: toggleAutomationPause,
+    remove: deleteAutomation,
+  }
+}
