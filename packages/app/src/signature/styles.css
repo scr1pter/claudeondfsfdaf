@@ -10,3 +10,5 @@
 @import "./composer/chips.css";
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
+@import "./composer/docks-session.css";
+@import "./composer/spend-stop.css";

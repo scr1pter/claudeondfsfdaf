@@ -1,4 +1,5 @@
 import { Show, type JSX } from "solid-js"
+import { Dynamic } from "solid-js/web"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -25,6 +26,14 @@ import {
   SignatureQueueDock,
   SignatureWorkLine,
 } from "@/signature/composer/docks"
+import {
+  SignatureAsk,
+  SignatureInterruptedDock,
+  SignatureQuestionDock,
+  SignatureRevertDock,
+  SignatureTodoDock,
+  SignatureToolAsk,
+} from "@/signature/composer/docks-session"
 import { useSignature } from "@/signature/flag"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
@@ -77,8 +86,8 @@ export function SessionComposerRegion(props: {
       }
     />
   )
-  // Signature keeps the box under a permission ask, as the board draws it; a question still takes its place.
-  const boxed = () => signature() && !!controller.state.permissionRequest() && !controller.state.questionRequest()
+  // Signature keeps the box under a permission ask and under a question, as the boards draw them.
+  const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
   // Signature stacks every dock 8 px above the next (FRAME 7.0); the ones that keep the old skin are marked for it.
   const legacy = () => (signature() ? "legacy" : undefined)
   const project = () => {
@@ -110,10 +119,17 @@ export function SessionComposerRegion(props: {
 
         <Show when={controller.state.questionRequest()} keyed>
           {(request) => (
-            <div data-vxs-dock={legacy()}>
+            <div data-vxs-dock={plan(request) ? legacy() : undefined}>
               <Show
                 when={plan(request)}
-                fallback={<SessionQuestionDock request={request} onSubmit={controller.onResponseSubmit} />}
+                fallback={
+                  <Show
+                    when={signature()}
+                    fallback={<SessionQuestionDock request={request} onSubmit={controller.onResponseSubmit} />}
+                  >
+                    <SignatureQuestionDock request={request} onSubmit={controller.onResponseSubmit} />
+                  </Show>
+                }
               >
                 {(data) => <ResearchPlanCard request={request} data={data()} onSubmit={controller.onResponseSubmit} />}
               </Show>
@@ -133,8 +149,9 @@ export function SessionComposerRegion(props: {
               <Show
                 when={signature() && request().permission === "bash"}
                 fallback={
-                  <div data-vxs-dock={legacy()}>
-                    <SessionPermissionDock
+                  <div>
+                    <Dynamic
+                      component={signature() ? SignatureToolAsk : SessionPermissionDock}
                       request={request()}
                       responding={controller.state.permissionResponding()}
                       onDecide={decide}
@@ -142,13 +159,15 @@ export function SessionComposerRegion(props: {
                   </div>
                 }
               >
-                <SignatureCommandDock
-                  request={request()}
-                  project={project()}
-                  responding={controller.state.permissionResponding()}
-                  always={canAlwaysAllowPermission(request().permission, request().always)}
-                  onDecide={(response) => void decide(response)}
-                />
+                <SignatureAsk kind="permission">
+                  <SignatureCommandDock
+                    request={request()}
+                    project={project()}
+                    responding={controller.state.permissionResponding()}
+                    always={canAlwaysAllowPermission(request().permission, request().always)}
+                    onDecide={(response) => void decide(response)}
+                  />
+                </SignatureAsk>
               </Show>
             )
           }}
@@ -157,7 +176,6 @@ export function SessionComposerRegion(props: {
         <Show when={controller.showComposer() || boxed()}>
           <Show when={controller.dock()}>
             <div
-              data-vxs-dock={legacy()}
               classList={{
                 "overflow-hidden": true,
                 "pointer-events-none": controller.dockProgress() < 0.98,
@@ -167,7 +185,8 @@ export function SessionComposerRegion(props: {
               }}
             >
               <div ref={controller.setDockBodyRef}>
-                <SessionTodoDock
+                <Dynamic
+                  component={signature() ? SignatureTodoDock : SessionTodoDock}
                   todos={controller.state.todos()}
                   collapsed={controller.todo.collapsed()}
                   onToggle={controller.todo.onToggle}
@@ -178,11 +197,21 @@ export function SessionComposerRegion(props: {
               </div>
             </div>
           </Show>
+          <Show when={signature() && rolled()}>
+            {(revert) => (
+              <SignatureRevertDock
+                items={revert().items}
+                restoring={revert().restoring}
+                disabled={revert().disabled}
+                onRestore={(id) => revert().onRestore(id)}
+              />
+            )}
+          </Show>
           <Show
             when={controller.promptReady()}
             fallback={
               <>
-                <Show when={rolled()} keyed>
+                <Show when={!signature() && rolled()} keyed>
                   {(revert) => (
                     <div class="pb-2">
                       <SessionRevertDock
@@ -203,12 +232,11 @@ export function SessionComposerRegion(props: {
               </>
             }
           >
-            <Show when={rolled()} keyed>
+            <Show when={!signature() && rolled()} keyed>
               {(revert) => (
                 <div
-                  data-vxs-dock={legacy()}
                   style={{
-                    "margin-top": signature() ? undefined : `${-36 * controller.dockProgress()}px`,
+                    "margin-top": `${-36 * controller.dockProgress()}px`,
                   }}
                 >
                   <SessionRevertDock
@@ -230,7 +258,10 @@ export function SessionComposerRegion(props: {
                 "margin-top": signature() ? undefined : `${-controller.lift()}px`,
               }}
             >
-              <Show when={controller.interrupted()} keyed>
+              <Show when={signature() && controller.interrupted()}>
+                {(dock) => <SignatureInterruptedDock {...dock()} />}
+              </Show>
+              <Show when={!signature() && controller.interrupted()} keyed>
                 {(dock) => (
                   <SessionInterruptedDock
                     count={dock.count}
