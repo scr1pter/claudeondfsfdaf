@@ -216,6 +216,93 @@ test("Merge approved sends the ticked changes alone, by keyboard", async ({ page
   await expect(sheet.getByRole("button", { name: /^popover\.tsx/ })).toHaveCount(0)
 })
 
+test("a merge that comes back blocked is a failure, as is a blocked Merge approved", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await page.evaluate(() => {
+    window.reviewDesk.block.merge = "menu.tsx has newer changes in the repository."
+    window.reviewDesk.block.mergeSelection = "Selected changes conflict with the repository."
+  })
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect(sheet.getByRole("alert")).toHaveText("menu.tsx has newer changes in the repository.")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Failed")
+  await sheet.getByRole("checkbox").click()
+  await button(sheet, "Merge approved").click()
+  await expect(sheet.getByRole("alert")).toHaveText("Selected changes conflict with the repository.")
+  await expect(sheet.getByText("1 of 3 files approved")).toBeVisible()
+  await button(sheet, "Merge approved").click()
+  await expect(sheet.getByRole("alert")).toHaveCount(0)
+  await expect(sheet.getByText("0 of 2 files approved")).toBeVisible()
+})
+
+test("a changed binary, a new file as the desktop writes it and one it cannot show are approved whole", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page, {
+    agent: {
+      changedFiles: ["art/logo.png", "src/new.ts", "art/raw.bin"],
+      diff: [
+        "diff --git a/art/logo.png b/art/logo.png",
+        "index 1111111..2222222 100644",
+        "GIT binary patch",
+        "literal 4",
+        "LcmZQzWB>sG000",
+        "",
+        "diff --git a/src/new.ts b/src/new.ts",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/src/new.ts",
+        "@@",
+        "+import first",
+      ].join("\n"),
+    },
+  })
+  const tick = sheet.getByRole("checkbox", { name: "Approve this file" })
+  await expect(sheet.locator(".vxs-rv-changes")).toContainText("Binary or non-text change.")
+  await tick.click()
+  await sheet.getByRole("button", { name: /^new\.ts/ }).click()
+  await expect(sheet.locator(".vxs-rv-row")).toHaveText(/1\+import first/)
+  await expect(tick).toHaveAttribute("aria-checked", "false")
+  await sheet.getByRole("button", { name: /^raw\.bin/ }).click()
+  await expect(sheet.locator(".vxs-rv-changes")).toContainText("Vector cannot show this file.")
+  await tick.press("Space")
+  await expect(sheet.getByText("2 of 3 files approved")).toBeVisible()
+  await button(sheet, "Merge approved").click()
+  await expect(sheet.getByText("0 of 1 file approved")).toBeVisible()
+  expect(await calls(page)).toEqual([
+    `mergeSelection ${SWARM_AGENT} ${JSON.stringify({ hunkIds: [], files: ["art/logo.png", "art/raw.bin"] })}`,
+  ])
+})
+
+test("a managed copy, which has no Git, is reviewed file by file and has no pull request", async ({ page }) => {
+  const sheet = await openSheet(page, {
+    agent: {
+      isolation: "copy",
+      gitBranch: undefined,
+      changedFiles: ["notes.md", "photo.png"],
+      diff: [
+        "diff --vector a/notes.md b/notes.md",
+        "--- a/notes.md",
+        "+++ b/notes.md",
+        "@@",
+        "- Old line",
+        "+ New line",
+        "+ - a list",
+        "diff --vector a/photo.png b/photo.png",
+        "Binary or large file changed.",
+      ].join("\n"),
+    },
+  })
+  await expect(sheet).toContainText("Vector · Managed isolated copy · Codium Auto")
+  await expect(button(sheet, "Open PR")).toHaveCount(0)
+  await expect(sheet.locator(".vxs-rv-row")).toHaveText([/1−Old line1\+New line/, /2\+- a list/])
+  await sheet.getByRole("checkbox", { name: "Approve this file" }).click()
+  await button(sheet, "Merge approved").click()
+  await expect(sheet.getByText("0 of 1 file approved")).toBeVisible()
+  expect(await calls(page)).toEqual([
+    `mergeSelection ${SWARM_AGENT} ${JSON.stringify({ hunkIds: [], files: ["notes.md"] })}`,
+  ])
+})
+
 test("comparing: a card brings its own agent, with no question and no approval carried over", async ({ page }) => {
   const sheet = await openSheet(page)
   await sheet.getByRole("checkbox").click()
@@ -288,7 +375,8 @@ test("an installed agent keeps its message box, its refresh and its stop", async
   await expect(sheet.getByRole("alert")).toHaveText("It is not signed in.")
   await expect(box).toHaveValue("Name the\nring")
   await box.press("Enter")
-  await expect(sheet.locator(".vxs-rv-status")).toContainText("Editing")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Queued")
+  await expect(sheet.getByRole("log").locator('[data-agent-turn="user"]')).toContainText("Name the")
   await expect(box).toBeDisabled()
   await expect(sheet.locator("[data-vector-merge-action]")).toHaveCount(0)
   await focusInside(sheet)
@@ -299,6 +387,39 @@ test("an installed agent keeps its message box, its refresh and its stop", async
     `followUp ${RECHECK_AGENT} Name the\nring`,
     `stop ${RECHECK_AGENT}`,
   ])
+})
+
+test("an installed agent's conversation: its words, its tool calls and whose agent it is", async ({ page }) => {
+  const at = "2026-12-09T09:00:00.000Z"
+  await openSheet(page, {
+    second: {
+      runtime: "codex",
+      provider: "codex",
+      model: "",
+      externalSessionId: "session-1",
+      turns: [
+        { id: "a", role: "user", text: "Add a focus ring.", at, state: "done" },
+        {
+          id: "b",
+          role: "agent",
+          text: "The ring is in **focus-ring.css**.",
+          at,
+          state: "done",
+          activity: [{ id: "t", kind: "tool", label: "Read menu.tsx", state: "done" }],
+        },
+      ],
+    },
+  })
+  await page.getByRole("button", { name: /^Recheck keyboard focus/ }).click()
+  const talk = page.getByRole("dialog", { name: SECOND }).getByRole("log")
+  await expect(talk.locator("[data-agent-ownership]")).toBeVisible()
+  await expect(talk.locator('[data-agent-turn="user"]')).toContainText("Add a focus ring.")
+  await expect(talk.locator('[data-agent-turn="agent"] strong')).toHaveText("focus-ring.css")
+  const tools = talk.locator("[data-agent-tool-activity]")
+  await tools.locator("summary").press("Enter")
+  await expect(tools).toContainText("Read menu.tsx")
+  await tools.locator("summary").click()
+  await expect(tools).not.toHaveAttribute("open")
 })
 
 test("checks that failed and an error of the agent are said in words", async ({ page }) => {
@@ -356,6 +477,28 @@ test("the selective review of a run goes back to the run", async ({ page }) => {
   await expect(dialog).toHaveCount(0)
   await expect(page.getByText("Menu keyboard pass").first()).toBeVisible()
   expect(await calls(page)).toEqual([])
+})
+
+test("a run's selection merges once and goes back to the run; blocked, it stays and says why", async ({ page }) => {
+  const dialog = await openDialog(page, { run: RUN })
+  await dialog.getByRole("button", { name: /^popover\.tsx/ }).press("Enter")
+  await dialog.getByRole("checkbox").press("Space")
+  await page.evaluate(() => void (window.reviewDesk.block["run.mergeSelection"] = "popover.tsx conflicts."))
+  await button(dialog, "Merge approved").press("Enter")
+  await expect(dialog.getByRole("alert")).toHaveText("popover.tsx conflicts.")
+  await expect(dialog.getByText("1 of 3 files approved")).toBeVisible()
+  await page.evaluate(() => void (window.reviewDesk.hold["run.mergeSelection"] = true))
+  await button(dialog, "Merge approved").dblclick()
+  await expect(button(dialog, "Merging…")).toHaveAttribute("aria-disabled", "true")
+  await page.evaluate(() => window.reviewDesk.release("run.mergeSelection"))
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText("Menu keyboard pass").first()).toBeVisible()
+  const sent = await calls(page)
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toMatch(
+    new RegExp(`^run\\.mergeSelection ${RUN} {"hunkIds":\\["hunk-[0-9a-f]{8}"\\],"files":\\[\\]}$`),
+  )
+  expect(await page.evaluate(() => (window.reviewDesk.runs[0]!.changedFiles as string[]).length)).toBe(2)
 })
 
 test("every control is 24 px or more, shows a whole focus ring, and Tab stays inside", async ({ page }) => {
