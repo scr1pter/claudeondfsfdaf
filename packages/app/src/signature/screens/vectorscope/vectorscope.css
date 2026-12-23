@@ -19,11 +19,12 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] * {
   text-rendering: auto;
 }
 
-html[data-shell="signature"] [data-vxs-vectorscope] :is(h1, h2, p, ul, dl, dd, pre) {
+/* The pages beside the overview draw today's views (features/pull-requests), which bring their own spacing. */
+html[data-shell="signature"] [data-vxs-vectorscope] :is(h1, h2, p, ul, dl, dd, pre):not(:where([data-vxs-part="vs-pane"]:not([data-page="overview"]) *)) {
   margin: 0;
   padding: 0;
 }
-html[data-shell="signature"] [data-vxs-vectorscope] ul {
+html[data-shell="signature"] [data-vxs-vectorscope] ul:not(:where([data-vxs-part="vs-pane"]:not([data-page="overview"]) *)) {
   list-style: none;
 }
 

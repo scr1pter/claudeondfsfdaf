@@ -227,6 +227,8 @@ test("pull requests open from the list, the table and a run, and are left as the
   await list(page).getByRole("button", { name: /Warn on review/ }).click()
   await expect(opened).toBeVisible()
   await expect(list(page).getByRole("button", { name: /Warn on review/ })).toHaveAttribute("aria-current", "true")
+  // The pull request draws today's view, whose texts keep their room inside the card.
+  await expect(page.getByText(/^A reviewer reads the diff/)).not.toHaveCSS("padding-left", "0px")
   await list(page).getByRole("button", { name: /^Overview/ }).click()
 
   await page.getByRole("button", { name: "Open pull request #2179" }).click()
