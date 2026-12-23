@@ -1,19 +1,19 @@
 import TrialWorkerUrl from "./markdown-trial.worker.ts?worker&url"
+import { looksHopeless } from "./markdown-guard"
 import { withinLimits } from "./markdown-limits"
 
 export type TrialRequest = { id: number; text: string; live: boolean }
-export type TrialResponse = { id: number; time: number; parts: number; code: number }
+export type TrialResponse = { id: number; time: number; parts: number }
 
-const LIMIT = 400
-// Cleaning and drawing take time for each element, and the code inside a list or HTML is coloured in the window.
-const PARTS = 40_000
-const CODE = 60_000
-const STOP = 1_000
+const LIMIT = 700
+// Cleaning and drawing take time for each element.
+const PARTS = 15_000
+const STOP = 2_000
 const START = 10_000
 const IDLE = 30_000
 const KEPT = 4_000_000
 
-type Job = TrialRequest & { done: (quick: boolean) => void }
+type Job = TrialRequest & { done: (quick: boolean) => void; again?: boolean }
 
 const known = new Map<string, boolean>()
 const jobs: Job[] = []
@@ -38,6 +38,19 @@ export function triedMarkdown(text: string, live = false) {
   return known.get(`done:${text}`) ?? (growing || undefined)
 }
 
+/** A text that needs no trial to be refused. */
+export function tooMuch(text: string) {
+  return !withinLimits(text) || looksHopeless(text)
+}
+
+/** The longest beginning of this text that was found quick while it grew, for the moment its end is being tried. */
+export function triedBeginning(text: string) {
+  return [...known]
+    .filter(([key, quick]) => quick && key.startsWith("live:") && text.startsWith(key.slice(5)))
+    .map(([key]) => key.slice(5))
+    .toSorted((a, b) => b.length - a.length)[0]
+}
+
 /**
  * Whether the window can draw this Markdown in a moment. The parser takes time that grows with the square or the cube of
  * some texts, and in the window nothing could stop it. A worker can be stopped. One worker takes the texts in turn.
@@ -46,7 +59,7 @@ export function readsQuickly(text: string, options: { live?: boolean; signal?: A
   const live = options.live ?? false
   const before = triedMarkdown(text, live)
   if (before !== undefined) return Promise.resolve(before)
-  if (!withinLimits(text)) return Promise.resolve(remember({ text, live }, false))
+  if (tooMuch(text)) return Promise.resolve(false)
   return new Promise<boolean>((resolve) => {
     const job: Job = { id: ++state.id, text, live, done: resolve }
     jobs.push(job)
@@ -66,19 +79,27 @@ export function readsQuickly(text: string, options: { live?: boolean; signal?: A
 function next() {
   if (state.job) return
   clearTimeout(state.timer)
+  // The shortest first, and what was too slow once last, so that one long or bad text holds up few others.
+  jobs.sort((a, b) => Number(a.again ?? false) - Number(b.again ?? false) || a.text.length - b.text.length)
   const job = jobs.shift()
   if (!job) {
     if (state.worker) state.timer = setTimeout(stop, IDLE)
     return
   }
+  const before = triedMarkdown(job.text, job.live)
+  if (before !== undefined) {
+    job.done(before)
+    return next()
+  }
   state.job = job
-  if (!state.worker) start()
+  if (!state.worker) return start()
   if (state.ready) send()
 }
 
 function start() {
   state.timer = after(START, () => giveUp(false))
-  const worker = new Worker(TrialWorkerUrl, { type: "module" })
+  const worker = create()
+  if (!worker) return giveUp(false)
   state.worker = worker
   worker.onerror = () => {
     if (state.worker === worker) giveUp(false)
@@ -91,7 +112,16 @@ function start() {
     }
     // The worker's own time: how busy the window is says nothing about the text.
     if (event.data.id !== state.job?.id) return
-    finish(event.data.time <= LIMIT && event.data.parts <= PARTS && event.data.code <= CODE, true)
+    const small = event.data.parts <= PARTS
+    finish(small && event.data.time <= LIMIT, true, small && event.data.time > LIMIT)
+  }
+}
+
+function create() {
+  try {
+    return new Worker(TrialWorkerUrl, { type: "module" })
+  } catch {
+    return undefined
   }
 }
 
@@ -107,11 +137,16 @@ function giveUp(sure: boolean) {
   finish(false, sure)
 }
 
-/** `sure`: the text itself was the reason, so the answer holds the next time. */
-function finish(quick: boolean, sure: boolean) {
+/** `sure`: the text itself was the reason, so the answer holds the next time. `close`: only its time was too long. */
+function finish(quick: boolean, sure: boolean, close = false) {
   const job = state.job
   clearTimeout(state.timer)
   state.job = undefined
+  // A busy computer makes a good text slow, so one that did come to its end gets a second try.
+  if (job && close && !job.again) {
+    jobs.push({ ...job, again: true })
+    return next()
+  }
   if (job && sure) remember(job, quick)
   job?.done(quick)
   next()

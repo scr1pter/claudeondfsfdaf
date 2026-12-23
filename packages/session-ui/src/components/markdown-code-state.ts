@@ -20,19 +20,3 @@ export function shouldResetCodeTokens(
     !next.raw.startsWith(previous.raw)
   )
 }
-
-/** Joins each space to the word after it, as the highlighter does when it writes HTML itself. */
-export function joinSpaces(tokens: MarkdownToken[]) {
-  const joined: MarkdownToken[] = []
-  const held: MarkdownToken[] = []
-  for (const token of tokens) {
-    if (/^[^\S\n]+$/.test(token[0])) {
-      held.push(token)
-      continue
-    }
-    if (token[0] === "\n") joined.push(...held, token)
-    if (token[0] !== "\n") joined.push([held.map((space) => space[0]).join("") + token[0], token[1]])
-    held.length = 0
-  }
-  return [...joined, ...held]
-}

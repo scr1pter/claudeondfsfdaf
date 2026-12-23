@@ -23,7 +23,7 @@ class FakeWorker {
   }
   answer(result: Partial<TrialResponse> = {}) {
     const id = this.sent.at(-1)?.id ?? 0
-    this.onmessage?.({ data: { id, time: 1, parts: 1, code: 0, ...result } })
+    this.onmessage?.({ data: { id, time: 1, parts: 1, ...result } })
   }
 }
 const real = globalThis.Worker
@@ -43,21 +43,22 @@ test("one worker takes the texts in turn, and an answer is kept", async () => {
   worker().answer()
   expect(await first).toBe(true)
   expect(worker().sent.map((request) => request.text)).toEqual(["one", "two"])
+  // One that came to its end too late gets a second try.
+  worker().answer({ time: 5_000 })
+  expect(worker().sent.map((request) => request.text)).toEqual(["one", "two", "two"])
   worker().answer({ time: 5_000 })
   expect(await second).toBe(false)
   expect([triedMarkdown("one"), triedMarkdown("two"), triedMarkdown("three")]).toEqual([true, false, undefined])
   expect(await readsQuickly("one")).toBe(true)
-  expect(worker().sent.length).toBe(2)
+  expect(worker().sent.length).toBe(3)
   expect(workers.length).toBe(1)
 })
 
-test("many elements, or much code for the window to colour, are too much", async () => {
-  for (const result of [{ parts: 50_000 }, { code: 70_000 }]) {
-    const reading = readsQuickly(JSON.stringify(result))
-    await turn()
-    worker().answer(result)
-    expect(await reading).toBe(false)
-  }
+test("many elements are too much", async () => {
+  const reading = readsQuickly("parts")
+  await turn()
+  worker().answer({ parts: 50_000 })
+  expect(await reading).toBe(false)
 })
 
 test("a text that never ends is stopped, and the next one gets a new worker", async () => {
@@ -86,6 +87,47 @@ test("too slow while it grew is not too slow when finished", async () => {
   const growing = readsQuickly("grew", { live: true })
   await turn()
   worker().answer({ time: 5_000 })
+  worker().answer({ time: 5_000 })
   expect(await growing).toBe(false)
   expect([triedMarkdown("grew", true), triedMarkdown("grew")]).toEqual([false, undefined])
+})
+
+test("the shortest go first, and one whose message is gone does not go at all", async () => {
+  const gone = new AbortController()
+  const reading = [
+    readsQuickly("first"),
+    readsQuickly("a longer one"),
+    readsQuickly("gone", { signal: gone.signal }),
+    readsQuickly("short"),
+  ]
+  gone.abort()
+  await turn()
+  const before = worker().sent.length - 1
+  reading.forEach(() => worker().answer())
+  expect(await Promise.all(reading)).toEqual([true, true, false, true])
+  expect(
+    worker()
+      .sent.slice(before)
+      .map((request) => request.text),
+  ).toEqual(["first", "short", "a longer one"])
+})
+
+test("no worker at all leaves the texts unread, and the next one is asked for again", async () => {
+  const running = readsQuickly("ends the worker")
+  await turn()
+  worker().onerror?.()
+  await running
+  Object.assign(globalThis, {
+    Worker: class {
+      constructor() {
+        throw new Error("no workers here")
+      }
+    },
+  })
+  expect(await Promise.all([readsQuickly("x"), readsQuickly("y")])).toEqual([false, false])
+  Object.assign(globalThis, { Worker: FakeWorker })
+  const next = readsQuickly("x")
+  await turn()
+  worker().answer()
+  expect(await next).toBe(true)
 })

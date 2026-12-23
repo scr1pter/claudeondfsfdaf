@@ -3,6 +3,7 @@ import markedShiki from "marked-shiki"
 import katex from "katex"
 import { bundledLanguages, type BundledLanguage } from "shiki"
 import { createSimpleContext } from "./helper"
+import { colourCode } from "./marked-code"
 import { katexExtension } from "./marked-math"
 import { getSharedHighlighter, registerCustomTheme, ThemeRegistrationResolved } from "@pierre/diffs"
 
@@ -468,11 +469,9 @@ async function highlightCodeBlocks(html: string): Promise<string> {
       await highlighter.loadLanguage(language as BundledLanguage)
     }
 
-    const highlighted = highlighter.codeToHtml(code, {
-      lang: language,
-      theme: "Vector",
-      tabindex: false,
-    })
+    const highlighted = await colourCode(code, language, (lang) =>
+      highlighter.codeToHtml(code, { lang, theme: "Vector", tabindex: false }),
+    )
     result = result.replace(fullMatch, () => highlighted)
   }
 
@@ -507,11 +506,9 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
           if (!highlighter.getLoadedLanguages().includes(lang)) {
             await highlighter.loadLanguage(lang as BundledLanguage)
           }
-          return highlighter.codeToHtml(code, {
-            lang: lang || "text",
-            theme: "Vector",
-            tabindex: false,
-          })
+          return colourCode(code, lang || "text", (name) =>
+            highlighter.codeToHtml(code, { lang: name, theme: "Vector", tabindex: false }),
+          )
         },
       }),
     )

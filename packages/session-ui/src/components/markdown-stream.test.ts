@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { canReusePendingBlock, project, stream, split } from "./markdown-stream"
+import { canReusePendingBlock, project, stream } from "./markdown-stream"
 
 describe("markdown stream", () => {
   test("heals incomplete emphasis while streaming", () => {
@@ -190,23 +190,5 @@ describe("markdown stream", () => {
       language: "ts",
       complete: true,
     })
-  })
-})
-
-describe("a finished text in pieces", () => {
-  test("code stands apart and nothing is lost", () => {
-    const text =
-      "One [a][r].\n\n```ts\nconst a = 1\n```\n\nTwo\n\n    indented\n\n- three\n\n[r]: https://example.test/\n"
-    const blocks = split(text)
-    expect(blocks.map((block) => block.mode)).toEqual(["full", "code", "full", "code", "full"])
-    expect(blocks.map((block) => block.raw).join("")).toBe(text)
-    expect(blocks[1]).toMatchObject({ src: "const a = 1", language: "ts", complete: true, finished: true })
-    expect(blocks[0]?.src).toContain("[r]: https://example.test/")
-  })
-
-  test("everything between pieces of HTML stays together", () => {
-    const blocks = split("One\n\n<details>\n\n```ts\na\n```\n\n</details>\n\n```ts\nb\n```\n")
-    expect(blocks.map((block) => block.mode)).toEqual(["full", "full", "code"])
-    expect(blocks[1]?.raw).toContain("```ts\na\n```")
   })
 })

@@ -1,39 +1,53 @@
 # U45, second part: a message that cannot freeze the chat
 
-**State:** built and tested; a second agent is reviewing it. **Next step:** fix what the review finds.
+**State:** built, tested, reviewed once and largely rebuilt after it; a second review is running. **Next step:** answer
+that review.
 
-The chat, tool output and today's app read Markdown in the window. Some texts take that seconds or minutes (3 KB of
-`[a](` take five seconds; a list of 256 KB about a minute), and nothing could stop it. Now, in both looks:
+The chat, tool output and today's app read Markdown in the window. Some texts take that seconds, minutes, or for ever
+(80 characters of backticks after a `[` are enough), and nothing could stop it. Now, in both looks:
 
-1. `markdown-guard.ts` lets ordinary text through at once. It counts marks for each paragraph, in one pass.
-2. Any other text is read in a worker first (`markdown-trial.ts`). It gets one second, and must need less than 0.4.
-   `markdown-limits.ts` holds what costs time after the parser: formulas, blocks, tags and styles.
+1. `markdown-guard.ts` lets text of an ordinary shape through at once.
+2. Any other text is read in a worker first (`markdown-trial.ts`), which is stopped after two seconds.
+   `markdown-limits.ts` holds what costs time after the parser: formulas, blocks, tags, styles and table spans.
 3. Text that fails stays text, with its lines and spaces. While a text grows, the chat shows it as far as it was tried.
-4. A long finished text that passes is drawn in pieces, so that a worker colours its code and not the window.
+4. Code over 2,000 characters is coloured by the worker that already colours code while it streams
+   (`marked-code.tsx`, `markdown-colours.ts`). That worker is replaced when one block takes it over four seconds.
 
 Artifacts uses the same guard; its own copy is gone.
 
 ## Measured
 
-Old and new code in turn on one page, in a development build on a busy machine, so only the comparison counts.
+In installed Chrome, a development build on a busy machine, a fresh page for old and for new code. Only the comparison
+counts.
 
 | Text | Before | After |
 | --- | --- | --- |
-| Answer of 11 KB while it streams, window's work, three runs | 5.5, 6.8, 7.9 s | 6.4, 6.6, 7.1 s |
-| Answer of 80 KB while it streams, one run | 12.5 s | 7.0 s |
-| Finished answer of 100 KB, longest stall | 1.0 and 1.4 s | 0.23 and 0.25 s |
-| `[a](` 3,000 times, longest stall | not run here (5 s for a quarter of it) | 0.11 s |
+| Answer of 9 KB while it streams, window's work, three runs | 3.1, 2.8, 2.2 s | 1.7, 1.4, 1.4 s |
+| Answer of 80 KB while it streams | 4.5 s, longest stall 1.0 s | 3.4 s, longest stall 0.3 s |
+| Finished answer of 60 KB, longest stall | 0.33 s | 0.21 s |
+| 24 hostile texts, finished and growing, longest stall | seconds to never | 0.74 s |
+| A good long message beside hostile ones | never, or 17 s | under 2 s |
 
-- Ordinary answers give the same HTML, byte for byte, streaming and finished.
-- Long answers drawn in pieces: four texts in both layouts, no pixel differs.
+Five ordinary texts (16 KB, 60 KB, HTML, long code, 300 small blocks) give the same HTML as before, byte for byte.
+
+The limits of the guard were found by trying: 38,500 random shapes in Node, each at the largest size let through, took
+0.7 s at most to read.
 
 ## Tests
 
-`chat-markdown.spec.ts` 12 of 12 (five hostile texts and a long ordinary one, in both looks), `artifacts.spec.ts`,
-unit tests `markdown-{guard,trial,limits,stream,code-state}.test.ts`.
+`chat-markdown.spec.ts` 20 of 20 (eight hostile texts, hostile code and a long ordinary answer, in both looks), unit
+tests `markdown-{guard,trial,limits,colours,stream}.test.ts`.
 
 ## Defaults taken
 
-- A message over 256 KB, or with more than 8 KB of formulas, 400 blocks of code or 400 HTML tags, shows as text.
-- One block of code over 100 KB is not coloured.
+- A message over 256 KB, or with more than 8 KB of formulas, 400 blocks of code or 400 HTML tags, shows as text. So does
+  one with a style that is not on a short list.
+- One block of code over 100 KB is not coloured, nor a message whose coloured words would come to 1.2 MB of HTML.
+- Hostile code holds its own message as text for five seconds at most, then it is drawn without colours.
 - If the worker cannot start, a long or unusual message shows as text. Ordinary ones do not need it.
+
+## Known
+
+- A large block in a message opened for the first time waits for the worker to load, so its message can stand as text a
+  moment longer than before.
+- Text of a megabyte is slow to draw even as text (about three seconds).

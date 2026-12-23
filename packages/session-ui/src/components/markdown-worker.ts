@@ -19,12 +19,22 @@ type Pending = {
 let worker: Worker | undefined
 let disabled: Error | undefined
 let nextID = 0
+// Colouring can take any amount of time. The first answer waits for the highlighter and its languages to load.
+const PATIENCE = 4_000
+const FIRST = 15_000
+const watch: { timer?: ReturnType<typeof setTimeout>; answered: boolean } = { answered: false }
+const stuck = new Set<string>()
+// What the worker has not answered, in the order it takes them. It answers all, also those nobody waits for any more.
+const posted = new Map<number, string>()
 const pending = new Map<number, Pending>()
 const states = new Map<string, MarkdownWorkerState>()
 const keys = new Set<string>()
 const latest = new Map<string, number>()
 const transport = createWorkerTransport<Extract<MarkdownWorkerRequest, { type: "highlight" }>>({
-  post: (request) => worker!.postMessage(request),
+  post: (request) => {
+    posted.set(request.id, request.key)
+    worker!.postMessage(request)
+  },
   supersede: (request) => {
     const result = pending.get(request.id)
     if (!result) return
@@ -34,15 +44,19 @@ const transport = createWorkerTransport<Extract<MarkdownWorkerRequest, { type: "
 })
 
 export function highlightStreamingCode(key: string, text: string, language: string, complete = false) {
-  const instance = getWorker()
+  if (stuck.has(key)) return Promise.reject(new MarkdownWorkerUnavailableError("This code takes too long to colour"))
+  getWorker()
   const id = ++nextID
   latest.set(key, id)
   keys.delete(key)
   keys.add(key)
-  if (keys.size > 200) disposeStreamingCode(keys.values().next().value!)
+  // One that still waits for its answer goes on: a long finished text asks for all its blocks at once.
+  const oldest = keys.size > 200 ? [...keys].find((item) => item !== key && states.has(item)) : undefined
+  if (oldest) disposeStreamingCode(oldest)
   return new Promise<MarkdownWorkerState>((resolve, reject) => {
     pending.set(id, { key, complete, resolve, reject })
     transport.send({ type: "highlight", id, key, text, language, complete })
+    if (!watch.timer) guard()
   })
 }
 
@@ -50,6 +64,7 @@ export function disposeStreamingCode(key: string) {
   keys.delete(key)
   latest.delete(key)
   states.delete(key)
+  stuck.delete(key)
   transport.dispose(key)
   pending.forEach((request, id) => {
     if (request.key !== key) return
@@ -57,6 +72,29 @@ export function disposeStreamingCode(key: string) {
     request.reject(new MarkdownWorkerDisposedError())
   })
   worker?.postMessage({ type: "dispose", key } satisfies MarkdownWorkerRequest)
+}
+
+function guard() {
+  clearTimeout(watch.timer)
+  watch.timer = posted.size ? setTimeout(unstick, watch.answered ? PATIENCE : FIRST) : undefined
+}
+
+/** Leaves the code that holds up the others without colours, and gives the others a new worker. */
+function unstick() {
+  const [id, key] = posted.entries().next().value ?? []
+  if (id !== undefined && key !== undefined && pending.has(id)) {
+    disposeStreamingCode(key)
+    stuck.add(key)
+  }
+  worker?.terminate()
+  worker = undefined
+  watch.answered = false
+  posted.clear()
+  if (pending.size) {
+    getWorker()
+    transport.resend()
+  }
+  guard()
 }
 
 export class MarkdownWorkerDisposedError extends Error {}
@@ -73,6 +111,9 @@ function getWorker() {
     throw new MarkdownWorkerUnavailableError(disabled.message)
   }
   worker.onmessage = (event: MessageEvent<MarkdownWorkerResponse>) => {
+    watch.answered = true
+    posted.delete(event.data.id)
+    queueMicrotask(guard)
     const result = pending.get(event.data.id)
     if (!result) {
       transport.complete(event.data.key, event.data.id)
@@ -109,6 +150,7 @@ function getWorker() {
     transport.reset()
     pending.forEach((request) => request.reject(error))
     pending.clear()
+    posted.clear()
     states.clear()
     keys.clear()
     latest.clear()

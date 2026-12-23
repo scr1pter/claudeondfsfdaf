@@ -50,6 +50,12 @@ const hostile = [
   { name: "links that never close", text: `START ${"[a](".repeat(3_000)}` },
   { name: "a long list", text: `START\n\n${"- a\n".repeat(60_000)}` },
   { name: "thousands of formulas", text: `START ${"\\(x^2\\) ".repeat(6_000)}` },
+  { name: "a hundred characters the parser never gets through", text: `START [${"``` ".repeat(24)}` },
+  { name: "nested items on one line", text: `START\n\n${"+\t".repeat(31_500)}` },
+  {
+    name: "a page of columns",
+    text: `START\n\n<div style="columns:1px 100000;height:1px">${"a ".repeat(20_000)}</div>`,
+  },
   { name: "deep quotes", text: `START\n\n${"> ".repeat(8_000)}a` },
   { name: "a tag full of spaces", text: `START\n\n<div>\n<a${" ".repeat(100_000)}>x</a></div>` },
 ]
@@ -70,6 +76,18 @@ for (const signature of [true, false]) {
       expect(Date.now() - started).toBeLessThan(1_500)
     })
 
+  test(`${look}: code no highlighter gets through is drawn without colours`, async ({ page }) => {
+    await open(
+      page,
+      signature,
+      `# START\n\n\`\`\`cpp\n${"a.".repeat(14_900)}\n\`\`\`\n\n\`\`\`ts\nconst a = 1\n\`\`\`\n`,
+    )
+    const answer = page.locator('[data-component="markdown"]', { hasText: "START" })
+    await expect(answer.locator("pre")).toHaveCount(2, { timeout: 20_000 })
+    await expect(answer.locator("pre").first().locator("span[style*='--syntax-']")).toHaveCount(0)
+    await expect(answer.locator("pre").last().locator("span[style*='--syntax-']").first()).toBeAttached()
+  })
+
   test(`${look}: a very long ordinary answer is drawn, with its code coloured`, async ({ page }) => {
     const step = (index: number) =>
       `## Step ${index}\n\nThe **reader** has a [note][n].\n\n\`\`\`ts\nexport const read${index} = (path: string) => Bun.file(path).text()\n\`\`\`\n\n- one\n- two\n\n`
@@ -82,7 +100,7 @@ for (const signature of [true, false]) {
     await expect(answer.locator("h2")).toHaveCount(220)
     await expect(answer.locator('[data-slot="markdown-plain"]')).toHaveCount(0)
     await expect(answer.locator("pre")).toHaveCount(220)
-    await expect(answer.locator("pre").last().locator("span[style*='--syntax-']").first()).toBeAttached()
+    await expect(answer.locator("pre", { has: page.locator("span[style*='--syntax-']") })).toHaveCount(220)
     await expect(answer.getByRole("link", { name: "note" }).last()).toHaveAttribute("href", "https://example.test/")
     await expect(answer).not.toContainText("[n]:")
   })

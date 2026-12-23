@@ -6,7 +6,6 @@ import {
   type Accessor,
   type ComponentProps,
   createEffect,
-  createMemo,
   createResource,
   createSignal,
   createUniqueId,
@@ -19,8 +18,9 @@ import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { bundledLanguages } from "shiki"
-import { canReusePendingBlock, type Block, type Projection } from "./markdown-stream"
+import { keepColours, limitColours } from "./markdown-colours"
 import { createGate } from "./markdown-gate"
+import { canReusePendingBlock, type Block, type Projection } from "./markdown-stream"
 import {
   disposeStreamingCode,
   highlightStreamingCode,
@@ -29,7 +29,7 @@ import {
   MarkdownWorkerUnavailableError,
 } from "./markdown-worker"
 import { markdownBlockKey, type MarkdownToken } from "./markdown-worker-protocol"
-import { joinSpaces, shouldResetCodeTokens, type RenderedCodeState } from "./markdown-code-state"
+import { shouldResetCodeTokens, type RenderedCodeState } from "./markdown-code-state"
 import { getCachedMarkdown, sanitizeMarkdown, touchCachedMarkdown, type MarkdownCacheEntry } from "./markdown-cache"
 import { inlineCodeKind } from "./markdown-inline-code-kind"
 
@@ -42,7 +42,6 @@ type RenderedBlock =
       hash: string
       language: string
       complete: boolean
-      finished?: boolean
       generation: number
       stable: MarkdownToken[]
       unstable: MarkdownToken[]
@@ -73,15 +72,11 @@ function plain(text: string) {
   return `<div data-slot="markdown-plain" style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(text)}</div>`
 }
 
-// Colouring makes an element of every word, which is what takes the window long in a very long block.
-const MAX_COLOURED = 100_000
-
 async function code(text: string, language: string | undefined, key: string, complete = false) {
   const name = language && language in bundledLanguages ? language : "text"
-  if (text.length > MAX_COLOURED)
-    return { language: name, generation: -1, stable: [], unstable: [[text, ""] as MarkdownToken] }
   try {
     const result = await highlightStreamingCode(key, text, name, complete)
+    if (complete) keepColours(text, name, result.stable)
     return { language: name, generation: result.generation, stable: result.stable, unstable: result.unstable }
   } catch (error) {
     if (
@@ -110,6 +105,7 @@ const copyButtonState = new WeakMap<HTMLElement, CopyButtonState>()
 const urlPattern = /^https?:\/\/[^\s<>()`"']+$/
 
 function codeUrl(text: string) {
+  if (text.length > 4_000) return
   const href = text.trim().replace(/[),.;!?]+$/, "")
   if (!urlPattern.test(href)) return
   try {
@@ -392,11 +388,7 @@ export function Markdown(
   const [html] = createResource(
     () => {
       const projected = projection()
-      return {
-        text: projected.text,
-        key: local.cacheKey,
-        projection: projected,
-      }
+      return { text: projected.text, key: local.cacheKey, projection: projected }
     },
     async (src) => {
       if (isServer)
@@ -430,9 +422,7 @@ export function Markdown(
               raw: block.raw,
               hash: String(block.raw.length),
               complete: !!block.complete,
-              finished: block.finished,
               ...result,
-              stable: block.finished ? joinSpaces(result.stable) : result.stable,
             }
             if (block.complete) completedCode.set(blockKey, rendered)
             return rendered
@@ -443,7 +433,7 @@ export function Markdown(
               key: blockKey,
               mode: block.mode,
               raw: block.raw,
-              hash: `${block.raw.length}`,
+              hash: String(block.raw.length),
               html: plain(block.src),
             }
 
@@ -456,7 +446,7 @@ export function Markdown(
           }
 
           const hash = checksum(block.raw)
-          const safe = sanitizeMarkdown(await Promise.resolve(marked.parse(block.src)))
+          const safe = sanitizeMarkdown(limitColours(await Promise.resolve(marked.parse(block.src))))
           if (key && hash) touchCachedMarkdown(key, { raw: block.raw, hash, html: safe })
           return { key: blockKey, mode: block.mode, raw: block.raw, hash: hash ?? "", html: safe }
         }),
@@ -573,7 +563,6 @@ function pendingBlocks(
       hash: String(block.raw.length),
       language: block.language ?? "text",
       complete: !!block.complete,
-      finished: block.finished,
       stable: [],
       generation: 0,
       unstable: [[block.src, ""] as MarkdownToken],
@@ -648,7 +637,7 @@ function updateCodeBlock(
   const code = existing?.querySelector("code")
   if (code instanceof HTMLElement) {
     const wrapper = code.closest('[data-component="markdown-code"]')
-    if (wrapper instanceof HTMLElement) applyCodeMetadata(wrapper, block.finished ? undefined : block.language)
+    if (wrapper instanceof HTMLElement) applyCodeMetadata(wrapper, block.language)
     code.className = `language-${block.language}`
     const previous = renderedCodeTokens.get(next)
     const reset = shouldResetCodeTokens(previous, {
@@ -662,7 +651,14 @@ function updateCodeBlock(
     const prior = reset ? [] : previous!.unstable
     const prefix = prior.findIndex((token, index) => !sameToken(token, tail[index]))
     const keep = stableCount + (prefix < 0 ? Math.min(prior.length, tail.length) : prefix)
-    while (code.children.length > keep) code.lastElementChild?.remove()
+    // In one go: one at a time counts them all again each time.
+    const extra = code.children[keep]
+    if (extra) {
+      const range = document.createRange()
+      range.setStartBefore(extra)
+      range.setEndAfter(code.lastChild ?? extra)
+      range.deleteContents()
+    }
     tail
       .slice(keep - stableCount)
       .map(createTokenSpan)
@@ -679,7 +675,7 @@ function updateCodeBlock(
 
   const wrapper = document.createElement("div")
   wrapper.setAttribute("data-component", "markdown-code")
-  applyCodeMetadata(wrapper, block.finished ? undefined : block.language)
+  applyCodeMetadata(wrapper, block.language)
   const pre = document.createElement("pre")
   pre.className = "shiki Vector"
   const codeElement = document.createElement("code")
