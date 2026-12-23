@@ -192,10 +192,13 @@ export function SignatureAsk(props: {
   return (
     <div ref={root} data-vxs-ask={props.kind} data-armed={armed() ? "" : undefined}>
       {props.children}
-      {/* The focus may stay where it is, so a screen reader is told that something waits. */}
-      <span role="alert" data-slot="said">
-        {language.t(props.kind === "question" ? "vxs.composer.question.title" : "notification.permission.title")}
-      </span>
+      {/* The focus may stay in the message box, so a screen reader is told that a question waits. The region around
+          the docks tells it of a permission ask. */}
+      <Show when={props.kind === "question"}>
+        <span role="alert" data-slot="said">
+          {language.t("vxs.composer.question.title")}
+        </span>
+      </Show>
     </div>
   )
 }

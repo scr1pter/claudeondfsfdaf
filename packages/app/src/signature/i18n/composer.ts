@@ -88,6 +88,8 @@ export const composer = {
   "vxs.composer.queue.paused": "Queue paused",
   "vxs.composer.editor": "Message Vector",
   "vxs.composer.attachment.title": "{{name}} · {{size}}",
+  "vxs.composer.attachment.open": "Open {{name}}",
+  "vxs.composer.context.open": "Go to comment in {{name}}",
   "vxs.composer.attachment.remove": "Remove {{name}}",
   "vxs.composer.attachment.removeTip": "Remove",
   "vxs.composer.research.group": "Deep research options",

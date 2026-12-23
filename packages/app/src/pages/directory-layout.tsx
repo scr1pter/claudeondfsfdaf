@@ -57,8 +57,10 @@ export function DirectoryDataProvider(
   createEffect(() => {
     const sessionID = params.id
     if (!sessionID) return
-    serverSync().session.pin(sessionID)
-    onCleanup(() => serverSync().session.unpin(sessionID))
+    // Unpinned where it was pinned: the server can be another one by then.
+    const session = serverSync().session
+    session.pin(sessionID)
+    onCleanup(() => session.unpin(sessionID))
   })
 
   return (

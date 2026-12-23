@@ -82,8 +82,11 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"] {
   display: grid;
   place-items: center;
   width: 24px;
-  padding: 0;
   color: var(--vxs-icon);
+}
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-chip] {
+  padding: 0;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][aria-expanded="true"] {
   color: var(--vxs-text);
@@ -94,8 +97,8 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"] {
 }
 
 /* Nothing chosen yet: "Choose a project" and "Choose a model" ask in the accent colour. */
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"][data-missing],
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][data-missing] {
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"][data-chip][data-missing],
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][data-chip][data-missing] {
   color: var(--vxs-accent-text);
 }
 
@@ -298,7 +301,7 @@ html[data-shell="signature"] [data-vxs-chips="project-head"] [data-slot="path"] 
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="projects"] {
   display: flex;
   flex-direction: column;
-  max-height: 420px;
+  max-height: min(420px, var(--kb-popper-content-available-height, 420px));
   padding: 6px;
 }
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="search"] {

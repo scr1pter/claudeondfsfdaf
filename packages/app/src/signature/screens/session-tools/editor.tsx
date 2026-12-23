@@ -171,6 +171,7 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
                     <MonacoCodeEditor
                       path={props.view.absolute(path())}
                       value={props.view.draft}
+                      readOnly={props.view.readOnly}
                       look={look}
                       attributions={props.view.follow.attributionsFor(path())}
                       reveal={reveal()}
