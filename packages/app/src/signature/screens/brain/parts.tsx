@@ -15,6 +15,7 @@ import {
   createUniqueId,
   For,
   Match,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -76,6 +77,31 @@ export function Tag(props: ParentProps<{ dot?: "needs" | "ready" | "failed"; acc
       {props.children}
     </span>
   )
+}
+
+/** The page's small stroked marks, as the board draws them inside its buttons. */
+export function Glyph(props: { name: "plus" | "check" | "undo" }) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox={props.name === "undo" ? "0 0 16 16" : "0 0 24 24"}
+      fill="none"
+      stroke="currentColor"
+      stroke-width={props.name === "undo" ? "1.4" : "2"}
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d={GLYPHS[props.name]} />
+    </svg>
+  )
+}
+
+const GLYPHS = {
+  plus: "M12 5.5v13M5.5 12h13",
+  check: "M5.5 12.5l4 4 9-9",
+  undo: "M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a4 4 0 0 1 0 8H8",
 }
 
 /** The mark of what waits for the user. The words beside it say so too. */
@@ -296,6 +322,17 @@ export function Editor(props: {
         </Action>
       </div>
     </div>
+  )
+}
+
+/** Asks again every so often while the engine is still working on something. */
+export function usePolling(busy: () => boolean, every: number, ask: () => void) {
+  createEffect(
+    on(busy, (working) => {
+      if (!working) return
+      const timer = setInterval(ask, every)
+      onCleanup(() => clearInterval(timer))
+    }),
   )
 }
 

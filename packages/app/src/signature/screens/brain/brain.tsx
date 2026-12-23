@@ -14,7 +14,7 @@ import {
 import { createStore, reconcile } from "solid-js/store"
 import { errorMessage } from "@/components/settings-v2/memory"
 import { useGlobal } from "@/context/global"
-import { usePlatform, type VaultPlatform } from "@/context/platform"
+import { usePlatform, type Platform, type VaultPlatform } from "@/context/platform"
 import { useServer } from "@/context/server"
 import { useFrameContext } from "../../frame/frame-context"
 import { useSettingsRepository } from "../../settings/page-data"
@@ -73,6 +73,8 @@ declare global {
   interface Window {
     /** Development only: the backups bridge a test page brings, since the web app has none. */
     __vectorBrainVault?: VaultPlatform
+    /** Development only: the account's plan a test page brings, for the same reason. */
+    __vectorBrainPlan?: NonNullable<Platform["vectorAccount"]>["codium"]
   }
 }
 
@@ -135,6 +137,11 @@ export function createBrain() {
     settings: answered,
     settingsState: read.state,
     vault: () => platform.vault ?? (import.meta.env.DEV ? window.__vectorBrainVault : undefined),
+    /** The account's plan, when it can be read here. */
+    plan: () =>
+      (platform.vectorAccount?.codium ?? (import.meta.env.DEV ? window.__vectorBrainPlan : undefined))?.().catch(
+        () => undefined,
+      ),
     /** Saves the owner's settings: what the engine kept shows at once, or what was there before when it refuses. */
     configure: async (change: Parameters<VectorClient["memory"]["settings"]["update"]>[0], done: string) => {
       const before = answered()

@@ -18,6 +18,7 @@ import type {
   MemoryWorkflowInsights,
 } from "@vectordevai/sdk/v2/client"
 import type { ReviewMemoryControl } from "@vectordevai/schema/review-memory"
+import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { VaultPlatform, VaultStatus } from "../../../src/context/platform"
 import { NOW, type Scenario } from "./base"
 import settingsScenario from "./settings"
@@ -71,7 +72,7 @@ const memory = (): { entry: MemoryEntry; evidence: MemoryEvidence[] }[] => [
     entry: entry({
       id: "m2v8k4q7x1",
       kind: "lesson",
-      text: "Run `bun typecheck` from the package folder, not the root",
+      text: "Run bun typecheck from the package folder, not the root",
       status: "proposed",
       hold: "suggested",
       days: 2,
@@ -82,7 +83,7 @@ const memory = (): { entry: MemoryEntry; evidence: MemoryEvidence[] }[] => [
     entry: entry({
       id: "m5t3n9w2c6",
       kind: "failure",
-      text: "Windows tests need `--timeout 30000`",
+      text: "Windows tests need --timeout 30000",
       status: "proposed",
       hold: "suggested",
       days: 5,
@@ -114,7 +115,7 @@ const memory = (): { entry: MemoryEntry; evidence: MemoryEvidence[] }[] => [
     entry: entry({
       id: "m1p6s8b3y5",
       kind: "decision",
-      text: "Release notes live in `docs/vector/release/`",
+      text: "Release notes live in docs/vector/release/",
       days: 3,
     }),
     evidence: [{ type: "user", createdAt: ago(3) }],
@@ -133,7 +134,7 @@ const memory = (): { entry: MemoryEntry; evidence: MemoryEvidence[] }[] => [
     evidence: [{ type: "user" as const, createdAt: ago(20 + index) }],
   })),
   ...[
-    { text: "Release notes live in `CHANGELOG.md`", supersededBy: "m1p6s8b3y5", date: "2026-10-28T12:00:00Z" },
+    { text: "Release notes live in CHANGELOG.md", supersededBy: "m1p6s8b3y5", date: "2026-10-28T12:00:00Z" },
     { text: "The old settings page keeps its own rows", date: "2026-10-19T12:00:00Z" },
     { text: "Ask before changing the theme files", date: "2026-10-12T12:00:00Z" },
     { text: "Use one worker for browser tests", date: "2026-10-04T12:00:00Z" },
@@ -405,7 +406,7 @@ const record = (
   ...more,
 })
 
-const suggested = { status: "quarantined", hold: "suggested", origin: "distilled" } as const
+const suggested = { status: "proposed", hold: "suggested", origin: "distilled" } as const
 const records = (): MemoryRecord[] => [
   record("r7c2k9m4x8q1d", "requirement", 3, "Usage display", "Show how much of the month’s Codium is used as a percentage.", {
     pinned: true,
@@ -492,6 +493,16 @@ const research = (): MemoryResearchDetail => ({
   guest: false,
 })
 
+const plan = {
+  signedIn: true,
+  enabled: true,
+  access: true,
+  plan: { id: "max", name: "Codium Max", renewsAt: NOW + 20 * DAY, cancelAtPeriodEnd: false },
+  empty: false,
+  low: false,
+  listed: ["brain"],
+} satisfies Partial<Record<keyof ModelPlanStatus.Status, unknown>>
+
 const vaultStatus = (options: Options): VaultStatus => ({
   secure: true,
   enabled: true,
@@ -575,6 +586,7 @@ async function desktop(page: Page, options: Options) {
       })
       Object.assign(window, {
         __vectorBrainVault: bridge,
+        __vectorBrainPlan: async () => input.plan,
         api: {
           localMemory: {
             read,
@@ -590,7 +602,7 @@ async function desktop(page: Page, options: Options) {
         },
       })
     },
-    { status: vaultStatus(options), empty: options.vault === "none" },
+    { plan, status: vaultStatus(options), empty: options.vault === "none" },
   )
 }
 
@@ -750,7 +762,7 @@ function engine(options: Options) {
     const found = state.documents.find((item) => item.id === id)
     if (!found) return missing
     if (action === "distill" && request.method === "GET")
-      return { body: { enabled: true, model: "vector-plan/vector/codium-auto", sections: 4, costKind: "plan" } }
+      return { body: { enabled: true, model: "Codium Auto", sections: 4, costKind: "codium" } }
     if (action === "distill") {
       const made = record("r1m7d4n9s3e6x", "constraint", 6, "Brain helpers", "Helpers stop for the month once their share is used.", suggested)
       state.records = [...state.records.filter((item) => item.id !== made.id), made]
@@ -761,7 +773,7 @@ function engine(options: Options) {
           records: [made],
           duplicate: 0,
           dropped: { invalid: 0, quote: 0, scan: 0 },
-          costKind: "plan",
+          costKind: "codium",
         },
       }
     }
@@ -991,11 +1003,11 @@ function engine(options: Options) {
           type: "ready",
           queued: 0,
           pending: 0,
-          maxTokens: 6_000,
+          maxTokens: 7_500,
           documents: state.documents.slice(0, 1).map((item) => ({
             id: item.id,
             title: item.title,
-            estimate: { enabled: true, model: "vector-plan/vector/codium-auto", sections: 4, input: 4_000, output: 800, costKind: "plan" },
+            estimate: { enabled: true, model: "Codium Auto", sections: 4, costKind: "codium" },
           })),
         },
       }

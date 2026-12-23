@@ -50,7 +50,7 @@ function Backup(props: { vault: VaultPlatform }) {
   const [busy, setBusy] = createSignal(false)
   const [asking, setAsking] = createSignal<"code" | "delete">()
   const [now, setNow] = createSignal(Date.now())
-  const [plan, { refetch }] = createResource(() => brain.platform.vectorAccount?.codium?.().catch(() => undefined))
+  const [plan, { refetch }] = createResource(() => brain.plan())
   const offer = () => vectorOffer(plan.latest)
   const listing = createMemo(() => {
     const found = versions()
