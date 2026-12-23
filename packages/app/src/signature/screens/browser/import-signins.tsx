@@ -5,8 +5,8 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { createEffect, createMemo, createSignal, For, Match, on, onMount, Show, Switch } from "solid-js"
-import { createStore, unwrap } from "solid-js/store"
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
+import { createStore } from "solid-js/store"
 import {
   importSigninsApi,
   type ChromeProfile,
@@ -24,6 +24,9 @@ const [imported, setImported] = createSignal<string[]>([])
 
 type Step = "pick" | "running" | "done" | "stopped"
 const nothing = {
+  open: false,
+  /** Settings is left while an import runs, or for one site with more to go: the dialog is there again, once. */
+  back: false,
   step: "pick" as Step,
   profiles: [] as ChromeProfile[],
   profile: "",
@@ -34,8 +37,8 @@ const nothing = {
   results: [] as ImportedSite[],
   problem: undefined as ImportSigninsProblem | undefined,
 }
-// Where the dialog was when "Open and sign in" left Settings with more sites to go. It is there again on the way back.
-const [unfinished, setUnfinished] = createSignal<typeof nothing>()
+// One for the window, not the page: an import goes on while Settings is left, and its result is there on the way back.
+const [store, setStore] = createStore({ ...nothing })
 
 /** Looks again which imported sites are still signed in, such as after Clear browsing data. */
 export async function refreshImported() {
@@ -47,11 +50,16 @@ export async function refreshImported() {
 export function ImportSignins() {
   const ctx = useFrameContext()
   const api = importSigninsApi()
-  const [open, setOpen] = createSignal(unfinished() !== undefined)
   const [asking, setAsking] = createSignal(false)
   let button: HTMLButtonElement | undefined
   let removeButton: HTMLButtonElement | undefined
-  onMount(() => void refreshImported())
+  onMount(() => {
+    void refreshImported()
+    setStore({ open: store.back, back: false })
+  })
+  onCleanup(() => {
+    if (store.open) setStore({ open: false, back: store.step === "running" })
+  })
 
   const names = () =>
     imported().length <= 3
@@ -86,7 +94,7 @@ export function ImportSignins() {
               <VxsButton
                 ref={(element: HTMLButtonElement) => (button = element)}
                 aria-describedby={row["aria-labelledby"]}
-                onClick={() => setOpen(true)}
+                onClick={() => setStore({ ...nothing, open: true })}
               >
                 {ctx.t("vxs.browser.import.open")}
               </VxsButton>
@@ -129,11 +137,11 @@ export function ImportSignins() {
               </SettingsNote>
             </Show>
           </Show>
-          <Show when={open()}>
+          <Show when={store.open}>
             <ImportDialog
               api={api()}
               onClose={() => {
-                setOpen(false)
+                setStore({ open: false })
                 void refreshImported()
                 button?.focus()
               }}
@@ -163,7 +171,6 @@ export function ImportSigninsLink() {
 
 function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
   const ctx = useFrameContext()
-  const [store, setStore] = createStore({ ...(unfinished() ?? nothing) })
   let body: HTMLElement | undefined
 
   const stop = (problem: ImportSigninsProblem) => setStore({ step: "stopped", problem })
@@ -191,7 +198,7 @@ function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
     setStore({ step: "done", results: reply.sites })
   }
   onMount(() => {
-    if (!unfinished()) void start()
+    if (store.profiles.length === 0) void start()
   })
   // The button that was pressed is gone in the next step: the focus goes to the step's own, or to the step itself.
   createEffect(
@@ -227,7 +234,11 @@ function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
     if (store.step === "pick") return ctx.t("vxs.browser.import")
     if (store.step === "running") return ctx.t("vxs.browser.import.running")
     if (store.step === "stopped")
-      return ctx.t(store.problem === "failed" ? "vxs.browser.import.unfinished" : "vxs.browser.import.stopped")
+      return ctx.t(
+        store.problem === "failed" && store.picked.length > 0
+          ? "vxs.browser.import.unfinished"
+          : "vxs.browser.import.stopped",
+      )
     if (count() === 0) return ctx.t("vxs.browser.import.done.none")
     if (count() === 1) return ctx.t("vxs.browser.import.done.one")
     return ctx.t("vxs.browser.import.done", { count: count() })
@@ -235,25 +246,26 @@ function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
   const description = () => {
     if (store.step === "pick") return ctx.t("vxs.browser.import.pick")
     if (store.step === "running") return ctx.t("vxs.browser.import.running.text")
+    if (store.step === "stopped" && store.problem === "failed" && store.picked.length === 0)
+      return ctx.t("vxs.browser.import.stopped.early")
     if (store.step === "stopped") return ctx.t(`vxs.browser.import.stopped.${store.problem ?? "failed"}`)
     return count() > 0 ? ctx.t("vxs.browser.import.done.text") : undefined
   }
   // While macOS asks, the dialog stays: what it asks about is here.
   const close = () => {
     if (store.step === "running") return
-    setUnfinished(undefined)
     props.onClose()
   }
   const signIn = (site: string) => {
     const session = lastSession()
     if (!session) return
-    const others = {
-      ...unwrap(store),
+    const more = failures().length > 1
+    props.onClose()
+    setStore({
+      back: more,
       picked: store.picked.filter((item) => item !== site),
       results: store.results.filter((item) => item.site !== site),
-    }
-    setUnfinished(failures().length > 1 ? others : undefined)
-    props.onClose()
+    })
     wantSite(site)
     ctx.navigate(session)
   }

@@ -214,7 +214,7 @@ test("a profile that cannot be read leaves the others to choose", async ({ page 
     unreadable: "Default",
   })
   await openDialog(page)
-  await expect(dialog(page).getByText("Vector could not read this version of Chrome's cookies.")).toBeVisible()
+  await expect(dialog(page).getByText("Vector cannot read cookies from this version of Chrome.")).toBeVisible()
   await dialog(page).getByRole("button", { name: "Chrome profile" }).click()
   await page.getByRole("menuitemradio", { name: "Work" }).click()
   await expect(dialog(page).getByRole("checkbox", { name: "linear.app" })).toBeVisible()
@@ -235,7 +235,7 @@ test("a site that did not work opens in the session's browser to sign in", async
   await answer(page)
   await expect(dialog(page).getByText("Imported 1 site")).toBeVisible()
   await expect(dialog(page).getByText("Sites that did not work")).toBeVisible()
-  await expect(dialog(page).getByText("Vector's browser did not take its cookies.")).toBeVisible()
+  await expect(dialog(page).getByText("Vector's browser did not accept this site's cookies.")).toBeVisible()
   await expect(dialog(page).getByRole("button", { name: "Open and sign in to github.com" })).toHaveCount(0)
   await dialog(page).getByRole("button", { name: "Open and sign in to vercel.com" }).click()
   await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
@@ -247,10 +247,43 @@ test("a site that did not work opens in the session's browser to sign in", async
 
   // Settings opens the list again with the sites that are left.
   await page.keyboard.press("F9")
-  await expect(dialog(page).getByText("Chrome no longer has a cookie for it.")).toBeVisible()
+  await expect(dialog(page).getByText("Chrome no longer has a cookie for this site.")).toBeVisible()
   await expect(dialog(page).getByText("vercel.com")).toHaveCount(0)
+  // Once: whoever leaves it for another place has seen it.
+  await page.goBack()
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+  await page.keyboard.press("F9")
+  await expect(page.getByRole("button", { name: "Import…" })).toBeVisible()
+  await expect(dialog(page)).toHaveCount(0)
+})
+
+test("an import goes on while Settings is left, and says how it went on the way back", async ({ page }) => {
+  await openSettings(page, {
+    results: [
+      { site: "github.com", ok: true },
+      { site: "vercel.com", ok: false, reason: "refused" },
+    ],
+  })
+  await openDialog(page)
+  await dialog(page).getByRole("checkbox", { name: "github.com" }).check()
+  await dialog(page).getByRole("checkbox", { name: "vercel.com" }).check()
+  await button(page, "Import").click()
+  await expect(dialog(page).getByText("If macOS asks to open “Chrome Safe Storage”")).toBeVisible()
+  await page.goBack()
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+  await page.keyboard.press("F9")
+  await expect(dialog(page).getByText("If macOS asks to open “Chrome Safe Storage”")).toBeVisible()
+  await page.goBack()
+  await answer(page)
+  await page.keyboard.press("F9")
+  await expect(dialog(page).getByText("Imported 1 site")).toBeVisible()
+  await expect(dialog(page).getByText("Vector's browser did not accept this site's cookies.")).toBeVisible()
   await button(page, "Done").click()
   await expect(dialog(page)).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Remove imported sign-ins" })).toBeVisible()
+  // The next one starts from the beginning.
+  await openDialog(page)
+  await expect(dialog(page).getByRole("checkbox", { name: "github.com" })).not.toBeChecked()
 })
 
 test("a refusal says nothing was imported, and offers to sign in or try again", async ({ page }) => {
@@ -271,7 +304,7 @@ test("a refusal says nothing was imported, and offers to sign in or try again", 
 test("no Chrome on this Mac", async ({ page }) => {
   await openSettings(page, { problem: { at: "profiles", reason: "missing" } })
   await openDialog(page)
-  await expect(dialog(page).getByText("Vector did not find what it needs from Chrome on this Mac.")).toBeVisible()
+  await expect(dialog(page).getByText("Vector did not find Chrome's sign-ins on this Mac.")).toBeVisible()
   await expect(button(page, "Try again")).toHaveCount(0)
   await button(page, "Done").click()
   await expect(dialog(page)).toHaveCount(0)

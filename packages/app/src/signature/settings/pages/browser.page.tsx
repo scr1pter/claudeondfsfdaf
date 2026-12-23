@@ -125,7 +125,11 @@ function Access() {
           </div>
           <span data-part="count">{list().length}</span>
         </div>
-        <div data-part="description">{ctx.t("vxs.settings.browser.sites.text")}</div>
+        <div data-part="description">
+          {ctx.t(
+            newSites(rules()) === "ask" ? "vxs.settings.browser.sites.text" : "vxs.settings.browser.sites.text.new",
+          )}
+        </div>
         <SettingsCard label={ctx.t("vxs.settings.browser.sites")}>
           <Show
             when={list().length > 0}

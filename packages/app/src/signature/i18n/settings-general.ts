@@ -114,6 +114,7 @@ export const settingsGeneral = {
   "vxs.settings.browser.custom": "Custom",
   "vxs.settings.browser.sites": "Sites",
   "vxs.settings.browser.sites.text": "Sites you have already decided on. Vector asks about any other site.",
+  "vxs.settings.browser.sites.text.new": "Sites with a choice of their own. “New sites” above covers any other site.",
   "vxs.settings.browser.sites.empty": "No sites yet.",
   "vxs.settings.browser.local": "Never asks",
   "vxs.settings.browser.site.access": "Access for {{host}}",
