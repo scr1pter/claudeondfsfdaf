@@ -31,6 +31,8 @@ export const sidebar = {
   "vxs.sidebar.more.agentDashboard": "Agent Dashboard",
   "vxs.sidebar.more.coordinatedRuns": "Coordinated runs",
   "vxs.sidebar.more.coordinatedRuns.running": "{{count}} running",
+  "vxs.sidebar.more.coordinatedRuns.agent": "1 agent",
+  "vxs.sidebar.more.coordinatedRuns.agents": "{{count}} agents",
   "vxs.sidebar.more.mcp": "MCP",
   "vxs.sidebar.more.plugins": "Plugins",
   "vxs.sidebar.more.connectedTools": "Connected tools",

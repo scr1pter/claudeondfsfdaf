@@ -14,9 +14,7 @@ import { slashRows } from "../../commands/slash-model"
 import { artifacts, artifactsLoading } from "../../data/artifacts"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
-import { settingsPages } from "../../registry/load.glob"
-import type { useSettingsAvailable } from "../../settings/nav"
-import { settingsRows } from "../../settings/search-index"
+import { shownSettingsPages, shownSettingsRows } from "../../settings/rows"
 import { rowState } from "../../sidebar/tree/model"
 import type { useTree } from "../../sidebar/tree/use-tree"
 import {
@@ -48,7 +46,6 @@ export function usePalette(input: {
   /** Something has been typed since it opened. */
   typed: () => boolean
   tree: () => ReturnType<typeof useTree> | undefined
-  available: () => ReturnType<typeof useSettingsAvailable> | undefined
 }) {
   const ctx = useFrameContext()
   const command = useCommand()
@@ -60,8 +57,7 @@ export function usePalette(input: {
   const commands = createMemo(() => {
     const options = command.options.filter((option) => !option.disabled)
     return commandRows(
-      composerActions()?.rows() ??
-        slashRows({ entries: slashCatalogue, options, engine: [], notes: {}, t: ctx.t }),
+      composerActions()?.rows() ?? slashRows({ entries: slashCatalogue, options, engine: [], notes: {}, t: ctx.t }),
       options.filter((option) => !option.hidden),
     )
   })
@@ -178,7 +174,11 @@ export function usePalette(input: {
       rows: () => (all() ? findCommands(commands(), text(), ctx.t("vxs.commands.group.computer")) : []),
     },
     { id: "files", label: "vxs.palette.group.files", rows: () => paths().map(fileRow) },
-    { id: "sessions", label: "vxs.palette.group.sessions", rows: () => (all() ? findSessions(sessions(), text()) : []) },
+    {
+      id: "sessions",
+      label: "vxs.palette.group.sessions",
+      rows: () => (all() ? findSessions(sessions(), text()) : []),
+    },
     {
       id: "artifacts",
       label: "vxs.palette.group.artifacts",
@@ -187,16 +187,7 @@ export function usePalette(input: {
     {
       id: "settings",
       label: "vxs.palette.group.settings",
-      rows: () =>
-        all()
-          ? findSettings(
-              // Until its page is built a row opens today's dialog, which has the same pages.
-              settingsRows(settingsPages.list(), { shown: (id) => input.available()?.(id) ?? false, unbuilt: true }),
-              settingsPages.list(),
-              text(),
-              ctx.t,
-            )
-          : [],
+      rows: () => (all() ? findSettings(shownSettingsRows(ctx), shownSettingsPages(ctx), text(), ctx.t) : []),
     },
   ]
   const kept = list.map((group) => ({
