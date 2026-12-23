@@ -573,6 +573,9 @@ import type {
   PtyCreateData,
   PtyCreateErrors,
   PtyCreateResponses,
+  PtyFailureData,
+  PtyFailureErrors,
+  PtyFailureResponses,
   PtyGetData,
   PtyGetErrors,
   PtyGetResponses,
@@ -882,6 +885,9 @@ import type {
   V2PtyCreateData,
   V2PtyCreateErrors,
   V2PtyCreateResponses,
+  V2PtyFailureData,
+  V2PtyFailureErrors,
+  V2PtyFailureResponses,
   V2PtyGetData,
   V2PtyGetErrors,
   V2PtyGetResponses,
@@ -4225,6 +4231,18 @@ export class Pty extends HeyApiClient {
   }
 
   /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(options: Options<PtyFailureData, ThrowOnError>) {
+    return (options.client ?? this.client).get<PtyFailureResponses, PtyFailureErrors, ThrowOnError>({
+      url: "/pty/{id}/failure",
+      ...options,
+    })
+  }
+
+  /**
    * Create PTY WebSocket token
    *
    * Create a short-lived ticket for opening a PTY WebSocket connection.
@@ -6289,7 +6307,7 @@ export class Pty2 extends HeyApiClient {
   /**
    * Update PTY session
    *
-   * Update the title or viewport size of one PTY session.
+   * Update the title or viewport size of one PTY session, or dismiss its failed command.
    */
   public update<ThrowOnError extends boolean = false>(options: Options<V2PtyUpdateData, ThrowOnError>) {
     return (options.client ?? this.client).put<V2PtyUpdateResponses, V2PtyUpdateErrors, ThrowOnError>({
@@ -6299,6 +6317,18 @@ export class Pty2 extends HeyApiClient {
         "Content-Type": "application/json",
         ...options.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(options: Options<V2PtyFailureData, ThrowOnError>) {
+    return (options.client ?? this.client).get<V2PtyFailureResponses, V2PtyFailureErrors, ThrowOnError>({
+      url: "/api/pty/{ptyID}/failure",
+      ...options,
     })
   }
 

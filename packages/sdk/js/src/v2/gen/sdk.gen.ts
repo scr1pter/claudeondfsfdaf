@@ -431,6 +431,8 @@ import type {
   PtyConnectTokenResponses,
   PtyCreateErrors,
   PtyCreateResponses,
+  PtyFailureErrors,
+  PtyFailureResponses,
   PtyGetErrors,
   PtyGetResponses,
   PtyListErrors,
@@ -658,6 +660,8 @@ import type {
   V2PtyConnectTokenResponses,
   V2PtyCreateErrors,
   V2PtyCreateResponses,
+  V2PtyFailureErrors,
+  V2PtyFailureResponses,
   V2PtyGetErrors,
   V2PtyGetResponses,
   V2PtyListErrors,
@@ -8091,6 +8095,7 @@ export class Pty extends HeyApiClient {
         rows: number
         cols: number
       }
+      dismissedFailure?: number
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -8104,6 +8109,7 @@ export class Pty extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "title" },
             { in: "body", key: "size" },
+            { in: "body", key: "dismissedFailure" },
           ],
         },
       ],
@@ -8117,6 +8123,38 @@ export class Pty extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(
+    parameters: {
+      ptyID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "ptyID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<PtyFailureResponses, PtyFailureErrors, ThrowOnError>({
+      url: "/pty/{ptyID}/failure",
+      ...options,
+      ...params,
     })
   }
 
@@ -13055,7 +13093,7 @@ export class Pty2 extends HeyApiClient {
   /**
    * Update PTY session
    *
-   * Update the title or viewport size of one PTY session.
+   * Update the title or viewport size of one PTY session, or dismiss its failed command.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -13069,6 +13107,7 @@ export class Pty2 extends HeyApiClient {
         rows: number
         cols: number
       }
+      dismissedFailure?: number
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -13081,6 +13120,7 @@ export class Pty2 extends HeyApiClient {
             { in: "query", key: "location" },
             { in: "body", key: "title" },
             { in: "body", key: "size" },
+            { in: "body", key: "dismissedFailure" },
           ],
         },
       ],
@@ -13094,6 +13134,39 @@ export class Pty2 extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(
+    parameters: {
+      ptyID: string
+      location?: {
+        directory?: string
+        workspace?: string
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "ptyID" },
+            { in: "query", key: "location" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<V2PtyFailureResponses, V2PtyFailureErrors, ThrowOnError>({
+      url: "/api/pty/{ptyID}/failure",
+      ...options,
+      ...params,
     })
   }
 
