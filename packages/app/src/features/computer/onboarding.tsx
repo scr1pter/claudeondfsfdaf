@@ -9,6 +9,7 @@ import { useLanguage } from "@/context/language"
 import { ComputerOnboarding } from "./onboarding-model"
 import { createComputerOnboarding } from "./onboarding-controller"
 import { ComputerInputSetup } from "./input-setup"
+import { openComputerShortcut } from "./open-setup"
 
 export type ComputerOnboardingOptions = {
   computer: Computer.ComputerPlatform
@@ -38,7 +39,8 @@ function ComputerOnboardingDialog(
   const platform = () => props.controller.platform(store.state)
   const blocked = () => props.controller.blocked(store.state)
   const ready = () => props.controller.ready(store.state)
-  const retryable = () => blocked() === "computer.availability.elevationUnchecked"
+  const retryable = () =>
+    blocked() === "computer.availability.elevationUnchecked" || blocked() === "computer.onboarding.helperFailed"
   const busy = () => store.state.loading || store.state.saving || store.finishing
   const step = createMemo(
     () =>
@@ -125,7 +127,7 @@ function ComputerOnboardingDialog(
                     <Show when={row.status}>{(status) => <span role="status">{t(statusKeys[status()])}</span>}</Show>
                   </div>
                   <Show when={row.description}>{(description) => <p>{t(description())}</p>}</Show>
-                  <Show when={row.open || row.reset}>
+                  <Show when={row.open || row.reset || row.settings}>
                     <div class="flex flex-wrap gap-2">
                       <Show when={row.open}>
                         {(id) => (
@@ -141,6 +143,11 @@ function ComputerOnboardingDialog(
                             )}
                           </Button>
                         )}
+                      </Show>
+                      <Show when={row.settings}>
+                        <Button variant="secondary" disabled={busy()} onClick={() => void openComputerShortcut(dialog)}>
+                          {t("computer.action.changeShortcut")}
+                        </Button>
                       </Show>
                       <Show when={row.reset && store.state.permissions?.canReset}>
                         <Button

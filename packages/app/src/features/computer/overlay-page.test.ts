@@ -270,6 +270,9 @@ describe("views", () => {
     const actions = (patch: Partial<Computer.ComputerState>) =>
       ComputerOverlayPage.bannerView(state(patch))!.buttons.map((button) => button.action)
     expect(actions({ phase: "paused", pause: "away" })).toEqual(["resume", "stop"])
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "stop_shortcut" }))!.line).toBe(
+      "Stopped — another app may be using the Stop shortcut",
+    )
     expect(actions({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual(["check-input", "stop"])
     expect(actions({ phase: "asking", ask: ask("check_in") })).toEqual(["keep-going", "stop"])
     expect(actions({ phase: "paused", pause: "pointer", ask: ask("pointer") })).toEqual([

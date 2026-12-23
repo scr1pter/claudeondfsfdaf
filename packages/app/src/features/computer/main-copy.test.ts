@@ -31,6 +31,11 @@ const samples = [
     () => ComputerMainCopy.notificationFinished({ count: 23, app: "Numbers and Calculator" }),
     `${Hands.NAME} finished. 23 actions in Numbers and Calculator.`,
   ],
+  [
+    "notificationShortcut",
+    () => ComputerMainCopy.notificationShortcut(),
+    `${Hands.NAME} stopped. Another app may be using the Stop shortcut. Click to choose another.`,
+  ],
   ["notificationStopped", () => ComputerMainCopy.notificationStopped(), `${Hands.NAME} stopped.`],
   [
     "notificationFailed",

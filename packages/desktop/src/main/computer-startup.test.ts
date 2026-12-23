@@ -550,6 +550,44 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     }
   }
 
+  test("a Stop shortcut that another app holds is said during setup, and enabling is refused until it is free", async () => {
+    const shortcut = { taken: true, held: new Set<string>(), tried: 0 }
+    const f = setup({
+      prefs: { enabled: false },
+      shortcuts: {
+        register(chord) {
+          shortcut.tried++
+          if (shortcut.taken) return false
+          shortcut.held.add(chord)
+          return true
+        },
+        isRegistered: (chord) => shortcut.held.has(chord),
+        unregister: (chord) => void shortcut.held.delete(chord),
+      },
+    })
+    const runtime = await f.start()
+    // Nothing is tried before consent.
+    expect((await runtime.service.permissions()).stopShortcut).toBeUndefined()
+    expect(shortcut.tried).toBe(0)
+    await runtime.service.setPrefs({ consentedAt: 1 })
+    expect((await runtime.service.permissions()).stopShortcut).toBe("taken")
+    await runtime.service.inputSetup!("start")
+    f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+    await expect(runtime.service.setPrefs({ enabled: true })).rejects.toThrow("shortcut")
+    expect(runtime.service.prefs().prefs.enabled).toBe(false)
+    shortcut.taken = false
+    expect((await runtime.service.permissions()).stopShortcut).toBe("ok")
+    const tried = shortcut.tried
+    expect((await runtime.service.recheck()).stopShortcut).toBe("ok")
+    expect(shortcut.tried).toBe(tried)
+    await runtime.service.setPrefs({ enabled: true })
+    expect(shortcut.held.size).toBe(0)
+    shortcut.taken = true
+    const before = runtime.service.prefs().prefs.stopChord
+    await expect(runtime.service.setPrefs({ stopChord: "Control+Alt+K" })).rejects.toThrow("shortcut")
+    expect(runtime.service.prefs().prefs.stopChord).toBe(before)
+  })
+
   test("a lost mouse and keyboard check is offered by name, opens in Vector and never resumes by itself", async () => {
     const asked: Computer.SetupRequest[] = []
     await holding({ setup: (request) => asked.push(request) > 0 }, async (f) => {

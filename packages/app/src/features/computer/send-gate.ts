@@ -26,17 +26,17 @@ export type Readiness = {
   ready: boolean
   /** The fixed sentence for what stops Hands; absent when only setup or enabling is missing. */
   blocked?: ComputerOnboarding.BlockedKey
-  /** Windows, set up and on: only the mouse and keyboard check has to be done again. */
-  inputOnly?: true
+  /** Set up and on: the one thing that has to be done again, the mouse and keyboard check or the Stop shortcut. */
+  only?: "input" | "shortcut"
   policy?: Computer.ComputerPolicy
 }
 
-/** What a refusal opens: the whole setup, or only the mouse and keyboard check. */
-export type SetupTarget = "setup" | "input"
+/** What a refusal opens: the whole setup, only the mouse and keyboard check, or the Stop shortcut's setting. */
+export type SetupTarget = "setup" | "input" | "shortcut"
 
 /**
  * A computer-marked message the destination cannot carry. `setup` refusals can be fixed in onboarding, and `input`
- * ones by the mouse and keyboard check alone; `engine`
+ * ones by the mouse and keyboard check alone, and `shortcut` ones in Settings; `engine`
  * refusals come from the engine that would receive the message; `local` ones need no more than their sentence.
  */
 export class Refusal extends Error {
@@ -49,12 +49,20 @@ export class Refusal extends Error {
   }
 }
 
-// Blockers onboarding itself can clear: a failed check can be retried there, and it opens Windows' capture setting.
+// Blockers onboarding itself can clear or try again: a failed check, a helper that did not start, Windows' capture
+// setting and the Stop shortcut, which it opens.
 const SETUP = new Set<RefusalKey>([
   "computer.onboarding.checkFailed",
   "computer.availability.elevationUnchecked",
   "computer.onboarding.windows.captureBlocked",
   "computer.inputSetup.required",
+  "computer.onboarding.helperFailed",
+  "computer.stopShortcut.taken",
+])
+
+const ONLY = new Map<RefusalKey, "input" | "shortcut">([
+  ["computer.inputSetup.required", "input"],
+  ["computer.stopShortcut.taken", "shortcut"],
 ])
 
 /** How long a readiness read or the engine's capability answer may take before the send fails closed. */
@@ -119,11 +127,7 @@ export async function readiness(
     return {
       ready: false,
       blocked,
-      ...(blocked === "computer.inputSetup.required" &&
-      enabled &&
-      ComputerOnboarding.consented(settings.prefs.consentedAt)
-        ? { inputOnly: true as const }
-        : {}),
+      ...(enabled && ComputerOnboarding.consented(settings.prefs.consentedAt) ? { only: ONLY.get(blocked) } : {}),
       policy: settings.policy,
     }
   return {
@@ -162,7 +166,7 @@ export async function check(input: {
   if (!local.ready)
     return new Refusal(
       local.blocked ?? "computer.mention.setupFirst",
-      local.inputOnly ? "input" : needsSetup(local) ? "setup" : "local",
+      local.only ?? (needsSetup(local) ? "setup" : "local"),
     )
   const key = await engine(input.client)
   if (key) return new Refusal(key, "engine")
@@ -170,7 +174,8 @@ export async function check(input: {
 
 /**
  * Whether onboarding can make Hands ready: it is not set up, enabled or granted yet, a check failed, or Windows blocks
- * capture. Anything else (company off, administrator, macOS version, helper failure, no desktop) only has its sentence.
+ * capture, its helper did not start or another app has the Stop shortcut. Anything else (company off, administrator,
+ * macOS version, no desktop) only has its sentence.
  */
 export function needsSetup(readiness: Readiness) {
   return !readiness.ready && (!readiness.blocked || SETUP.has(readiness.blocked))

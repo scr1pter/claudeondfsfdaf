@@ -813,7 +813,7 @@ export const ComputerState = Schema.Struct({
    * What the person has to do first. `helper_restart`: Resume starts a fresh helper. `input_check` (Windows): the
    * mouse and keyboard check has to pass before Resume.
    */
-  problem: optional(Schema.Literals(["helper_restart", "input_check"])),
+  problem: optional(Schema.Literals(["helper_restart", "input_check", "stop_shortcut"])),
   ask: optional(
     Schema.Struct({
       requestID: RequestID,
@@ -2017,6 +2017,8 @@ export type PermissionsView = {
   adhoc: boolean
   helperStart: "ok" | "failed"
   vectorHoldsGrant: { screen: boolean; accessibility: boolean }
+  /** Whether the Stop shortcut could be registered when setup last tried it. Absent before consent or during a run. */
+  stopShortcut?: "ok" | "taken"
   windows?: {
     captureBlocked: boolean
     elevated: boolean
@@ -2092,7 +2094,9 @@ export const OVERLAY_CHANNELS = Object.freeze(["computer-overlay-act", "computer
 
 /** `window.api.computer`, exposed as `platform.computer`. */
 /** What main asks Vector's own window to open, from a banner button or a notification. */
-export const SetupRequest = Schema.Literals(["check-input"]).annotate({ identifier: "Computer.SetupRequest" })
+export const SetupRequest = Schema.Literals(["check-input", "stop-shortcut"]).annotate({
+  identifier: "Computer.SetupRequest",
+})
 export type SetupRequest = typeof SetupRequest.Type
 
 export interface ComputerPlatform {

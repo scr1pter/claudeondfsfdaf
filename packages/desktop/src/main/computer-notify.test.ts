@@ -36,18 +36,36 @@ function fixture(options: { enabled?: boolean; focused?: boolean } = {}) {
   const shown: (ComputerNotification & { click(): void })[] = []
   const opened: ComputerNotifyTarget[] = []
   const fronts: number[] = []
+  const setups: Computer.SetupRequest[] = []
   const notify = createComputerNotify({
     show: (message, onClick) => shown.push({ ...message, click: onClick }),
     enabled: () => flags.enabled,
     focused: () => flags.focused,
     open: (target) => opened.push(target),
+    setup: (request) => setups.push(request),
     front: () => fronts.push(clock.now),
     now: () => clock.now,
   })
-  return { notify, clock, flags, shown, opened, fronts, bodies: () => shown.map((item) => item.body) }
+  return { notify, clock, flags, shown, opened, fronts, setups, bodies: () => shown.map((item) => item.body) }
 }
 
 describe("computer notifications (INV-T6)", () => {
+  test("a run without its Stop shortcut says so, and a click opens that setting instead of the conversation", () => {
+    const f = fixture()
+    f.notify.state(working())
+    f.notify.state({ ...idle, phase: "stopped", problem: "stop_shortcut" })
+    expect(f.bodies().at(-1)).toBe(
+      "Computer use stopped. Another app may be using the Stop shortcut. Click to choose another.".replace(
+        "Computer use",
+        Hands.NAME,
+      ),
+    )
+    f.shown.at(-1)!.click()
+    expect(f.setups).toEqual(["stop-shortcut"])
+    expect(f.opened).toEqual([])
+    expect(f.fronts).toEqual([])
+  })
+
   test("the start notification is throttled to one per conversation per 5 minutes", () => {
     const f = fixture()
     f.notify.state(working(A))

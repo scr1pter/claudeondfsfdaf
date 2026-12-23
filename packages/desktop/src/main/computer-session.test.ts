@@ -733,6 +733,20 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.session.state().queue).toEqual([])
   })
 
+  test("a run that ends without its Stop shortcut keeps the reason until the ended state is cleared", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    await fake.session.stop("stopped", "stop_shortcut")
+    expect(fake.session.state()).toMatchObject({ phase: "stopped", problem: "stop_shortcut" })
+    expect(fake.session.state().holder).toBeUndefined()
+    fake.time.advance(2000)
+    fake.time.advance(Computer.LIMITS.overlayFadeMs)
+    expect(fake.session.state().problem).toBeUndefined()
+    await fake.acquire()
+    await fake.session.stop()
+    expect(fake.session.state().problem).toBeUndefined()
+  })
+
   test("stop-session fails one queued call while another waits and the holder keeps working", async () => {
     const fake = fixture()
     const scope = await fake.acquire()

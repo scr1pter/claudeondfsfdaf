@@ -826,8 +826,20 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     controller,
     backend,
     shortcuts: deps.shortcuts,
-    onUnavailable: (reason) => deps.warn("Computer stop shortcut unavailable", reason),
+    onUnavailable(reason) {
+      shortcut.ok = undefined
+      deps.warn("Computer stop shortcut unavailable", reason)
+    },
   })
+  // Setup tries the shortcut once after consent, again while it is taken, and whenever another one is chosen.
+  const shortcut: { ok?: string } = {}
+  function stopShortcut(prefs: Computer.ComputerPrefs) {
+    if (!prefs.consentedAt) return
+    if (shortcut.ok === prefs.stopChord) return "ok"
+    const result = takeover.testShortcut(prefs.stopChord)
+    shortcut.ok = result === "ok" ? prefs.stopChord : undefined
+    return result
+  }
   takeovers.current = takeover
 
   const notify = createComputerNotify({
@@ -835,6 +847,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     enabled: () => settings.get().prefs.notify,
     focused: () => deps.focused(),
     open: (target) => deps.open(target),
+    setup: (request) => void deps.setup?.(request),
     front: () => deps.front(),
   })
   const mirror = createAskMirror({ controller, holder: (lease) => leases.get(lease) })
@@ -945,7 +958,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
         ? windowsInputReady(view)
         : view.rows.length === 2 && view.rows.every((row) => row.status === "granted"))
     if (!granted && controller.state().holder) void controller.pause("helper").catch(() => {})
-    return view
+    const stop = stopShortcut(settings!.get().prefs)
+    return stop ? { ...view, stopShortcut: stop } : view
   }
 
   async function availabilityNow(): Promise<{
@@ -1168,6 +1182,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       const checked = checkedPatch(patch, previous, platform)
       if (platform === "win32" && checked.enabled === true && !windowsInputReady(await permissions.list()))
         throw new ComputerError("unavailable", `Calibrate input detection before enabling ${Hands.NAME}.`)
+      const next = { ...previous.prefs, ...checked }
+      if ((checked.enabled === true || checked.stopChord !== undefined) && stopShortcut(next) === "taken")
+        throw new ComputerError("unavailable", "Another app may be using that Stop shortcut. Choose another.")
       if (checked.enabled === false) await controller.stop()
       const saved = await settings.setPrefs(checked)
       alive()

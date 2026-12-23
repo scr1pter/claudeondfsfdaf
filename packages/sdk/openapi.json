@@ -52435,6 +52435,10 @@
             "type": "string",
             "maxLength": 256
           },
+          "problem": {
+            "type": "string",
+            "enum": ["helper_restart", "input_check", "stop_shortcut"]
+          },
           "ask": {
             "type": "object",
             "properties": {

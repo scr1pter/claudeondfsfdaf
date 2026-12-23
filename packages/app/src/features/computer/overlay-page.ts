@@ -140,7 +140,7 @@ export function bannerView(state: Computer.ComputerState): BannerMessage | undef
     return {
       type: "banner",
       tone: "end",
-      line: ComputerMainCopy.bannerEnd({ reason: state.phase }),
+      line: ComputerMainCopy.bannerEnd({ reason: state.phase, problem: state.problem }),
       key: "",
       waiting: "",
       buttons: [],

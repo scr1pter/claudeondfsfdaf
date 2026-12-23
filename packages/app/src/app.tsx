@@ -42,6 +42,8 @@ import { ServerSyncProvider } from "@/context/server-sync"
 import { GlobalProvider, useGlobal } from "@/context/global"
 import { HighlightsProvider } from "@/context/highlights"
 import { LanguageProvider, type Locale, useLanguage } from "@/context/language"
+import { showToast } from "@/utils/toast"
+import { Hands } from "@vectordevai/schema/hands"
 import { LayoutProvider } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { NotificationProvider } from "@/context/notification"
@@ -65,7 +67,8 @@ import { LaunchAttach, LaunchReadyProbe, LaunchSettingsMirror } from "@/features
 import { LaunchYield, yieldLaunchScreen } from "@/features/launch/launch-yield"
 import { EngineStoppedGate } from "@/components/engine-stopped"
 import { createComputerMotionMirror } from "@/features/computer/motion-mirror"
-import { openComputerInputCheck } from "@/features/computer/open-setup"
+import { openComputerInputCheck, openComputerShortcut } from "@/features/computer/open-setup"
+import { listenForSetup } from "@/features/computer/setup-requests"
 import { useCheckServerHealth } from "./utils/server-health"
 import { afterFirstRun } from "./utils/desktop-local"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
@@ -625,14 +628,24 @@ function ComputerMotionMirror() {
   return null
 }
 
-// A banner button of a paused run opens its fix in Vector's own window; the run waits there for the person.
+// A banner button or a notification opens its fix in Vector's own window; a run it belongs to waits for the person.
 function ComputerSetupRequests() {
   const computer = usePlatform().computer
-  if (!computer?.supported || !computer.onSetupRequest) return null
+  if (!computer?.supported) return null
   const dialog = useDialog()
+  const language = useLanguage()
+  const openShortcut = () => void openComputerShortcut(dialog)
   onCleanup(
-    computer.onSetupRequest((request) => {
-      if (request === "check-input") void openComputerInputCheck(dialog, computer)
+    listenForSetup(computer, {
+      checkInput: () => void openComputerInputCheck(dialog, computer),
+      openShortcut,
+      shortcutTaken: () =>
+        showToast({
+          title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
+          description: language.t("computer.stopShortcut.taken"),
+          persistent: true,
+          actions: [{ label: language.t("computer.action.changeShortcut"), onClick: openShortcut }],
+        }),
     }),
   )
   return null

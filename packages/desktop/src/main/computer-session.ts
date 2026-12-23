@@ -913,7 +913,8 @@ export function createComputerSession(input: {
     await beforeStep(run.scope)
   }
 
-  function stop(reason: "stopped" | "timeout" = "stopped") {
+  /** `problem` says why a run ended that nobody stopped; it is shown until the ended state is cleared. */
+  function stop(reason: "stopped" | "timeout" = "stopped", problem?: "stop_shortcut") {
     const run = state.run
     rejectQueue()
     if (!run) return Promise.resolve()
@@ -935,7 +936,7 @@ export function createComputerSession(input: {
       pause: undefined,
       ask: undefined,
       secureInputHolder: undefined,
-      problem: undefined,
+      problem,
       step: undefined,
       escStops: false,
     }

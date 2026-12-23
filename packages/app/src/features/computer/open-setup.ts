@@ -1,3 +1,4 @@
+import { createComponent } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import type { useDialog } from "@vectordevai/ui/context/dialog"
 import type { ComputerSendGate } from "./send-gate"
@@ -18,9 +19,16 @@ export async function openComputerSetup(
     showComputerInputCheck(dialog, computer, "send")
     return
   }
+  if (options.target === "shortcut") return openComputerShortcut(dialog)
   const { showComputerOnboarding } = await import("./onboarding")
   if (options.active && !options.active()) return
   showComputerOnboarding(dialog, { computer, onFinished: options.onFinished })
+}
+
+/** Settings at Hands, where the Stop shortcut is changed. */
+export async function openComputerShortcut(dialog: ReturnType<typeof useDialog>) {
+  const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+  dialog.show(() => createComponent(DialogSettings, { section: "computer" }))
 }
 
 /** The paused run's own check: afterwards the person still presses Resume. */

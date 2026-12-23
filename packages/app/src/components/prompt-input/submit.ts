@@ -686,6 +686,7 @@ type RefusalCopy =
   | "computer.action.switchModel"
   | "computer.action.checkInput"
   | "computer.inputCheck.needed"
+  | "computer.action.changeShortcut"
 
 /**
  * Tells the user why a computer-marked message stayed in the composer: the setup toast with [Set up] when onboarding
@@ -704,6 +705,13 @@ export function showComputerRefusal(
       title: t("computer.inputCheck.needed", params),
       ...(openSetup
         ? { actions: [{ label: t("computer.action.checkInput", params), onClick: () => openSetup("input") }] }
+        : {}),
+    })
+  if (refusal.kind === "shortcut")
+    return showToast({
+      title: t(refusal.key, params),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.changeShortcut", params), onClick: () => openSetup("shortcut") }] }
         : {}),
     })
   if (refusal.kind === "setup")

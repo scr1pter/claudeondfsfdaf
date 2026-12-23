@@ -199,10 +199,6 @@ describe("computer send gate: local readiness", () => {
         "computer.availability.macos",
       ],
       [
-        platform({ ...ready, status: { available: false, reason: "helper_missing" } }).computer,
-        "computer.onboarding.helperFailed",
-      ],
-      [
         platform({
           prefs: { enabled: true, consentedAt: 1 },
           state: { backend: "local-windows" },
@@ -260,7 +256,7 @@ describe("computer send gate: local readiness", () => {
     }
     const script = { prefs: { enabled: true, consentedAt: 1 }, state: { backend: "local-windows" as const } }
     // The desktop's status has not caught up with what the probe found, so only the permission view reports it.
-    const cases: [FakeComputerScript, ComputerSendGate.RefusalKey, "setup" | "local"][] = [
+    const cases: [FakeComputerScript, ComputerSendGate.RefusalKey, "setup" | "shortcut" | "local"][] = [
       [
         { ...script, permissions: { ...windows, windows: { captureBlocked: false, elevated: true } } },
         "computer.availability.elevated",
@@ -271,13 +267,19 @@ describe("computer send gate: local readiness", () => {
         "computer.onboarding.windows.captureBlocked",
         "setup",
       ],
-      [{ ...script, permissions: { ...windows, helperStart: "failed" } }, "computer.onboarding.helperFailed", "local"],
-      [{ ...ready, permissions: { ...granted, helperStart: "failed" } }, "computer.onboarding.helperFailed", "local"],
+      [{ ...script, permissions: { ...windows, helperStart: "failed" } }, "computer.onboarding.helperFailed", "setup"],
+      [{ ...ready, permissions: { ...granted, helperStart: "failed" } }, "computer.onboarding.helperFailed", "setup"],
       // Never set up as well: the probe's sentence still comes first, as the same status reason's would.
       [
         { prefs: { enabled: false }, permissions: { ...granted, helperStart: "failed" } },
         "computer.onboarding.helperFailed",
-        "local",
+        "setup",
+      ],
+      [{ ...ready, permissions: { ...granted, stopShortcut: "taken" } }, "computer.stopShortcut.taken", "shortcut"],
+      [
+        { prefs: { enabled: false }, permissions: { ...granted, stopShortcut: "taken" } },
+        "computer.stopShortcut.taken",
+        "setup",
       ],
     ]
     for (const [setup, key, kind] of cases) {
@@ -311,6 +313,16 @@ describe("computer send gate: local readiness", () => {
     expect(await check({ enabled: true })).toMatchObject({ key, kind: "setup" })
   })
 
+  test("a helper that is missing by status alone offers setup too, where it can be tried again", async () => {
+    expect(
+      await ComputerSendGate.check({
+        prompt: pill,
+        computer: platform({ ...ready, status: { available: false, reason: "helper_missing" } }).computer,
+        client: capable().client,
+      }),
+    ).toMatchObject({ key: "computer.onboarding.helperFailed", kind: "setup" })
+  })
+
   test("only what onboarding can fix needs setup", () => {
     expect(ComputerSendGate.needsSetup({ ready: true })).toBe(false)
     expect(ComputerSendGate.needsSetup({ ready: false })).toBe(true)
@@ -318,6 +330,8 @@ describe("computer send gate: local readiness", () => {
       "computer.availability.elevationUnchecked",
       "computer.onboarding.checkFailed",
       "computer.onboarding.windows.captureBlocked",
+      "computer.onboarding.helperFailed",
+      "computer.stopShortcut.taken",
     ] as const)
       expect(ComputerSendGate.needsSetup({ ready: false, blocked })).toBe(true)
     for (const blocked of [
@@ -327,7 +341,6 @@ describe("computer send gate: local readiness", () => {
       "computer.availability.macos",
       "computer.availability.desktop",
       "computer.status.linux",
-      "computer.onboarding.helperFailed",
     ] as const)
       expect(ComputerSendGate.needsSetup({ ready: false, blocked })).toBe(false)
   })
