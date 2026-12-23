@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { execFile, type ExecFileException } from "node:child_process"
 import { delimiter, isAbsolute } from "node:path"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
@@ -26,6 +26,8 @@ export type GitOptions = {
   maxBuffer?: number
   input?: string
   signal?: AbortSignal
+  /** The git to start, where the caller has found one outside every folder an agent may write (stillOutside). */
+  file?: string
 }
 
 export type GitResult = {
@@ -34,27 +36,45 @@ export type GitResult = {
   failed: boolean
   // Null when git never started, was stopped, or printed more than fits.
   code: number | null
-  error?: Error
+  error?: ExecFileException
 }
 
 /**
  * How to start a git command in `cwd`: the git, or undefined where there is none outside the repository, with its
- * arguments and environment. Throws GitGuard.Refused where it may not start.
+ * arguments and environment. Or why it may not start (`refused`), in words for the person. For a caller that starts git
+ * itself; every other one uses execGit.
  */
-export function gitCommand(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = untrustedChildEnvironment()) {
-  // An agent that may write here may leave a program for a git that Vector starts in another project later.
-  OpenFolders.add(cwd)
+export function gitCommand(
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv = untrustedChildEnvironment(),
+  file?: string,
+) {
   const guarded = GitGuard.start(args, cwd, env)
-  if (guarded.refused !== undefined) throw new GitGuard.Refused(guarded.refused)
-  return { file: UntrustedGit.outside(cwd, env), args: guarded.args, env: guarded.env }
+  if (guarded.refused !== undefined) return { refused: guarded.refused }
+  // An agent that may write here may leave a program for a git that Vector starts in another project later.
+  if (file === undefined) OpenFolders.add(cwd)
+  return {
+    refused: undefined,
+    file: file ?? UntrustedGit.outside(cwd, env),
+    args: guarded.args,
+    env: guarded.env,
+  }
 }
 
 /** Runs a git command and says how it went, whatever git answers. Rejects only with GitGuard.Refused. */
 export function execGit(args: readonly string[], options: GitOptions) {
-  return new Promise<GitResult>((resolve) => {
-    const command = gitCommand(args, options.cwd, options.env)
+  return new Promise<GitResult>((resolve, reject) => {
+    const command = gitCommand(args, options.cwd, options.env, options.file)
+    if (command.refused !== undefined) return reject(new GitGuard.Refused(command.refused))
     if (!command.file)
-      return resolve({ stdout: "", stderr: GIT_MISSING, failed: true, code: null, error: new Error(GIT_MISSING) })
+      return resolve({
+        stdout: "",
+        stderr: GIT_MISSING,
+        failed: true,
+        code: null,
+        error: Object.assign(new Error(GIT_MISSING), { code: "ENOENT" }),
+      })
     const child = execFile(
       command.file,
       command.args,
@@ -64,6 +84,7 @@ export function execGit(args: readonly string[], options: GitOptions) {
         timeout: options.timeoutMs,
         maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
         signal: options.signal,
+        windowsHide: true,
       },
       (error, stdout, stderr) =>
         resolve({
@@ -119,6 +140,7 @@ export function commitStaged(message: string) {
  */
 export function gitEnvironment(cwd: string, env: NodeJS.ProcessEnv): Record<string, string | undefined> {
   const command = gitCommand(["push"], cwd, env)
+  if (command.refused !== undefined) throw new GitGuard.Refused(command.refused)
   const folders = agentFolders(cwd)
   const settings = command.args.filter((_, index) => command.args[index - 1] === "-c")
   const before = Number(env.GIT_CONFIG_COUNT) || 0

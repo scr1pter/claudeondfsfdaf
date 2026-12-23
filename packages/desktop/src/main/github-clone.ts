@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { rmSync } from "node:fs"
 import { lstat, mkdir, readdir, realpath, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises"
@@ -7,11 +7,14 @@ import { StringDecoder } from "node:string_decoder"
 import electron from "electron"
 import type { BrowserWindow, OpenDialogOptions } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { stillOutside } from "@vectordevai/core/util/outside-repository"
 
 import { buildOauthPushHeader, parseGithubRemote } from "./github"
 import { apiHeaders, getGithubToken, logoutGithub } from "./github-auth"
+import { execGit, gitCommand } from "./git"
 import {
-  resolveAgentPath,
+  agentCandidatePaths,
   signalAgentProcess,
   stopAgentProcess,
   windowsTaskkillArguments,
@@ -209,7 +212,7 @@ async function performClone(
   deps.emit({ runId, phase: "starting", percent: 0, message: "Connecting to GitHub…" })
 
   const environment = deps.environment ?? process.env
-  const git = await requireGit(deps.git, environment)
+  const git = await requireGit(deps.git, environment, target)
   const token = await (deps.token ?? getGithubToken)()
   const lookup = await (deps.lookup ?? lookupGithubRepository)(repo, token)
   if (!lookup.ok) fail(lookup.kind, lookup.error)
@@ -250,9 +253,11 @@ async function failedClone(run: CloneRun, error: unknown): Promise<GithubCloneRe
     ? new CloneFailure("canceled", MESSAGES.canceled)
     : error instanceof CloneFailure
       ? error
-      : new CloneFailure("failed", `Git couldn't clone ${run.label}. Open "Git output" below for details.`, {
-          detail: redactText(error instanceof Error ? error.message : String(error)),
-        })
+      : error instanceof GitGuard.Refused
+        ? new CloneFailure("failed", error.message)
+        : new CloneFailure("failed", `Git couldn't clone ${run.label}. Open "Git output" below for details.`, {
+            detail: redactText(error instanceof Error ? error.message : String(error)),
+          })
   const partial = run.partial
   const removed = partial
     ? await rm(partial, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).then(
@@ -429,10 +434,13 @@ function fsFailure(error: NodeJS.ErrnoException, context: CloneContext): never {
 
 // ---- Finding git -----------------------------------------------------------------------------------------------
 
-async function requireGit(explicit: string | undefined, environment: AgentEnvironment) {
-  // process.env already carries the login shell's PATH (preferAppEnv), and resolveAgentPath also looks where Git for
+async function requireGit(explicit: string | undefined, environment: AgentEnvironment, target: string) {
+  // process.env already carries the login shell's PATH (preferAppEnv), and agentCandidatePaths also names where Git for
   // Windows, Homebrew and the system install it, which finds a git installed after launch without re-probing the shell.
-  const git = explicit ?? (await resolveAgentPath("git", environment))
+  // A git in a repository, the one around the target included, is an agent's to write and never runs.
+  const git =
+    explicit ??
+    (await agentCandidatePaths("git", environment)).find((file) => isAbsolute(file) && stillOutside(file, target))
   // Git for Windows ships git.exe; a .cmd or .bat named git would have to run through cmd.exe, which Vector never does.
   if (!git || (process.platform === "win32" && !git.toLowerCase().endsWith(".exe"))) {
     fail("git-missing", gitInstallHint(process.platform))
@@ -470,17 +478,15 @@ export function gitInstallHint(platform: NodeJS.Platform) {
 
 type GitOutput = { ok: boolean; missing: boolean; stdout: string; stderr: string }
 
-function runGit(git: string, args: string[], env: NodeJS.ProcessEnv) {
-  return new Promise<GitOutput>((resolve) => {
-    execFile(git, args, { env, timeout: 10_000, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) =>
-      resolve({
-        ok: !error,
-        missing: (error as NodeJS.ErrnoException | null)?.code === "ENOENT",
-        stdout: String(stdout ?? ""),
-        stderr: String(stderr ?? ""),
-      }),
-    )
-  })
+// Every command names the files it reads, so it runs where Vector does.
+async function runGit(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<GitOutput> {
+  const result = await execGit(args, { file, cwd: process.cwd(), env, timeoutMs: 10_000, maxBuffer: 1024 * 1024 })
+  return {
+    ok: !result.failed,
+    missing: result.error?.code === "ENOENT",
+    stdout: result.stdout,
+    stderr: result.stderr,
+  }
 }
 
 // ---- Running the clone ------------------------------------------------------------------------------------------
@@ -497,10 +503,17 @@ function runClone(runId: string, run: CloneRun, git: string, command: CloneComma
   return new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     // No --recurse-submodules: submodules can point at any host, and the token header is scoped to github.com anyway.
     // POSIX children get their own process group so a cancel also stops git-remote-https and index-pack.
-    const child = spawn(git, ["clone", "--progress", "--", command.url, command.target], {
+    const launch = gitCommand(
+      ["clone", "--progress", "--", command.url, command.target],
+      command.cwd,
+      command.env,
+      git,
+    )
+    if (launch.refused !== undefined) return reject(new GitGuard.Refused(launch.refused))
+    const child = spawn(git, launch.args, {
       cwd: command.cwd,
       detached: process.platform !== "win32",
-      env: command.env,
+      env: launch.env,
       stdio: "pipe",
       windowsHide: true,
     })
