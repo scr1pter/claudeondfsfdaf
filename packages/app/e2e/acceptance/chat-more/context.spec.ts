@@ -427,6 +427,12 @@ test("the ring and /context open and close it, and it never opens the side panel
     await expect(palette).toHaveCount(0)
     await expect(popup(page)).toContainText("40K / 100K")
   }
+  // The palette is gone when it closes, so the message gets the keyboard back.
+  await composer(page).click()
+  await fromPalette()
+  await page.keyboard.press("Escape")
+  await expect(popup(page)).toBeHidden()
+  await expect(composer(page)).toBeFocused()
   await fromPalette()
   await sidePanelClosed(page)
 

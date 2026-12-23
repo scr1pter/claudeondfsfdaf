@@ -495,7 +495,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.context.show"),
       description: language.t("command.context.show.description"),
       slash: "context",
-      onSelect: () => contextPopup.open(),
+      // The palette goes as this opens, so the focus goes back to the message and not to the palette's own field.
+      onSelect: (source) =>
+        contextPopup.open(
+          source === "palette"
+            ? (document.querySelector<HTMLElement>('[data-component="prompt-input"]') ?? undefined)
+            : undefined,
+        ),
     }),
     contextCommand({
       id: "context.addSelection",
