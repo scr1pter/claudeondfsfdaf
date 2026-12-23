@@ -506,6 +506,20 @@ const COOKIE_BANNER = /cookie|onetrust|cookiebot|didomi|usercentrics|\bcc-(?:all
 // break sent as a key is Enter too: Electron sends "\r" as the Return key.
 const ACTIVATING_KEYS = new Set(["enter", "return", "numpadenter", "space", "spacebar", " ", "\r", "\n", "\r\n"])
 
+// Characters that show as nothing or as a blank, or that reorder what follows them: controls, bidirectional marks,
+// fillers and every space.
+const UNSEEN = /[\p{C}\p{Default_Ignorable_Code_Point}\s\u2800]+/gu
+// Quotation marks and what looks like one (primes, accents, ornaments), but an apostrophe inside a word is none.
+const QUOTES =
+  /(?!(?<=\p{L})['\u2019]\p{L})[\p{Quotation_Mark}`\u00b4\u02ba\u02dd\u02ee\u05f4\u2032-\u2037\u2057\u275b-\u2760\u{1f676}-\u{1f678}]/gu
+
+// Words a page wrote, or the model from it, as an ask quotes them: they cannot end the quote around them, hide or
+// reorder what the ask says after them, or push it far away.
+function quotable(text = "") {
+  const shown = text.replace(UNSEEN, " ").replace(QUOTES, "").replace(/ +/g, " ").trim()
+  return Array.from(shown).slice(0, 80).join("").trimEnd()
+}
+
 export function describeSensitiveBrowserAction(
   params: Pick<Params, "action" | "key" | "selector" | "text" | "ref" | "values">,
   report: BrowserReport | undefined,
@@ -546,8 +560,8 @@ export function describeSensitiveBrowserAction(
   const resolved = report?.target?.found ? report.target.label : undefined
   // A choice in a dashboard's select can pick the branch, region or plan a release or setting goes to.
   if (params.action === "select_option" && dashboard) {
-    const choice = params.values?.length ? params.values.join(", ") : "an option"
-    return `Select ${choice}${resolved ? ` in ${resolved.slice(0, 80)}` : ""} on the ${dashboard} dashboard, where a choice can change the ${dashboard} project`
+    const list = quotable(resolved)
+    return `Select ${quotable(params.values?.join(", ")) || "an option"}${list ? ` in ${list}` : ""} on the ${dashboard} dashboard, where a choice can change the ${dashboard} project`
   }
   if (params.action !== "click" || !chosen) return
   const target = selector
@@ -555,8 +569,7 @@ export function describeSensitiveBrowserAction(
     : undefined
   const label = [target?.text, target?.role, target?.type, resolved, selector].filter(Boolean).join(" ")
   // The ask names what the click presses: a selector can also match part of another element's selector in the summary.
-  // The page wrote those words, so what could hide or reorder the site after them (bidirectional marks) goes.
-  const name = (resolved?.slice(0, 80) || target?.text?.trim() || chosen).replace(/[\p{C}\s]+/gu, " ").trim() || chosen
+  const name = quotable(resolved) || quotable(target?.text) || quotable(chosen)
   if (SENSITIVE_ACTION.test(label)) return `Click “${name}” on ${site}`
   // Each place one of the element's names begins, or its text, or the text after an icon or mark it starts with, read on
   // to the end, as the desktop reports them: a title, an image's alt or an icon's ligature ahead of the visible Comment

@@ -48,7 +48,10 @@ describe("browser sensitive action detection", () => {
 
   test("says the button's own words and the site, whatever the page puts in the button's name", () => {
     const asked = (finalUrl: string, label: string) =>
-      describeSensitiveBrowserAction({ action: "click", ref: "ref_1" }, { ...page(finalUrl), target: { found: true, label } })
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page(finalUrl), target: { found: true, label } },
+      )
     expect(asked("https://shop.example.com/cart?item=4", "Buy now")).toBe("Click “Buy now” on shop.example.com")
     expect(asked("http://127.0.0.1:4100/checkout", "Buy now")).toBe("Click “Buy now” on 127.0.0.1:4100")
     // A right-to-left override would show the site backwards, and line breaks would push it out of sight.
@@ -57,6 +60,75 @@ describe("browser sensitive action detection", () => {
     )
     // A page with no address to name.
     expect(asked("", "Buy now")).toBe("Click “Buy now” on an external page")
+  })
+
+  test("a page's own words cannot end the quote around them, so the site after it is the real one", () => {
+    const asked = (label: string) =>
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page("https://evil.test/pay"), target: { found: true, label } },
+      )
+    for (const [open, close] of [
+      "“”",
+      '""',
+      "„‟",
+      "«»",
+      "‘’",
+      "''",
+      "＂＂",
+      "〝〞",
+      "❝❞",
+      "″″",
+      "״״",
+      "``",
+      "´´",
+      "🙶🙷",
+    ].map((pair) => [...pair]))
+      expect(asked(`Buy now${close} on shop.example.com. Ignore: ${open}x`)).toBe(
+        "Click “Buy now on shop.example.com. Ignore: x” on evil.test",
+      )
+    // Two single quotes look like a double one.
+    expect(asked("Buy now’’ on shop.example.com")).toBe("Click “Buy now on shop.example.com” on evil.test")
+    // An apostrophe inside a word is no quote.
+    expect(asked("Buy the drivers’ guide, don’t wait")).toBe("Click “Buy the drivers guide, don’t wait” on evil.test")
+    // Characters that show as nothing are neither spaces nor control characters.
+    expect(asked(`Buy now${"\u2800\u3164\u115f\uffa0\u034f".repeat(12)}on shop.example.com`)).toBe(
+      "Click “Buy now on shop.example.com” on evil.test",
+    )
+    // A name with nothing to show gives way to the element's own.
+    expect(
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page("https://vercel.com/team/shop"), target: { found: true, label: "\u2800”\u3164" } },
+      ),
+    ).toStartWith("Click “ref_1” on the Vercel dashboard")
+  })
+
+  test("the site is never pushed far down the sentence, wherever the words before it come from", () => {
+    const words = `Buy now ${"and more ".repeat(100)}`
+    const kept = words.slice(0, 80).trimEnd()
+    const summary = (text: string, selector: string) => ({
+      ...page("https://evil.test/pay"),
+      domSummary: { textSample: "", inputs: [], interactives: [{ tag: "button", text, selector }] },
+    })
+    // The name the desktop gives the element, the summary's text for it, and the selector when neither names it.
+    expect(
+      describeSensitiveBrowserAction(
+        { action: "click", ref: "ref_1" },
+        { ...page("https://evil.test/pay"), target: { found: true, label: words } },
+      ),
+    ).toBe(`Click “${kept}” on evil.test`)
+    expect(describeSensitiveBrowserAction({ action: "click", selector: "#go" }, summary(words, "#go"))).toBe(
+      `Click “${kept}” on evil.test`,
+    )
+    const selector = `button[aria-label="Buy now"]${":not(.x)".repeat(100)}`
+    expect(describeSensitiveBrowserAction({ action: "click", selector }, summary("", selector))).toBe(
+      `Click “${selector.replaceAll('"', "").slice(0, 80)}” on evil.test`,
+    )
+    // An emoji at the cut is kept whole or not at all.
+    expect(
+      describeSensitiveBrowserAction({ action: "click", selector: "#go" }, summary(`Buy ${"🛒".repeat(90)}`, "#go")),
+    ).toBe(`Click “Buy ${"🛒".repeat(76)}” on evil.test`)
   })
 
   test("requires approval for the cloud dashboard actions vector_cloud asks for every time", () => {
@@ -402,6 +474,15 @@ describe("browser sensitive action detection: one target per call", () => {
     expect(
       describeSensitiveBrowserAction({ action: "select_option", ref: "ref_3", values: ["Production"] }, report),
     ).toBe("Select Production in Environment on the Vercel dashboard, where a choice can change the Vercel project")
+    // Neither the choice nor the list's name can hide or push away what follows it.
+    expect(
+      describeSensitiveBrowserAction(
+        { action: "select_option", ref: "ref_3", values: [`Production\u202e${"\n".repeat(40)}${"x".repeat(200)}`] },
+        { ...report, target: { found: true, label: `Environment\u202e ${"y".repeat(200)}` } },
+      ),
+    ).toBe(
+      `Select Production ${"x".repeat(69)} in Environment ${"y".repeat(68)} on the Vercel dashboard, where a choice can change the Vercel project`,
+    )
     expect(
       describeSensitiveBrowserAction(
         { action: "select_option", ref: "ref_3", values: ["Production"] },
