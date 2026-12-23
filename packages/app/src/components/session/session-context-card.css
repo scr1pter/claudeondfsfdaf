@@ -136,6 +136,11 @@
   margin-top: 4px;
 }
 
+/* A model without a window has no line about auto-compact between the two. */
+.vector-context-card .vector-context-card-bar + .vector-context-card-note {
+  margin-top: 7px;
+}
+
 .vector-context-card > .vector-context-card-scroll {
   min-height: 96px;
   flex: 0 1 auto;
