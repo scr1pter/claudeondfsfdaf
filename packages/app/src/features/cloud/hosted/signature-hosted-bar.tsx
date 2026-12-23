@@ -5,6 +5,7 @@
 // signature/screens/cloud-computer/cloud.css.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { showToastV2 } from "@vectordevai/ui/v2/toast-v2"
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -13,7 +14,7 @@ import { SignatureWorkLine } from "@/signature/composer/docks"
 import { useFrameContext } from "@/signature/frame/frame-context"
 import { useSidePanelState } from "@/signature/header/panels-button"
 import { panelCommand } from "@/signature/registry/panels"
-import { showToast } from "@/utils/toast"
+import { CloudGlyph } from "@/signature/screens/cloud-computer/glyph"
 import {
   DialogHostedJobs,
   hideKeptOffer,
@@ -35,9 +36,7 @@ import {
   takeoverLine,
   type HostedSession,
 } from "./hosted-model"
-import { runAge } from "./hosted-pane-model"
-
-export const CLOUD_PANE = "cloud-computer"
+import { CLOUD_PANE, runAge } from "./hosted-pane-model"
 
 /** The shared copy is typed with straight apostrophes; the boards draw curly ones. */
 export const typeset = (text: string) => text.replaceAll("'", "’")
@@ -47,13 +46,30 @@ export const onePress = (event: KeyboardEvent) => {
   if (event.repeat) event.preventDefault()
 }
 
-/** The time now, read again every half minute, for "4m" and the minutes of control left. */
+const [tick, setTick] = createSignal(0)
+let watching = 0
+let clock: ReturnType<typeof setInterval> | undefined
+
+/**
+ * The time now, for "4m" and the minutes of control left: exact whenever what is drawn with it changes, and read again
+ * every half minute. One clock, so the bar and the pane never say different minutes.
+ */
 export function useNow() {
-  const [now, setNow] = createSignal(Date.now())
-  const timer = setInterval(() => setNow(Date.now()), 30_000)
-  onCleanup(() => clearInterval(timer))
-  return now
+  if (watching++ === 0) clock = setInterval(() => setTick((count) => count + 1), 30_000)
+  onCleanup(() => {
+    if (--watching === 0) clearInterval(clock)
+  })
+  return () => {
+    tick()
+    return Date.now()
+  }
 }
+
+/** A pressed button that is gone leaves the keyboard nowhere: `place` takes it, unless the person moved it already. */
+export function keepKeyboard(place: HTMLElement | null | undefined) {
+  if (document.activeElement === document.body) place?.focus({ preventScroll: true })
+}
+const messageBox = () => document.querySelector<HTMLElement>('[data-component="prompt-input"]')
 
 /**
  * Says what came of an action in a toast. Taking over and giving back need none: the bar and the pane change with them.
@@ -64,10 +80,10 @@ export function useHostedToasts(actions: HostedActions, refusals: boolean) {
     on(actions.notice, (notice) => {
       if (!notice || (notice.error && !refusals)) return
       if (!notice.error && (notice.about === "takeover" || notice.about === "release")) return
-      showToast({
+      showToastV2({
         title: typeset(notice.text),
         ...(notice.detail ? { description: notice.detail } : {}),
-        ...(notice.error ? { variant: "error" as const } : {}),
+        icon: <CloudGlyph />,
       })
     }),
   )
@@ -123,7 +139,14 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
           <Show when={control()}>
             <span data-slot="line">{language.t("vxs.cloud.inControl")}</span>
           </Show>
-          <Show when={takeoverLine(run.session, now())}>{(line) => <span data-slot="line">{line()}</span>}</Show>
+          {/* Not read out: it changes every minute. */}
+          <Show when={takeoverLine(run.session, now())}>
+            {(line) => (
+              <span data-slot="line" aria-live="off">
+                {line()}
+              </span>
+            )}
+          </Show>
           <Show when={refusal(run.session.id)}>{(line) => <span data-slot="error">{line()}</span>}</Show>
         </span>
         <span data-slot="actions">
@@ -171,7 +194,10 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               size={24}
               kind={armed() ? "danger" : "ghost"}
               title={language.t(armed() ? "vxs.cloud.stopNow.tip" : "vxs.cloud.stop.tip")}
-              onClick={() => (armed() ? void actions.stop(run.session) : actions.setConfirming(run.session.id))}
+              onClick={() => {
+                if (!armed()) return actions.setConfirming(run.session.id)
+                void actions.stop(run.session).then(() => keepKeyboard(messageBox()))
+              }}
               onKeyDown={onePress}
               {...waiting()}
             >
@@ -272,7 +298,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                                 size={24}
                                 kind="primary"
                                 disabled={busy()}
-                                onClick={() => void actions.startDownload(item.computer)}
+                                onClick={() =>
+                                  void actions.startDownload(item.computer).then(() => keepKeyboard(messageBox()))
+                                }
                               >
                                 {language.t("vxs.cloud.kept.start")}
                               </VxsButton>
@@ -285,7 +313,14 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                   <Show
                     when={confirming()}
                     fallback={
-                      <VxsButton size={24} kind="ghost" onClick={() => hideKeptOffer(view().until)}>
+                      <VxsButton
+                        size={24}
+                        kind="ghost"
+                        onClick={() => {
+                          hideKeptOffer(view().until)
+                          keepKeyboard(messageBox())
+                        }}
+                      >
                         {language.t("vxs.cloud.kept.later")}
                       </VxsButton>
                     }

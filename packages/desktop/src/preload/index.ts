@@ -131,6 +131,7 @@ const api: ElectronAPI = {
     pane: {
       open: (input) => ipcRenderer.invoke("hosted-pane-open", input),
       place: (input) => ipcRenderer.send("hosted-pane-place", input),
+      focus: (id) => ipcRenderer.send("hosted-pane-focus", id),
       close: (id) => ipcRenderer.send("hosted-pane-close", id),
       onChange: (callback) => {
         const handler = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state)

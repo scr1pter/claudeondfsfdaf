@@ -306,6 +306,10 @@ html[data-shell="signature"] [data-vxs-cloud="pane"] > [data-slot="space"] {
     &[data-has="person"] {
       outline: 1.5px dashed rgba(226, 171, 87, 0.6);
     }
+
+    &:focus-visible {
+      outline: 2px solid var(--vxs-focus);
+    }
   }
 
   /* Where the native view stands: inside the frame's edge. */

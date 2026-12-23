@@ -33,6 +33,7 @@ export const cloud = {
   "vxs.cloud.retry": "Try again",
   "vxs.cloud.screen.working": "Cloud computer screen, Vector is working",
   "vxs.cloud.screen.control": "Cloud computer screen, you have control",
+  "vxs.cloud.screen.type": "Press Enter to type on the cloud computer. {{keys}} gives the keyboard back.",
   "vxs.cloud.screen.stopped": "Cloud computer screen, stopped",
   "vxs.cloud.screen.waiting": "Cloud computer screen, not showing",
 }

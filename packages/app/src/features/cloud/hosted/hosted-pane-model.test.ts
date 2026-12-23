@@ -114,6 +114,11 @@ describe("paneContent", () => {
 
   test("signed out and Vector Local: the sentence, and nothing to try again", () => {
     expect(paneContent({ unread: signIn, tries: 0 })).toEqual({ kind: "message", title: signIn.message })
+    for (const unread of [signIn, local]) {
+      const seen = paneContent({ session: session(), phase: "live", unread, tries: 0 })
+      expect(seen).toEqual({ kind: "message", title: unread.message })
+      expect(paneContent({ gone: true, phase: "live", unread, tries: 0 })).toEqual(seen)
+    }
     expect(paneContent({ session: session(), phase: "lost", refused: local, tries: 0 })).toEqual({
       kind: "message",
       title: local.message,

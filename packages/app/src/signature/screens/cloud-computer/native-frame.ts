@@ -1,6 +1,7 @@
 // Keeps the cloud computer's native view on its frame (U49; cloud-computer.md section 4, "Fitting" and "Covering"). The
 // view is not part of the page: the main process draws it over everything here, at the bounds this reports. So it is
-// moved with the frame, and hidden while anything of the page lies over it.
+// moved with the frame, and hidden while anything of the page lies over it: a click meant for a dialog must never reach
+// the computer.
 import { createEffect, onCleanup, onMount } from "solid-js"
 import type { HostedPaneBounds } from "@/context/platform"
 import { covered } from "@/features/cloud/hosted/hosted-pane-model"
@@ -9,6 +10,10 @@ type Place = { id: string; bounds: HostedPaneBounds; visible: boolean }
 
 // The panel, the sidebar and a menu move for a moment after they change: the frame is followed until they rest.
 const FOLLOW_MS = 400
+/** What comes over the frame without a click, a focus or a layer of its own is found this soon. */
+const LOOK_MS = 250
+/** How far apart the points of the frame are that are looked at: closer than any dialog is small, and cheap in a drag. */
+const APART_PX = 80
 const MOVES = /width|height|left|right|top|bottom|inset|transform|translate|scale|flex|margin|padding|grid/
 const NOWHERE = { x: 0, y: 0, width: 0, height: 0 }
 
@@ -56,7 +61,8 @@ export function useNativeFrame(input: {
       box.height > 0 &&
       // A closed side panel keeps its panes, out of reach.
       !element.closest("[inert]") &&
-      !covered(box, layersOver(element))
+      !covered(box, layersOver(element)) &&
+      !underSomething(element, box)
     send({ id, bounds: bounds(), visible })
   }
 
@@ -99,13 +105,21 @@ export function useNativeFrame(input: {
     const moved = (event: TransitionEvent) => {
       if (MOVES.test(event.propertyName)) follow()
     }
+    // The app's own drawers and dialogs stand anywhere in the page, with nothing in common to watch for: they open on a
+    // click or take the focus, and a look now and then finds the rest.
+    const look = setInterval(measure, LOOK_MS)
     window.addEventListener("resize", follow)
+    document.addEventListener("click", follow, true)
+    document.addEventListener("focusin", follow)
     document.addEventListener("transitionrun", moved)
     document.addEventListener("visibilitychange", hidden)
     onCleanup(() => {
       resized.disconnect()
       drawn.disconnect()
+      clearInterval(look)
       window.removeEventListener("resize", follow)
+      document.removeEventListener("click", follow, true)
+      document.removeEventListener("focusin", follow)
       document.removeEventListener("transitionrun", moved)
       document.removeEventListener("visibilitychange", hidden)
     })
@@ -132,6 +146,23 @@ const layerRoots = (frame: Element | undefined) =>
   [...document.body.children].filter((child) => !frame || !child.contains(frame))
 
 const layersOver = (frame: Element) => layerRoots(frame).flatMap(boxes)
+
+/** Whether something else of the page is what a person would press at any point of the frame, 3 px in from its edge. */
+function underSomething(frame: Element, box: DOMRect) {
+  const across = points(box.left + 3, box.right - 3)
+  return points(box.top + 3, box.bottom - 3).some((y) =>
+    across.some((x) => {
+      const top = document.elementFromPoint(x, y)
+      return top !== null && !top.contains(frame) && !frame.contains(top)
+    }),
+  )
+}
+
+/** From one end to the other, both included, evenly spaced. */
+function points(from: number, to: number) {
+  const steps = Math.max(1, Math.ceil((to - from) / APART_PX))
+  return Array.from({ length: steps + 1 }, (_, index) => from + ((to - from) * index) / steps)
+}
 
 /** What a layer draws. A container with no size, or one the pointer goes through, draws nothing itself. */
 function boxes(element: Element): DOMRect[] {

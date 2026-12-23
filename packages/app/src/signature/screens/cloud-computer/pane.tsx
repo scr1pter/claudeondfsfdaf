@@ -4,6 +4,7 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createMemo, createResource, createSignal, onCleanup, onMount, Show, Suspense } from "solid-js"
+import { formatKeybind } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { usePlatform, type HostedPanePlatform } from "@/context/platform"
 import { useHostedActions, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
@@ -17,11 +18,13 @@ import {
   takeoverLine,
   type HostedSession,
 } from "@/features/cloud/hosted/hosted-model"
-import { hoursUsedLine, paneContent, runAge } from "@/features/cloud/hosted/hosted-pane-model"
-import { onePress, typeset, useHostedToasts, useNow } from "@/features/cloud/hosted/signature-hosted-bar"
+import { hoursUsedLine, paneContent, runAge, settled } from "@/features/cloud/hosted/hosted-pane-model"
+import { keepKeyboard, onePress, typeset, useHostedToasts, useNow } from "@/features/cloud/hosted/signature-hosted-bar"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { openSignatureOverlays } from "@/signature/frame/overlays"
 import { LiveOrbit } from "@/signature/header/live-popover"
+import { PANELS_TOGGLE_KEYBIND } from "@/signature/header/panels-button"
+import { CloudGlyph } from "./glyph"
 import { fitFrame, useNativeFrame } from "./native-frame"
 import { useRunView } from "./run-view"
 
@@ -63,12 +66,16 @@ function Pane(props: { pane: HostedPanePlatform }) {
   }
   const found = () => status()?.sessions.find((item) => item.id === computer.run())
   // The service drops an ended run in time. What this window last saw of it stays, as ended.
-  const session = createMemo<HostedSession | undefined>((seen) => {
+  const known = createMemo<HostedSession | undefined>((seen) => {
     const item = found()
     if (item || !seen || seen.id !== computer.run()) return item
     if (!status() || seen.state === "ended") return seen
     return { ...seen, state: "ended", reason: undefined, endedAt: Date.now() }
   })
+  // Signed out, or Vector Local on: the view closes and nothing here acts on the run.
+  const barred = () => settled(unread())
+  const session = () => (barred() ? undefined : known())
+  const gone = () => !barred() && !session() && (!computer.run() || !!status())
 
   const can = () => {
     const item = session()
@@ -80,6 +87,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
   let space: HTMLDivElement | undefined
   let frame: HTMLDivElement | undefined
   let root: HTMLDivElement | undefined
+  let screen: HTMLDivElement | undefined
   onMount(() => {
     const read = () => {
       if (!space) return
@@ -109,7 +117,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
   const content = createMemo(() =>
     paneContent({
       session: session(),
-      gone: !session() && (!computer.run() || !!status()),
+      gone: gone(),
       phase: runView.view()?.phase,
       unread: unread(),
       refused: runView.view()?.refused,
@@ -136,9 +144,18 @@ function Pane(props: { pane: HostedPanePlatform }) {
   )
 
   const screenLabel = () => {
-    if (session()?.state === "ended" || !session()) return "vxs.cloud.screen.stopped"
+    if (session()?.state === "ended" || gone()) return "vxs.cloud.screen.stopped"
     if (message()) return "vxs.cloud.screen.waiting"
     return control() ? "vxs.cloud.screen.control" : "vxs.cloud.screen.working"
+  }
+  // A person without a mouse goes to the screen like to any control, and Enter hands it the keyboard.
+  const typing = () => control() && !message()
+  const retry = async () => {
+    const read = Promise.all([computer.refresh(), answer() ? refetch() : undefined])
+    runView.retry()
+    keepKeyboard(screen)
+    await read
+    keepKeyboard(screen)
   }
   const waiting = () => (actions.busy() ? { "aria-disabled": true, "data-disabled": "" } : {})
 
@@ -146,18 +163,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
     <div ref={root} data-vxs-cloud="pane">
       <div data-slot="toolbar">
         <span aria-hidden="true" data-slot="glyph">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.25"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M2.5 4.25A1.25 1.25 0 0 1 3.75 3h8.5a1.25 1.25 0 0 1 1.25 1.25v5.5A1.25 1.25 0 0 1 12.25 11h-8.5A1.25 1.25 0 0 1 2.5 9.75v-5.5ZM6 13.5h4M8 11v2.5" />
-          </svg>
+          <CloudGlyph />
         </span>
         <span data-slot="name">{language.t("vxs.cloud.title")}</span>
         <Show when={session()}>
@@ -242,7 +248,8 @@ function Pane(props: { pane: HostedPanePlatform }) {
                 data-slot="stop"
                 aria-label={language.t("vxs.cloud.stop")}
                 title={language.t("vxs.cloud.stop.run")}
-                onClick={() => void actions.stop(run())}
+                onClick={() => void actions.stop(run()).then(() => keepKeyboard(screen))}
+                onKeyDown={onePress}
                 {...waiting()}
               >
                 <span aria-hidden="true" />
@@ -253,8 +260,21 @@ function Pane(props: { pane: HostedPanePlatform }) {
       </Show>
       <div ref={space} data-slot="space">
         <div
+          ref={screen}
           role="region"
           aria-label={language.t(screenLabel())}
+          aria-description={
+            typing()
+              ? language.t("vxs.cloud.screen.type", { keys: formatKeybind(PANELS_TOGGLE_KEYBIND, language.t) })
+              : undefined
+          }
+          tabIndex={typing() ? 0 : -1}
+          onKeyDown={(event) => {
+            const run = computer.run()
+            if (event.key !== "Enter" || event.target !== event.currentTarget || !typing() || !run) return
+            event.preventDefault()
+            props.pane.focus(run)
+          }}
           data-slot="screen"
           data-has={runLive(session()) ? (control() ? "person" : "vector") : undefined}
           style={{ width: `${size().width}px`, height: `${size().height}px` }}
@@ -266,14 +286,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                 <span data-slot="title">{typeset(text().title)}</span>
                 <Show when={text().detail}>{(line) => <span data-slot="detail">{typeset(line())}</span>}</Show>
                 <Show when={text().retry}>
-                  <VxsButton
-                    size={24}
-                    onClick={() => {
-                      void computer.refresh()
-                      if (answer()) void refetch()
-                      runView.retry()
-                    }}
-                  >
+                  <VxsButton size={24} onClick={() => void retry()}>
                     {language.t("vxs.cloud.retry")}
                   </VxsButton>
                 </Show>

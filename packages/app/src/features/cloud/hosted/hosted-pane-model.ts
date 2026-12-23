@@ -5,6 +5,9 @@ import type { HostedActionResultLike, HostedPanePhase } from "@/context/platform
 import { compactAge } from "@/signature/data/live-order"
 import { hostedErrorText, reasonLine, stateLabel, type HostedSession, type HostedStatus } from "./hosted-model"
 
+/** The pane's id in the panel registry. Here, where nothing imports a screen: the bar and the panel both need it. */
+export const CLOUD_PANE = "cloud-computer"
+
 export type HostedFailure = Omit<Extract<HostedActionResultLike, { ok: false }>, "ok">
 
 export type PaneView =
@@ -32,13 +35,15 @@ export function paneContent(input: {
   /** A status was read and the run is not in it. */
   gone?: boolean
   phase?: HostedPanePhase
-  /** The status read's failure. A live view stays: it does not need the status. */
+  /** The status read's failure. Offline, a live view stays: it does not need the status. */
   unread?: HostedFailure
   /** The view's own refusal. */
   refused?: HostedFailure
   tries: number
 }): PaneView {
   const session = input.session
+  // Signed out, or Vector Local on: nothing of the computer stays on show, a live screen least of all.
+  if (input.unread && settled(input.unread)) return { kind: "message", title: hostedErrorText(input.unread) }
   if (input.gone || session?.state === "ended" || input.phase === "ended") {
     const detail = session ? reasonLine(session) : undefined
     return { kind: "message", title: STOPPED_TITLE, ...(detail ? { detail } : {}) }

@@ -551,6 +551,7 @@ export function registerIpcHandlers(deps: Deps) {
   on("hosted-pane-place", (event, input: unknown) =>
     hostedPane.place(BrowserWindow.fromWebContents(event.sender), input),
   )
+  on("hosted-pane-focus", (event, id: unknown) => hostedPane.focus(BrowserWindow.fromWebContents(event.sender), id))
   on("hosted-pane-close", (event, id: unknown) => hostedPane.close(BrowserWindow.fromWebContents(event.sender), id))
   handle("help-assistant-ask", (_event, input: HelpInput) => askHelpAssistant(input))
   handle("agent-teams-list", (_event, scope?: { sourcePath?: string; parentSessionId?: string }) =>

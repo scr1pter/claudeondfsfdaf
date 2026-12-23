@@ -149,6 +149,7 @@ export type HostedAPI = {
   pane: {
     open: (input: { id: string; mode: "view" | "control"; bounds: PaneBounds }) => Promise<HostedActionResult>
     place: (input: { id: string; bounds: PaneBounds; visible: boolean }) => void
+    focus: (id: string) => void
     close: (id: string) => void
     onChange: (callback: (state: HostedPaneState) => void) => () => void
   }

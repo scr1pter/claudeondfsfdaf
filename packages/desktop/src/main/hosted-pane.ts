@@ -50,9 +50,14 @@ const PATIENCE_MS = 20_000
 // Any world but the page's own (0) and Electron's (999); the other browsers' worlds are 1291, 1292 and 1301.
 const WORLD = 1_311
 const READ_STATUS = `document.getElementById("status")?.textContent.slice(0, 200)`
-// The page hears no key-up once the keyboard has left it, and the computer would keep a held modifier pressed.
-const RELEASE_KEYS = `for (const key of ["Control", "Shift", "Alt", "Meta"])
+const MODIFIERS = ["Control", "Shift", "Alt", "Meta"]
+// The page hears no key-up once the keyboard has left it, and the computer would keep a held key pressed.
+const releaseKeys = (
+  held: Iterable<string>,
+) => `for (const key of ${JSON.stringify([...new Set([...MODIFIERS, ...held])])})
   document.getElementById("screen")?.dispatchEvent(new KeyboardEvent("keyup", { key }))`
+// The page takes keys on its canvas only.
+const FOCUS_SCREEN = `document.getElementById("screen")?.focus()`
 // The screen alone. The page works out the pointer from the canvas's box, so a canvas that fills the view stays exact.
 const SCREEN_ONLY = `
   header { display: none !important; }
@@ -95,17 +100,21 @@ export function createHostedPanes(deps: {
     const contents = owner.webContents
     const panes = new Map<string, Pane>()
     const stop = () => panes.forEach(close)
-    const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
-      if (details.isMainFrame && !details.isSameDocument) stop()
+    // The app's page is replaced only by a navigation that commits, or by an error page (as in deep-link-queue.ts).
+    // did-start-navigation also comes for one that is then cancelled, and the page would keep an empty frame.
+    const failed = (_event: unknown, _code: number, _description: string, _url: string, main: boolean) => {
+      if (main) stop()
     }
     owner.on("closed", stop)
-    contents.on("did-start-navigation", navigated)
+    contents.on("did-navigate", stop)
+    contents.on("did-fail-provisional-load", failed)
     contents.on("render-process-gone", stop)
     owners.set(owner, {
       panes,
       unwatch() {
         owner.removeListener("closed", stop)
-        contents.removeListener("did-start-navigation", navigated)
+        contents.removeListener("did-navigate", stop)
+        contents.removeListener("did-fail-provisional-load", failed)
         contents.removeListener("render-process-gone", stop)
       },
     })
@@ -131,6 +140,8 @@ export function createHostedPanes(deps: {
     const view = deps.create({
       ...liveViewWindowOptions(pane.mode, pane.id, deps.packaged).webPreferences,
       partition: `${liveViewPartition(pane.id)}-pane-${pane.owner.id}`,
+      // It opens, and opens again by itself, while the person types in the chat.
+      focusOnNavigation: false,
     })
     const contents = view.webContents
     const session = contents.session
@@ -162,21 +173,31 @@ export function createHostedPanes(deps: {
       void contents.insertCSS(SCREEN_ONLY).catch(() => undefined)
       read()
     })
+    const held = new Map<string, string>()
     contents.setIgnoreMenuShortcuts(pane.mode === "control")
     contents.on("focus", () => {
       if (pane.mode === "control" && screen.shown) return
       // After this event: Chromium ignores a change of focus asked for while it is still making one.
       setTimeout(() => {
-        if (!pane.closed) pane.owner.webContents.focus()
+        // Focusing the app also brings its window forward, so only when it is there.
+        if (!pane.closed && pane.owner.isFocused()) pane.owner.webContents.focus()
       }, 0)
     })
     contents.on("blur", () => {
       if (pane.closed || pane.mode === "view" || contents.isDestroyed()) return
-      void contents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: RELEASE_KEYS }]).catch(() => undefined)
+      void contents
+        .executeJavaScriptInIsolatedWorld(WORLD, [{ code: releaseKeys(held.values()) }])
+        .catch(() => undefined)
+      held.clear()
     })
     contents.on("before-input-event", (event, input) => {
       if (pane.mode === "view" || !screen.shown) return event.preventDefault()
-      if (!togglesSidePanel(input, deps.platform ?? process.platform)) return
+      if (!togglesSidePanel(input, deps.platform ?? process.platform)) {
+        // By the key's place: with Shift let go first, the character is another one by the time the key comes up.
+        if (input.type === "keyDown") held.set(input.code, input.key)
+        if (input.type === "keyUp") held.delete(input.code)
+        return
+      }
       event.preventDefault()
       if (input.isAutoRepeat || pane.closed) return
       pane.owner.webContents.focus()
@@ -262,6 +283,13 @@ export function createHostedPanes(deps: {
       pane.bounds = asked.bounds
       pane.visible = asked.visible
       arrange(pane)
+    },
+    /** Gives a run's screen the keyboard, for a person without a mouse: only in control, and only while it shows. */
+    focus(owner: BrowserWindow | null, id: unknown) {
+      const pane = find(owner, id)
+      if (!pane?.screen?.shown || pane.mode !== "control" || !pane.owner.isFocused()) return
+      pane.screen.contents.focus()
+      void pane.screen.contents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: FOCUS_SCREEN }]).catch(() => undefined)
     },
     close(owner: BrowserWindow | null, id: unknown) {
       const pane = find(owner, id)

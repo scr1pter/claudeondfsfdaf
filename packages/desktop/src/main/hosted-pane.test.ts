@@ -302,6 +302,7 @@ describe("opening", () => {
     expect(view.preferences).toEqual({
       ...liveViewWindowOptions("view", RUN).webPreferences,
       partition: `${liveViewPartition(RUN)}-pane-${it.window.id}`,
+      focusOnNavigation: false,
     })
     expect("preload" in view.preferences).toBe(false)
     expect(view.partition.startsWith("persist:")).toBe(false)
@@ -458,7 +459,8 @@ describe("while the link is on its way", () => {
       close: (it) => it.panes.close(as(it.window), RUN),
       closeAll: (it) => it.panes.closeAll(as(it.window)),
       window: (it) => it.window.close(),
-      reload: (it) => it.window.page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
+      reload: (it) => it.window.page.emit("did-navigate"),
+      "error page": (it) => it.window.page.emit("did-fail-provisional-load", {}, -105, "", "", true),
       crash: (it) => it.window.page.emit("render-process-gone"),
     }
     for (const [name, end] of Object.entries(ends)) {
@@ -677,15 +679,17 @@ describe("closing", () => {
   test("the window closing, or its page reloading or crashing, closes every view of it", async () => {
     const ends: ((window: FakeWindow) => void)[] = [
       (window) => window.close(),
-      (window) => window.page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
+      (window) => window.page.emit("did-navigate"),
+      (window) => window.page.emit("did-fail-provisional-load", {}, -105, "", "", true),
       (window) => window.page.emit("render-process-gone"),
     ]
     for (const end of ends) {
       const it = world()
       await it.live()
       await it.live("control", OTHER_RUN)
-      it.window.page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true })
-      it.window.page.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false })
+      // A frame of the page, and a navigation that starts and is then cancelled, leave the page where it is.
+      it.window.page.emit("did-fail-provisional-load", {}, -105, "", "", false)
+      it.window.page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
       await wait()
       expect(it.views.map((view) => view.webContents.destroyed)).toEqual([false, false])
       const said = it.events.length
@@ -721,12 +725,12 @@ describe("closing", () => {
     const it = world()
     for (let round = 0; round < 30; round += 1) {
       await it.live()
-      expect(it.window.listening()).toEqual([1, 1, 1])
+      expect(it.window.listening()).toEqual([1, 1, 1, 1])
     }
     for (let round = 0; round < 30; round += 1) {
       it.panes.close(as(it.window), RUN)
       await it.live("control")
-      expect(it.window.listening()).toEqual([1, 1, 1])
+      expect(it.window.listening()).toEqual([1, 1, 1, 1])
     }
     it.panes.close(as(it.window), RUN)
     await wait()
@@ -749,6 +753,35 @@ describe("the keyboard", () => {
     expect(page.press({ type: "keyUp", key: "a", code: "KeyA" })).toBe(true)
     expect(page.press({ key: "0", code: "Digit0", meta: true, alt: true })).toBe(true)
     expect(it.events.some((event) => event.state.returned)).toBe(false)
+
+    // With the person in another app, handing it back would bring Vector to the front.
+    it.window.active = false
+    page.emit("focus")
+    await wait()
+    expect(it.window.focusCalls).toBe(1)
+  })
+
+  test("the app can give the screen the keyboard only in control, on show, and in front", async () => {
+    const it = world()
+    const focus = (id: unknown = RUN) => it.panes.focus(as(it.window), id)
+    const onCanvas = (page: FakeContents) => page.scripts.filter((code) => code.includes(".focus()")).length
+    const watched = (await it.live()).webContents
+    focus()
+    expect([watched.focused, onCanvas(watched)]).toEqual([false, 0])
+
+    const page = (await it.live("control")).webContents
+    it.place(false)
+    focus()
+    it.place(true)
+    it.window.active = false
+    focus()
+    it.window.active = true
+    focus(OTHER_RUN)
+    focus({})
+    it.panes.focus(null, RUN)
+    expect([page.focused, onCanvas(page)]).toEqual([false, 0])
+    focus()
+    expect([page.focused, onCanvas(page)]).toEqual([true, 1])
   })
 
   test("in control: a click keeps the keyboard there, and every key and menu shortcut is the computer's", async () => {
@@ -823,19 +856,26 @@ describe("the keyboard", () => {
     expect(away.window.focusCalls).toBe(0)
   })
 
-  test("a modifier held as the keyboard leaves is let go on the computer, in control only", async () => {
+  test("a key held as the keyboard leaves is let go on the computer, in control only", async () => {
     const released = (page: FakeContents) => page.scripts.filter((code) => code.includes('"keyup"')).length
+    const keys = (page: FakeContents) => /of (\[.*?\])\)/.exec(page.scripts.at(-1) ?? "")?.[1]
     const it = world()
     const watched = (await it.live()).webContents
     watched.emit("blur")
     expect(released(watched)).toBe(0)
     const page = (await it.live("control")).webContents
+    page.press({ key: "X", code: "KeyX", shift: true })
+    page.press({ key: "ArrowDown", code: "ArrowDown" })
+    page.press({ type: "keyUp", key: "x", code: "KeyX" })
     page.emit("blur")
     expect(released(page)).toBe(1)
+    expect(JSON.parse(keys(page) ?? "[]")).toEqual(["Control", "Shift", "Alt", "Meta", "ArrowDown"])
+    page.emit("blur")
+    expect(JSON.parse(keys(page) ?? "[]")).toEqual(["Control", "Shift", "Alt", "Meta"])
     it.panes.close(as(it.window), RUN)
     await wait()
     page.emit("blur")
-    expect(released(page)).toBe(1)
+    expect(released(page)).toBe(2)
   })
 })
 
@@ -846,6 +886,7 @@ test("the app reaches the pane only through the guarded channels, and hears only
   ])
   expect(main).toMatch(/\bhandle\("hosted-pane-open"/)
   expect(main).toMatch(/\bon\("hosted-pane-place"/)
+  expect(main).toMatch(/\bon\("hosted-pane-focus"/)
   expect(main).toMatch(/\bon\("hosted-pane-close"/)
   expect(main).not.toMatch(/ipcMain\.(?:on|handle)\(\s*"hosted-pane/)
   expect(preload).toContain('ipcRenderer.invoke("hosted-pane-open", input)')

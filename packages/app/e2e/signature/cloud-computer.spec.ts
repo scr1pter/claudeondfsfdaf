@@ -30,6 +30,8 @@ async function open(page: Page, options: CloudOptions = {}, seed: { on?: boolean
 const bar = (page: Page) => page.locator('[data-vxs-cloud="bar"]')
 const pane = (page: Page) => page.locator('[data-vxs-cloud="pane"]')
 const view = (page: Page) => page.locator("[data-native-view]")
+const screen = (page: Page) => pane(page).locator('[data-slot="screen"]')
+const messageBox = (page: Page) => page.locator('[data-component="prompt-input"]')
 const toast = (page: Page) => page.locator('[data-vxs="toast-region"]')
 const button = (page: Page, name: string) => bar(page).getByRole("button", { name, exact: true })
 const watch = async (page: Page) => {
@@ -145,10 +147,50 @@ test("the side panel's shortcut on the screen gives the keyboard back, at Give b
   await expect(pane(page).getByRole("button", { name: "Give back" })).toBeFocused()
 })
 
+test("in control the keyboard goes onto the screen by itself, without a mouse", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  // Watching, the screen takes no key: Tab passes it by.
+  await expect(screen(page)).toHaveAttribute("tabindex", "-1")
+  await screen(page).focus()
+  await page.keyboard.press("Enter")
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect(await calls(page, "focus")).toEqual([])
+  await pane(page).getByRole("button", { name: "Stop", exact: true }).focus()
+  await page.keyboard.press("Tab")
+  await expect(screen(page)).toBeFocused()
+  await expect(screen(page)).toHaveAttribute(
+    "aria-description",
+    /^Press Enter to type on the cloud computer\. \S+ gives the keyboard back\.$/,
+  )
+  await page.keyboard.press("Enter")
+  expect(await calls(page, "focus")).toEqual([{ kind: "focus", id: RUN }])
+})
+
+test("the minutes of control left are right from the first moment, in the bar and in the pane", async ({ page }) => {
+  await page.clock.install()
+  await open(page, { runs: [{ id: RUN, state: "running", title: CLOUD_TITLE, takeoverMinutes: 30 }] })
+  await watch(page)
+  // Well into the half minute between two looks at the clock.
+  await page.clock.fastForward(12_000)
+  await button(page, "Take over").click()
+  const lines = [bar(page), pane(page)].map((place) => place.getByText("Control goes back to Vector in"))
+  // As they first appear: a clock that is behind puts itself right later.
+  for (const line of lines)
+    expect(await line.textContent()).toBe("Control goes back to Vector in 30 minutes, or when you give it back.")
+  // Not read out every minute.
+  await expect(lines[0]!).toHaveAttribute("aria-live", "off")
+  await page.clock.fastForward(61_000)
+  await expect(bar(page)).toContainText("in 29 minutes")
+  await expect(pane(page)).toContainText("in 29 minutes")
+})
+
 test("Stop in the pane stops at once and says how the run ended", async ({ page }) => {
   await open(page)
   await watch(page)
-  await pane(page).getByRole("button", { name: "Stop", exact: true }).click()
+  await pane(page).getByRole("button", { name: "Stop", exact: true }).focus()
+  await page.keyboard.press("Enter")
   await expect(toast(page)).toContainText("Vector is saving the computer’s disk and stopping it.")
   await expect(view(page)).toHaveCount(0)
   await expect(pane(page)).toContainText("The cloud computer stopped")
@@ -156,8 +198,23 @@ test("Stop in the pane stops at once and says how the run ended", async ({ page 
   await expect(pane(page)).toContainText("Ended · 4m")
   await expect(pane(page).getByRole("button")).toHaveCount(0)
   await expect(bar(page)).toHaveCount(0)
+  // The button is gone: the keyboard stays in the pane.
+  await expect(screen(page)).toBeFocused()
   expect(await calls(page, "stop")).toHaveLength(1)
   expect(await calls(page, "close")).toHaveLength(1)
+})
+
+test("a held key on Stop in the pane asks once, also when the service refuses", async ({ page }) => {
+  await open(page, { refuse: { stop: { message: "Vector could not reach vectordev.ai." } } })
+  await watch(page)
+  await pane(page).getByRole("button", { name: "Stop", exact: true }).focus()
+  await page.keyboard.down("Enter")
+  await expect(toast(page)).toContainText("Vector could not reach vectordev.ai.")
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(view(page)).toHaveCount(1)
+  expect(await calls(page, "stop")).toHaveLength(1)
 })
 
 test("Stop in the bar takes two presses, and a held key is one", async ({ page }) => {
@@ -172,6 +229,7 @@ test("Stop in the bar takes two presses, and a held key is one", async ({ page }
   await page.keyboard.press("Enter")
   await expect(bar(page)).toHaveCount(0)
   expect(await calls(page, "stop")).toHaveLength(1)
+  await expect(messageBox(page)).toBeFocused()
 })
 
 test("a lost view is tried three more times, then the person decides", async ({ page }) => {
@@ -182,8 +240,10 @@ test("a lost view is tried three more times, then the person decides", async ({ 
   await expect(pane(page)).toContainText("The live view closed. The computer is still working.", { timeout: 15_000 })
   expect(await calls(page, "pane")).toHaveLength(4)
   await cloud(page, (cloud) => (cloud.next = "live"), undefined)
-  await pane(page).getByRole("button", { name: "Try again" }).click()
+  await pane(page).getByRole("button", { name: "Try again" }).focus()
+  await page.keyboard.press("Enter")
   await expect(view(page)).toHaveCount(1)
+  await expect(screen(page)).toBeFocused()
   await expect(pane(page)).not.toContainText("The live view closed.")
 })
 
@@ -197,7 +257,8 @@ test("the view hides under a menu and a dialog, and only while they are there", 
   const box = (await menu.boundingBox())!
   // By its slot: a menu takes everything under it out of the reading order.
   const frame = (await pane(page).locator('[data-slot="screen"]').boundingBox())!
-  await expect(view(page)).toHaveCount(box.y + box.height > frame.y ? 0 : 1)
+  expect(box.y + box.height).toBeLessThan(frame.y)
+  await expect(view(page)).toHaveCount(1)
   await page.keyboard.press("Escape")
   await expect(view(page)).toHaveCount(1)
   // A small window puts the same menu over the screen.
@@ -212,6 +273,46 @@ test("the view hides under a menu and a dialog, and only while they are there", 
   await expect(view(page)).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(view(page)).toHaveCount(1)
+})
+
+test("the view hides under every dialog, drawer and full screen of the app's own", async ({ page }) => {
+  await open(page, { runs: [{ id: RUN, state: "takeover", title: CLOUD_TITLE }] })
+  await button(page, "Open control").click()
+  await expect(view(page)).toHaveCount(1)
+  const menu = async (name: string, item: string) => {
+    await page.getByRole("button", { name, exact: true }).first().click()
+    await page.getByRole("menuitem", { name: item }).click()
+  }
+  const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ })
+  const surfaces = [
+    { says: "Report a bug", open: () => menu("Help", "Send feedback"), close: "Cancel" },
+    { says: "Vector Help", open: () => menu("Help", "Diagnostics"), close: "Close help" },
+    {
+      says: "New isolated agent",
+      // The composer's own way to the launcher. Nothing in the page is pressed or focused for it.
+      open: () =>
+        page.evaluate(() => {
+          const detail = { missions: ["Check the installer", "Check the disk"] }
+          window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail }))
+        }),
+      close: "Close agent launcher",
+    },
+    { says: "Vectorscope", open: () => verb.click(), close: "Close Vectorscope" },
+  ]
+  const frame = (await screen(page).boundingBox())!
+  const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
+  for (const surface of surfaces) {
+    await surface.open()
+    // What a press in the middle of the screen would reach is the surface's.
+    await expect
+      .poll(() =>
+        page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
+      )
+      .toContain(surface.says)
+    await expect(view(page), surface.says).toHaveCount(0)
+    await page.getByRole("button", { name: surface.close, exact: true }).click()
+    await expect(view(page), `${surface.says}, closed`).toHaveCount(1)
+  }
 })
 
 test("the view hides under a tour, a toast that reaches it, and a place", async ({ page }) => {
@@ -297,7 +398,10 @@ test("a job started from this chat can open beside it", async ({ page }) => {
   expect(await page.evaluate((key) => localStorage.getItem(key), LINKS_KEY)).toContain(`hs_${"c".repeat(26)}`)
 })
 
-test("two app windows on one chat each have a view of their own", async ({ page, context }) => {
+test("a second window on the chat comes up with the pane, and hiding it there leaves the first alone", async ({
+  page,
+  context,
+}) => {
   await open(page)
   await watch(page)
   const second = await context.newPage()
@@ -307,6 +411,31 @@ test("two app windows on one chat each have a view of their own", async ({ page,
   await button(second, "Watch").click()
   await expect(view(second)).toHaveCount(0)
   await expect(view(page)).toHaveCount(1)
+})
+
+test("signing out, and turning Vector Local on, close a live screen and leave nothing to press", async ({ page }) => {
+  await page.clock.install()
+  await open(page, { runs: [{ id: RUN, state: "takeover", title: CLOUD_TITLE }] })
+  await button(page, "Open control").click()
+  for (const failure of [
+    { status: 401, code: "SIGN_IN", message: "Sign in to Vector to use your cloud computer." },
+    { code: "LOCAL_OFF", message: "Vector Local keeps the cloud computer off on this computer." },
+  ]) {
+    await expect(view(page)).toHaveCount(1)
+    const closed = (await calls(page, "close")).length
+    await cloud(page, (cloud, failure) => (cloud.refuse.status = failure), failure)
+    // Files reads the status again, as the timer does.
+    await pane(page).getByRole("button", { name: "Files" }).click()
+    await expect(pane(page)).toContainText(failure.message)
+    await expect(view(page)).toHaveCount(0)
+    expect(await calls(page, "close")).toHaveLength(closed + 1)
+    await expect(pane(page).getByRole("button")).toHaveCount(0)
+    await expect(pane(page)).not.toContainText("Vector waits until you give it back")
+    await expect(screen(page)).toHaveAttribute("aria-label", "Cloud computer screen, not showing")
+    // Signed in again, or Vector Local off: the next read brings the screen back.
+    await cloud(page, (cloud) => delete cloud.refuse.status, undefined)
+    await page.clock.fastForward(16_000)
+  }
 })
 
 test("offline, signed out and Vector Local each say so", async ({ page }) => {

@@ -109,6 +109,8 @@ function fakeHosted(options: Install) {
     Object.assign(picture.style, {
       position: "fixed",
       zIndex: "2147483647",
+      // No part of the page: the page finds its own things where it stands.
+      pointerEvents: "none",
       left: `${view.bounds.x}px`,
       top: `${view.bounds.y}px`,
       width: `${view.bounds.width}px`,
@@ -135,6 +137,13 @@ function fakeHosted(options: Install) {
     picture.append(terminal)
     if (!picture.isConnected) document.documentElement.append(picture)
   }
+  // Dated once: a later read says how much of it is left.
+  const takeovers = new Map<string, { since: number; until: number }>()
+  const taken = (run: FakeRun) => {
+    const known = takeovers.get(run.id) ?? { since: Date.now(), until: Date.now() + run.takeoverMinutes! * 60_000 }
+    takeovers.set(run.id, known)
+    return known
+  }
   const session = (run: FakeRun) => ({
     id: run.id,
     state: run.state,
@@ -149,9 +158,7 @@ function fakeHosted(options: Install) {
     ...(run.state === "ended" ? { endedAt: Date.now() } : {}),
     ...(run.mode ? { mode: run.mode } : {}),
     ...(run.handoff ? { handoff: run.handoff } : {}),
-    ...(run.state === "takeover" && run.takeoverMinutes
-      ? { takeover: { since: Date.now(), until: Date.now() + run.takeoverMinutes * 60_000 } }
-      : {}),
+    ...(run.state === "takeover" && run.takeoverMinutes ? { takeover: taken(run) } : {}),
   })
   const plan = { computers: 1, hours: 20, jobMinutes: 240, diskDays: 7, sizes: ["standard"], browser: true }
   const change = (id: unknown, state: FakeRun["state"], reason?: string) => {
@@ -219,6 +226,7 @@ function fakeHosted(options: Install) {
         view.visible = input.visible
         draw(input.id)
       },
+      focus: (id: string) => void cloud.calls.push({ kind: "focus", id }),
       close: (id: string) => {
         cloud.calls.push({ kind: "close", id })
         delete cloud.views[id]

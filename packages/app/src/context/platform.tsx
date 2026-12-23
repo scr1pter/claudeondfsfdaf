@@ -197,6 +197,8 @@ export type HostedPanePlatform = {
   /** Asks for a fresh link and shows it at `bounds`; a second call for the run replaces its view. */
   open(input: { id: string; mode: "view" | "control"; bounds: HostedPaneBounds }): Promise<HostedActionResultLike>
   place(input: { id: string; bounds: HostedPaneBounds; visible: boolean }): void
+  /** Gives the screen the keyboard: only in control, and only while it shows. */
+  focus(id: string): void
   close(id: string): void
   onChange(listener: (state: HostedPaneState) => void): () => void
 }
