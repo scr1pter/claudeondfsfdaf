@@ -50,13 +50,23 @@ export function reloadSites(sites: readonly string[]) {
   reloadPages(browserSession(), (host) => sites.some((site) => belongs(site, host)))
 }
 
+const reloads: { heard?: (contents: Electron.WebContents) => void } = {}
+
+/** Hears of each page Vector is about to load again here, so that it is not taken for a navigation of the agent's. */
+export function onReload(heard: (contents: Electron.WebContents) => void) {
+  reloads.heard = heard
+}
+
 /** An open page still holds its sign-in and would write it back, so the pages of what was cleared load again. */
 function reloadPages(target: Session, matches: (host: string) => boolean) {
   webContents
     .getAllWebContents()
     .filter((contents) => contents.session === target && !contents.isDestroyed())
     .filter((contents) => /^https?:/.test(contents.getURL()) && matches(new URL(contents.getURL()).hostname))
-    .forEach((contents) => contents.reload())
+    .forEach((contents) => {
+      reloads.heard?.(contents)
+      contents.reload()
+    })
 }
 
 export function rememberSignIns() {

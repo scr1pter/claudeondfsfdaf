@@ -5,8 +5,8 @@ import { rm } from "node:fs/promises"
 import path from "node:path"
 import { createSigninImport } from "."
 import type { ServerReadyData } from "../../preload/types"
-import { forgetApprovals } from "../browser-agent"
-import { belongs, browserSession, clearBrowserSites, reloadSites, rememberSignIns } from "../browser-data"
+import { forgetApprovals, loadsAgain } from "../browser-agent"
+import { belongs, browserSession, clearBrowserSites, onReload, reloadSites, rememberSignIns } from "../browser-data"
 import { getStore } from "../store"
 import { IMPORTED_SIGNINS_KEY } from "../store-keys"
 import { setToAsk } from "./ask"
@@ -35,6 +35,7 @@ export function registerSigninImport(handle: Handle, engine: () => Promise<Serve
   const scratch = path.join(app.getPath("userData"), "import-signins")
   // What a crash during an import left behind.
   void rm(scratch, { recursive: true, force: true }).catch(() => undefined)
+  onReload(loadsAgain)
   const signins = electronSigninImport({ scratch, engine })
   handle("import-signins-imported", () => signins.imported())
   handle("import-signins-profiles", () => signins.listProfiles())

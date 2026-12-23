@@ -88,8 +88,12 @@ test("clearing a site reaches the hosts and ports that were opened, and loads it
   expect(state.cleared).toContain("https://app.google.com")
   expect(state.cleared).not.toContain("http://localhost:3000")
   expect([app.reloads, local.reloads, other.reloads, own.reloads]).toEqual([1, 0, 0, 0])
+  // The agent's browser hears of each page before it loads again.
+  const heard: unknown[] = []
+  data.onReload((contents) => void heard.push([contents, local.reloads]))
   await data.clearBrowserData("localhost")
   expect(state.cleared).toContain("http://localhost:3000")
+  expect(heard).toEqual([[local, 0]])
   expect(stored.get("browserOrigins")).toEqual(["https://notgoogle.com"])
   await data.clearBrowserData()
   expect(stored.has("browserOrigins")).toBe(false)

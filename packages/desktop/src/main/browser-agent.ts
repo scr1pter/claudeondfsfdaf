@@ -85,6 +85,8 @@ export type BrowserTab = {
   chooser: boolean
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
   private?: boolean
+  /** Vector itself loads the page again: it is about to, or it is loading. */
+  again?: "soon" | "now"
 }
 
 export type BrowserContext = {
@@ -116,8 +118,10 @@ export type BrowserContext = {
   userTabs: number
   /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
   judged?: string
-  /** Each time approvals were taken back here, such as for sites whose sign-ins were imported, and for which hosts. */
-  forgotten: { at: number; matches: (host: string) => boolean }[]
+  /** How often approvals had been taken back when it was read. */
+  judgedAt?: number
+  /** Each time approvals were taken back here, such as for sites whose sign-ins were imported: for which hosts. */
+  forgotten: ((host: string) => boolean)[]
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
@@ -361,7 +365,7 @@ function hardenSession(partition: Electron.Session) {
       order: ++requestCount.value,
       started: Date.now(),
       private: tab.private,
-      page: details.resourceType === "mainFrame" ? browserOrigin(details.url) : requestPage(details, tab),
+      page: requestPage(details, tab),
     })
     const entry = {
       request: { method: details.method, url: redactText(details.url), type: details.resourceType, at: now() },
@@ -379,9 +383,15 @@ function hardenSession(partition: Electron.Session) {
 
 // The origin of the page that asks: what a page sends as it closes can come after the next one is shown.
 function requestPage(
-  details: { referrer?: string; frame?: { isDestroyed(): boolean; top: { url: string } | null } | null },
+  details: {
+    url: string
+    resourceType: string
+    referrer?: string
+    frame?: { isDestroyed(): boolean; top: { url: string } | null } | null
+  },
   tab: BrowserTab,
 ) {
+  if (details.resourceType === "mainFrame") return browserOrigin(details.url)
   const page = details.frame && !details.frame.isDestroyed() ? details.frame.top?.url : undefined
   return browserOrigin(page || details.referrer || tab.view.webContents.getURL())
 }
@@ -389,7 +399,13 @@ function requestPage(
 // A request's end, in its tab's log. A failed answer is also a network error of the page, a script's fetch or XHR as
 // much as a document's; a frame's own failed load is did-fail-load's, and an aborted request is no failure.
 function finishRequest(
-  details: { id: number; url: string; method: string; webContentsId?: number; resourceType: string },
+  details: Parameters<typeof requestPage>[0] & {
+    id: number
+    url: string
+    method: string
+    webContentsId?: number
+    resourceType: string
+  },
   outcome: { status?: number; error?: string; bytes?: number },
 ) {
   const known = requestStarts.get(details.id)
@@ -412,7 +428,13 @@ function finishRequest(
     ...(outcome.error === undefined ? {} : { error: redactText(outcome.error) }),
     ...(started ? { durationMs: Date.now() - started.started } : {}),
   }
-  requestFacts.set(request, { ...start, ended: Date.now(), bytes: outcome.bytes })
+  // One stopped before it was sent, such as by Vector Local, is known only here.
+  requestFacts.set(request, {
+    ...start,
+    page: known?.page ?? requestPage(details, tab),
+    ended: Date.now(),
+    bytes: outcome.bytes,
+  })
   tab.requests = [...tab.requests, request].slice(-REQUESTS_KEPT)
   const frame = details.resourceType === "mainFrame" || details.resourceType === "subFrame"
   const failed =
@@ -602,7 +624,6 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // typing it into the address bar does.
   const allowNavigation = (url: string) => {
     if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins, contents.getURL())) return true
-    if (loadsAgain(context, contents.getURL(), url)) return true
     const origin = browserOrigin(url)
     if (!origin || !isUserNavigation(context.intent, Date.now())) return false
     context.allowedExternalOrigins.add(origin)
@@ -638,7 +659,17 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // A frame's own redirect is not the page's navigation: a frame's first load is never checked either, and blocking
   // its redirect would fail the command that loaded the page around it.
   contents.on("will-redirect", (details) => {
-    if (details.isMainFrame) guardNavigation(details, details.url)
+    if (!details.isMainFrame) return
+    if (tab.again !== "now") return guardNavigation(details, details.url)
+    // After an import or a clear a site may move on to another of its own addresses, such as accounts.example.com to
+    // my.example.com. The agent still has to ask before it uses that page. Any other address waits for the user, and is
+    // no failure of what the agent does meanwhile.
+    if (sameSite(contents.getURL(), details.url) || allowNavigation(details.url)) return
+    details.preventDefault()
+  })
+  // The page's next load is the one Vector asked for, and any after it is not.
+  contents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) tab.again = tab.again === "soon" ? "now" : undefined
   })
   contents.on("did-navigate", () => {
     tab.consoleLogs = []
@@ -1036,26 +1067,21 @@ async function closeBrowser() {
  */
 export function forgetApprovals(matches: (host: string) => boolean) {
   contexts.forEach((context) => {
-    context.forgotten.push({ at: Date.now(), matches })
+    context.forgotten.push(matches)
     for (const origin of context.allowedExternalOrigins)
       if (matches(new URL(origin).hostname)) context.allowedExternalOrigins.delete(origin)
   })
 }
 
-const LOADS_AGAIN_MS = 60_000
+/** Vector is about to load this page again itself, after an import or a clear. */
+export function loadsAgain(contents: { id: number }) {
+  const tab = tabsByContents.get(contents.id)?.tab
+  if (tab) tab.again = "soon"
+}
 
-// Vector loads the open pages of imported sites again itself, and a signed-in site may move on to another of its own
-// addresses then, such as accounts.example.com to my.example.com. The agent still has to ask before it uses that page.
-function loadsAgain(context: BrowserContext, from: string, to: string) {
-  const last = context.forgotten.at(-1)
-  if (!last || Date.now() - last.at > LOADS_AGAIN_MS) return false
+const sameSite = (from: string, to: string) => {
   const [own, next] = [from, to].map((url) => (browserOrigin(url) ? new URL(url).hostname : undefined))
-  return (
-    own !== undefined &&
-    next !== undefined &&
-    last.matches(own) &&
-    ResearchDomain.site(own) === ResearchDomain.site(next)
-  )
+  return own !== undefined && next !== undefined && ResearchDomain.site(own) === ResearchDomain.site(next)
 }
 
 function destroyContext(context: BrowserContext) {
@@ -1918,13 +1944,14 @@ export async function runBrowserAgent(
   const user = event !== undefined && USER_COMMANDS.has(command)
   const automation = automationTurn(context.intent)
   const agent = event === undefined
-  // What was allowed before a sign-in was imported does not count for the signed-in page.
-  const allowedAt = context.forgotten.length
+  // What was allowed before a sign-in was imported does not count for the signed-in page. The engine asks about an
+  // action after it read the page, sometimes twice, so that counts from there.
+  const allowedAt = (input.expectOrigin === undefined ? undefined : context.judgedAt) ?? context.forgotten.length
   const stale = () => {
     if (!agent || context.forgotten.length === allowedAt) return false
     const urls = context.tabs.map((tab) => (tab.view.webContents.isDestroyed() ? "" : tab.view.webContents.getURL()))
     const hosts = [input.url ?? "", ...urls].filter((url) => browserOrigin(url)).map((url) => new URL(url).hostname)
-    return context.forgotten.slice(allowedAt).some((item) => hosts.some(item.matches))
+    return context.forgotten.slice(allowedAt).some((matches) => hosts.some(matches))
   }
   // The page the command started on. The user can make it private, or put a private one in front, at any moment.
   const started: { tab?: BrowserTab } = {}
@@ -2165,7 +2192,11 @@ async function runBrowserAgentInContext(
       case "inspectDom":
         // With a selector or a ref, the engine is about to act on it and needs the name of what it would press.
         if (input.ref || input.selector) target = await inspectTarget(input.ref, input.selector)
-        if (!event) currentContext().judged = currentContext().active
+        if (!event) {
+          const context = currentContext()
+          context.judged = context.active
+          context.judgedAt = context.forgotten.length
+        }
         break
       default:
         break
