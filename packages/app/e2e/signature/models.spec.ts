@@ -320,6 +320,43 @@ test("flag on: on Vector Local the hosted models are left, and Why says what is 
   await expect(why).toHaveCount(0)
 })
 
+test("flag on: with zero data retention on, the models it refuses are a closed group, and an agreement can be added", async ({
+  page,
+}) => {
+  await open(page, {
+    zdr: [
+      { providerID: "vector", modelID: "openrouter/free", name: "Auto (free)", status: "not-available", refusal: "free-model" },
+      {
+        providerID: "anthropic",
+        modelID: "claude-sonnet-5-5",
+        name: "Claude Sonnet 5.5",
+        status: "needs-agreement",
+        refusal: "unattested-provider",
+      },
+      { providerID: "vector-plan", modelID: "claude-haiku-5-5", name: "Claude Haiku 5.5", status: "ready" },
+    ],
+  })
+  const picker = await openPicker(page)
+  const head = headOf(picker, "zdr")
+  await expect(head).toHaveAccessibleName("Not zero data retention (2)")
+  await expect(head).toHaveAttribute("aria-expanded", "false")
+  const refused = picker.locator('[data-slot="row"][data-off]')
+  await expect(refused).toHaveCount(0)
+  // By keyboard: up from the first row goes round to the footer's two rows and then to it, and Enter opens it.
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowUp"]) await page.keyboard.press(key)
+  expect(await active(picker)).toBe("section:zdr")
+  await page.keyboard.press("Enter")
+  await expect(refused).toHaveCount(2)
+  await expect(refused.nth(0)).toBeDisabled()
+  // The arrow keys pass over the one nothing can be done about.
+  await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).toBe("zdr:anthropic/claude-sonnet-5-5")
+  await page.keyboard.press("Enter")
+  const agreement = page.getByRole("dialog", { name: "Add your agreement with Anthropic" })
+  await expect(agreement).toContainText("Who processes the data")
+  await expect(picker).toHaveCount(0)
+})
+
 test("flag on: Escape closes the picker first, and the shortcut opens it", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)

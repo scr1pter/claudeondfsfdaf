@@ -46,4 +46,14 @@ const states: BoardStates = {
   pairs: [{ account: "free", limit: "true" }],
 }
 
+/** Wanted differences for the button check (U57). */
+export const controls = [
+  {
+    problem: "different",
+    role: "combobox",
+    name: "Search models",
+    reason: "The arrow keys drive the list from the search, so it is announced as the box of a list.",
+  },
+]
+
 export default states
