@@ -74,7 +74,33 @@ test.describe("the board and the list", () => {
     await expect(dashboard(page).getByRole("group", { name: "Agent board" })).toBeVisible()
   })
 
-  test("a card and a row open the agent's session, and Back keeps the view and the filters", async ({ page }) => {
+  for (const [name, layout] of [
+    ["card", "Board"],
+    ["list row", "List"],
+  ])
+    test(`a click on a ${name} opens the agent's session in the new design, never today's workspace view`, async ({
+      page,
+    }) => {
+      await open(page)
+      await dashboard(page).getByRole("button", { name: layout, exact: true }).click()
+      const agent = card(page, "pw_installer")
+      await expect(agent).toHaveAttribute("data-vxs-agents", layout === "List" ? "row" : "card")
+      // Today's view must not flash by on the way either.
+      await page.evaluate(() => {
+        const seen = { today: false }
+        Object.assign(window, { seen })
+        new MutationObserver(() => {
+          if (document.querySelector("section.vector-agent-workspace")) seen.today = true
+        }).observe(document.body, { childList: true, subtree: true })
+      })
+      await agent.click()
+      await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer$/)
+      await expect(page.locator('[data-vxs-agent="session"]')).toBeVisible()
+      await expect(page.locator('[data-vxs-agent="session"]')).toContainText("Shorten Windows installer progress copy")
+      expect(await page.evaluate(() => (window as unknown as { seen: { today: boolean } }).seen.today)).toBe(false)
+    })
+
+  test("leaving an agent's session keeps the dashboard's view and filters", async ({ page }) => {
     await open(page)
     await card(page, "pw_installer").click()
     await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer$/)
@@ -250,14 +276,18 @@ test.describe("the review of a workspace", () => {
   ] as const)
     test(`${button} answers the question, and only once`, async ({ page }) => {
       const sent: unknown[] = []
-      await open(page, { review: "ask" }, {
-        route: (page) =>
-          page.route(/\/permission\/[^/]+\/reply/, (route) => {
-            if (route.request().method() === "OPTIONS") return json(route, true)
-            sent.push([new URL(route.request().url()).pathname, route.request().postDataJSON()?.reply])
-            return json(route, true)
-          }),
-      })
+      await open(
+        page,
+        { review: "ask" },
+        {
+          route: (page) =>
+            page.route(/\/permission\/[^/]+\/reply/, (route) => {
+              if (route.request().method() === "OPTIONS") return json(route, true)
+              sent.push([new URL(route.request().url()).pathname, route.request().postDataJSON()?.reply])
+              return json(route, true)
+            }),
+        },
+      )
       const group = review(page).getByRole("group", { name: "Workspace review approval" })
       await expect(group).toContainText("Reviews send the diff to Vector Codium.")
       await group.getByRole("button", { name: button, exact: true }).click()
@@ -269,33 +299,37 @@ test.describe("the review of a workspace", () => {
   test("a review starts, runs, is cancelled and can be read again", async ({ page }) => {
     const calls: string[] = []
     const engine: { run?: unknown } = {}
-    await open(page, { review: "start" }, {
-      route: (page) =>
-        page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => {
-          const path = new URL(route.request().url()).pathname
-          if (route.request().method() === "POST") {
-            calls.push(path.split("/").at(-1)!)
-            engine.run = path.endsWith("/cancel")
-              ? {
-                  ...RUN,
-                  status: "done",
-                  result: {
-                    state: "cancelled",
-                    verdict: "not-reviewed",
-                    summary: "You stopped it.",
-                    findings: [],
-                    sendsTo: "vector-codium",
-                    cost: { kind: "plan" },
-                    sessions: [],
-                    notes: [],
-                  },
-                }
-              : RUN
-            return json(route, path.endsWith("/cancel") ? true : engine.run)
-          }
-          return json(route, path.endsWith("/runs") ? [engine.run].filter(Boolean) : engine.run)
-        }),
-    })
+    await open(
+      page,
+      { review: "start" },
+      {
+        route: (page) =>
+          page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => {
+            const path = new URL(route.request().url()).pathname
+            if (route.request().method() === "POST") {
+              calls.push(path.split("/").at(-1)!)
+              engine.run = path.endsWith("/cancel")
+                ? {
+                    ...RUN,
+                    status: "done",
+                    result: {
+                      state: "cancelled",
+                      verdict: "not-reviewed",
+                      summary: "You stopped it.",
+                      findings: [],
+                      sendsTo: "vector-codium",
+                      cost: { kind: "plan" },
+                      sessions: [],
+                      notes: [],
+                    },
+                  }
+                : RUN
+              return json(route, path.endsWith("/cancel") ? true : engine.run)
+            }
+            return json(route, path.endsWith("/runs") ? [engine.run].filter(Boolean) : engine.run)
+          }),
+      },
+    )
     await review(page).getByRole("button", { name: "Review with Vectorscope" }).click()
     await expect(review(page).getByRole("status")).toHaveText("Queued for Vectorscope")
     await review(page).getByRole("button", { name: "Cancel review" }).click()
@@ -312,14 +346,18 @@ test.describe("the review of a workspace", () => {
 
   test("a start that got no answer is held, and Retry sends the same request", async ({ page }) => {
     const bodies: unknown[] = []
-    await open(page, { review: "start" }, {
-      route: (page) =>
-        page.route(/\/experimental\/connect\/.*review(?:\?|$)/, (route) => {
-          if (route.request().method() !== "POST") return route.fallback()
-          bodies.push(route.request().postDataJSON())
-          return bodies.length === 1 ? route.abort("failed") : json(route, RUN)
-        }),
-    })
+    await open(
+      page,
+      { review: "start" },
+      {
+        route: (page) =>
+          page.route(/\/experimental\/connect\/.*review(?:\?|$)/, (route) => {
+            if (route.request().method() !== "POST") return route.fallback()
+            bodies.push(route.request().postDataJSON())
+            return bodies.length === 1 ? route.abort("failed") : json(route, RUN)
+          }),
+      },
+    )
     await review(page).getByRole("button", { name: "Review with Vectorscope" }).click()
     await expect(review(page)).toContainText("The review start is unconfirmed.")
     await expect(review(page).getByRole("button", { name: "Review with Vectorscope" })).toBeDisabled()
