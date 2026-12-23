@@ -161,7 +161,7 @@ test("the open session's Unarchive command says when it failed, and works after"
     // The sample runs as on a Mac.
     await page.keyboard.press("Meta+K")
     const palette = page.getByRole("dialog")
-    await palette.getByRole("textbox").fill("Unarchive session")
+    await palette.getByRole("combobox").fill("Unarchive session")
     await palette.getByText("Unarchive session", { exact: true }).click()
   }
   await run()

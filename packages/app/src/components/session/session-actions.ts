@@ -12,6 +12,8 @@ import { produce } from "solid-js/store"
 import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
@@ -41,6 +43,7 @@ export function useSessionActions(
   const pinned = useShellPinned()
   const { params, sessionKey } = useSessionKey()
   const ownership = createSessionOwnership(sessionKey)
+  const serverSDK = useServerSDK()
   const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
   const errorMessage = (err: unknown) => {
@@ -100,18 +103,22 @@ export function useSessionActions(
     navigate(`/${params.dir}/session`)
   }
 
-  const dropFromList = (removed: Set<string>) => {
-    sync().set(
+  // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
+  const origin = () => ({ sync: sync(), directory: sdk().directory, server: ServerConnection.key(serverSDK().server) })
+
+  const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
+    from.sync.set(
       produce((draft) => {
         draft.session = draft.session.filter((s) => !removed.has(s.id))
       }),
     )
-    for (const id of removed) sync().session.evict(id)
-    notifySessionTabsRemoved({ directory: sdk().directory, sessionIDs: [...removed] })
+    for (const id of removed) from.sync.session.evict(id)
+    notifySessionTabsRemoved({ server: from.server, directory: from.directory, sessionIDs: [...removed] })
   }
 
   const deleteSession = async (sessionID: string, acknowledgePublicShares = false): Promise<DeleteSessionResult> => {
-    const session = sync().session.get(sessionID)
+    const from = origin()
+    const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
 
@@ -137,14 +144,15 @@ export function useSessionActions(
     if (!result) return false
     if (result !== true) return result
 
-    const removed = sessionTreeIDs(sync().data.session, sessionID)
+    const removed = sessionTreeIDs(from.sync.data.session, sessionID)
     navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
-    dropFromList(removed)
+    dropFromList(from, removed)
     return true
   }
 
   const archive = async (sessionID: string) => {
-    const session = sync().session.get(sessionID)
+    const from = origin()
+    const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
     const done = await sdk()
@@ -159,7 +167,7 @@ export function useSessionActions(
       })
     if (!done) return false
     navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
-    dropFromList(sessionTreeIDs(sync().data.session, sessionID))
+    dropFromList(from, sessionTreeIDs(from.sync.data.session, sessionID))
     return true
   }
 

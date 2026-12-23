@@ -266,6 +266,27 @@ test("a row opens on its own server, and this computer's rows keep their marks, 
   await expect(page.locator('[data-vxs-part="tree-pinned"]').getByText(/installer/)).toBeVisible()
 })
 
+test("Archive in the header of another server's session closes its tab, not this computer's", async ({ page, box }) => {
+  // The same session is open on both servers.
+  box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
+  await open(page, [box])
+  const tabs = () =>
+    page.evaluate(() =>
+      Object.entries(localStorage)
+        .filter(([key]) => key.endsWith("tabs"))
+        .flatMap(([, value]) => JSON.parse(value) as { server: string; sessionId?: string }[])
+        .flatMap((tab) => (tab.sessionId ? [`${tab.server} ${tab.sessionId}`] : [])),
+    )
+  await expect.poll(async () => (await tabs()).filter((tab) => tab.endsWith("ses_warn"))).toHaveLength(1)
+  const mine = await tabs()
+  await row(page, box.name, /^Warn, on the box/).click()
+  await expect.poll(tabs).toContain(`${box.url} ses_warn`)
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  await expect.poll(tabs).not.toContain(`${box.url} ses_warn`)
+  expect(await tabs()).toEqual(expect.arrayContaining(mine))
+})
+
 test("another server's rows have no menus, which would act on the current one", async ({ page, box }) => {
   await open(page, [box])
   const session = host(page, box.name).locator('[data-vxs-part="tree-row"]')
