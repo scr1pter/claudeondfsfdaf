@@ -8,6 +8,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createMemo, createResource, createUniqueId, For, onCleanup, Show, type JSX } from "solid-js"
+import { createStore } from "solid-js/store"
 import { DialogConnectProvider } from "@/components/dialog-connect-provider"
 import { DialogCustomProvider } from "@/components/dialog-custom-provider"
 import { DialogSelectProvider } from "@/components/dialog-select-provider"
@@ -121,6 +122,10 @@ function Connected() {
     return undefined
   }
 
+  // A provider that stays listed after Disconnect (set up in a config file or on this computer) says why under its row,
+  // until the page is left.
+  const [stays, setStays] = createStore<Record<string, string>>({})
+
   const failed = (error: unknown) =>
     showVxsToast({
       title: language.t("common.requestFailed"),
@@ -159,11 +164,15 @@ function Connected() {
       client: serverSdk().client,
       providerID: item.id,
       name,
-      configured: source(item) === "config",
+      source: source(item),
       env: item.env,
       t: language.t,
     })
-      .then((notice) => showVxsToast({ title: notice.title, description: notice.description }))
+      .then((notice) => {
+        const gone = notice.title === language.t("provider.disconnect.toast.disconnected.title", { provider: name })
+        if (gone) return void showVxsToast({ title: notice.title, description: notice.description })
+        setStays(item.id, `${notice.title}. ${notice.description}`)
+      })
       .catch(failed)
   }
 
@@ -188,7 +197,7 @@ function Connected() {
               <SettingsCardRow
                 glyph="settings-provider"
                 title={<Name name={brandProviderName(item.id, item.name)} tag={tag(item)} />}
-                description={about(item)}
+                description={stays[item.id] ?? about(item)}
               >
                 <Show when={source(item) !== "env"}>
                   <VxsButton kind="ghost" size={24} onClick={() => void disconnect(item)}>

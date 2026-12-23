@@ -1,23 +1,59 @@
 // Settings › Browser: what the engine's permission config says about Vector's browser, and what a choice writes back.
 // `browser` is the tool itself, `browser_external` opening a page of a site, `browser_interact` reading and acting on
-// it. In one rule the last pattern that matches wins, so "*" (new sites) must stay before the sites.
+// it. As in the engine, the rules are read in the file's order, a wildcard permission such as "*" included, and the
+// last one that matches wins; so nothing here may write a rule that lands after, and undoes, one the user made.
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 
 export type SiteAccess = "use" | "read" | "blocked"
 export type NewSites = "ask" | "allow" | "read" | "block"
 
 type Action = "ask" | "allow" | "deny"
-type Rule = Action | Record<string, Action> | undefined
-export type BrowserRules = { browser?: unknown; browser_external?: unknown; browser_interact?: unknown }
+type Permission = "browser" | "browser_external" | "browser_interact"
+/** The config's `permission`, in the file's order. */
+export type BrowserRules = Record<string, unknown>
 
-// A rule the engine adds for an address the agent chose after reading the web; it is not a site anyone decided on.
-const AFTER_WEB = "after-web:"
+type Entry = { pattern: string; action: Action }
 
-const rule = (value: unknown) => value as Rule
-const of = (value: Rule, pattern: string) =>
-  typeof value === "string" ? (pattern === "*" ? value : undefined) : value?.[pattern]
-const fallback = (value: Rule) => of(value, "*") ?? "ask"
+const matches = (key: string, permission: string) =>
+  new RegExp(
+    `^${key
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*")}$`,
+  ).test(permission)
 
-export const browserOn = (rules: BrowserRules) => of(rule(rules.browser), "*") !== "deny"
+const entries = (rules: BrowserRules, permission: Permission): Entry[] =>
+  Object.entries(rules)
+    .filter(([key]) => matches(key, permission))
+    .flatMap(([, value]) => {
+      if (typeof value === "string") return [{ pattern: "*", action: value as Action }]
+      return Object.entries((value ?? {}) as Record<string, Action>).map(([pattern, action]) => ({ pattern, action }))
+    })
+
+/** What the engine does for one site, or for a site no rule names ("*"). */
+const effective = (rules: BrowserRules, permission: Permission, site: string) =>
+  entries(rules, permission).findLast((entry) => entry.pattern === "*" || entry.pattern === site)?.action
+
+const action = (rules: BrowserRules, permission: Permission, site: string) =>
+  effective(rules, permission, site) ?? "ask"
+
+/**
+ * Whether a change to this permission would take effect and undo nothing: no wildcard permission stands after its own
+ * key, and its own list, if it has one, starts with "*" (a "*" after the sites wins over them).
+ */
+function writable(rules: BrowserRules, permission: Permission) {
+  const keys = Object.keys(rules)
+  const own = keys.indexOf(permission)
+  if (own < 0) return true
+  if (keys.slice(own + 1).some((key) => matches(key, permission))) return false
+  const value = rules[permission]
+  if (typeof value !== "object" || !value) return true
+  const patterns = Object.keys(value)
+  return patterns.length === 0 || patterns[0] === "*"
+}
+
+export const browserOn = (rules: BrowserRules) => effective(rules, "browser", "*") !== "deny"
+export const browserWritable = (rules: BrowserRules) => writable(rules, "browser")
 
 const NEW_SITES: Record<NewSites, [Action, Action]> = {
   ask: ["ask", "ask"],
@@ -28,29 +64,27 @@ const NEW_SITES: Record<NewSites, [Action, Action]> = {
 
 /** The choice for sites not in the list; undefined for a mix written by hand. */
 export function newSites(rules: BrowserRules) {
-  const external = fallback(rule(rules.browser_external))
-  const interact = fallback(rule(rules.browser_interact))
+  const external = action(rules, "browser_external", "*")
+  const interact = action(rules, "browser_interact", "*")
   return (Object.keys(NEW_SITES) as NewSites[]).find(
     (key) => NEW_SITES[key][0] === external && NEW_SITES[key][1] === interact,
   )
 }
 
-/**
- * False for a hand-written rule that lists sites without "*": a "*" added now would come after them and win over every
- * one, so New sites cannot be changed from here.
- */
-export function newSitesWritable(rules: BrowserRules) {
-  return [rules.browser_external, rules.browser_interact].every((value) => {
-    const current = rule(value)
-    return typeof current !== "object" || "*" in current || Object.keys(current).length === 0
-  })
-}
+export const sitesWritable = (rules: BrowserRules) =>
+  [rules.browser_external, rules.browser_interact].every((value) => typeof value !== "string") &&
+  writable(rules, "browser_external") &&
+  writable(rules, "browser_interact")
+
+export const newSitesWritable = (rules: BrowserRules) =>
+  writable(rules, "browser_external") && writable(rules, "browser_interact")
 
 export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
-  const patch = (value: unknown, action: Action) => (typeof rule(value) === "string" ? action : { "*": action })
+  const patch = (permission: Permission, value: Action) =>
+    typeof rules[permission] === "string" ? value : { "*": value }
   return {
-    browser_external: patch(rules.browser_external, NEW_SITES[choice][0]),
-    browser_interact: patch(rules.browser_interact, NEW_SITES[choice][1]),
+    browser_external: patch("browser_external", NEW_SITES[choice][0]),
+    browser_interact: patch("browser_interact", NEW_SITES[choice][1]),
   }
 }
 
@@ -67,31 +101,42 @@ export type Site = {
   access: SiteAccess | undefined
 }
 
-/** The sites the config decides on. One set to "ask" for both is what Remove leaves: it is not listed. */
+/**
+ * The sites the config decides on. While new sites are asked about, a site set to "ask" for both is what Remove
+ * leaves: it behaves as any new one and is not listed. Otherwise it is an exception, and is listed.
+ */
 export function sites(rules: BrowserRules): Site[] {
-  const external = rule(rules.browser_external)
-  const interact = rule(rules.browser_interact)
-  const keys = [external, interact].flatMap((value) => (typeof value === "object" ? Object.keys(value) : []))
-  return [...new Set(keys)]
-    .filter((key) => key !== "*" && !key.startsWith(AFTER_WEB))
-    .filter((key) => (of(external, key) ?? "ask") !== "ask" || (of(interact, key) ?? "ask") !== "ask")
-    .map((key) => {
-      const opens = of(external, key) ?? fallback(external)
-      const acts = of(interact, key) ?? fallback(interact)
-      const url = URL.canParse(key) ? new URL(key) : undefined
-      return {
-        key,
-        host: url?.host || key,
-        local: !!url && isLocal(url),
-        access:
-          opens === "deny" ? "blocked" : opens !== "allow" ? undefined : acts === "allow" ? "use" : acts === "deny" ? "read" : undefined,
-      }
-    })
+  const named = (["browser_external", "browser_interact"] as const).flatMap((permission) => {
+    const value = rules[permission]
+    return typeof value === "object" && value ? Object.keys(value) : []
+  })
+  return (
+    [...new Set(named)]
+      // A rule the engine adds for an address the agent chose after reading the web is not a site anyone decided on.
+      .filter((key) => key !== "*" && !key.startsWith(PermissionPolicy.AFTER_WEB))
+      .map((key) => {
+        const opens = action(rules, "browser_external", key)
+        const acts = action(rules, "browser_interact", key)
+        const url = URL.canParse(key) ? new URL(key) : undefined
+        const access: SiteAccess | undefined =
+          opens === "deny"
+            ? "blocked"
+            : opens !== "allow"
+              ? undefined
+              : acts === "allow"
+                ? "use"
+                : acts === "deny"
+                  ? "read"
+                  : undefined
+        return { key, host: url?.host || key, local: !!url && isLocal(url), access, asks: opens === "ask" && acts === "ask" }
+      })
+      .filter((site) => !site.asks || newSites(rules) !== "ask")
+      .map(({ asks: _, ...site }) => site)
+  )
 }
 
-/** False when a rule is one word for every site: there is no list to write a site into. */
-export const sitesWritable = (rules: BrowserRules) =>
-  [rules.browser_external, rules.browser_interact].every((value) => typeof value !== "string")
+/** Remove makes a site ask again, which says what it means only while new sites are asked about too. */
+export const removable = (rules: BrowserRules) => sitesWritable(rules) && newSites(rules) === "ask"
 
 const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
   use: ["allow", "allow"],
@@ -100,12 +145,15 @@ const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
   removed: ["ask", "ask"],
 }
 
-/** A new rule starts with "*", so the choice for new sites stays before the sites when it is changed later. */
+/**
+ * A new list starts with "*" holding what happens today, so writing a site changes no other one and New sites can be
+ * changed later.
+ */
 export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess | "removed") {
-  const patch = (value: unknown, action: Action): Record<string, Action> =>
-    rule(value) === undefined ? { "*": "ask", [key]: action } : { [key]: action }
+  const patch = (permission: Permission, value: Action): Record<string, Action> =>
+    rules[permission] === undefined ? { "*": action(rules, permission, "*"), [key]: value } : { [key]: value }
   return {
-    browser_external: patch(rules.browser_external, SITE[access][0]),
-    browser_interact: patch(rules.browser_interact, SITE[access][1]),
+    browser_external: patch("browser_external", SITE[access][0]),
+    browser_interact: patch("browser_interact", SITE[access][1]),
   }
 }

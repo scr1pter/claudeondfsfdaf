@@ -100,12 +100,12 @@ const toggle = (page: Page, name: string) => page.getByRole("switch", { name })
 const select = (page: Page, name: string) => page.getByRole("button", { name })
 
 /** Picks the next option of a row's menu with the keyboard. */
-async function keyboardPick(page: Page, name: string, option: string) {
+async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
   await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
   await page.keyboard.press("Enter")
-  await expect(select(page, name)).toContainText(option)
+  await expect(select(page, name)).toContainText(shown)
 }
 
 async function mousePick(page: Page, name: string, option: string) {
@@ -190,6 +190,8 @@ test("Providers: disconnect removes the saved key, and every Connect opens today
   await page.keyboard.press("Enter")
   await expect.poll(() => app.engine.removed.length).toBe(2)
   expect(app.engine.removed.every((path) => path.endsWith("/auth/your-api-key"))).toBe(true)
+  // The fake engine still lists it (as one set up on the computer would be): the row says so.
+  await expect(page.getByText("Removed your saved", { exact: false })).toBeVisible()
 })
 
 test("Appearance: Frame and Translucent sidebar change the window and survive a reload", async ({ page }) => {
@@ -241,6 +243,9 @@ test("Browser: each choice is a permission rule that survives a reload", async (
   await keyboardPick(page, "New sites", "Allow")
   await keyboardPick(page, "Access for vectordev.ai", "Blocked")
 
+  // Remove means "ask again", so it is off while new sites are not asked about.
+  await expect(page.getByRole("button", { name: "Remove vectordev.ai" })).toBeDisabled()
+  await keyboardPick(page, "New sites", /^Ask/, "Ask")
   await page.getByRole("button", { name: "Remove vectordev.ai" }).click()
   await expect(select(page, "Access for vectordev.ai")).toHaveCount(0)
   await page.getByRole("button", { name: "Remove localhost" }).focus()

@@ -36,6 +36,7 @@ function GeneralPage() {
       <LocalData />
       <Verified />
       <Terminal />
+      <Background />
     </SettingsPage>
   )
 }
@@ -264,6 +265,53 @@ function Terminal() {
   )
 }
 
+// What happens when the last window closes: the desktop's, and hidden where it answers nothing (no tray).
+function Background() {
+  const ctx = useFrameContext()
+  const language = useLanguage()
+  const platform = usePlatform()
+  const desktop = platform.platform === "desktop" && !!platform.getBackgroundMode && !!platform.setBackgroundMode
+  const [mode, { mutate }] = createResource(
+    () => desktop,
+    () => Promise.resolve(platform.getBackgroundMode?.()).catch(() => "auto" as const),
+  )
+  return (
+    <Show when={mode.latest}>
+      {(current) => (
+        <SettingsSection
+          title="vxs.settings.general.background"
+          description={language.t("settings.general.background.description")}
+        >
+          <SettingsRow
+            title={language.t("settings.general.background.row.title")}
+            description={language.t(`settings.general.background.${current()}.description`)}
+          >
+            {(row) => (
+              <SettingsSelect
+                {...row}
+                value={current()}
+                options={[
+                  { value: "auto", label: language.t("settings.general.background.option.auto") },
+                  { value: "always", label: language.t("settings.general.background.option.always") },
+                  { value: "never", label: language.t("settings.general.background.option.never") },
+                ]}
+                onChange={(next) => {
+                  const previous = current()
+                  mutate(next)
+                  void Promise.resolve(platform.setBackgroundMode?.(next)).catch(() => {
+                    mutate(previous)
+                    announce(language.t("settings.general.background.saveFailed"))
+                  })
+                }}
+              />
+            )}
+          </SettingsRow>
+        </SettingsSection>
+      )}
+    </Show>
+  )
+}
+
 export default defineSettingsPage({
   ...settingsEntry("general"),
   component: GeneralPage,
@@ -274,5 +322,6 @@ export default defineSettingsPage({
     { section: "vxs.settings.general.data", keywords: ["restore", "defaults", "reset"] },
     { section: "vxs.settings.general.verified", keywords: ["judge", "routing", "second", "opinion", "review"] },
     { section: "vxs.settings.general.terminal", keywords: ["shell", "terminal"] },
+    { section: "vxs.settings.general.background", keywords: ["background", "tray", "window", "close"] },
   ],
 })

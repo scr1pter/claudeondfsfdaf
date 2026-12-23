@@ -22,9 +22,11 @@ import {
 import { settingsEntry } from "../search-index"
 import {
   browserOn,
+  browserWritable,
   newSites,
   newSitesPatch,
   newSitesWritable,
+  removable,
   sitePatch,
   sites,
   sitesWritable,
@@ -47,8 +49,10 @@ function Access() {
   const language = useLanguage()
   const serverSync = useServerSync()
   const heading = createUniqueId()
+  // Until the engine's config is read, nothing may be written: a "*" added blind would undo the rules in the file.
+  const loaded = () => !!serverSync().globalConfig() && !serverSync().globalConfigFailed()
   const rules = (): BrowserRules => {
-    const permission = serverSync().data.config.permission
+    const permission = serverSync().globalConfig()?.permission
     return typeof permission === "object" && permission ? (permission as BrowserRules) : {}
   }
   const on = () => browserOn(rules())
@@ -76,6 +80,7 @@ function Access() {
           <SettingsSwitch
             {...row}
             checked={on()}
+            disabled={!loaded() || !browserWritable(rules())}
             onChange={(value) =>
               save(
                 { browser: value ? "allow" : "deny" },
@@ -91,7 +96,7 @@ function Access() {
             {...row}
             value={newSites(rules()) ?? "custom"}
             placeholder={ctx.t("vxs.settings.browser.custom")}
-            disabled={!on() || !newSitesWritable(rules())}
+            disabled={!loaded() || !on() || !newSitesWritable(rules())}
             options={[
               { value: "ask", label: ctx.t("vxs.settings.browser.new.ask"), note: ctx.t("vxs.settings.browser.default") },
               { value: "allow", label: ctx.t("vxs.settings.browser.new.allow") },
@@ -143,7 +148,7 @@ function Access() {
                         value={site().access ?? "custom"}
                         placeholder={ctx.t("vxs.settings.browser.custom")}
                         // An address of this computer never asks and is never refused, so its choice would do nothing.
-                        disabled={!on() || site().local || !sitesWritable(rules())}
+                        disabled={!loaded() || !on() || site().local || !sitesWritable(rules())}
                         menuWidth={200}
                         options={[
                           { value: "use", label: ctx.t("vxs.settings.browser.site.use") },
@@ -159,7 +164,7 @@ function Access() {
                       kind="ghost"
                       size={24}
                       aria-label={ctx.t("vxs.settings.browser.site.removeNamed", { host: site().host })}
-                      disabled={!sitesWritable(rules())}
+                      disabled={!loaded() || !removable(rules())}
                       onClick={() =>
                         save(
                           sitePatch(rules(), key, "removed"),

@@ -43,6 +43,7 @@ export const settingsGeneral = {
   "vxs.settings.general.scope.thorough": "Large tasks",
   "vxs.settings.general.scope.changes": "Every task that changes files",
   "vxs.settings.general.terminal": "Terminal",
+  "vxs.settings.general.background": "Background",
   "vxs.settings.general.terminal.text": "The terminal and the composer's shell mode both use this shell.",
   "vxs.settings.appearance.title": "Appearance",
   "vxs.settings.appearance.subtitle":
@@ -94,7 +95,7 @@ export const settingsGeneral = {
   "vxs.settings.browser.site.blocked": "Blocked",
   "vxs.settings.browser.site.remove": "Remove",
   "vxs.settings.browser.site.removeNamed": "Remove {{host}}",
-  "vxs.settings.browser.site.removed": "{{host}} removed. Vector asks next time.",
+  "vxs.settings.browser.site.removed": "{{host}} removed. Vector asks next time, unless you answered Allow always since it started.",
   "vxs.settings.browser.saved": "Saved",
   "vxs.settings.browser.failed": "Could not save the browser setting",
   "vxs.settings.providers.title": "Providers",
