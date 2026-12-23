@@ -5,7 +5,7 @@ import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto"
 import { mkdir, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import type { OpenDatabase } from "./chrome"
+import type { OpenDatabase } from "../src/main/cookie-import/chrome"
 
 export const PASSWORD = "made-up-password"
 export const NOW = Date.UTC(2027, 0, 1)

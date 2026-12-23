@@ -73,7 +73,7 @@ export function createSigninImport(deps: SigninImportDeps): ImportSigninsAPI {
   const imported = async () => {
     const jar = deps.jar()
     const listed = await Promise.all(
-      deps.record.read().map(async (site) => ((await jar.get({ domain: site })).length > 0 ? [site] : [])),
+      deps.record.read().map(async (site) => ((await held(jar, site)).length > 0 ? [site] : [])),
     )
     return listed.flat()
   }
@@ -135,11 +135,11 @@ export function createSigninImport(deps: SigninImportDeps): ImportSigninsAPI {
         deps.close()
         const left: string[] = []
         for (const site of sites) {
-          const cookies = await jar.get({ domain: site })
+          const cookies = await held(jar, site)
           await remove(jar, cookies)
           const hosts = new Set([site, `www.${site}`, ...cookies.map((cookie) => bare(cookie.domain))])
           await deps.clear([...hosts].flatMap((host) => [`https://${host}`, `http://${host}`]))
-          if ((await jar.get({ domain: site })).length > 0) left.push(site)
+          if ((await held(jar, site)).length > 0) left.push(site)
         }
         await jar.flushStore()
         deps.record.write(left)
@@ -161,11 +161,11 @@ function open(cookies: readonly SealedCookie[], key: Buffer) {
 // Puts a site's cookies in place of the ones Vector's browser had, so two accounts never mix. When one a sign-in may
 // need is refused, the site gets back what it had.
 async function replace(jar: SigninJar, site: string, cookies: readonly Opened[]) {
-  const before = await jar.get({ domain: site })
+  const before = await held(jar, site)
   await remove(jar, before)
   const kept = await Promise.all(cookies.map((cookie) => put(jar, cookie).then((ok) => ok || !cookie.httpOnly)))
-  if (kept.every(Boolean) && (await jar.get({ domain: site })).length > 0) return true
-  await remove(jar, await jar.get({ domain: site }))
+  if (kept.every(Boolean) && (await held(jar, site)).length > 0) return true
+  await remove(jar, await held(jar, site))
   await Promise.all(
     before.map((cookie) =>
       put(jar, {
@@ -201,6 +201,11 @@ const put = (jar: SigninJar, cookie: Opened) =>
       () => true,
       () => false,
     )
+
+// A site's own cookies, its subdomains' included. Electron's domain filter gives what one address would be sent, which
+// leaves out the subdomains' own and adds the ones of a name it shares.
+const held = async (jar: SigninJar, site: string) =>
+  (await jar.get({})).filter((cookie) => siteOf(bare(cookie.domain)) === site)
 
 const remove = (jar: SigninJar, cookies: readonly Electron.Cookie[]) =>
   Promise.all(

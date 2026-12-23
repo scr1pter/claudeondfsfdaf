@@ -11,6 +11,7 @@
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
 @import "./settings/settings.css";
+@import "./settings/pages/u37.css";
 @import "./screens/browser/browser.css";
 @import "./screens/tasks/tasks.css";
 @import "./screens/commands/hands-setup.css";

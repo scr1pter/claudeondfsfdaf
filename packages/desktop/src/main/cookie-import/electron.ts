@@ -5,7 +5,8 @@ import { rm } from "node:fs/promises"
 import path from "node:path"
 import { createSigninImport } from "."
 import type { ServerReadyData } from "../../preload/types"
-import { PARTITION } from "../browser-agent"
+import { closeAllBrowsers } from "../browser-agent"
+import { remembersSignIns, SAVED_PARTITION } from "../browser-profile"
 import { getStore } from "../store"
 import { IMPORTED_SIGNINS_KEY } from "../store-keys"
 import { setToAsk } from "./ask"
@@ -27,6 +28,9 @@ export function registerSigninImport(handle: Handle, engine: () => Promise<Serve
   handle("import-signins-remove", () => signins.removeImported())
 }
 
+/** Drops the names of the imported sites. Clear browsing data does this as it removes their cookies. */
+export const forgetImported = () => getStore().delete(IMPORTED_SIGNINS_KEY)
+
 /** The import on Electron's own session, SQLite and the Mac's Keychain. The smoke test replaces the last three parts. */
 export function electronSigninImport(
   input: { scratch: string; engine: () => Promise<ServerReadyData> },
@@ -34,14 +38,16 @@ export function electronSigninImport(
 ) {
   // Asked for when it is needed: Bun, which runs the unit tests, has no node:sqlite.
   const open: OpenDatabase = (file) => new (process.getBuiltinModule("node:sqlite").DatabaseSync)(file)
-  const browser = () => session.fromPartition(PARTITION)
+  const browser = () => session.fromPartition(SAVED_PARTITION)
   return createSigninImport({
     platform: process.platform,
     chrome: { root: path.join(app.getPath("appData"), "Google", "Chrome"), scratch: input.scratch, open },
     password: () => chromePassword(),
+    remembers: remembersSignIns,
     jar: () => browser().cookies,
     sealed: () => sealsCookies(browser(), input.scratch, open),
     ask: async (sites) => setToAsk(await input.engine(), sites),
+    close: closeAllBrowsers,
     clear: (origins) =>
       browser().clearData({
         origins,

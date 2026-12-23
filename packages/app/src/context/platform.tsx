@@ -333,6 +333,13 @@ type PlatformBase = {
   /** Turn the daily usage counts check-in on or off (desktop only) */
   setUsageSharing?(enabled: boolean): Promise<void>
 
+  /** Settings › Browser › Profile: the saved profile of Vector's own browser (desktop only). */
+  browserProfile?: {
+    remembers(): Promise<boolean>
+    setRemember(remember: boolean): Promise<void>
+    clear(): Promise<void>
+  }
+
   /**
    * What Vector does when its last window closes (desktop only): see BackgroundMode. Nothing when this computer has no
    * tray, where the choice has no effect.

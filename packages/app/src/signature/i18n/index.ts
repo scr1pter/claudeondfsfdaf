@@ -6,6 +6,7 @@ import { panels } from "./panels"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { settings } from "./settings"
+import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
@@ -21,6 +22,7 @@ export const signature = {
   ...panels,
   ...tree,
   ...settings,
+  ...settingsGeneral,
   ...browser,
   ...settingsAccount,
   ...settingsGithub,

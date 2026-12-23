@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { madeUpChrome, PASSWORD } from "../test/made-up-chrome"
 
 // Cookie encryption in the real Electron: the pinned one, and a copy with the fuse a release turns on. Linux only, with
 // Chromium's built-in key instead of a keyring and a display of its own, so no real profile, keychain or keyring is
@@ -31,20 +32,26 @@ describe.skipIf(!runs)("cookies across an update", () => {
       version: fuses.FuseVersion.V1,
       [fuses.FuseV1Options.EnableCookieEncryption]: config.enableCookieEncryption,
     })
-    const built = await Bun.build({
-      entrypoints: [path.join(import.meta.dir, "cookie-encryption-electron.ts")],
-      target: "node",
-      format: "esm",
-      outdir: place.root,
-      naming: "[name].mjs",
-      external: ["electron"],
-    })
-    if (!built.success) throw new AggregateError(built.logs, "The cookie check did not bundle")
+    // In a process of its own: Bun.build here at times fails to find modules this test has loaded itself.
+    const names = ["cookie-encryption-electron.ts", "cookie-import-electron.ts"]
+    const built = Bun.spawnSync(
+      [
+        process.execPath,
+        "build",
+        ...names.map((name) => path.join(import.meta.dir, name)),
+        "--target=node",
+        "--external=electron",
+        `--outdir=${place.root}`,
+        "--entry-naming=[name].mjs",
+      ],
+      { cwd: path.dirname(import.meta.dir), stdout: "ignore", stderr: "pipe" },
+    )
+    if (!built.success) throw new Error(`The cookie checks did not bundle: ${built.stderr}`)
   })
 
   afterAll(() => rm(place.root, { recursive: true, force: true }))
 
-  const open = async (version: "published" | "update", profile: string, ...set: string[]): Promise<Shown> => {
+  const run = async (version: "published" | "update", script: string, word: string, args: string[]) => {
     const child = Bun.spawn(
       [
         "xvfb-run",
@@ -52,17 +59,18 @@ describe.skipIf(!runs)("cookies across an update", () => {
         path.join(version === "update" ? path.join(place.root, "update") : electron, "electron"),
         "--no-sandbox",
         "--password-store=basic",
-        path.join(place.root, "cookie-encryption-electron.mjs"),
-        path.join(place.root, profile),
-        set.join(",") || "none",
+        path.join(place.root, `${script}.mjs`),
+        ...args,
       ],
       { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 25_000 },
     )
     const [out, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
-    const line = out.split("\n").find((item) => item.startsWith("cookies "))
-    if (!line) throw new Error(`Electron printed no cookies: ${errors}`)
-    return JSON.parse(line.slice("cookies ".length))
+    const line = out.split("\n").find((item) => item.startsWith(`${word} `))
+    if (!line) throw new Error(`Electron printed no ${word}: ${errors}`)
+    return JSON.parse(line.slice(word.length + 1))
   }
+  const open = (version: "published" | "update", profile: string, ...set: string[]): Promise<Shown> =>
+    run(version, "cookie-encryption-electron", "cookies", [path.join(place.root, profile), set.join(",") || "none"])
 
   test("an update keeps the sign-ins a person has, and seals what it writes", async () => {
     const before = await open("published", "kept", "old", "renewed")
@@ -85,5 +93,62 @@ describe.skipIf(!runs)("cookies across an update", () => {
     // One sealed cookie it cannot open takes the site's others with it.
     expect((await open("published", "back")).read).toEqual({})
     expect((await open("update", "back")).read).toEqual({})
+  })
+
+  test("an import reaches the real browser sealed, and leaves with Remove", async () => {
+    const expires = Math.floor(Date.now() / 1000) + 86_400
+    const chrome = await madeUpChrome({
+      Default: {
+        cookies: [
+          { host: ".github.com", name: "a", value: "made-up-secret-a", sameSite: 1, expires: expires * 1000 },
+          { host: "github.com", name: "__Host-b", value: "made-up-secret-b", sameSite: 2, expires: expires * 1000 },
+          { host: "gist.github.com", name: "c", value: "made-up-secret-c", path: "/a", sameSite: 0, expires: null },
+          { host: "unknown.test", name: "d", value: "made-up-secret-d", prefix: "v20", expires: expires * 1000 },
+        ],
+      },
+    })
+    const [sealed, open] = await Promise.all(
+      (["update", "published"] as const).map((version) =>
+        run(version, "cookie-import-electron", "import", [
+          path.join(place.root, `import-${version}`),
+          chrome.root,
+          PASSWORD,
+        ]),
+      ),
+    ).finally(() => rm(chrome.home, { recursive: true, force: true }))
+
+    expect(sealed.imported).toEqual({
+      ok: true,
+      sites: [
+        { site: "github.com", ok: true },
+        { site: "unknown.test", ok: false, reason: "unreadable" },
+      ],
+    })
+    const shared = { secure: true, httpOnly: true }
+    expect(sealed.cookies).toMatchObject([
+      { ...shared, name: "__Host-b", value: "made-up-secret-b", hostOnly: true, sameSite: "strict", path: "/" },
+      {
+        ...shared,
+        name: "a",
+        value: "made-up-secret-a",
+        domain: ".github.com",
+        sameSite: "lax",
+        expirationDate: expires,
+      },
+      { ...shared, name: "c", value: "made-up-secret-c", path: "/a", sameSite: "no_restriction", session: true },
+    ])
+    expect(sealed).toMatchObject({
+      asked: ["github.com"],
+      clear: false,
+      names: { ok: true, sites: ["github.com"] },
+      removed: { ok: true, removed: 1 },
+      left: [],
+      scratch: false,
+    })
+
+    // A build that does not seal its cookies, such as a development one, takes none.
+    expect(open.imported).toEqual({ ok: false, reason: "unsealed" })
+    expect(open.cookies).toMatchObject([{ name: "before", value: "made-up-before" }])
+    expect(open).toMatchObject({ asked: [], clear: false, scratch: false })
   })
 })

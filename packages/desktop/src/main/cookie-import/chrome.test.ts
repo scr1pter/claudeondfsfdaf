@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { chmod, mkdir, readdir, rm, stat } from "node:fs/promises"
 import path from "node:path"
 import { chromeKey, holdsSealed, ImportProblem, readCookies, readProfiles, readSites, unseal, withCopy } from "./chrome"
-import { madeUpChrome, NOW, open, PASSWORD, profile, type MadeUpCookie } from "./made-up"
+import { madeUpChrome, NOW, open, PASSWORD, profile, type MadeUpCookie } from "../../../test/made-up-chrome"
 
 const homes: string[] = []
 const chrome = async (...input: Parameters<typeof madeUpChrome>) => {
