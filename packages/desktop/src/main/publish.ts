@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { basename, join, matchesGlob, relative } from "node:path"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitGuard } from "@vectordevai/core/git-guard"
 
 import {
   getBuildSettings,
@@ -20,6 +21,7 @@ import {
 import { scanProjectSecrets } from "./secret-scanner"
 import { cachedCloudProviderConnection } from "./cloud-connections"
 import { extractDeployUrl } from "./publish-url"
+import { execGit } from "./git"
 import { agentEnvironment, resolveAgentPath, runCli, shimmedCommand } from "./external-agents"
 import {
   objectField,
@@ -288,9 +290,12 @@ function runBuild(command: string, projectPath: string, onOutput?: (output: stri
 
 export async function readGitMetadata(projectPath: string): Promise<CloudGitMetadata | undefined> {
   const read = (args: string[]) =>
-    runProcess({ command: "git", args, cwd: projectPath, timeoutMs: 10_000 }).then((result) =>
-      result.ok ? result.log.trim() : "",
-    )
+    execGit(args, {
+      cwd: projectPath,
+      env: untrustedChildEnvironment(process.env, { CI: "1", FORCE_COLOR: "0" }),
+      timeoutMs: 10_000,
+      maxBuffer: 96 * 1024 * 1024,
+    }).then((result) => (result.failed ? "" : result.stdout.trim()))
   const [commitSha, branch, commitMessage, remoteUrl, status] = await Promise.all([
     read(["rev-parse", "HEAD"]),
     read(["branch", "--show-current"]),
@@ -862,7 +867,12 @@ async function deployAndCheck(
     )
   }
 
-  const git = await readGitMetadata(directory)
+  const git = await readGitMetadata(directory).catch((error: unknown) => {
+    // The deployment is made, so it is recorded without the commit it came from, and the person hears why.
+    if (!(error instanceof GitGuard.Refused)) throw error
+    notes.push(`Vector recorded this deployment without its commit. ${error.message}`)
+    return undefined
+  })
   let deployment = recordDeployment({
     slug: new URL(remote.url).hostname.replace(/\./g, "-"),
     url: remote.url,

@@ -24,6 +24,7 @@ import {
 } from "./external-agent-events"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 
+import { execGit } from "./git"
 import {
   fallbackBinDirectories,
   getUserShell,
@@ -745,27 +746,14 @@ async function runsDirectory() {
 
 export type PrepareWorkspaceResult = { path: string; isolation: "git-worktree" | "copy" }
 
-function runIn(command: string, args: string[], cwd: string, timeoutMs: number) {
-  return new Promise<CliResult>((resolve) => {
-    execFile(
-      command,
-      args,
-      { cwd, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: agentEnvironment() },
-      (error, stdout, stderr) => {
-        resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), failed: Boolean(error) })
-      },
-    )
-  })
-}
-
 async function gitTopLevel(cwd: string): Promise<string | undefined> {
-  const result = await runIn("git", ["rev-parse", "--show-toplevel"], cwd, 5_000)
+  const result = await execGit(["rev-parse", "--show-toplevel"], { cwd, env: agentEnvironment(), timeoutMs: 5_000 })
   if (result.failed) return undefined
   return firstLine(result.stdout)
 }
 
 async function gitTreeClean(cwd: string): Promise<boolean> {
-  const result = await runIn("git", ["status", "--porcelain"], cwd, 5_000)
+  const result = await execGit(["status", "--porcelain"], { cwd, env: agentEnvironment(), timeoutMs: 5_000 })
   return !result.failed && result.stdout.trim().length === 0
 }
 
@@ -797,7 +785,11 @@ export async function prepareWorkspace(projectPath: string): Promise<PrepareWork
   const gitRoot = await gitTopLevel(path)
   if (gitRoot && (await gitTreeClean(gitRoot))) {
     const branch = `vector-agent/${runId.slice(0, 8)}`
-    const worktree = await runIn("git", ["worktree", "add", "-b", branch, isolatedPath, "HEAD"], gitRoot, 30_000)
+    const worktree = await execGit(["worktree", "add", "-b", branch, isolatedPath, "HEAD"], {
+      cwd: gitRoot,
+      env: agentEnvironment(),
+      timeoutMs: 30_000,
+    })
     if (!worktree.failed) return { path: isolatedPath, isolation: "git-worktree" }
     // A failed worktree can leave a partial checkout behind; clear it before
     // falling back to a plain copy so the copy starts from a clean directory.

@@ -4,6 +4,9 @@ import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+
 import { fakeVercel } from "../../test/fake-vercel"
 
 // publish reaches electron-store through cloud-console and electron's shell
@@ -53,6 +56,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  Egress.configure(LocalPolicy.OFF)
   await rm(directory, { recursive: true, force: true })
 })
 
@@ -674,6 +678,29 @@ describe.skipIf(process.platform === "win32")("publishing a project", () => {
       workspaceId: "ws-unknown",
       alias: "https://shop-git-agent-fix-cart-acme.vercel.app/",
     })
+  })
+
+  test("a deployment made while git may no longer start is recorded without its commit, and says why", async () => {
+    const remote = linkProject("team_1")
+    api.addDeployment({ projectId: remote.id, uid: "dpl_first", target: "production" })
+    remote.productionId = "dpl_first"
+    const preview = api.addDeployment({ projectId: remote.id, uid: "dpl_late", url: "shop-late.vercel.app" })
+    checks({ health: false, browser: false })
+    await Bun.$`git init -q && git init -q ${join(directory, "elsewhere")}`.cwd(project).quiet()
+    const cli = await fakeDeployCli(`https://${preview.url}`)
+    const planted = join(project, ".git", "commondir")
+    // A command an agent started writes this while the deployment runs (core git-guard.ts).
+    await writeFile(
+      cli,
+      `${await readFile(cli, "utf8")}\necho '${join(directory, "elsewhere", ".git")}' > '${planted}'\n`,
+    )
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    const result = await publishProject({ projectPath: project, target: "vercel" }, undefined, { command: [cli] })
+    expect(result).toMatchObject({ ok: true, url: "https://shop-late.vercel.app/" })
+    expect(result.notes?.join("\n")).toContain(
+      `Vector recorded this deployment without its commit. Vector did not run git here. ${planted}`,
+    )
+    expect(listDeployments(project)[0]).toMatchObject({ providerDeploymentId: "dpl_late", git: undefined })
   })
 
   test("refuses a Vercel CLI login alone: publishing needs the account connected in Vector Cloud", async () => {
