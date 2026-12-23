@@ -274,7 +274,8 @@ test("over the Plugins dialog, only the question closes", async ({ page }) => {
   await expect(plugins).toBeVisible()
   await expect(button).toBeFocused()
   await button.click()
-  await expect(ask(page, "errors")).toBeVisible()
+  // It listens for a press outside once it has the focus.
+  await expect(ask(page, "errors").getByRole("textbox")).toBeFocused()
   await page.mouse.click(700, 20)
   await expect(ask(page, "errors")).toHaveCount(0)
   await expect(plugins).toBeVisible()

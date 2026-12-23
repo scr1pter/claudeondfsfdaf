@@ -130,7 +130,9 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
 
   // The dialogs have addresses, so More › MCP opens one also while this screen is already there. Closing one goes back a
   // step when it was opened from here (closeDialog).
-  const address = createMemo((): ManageDialog | undefined => (props.rest === "mcp" || props.rest === "plugins" ? props.rest : undefined))
+  const address = createMemo((): ManageDialog | undefined =>
+    props.rest === "mcp" || props.rest === "plugins" ? props.rest : undefined,
+  )
   const [open, setOpen] = createSignal<ManageDialog | undefined>(address())
   const opener: {
     element?: HTMLElement
@@ -307,7 +309,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     // the content takes it, so Tab goes on from here.
     const take = () => {
       const at = document.activeElement
-      if (!at || at === document.body || at.matches('[data-vxs-sidebar] [aria-haspopup]'))
+      if (!at || at === document.body || at.matches("[data-vxs-sidebar] [aria-haspopup]"))
         content()?.focus({ preventScroll: true })
     }
     take()
@@ -430,7 +432,13 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
           <Show when={!props.repository}>
             <div data-vxs-connections="line">
               <span data-part="text">{ctx.t("vxs.connections.noRepository")}</span>
-              <button type="button" data-ct="button" data-kind="ghost" data-h="" onClick={() => ctx.bridge.open.folder()}>
+              <button
+                type="button"
+                data-ct="button"
+                data-kind="ghost"
+                data-h=""
+                onClick={() => ctx.bridge.open.folder()}
+              >
                 {ctx.t("vxs.connections.openRepository")}
               </button>
             </div>
@@ -549,7 +557,8 @@ function Segments(props: {
     buttons[index]?.focus()
   }
   const label = (id: "all" | ToolPlace) => {
-    if (id === "all") return { text: props.t("vxs.connections.where.all"), tip: props.t("vxs.connections.where.all.tip") }
+    if (id === "all")
+      return { text: props.t("vxs.connections.where.all"), tip: props.t("vxs.connections.where.all.tip") }
     if (id === "remote")
       return { text: props.t("vxs.connections.where.remote"), tip: props.t("vxs.connections.where.remote.tip") }
     const place = props.t(`vxs.connections.place.${id}`)

@@ -72,9 +72,7 @@ export function createReading<K extends object, T>(
   const [value, setValue] = createSignal<T>()
   const [version, setVersion] = createSignal(0)
   const key = createMemo(subject, undefined, { equals: sameSubject })
-  createEffect(
-    on(key, () => setValue(undefined), { defer: true }),
-  )
+  createEffect(on(key, () => setValue(undefined), { defer: true }))
   createEffect(
     on([key, version, when], ([current]) => {
       if (current === undefined) return
@@ -207,30 +205,32 @@ export function useRepositoryTools() {
     (input) => savedRequest(input.client).then(savedEntries),
   )
   // Which saved workflow runs now, and where. A run belongs to a session that is working, so only those are asked.
-  const working = createMemo(
-    () =>
-      Object.keys(serverSync().session.data.session_status)
-        .filter((id) => serverSync().session.data.session_working(id))
-        .flatMap((id) => serverSync().session.get(id) ?? [])
-        .filter((session) => session.directory === directory() && !session.parentID)
-        .map((session) => session.id)
-        .toSorted()
-        .join(" "),
+  const working = createMemo(() =>
+    Object.keys(serverSync().session.data.session_status)
+      .filter((id) => serverSync().session.data.session_working(id))
+      .flatMap((id) => serverSync().session.get(id) ?? [])
+      .filter((session) => session.directory === directory() && !session.parentID)
+      .map((session) => session.id)
+      .toSorted()
+      .join(" "),
   )
   const runs = createReading(
     () => (workflows.value()?.length ? { client: sdk().client } : undefined),
     (input) =>
       Promise.all(
-        working().split(" ").filter(Boolean).map((sessionID) =>
-          input.client.experimental.task
-            .list({ sessionID, active: "true" }, { throwOnError: true, signal: AbortSignal.timeout(10_000) })
-            .then((answer) =>
-              answer.data.tasks.flatMap((task) =>
-                task.workflow?.role === "run" ? [{ title: task.workflow.title ?? task.title, sessionID }] : [],
-              ),
-            )
-            .catch(() => []),
-        ),
+        working()
+          .split(" ")
+          .filter(Boolean)
+          .map((sessionID) =>
+            input.client.experimental.task
+              .list({ sessionID, active: "true" }, { throwOnError: true, signal: AbortSignal.timeout(10_000) })
+              .then((answer) =>
+                answer.data.tasks.flatMap((task) =>
+                  task.workflow?.role === "run" ? [{ title: task.workflow.title ?? task.title, sessionID }] : [],
+                ),
+              )
+              .catch(() => []),
+          ),
       ).then((lists) => lists.flat()),
     working,
   )
@@ -388,7 +388,13 @@ export function useConnectedReader(input: {
   // until the owner's list has answered again. It stays on the screen that long, with its buttons waiting (`loaded`);
   // when the answer is no, it goes.
   const [seen, setSeen] = createSignal<ReturnType<typeof tools.loaded>>()
-  createEffect(on(() => server.key, () => setSeen(undefined), { defer: true }))
+  createEffect(
+    on(
+      () => server.key,
+      () => setSeen(undefined),
+      { defer: true },
+    ),
+  )
   createEffect(() => {
     const value = tools.loaded()
     if (value) return void setSeen(value)
@@ -450,7 +456,11 @@ export function useToolSources(input: {
             : `provider:${key.providerID}`,
     }
   }
-  const recent = () => models.recent.list().map(choice).find((item) => item !== undefined)
+  const recent = () =>
+    models.recent
+      .list()
+      .map(choice)
+      .find((item) => item !== undefined)
   // The provider's own default, never Codium's: it spends the account's credits, so only a person puts work on it.
   const automatic = () =>
     ModelPlanStatus.automaticProviders(providers.connected())
@@ -572,7 +582,7 @@ type LocalStatusValue = ReturnType<LocalStatusReader["status"]>
 const ORDER = ["explore", "review", "test", "debug", "security", "performance"]
 
 function specialists(config: Parameters<typeof agentEnabled>[0]) {
-  const rank = (id: string) => (ORDER.indexOf(id) + 1 || ORDER.length + 1)
+  const rank = (id: string) => ORDER.indexOf(id) + 1 || ORDER.length + 1
   return SPECIALIST_IDS.toSorted((a, b) => rank(a) - rank(b)).map((id) => ({
     id,
     name: SUBAGENT_IDENTITIES[id]?.name ?? id,
@@ -606,7 +616,10 @@ function useHands(t: (key: Parameters<ReturnType<typeof useLanguage>["t"]>[0]) =
   onCleanup(controller.subscribe(setView))
   onCleanup(controller.dispose)
   onCleanup(computer.onState(setLive))
-  void computer.state().then((state) => setLive((current) => current ?? state)).catch(() => undefined)
+  void computer
+    .state()
+    .then((state) => setLive((current) => current ?? state))
+    .catch(() => undefined)
   void controller.start()
 
   return createMemo((): HandsSource | undefined => {

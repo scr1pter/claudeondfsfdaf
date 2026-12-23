@@ -57,7 +57,10 @@ async function open(page: Page, input: Setup = {}) {
   for (const [name, server] of Object.entries(input.servers ?? {})) {
     const config = setup.mock.directoryConfig as { mcp: Record<string, unknown> }
     config.mcp = { ...config.mcp, [name]: server.config }
-    setup.mock.mcpStatus = { ...(setup.mock.mcpStatus as object), [name]: { status: server.status, error: server.error } }
+    setup.mock.mcpStatus = {
+      ...(setup.mock.mcpStatus as object),
+      [name]: { status: server.status, error: server.error },
+    }
   }
   await page.setViewportSize(input.size ?? { width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -151,7 +154,10 @@ const warnReview = (patch: object = {}) => {
 const messages = (page: Page) => {
   const sent: string[] = []
   page.on("request", (request) => {
-    if (request.method() === "POST" && /\/session\/[^/]+\/(message|prompt_async)$/.test(new URL(request.url()).pathname))
+    if (
+      request.method() === "POST" &&
+      /\/session\/[^/]+\/(message|prompt_async)$/.test(new URL(request.url()).pathname)
+    )
       sent.push(JSON.stringify(request.postDataJSON()))
   })
   return sent
@@ -364,7 +370,9 @@ test("switches and Authorize do what today's MCP list does", async ({ page }) =>
   const app = await open(page, { path: "/place/connections" })
   await flip(tool(page, "mcp:tickets"))
   await expect(tool(page, "mcp:tickets")).toContainText("Connected")
-  await tool(page, "mcp:docs").getByRole("button", { name: /^Authorize/ }).focus()
+  await tool(page, "mcp:docs")
+    .getByRole("button", { name: /^Authorize/ })
+    .focus()
   await page.keyboard.press("Enter")
   await expect(tool(page, "mcp:docs")).toContainText("Connected")
   // Authorize is gone; the switch that took its place has the focus, and what happened is said aloud.
@@ -429,7 +437,10 @@ test("the MCP dialog adds, turns off and removes a server, and gives the focus b
   expect(app.mcp).toMatchObject([
     {
       call: "POST",
-      body: { name: "notes", config: { type: "local", command: ["./tools/notes", "--root", "my notes"], enabled: true } },
+      body: {
+        name: "notes",
+        config: { type: "local", command: ["./tools/notes", "--root", "my notes"], enabled: true },
+      },
     },
     {
       call: "POST",
@@ -478,7 +489,10 @@ test("a plugin's key goes to the vault and is never shown or kept", async ({ pag
   await card.getByRole("button", { name: "Install" }).click()
   await expect(card).toContainText("Connected")
   await expect(card.locator("input:not([role=switch])")).toHaveCount(0)
-  const sent = app.mcp.find((item) => item.call === "POST")!.body as { config: unknown; secrets: Record<string, string> }
+  const sent = app.mcp.find((item) => item.call === "POST")!.body as {
+    config: unknown
+    secrets: Record<string, string>
+  }
   expect(Object.values(sent.secrets)).toEqual([KEY])
   expect(JSON.stringify(sent.config)).not.toContain(KEY)
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + document.body.innerText)).not.toContain(KEY)
@@ -568,20 +582,29 @@ test("removing a server that waits for a sign-in is no failure", async ({ page }
     if (route.request().method() === "OPTIONS") return route.fallback()
     asked.push(route)
   })
-  await tool(page, "mcp:docs").getByRole("button", { name: /^Authorize/ }).click()
+  await tool(page, "mcp:docs")
+    .getByRole("button", { name: /^Authorize/ })
+    .click()
   await expect(tool(page, "mcp:docs")).toContainText("Finish signing in in your browser")
   // The engine ends the sign-in before it answers the removal.
   await page.route(/\/mcp\/docs(?:\?|$)/, async (route) => {
     if (route.request().method() !== "DELETE") return route.fallback()
     const ended = page.waitForResponse(/\/mcp\/docs\/auth\/authenticate/)
-    await asked[0]!.fulfill({ status: 500, json: { message: "ended" }, headers: { "access-control-allow-origin": "*" } })
+    await asked[0]!.fulfill({
+      status: 500,
+      json: { message: "ended" },
+      headers: { "access-control-allow-origin": "*" },
+    })
     await (await ended).finished()
     return route.fallback()
   })
   await screen(page).getByRole("button", { name: "Manage MCP servers" }).click()
   const row = dialog(page, "MCPs").locator('[data-server="docs"]')
   await row.getByRole("button", { name: "Remove docs" }).click()
-  await row.getByRole("button", { name: /^Remove/ }).last().click()
+  await row
+    .getByRole("button", { name: /^Remove/ })
+    .last()
+    .click()
   await expect(row).toHaveCount(0)
   expect(app.mcp.map((item) => item.call)).toEqual(["DELETE docs"])
   await expect(page.getByText(/removed/i).first()).toBeVisible()
@@ -618,6 +641,8 @@ test("a remote server that was just added is listed as remote, not as this compu
         })
       : route.fallback(),
   )
+  // The form empties itself once the list has been read again, as today's does.
+  await expect(form.getByRole("textbox", { name: "Name" })).toHaveValue("")
   await form.getByRole("textbox", { name: "Name" }).fill("filesystem")
   await form.getByRole("textbox", { name: "URL" }).fill("http://mcp.example.com/files")
   await form.getByRole("button", { name: "Add remote server" }).click()
@@ -648,7 +673,12 @@ test("Back passes by the dialogs that were closed, and one opened again from Mor
     const count = Object.assign(window as unknown as { dialogs: number }, { dialogs: 0 })
     new MutationObserver((changes) => {
       const added = changes.flatMap((change) => Array.from(change.addedNodes))
-      if (added.some((node) => node instanceof Element && !!(node.closest('[role="dialog"]') ?? node.querySelector('[role="dialog"]'))))
+      if (
+        added.some(
+          (node) =>
+            node instanceof Element && !!(node.closest('[role="dialog"]') ?? node.querySelector('[role="dialog"]')),
+        )
+      )
         count.dialogs++
     }).observe(document.body, { childList: true, subtree: true })
   })
@@ -667,7 +697,10 @@ test("closing a dialog goes back, so Back does not open it again", async ({ page
   await expect(dialog(page, "MCPs")).toBeVisible()
   await dialog(page, "MCPs").getByRole("button", { name: "Close MCPs" }).click()
   await expect(dialog(page, "MCPs")).toHaveCount(0)
-  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^(Go )?back/i }).click()
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^(Go )?back/i })
+    .click()
   await expect(page).toHaveURL(session)
   await expect(dialog(page, "MCPs")).toHaveCount(0)
 })
@@ -687,7 +720,10 @@ for (const [row, title] of [
     await expect(screen(page)).toBeVisible()
     await expect.poll(() => screen(page).evaluate((element) => element.contains(document.activeElement))).toBe(true)
     // Back leaves the screen: the closed dialog does not come up again on the way.
-    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^(Go )?back/i }).click()
+    await page
+      .locator("[data-vxs-sidebar]")
+      .getByRole("button", { name: /^(Go )?back/i })
+      .click()
     await expect(page).toHaveURL(/\/session\/ses_warn/)
   })
 
@@ -753,14 +789,19 @@ test("Always allow starts the remote servers Vector Local kept off", async ({ pa
   )
   const app = await open(page, { path: "/place/connections", local: true })
   const status = await (await read).json()
-  const allowed = { ...status, policy: { ...status.policy, allow: [{ source: "mcp-remote", reason: "Docs", added_at: 1, added_by: "app" }] } }
+  const allowed = {
+    ...status,
+    policy: { ...status.policy, allow: [{ source: "mcp-remote", reason: "Docs", added_at: 1, added_by: "app" }] },
+  }
   const answer = { saved: false }
   await page.route(/\/local(?:\?|$)/, (route) => {
     if (route.request().method() === "PATCH") answer.saved = true
     if (!answer.saved || route.request().method() === "OPTIONS") return route.fallback()
     return route.fulfill({ json: allowed, headers: { "access-control-allow-origin": "*" } })
   })
-  await tool(page, "mcp:docs").getByRole("button", { name: /^Allow/ }).click()
+  await tool(page, "mcp:docs")
+    .getByRole("button", { name: /^Allow/ })
+    .click()
   await page.getByRole("dialog").getByRole("button", { name: "Always allow" }).click()
   await expect.poll(() => app.mcp.map((item) => item.call)).toEqual(["POST docs connect"])
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -814,11 +855,14 @@ test("coming back to the window keeps what is listed when it cannot be read agai
   await open(page, { path: "/place/connections" })
   await expect(screen(page).getByText("vector · 14 tools", { exact: true })).toBeVisible()
   const failed: string[] = []
-  await page.route(/\/(memory\/skills|experimental\/workflow\/saved|experimental\/connect(?:\/runs)?)(?:\?|$)/, (route) => {
-    if (route.request().method() === "OPTIONS") return route.fallback()
-    failed.push(new URL(route.request().url()).pathname)
-    return route.fulfill({ status: 500, json: { message: "no" }, headers: { "access-control-allow-origin": "*" } })
-  })
+  await page.route(
+    /\/(memory\/skills|experimental\/workflow\/saved|experimental\/connect(?:\/runs)?)(?:\?|$)/,
+    (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback()
+      failed.push(new URL(route.request().url()).pathname)
+      return route.fulfill({ status: 500, json: { message: "no" }, headers: { "access-control-allow-origin": "*" } })
+    },
+  )
   const answers = [/\/memory\/skills/, /\/workflow\/saved/].map((path) => page.waitForResponse(path))
   await page.evaluate(() => void window.dispatchEvent(new Event("focus")))
   await Promise.all(answers)
@@ -1109,7 +1153,9 @@ for (const [width, sidebar] of [
     await expect(tool(page, "skills")).toBeAttached()
     const cut = await screen(page)
       .locator('[data-tool] [data-part="name"]')
-      .evaluateAll((names) => names.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent))
+      .evaluateAll((names) =>
+        names.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
+      )
     expect(cut).toEqual([])
   })
 
@@ -1122,7 +1168,9 @@ for (const sidebar of [228, 383, 460])
       const wide = await page.evaluate(() =>
         [...document.querySelectorAll('[data-vxs-connections="scroll"], [role="dialog"], [data-vxs="dialog-body"]')]
           .filter((element) => element.scrollWidth > element.clientWidth + 1)
-          .map((element) => `${element.getAttribute("data-vxs-connections") ?? element.tagName} ${element.scrollWidth}`),
+          .map(
+            (element) => `${element.getAttribute("data-vxs-connections") ?? element.tagName} ${element.scrollWidth}`,
+          ),
       )
       expect(wide).toEqual([])
       if (path) await page.keyboard.press("Escape")

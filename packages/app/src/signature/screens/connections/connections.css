@@ -240,7 +240,9 @@ html[data-shell="signature"] [data-vxs-connections] [data-ct="button"][data-kind
   height: 28px;
 }
 
-html[data-shell="signature"] [data-vxs-connections] [data-ct="button"][data-kind="primary"]:is(:disabled, [aria-disabled="true"]) {
+html[data-shell="signature"]
+  [data-vxs-connections]
+  [data-ct="button"][data-kind="primary"]:is(:disabled, [aria-disabled="true"]) {
   background: var(--vxs-row-pressed);
   color: var(--vxs-text-disabled);
 }
@@ -269,11 +271,15 @@ html[data-shell="signature"] [data-vxs-connections] [data-ct="button"][data-kind
   background: rgba(238, 131, 136, 0.1);
 }
 
-html[data-shell="signature"] [data-vxs-connections] [data-ct="button"]:is([data-kind="ghost"], [data-kind="small"]):hover {
+html[data-shell="signature"]
+  [data-vxs-connections]
+  [data-ct="button"]:is([data-kind="ghost"], [data-kind="small"]):hover {
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-connections] [data-ct="button"]:is(:disabled, [aria-disabled="true"]):not([data-kind="primary"]) {
+html[data-shell="signature"]
+  [data-vxs-connections]
+  [data-ct="button"]:is(:disabled, [aria-disabled="true"]):not([data-kind="primary"]) {
   opacity: 0.4;
 }
 
@@ -537,7 +543,9 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="words"] 
   min-width: 0;
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] :is([data-part="name"], [data-part="summary"], [data-part="place"]) {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  :is([data-part="name"], [data-part="summary"], [data-part="place"]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -650,15 +658,24 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-cell="state"] 
   height: 16px;
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-cell="state"][data-state="busy"] > [data-part="mark"] {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  [data-cell="state"][data-state="busy"]
+  > [data-part="mark"] {
   color: var(--vxs-running);
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-cell="state"][data-state="needs"] > [data-part="mark"] {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  [data-cell="state"][data-state="needs"]
+  > [data-part="mark"] {
   color: var(--vxs-needs);
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-cell="state"][data-state="unavailable"] > [data-part="mark"] {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  [data-cell="state"][data-state="unavailable"]
+  > [data-part="mark"] {
   color: var(--vxs-failed);
 }
 
@@ -713,7 +730,10 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-row="tool"] [d
   pointer-events: none;
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-cell="act"] > :is(button, [data-component="vxs-switch"]) {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  [data-cell="act"]
+  > :is(button, [data-component="vxs-switch"]) {
   pointer-events: auto;
 }
 
@@ -798,15 +818,24 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="verdict"
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-part="verdict"][data-verdict="blocking"] [data-part="dot"] {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  [data-part="verdict"][data-verdict="blocking"]
+  [data-part="dot"] {
   background: var(--vxs-failed);
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-part="verdict"][data-verdict="findings"] [data-part="dot"] {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  [data-part="verdict"][data-verdict="findings"]
+  [data-part="dot"] {
   background: var(--vxs-needs);
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-part="verdict"][data-verdict="running"] [data-part="dot"] {
+html[data-shell="signature"]
+  [data-vxs-connections="table"]
+  [data-part="verdict"][data-verdict="running"]
+  [data-part="dot"] {
   background: var(--vxs-running);
 }
 
@@ -1106,7 +1135,10 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="status"
   background: var(--vxs-needs);
 }
 
-html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="status"][data-tone="failed"] [data-part="dot"] {
+html[data-shell="signature"]
+  [data-vxs-connections="dialog"]
+  [data-part="status"][data-tone="failed"]
+  [data-part="dot"] {
   background: var(--vxs-failed);
 }
 
@@ -1265,7 +1297,10 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="card"] 
   margin: 8px 0 0 40px;
 }
 
-html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="card"] > :is([data-part="reason"], [data-part="notice"], form) {
+html[data-shell="signature"]
+  [data-vxs-connections="dialog"]
+  [data-part="card"]
+  > :is([data-part="reason"], [data-part="notice"], form) {
   margin: 8px 0 0 40px;
 }
 
@@ -1315,12 +1350,17 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="foot"] 
     grid-area: 1 / 2;
   }
 
-  html[data-shell="signature"] [data-vxs-connections="table"] :is([data-cell="run"], [data-cell="send"], [data-cell="state"]) {
+  html[data-shell="signature"]
+    [data-vxs-connections="table"]
+    :is([data-cell="run"], [data-cell="send"], [data-cell="state"]) {
     grid-column: 1 / -1;
     padding-left: 28px;
   }
 
-  html[data-shell="signature"] [data-vxs-connections="table"] [data-row="head"] :is([data-cell="run"], [data-cell="send"], [data-cell="state"]) {
+  html[data-shell="signature"]
+    [data-vxs-connections="table"]
+    [data-row="head"]
+    :is([data-cell="run"], [data-cell="send"], [data-cell="state"]) {
     display: none;
   }
 

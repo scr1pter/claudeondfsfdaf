@@ -101,7 +101,8 @@ export const connections = {
   "vxs.connections.why.title": "Why it is off",
   "vxs.connections.why.models": "Vector Local refuses cloud models, and {{why}}",
   "vxs.connections.why.models.note": "Off while Vector Local is on: {{why}}",
-  "vxs.connections.why.review": "reviews run on {{model}}, a cloud model. Choose a model on your model server to review.",
+  "vxs.connections.why.review":
+    "reviews run on {{model}}, a cloud model. Choose a model on your model server to review.",
   "vxs.connections.why.specialists": "specialists follow your agent’s model, {{model}}, a cloud model.",
   "vxs.connections.why.hands": "Vector Hands sends its screenshots to your agent’s model, {{model}}, a cloud model.",
   "vxs.connections.why.research": "Deep research runs on {{model}}, a cloud model.",
@@ -173,7 +174,8 @@ export const connections = {
   "vxs.connections.loops.rounds.report": "Reviews for one request.",
   "vxs.connections.loops.rounds.off": "Available when After a run is on",
   "vxs.connections.loops.cap": "Review cap",
-  "vxs.connections.loops.cap.text": "In dollars, for one review on a priced model. Local models and Codium do not use it.",
+  "vxs.connections.loops.cap.text":
+    "In dollars, for one review on a priced model. Local models and Codium do not use it.",
   "vxs.connections.loops.cap.label": "Review cap in dollars",
   "vxs.connections.loops.off": "Off",
   "vxs.connections.loops.offer": "Offer",

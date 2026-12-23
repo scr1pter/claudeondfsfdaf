@@ -12,7 +12,8 @@ export function keepFocus(root: HTMLElement) {
     if (!(event.target instanceof Element)) return
     last.element = event.target
     last.around = []
-    for (let at = event.target.parentElement; at && at !== root.parentElement; at = at.parentElement) last.around.push(at)
+    for (let at = event.target.parentElement; at && at !== root.parentElement; at = at.parentElement)
+      last.around.push(at)
   })
   // Left by the person: the control is still there a moment later.
   root.addEventListener("focusout", (event) =>

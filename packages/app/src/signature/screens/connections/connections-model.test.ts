@@ -3,7 +3,15 @@ import type { Connect } from "@vectordevai/schema/connect"
 import { memberRows } from "@/features/connect/connect-model"
 import { signature, type VxsKey } from "../../i18n"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
-import { placeCounts, refusal, toolRows, underPolicy, visibleRows, type Sources, type Translate } from "./connections-model"
+import {
+  placeCounts,
+  refusal,
+  toolRows,
+  underPolicy,
+  visibleRows,
+  type Sources,
+  type Translate,
+} from "./connections-model"
 
 const t: Translate = (key: VxsKey, params = {}) =>
   signature[key].replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params[name] ?? `{{${name}}}`))
@@ -356,7 +364,9 @@ describe("Vector Local", () => {
     // Without an address the engine's own word is all there is.
     expect(at("", { status: "failed", error: "Off in Vector Local: not here" })).toBe("not here")
     // An entry covers the hosts it names.
-    const allow = [{ source: "mcp-remote", reason: "Tickets", hosts: ["mcp.linear.example"], added_at: 1, added_by: "app" as const }]
+    const allow = [
+      { source: "mcp-remote", reason: "Tickets", hosts: ["mcp.linear.example"], added_at: 1, added_by: "app" as const },
+    ]
     const under = (url: string) => refusal({ ...policy, allow }, { status: "needs_auth", type: "remote", url })
     expect(under("https://mcp.linear.example/sse")).toBeUndefined()
     expect(under("https://mcp.example.com/sse")).toBe(why)
@@ -393,7 +403,12 @@ describe("Vector Local", () => {
 
   test("a model on a server of the person's own keeps every tool on", () => {
     const own = { name: "Qwen", to: "model-server:gpu-box" as const }
-    const listed = rows({ ...on, agentModel: own, reviewModel: { ...own, why: "configured" }, research: { model: own } })
+    const listed = rows({
+      ...on,
+      agentModel: own,
+      reviewModel: { ...own, why: "configured" },
+      research: { model: own },
+    })
     expect(listed.filter((item) => item.state === "off").map((item) => item.id)).toEqual(["cloud", "mcp:docs"])
   })
 })

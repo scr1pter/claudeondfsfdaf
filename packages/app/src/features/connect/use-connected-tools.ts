@@ -8,7 +8,13 @@ import { useServerSDK } from "@/context/server-sdk"
 import { externalAgentsApi } from "@/features/agents/external-agent-desktop"
 import { requestComposerPrompt } from "@/utils/composer-handoff"
 import { createConnectClient } from "./client"
-import { actionableFindings, memberRows, parseReviewSettings, readReviewSettings, reviewSettingsPatch } from "./connect-model"
+import {
+  actionableFindings,
+  memberRows,
+  parseReviewSettings,
+  readReviewSettings,
+  reviewSettingsPatch,
+} from "./connect-model"
 import { actOnFindings } from "./findings-card-model"
 
 export function useConnectedTools(props: {

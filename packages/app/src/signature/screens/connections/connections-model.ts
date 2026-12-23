@@ -17,17 +17,7 @@ export type ToolPlace = (typeof PLACES)[number]
 export const GROUPS = ["agents", "tools", "services", "mcp", "plugins", "workflows"] as const
 export type ToolGroup = (typeof GROUPS)[number]
 export type ToolState = "ready" | "busy" | "needs" | "unavailable" | "off" | "cantcheck"
-export type ToolGlyph =
-  | "lens"
-  | "task"
-  | "window"
-  | "hands"
-  | "globe"
-  | "monitor"
-  | "pull"
-  | "mcp"
-  | "plugin"
-  | "brain"
+export type ToolGlyph = "lens" | "task" | "window" | "hands" | "globe" | "monitor" | "pull" | "mcp" | "plugin" | "brain"
 
 /** What a button does. The screen maps each one to the app's own opener; `target` says which server, job or link. */
 export type ToolActionID =
@@ -59,7 +49,12 @@ export type ToolAction = {
   target?: string
 }
 
-export type ToolFact = { label: string; value: string; mono?: string; verdict?: "blocking" | "findings" | "clean" | "running" }
+export type ToolFact = {
+  label: string
+  value: string
+  mono?: string
+  verdict?: "blocking" | "findings" | "clean" | "running"
+}
 export type ToolNote = { title?: string; text: string; quiet?: boolean }
 
 export type ToolRow = {
@@ -172,7 +167,8 @@ export type Sources = {
 }
 
 /** Where code leaves the computer and the servers a person hosts. */
-export const isCloud = (to: Connect.SendsTo | undefined) => to === "vector-codium" || to?.startsWith("provider:") === true
+export const isCloud = (to: Connect.SendsTo | undefined) =>
+  to === "vector-codium" || to?.startsWith("provider:") === true
 
 const REFUSED = "Off in Vector Local: "
 /** The engine's own no to a remote server, as it says it (packages/engine/src/mcp/index.ts). */
@@ -220,7 +216,11 @@ export function toolRows(input: Sources, t: Translate): ToolRow[] {
 }
 
 /** What the filter field and the place tabs keep. Every word a row shows counts, as the board's filter does. */
-export function visibleRows(rows: readonly ToolRow[], filter: { place: "all" | ToolPlace; query: string }, t: Translate) {
+export function visibleRows(
+  rows: readonly ToolRow[],
+  filter: { place: "all" | ToolPlace; query: string },
+  t: Translate,
+) {
   const query = filter.query.trim().toLowerCase()
   return rows.filter(
     (row) =>
@@ -248,9 +248,10 @@ export function placeText(row: Pick<ToolRow, "place" | "placeName">, t: Translat
 export function placeCounts(rows: readonly ToolRow[]) {
   return {
     all: rows.length,
-    ...(Object.fromEntries(
-      PLACES.map((place) => [place, rows.filter((row) => row.place === place).length]),
-    ) as Record<ToolPlace, number>),
+    ...(Object.fromEntries(PLACES.map((place) => [place, rows.filter((row) => row.place === place).length])) as Record<
+      ToolPlace,
+      number
+    >),
   }
 }
 
@@ -364,7 +365,8 @@ function verdictOf(run: Connect.Run): ToolFact["verdict"] {
   if (run.status !== "done") return "running"
   const result = run.result
   if (result?.state !== "completed") return
-  if (result.verdict === "blocking" || result.verdict === "findings" || result.verdict === "clean") return result.verdict
+  if (result.verdict === "blocking" || result.verdict === "findings" || result.verdict === "clean")
+    return result.verdict
 }
 
 export function reviewTarget(request: Connect.Run["request"], t: Translate) {

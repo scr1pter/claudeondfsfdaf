@@ -48,9 +48,7 @@ export function ToolTable(props: TableProps) {
         {(key) => {
           const group = heads.get(key)
           if (group) return <GroupHead group={group} onManage={props.onManage} t={props.t} />
-          return (
-            <Show when={props.rows.find((row) => row.id === key)}>{(row) => <Tool {...props} row={row()} />}</Show>
-          )
+          return <Show when={props.rows.find((row) => row.id === key)}>{(row) => <Tool {...props} row={row()} />}</Show>
         }}
       </For>
       {/* Always there, so a screen reader hears it when the words come. */}
@@ -110,12 +108,8 @@ function Tool(props: TableProps & { row: ToolRow }) {
             <ToolMark glyph={props.row.glyph} />
           </span>
           <span data-part="words">
-            <span data-part="name">
-              {props.row.name}
-            </span>
-            <span data-part="summary">
-              {props.row.summary}
-            </span>
+            <span data-part="name">{props.row.name}</span>
+            <span data-part="summary">{props.row.summary}</span>
           </span>
         </button>
 

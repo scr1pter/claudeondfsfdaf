@@ -82,13 +82,10 @@ export const connections = {
       "Design",
       { soon: true },
     ),
-    plugin(
-      "tokens",
-      "Design tokens",
-      "Keep colours and spacing in code in step with your design tokens.",
-      "Design",
-      { soon: true, badge: "community" },
-    ),
+    plugin("tokens", "Design tokens", "Keep colours and spacing in code in step with your design tokens.", "Design", {
+      soon: true,
+      badge: "community",
+    }),
   ],
 }
 
@@ -168,7 +165,8 @@ export const controls = [
     role: "button",
     name: "Remove Error monitor",
     state: "dialog=plugins",
-    reason: "The board gives a plugin that waits for a sign-in no way out; today's dialog has Remove. It shows on hover.",
+    reason:
+      "The board gives a plugin that waits for a sign-in no way out; today's dialog has Remove. It shows on hover.",
   },
   ...["Project board", "Docs search", "Team wiki", "Log search"].map((name) => ({
     problem: "dead" as const,

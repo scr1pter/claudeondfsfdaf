@@ -227,7 +227,15 @@ function Card(props: {
           <Show when={status()}>
             {(value) => (
               <Status
-                tone={value() === "connected" ? "ready" : value() === "failed" ? "failed" : value() === "disabled" ? "quiet" : "needs"}
+                tone={
+                  value() === "connected"
+                    ? "ready"
+                    : value() === "failed"
+                      ? "failed"
+                      : value() === "disabled"
+                        ? "quiet"
+                        : "needs"
+                }
               >
                 {value() === "disabled" ? props.t("vxs.connections.state.turnedOff") : statusWord(value(), props.t)}
               </Status>

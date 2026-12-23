@@ -49,7 +49,14 @@ export function StopWorkDialog(props: { state: ReturnType<typeof createStopWork>
             <FocusAfter target={() => question().asked} />
             <VxsDialogHeader title={question().title} description={stopWorkDescription(question().work)} />
             <VxsDialogFooter>
-              <button type="button" data-vxs-safe data-ct="button" data-h="" data-wide="" onClick={() => props.state.answer(false)}>
+              <button
+                type="button"
+                data-vxs-safe
+                data-ct="button"
+                data-h=""
+                data-wide=""
+                onClick={() => props.state.answer(false)}
+              >
                 {props.t("vxs.connections.confirm.cancel")}
               </button>
               <button type="button" data-ct="button" data-kind="primary" onClick={() => props.state.answer(true)}>

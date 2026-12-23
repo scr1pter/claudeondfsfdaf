@@ -84,13 +84,7 @@ function McpBody(props: DialogProps) {
         <Suspense>
           <OffInLocal source="mcp-remote" named />
         </Suspense>
-        <button
-          type="button"
-          data-part="add"
-          data-h=""
-          aria-expanded={adding()}
-          onClick={() => setChosen(!adding())}
-        >
+        <button type="button" data-part="add" data-h="" aria-expanded={adding()} onClick={() => setChosen(!adding())}>
           <Drawing box={24} size={14} stroke={1.75}>
             <path d="M12 5.5v13M5.5 12h13" />
           </Drawing>
@@ -272,7 +266,13 @@ function Field(props: {
 
 /** While something is being added the hook takes no second one; the button keeps the focus and says so. */
 const Submit = (props: { busy: boolean; children: JSX.Element }) => (
-  <button type="submit" data-ct="button" data-kind="primary" data-tall="" aria-disabled={props.busy ? "true" : undefined}>
+  <button
+    type="submit"
+    data-ct="button"
+    data-kind="primary"
+    data-tall=""
+    aria-disabled={props.busy ? "true" : undefined}
+  >
     {props.children}
   </button>
 )

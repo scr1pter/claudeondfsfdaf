@@ -180,7 +180,9 @@ export default function scenario(options: Options = {}): Scenario {
         return json(route, { skills: directory === open.directory ? [0, 1, 2, 3].map(skill) : [] })
       })
       // Settings › Vector Local, which opens from here, counts what this session sent: nothing.
-      await page.route(/\/local\/egress\/summary(?:\?|$)/, (route) => (data(route) ? json(route, SENT) : route.fallback()))
+      await page.route(/\/local\/egress\/summary(?:\?|$)/, (route) =>
+        data(route) ? json(route, SENT) : route.fallback(),
+      )
       await page.route(/\/local(?:\?|$)/, (route) =>
         data(route) ? json(route, local(options.local === true)) : route.fallback(),
       )
