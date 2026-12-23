@@ -65,6 +65,8 @@ import { useServerSync } from "@/context/server-sync"
 import { useServerSDK } from "@/context/server-sdk"
 import { DialogReportBug } from "@/components/dialog-report-bug"
 import { useCloneFromGithub } from "@/components/dialog-clone-github"
+import { useDirectoryPicker } from "@/components/directory-picker"
+import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { HelpPanel } from "@/features/help/help-panel"
 import { AgentDashboard } from "@/features/agents/agent-dashboard"
@@ -127,7 +129,7 @@ import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/workspace-navigation"
 import { useSignature } from "@/signature/flag"
 import { SignatureFrame } from "@/signature/frame/frame-root"
-import { provideShellBridge } from "@/signature/frame/shell-bridge"
+import { provideShellBridge, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
@@ -408,7 +410,7 @@ export type SwarmRunRecord = {
 // getGraph declared as a bare graph when main returns `{ explicit, graph }`:
 // the adopt effect threw, the composer kept its default, and the launch wrote
 // that default over the pairing the user had configured.
-type TeamTopology = "isolated" | "collaborative" | "shared-main"
+export type TeamTopology = "isolated" | "collaborative" | "shared-main"
 
 type TeamMessage = {
   id: string
@@ -421,7 +423,7 @@ type TeamMessage = {
   deliveredTo: string[]
 }
 
-type AgentTeam = {
+export type AgentTeam = {
   id: string
   name: string
   topology: TeamTopology
@@ -641,6 +643,8 @@ export default function NewLayout(props: ParentProps) {
   const layout = useLayout()
   const language = useLanguage()
   const cloneFromGithub = useCloneFromGithub()
+  const pickDirectory = useDirectoryPicker()
+  const global = useGlobal()
   const navigate = useNavigate()
   const location = useLocation()
   const [toolsOpen, setToolsOpen] = createSignal(false)
@@ -1729,6 +1733,14 @@ export default function NewLayout(props: ParentProps) {
       .catch(() => undefined)
   })
 
+  const leaveTeam = () => {
+    setParallelJoinTeamId(undefined)
+    setCollaborationAdoptedTeamID(undefined)
+    setCollaborationShape("all")
+    setCollaborationCoordinator(undefined)
+    setCollaborationLinks([])
+  }
+
   const swarmApi = () =>
     (
       globalThis.window?.api as
@@ -2382,6 +2394,11 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
+  const launchReady = () => {
+    if (parallelBusy() || !parallelPrompt().trim()) return false
+    if (parallelLaunchMode() === "swarm") return parallelModelOptions().length > 0
+    return parallelCompareRuntimes() ? readyComparisonRuntimes().length >= 2 : parallelRuntimeReady()
+  }
   const submitParallelLaunch = () => (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
 
   const openParallelWorkspace = async (record: ParallelWorkspaceRecord, view: ParallelWorkspaceView = "chat") => {
@@ -4078,6 +4095,120 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
+  // What the Pull Requests panel is given, and what Vectorscope reads from the bridge.
+  const reviewCallbacks: ShellBridge["review"] = {
+    get factoryLocal() {
+      return localReviewOpensChanges({
+        vectorscope: serverSync().globalConfig()?.experimental?.vectorscope,
+        runs: serverSync().capabilities().vectorscopeRuns,
+      })
+    },
+    get localReview() {
+      return serverSync().capabilities().vectorscopeRuns ||
+        (serverSync().capabilities().vectorscopeReviewMemoryControls &&
+          serverSync().globalConfig()?.experimental?.vectorscope === true)
+        ? () => (
+            <Suspense
+              fallback={
+                <p role="status" class="p-6">
+                  Loading local reviews…
+                </p>
+              }
+            >
+              <Show when={serverSync().capabilities().vectorscopeRuns}>
+                <LocalReviewPanel
+                  parentID={activeWorkspaceScope().parentSessionId}
+                  directory={activeWorkspaceScope().sourcePath}
+                />
+              </Show>
+              <Show
+                when={
+                  serverSync().capabilities().vectorscopeReviewMemoryControls &&
+                  serverSync().globalConfig()?.experimental?.vectorscope === true
+                }
+              >
+                <ReviewMemoryConnectedPanel directory={activeWorkspaceScope().sourcePath} />
+              </Show>
+            </Suspense>
+          )
+        : undefined
+    },
+    get localFix(): ShellBridge["review"]["localFix"] {
+      return localFixesMounted(serverSync().capabilities().vectorscopeLocalFixes, serverSync().globalConfig())
+        ? (input) => (
+            <Suspense
+              fallback={
+                <p role="status" class="p-4">
+                  Loading local fixes…
+                </p>
+              }
+            >
+              <LocalFixPanel
+                outcome={input.outcome()}
+                pr={input.pr()}
+                dismissed={input.dismissed()}
+                applied={input.applied()}
+                parentID={activeWorkspaceScope().parentSessionId}
+                directory={activeWorkspaceScope().sourcePath}
+              />
+            </Suspense>
+          )
+        : undefined
+    },
+    onReview: async (input) => {
+      // The review runs on the user's own project, as the read-only review agent under read-only session
+      // rules; another person's code is never opened as an instance.
+      const directory = activeWorkspaceScope().sourcePath
+      if (!directory) throw new Error("Open a repository before running a review.")
+      // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
+      // and the panel shows it live either way.
+      const parentID = activeWorkspaceScope().parentSessionId
+      const spend = trackReviewSpend((value) => input.onProgress?.({ type: "spend", ...value }))
+      const stop = serverSDK().event.listen((event) => spend.observe(event.details))
+      return runReview(
+        {
+          ...input,
+          directory,
+          ...(parentID?.startsWith("ses") ? { parentID } : {}),
+          onProgress: (progress) => {
+            if (progress.type === "session") spend.add(progress.sessionID, progress.costKind)
+            input.onProgress?.(progress)
+          },
+          catalog: reviewCatalog(byokProviders.connected()),
+          preferredModels: reviewModels(),
+        },
+        serverSDK().createClient({ directory, throwOnError: true }),
+      ).finally(stop)
+    },
+    onChanges: () => {
+      const directory = activeWorkspaceScope().sourcePath
+      return directory
+        ? workingTreeChanges(serverSDK().createClient({ directory, throwOnError: true }), directory)
+        : Promise.resolve(undefined)
+    },
+    automaticReviewModel: () => {
+      // Only the automatic-review set-up card asks for this; its first ask starts the review.json read above,
+      // outside the computation that asked.
+      if (!reviewEvidenceAsked()) queueMicrotask(() => setReviewEvidenceAsked(true))
+      return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
+    },
+    onApplyFix: (fix) => {
+      const directory = activeWorkspaceScope().sourcePath
+      if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
+      return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
+    },
+    onAskAgent: (text) =>
+      askAgent(text, (prompt) => {
+        const directory = activeWorkspaceScope().sourcePath
+        if (directory) tabs.newDraft({ server: server.key, directory }, prompt, { send: true })
+      }),
+  }
+
+  const onWorkspace = async (id: string, act: (record: ParallelWorkspaceRecord) => Promise<void>) => {
+    const record = parallelRecords().find((item) => item.id === id)
+    if (record) await act(record)
+  }
+
   provideShellBridge({
     parallelRecords,
     swarmRuns,
@@ -4087,6 +4218,103 @@ export default function NewLayout(props: ParentProps) {
     projectName: projectDisplayName,
     macDesktop,
     update: { pending: updateAction.update, install: updateAction.install, runningAgents: updateAction.runningAgents },
+    workspaces: {
+      error: parallelError,
+      clearError: () => setParallelError(""),
+      busy: parallelBusy,
+      selected: selectedParallelWorkspace,
+      select: (id) => {
+        setParallelSelectedID(id)
+        setSwarmSelectedID(undefined)
+      },
+      refresh: refreshParallelWorkspace,
+      stop: stopParallelWorkspace,
+      merge: (id, message) =>
+        onWorkspace(id, (record) => mergeParallelWorkspace(record, false, message ? { message } : undefined)),
+      mergeSelection: (id, selection) =>
+        onWorkspace(id, (record) => mergeParallelWorkspaceSelection(record, selection)),
+      discard: (id) => onWorkspace(id, discardParallelWorkspace),
+      remove: (id) => onWorkspace(id, removeParallelWorkspace),
+      pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
+      mainDiff: async (id) => {
+        const record = parallelRecords().find((item) => item.id === id)
+        return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
+      },
+      draft: (id) => externalAgentFollowUpDraft(followUpDrafts(), id),
+      setDraft: (id, text) => setFollowUpDrafts((drafts) => withExternalAgentFollowUpDraft(drafts, id, text)),
+      sendDraft: sendWorkspaceFollowUp,
+      fix: tryWorkspaceFix,
+      sending: followUpBusy,
+      setModel: setWorkspaceRuntimeModel,
+    },
+    runs: {
+      selected: selectedSwarmRun,
+      select: (id) => {
+        setParallelSelectedID(undefined)
+        setSwarmSelectedID(id)
+      },
+      stopping: (id) => stoppingSwarms().has(id),
+      stop: stopSwarm,
+      resume: resumeSwarm,
+      merge: mergeSwarm,
+      mergeSelection: mergeSwarmSelection,
+      discard: discardSwarm,
+    },
+    launcher: {
+      mode: {
+        get: parallelLaunchMode,
+        set: (value) => {
+          setParallelLaunchMode(value)
+          if (value === "swarm") setParallelCompareRuntimes(false)
+        },
+      },
+      name: { get: parallelName, set: setParallelName },
+      prompt: { get: parallelPrompt, set: setParallelPrompt },
+      runtime: { get: parallelRuntime, set: setParallelRuntime },
+      runtimeLabel: parallelRuntimeLabel,
+      runtimeReady: parallelRuntimeReady,
+      hosts: hostLocallyRows,
+      checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
+      openHosts: openHostLocally,
+      providerReady: () => parallelModelOptions().length > 0,
+      model: parallelModelState,
+      hostModel: launchModelState,
+      compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
+      compareRuntimes: readyComparisonRuntimes,
+      strategy: { get: swarmStrategy, set: setSwarmStrategy },
+      maxAgents: { get: swarmMaxAgents, set: (value) => setSwarmMaxAgents(wholeAtLeast(String(value), 2)) },
+      concurrency: { get: swarmConcurrency, set: (value) => setSwarmConcurrency(wholeAtLeast(String(value), 1)) },
+      sharing: {
+        get: parallelTopology,
+        set: (value) => {
+          setParallelTopology(value)
+          if (value === "isolated") leaveTeam()
+        },
+      },
+      sharingAvailable: () => Boolean(agentTeamsApi()),
+      groups: openTeams,
+      group: {
+        get: parallelJoinTeamId,
+        set: (id) => {
+          const joined = openTeams().find((item) => item.id === id)
+          if (!joined) return leaveTeam()
+          setParallelJoinTeamId(joined.id)
+          setParallelTopology(joined.topology)
+        },
+      },
+      roster: collaborationRoster,
+      pairing: { get: collaborationShape, set: setCollaborationShape },
+      coordinator: { get: collaborationCoordinator, set: setCollaborationCoordinator },
+      links: { get: collaborationLinks, set: setCollaborationLinks },
+      total: launchTotal,
+      cores: machineCores,
+      canLaunch: launchReady,
+      launch: submitParallelLaunch,
+    },
+    conversations: { list: teamConversations, refresh: refreshTeamConversations },
+    review: reviewCallbacks,
+    repository: () => activeWorkspaceScope().sourcePath || undefined,
+    gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
       home: () => {
         setToolsOpen(false)
@@ -4095,12 +4323,40 @@ export default function NewLayout(props: ParentProps) {
         setParallelOpen(false)
         navigate("/")
       },
-      newSession: startTask,
+      newSession: (input) => {
+        const directory = activeWorkspaceScope().sourcePath
+        if (input?.worktree && directory) {
+          tabs.newDraft({ server: server.key, directory, worktree: input.worktree }, "")
+          return
+        }
+        startTask()
+      },
+      folder: () => {
+        const conn = server.current
+        if (!conn) return
+        pickDirectory({
+          server: conn,
+          title: language.t("vxs.tree.add.open"),
+          multiple: true,
+          onSelect: (result) => {
+            const directories = [result].flat().filter((item): item is string => typeof item === "string")
+            if (!directories[0]) return
+            const projects = global.ensureServerCtx(conn).projects
+            directories.forEach((directory) => projects.open(directory))
+            projects.touch(directories[0])
+            tabs.newDraft({ server: ServerConnection.key(conn), directory: directories[0] })
+          },
+        })
+      },
       find: () => command.show(),
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,
       review: openAgentReviewByID,
       workspace: openAgentByID,
+      run: (id) => {
+        const run = swarmRuns().find((item) => item.id === id)
+        if (run) openSwarmRun(run)
+      },
       mainAgent: () => void openMainAgent(),
       agentMode: openAgentMode,
       codeEditor: vectorspace,
@@ -4392,11 +4648,7 @@ export default function NewLayout(props: ParentProps) {
                       }}
                       onClick={() => {
                         setParallelTopology("isolated")
-                        setParallelJoinTeamId(undefined)
-                        setCollaborationAdoptedTeamID(undefined)
-                        setCollaborationShape("all")
-                        setCollaborationCoordinator(undefined)
-                        setCollaborationLinks([])
+                        leaveTeam()
                       }}
                     >
                       <span class="block text-[11px] font-semibold">Work alone</span>
@@ -4498,13 +4750,7 @@ export default function NewLayout(props: ParentProps) {
                               "border-[color:var(--vx-purple)]/55 text-white": !parallelJoinTeamId(),
                               "border-[color:var(--vx-line)] text-white/55": Boolean(parallelJoinTeamId()),
                             }}
-                            onClick={() => {
-                              setParallelJoinTeamId(undefined)
-                              setCollaborationAdoptedTeamID(undefined)
-                              setCollaborationShape("all")
-                              setCollaborationCoordinator(undefined)
-                              setCollaborationLinks([])
-                            }}
+                            onClick={leaveTeam}
                           >
                             New team
                           </button>
@@ -5037,15 +5283,7 @@ export default function NewLayout(props: ParentProps) {
                 <button
                   type="submit"
                   class="vx-launcher__submit h-9 rounded-full px-4 text-[12px] font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-45"
-                  disabled={
-                    parallelBusy() ||
-                    !parallelPrompt().trim() ||
-                    (parallelLaunchMode() === "agent"
-                      ? parallelCompareRuntimes()
-                        ? readyComparisonRuntimes().length < 2
-                        : !parallelRuntimeReady()
-                      : parallelModelOptions().length === 0)
-                  }
+                  disabled={!launchReady()}
                 >
                   {parallelBusy()
                     ? "Preparing..."
@@ -7036,110 +7274,7 @@ export default function NewLayout(props: ParentProps) {
         open={pullRequestsOpen()}
         projectPath={activeWorkspaceScope().sourcePath}
         onClose={() => setPullRequestsOpen(false)}
-        factoryLocal={localReviewOpensChanges({
-          vectorscope: serverSync().globalConfig()?.experimental?.vectorscope,
-          runs: serverSync().capabilities().vectorscopeRuns,
-        })}
-        localReview={
-          serverSync().capabilities().vectorscopeRuns ||
-          (serverSync().capabilities().vectorscopeReviewMemoryControls &&
-            serverSync().globalConfig()?.experimental?.vectorscope === true)
-            ? () => (
-                <Suspense
-                  fallback={
-                    <p role="status" class="p-6">
-                      Loading local reviews…
-                    </p>
-                  }
-                >
-                  <Show when={serverSync().capabilities().vectorscopeRuns}>
-                    <LocalReviewPanel
-                      parentID={activeWorkspaceScope().parentSessionId}
-                      directory={activeWorkspaceScope().sourcePath}
-                    />
-                  </Show>
-                  <Show
-                    when={
-                      serverSync().capabilities().vectorscopeReviewMemoryControls &&
-                      serverSync().globalConfig()?.experimental?.vectorscope === true
-                    }
-                  >
-                    <ReviewMemoryConnectedPanel directory={activeWorkspaceScope().sourcePath} />
-                  </Show>
-                </Suspense>
-              )
-            : undefined
-        }
-        localFix={
-          localFixesMounted(serverSync().capabilities().vectorscopeLocalFixes, serverSync().globalConfig())
-            ? (input) => (
-                <Suspense
-                  fallback={
-                    <p role="status" class="p-4">
-                      Loading local fixes…
-                    </p>
-                  }
-                >
-                  <LocalFixPanel
-                    outcome={input.outcome()}
-                    pr={input.pr()}
-                    dismissed={input.dismissed()}
-                    applied={input.applied()}
-                    parentID={activeWorkspaceScope().parentSessionId}
-                    directory={activeWorkspaceScope().sourcePath}
-                  />
-                </Suspense>
-              )
-            : undefined
-        }
-        onReview={async (input) => {
-          // The review runs on the user's own project, as the read-only review agent under read-only session
-          // rules; another person's code is never opened as an instance.
-          const directory = activeWorkspaceScope().sourcePath
-          if (!directory) throw new Error("Open a repository before running a review.")
-          // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
-          // and the panel shows it live either way.
-          const parentID = activeWorkspaceScope().parentSessionId
-          const spend = trackReviewSpend((value) => input.onProgress?.({ type: "spend", ...value }))
-          const stop = serverSDK().event.listen((event) => spend.observe(event.details))
-          return runReview(
-            {
-              ...input,
-              directory,
-              ...(parentID?.startsWith("ses") ? { parentID } : {}),
-              onProgress: (progress) => {
-                if (progress.type === "session") spend.add(progress.sessionID, progress.costKind)
-                input.onProgress?.(progress)
-              },
-              catalog: reviewCatalog(byokProviders.connected()),
-              preferredModels: reviewModels(),
-            },
-            serverSDK().createClient({ directory, throwOnError: true }),
-          ).finally(stop)
-        }}
-        onChanges={() => {
-          const directory = activeWorkspaceScope().sourcePath
-          return directory
-            ? workingTreeChanges(serverSDK().createClient({ directory, throwOnError: true }), directory)
-            : Promise.resolve(undefined)
-        }}
-        automaticReviewModel={() => {
-          // Only the automatic-review set-up card asks for this; its first ask starts the review.json read above,
-          // outside the computation that asked.
-          if (!reviewEvidenceAsked()) queueMicrotask(() => setReviewEvidenceAsked(true))
-          return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
-        }}
-        onApplyFix={(fix) => {
-          const directory = activeWorkspaceScope().sourcePath
-          if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
-          return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
-        }}
-        onAskAgent={(text) =>
-          askAgent(text, (prompt) => {
-            const directory = activeWorkspaceScope().sourcePath
-            if (directory) tabs.newDraft({ server: server.key, directory }, prompt, { send: true })
-          })
-        }
+        {...reviewCallbacks}
       />
 
       <AgentDashboard
