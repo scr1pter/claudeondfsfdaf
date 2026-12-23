@@ -10,6 +10,11 @@ export interface FrameContext {
   navigate(href: string): void
   /** Opens a stage place (`/place/<id>/<rest>`). */
   openPlace(id: string, rest?: string): void
+  /**
+   * Opens a side-panel pane from anywhere in the session view. False when it cannot open: no session, a window under
+   * 768 px, or the pane's `canOpen` says no.
+   */
+  openPanel(id: string): boolean
   /** Runs an app command by id (the same as the desktop menu). */
   trigger(commandId: string): void
   /** True when a command with this id is registered and enabled now. */

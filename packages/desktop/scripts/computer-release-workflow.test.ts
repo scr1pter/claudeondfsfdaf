@@ -132,7 +132,7 @@ test("final verification runs for every platform and ARM64 executes its exact pa
   expect(commands(job("linux"))).toContain("test ! -e packages/desktop/dist/linux-arm64-unpacked/resources/computer")
 })
 
-test("the actual preview guard permits only explicit unsigned same-repository dispatches on hands", () => {
+test("the actual preview guard permits only explicit unsigned same-repository dispatches on main or redesign", () => {
   const validation = steps(job("prepare")).find((step) => step.name === "Validate tag, version, and release notes")!
   const guard = String(validation.run).match(
     /# HANDS_DRY_RUN_GUARD_BEGIN\n([\s\S]*?)\n\s*# HANDS_DRY_RUN_GUARD_END/,
@@ -145,7 +145,7 @@ test("the actual preview guard permits only explicit unsigned same-repository di
     GITHUB_REPOSITORY: "fixture/repo",
     EVENT_REPOSITORY: "fixture/repo",
     GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_REF: "refs/heads/hands",
+    GITHUB_REF: "refs/heads/main",
   }
   const status = (changed: Record<string, string>) =>
     spawnSync("bash", ["--noprofile", "--norc", "-c", `set -euo pipefail\n${guard}`], {
@@ -154,17 +154,37 @@ test("the actual preview guard permits only explicit unsigned same-repository di
       timeout: 5000,
     }).status
   expect(status({})).toBe(0)
+  expect(status({ GITHUB_REF: "refs/heads/redesign" })).toBe(0)
   for (const changed of [
     { REQUESTED_UNSIGNED: "false" },
     { PRERELEASE: "true" },
     { GITHUB_EVENT_NAME: "push" },
-    { GITHUB_REF: "refs/heads/main" },
+    { GITHUB_REF: "refs/heads/hands" },
+    { GITHUB_REF: "refs/heads/main-preview" },
+    { GITHUB_REF: "refs/heads/redesign-u60c" },
+    { GITHUB_REF: "refs/tags/v1.99.112" },
     { GITHUB_REF: "refs/heads/ci/computer-example" },
     { EVENT_REPOSITORY: "fork/repo" },
     { GITHUB_REPOSITORY: "" },
   ])
     expect(status(changed)).not.toBe(0)
   expect(status({ DRY_RUN: "false", GITHUB_REF: "refs/tags/v1.99.112", GITHUB_EVENT_NAME: "push" })).toBe(0)
+})
+
+test("a practice run from an accepted branch can never publish", () => {
+  // Publishing is one job: it alone may use the protected environment, and it never starts for a practice run.
+  expect(Object.keys(jobs).filter((name) => job(name).environment !== undefined)).toEqual(["release"])
+  expect(String(job("release").if)).toBe("${{ !inputs.dry_run }}")
+  // No job may write to the repository, so no tag, release or website change can come out of any other job.
+  for (const permissions of [release.permissions, ...Object.values(jobs).map((value) => record(value).permissions)])
+    if (permissions !== undefined)
+      expect(Object.values(record(permissions)).filter((value) => value !== "read")).toEqual([])
+  // The feed and download store is written only with its token, which a practice run never holds.
+  for (const line of source.split("\n").filter((line) => line.includes("secrets.")))
+    expect(line).toContain("!inputs.dry_run && secrets.")
+  expect(source).not.toContain("secrets: inherit")
+  // It waits its turn behind a release: the helper workflow cancels in progress, so the two must never overlap.
+  expect(record(release.concurrency)).toEqual({ group: "vector-desktop-release-publisher", "cancel-in-progress": false })
 })
 
 test("preview jobs cannot consume production secrets or reach the protected publishing job", () => {

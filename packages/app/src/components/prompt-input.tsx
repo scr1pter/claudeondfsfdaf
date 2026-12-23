@@ -102,6 +102,7 @@ import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
 import { createComposerMode, createEffort, createSendState, createSpeed } from "./prompt-input/chip-state"
 import { useSignature } from "@/signature/flag"
+import { openDoor } from "@/signature/frame/doors"
 import { sessionPermissionRequest } from "@/pages/session/composer/session-request-tree"
 import { SignatureComposerBox } from "@/signature/composer/box"
 import {
@@ -746,10 +747,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!key && !sync().data.provider_loaded) return undefined
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
-  const openZdrSettings = async () => {
-    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-    void dialog.show(() => <DialogSettings section="zdr" />)
-  }
+  const openZdrSettings = () =>
+    openDoor("settings", { rest: "zdr" }, async () => {
+      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+      void dialog.show(() => <DialogSettings section="zdr" />)
+    })
   const useZdrModel = (model: { providerID: string; modelID: string }) =>
     props.controls.model.selection.set({ providerID: model.providerID, modelID: model.modelID })
   const zdrSend = () => {

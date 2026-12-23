@@ -86,6 +86,33 @@ const helpers = (states: Partial<TreeSession>[]) => [
 ]
 
 describe("what Live draws", () => {
+  test("a mark gives a row its glyph and second line, after what needs you or failed", () => {
+    const sessions = [
+      session("run", 60, 1, { working: true, mark: { kind: "hands", line2: "Typing in Notes" } }),
+      session("ask", 50, 1, { asks: "Wants to run pnpm install", mark: { kind: "hands", line2: "Fixing CI" } }),
+      session("plan", 40, 1, { mark: { line2: "Plan ready for you" } }),
+      session("gone", 30, 1, { archived: true, mark: { line2: "Plan ready for you" } }),
+    ]
+    const { rows, drawn } = draw(sessions, [])
+    expect(rows.map((item) => [item.key, item.row.live?.kind, item.row.line2])).toEqual([
+      ["ask", "hands", "Wants to run pnpm install"],
+      ["run", "hands", "Typing in Notes"],
+    ])
+    // In the list below too, at the height Live's hold has counted; a source's own kind wins over the mark's.
+    const listed = listRows(sessions, {
+      ...input,
+      live: liveIDs(rows),
+      second: drawn.second,
+      archived: true,
+    })
+    expect(listed.rows.map((row) => [row.id, row.line2])).toEqual([
+      ["plan", "Plan ready for you"],
+      ["gone", undefined],
+    ])
+    const cloudRow = draw([{ ...cloud[0]!, mark: { kind: "hands" } }], []).rows[0]!
+    expect(cloudRow.row.live?.kind).toBe("cloud")
+  })
+
   test("each item on its session's own row, needs-you first, with its helpers beneath it", () => {
     const { rows } = draw(all)
     expect(rows.map((item) => [item.key, ...item.helpers.map((row) => row.id)])).toEqual([

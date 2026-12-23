@@ -4,7 +4,7 @@
 // The gate for the menu is the stage under the header: --region 383,87,1137,813.
 
 import { cloudHost, liveSample } from "./More"
-import { SIDEBAR_KEY, type BoardStates } from "./types"
+import { SIDEBAR_KEY, type Action, type BoardStates } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
@@ -13,6 +13,17 @@ const sample = JSON.stringify({
   live: liveSample,
   tree: { hosts: [cloudHost] },
 })
+
+const EDITOR = '[data-component="prompt-input"]'
+// The draft, then the pill in front of it, as a person puts it there. Picking it while it is off opens the question.
+const pill: Action[] = [
+  { do: "click", selector: EDITOR },
+  { do: "type", selector: EDITOR, text: "put the five Codium bugs into a new note in Notes" },
+  { do: "press", key: "Home" },
+  ...[..."@hands"].map((key): Action => ({ do: "press", key })),
+  // Clicked, because Enter may come before the list has filtered and pick another row.
+  { do: "click", selector: '[data-computer-row="feature"]' },
+]
 
 const states: BoardStates = {
   board: "Commands",
@@ -40,6 +51,26 @@ const states: BoardStates = {
           { x: 621, y: 509, width: 400, height: 18, note: "/computeragent stands where the board draws /computer" },
         ],
       },
+      // U43B. The dialog alone: --region 512,264,496,372.
+      firstrun: {
+        scenario: "hands",
+        actions: [...pill, { do: "wait", selector: '[data-vxs-screen="hands-setup"]:not([aria-busy])' }],
+        masks: [
+          { x: 630, y: 812, width: 430, height: 30, note: "the draft's pill inside the editor (composer)" },
+          { x: 350, y: 578, width: 20, height: 18, note: "the project's count in the tree (sidebar)" },
+        ],
+      },
+      running: {
+        scenario: "hands",
+        scenarioOptions: { status: "busy", run: "screen" },
+        // The Tasks card (U19) is not opened yet, so the chat stands 160 further right than drawn.
+        actions: [{ do: "wait", selector: '[data-slot="vxs-hands-thumb"]' }],
+      },
+    },
+    // U43B. Vector set beside the app it works in. The board draws the docked window 1180 wide; a state can't set that
+    // size, so the numbers in build/status/u43b.md come from a shot at 1180 x 900.
+    mode: {
+      alongside: { scenarioOptions: { status: "busy", run: "alongside" } },
     },
   },
 }

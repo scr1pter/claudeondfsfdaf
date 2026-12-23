@@ -3,6 +3,7 @@ export const DEFAULT_SERVER_URL_KEY = "defaultServerUrl"
 export const WSL_SERVERS_KEY = "wslServers"
 export const PINCH_ZOOM_ENABLED_KEY = "pinchZoomEnabled"
 export const WINDOW_IDS_KEY = "windowIds"
+export const ALONGSIDE_KEY = "computerAlongside"
 export const GITHUB_CLONE_PARENT_KEY = "githubCloneParent"
 // Main-process store for the usage check-in: its random install ID, the last counts sent and the sharing switch.
 export const USAGE_STORE = "usage"
