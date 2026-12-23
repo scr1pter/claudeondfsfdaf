@@ -22,7 +22,10 @@ test("looks past a PATH entry it cannot search to the program further along", as
 
   const locked = path.join(tmp.path, "locked")
   await fs.mkdir(locked, { mode: 0o000 })
-  expect(find(locked, tools)).toBe(path.join(tools, "git"))
+  const past = find(locked, tools)
+  // Opened again before the check, so an ordinary user can delete the temporary folder however the check ends.
+  await fs.chmod(locked, 0o700)
+  expect(past).toBe(path.join(tools, "git"))
   // Root may enter a folder of any mode, so a link to itself stands in for one it cannot: that fails for root too.
   const loop = path.join(tmp.path, "loop")
   await fs.symlink(loop, loop)
