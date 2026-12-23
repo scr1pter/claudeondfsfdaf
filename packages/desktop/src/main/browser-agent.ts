@@ -111,6 +111,8 @@ export type BrowserContext = {
   intent: NavigationIntent
   /** How often the user put another tab in front, so a command of the agent's knows its page was taken from it. */
   userTabs: number
+  /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
+  judged?: string
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
@@ -771,6 +773,9 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
     const context = currentContext()
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) throw new Error("Browser Agent could not find the requesting window.")
+    // A panel that starts anew does not know yet that the page is in the browser's own window: it does not take it.
+    const host = context.hostWindow
+    if (host && host !== win && !host.isDestroyed() && ownWindows.has(host)) return
     ensureBrowserView()
     // A window's Preview shows one browser: the one it showed before goes back to the park window.
     for (const item of contexts.values()) {
@@ -966,14 +971,15 @@ function letGo(context: BrowserContext) {
 
 /**
  * Marks a window as the browser's own. Closing it moves the pages it shows to the park window, before the window goes,
- * so they stay as they are for the panel to take back.
+ * so they stay as they are for the panel to take back. With no panel left to take them (`keep` says no: the main window
+ * is gone, or Vector quits) they close, as the ones a main window shows do: a park window would hold the app open.
  */
-export function ownWindow(window: BrowserWindow) {
+export function ownWindow(window: BrowserWindow, keep: () => boolean) {
   ownWindows.add(window)
   window.on("close", () =>
     Array.from(contexts.values())
       .filter((item) => item.hostWindow === window)
-      .forEach(letGo),
+      .forEach((item) => (keep() ? letGo(item) : destroyContext(item))),
   )
 }
 
@@ -1647,6 +1653,10 @@ async function inspectTarget(ref: string | undefined, selector: string | undefin
  */
 async function checkExpected(input: BrowserAgentInput) {
   if (input.expectOrigin !== undefined) {
+    // The user can look at another tab while they are asked, also one of the same site.
+    const context = currentContext()
+    if (context.judged && context.judged !== context.active)
+      throw new Error("Another tab is in front since Vector checked the page, so nothing was done. Check the page again.")
     const url = currentUrl()
     const origin = URL.canParse(url) ? new URL(url).origin : ""
     if (origin !== input.expectOrigin)
@@ -1982,6 +1992,7 @@ async function runBrowserAgentInContext(
       case "inspectDom":
         // With a selector or a ref, the engine is about to act on it and needs the name of what it would press.
         if (input.ref || input.selector) target = await inspectTarget(input.ref, input.selector)
+        if (!event) currentContext().judged = currentContext().active
         break
       default:
         break

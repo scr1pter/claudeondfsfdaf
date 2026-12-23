@@ -22,18 +22,45 @@ const profile = {
   },
   clearCache: async () => {},
 }
+type Page = { session: unknown; url: string; reloads: number; go(url: string): void }
+const pages: Page[] = []
+const created: ((event: unknown, contents: unknown) => void)[] = []
+const open = (owner: unknown, first: string) => {
+  const heard: ((event: unknown, url: string) => void)[] = []
+  const page = {
+    session: owner,
+    url: "",
+    reloads: 0,
+    isDestroyed: () => false,
+    getURL: () => page.url,
+    reload: () => void page.reloads++,
+    on: (_name: string, fn: (event: unknown, url: string) => void) => void heard.push(fn),
+    go: (url: string) => {
+      page.url = url
+      heard.forEach((fn) => fn({}, url))
+    },
+  }
+  created.forEach((fn) => fn({}, page))
+  pages.push(page)
+  page.go(first)
+  return page
+}
 mock.module("electron", () => ({
+  app: { on: (_name: string, fn: (event: unknown, contents: unknown) => void) => void created.push(fn) },
+  webContents: { getAllWebContents: () => pages },
   session: { fromPartition: (name: string) => (state.partitions.add(name), profile) },
 }))
 mock.module("./store", () => ({
-  getStore: () => ({ get: (key: string) => stored.get(key), set: (key: string, value: unknown) => stored.set(key, value) }),
+  getStore: () => ({ get: (key: string) => stored.get(key), set: (key: string, value: unknown) => stored.set(key, value), delete: (key: string) => stored.delete(key) }),
 }))
 const data = await import("./browser-data")
+data.watchOrigins()
 afterAll(() => mock.restore())
 
 const cookie = (domain: string, name = "id"): Cookie => ({ name, domain, path: "/", secure: true })
 beforeEach(() => {
   stored.clear()
+  pages.length = 0
   state.cleared = []
   state.cookies = [cookie(".google.com"), cookie("www.google.com", "a"), cookie("notgoogle.com"), cookie("localhost")]
 })
@@ -46,6 +73,25 @@ test("clears one site and its hosts, and leaves a site with a similar name alone
   expect((await data.clearBrowserData("google.com")).sites).toEqual(["localhost", "notgoogle.com"])
   expect(state.cleared).toContain("https://www.google.com")
   expect(state.cleared.some((origin) => origin === undefined || origin.includes("notgoogle"))).toBe(false)
+})
+
+test("clearing a site reaches the hosts and ports that were opened, and loads its pages again", async () => {
+  const app = open(profile, "https://app.google.com/inbox")
+  app.go("about:blank")
+  app.go("https://app.google.com/inbox")
+  const local = open(profile, "http://localhost:3000/")
+  const other = open(profile, "https://notgoogle.com/")
+  const own = open({}, "https://google.com/")
+  expect((await data.clearBrowserData("google.com")).sites).toEqual(["localhost", "notgoogle.com"])
+  expect(state.cleared).toContain("https://app.google.com")
+  expect(state.cleared).not.toContain("http://localhost:3000")
+  expect([app.reloads, local.reloads, other.reloads, own.reloads]).toEqual([1, 0, 0, 0])
+  await data.clearBrowserData("localhost")
+  expect(state.cleared).toContain("http://localhost:3000")
+  expect(stored.get("browserOrigins")).toEqual(["https://notgoogle.com"])
+  await data.clearBrowserData()
+  expect(stored.has("browserOrigins")).toBe(false)
+  expect([app.reloads, local.reloads, other.reloads, own.reloads]).toEqual([2, 2, 1, 0])
 })
 
 test("refuses a site it did not list, and an empty name is not every site", async () => {

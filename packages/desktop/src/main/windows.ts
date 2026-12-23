@@ -70,7 +70,11 @@ export function setRelaunchHandler(handler: () => void) {
   relaunchHandler = handler
 }
 
+const leaving = { now: false }
+export const isAppQuitting = () => leaving.now
+
 export function setAppQuitting(quitting = true) {
+  leaving.now = quitting
   registry.setQuitting(quitting)
 }
 
@@ -276,6 +280,8 @@ export function createBrowserWindow(route: string) {
   wireWindowRecovery(win, "browser")
   wireZoom(win)
   win.once("ready-to-show", () => win.show())
+  // It closes after the main window it was opened from, so it can be the last one.
+  win.once("closed", () => lastWindow(win))
   loadSurface(win.webContents, "browser", route)
   return win
 }
@@ -305,19 +311,23 @@ function registerWindow(win: BrowserWindow, id: string) {
   win.on("focus", () => registry.focused(id))
   // Windows never emits before-quit on OS shutdown/logoff, but each window
   // gets session-end before it closes; flag the quit so ids stay persisted.
-  win.on("session-end", () => registry.setQuitting())
+  win.on("session-end", () => setAppQuitting())
   win.on("close", () => {
     writeLog("window", "main window closing", { id })
   })
   win.on("closed", () => {
     writeLog("window", "main window closed", { id })
     registry.closed(id)
-    // Electron sends window-all-closed only once no window at all is left. A hidden helper window (the research
-    // browsers' host, a cloud browser check) must not keep Vector open behind the user's back, so the last main window
-    // closing with only hidden windows left counts as every window closed.
-    const other = BrowserWindow.getAllWindows().filter((item) => item !== win && !item.isDestroyed())
-    if (shouldEmitWindowAllClosed(registry.count(), other)) app.emit("window-all-closed")
+    lastWindow(win)
   })
+}
+
+// Electron sends window-all-closed only once no window at all is left. A hidden helper window (the research browsers'
+// host, a cloud browser check) must not keep Vector open behind the user's back, so the last window the user sees
+// closing with only hidden windows left counts as every window closed.
+function lastWindow(win: BrowserWindow) {
+  const other = BrowserWindow.getAllWindows().filter((item) => item !== win && !item.isDestroyed())
+  if (shouldEmitWindowAllClosed(registry.count(), other)) app.emit("window-all-closed")
 }
 
 function windowStateFile(id: string) {

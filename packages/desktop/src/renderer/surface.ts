@@ -8,7 +8,7 @@ import { getOwner, onCleanup } from "solid-js"
 
 export type Surface = { kind: "browser" | "chat"; route: string }
 
-type Message = { type: "hello" } | { type: "store"; storage: string; key: string; value: string }
+type Message = { type: "hello" } | { type: "who" } | { type: "store"; storage: string; key: string; value: string }
 
 export function readSurface(search: string): Surface | undefined {
   const params = new URLSearchParams(search)
@@ -35,6 +35,8 @@ export function createStoreSync(surface: boolean, channel = new BroadcastChannel
   const listeners = new Map<string, Set<(value: string) => void>>()
   const peers = { any: surface }
   channel.addEventListener("message", (event: MessageEvent<Message>) => {
+    // A main window that starts anew asks whether a second copy is open already.
+    if (event.data.type === "who") return surface ? channel.postMessage({ type: "hello" } satisfies Message) : undefined
     if (event.data.type === "hello") {
       peers.any = true
       return
@@ -42,7 +44,7 @@ export function createStoreSync(surface: boolean, channel = new BroadcastChannel
     const { storage, key, value } = event.data
     listeners.get(`${storage}\n${key}`)?.forEach((listener) => listener(value))
   })
-  if (surface) channel.postMessage({ type: "hello" } satisfies Message)
+  channel.postMessage({ type: surface ? "hello" : "who" } satisfies Message)
 
   const sync: NonNullable<Platform["syncStore"]> = (storage = "", key) => {
     if (own(storage, key)) return undefined

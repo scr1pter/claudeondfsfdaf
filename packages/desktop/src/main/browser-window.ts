@@ -4,12 +4,15 @@ import { BrowserWindow, WebContentsView, type IpcMainInvokeEvent, type WebConten
 import type { BrowserAgentBounds, BrowserStepPill } from "../preload/types"
 import { SURFACE_PREFERENCES, surfaceRoute } from "./app-surface"
 import { ownWindow, scaledBounds } from "./browser-agent"
-import { createBrowserWindow, getMainWindows, loadSurface } from "./windows"
+import { createBrowserWindow, getMainWindows, isAppQuitting, loadSurface } from "./windows"
 
 const windows = new Map<string, BrowserWindow>()
 const openers = new Map<string, BrowserWindow>()
 const pills = new Map<BrowserWindow, WebContentsView>()
 const cards = new Map<BrowserWindow, { view: WebContentsView; route: string }>()
+/** Windows whose page is under a dialog or a menu of the app, and those watched for a page that starts anew. */
+const covered = new WeakSet<BrowserWindow>()
+const watched = new WeakSet<BrowserWindow>()
 
 function requireContext(id: unknown) {
   if (typeof id === "string" && id.trim() && id.length <= 200) return id.trim()
@@ -45,7 +48,7 @@ export function openBrowserWindow(event: IpcMainInvokeEvent, input: { contextId:
   const window = createBrowserWindow(route)
   windows.set(contextId, window)
   openers.set(contextId, opener)
-  ownWindow(window)
+  ownWindow(window, () => !opener.isDestroyed() && !isAppQuitting())
   // A browser window left behind would keep Vector open with no way back to the task.
   const close = () => {
     if (!window.isDestroyed()) window.close()
@@ -102,12 +105,30 @@ export function placeChatCard(
   if (input.focus) card.view.webContents.focus()
 }
 
+/** What floats over a page goes with it: a reloaded page starts beside the chat and knows of neither. */
+function watch(window: BrowserWindow) {
+  if (watched.has(window)) return
+  watched.add(window)
+  const drop = () => {
+    dropCard(window)
+    dropPill(window)
+  }
+  window.once("closed", drop)
+  window.webContents.on("render-process-gone", drop)
+  window.webContents.on("did-start-navigation", (details) => {
+    if (!details.isMainFrame || details.isSameDocument) return
+    covered.delete(window)
+    drop()
+  })
+}
+
 function addCard(window: BrowserWindow, route: string) {
   const view = new WebContentsView({ webPreferences: SURFACE_PREFERENCES })
   const card = { view, route }
   loadSurface(view.webContents, "chat", route)
   window.contentView.addChildView(view)
-  if (!cards.has(window)) window.once("closed", () => dropCard(window))
+  view.setVisible(!covered.has(window))
+  watch(window)
   cards.set(window, card)
   return card
 }
@@ -150,7 +171,8 @@ function addPill(window: BrowserWindow) {
   window.contentView.addChildView(view)
   const card = cards.get(window)
   if (card) window.contentView.addChildView(card.view)
-  if (!pills.has(window)) window.once("closed", () => dropPill(window))
+  view.setVisible(!covered.has(window))
+  watch(window)
   pills.set(window, view)
   return view
 }
@@ -174,8 +196,11 @@ function isChatCard(contents: WebContents) {
 export function coverViews(event: IpcMainInvokeEvent, visible: boolean) {
   if (isChatCard(event.sender)) return false
   const window = BrowserWindow.fromWebContents(event.sender)
-  if (window) cards.get(window)?.view.setVisible(visible)
-  if (window) pills.get(window)?.setVisible(visible)
+  if (!window) return true
+  if (visible) covered.delete(window)
+  else covered.add(window)
+  cards.get(window)?.view.setVisible(visible)
+  pills.get(window)?.setVisible(visible)
   return true
 }
 

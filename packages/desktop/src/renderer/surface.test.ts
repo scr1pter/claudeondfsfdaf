@@ -32,7 +32,8 @@ test("the main window says nothing until a second copy is there, then each shows
   const home = join()
   const main = createStoreSync(false, as(home))("vector.workspace.a.dat", "prompt")!
   main[1]("prompt", "before")
-  expect(home.posted).toEqual([])
+  // It asks once whether a second copy is open, and tells nothing.
+  expect(home.posted).toEqual([{ type: "who" }])
   const card = createStoreSync(true, as(join()))("vector.workspace.a.dat", "prompt")!
   const seen: string[] = []
   main[0]((data) => seen.push(`main ${data.newValue}`))
@@ -40,6 +41,14 @@ test("the main window says nothing until a second copy is there, then each shows
   card[1]("prompt", "typed")
   main[1]("prompt", "sent")
   expect(seen).toEqual(["main typed", "card sent"])
+})
+
+test("a main window that starts anew finds the copy that is open", () => {
+  const join = channels()
+  createStoreSync(true, as(join()))
+  const home = join()
+  createStoreSync(false, as(home))("vector.workspace.a.dat", "prompt")![1]("prompt", "typed")
+  expect(home.posted.at(-1)).toMatchObject({ type: "store", value: "typed" })
 })
 
 test("a second copy keeps its layout to itself", async () => {

@@ -446,9 +446,43 @@ describe("tabs", () => {
     await run({ contextId: "ses_moved", command: "closeBrowser" })
   })
 
+  test("a yes for one tab is not used on another of the same site", async () => {
+    const { event } = panel()
+    const id = { contextId: "ses_judged" }
+    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ ...id, command: "openTab", url: "http://localhost:3000/two" })
+    const scroll = { ...id, command: "scroll", expectOrigin: "http://localhost:3000" } as const
+    await run({ ...id, command: "inspectDom" })
+    expect(await run(scroll)).toMatchObject({ ok: true, activeTab: "tab_2" })
+    // While Vector's question is open, the user looks at the other tab.
+    await run({ ...id, command: "switchTab", tabId: "tab_1" }, event)
+    const refused = await run(scroll)
+    expect(refused.ok).toBe(false)
+    expect(refused.error).toContain("Another tab is in front")
+    await run({ ...id, command: "inspectDom" })
+    expect(await run(scroll)).toMatchObject({ ok: true, activeTab: "tab_1" })
+    await run({ ...id, command: "closeBrowser" })
+  })
+
+  test("the browser's own window keeps its page from a panel that starts anew, and closes it when nothing is left to take it", async () => {
+    const own = panel()
+    const beside = panel()
+    const id = { contextId: "ses_left" }
+    agent.ownWindow(own.window as unknown as Parameters<typeof agent.ownWindow>[0], () => false)
+    await run({ ...id, command: "attach", bounds: BOUNDS }, own.event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest()
+    await run({ ...id, command: "attach", bounds: BOUNDS }, beside.event)
+    expect(own.window.children.has(page)).toBe(true)
+    own.window.emit("close")
+    expect(page.webContents.isDestroyed()).toBe(true)
+    expect(await run({ ...id, command: "listTabs" })).toMatchObject({ tabs: [] })
+  })
+
   test("closing the browser's own window hands its tabs back as they are", async () => {
     const own = panel()
-    agent.ownWindow(own.window as unknown as Parameters<typeof agent.ownWindow>[0])
+    agent.ownWindow(own.window as unknown as Parameters<typeof agent.ownWindow>[0], () => true)
     await run({ contextId: "ses_own", command: "attach", bounds: BOUNDS }, own.event)
     await run({ contextId: "ses_own", command: "openUrl", url: "http://localhost:3000/one" })
     await run({ contextId: "ses_own", command: "openTab", url: "http://localhost:3000/two" })

@@ -11,6 +11,10 @@ class FakeWindow {
   readonly webContents = {
     send: (channel: string, payload: unknown) => void this.sent.push({ channel, payload }),
     focus() {},
+    on: (event: string, fn: Listener) => this.on(`page ${event}`, fn),
+  }
+  emit(event: string, ...input: unknown[]) {
+    ;(this.listeners.get(event) ?? []).forEach((fn) => fn(...input))
   }
   readonly contentView = {
     // As Electron: a view that is there already comes to the front.
@@ -66,13 +70,15 @@ class FakeView {
 const senders = new Map<unknown, FakeWindow>()
 const made: { window: FakeWindow; route: string }[] = []
 const owned: unknown[] = []
+const keeps: (() => boolean)[] = []
+const app = { quitting: false }
 const main = { list: [] as FakeWindow[] }
 mock.module("electron", () => ({
   BrowserWindow: { fromWebContents: (sender: unknown) => senders.get(sender) },
   WebContentsView: FakeView,
 }))
 mock.module("./browser-agent", () => ({
-  ownWindow: (window: unknown) => owned.push(window),
+  ownWindow: (window: unknown, keep: () => boolean) => void (owned.push(window), keeps.push(keep)),
   scaledBounds: (_sender: unknown, bounds: unknown) => bounds,
 }))
 mock.module("./windows", () => ({
@@ -82,6 +88,7 @@ mock.module("./windows", () => ({
     return window
   },
   getMainWindows: () => main.list.filter((window) => !window.destroyed),
+  isAppQuitting: () => app.quitting,
   loadSurface() {},
 }))
 const browser = await import("./browser-window")
@@ -120,6 +127,34 @@ test("the window closes with the main window it was opened from", () => {
   browser.openBrowserWindow(from.event, { contextId: "ses_2", route: ROUTE })
   from.window.close()
   expect(made[0]!.window.destroyed).toBe(true)
+})
+
+test("its tabs go back only while there is a panel to take them", () => {
+  const from = opener()
+  browser.openBrowserWindow(from.event, { contextId: "ses_5", route: ROUTE })
+  const keep = keeps.at(-1)!
+  expect(keep()).toBe(true)
+  app.quitting = true
+  expect(keep()).toBe(false)
+  app.quitting = false
+  from.window.close()
+  expect(keep()).toBe(false)
+})
+
+test("a page that loads again leaves nothing floating, and what is added under a dialog waits for it to close", async () => {
+  const from = opener()
+  const bounds = { x: 0, y: 0, width: 300, height: 28 }
+  const pill = { tone: "driving", step: "", text: "Clicking", bounds } as const
+  browser.placeChatCard(from.event, { route: ROUTE, bounds })
+  browser.coverViews(from.event, false)
+  await browser.placeStepPill(from.event, pill)
+  expect(from.window.children.map((view) => view.visible)).toEqual([false, false])
+  browser.coverViews(from.event, true)
+  expect(from.window.children.map((view) => view.visible)).toEqual([true, true])
+  from.window.emit("page did-start-navigation", { isMainFrame: true, isSameDocument: true })
+  expect(from.window.children).toHaveLength(2)
+  from.window.emit("page did-start-navigation", { isMainFrame: true, isSameDocument: false })
+  expect(from.window.children).toEqual([])
 })
 
 test("only a session of the app opens as a window or a card", () => {
