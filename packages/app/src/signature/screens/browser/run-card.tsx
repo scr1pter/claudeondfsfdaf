@@ -202,7 +202,7 @@ function Minimized(props: { browser: BrowserController }) {
           </Match>
         </Switch>
       </span>
-      <span role="status" data-slot="label">
+      <span role="status" aria-live={phase() === "driving" ? "off" : undefined} data-slot="label">
         {t("vxs.browser.card.minimized", { label: label() })}
       </span>
       <button

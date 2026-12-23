@@ -188,6 +188,9 @@ export function createBrowserController(input: {
     return step ? t("vxs.browser.who.using", { step }) : t("vxs.browser.who.usingBare")
   })
 
+  /** The same for a screen reader, which hears each change: who has the page, and not every step Vector takes. */
+  const said = () => (phase() === "driving" && !held() && !blank() ? t("vxs.browser.who.usingBare") : who())
+
   /** What the full view says over the page: the step Vector is on, or why it stands still. */
   const pill = createMemo(() => {
     const now = phase()
@@ -564,6 +567,7 @@ export function createBrowserController(input: {
     project: () => getFilename(sdk().directory),
     phase,
     who,
+    said,
     pill,
     held,
     typing: () => !!typingNow(turn()),
@@ -639,6 +643,8 @@ export function createBrowserController(input: {
     attach,
     screenshot: () => void screenshot(),
     cover,
+    /** A menu or the screenshots stand over the page. A toast does not count: Esc still stops the run under one. */
+    menuOver: () => Object.entries(state.covers).some(([what, on]) => on && what !== "toast"),
     /** Something of the app stands over the page. */
     covered,
     /** Where the page is drawn, for what must know whether it lies over it. */
