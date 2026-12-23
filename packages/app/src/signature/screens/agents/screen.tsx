@@ -5,7 +5,18 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  type JSX,
+} from "solid-js"
 import { useCommand } from "@/context/command"
 import { usePlatform } from "@/context/platform"
 import {
@@ -24,6 +35,7 @@ import { DashboardGlyph } from "../../sidebar/glyphs"
 import { historyBack, lastPathWhere } from "../../sidebar/top/history"
 import { PlusGlyph } from "../../sidebar/tree/glyphs"
 import { openAgentSession } from "./agent-session-mount"
+import { AgentMenu, RemoveDialog } from "./actions"
 import { AgentCard, AgentRow } from "./card"
 import { cloudSessionOf, createAgentsFeed } from "./feed"
 import { FilterChip } from "./filter-chip"
@@ -35,6 +47,7 @@ import {
   messageRows,
   statusesOf,
   statusKeys,
+  titleOf,
   whereOf,
   type DashboardAgent,
   type Where,
@@ -86,9 +99,7 @@ export function AgentsScreen(props: { held: Held }) {
       .map((agent) => agent.id)
   const conversations = createMemo(() => {
     const shown = new Set(visible().map(groupKey))
-    return feed
-      .conversations()
-      .filter((item) => item.messages.length && (!filtered() || shown.has(item.teamId)))
+    return feed.conversations().filter((item) => item.messages.length && (!filtered() || shown.has(item.teamId)))
   })
 
   // After an agent's page, one step back would open that page again: go to where the dashboard was opened from.
@@ -122,6 +133,28 @@ export function AgentsScreen(props: { held: Held }) {
     showToast({ title: t("vxs.agents.watch.failed"), description: hostedErrorText(answer), variant: "error" })
   }
 
+  const items = createMemo(() => new Map(ctx.bridge.workspaceItems().map((item) => [item.id, item])))
+  const [removing, setRemoving] = createSignal<{ id: string; name: string }>()
+  // Closing the review sheet leads back to the button that opened it, or to the dashboard when that card has gone.
+  let reviewed: string | undefined
+  const backTo = (id?: string) => {
+    const button = id && root?.querySelector<HTMLElement>(`[data-agent-menu="${CSS.escape(id)}"]`)
+    if (button) return button.focus()
+    root?.focus({ preventScroll: true })
+  }
+  const review = (id: string) => {
+    reviewed = id
+    ctx.bridge.open.review(id)
+  }
+  createEffect(
+    on(ctx.bridge.workspaces.reviewing, (open) => {
+      if (open || !reviewed) return
+      const id = reviewed
+      reviewed = undefined
+      requestAnimationFrame(() => backTo(id))
+    }),
+  )
+
   onMount(() => {
     // Back from an agent's page, the focus goes to the card or the row that opened it.
     const opened = props.held.state.opened
@@ -133,6 +166,12 @@ export function AgentsScreen(props: { held: Held }) {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (document.querySelector(OVER)) return
       event.preventDefault()
+      // The review sheet is over the dashboard: Escape leaves its field, then the sheet, then the dashboard.
+      if (ctx.bridge.workspaces.reviewing()) {
+        const field = event.target instanceof HTMLElement && event.target.matches("input, textarea, select")
+        if (field) return (event.target as HTMLElement).blur()
+        return ctx.bridge.workspaces.closeReview()
+      }
       close()
     }
     window.addEventListener("keydown", onKeyDown)
@@ -147,6 +186,9 @@ export function AgentsScreen(props: { held: Held }) {
     const agent = createMemo<DashboardAgent | undefined>(
       (last) => agents().find((item) => item.id === props.id) ?? last,
     )
+    const item = () => items().get(props.id)
+    // An installed agent's own page has its review and what follows it.
+    const reviewable = () => item()?.reviewable && agent()?.runtime === "vector"
     const target = createMemo(() => {
       const value = agent()
       return value && directoryReviewTarget(value)
@@ -162,6 +204,14 @@ export function AgentsScreen(props: { held: Held }) {
               group={groupOf(value())}
               onOpen={() => void open(props.id)}
             />
+            <Show when={reviewable() || item()?.removable}>
+              <AgentMenu
+                id={props.id}
+                name={titleOf(value())}
+                onReview={reviewable() ? () => review(props.id) : undefined}
+                onRemove={item()?.removable ? () => setRemoving({ id: props.id, name: titleOf(value()) }) : undefined}
+              />
+            </Show>
             <Show when={target()}>{(review) => <AgentReview {...review()} />}</Show>
           </>
         )}
@@ -171,6 +221,19 @@ export function AgentsScreen(props: { held: Held }) {
 
   return (
     <section ref={root} data-vxs-agents="root" aria-label={t("vxs.agents.title")} tabIndex={-1}>
+      <Show when={removing()} keyed>
+        {(agent) => (
+          <RemoveDialog
+            id={agent.id}
+            name={agent.name}
+            onClose={() => setRemoving(undefined)}
+            onRemoved={() => {
+              // The card took the focus with it.
+              if (document.activeElement === document.body) backTo()
+            }}
+          />
+        )}
+      </Show>
       <VxsRouteHeader
         glyph={<DashboardGlyph />}
         title={<h1>{t("vxs.agents.title")}</h1>}
@@ -294,12 +357,9 @@ export function AgentsScreen(props: { held: Held }) {
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  {t(
-                    summary().changedFiles === 1
-                      ? "vxs.agents.summary.files.one"
-                      : "vxs.agents.summary.files.other",
-                    { count: summary().changedFiles },
-                  )}
+                  {t(summary().changedFiles === 1 ? "vxs.agents.summary.files.one" : "vxs.agents.summary.files.other", {
+                    count: summary().changedFiles,
+                  })}
                 </span>
                 <Show when={clashes().length}>
                   <span aria-hidden="true">·</span>
@@ -363,10 +423,7 @@ export function AgentsScreen(props: { held: Held }) {
                       <span>{ids(column).length}</span>
                     </div>
                     <div data-slot="cards">
-                      <For
-                        each={ids(column)}
-                        fallback={<div data-slot="nothing">{t("vxs.agents.column.empty")}</div>}
-                      >
+                      <For each={ids(column)} fallback={<div data-slot="nothing">{t("vxs.agents.column.empty")}</div>}>
                         {(id) => (
                           <div>
                             <Agent id={id} as={AgentCard} />

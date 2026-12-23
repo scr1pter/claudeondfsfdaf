@@ -4388,6 +4388,8 @@ export default function NewLayout(props: ParentProps) {
       mergeSelection: (id, selection) =>
         onWorkspace(id, (record) => mergeParallelWorkspaceSelection(record, selection)),
       discard: (id) => onWorkspace(id, discardParallelWorkspace),
+      reviewing: surfaces.review.open,
+      closeReview: surfaces.review.hide,
       remove: (id) => onWorkspace(id, removeParallelWorkspace),
       pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
       mainDiff: async (id) => {
@@ -5510,6 +5512,8 @@ export default function NewLayout(props: ParentProps) {
                     type="button"
                     class="grid size-8 place-items-center rounded-[9px] text-white/42 transition hover:bg-white/[0.07] hover:text-white"
                     onClick={() => surfaces.review.hide()}
+                    // Opened over the dashboard, the sheet takes the focus from the card under it.
+                    ref={(element) => signature() && queueMicrotask(() => element.focus())}
                     aria-label="Close review"
                     title="Close"
                   >

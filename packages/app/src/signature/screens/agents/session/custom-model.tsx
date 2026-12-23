@@ -38,7 +38,8 @@ export function CustomModelDialog(props: {
       flag: (agent && modelFlag(agent)) ?? "",
     })
   }
-  onMount(() => requestAnimationFrame(() => field?.focus()))
+  // The dialog first puts the focus on its close button, a tick after it opens. The field takes it after that.
+  onMount(() => requestAnimationFrame(() => setTimeout(() => field?.focus())))
 
   return (
     <VxsDialog open width={480} onOpenChange={(open) => !open && props.onClose()}>
