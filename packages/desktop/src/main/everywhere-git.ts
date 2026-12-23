@@ -1,11 +1,13 @@
-import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readFile, realpath, rm } from "node:fs/promises"
 import path from "node:path"
 import { GIT_HARDENING, fetchRef, runnerGitEnvironment, safeRepositoryConfig } from "@vectordevai/core/everywhere/git"
 import { heldBack } from "@vectordevai/core/everywhere/publish"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitStage } from "@vectordevai/core/git-stage"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { BRANCH_PATTERN, HEAD_SHA_PATTERN, JOB_ID_PATTERN, isRepositoryName } from "@vectordevai/schema/everywhere"
+import { execGit } from "./git"
 import { parseGithubRemote } from "./github-api"
 
 // The allowlist, flags and environment are shared with the engine's unattended checkout (EV-12).
@@ -46,22 +48,21 @@ function localBlocks(remote: string, method: "GET" | "POST") {
   return Egress.decide({ source: "git-remote", url: `${new URL(remote).origin}/`, method }).decision !== "allow"
 }
 
-export type GitExec = (input: { readonly directory: string; readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly signal?: AbortSignal }) => Promise<string>
+export type GitExec = (input: { readonly directory: string; readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly signal?: AbortSignal; readonly input?: string; readonly maxBuffer?: number }) => Promise<string>
 
-const execute: GitExec = (input) => new Promise((resolve, reject) => {
-  execFile("git", [...input.args], { cwd: input.directory, env: input.env, timeout: 60_000,
-    maxBuffer: 8 * 1024 * 1024, signal: input.signal }, (error, stdout, stderr) => {
-    // Child-process errors quote their arguments (identity, commit message, the --config-env name), and stdout is
-    // repository content, so neither is carried. git's own stderr is, at most 2 KB of it: the authorization reaches git
-    // only through the variable --config-env names, git prints header values only under GIT_TRACE_CURL or
-    // GIT_CURL_VERBOSE, which runnerGitEnvironment never passes, and the runner keeps these errors on this computer.
-    // On a fetch or push the detail can carry the remote's own "remote:" lines, so it is untrusted text: it must never
-    // reach a settle summary, the relay, or a GitHub or Slack post.
-    if (!error) return resolve(stdout)
-    const detail = stderr.slice(0, 2048).trim()
-    reject(new Error(detail ? `The Everywhere git operation failed: ${detail}` : "The Everywhere git operation failed"))
-  })
-})
+const execute: GitExec = async (input) => {
+  const result = await execGit(input.args, { cwd: input.directory, env: input.env, timeoutMs: 60_000,
+    maxBuffer: input.maxBuffer, signal: input.signal, input: input.input })
+  // Child-process errors quote their arguments (identity, commit message, the --config-env name), and stdout is
+  // repository content, so neither is carried. git's own stderr is, at most 2 KB of it: the authorization reaches git
+  // only through the variable --config-env names, git prints header values only under GIT_TRACE_CURL or
+  // GIT_CURL_VERBOSE, which runnerGitEnvironment never passes, and the runner keeps these errors on this computer.
+  // On a fetch or push the detail can carry the remote's own "remote:" lines, so it is untrusted text: it must never
+  // reach a settle summary, the relay, or a GitHub or Slack post.
+  if (!result.failed) return result.stdout
+  const detail = result.stderr.slice(0, 2048).trim()
+  throw new Error(detail ? `The Everywhere git operation failed: ${detail}` : "The Everywhere git operation failed")
+}
 
 export type GitSnapshot = { readonly directory: string; readonly gitDirectory: string; readonly commonDirectory: string; readonly config: readonly { readonly file: string; readonly hash: string }[]; readonly pushUrl: string; readonly baseSha: string }
 
@@ -73,14 +74,20 @@ export function createEverywhereGit(input: {
   readonly authenticate?: () => Promise<string | undefined>
   readonly identity: { readonly name: string; readonly email: string }
   readonly signal?: AbortSignal
+  /** Told why git may not start (./git). The reason names folders, so it stays on this computer. */
+  readonly refused?: (reason: string) => void
 }) {
   if (!isRepositoryName(input.repository)) throw new Error("Invalid Everywhere repository")
-  const run = async (args: readonly string[], directory = input.directory, network = false) => {
+  const run = async (args: readonly string[], directory = input.directory, network = false, more: { readonly input?: string; readonly maxBuffer?: number } = {}) => {
     const authorization = network ? await input.authenticate?.() : undefined
     const env = runnerGitEnvironment()
     if (authorization) env.VECTOR_EVERYWHERE_GIT_AUTH = authorization
-    return (input.execute ?? execute)({ directory, env, signal: input.signal,
-      args: [...GIT_HARDENING, ...(authorization ? ["--config-env=http.https://github.com/.extraHeader=VECTOR_EVERYWHERE_GIT_AUTH"] : []), ...args] })
+    return (input.execute ?? execute)({ directory, env, signal: input.signal, ...more,
+      args: [...GIT_HARDENING, ...(authorization ? ["--config-env=http.https://github.com/.extraHeader=VECTOR_EVERYWHERE_GIT_AUTH"] : []), ...args],
+    }).catch((error: unknown) => {
+      if (error instanceof GitGuard.Refused) input.refused?.(error.message)
+      throw error
+    })
   }
   const hash = async (file: string) => {
     try {
@@ -126,7 +133,19 @@ export function createEverywhereGit(input: {
       const current = await authority(cwd)
       return current.directory === snapshot.directory && current.gitDirectory === snapshot.gitDirectory &&
         current.commonDirectory === snapshot.commonDirectory
-    } catch { return false }
+    } catch (error) {
+      if (error instanceof GitGuard.Refused) throw error
+      return false
+    }
+  }
+  // With Vector Local on, as `git add -A` stages but without looking inside a repository in the worktree.
+  const stageAll = async (directory: string) => {
+    if (!Egress.policy().enabled) return void (await run(["add", "-A", "--", "."], directory))
+    // A listing names every file in a large repository, which `add` never prints.
+    const list = (args: readonly string[]) => run(args, directory, false, { maxBuffer: 256 * 1024 * 1024 })
+    const plan = GitStage.plan(directory, (await list(GitStage.FILES)).split("\0").filter(Boolean))
+    for (const step of plan.commands(plan.folders.length > 0 ? await list(GitStage.INDEX) : ""))
+      await run(step.args, directory, false, { input: step.stdin })
   }
   return {
     run,
@@ -155,7 +174,7 @@ export function createEverywhereGit(input: {
     },
     async stage(snapshot: GitSnapshot, directory: string) {
       if (!await unchanged(snapshot, directory)) return undefined
-      await run(["add", "-A", "--", "."], directory)
+      await stageAll(directory)
       const files = (await run(["diff", "--cached", "--name-only", "-z"], directory)).split("\0").filter(Boolean)
       if (files.some((file) => file.startsWith("/") || file.split(/[\\/]/).includes(".."))) throw new Error("Invalid Everywhere changed path")
       const held = heldBack(files)
@@ -171,12 +190,13 @@ export function createEverywhereGit(input: {
     },
     async commit(snapshot: GitSnapshot, directory: string, message: string) {
       if (!await unchanged(snapshot, directory) || !input.identity.name.trim() || !input.identity.email.trim() || /[\r\n\0]/.test(input.identity.name + input.identity.email)) return undefined
-      await run(["-c", `user.name=${input.identity.name}`, "-c", `user.email=${input.identity.email}`, "commit", "--no-verify", "-m", message], directory)
+      // With nothing to commit git looks inside the repositories in this one. The runner commits only what it staged.
+      await run(["-c", `user.name=${input.identity.name}`, "-c", `user.email=${input.identity.email}`, "commit", "--no-verify", ...(Egress.policy().enabled ? ["--allow-empty"] : []), "-m", message], directory)
       return (await run(["rev-parse", "HEAD"], directory)).trim()
     },
     async push(snapshot: GitSnapshot, directory: string, branch: string) {
       // A refusal is a push that never started, so the runner keeps the branch on this computer and settles `held`.
-      if (!BRANCH_PATTERN.test(branch) || !await unchanged(snapshot, directory) || localBlocks(snapshot.pushUrl, "POST")) return false
+      if (!BRANCH_PATTERN.test(branch) || !await unchanged(snapshot, directory).catch(() => false) || localBlocks(snapshot.pushUrl, "POST")) return false
       await run(["push", "--no-verify", "--", snapshot.pushUrl, `HEAD:refs/heads/${branch}`], directory, true)
       return true
     },

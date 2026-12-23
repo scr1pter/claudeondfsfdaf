@@ -1,6 +1,7 @@
 import { installFetchGuard } from "../../../web/test/lib/everywhere-fetch-guard"
 import { afterEach, expect, test } from "bun:test"
 import { branchFor } from "@vectordevai/core/everywhere/publish"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
@@ -520,6 +521,15 @@ test("a GitHub job whose pull request could not be opened settles changes naming
   expect(f.calls.filter((call) => call.kind === "open-pr")).toHaveLength(1)
   expect(f.results).toEqual([{ jid: f.job.jid, lease: f.job.lease.id, outcome: "changes", summary: "Fixed retry handling.", branch,
     headSha: "c".repeat(40), files: 1, checks: "skipped" }])
+})
+
+test("a git Vector Local refuses settles failed in words that name no folder of this computer", async () => {
+  const f = fixture()
+  const git: RunnerGit = { ...f.git, stage: async () => { throw new GitGuard.Refused("Vector did not run git here. /fixture/project/.git/commondir") } }
+  await createEverywhereRunner({ ...f.deps, git: () => git }).offer("fixture-offer")
+  expect(f.results).toEqual([{ jid: f.job.jid, lease: f.job.lease.id, outcome: "failed",
+    summary: "Vector Local did not let git run in this repository, so nothing was published. Vector's log on this computer says why." }])
+  expect(f.calls.some((call) => call.kind === "commit" || call.kind === "push")).toBe(false)
 })
 
 test("absence of the safe worktree capability never calls an unsafe engine endpoint", async () => {

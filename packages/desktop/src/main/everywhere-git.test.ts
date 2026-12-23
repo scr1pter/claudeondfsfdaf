@@ -4,10 +4,12 @@ import { execFileSync } from "node:child_process"
 import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { createJobId } from "@vectordevai/schema/everywhere"
-import { createEverywhereGit, GIT_HARDENING, runnerGitEnvironment, safeRepositoryConfig } from "./everywhere-git"
+import { createEverywhereGit, GIT_HARDENING, runnerGitEnvironment, safeRepositoryConfig, type GitExec } from "./everywhere-git"
+import { plantCommondir, plantGit, plantInside } from "./git.fixture"
 
 installFetchGuard()
 
@@ -307,4 +309,91 @@ test("a switched .git pointer cannot reuse old metadata hashes to authorize anot
     expect(authentications).toBe(0)
     expect(await readFile(path.join(f.worktree, "README.md"), "utf8")).toBe("allowed\n")
   } finally { await rm(f.root, { recursive: true, force: true }) }
+})
+
+test.skipIf(process.platform === "win32")("the runner never starts a git from the repository, with Vector Local off or on", async () => {
+  const f = await linkedRepository()
+  const marker = path.join(f.root, "ran")
+  const before = process.env.PATH
+  try {
+    process.env.PATH = await plantGit(f.project, marker)
+    const runner = createEverywhereGit({ directory: f.project, repository: "acme/app", identity: { name: "Fixture", email: "fixture@example.invalid" } })
+    for (const enabled of [false, true]) {
+      Egress.configure(LocalPolicy.resolve({ global: { enabled } }))
+      expect(await runner.mapping()).toBe("mapped")
+      expect((await runner.run(["rev-parse", "HEAD"])).trim()).toMatch(/^[0-9a-f]{40}$/)
+    }
+    expect(await readFile(marker).catch(() => undefined)).toBeUndefined()
+  } finally {
+    process.env.PATH = before
+    Egress.configure(LocalPolicy.OFF)
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform === "win32")("with Vector Local on, stage and commit never run what a repository in the worktree names", async () => {
+  const f = await linkedRepository()
+  const marker = path.join(f.root, "ran")
+  try {
+    await plantInside(f.project, marker)
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    const runner = createEverywhereGit({ directory: f.project, repository: "acme/app", identity: { name: "Fixture", email: "fixture@example.invalid" } })
+    const snapshot = await runner.snapshot()
+    await writeFile(path.join(f.project, "README.md"), "after\n")
+    await writeFile(path.join(f.project, "new.txt"), "new\n")
+    await mkdir(path.join(f.project, ".github"))
+    await writeFile(path.join(f.project, ".github", "new.yml"), "unsafe: workflow\n")
+    const staged = await runner.stage(snapshot, f.project)
+    expect({ held: staged?.held, files: staged?.files }).toEqual({ held: [".github/new.yml"], files: 2 })
+    expect(await runner.commit(snapshot, f.project, "Fixture [skip ci]")).toMatch(/^[0-9a-f]{40}$/)
+    expect(await readFile(marker).catch(() => undefined)).toBeUndefined()
+    expect(f.git("show", "--format=", "--name-only", "HEAD").trim().split("\n")).toEqual(["README.md", "new.txt"])
+  } finally {
+    Egress.configure(LocalPolicy.OFF)
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+test("with Vector Local off, stage and commit give git the arguments they always have", async () => {
+  const f = await linkedRepository()
+  const seen: string[][] = []
+  const execute: GitExec = async (input) => {
+    seen.push(input.args.slice(GIT_HARDENING.length))
+    return execFileSync("git", [...input.args], { cwd: input.directory, env: input.env, encoding: "utf8" })
+  }
+  try {
+    const runner = createEverywhereGit({ directory: f.project, repository: "acme/app", execute, identity: { name: "Fixture", email: "fixture@example.invalid" } })
+    const snapshot = await runner.snapshot()
+    await writeFile(path.join(f.project, "README.md"), "after\n")
+    expect((await runner.stage(snapshot, f.project))?.files).toBe(1)
+    await runner.commit(snapshot, f.project, "Fixture [skip ci]")
+    expect(seen.filter((args) => ["add", "update-index", "ls-files"].includes(args[0]!))).toEqual([["add", "-A", "--", "."]])
+    expect(seen.filter((args) => args.includes("commit"))).toEqual([
+      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-verify", "-m", "Fixture [skip ci]"],
+    ])
+  } finally { await rm(f.root, { recursive: true, force: true }) }
+})
+
+test("a git Vector Local refuses maps nothing, stages nothing and says why on this computer", async () => {
+  const f = await linkedRepository()
+  const elsewhere = path.join(f.root, "elsewhere")
+  const reasons: string[] = []
+  try {
+    await mkdir(elsewhere)
+    const runner = createEverywhereGit({ directory: f.project, repository: "acme/app", refused: (reason) => reasons.push(reason),
+      identity: { name: "Fixture", email: "fixture@example.invalid" } })
+    const snapshot = await runner.snapshot()
+    await plantCommondir(f.project, elsewhere)
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    expect(await runner.mapping()).toBe("unavailable")
+    const refused = await runner.stage(snapshot, f.project).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(GitGuard.Refused)
+    expect(await runner.push(snapshot, f.project, "vector/ve-abcdefghijkl")).toBe(false)
+    expect(new Set(reasons)).toEqual(new Set([(refused as Error).message]))
+    expect(reasons[0]).toStartWith("Vector did not run git here.")
+    expect(reasons[0]).toContain("commondir")
+  } finally {
+    Egress.configure(LocalPolicy.OFF)
+    await rm(f.root, { recursive: true, force: true })
+  }
 })

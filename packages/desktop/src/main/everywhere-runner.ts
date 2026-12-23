@@ -6,6 +6,7 @@ import type { JobLedger } from "./everywhere-ledger"
 import { checkedSummary, mayPushDiff } from "./everywhere-scan"
 import type { RunnerSettings } from "./everywhere-settings"
 import { frameTask, type FrameOptions } from "@vectordevai/core/everywhere/frame"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
@@ -166,6 +167,9 @@ export type RunnerDeps = {
   /** Local diagnostics with fixed text only: no repository output, paths or job content. */
   readonly log?: (message: string) => void
 }
+
+// The reason itself names folders on this computer, so it goes to the log alone (everywhere-git.ts `refused`).
+const GIT_REFUSED = "Vector Local did not let git run in this repository, so nothing was published. Vector's log on this computer says why."
 
 const MAPPING_LOG = {
   "unsafe-config": "Vector everywhere declined a job: the workspace folder's local git settings include a key it never runs unattended (a filter, include, URL rewrite, helper or command).",
@@ -469,13 +473,13 @@ export function createEverywhereRunner(deps: RunnerDeps) {
       // A lost acknowledgement replays this exact result, keeping its summary and local branch.
       settled = await deliver({ jid, lease: job.lease.id, outcome, summary, branch, checks: "skipped" })
       await watched
-    } catch {
+    } catch (error) {
       if (controller.signal.aborted && outcome === "failed") outcome = "cancelled"
       controller.abort()
       if (session && engine) await engine.abort(session).catch(() => undefined)
       if (job && !settled) {
         if (publication) settled = await deliver(publication, true)
-        else await deliver({ jid, lease: job.lease.id, outcome, summary: "The unattended job ended without publishing changes." })
+        else await deliver({ jid, lease: job.lease.id, outcome, summary: error instanceof GitGuard.Refused ? GIT_REFUSED : "The unattended job ended without publishing changes." })
       }
     } finally {
       stopTimer()

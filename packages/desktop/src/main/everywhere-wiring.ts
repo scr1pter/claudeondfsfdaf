@@ -175,7 +175,7 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
     deps.git ??
     // No identity and no authentication: a commit refuses and git sends no sign-in, until the push path is wired.
     ((directory, repository, signal) =>
-      createEverywhereGit({ directory, repository, signal, identity: { name: "", email: "" } }))
+      createEverywhereGit({ directory, repository, signal, refused: log, identity: { name: "", email: "" } }))
   const state: {
     link?: EverywhereLink
     started: boolean
