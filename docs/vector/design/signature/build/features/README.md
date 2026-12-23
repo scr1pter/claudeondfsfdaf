@@ -54,13 +54,13 @@ Size: S up to 200 lines, M up to 500, L more. Paths are under `packages/app/src/
 | and a Mac with Xcode | iOS Simulator: build, picture and logs, without touch; hidden if U46B is cut |
 | and `VECTOR_EVERYWHERE_ENABLED` (stays off) | On-call shows its setup view; no outside requests |
 
-`MODEL_PLANS_ENABLED`, `VECTOR_EXPERIMENTAL_CONNECT`, `VECTOR_WORKSPACES_ENABLED` and native isolation also stay off. A feature that is late is hidden, never faked.
+`MODEL_PLANS_ENABLED`, `VECTOR_EXPERIMENTAL_CONNECT`, `VECTOR_WORKSPACES_ENABLED` and native isolation also stay off. Late features are hidden, never faked.
 
 ## Decisions for the owner
 
 The default is what gets built until the owner says otherwise.
 
-1. **Does Manual ask before edits and commands?** Today it does not, although the mode menu and the walkthrough board say so. Default: the walkthrough says something true; Manual stays as it is.
+1. **Does Manual ask before edits and commands?** Today it does not, although the mode menu and walkthrough board say so. Default: Manual stays; the walkthrough says something true.
 2. **`/cloud`:** default: call it a job on the cloud computer. Moving a whole session comes after v2 (U43C).
 3. **#191 to #193:** they need a yes, because merging them updates the website. Default: if still open on December 24, the lead merges their branch into `redesign` only, which leaves the website alone.
 4. **Simulator:** default: ship without touch if unproved by December 28. Someone must try it once on a Mac with Xcode.
