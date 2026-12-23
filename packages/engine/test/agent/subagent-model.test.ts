@@ -5,6 +5,8 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { ModelPlans } from "@vectordevai/core/model-plans"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import type { Agent } from "../../src/agent/agent"
 import { SubagentModel } from "../../src/agent/subagent-model"
 import type { SubagentRecord } from "../../src/agent/subagent-kind"
@@ -74,16 +76,26 @@ const catalog = [
 // The small model each provider names; "solo" has none.
 const smallOf: Record<string, string> = { acme: "tiny", budget: "tiny", openrouter: "openai/gpt-x" }
 
-function layer(models: Provider.Model[] = catalog) {
+// Zero data retention's notice for a model it keeps off, as the provider gives it.
+const notice = (providerID: string) => ({
+  id: providerID,
+  reason: "not-zdr" as const,
+  message: `${providerID}: ${ZdrCopy.withheld("unattested-provider", { provider: providerID })}`,
+})
+
+// `withheld` are the "provider/model" refs zero data retention keeps off: not listed, and choosing one fails with its
+// notice, as the provider does while it is on.
+function layer(models: Provider.Model[] = catalog, withheld: readonly string[] = []) {
+  const offered = models.filter((item) => !withheld.includes(`${item.providerID}/${item.id}`))
   const providers = Object.fromEntries(
-    [...new Set(models.map((item) => item.providerID))].map((id) => [
+    [...new Set(offered.map((item) => item.providerID))].map((id) => [
       id,
       ProviderTest.info(
         {
           id,
-          models: Object.fromEntries(models.filter((item) => item.providerID === id).map((item) => [item.id, item])),
+          models: Object.fromEntries(offered.filter((item) => item.providerID === id).map((item) => [item.id, item])),
         },
-        models.find((item) => item.providerID === id),
+        offered.find((item) => item.providerID === id),
       ),
     ]),
   ) as Record<ProviderV2.ID, Provider.Info>
@@ -92,7 +104,11 @@ function layer(models: Provider.Model[] = catalog) {
     list: () => Effect.succeed(providers),
     getModel: (providerID, modelID) => {
       const found = find(providerID, modelID)
-      return found ? Effect.succeed(found) : Effect.fail(new Provider.ModelNotFoundError({ providerID, modelID }))
+      if (found) return Effect.succeed(found)
+      const kept = withheld.includes(`${providerID}/${modelID}`)
+      return Effect.fail(
+        new Provider.ModelNotFoundError({ providerID, modelID, ...(kept ? { unavailable: notice(providerID) } : {}) }),
+      )
     },
     getSmallModel: (providerID) => {
       const id = smallOf[providerID]
@@ -114,6 +130,7 @@ function input(o: {
   ask?: Partial<SubagentModel.Ask>
   allow?: string[]
   local?: boolean
+  zdr?: boolean
 }): Input {
   return {
     parent: { model: ref("acme", "big"), free: false, learnedSmall: false, guest: false, ...o.parent },
@@ -121,15 +138,18 @@ function input(o: {
     ask: { fork: false, ...o.ask },
     ...(o.allow ? { allow: o.allow } : {}),
     local: o.local ?? false,
+    ...(o.zdr ? { zdr: o.zdr } : {}),
   }
 }
 
-const choose = (i: Input, models?: Provider.Model[]) =>
-  Effect.runPromise(SubagentModel.choose(i).pipe(Effect.provide(layer(models))))
+const choose = (i: Input, models?: Provider.Model[], withheld?: readonly string[]) =>
+  Effect.runPromise(SubagentModel.choose(i).pipe(Effect.provide(layer(models, withheld))))
 
 // The refusal's message; a choice instead fails the test.
-async function refused(i: Input, models?: Provider.Model[]) {
-  const error = await Effect.runPromise(SubagentModel.choose(i).pipe(Effect.flip, Effect.provide(layer(models))))
+async function refused(i: Input, models?: Provider.Model[], withheld?: readonly string[]) {
+  const error = await Effect.runPromise(
+    SubagentModel.choose(i).pipe(Effect.flip, Effect.provide(layer(models, withheld))),
+  )
   expect(error).toBeInstanceOf(SubagentModel.Refused)
   return error.message
 }
@@ -291,6 +311,54 @@ describe("SubagentModel.choose precedence", () => {
     expect(listed.every((item) => item.startsWith("acme/"))).toBe(true)
     expect(message).toMatch(/, and \d+ more\.$/)
     expect(message).not.toContain("acme/pricey,")
+  })
+})
+
+describe("SubagentModel under zero data retention", () => {
+  test("an agent whose own model it keeps off runs on the parent's model, with a note for the task card", async () => {
+    const reviewer = agent("reviewer", { model: ref("other", "cheap"), variant: "low" })
+    expect(
+      await choose(input({ next: reviewer, zdr: true, parent: { variant: "high" } }), catalog, ["other/cheap"]),
+    ).toEqual({
+      model: ref("acme", "big"),
+      variant: "high",
+      recorded: "high",
+      source: "parent",
+      note: `The reviewer agent runs on your model, not its own (other/cheap). ${notice("other").message}`,
+    })
+    // A model it keeps on: the agent's own, as before.
+    expect(await choose(input({ next: reviewer, zdr: true }))).toEqual({
+      model: ref("other", "cheap"),
+      recorded: "low",
+      source: "agent",
+    })
+  })
+
+  test("a brief that names a model it keeps off is refused, with the models it keeps on", async () => {
+    const withheld = ["other/cheap", "acme/mid"]
+    const message = await refused(input({ ask: { model: "other/cheap" }, allow: ["*"], zdr: true }), catalog, withheld)
+    expect(message).toStartWith("other/cheap is not offered while zero data retention is on. Allowed models: ")
+    expect(message).not.toContain("other/cheap,")
+    expect(await refused(input({ ask: { model: "mid" }, zdr: true }), catalog, withheld)).toStartWith(
+      "mid is not offered while zero data retention is on.",
+    )
+  })
+
+  test("never a free model or one of Vector's own", () => {
+    const parent = model("acme", "big")
+    const rules = { allow: ["*"], guest: false, local: false }
+    for (const candidate of [
+      model("openrouter", "acme/coder:free", { cost: price(0, 0), freeModel: { source: "openrouter" } }),
+      model("vector", "pick", { cost: price(0, 0) }),
+      model(ModelPlans.PROVIDER_ID, "codium-1", { cost: price(1, 1) }),
+    ]) {
+      const ref = `${candidate.providerID}/${candidate.id}`
+      expect(SubagentModel.allowed(candidate, parent, { ...rules, zdr: true })).toEqual({
+        ok: false,
+        reason: `${ref} is not offered while zero data retention is on`,
+      })
+      expect(SubagentModel.allowed(candidate, parent, rules)).toEqual({ ok: true })
+    }
   })
 })
 

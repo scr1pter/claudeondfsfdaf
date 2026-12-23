@@ -465,11 +465,12 @@ export interface ReviewPass {
 // VS-33 (addendum A; Q2, Q20, Q21): one `zdrAttested` entry with what the owner attests beyond its ID. `id` is read as
 // a text entry is, as a provider ID and as a host. `operator` (required) is the platform operator that processes the
 // data, such as "aws" for Claude on Bedrock or "anthropic" for the Claude API. `project` is the cloud project or account
-// it covers. `region` pins an OpenRouter account to eu.openrouter.ai or us.openrouter.ai and attests nothing else.
-// `extendedCache` accepts OpenAI's 24-hour extended prompt caching (gpt-5.5 and later). `verify: "api"` asks admission
-// to check the account itself; absent means "attest". Nothing checks it yet: until a verifier exists (Q20), VS-23b's
-// admission (engine review/route.ts) refuses a route whose decision lists an attestation with `verify: "api"` as
-// "attestation-unverified", an OpenAI one included, which Q20 may later allow with an admin credential.
+// it covers, which Google Vertex and Azure agreements must name. `region` pins an OpenRouter account to
+// eu.openrouter.ai or us.openrouter.ai and attests nothing else. `extendedCache` accepts OpenAI's 24-hour extended
+// prompt caching (gpt-5.5 and later). `verify: "api"` asks admission to check the account itself; absent means
+// "attest". Nothing checks it yet: until a verifier exists (Q20), VS-23b's admission (engine review/route.ts) refuses a
+// route whose decision lists an attestation with `verify: "api"` as "attestation-unverified", an OpenAI one included,
+// which Q20 may later allow with an admin credential. `attestedAt` is the day the owner added it, as YYYY-MM-DD.
 export interface ZdrAttestation {
   id: string
   operator: string
@@ -477,6 +478,7 @@ export interface ZdrAttestation {
   region?: "eu" | "us"
   extendedCache?: boolean
   verify?: "attest" | "api"
+  attestedAt?: string
 }
 export type ZdrAttestedEntry = string | ZdrAttestation
 

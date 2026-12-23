@@ -478,9 +478,10 @@ it.live(
         code: "consumed",
         message: "This review start did not complete and no review ran. Start a new review.",
       })
-      // The public spec the SDK is generated from names both answers, so a client can branch on them.
+      // The public spec the SDK is generated from names both answers, so a client can branch on them. Checked on a
+      // copy: Bun's toMatchObject writes its matchers into the object it is given, and the spec is cached per process.
       const codes = ["pending", "consumed"] satisfies ConnectApiError["code"][]
-      expect(OpenApi.fromApi(PublicApi).components.schemas.ConnectApiError).toMatchObject({
+      expect(structuredClone(OpenApi.fromApi(PublicApi).components.schemas.ConnectApiError)).toMatchObject({
         properties: { code: { enum: expect.arrayContaining(codes) } },
       })
       const sessions = (yield* call(() => f.client.session.list({ internal: true }))).data ?? []

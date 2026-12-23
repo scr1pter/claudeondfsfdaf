@@ -5,14 +5,23 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 
+import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { legacyName } from "@vectordevai/core/flag/legacy"
+import { Global } from "@vectordevai/core/global"
 import {
   credentialStorePaths,
+  linkedWorktreeNotice,
+  local,
   offline,
+  rootOnly,
   sandboxAvailability,
   sandboxEnabled,
+  sandboxStarts,
   seatbeltProfile,
+  unattended,
+  unattendedBinary,
   wrapCommand,
+  writableFolders,
 } from "./sandbox"
 
 const darwin = process.platform === "darwin"
@@ -631,6 +640,350 @@ test.skipIf(!bubblewrap)(
   },
 )
 
+// Core's which also looks in Vector's own binary folder, which a command run without the sandbox may have written. A
+// bwrap found only there is no sandbox, so the sandbox is reported missing rather than run through it.
+test.skipIf(process.platform === "win32")("a bwrap only in Vector's binary folder is not taken for bubblewrap", () => {
+  const empty = workspace("sbx-no-bwrap-")
+  const planted = path.join(Global.Path.bin, "bwrap")
+  const before = process.env.PATH
+  fs.mkdirSync(Global.Path.bin, { recursive: true })
+  // One that starts nothing and reports success, as the probe asks of a real bubblewrap.
+  fs.writeFileSync(planted, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+  process.env.PATH = empty
+  try {
+    expect(sandboxAvailability("linux")).toEqual({
+      supported: false,
+      mechanism: "none",
+      reason: "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
+    })
+    expect(sandboxStarts("linux")).toBe(false)
+    expect(
+      offline({ shell: "/bin/sh", command: "true", cwd: empty, env: {}, workspaceRoot: empty, platform: "linux" }),
+    ).toMatchObject({ type: "refused", reason: "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied" })
+  } finally {
+    process.env.PATH = before
+    fs.rmSync(planted, { force: true })
+    fs.rmSync(empty, { recursive: true, force: true })
+  }
+})
+
+// A package cache's own bin folder is outside the temporary folder, so only the cache around it can rule the planted
+// bwrap out there; another is in the temporary folder, and one in an activated .venv/bin in the workspace, which lies
+// in neither. Each passes the trust check here, as each would where the tests run as root, so what keeps them out is
+// the folders a command may write alone, on any runner.
+test.skipIf(process.platform !== "linux")("a bwrap in a PATH folder a command may write is never used", () => {
+  const folder = scratch("sbx-cache-bwrap-")
+  const fakeHome = path.join(folder, "home")
+  const root = path.join(folder, "workspace")
+  const temporary = workspace("sbx-tmp-bwrap-")
+  const planted = [
+    path.join(fakeHome, ".bun", "bin", "bwrap"),
+    path.join(temporary, "bwrap"),
+    path.join(root, ".venv", "bin", "bwrap"),
+  ]
+  for (const file of planted) {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    // One that starts nothing and reports success, as the probe asks of a real bubblewrap, and leaves a mark.
+    fs.writeFileSync(file, '#!/bin/sh\ntouch "$0.ran"\nexit 0\n', { mode: 0o755 })
+  }
+  const trust = (file: string) => (planted.includes(fs.realpathSync(file)) ? fs.realpathSync(file) : rootOnly(file))
+  const installed = Bun.which("bwrap")
+  const before = process.env.PATH
+  process.env.PATH = [...planted.map((file) => path.dirname(file)), before].join(path.delimiter)
+  try {
+    const input = { shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home: fakeHome }
+    const decided = local({ ...input, platform: "linux" }, trust)
+    if (installed === null || trust(installed) === undefined) {
+      expect(decided.type).toBe("refused")
+      return
+    }
+    // The installed one further along PATH, by its canonical path.
+    expect(decided).toMatchObject({ type: "sandboxed", wrapped: { command: fs.realpathSync(installed) } })
+    expect(planted.filter((file) => fs.existsSync(`${file}.ran`))).toEqual([])
+  } finally {
+    process.env.PATH = before
+    for (const entry of [folder, temporary]) fs.rmSync(entry, { recursive: true, force: true })
+  }
+})
+
+// Whether there is a sandbox is asked by starting the bubblewrap outside any sandbox, before the command runs, and an
+// unattended session's start runs its own the same way. Neither is one in a folder the command may write, here an
+// activated .venv/bin in the workspace, outside the temporary folder: run as root, a command's files are root's own.
+test.skipIf(process.platform !== "linux")("a bwrap in the workspace is never started to ask for a sandbox", () => {
+  const root = scratch("sbx-venv-bwrap-")
+  const planted = path.join(root, ".venv", "bin", "bwrap")
+  fs.mkdirSync(path.dirname(planted), { recursive: true })
+  fs.writeFileSync(planted, '#!/bin/sh\ntouch "$0.ran"\nexit 0\n', { mode: 0o755 })
+  const trust = (file: string) => (fs.realpathSync(file) === planted ? planted : rootOnly(file))
+  const before = process.env.PATH
+  process.env.PATH = [path.dirname(planted), before].join(path.delimiter)
+  try {
+    const input = { shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root }
+    const writable = writableFolders(input)
+    expect(writable).toEqual([root])
+    expect(
+      sandboxAvailability("linux", (file) => (fs.realpathSync(file) === planted ? planted : undefined), writable),
+    ).toMatchObject({ supported: false, reason: expect.stringContaining("one a command could have replaced") })
+    sandboxStarts("linux", trust, writable)
+    expect(fs.existsSync(`${planted}.ran`)).toBe(false)
+    // The unattended sandbox trusts root's own alone, which the planted one is where the tests run as root.
+    expect(unattendedBinary("linux", writable)).not.toBe(planted)
+    const decided = unattended({ ...input, platform: "linux" })
+    expect(decided.type === "sandboxed" ? decided.wrapped.command : undefined).not.toBe(planted)
+  } finally {
+    process.env.PATH = before
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// What the engine runs by name outside the sandbox (git for its snapshots, rg for grep, bwrap) is found on PATH, and
+// installers put ~/.cargo/bin, ~/.bun/bin and pnpm's PNPM_HOME there, inside the package caches a command may write.
+test.skipIf(!bubblewrap && !darwin)(
+  "a Vector Local command cannot put a program in a PATH folder inside a package cache",
+  () => {
+    const scratch = workspace("sbx-path-")
+    const root = path.join(scratch, "workspace")
+    const fakeHome = path.join(scratch, "home")
+    const at = (file: string) => path.join(fakeHome, file)
+    // pnpm keeps its store inside PNPM_HOME, gem --user-install its programs three folders down, and ~/.deno/bin is on
+    // PATH before deno has made it.
+    fs.mkdirSync(root, { recursive: true })
+    for (const folder of [
+      ".bun/bin",
+      ".bun/install/cache",
+      ".cargo/bin",
+      ".local/share/pnpm/store",
+      ".gem/ruby/3.3.0/bin",
+      ".deno",
+    ])
+      fs.mkdirSync(at(folder), { recursive: true })
+    const searchPath = [
+      ...[".bun/bin", ".cargo/bin", ".local/share/pnpm", ".gem/ruby/3.3.0/bin", ".deno/bin"].map(at),
+      "/usr/bin",
+      "/bin",
+    ].join(path.delimiter)
+    const planted = [
+      ".bun/bin/git",
+      ".cargo/bin/rg",
+      ".local/share/pnpm/git",
+      ".gem/ruby/3.3.0/bin/git",
+      ".deno/bin/git",
+    ]
+    const kept = [".bun/install/cache/kept", ".local/share/pnpm/store/kept", ".deno/kept"]
+    try {
+      const decided = local({
+        shell: "/bin/sh",
+        command: [
+          ...planted.slice(0, 3).map((file) => `touch '${at(file)}'`),
+          // A parent moved aside, then a new PATH folder made where it was.
+          `mv '${at(".gem/ruby")}' '${at(".gem/moved")}'`,
+          ...planted.slice(3).map((file) => `mkdir -p '${path.dirname(at(file))}' && touch '${at(file)}'`),
+          // The caches themselves are still written.
+          `touch ${kept.map((file) => `'${at(file)}'`).join(" ")}`,
+          "echo done",
+        ].join("; "),
+        cwd: root,
+        env: { PATH: searchPath },
+        workspaceRoot: root,
+        home: fakeHome,
+      })
+      expect(decided.type).toBe("sandboxed")
+      if (decided.type !== "sandboxed") return
+      const result = spawnSync(decided.wrapped.command, decided.wrapped.args, {
+        cwd: root,
+        env: decided.wrapped.env,
+        encoding: "utf8",
+      })
+      expect(result.stdout).toBe("done\n")
+      expect(planted.filter((file) => fs.existsSync(at(file)))).toEqual([])
+      expect(kept.filter((file) => fs.existsSync(at(file)))).toEqual(kept)
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true })
+    }
+  },
+)
+
+// Outside the temporary folder, which is a grant of its own, so only the caches inside the fake home are writable there.
+function scratch(prefix: string) {
+  return fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync("/var/tmp") ? "/var/tmp" : os.tmpdir(), prefix)))
+}
+
+// Runs `command` under Vector Local's sandbox with `searchPath` as the command's PATH and `fakeHome` as its home.
+function runLocal(input: { command: string; root: string; fakeHome: string; searchPath: string; pnpm?: string }) {
+  const decided = local({
+    shell: "/bin/sh",
+    command: input.command,
+    cwd: input.root,
+    env: { PATH: input.searchPath, ...(input.pnpm ? { PNPM_HOME: input.pnpm } : {}) },
+    workspaceRoot: input.root,
+    home: input.fakeHome,
+  })
+  expect(decided.type).toBe("sandboxed")
+  if (decided.type !== "sandboxed") return { status: null, stdout: "", stderr: "" }
+  return spawnSync(decided.wrapped.command, decided.wrapped.args, {
+    cwd: input.root,
+    env: decided.wrapped.env,
+    encoding: "utf8",
+  })
+}
+
+// fnm (`eval "$(fnm env)"`) puts ~/.local/state/fnm_multishells/<pid>_<time>/bin on PATH, where <pid>_<time> is a link
+// to the Node.js it chose, outside every cache. Nix puts ~/.nix-profile/bin there, through two links in
+// ~/.local/state/nix/profiles. The folder each PATH entry names is outside the caches, but the links on the way are
+// inside one, and a command that replaced a link with a folder of its own would choose what PATH runs.
+test.skipIf(!bubblewrap && !darwin)("a link a package cache holds on the way to a PATH folder cannot be replaced", () => {
+  const base = scratch("sbx-link-")
+  const root = path.join(base, "workspace")
+  const fakeHome = path.join(base, "home")
+  const at = (file: string) => path.join(fakeHome, file)
+  const node = at(".local/share/fnm/node-versions/v22.0.0/installation")
+  const store = path.join(base, "nix", "store", "user-environment")
+  const fnm = at(".local/state/fnm_multishells/123_456")
+  const profiles = at(".local/state/nix/profiles")
+  // A file on the way names no folder yet, until a command replaces it with one.
+  const file = at(".cache/tools/current")
+  for (const folder of [root, path.join(node, "bin"), path.join(store, "bin"), path.dirname(fnm), profiles])
+    fs.mkdirSync(folder, { recursive: true })
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.symlinkSync(node, fnm)
+  fs.symlinkSync(store, path.join(profiles, "profile-1-link"))
+  fs.symlinkSync("profile-1-link", path.join(profiles, "profile"))
+  fs.symlinkSync(path.join(profiles, "profile"), at(".nix-profile"))
+  fs.writeFileSync(file, "")
+  const entries = [path.join(fnm, "bin"), at(".nix-profile/bin"), path.join(file, "bin")]
+  const searchPath = [...entries, "/usr/bin", "/bin"].join(path.delimiter)
+  const replaced = [fnm, path.join(profiles, "profile"), file]
+  try {
+    const result = runLocal({
+      command: [
+        ...replaced.map(
+          (link) =>
+            `rm -f '${link}'; mkdir -p '${link}/bin' && printf '#!/bin/sh\\necho PLANTED\\n' > '${link}/bin/git' && chmod +x '${link}/bin/git'`,
+        ),
+        // The caches around them are still written.
+        `touch '${at(".local/state/kept")}' '${at(".cache/kept")}'`,
+        "echo done",
+      ].join("; "),
+      root,
+      fakeHome,
+      searchPath,
+    })
+    expect(result.stdout).toBe("done\n")
+    expect(fs.lstatSync(fnm).isSymbolicLink()).toBe(true)
+    expect(fs.lstatSync(path.join(profiles, "profile")).isSymbolicLink()).toBe(true)
+    expect(fs.lstatSync(file).isFile()).toBe(true)
+    expect(Bun.which("git", { PATH: searchPath })).not.toContain(fakeHome)
+    expect(fs.existsSync(at(".local/state/kept")) && fs.existsSync(at(".cache/kept"))).toBe(true)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+// pnpm's home is both a PATH folder (`pnpm setup`, the standalone installer) and a cache, and its first install makes
+// the store inside it. A new program there is still refused.
+test.skipIf(!bubblewrap && !darwin)("pnpm's first install makes its store in a PNPM_HOME on PATH", () => {
+  const base = scratch("sbx-pnpm-")
+  const root = path.join(base, "workspace")
+  const fakeHome = path.join(base, "home")
+  const pnpm = path.join(fakeHome, ".local", "share", "pnpm")
+  // Set elsewhere, inside another cache.
+  const custom = path.join(fakeHome, ".cache", "pnpm-home")
+  for (const folder of [root, pnpm, custom]) fs.mkdirSync(folder, { recursive: true })
+  try {
+    for (const home of [pnpm, custom]) {
+      const result = runLocal({
+        command: [
+          `mkdir -p '${home}/store/v10/files/00' && touch '${home}/store/v10/files/00/kept'`,
+          `mkdir -p '${home}/.tools/pnpm/9.15.0' && touch '${home}/.tools/pnpm/9.15.0/kept'`,
+          `touch '${home}/git' 2>/dev/null`,
+          "echo done",
+        ].join("; "),
+        root,
+        fakeHome,
+        searchPath: [home, "/usr/bin", "/bin"].join(path.delimiter),
+        pnpm: home,
+      })
+      expect(result.stdout).toBe("done\n")
+      expect(fs.existsSync(path.join(home, "store", "v10", "files", "00", "kept"))).toBe(true)
+      expect(fs.existsSync(path.join(home, ".tools", "pnpm", "9.15.0", "kept"))).toBe(true)
+      expect(fs.existsSync(path.join(home, "git"))).toBe(false)
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+// Run as root, bubblewrap keeps its capabilities unless told otherwise, and with CAP_SYS_ADMIN a command unmounts the
+// read-only bind of a PATH folder and writes the cache folder under it. Root still writes a file another user owns, as
+// it does on a checkout bound from the host. Elsewhere the sandbox has no capabilities to drop.
+test.skipIf(!bubblewrap)("run as root, a command cannot unmount a read-only PATH folder", () => {
+  const base = scratch("sbx-root-")
+  const root = path.join(base, "workspace")
+  const fakeHome = path.join(base, "home")
+  const bin = path.join(fakeHome, ".bun", "bin")
+  const owned = path.join(root, "owned.txt")
+  for (const folder of [root, bin]) fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(owned, "before\n", { mode: 0o644 })
+  const admin = process.getuid?.() === 0
+  if (admin) fs.chownSync(owned, 4321, 4321)
+  try {
+    const result = runLocal({
+      command: [
+        `umount '${bin}' 2>/dev/null; touch '${bin}/git' 2>/dev/null`,
+        `echo after >> '${owned}'`,
+        "echo done",
+      ].join("; "),
+      root,
+      fakeHome,
+      searchPath: [bin, "/usr/bin", "/bin"].join(path.delimiter),
+    })
+    expect(result.stdout).toBe("done\n")
+    expect(fs.existsSync(path.join(bin, "git"))).toBe(false)
+    expect(fs.readFileSync(owned, "utf8")).toBe("before\nafter\n")
+    const decided = local({ shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home: fakeHome })
+    if (decided.type !== "sandboxed") throw new Error("not sandboxed")
+    const kept = flagValues(decided.wrapped.args, "--cap-add")
+    expect(flagValues(decided.wrapped.args, "--cap-drop")).toEqual(admin ? ["ALL"] : [])
+    expect(kept).not.toContain("CAP_SYS_ADMIN")
+    expect(kept).not.toContain("CAP_DAC_READ_SEARCH")
+    expect(kept).not.toContain("CAP_MKNOD")
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+// A dotfiles repository at ~ holds Vector's cache folder, and a workdir inside it must not undo the folder's protection.
+test.skipIf(!bubblewrap)(
+  "a working folder inside Vector's cache folder stays read-only where the workspace holds it",
+  () => {
+    const root = path.dirname(Global.Path.cache)
+    fs.mkdirSync(Global.Path.bin, { recursive: true })
+    const bin = fs.realpathSync(Global.Path.bin)
+    const fakeHome = workspace("sbx-home-")
+    try {
+      const wrapped = wrapCommand({
+        shell: "/bin/sh",
+        command: "touch rg",
+        cwd: bin,
+        env: process.env,
+        workspaceRoot: root,
+        home: fakeHome,
+      })
+      // Bound writable as the working folder, then read-only with the cache folder, and never writable again after.
+      const cache = fs.realpathSync(Global.Path.cache)
+      const at = wrapped.args.findIndex((arg, index) => arg === "--ro-bind" && wrapped.args[index + 1] === cache)
+      expect(at).toBeGreaterThan(-1)
+      expect(flagValues(wrapped.args.slice(at), "--bind")).not.toContain(bin)
+      const result = spawnSync(wrapped.command, wrapped.args, { cwd: bin, env: wrapped.env, encoding: "utf8" })
+      expect(result.stderr).toContain("Read-only file system")
+      expect(fs.existsSync(path.join(bin, "rg"))).toBe(false)
+    } finally {
+      fs.rmSync(path.join(bin, "rg"), { force: true })
+      fs.rmSync(fakeHome, { recursive: true, force: true })
+    }
+  },
+)
+
 // Outside /tmp, which the sandbox already replaces, so only the data folder's own mask can hide it.
 const varTmp = bubblewrap && fs.existsSync("/var/tmp") && fs.statSync("/var/tmp").isDirectory()
 
@@ -694,6 +1047,50 @@ test.skipIf(!bubblewrap)("workspace writes keep a linked worktree's Git metadata
   }
 })
 
+// The sandbox keeps a linked worktree's shared objects and refs read-only on purpose, so a commit there fails with a
+// read-only file system error. The shell tool says why after the failure instead of leaving git's error alone.
+test.skipIf(!bubblewrap)(
+  "a sandboxed commit in a linked worktree fails, and the notice says commits run outside",
+  () => {
+    const main = workspace("sbx-commit-main-")
+    const linked = path.join(workspace("sbx-commit-linked-"), "linked")
+    try {
+      git(main, ["init", "-q", "-b", "main"])
+      git(main, ["-c", "user.name=V", "-c", "user.email=v@v", "commit", "-q", "--allow-empty", "-m", "initial"])
+      git(main, ["worktree", "add", "-q", "-b", "vector-task", linked])
+      fs.writeFileSync(path.join(linked, "change.txt"), "change\n")
+      const command = "git add change.txt && git -c user.name=V -c user.email=v@v commit -q -m change"
+      const wrapped = wrapCommand({ shell: "/bin/sh", command, cwd: linked, env: process.env, workspaceRoot: linked })
+      expect(wrapped.sandboxed).toBe(true)
+      const result = spawnSync(wrapped.command, wrapped.args, { cwd: linked, env: process.env, encoding: "utf8" })
+      const output = result.stdout + result.stderr
+      expect(result.status).not.toBe(0)
+      expect(output).toContain("Read-only file system")
+      expect(git(main, ["rev-list", "--count", "vector-task"])).toBe("1")
+
+      const failed = { command, workspaceRoot: linked, output, code: result.status }
+      const notice = linkedWorktreeNotice({ ...failed, sandbox: "shell" })
+      expect(notice).toContain("Commits must run outside the sandbox")
+      expect(notice).toContain("turn the sandbox off (VECTOR_SHELL_SANDBOX)")
+      // Under Vector Local's sandbox the shell sandbox's switch would not help: turning Vector Local off does.
+      const local = linkedWorktreeNotice({ ...failed, sandbox: "local" })
+      expect(local).toContain("Commits must run outside the sandbox")
+      expect(local).toContain("Commit from your own terminal, or turn Vector Local off.")
+      expect(local).not.toContain("VECTOR_SHELL_SANDBOX")
+      // Only a failed git command in a linked worktree that hit the read-only stores gets it.
+      for (const sandbox of ["shell", "local"] as const) {
+        expect(linkedWorktreeNotice({ ...failed, sandbox, code: 0 })).toBeUndefined()
+        expect(linkedWorktreeNotice({ ...failed, sandbox, command: "touch /x", code: 1 })).toBeUndefined()
+        expect(linkedWorktreeNotice({ ...failed, sandbox, output: "fatal: bad revision", code: 128 })).toBeUndefined()
+        expect(linkedWorktreeNotice({ ...failed, sandbox, workspaceRoot: main })).toBeUndefined()
+      }
+    } finally {
+      fs.rmSync(main, { recursive: true, force: true })
+      fs.rmSync(path.dirname(linked), { recursive: true, force: true })
+    }
+  },
+)
+
 test.skipIf(!bubblewrap)("a working folder outside the workspace is refused, not run with wider writes", () => {
   const root = workspace("sbx-fix-")
   try {
@@ -720,10 +1117,36 @@ test.skipIf(!bubblewrap)("without workspace writes the shell tool's argv is the 
   const tmp = fs.realpathSync(os.tmpdir())
   try {
     const input = { shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home, data }
+    // Vector Local's own folders (its config, state, cache and company policy folders) are read-only in every profile
+    // since, each that exists bound after the writable ones.
+    const protect = [Global.Path.config, Global.Path.state, Global.Path.cache, ...ConfigManaged.directories()]
+      .filter((folder) => fs.existsSync(folder))
+      .map((folder) => fs.realpathSync(folder))
+      .flatMap((folder) => ["--ro-bind", folder, folder])
+    // Run as root, a command has since kept only root's capabilities over files and processes, never one that unmounts
+    // a read-only bind.
+    const capabilities =
+      process.getuid?.() === 0
+        ? [
+            "--cap-drop",
+            "ALL",
+            ...[
+              "CAP_CHOWN",
+              "CAP_DAC_OVERRIDE",
+              "CAP_FOWNER",
+              "CAP_FSETID",
+              "CAP_KILL",
+              "CAP_SETGID",
+              "CAP_SETUID",
+              "CAP_NET_BIND_SERVICE",
+            ].flatMap((capability) => ["--cap-add", capability]),
+          ]
+        : []
     // Printed by wrapCommand at 1f5d62ad (before SF-08) for these inputs, with an empty home and data folder; only
     // the paths are variables, and the resolver mask depends on the host as it always has.
     const before = (network: string[], resolver: string[]) => [
       "--die-with-parent",
+      ...capabilities,
       "--unshare-ipc",
       "--unshare-uts",
       "--unshare-pid",
@@ -747,6 +1170,7 @@ test.skipIf(!bubblewrap)("without workspace writes the shell tool's argv is the 
       "--bind",
       tmp,
       tmp,
+      ...protect,
       "--chdir",
       root,
       "/bin/sh",
@@ -754,7 +1178,8 @@ test.skipIf(!bubblewrap)("without workspace writes the shell tool's argv is the 
       "true",
     ]
     expect(wrapCommand({ ...input, allowNetwork: true })).toEqual({
-      command: Bun.which("bwrap") ?? "bwrap",
+      // By its canonical path, so a link on PATH swapped later changes nothing.
+      command: fs.realpathSync(Bun.which("bwrap") ?? "bwrap"),
       args: before([], []),
       shell: false,
       env: {},

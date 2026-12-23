@@ -54,6 +54,16 @@ describe("trusted renderer IPC", () => {
     }
     expect(main).not.toMatch(/ipcMain\.handle\(\s*["']github-agents-/)
   })
+  test("the retired Pull Requests panel auto-review bridge stays gone", async () => {
+    // GitHub setup goes through the GitHub agents setup card. The old bridge had no caller in the app and opened a
+    // workflow pull request with its own copy, so nothing may expose it again.
+    const [main, preload] = await Promise.all([
+      readFile(new URL("./ipc.ts", import.meta.url), "utf8"),
+      readFile(new URL("../preload/index.ts", import.meta.url), "utf8"),
+    ])
+    expect(main).not.toContain("pr-auto-review")
+    expect(preload).not.toContain("pr-auto-review")
+  })
   test("rejects WSL requests sent by an untrusted child frame", () => {
     const trusted = isTrustedRendererEvent(event("https://attacker.example"), {
       windowFor: () => ({}),

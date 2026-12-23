@@ -124,6 +124,7 @@ export function reviewMemoryConnection(input: {
           owner: "owner",
           connected: true,
           capability: true,
+          reviewContext: capabilities.vectorscopeReviewMemoryContext,
           api,
         },
         "",

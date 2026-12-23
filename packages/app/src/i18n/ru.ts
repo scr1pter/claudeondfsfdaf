@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Разрешения",
   "command.category.workspace": "Рабочее пространство",
   "command.category.settings": "Настройки",
+  "command.category.app": "Приложение",
+  "command.window.new": "Новое окно",
+  "command.app.restart": "Перезапустить Vector",
 
   "theme.scheme.system": "Системная",
   "theme.scheme.light": "Светлая",
@@ -29,6 +32,7 @@ export const dict = {
   "command.session.previous.unseen": "Предыдущая непрочитанная сессия",
   "command.session.next.unseen": "Следующая непрочитанная сессия",
   "command.session.archive": "Архивировать сессию",
+  "command.session.unarchive": "Разархивировать сессию",
 
   "command.palette": "Палитра команд",
 
@@ -67,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "Включить или отключить несколько рабочих пространств в боковой панели",
   "command.session.undo": "Отменить",
   "command.session.undo.description": "Отменить последнее сообщение",
+  "session.undo.messagesOnly": "Отмена восстанавливает только сообщения: для отмены изменений в файлах нужна папка git",
   "command.session.redo": "Повторить",
   "command.session.redo.description": "Повторить отменённое сообщение",
   "command.session.compact": "Сжать сессию",
@@ -191,6 +196,11 @@ export const dict = {
     "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}} или задана переменная окружения, которую он читает, например {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} настроен на этом компьютере",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} остаётся в списке, пока Vector находит его учётные данные на этом компьютере.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} остаётся в списке, пока Vector находит его учётные данные на этом компьютере, например переменную окружения, которую он читает: {{env}}.",
   "model.tag.latest": "Последняя",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -296,6 +306,18 @@ export const dict = {
   "mcp.status.failed": "ошибка",
   "mcp.status.needs_auth": "требуется авторизация",
   "mcp.auth.clickToAuthenticate": "Нажмите, чтобы авторизоваться",
+  "mcp.signIn.title": "Вход в {{name}}",
+  "mcp.signIn.steps":
+    "Vector открыл страницу входа в вашем браузере. После подтверждения браузер перейдёт на страницу, которая не загрузится, потому что движок Vector работает на другом компьютере. Скопируйте полный адрес этой страницы из адресной строки и вставьте его сюда.",
+  "mcp.signIn.field": "Адрес страницы, которая не загрузилась",
+  "mcp.signIn.openAgain": "Открыть страницу входа снова",
+  "mcp.signIn.finish": "Завершить вход",
+  "mcp.signIn.problem.invalid": "Это не веб-адрес. Вставьте полный адрес из адресной строки браузера.",
+  "mcp.signIn.problem.declined": "Вход не был подтверждён. Откройте страницу входа снова, чтобы попробовать ещё раз.",
+  "mcp.signIn.problem.missing":
+    "В этом адресе нет кода входа. Вставьте адрес страницы, на которую браузер перешёл после подтверждения.",
+  "mcp.signIn.problem.state":
+    "Этот адрес относится к другому входу. Откройте страницу входа снова и вставьте самый новый адрес.",
   "mcp.status.disabled": "отключено",
 
   "dialog.fork.empty": "Нет сообщений для ответвления",
@@ -639,13 +661,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Разворачивать элементы инструмента edit",
   "settings.general.row.editToolPartsExpanded.description":
     "Показывать элементы инструментов edit, write и patch в ленте развернутыми по умолчанию",
-  "settings.general.row.wayland.title": "Использовать нативный Wayland",
-  "settings.general.row.wayland.description": "Отключить X11 fallback на Wayland. Требуется перезапуск.",
-  "settings.general.row.wayland.tooltip":
-    "На Linux с мониторами разной частоты обновления нативный Wayland может быть стабильнее.",
+  "settings.general.row.pinchZoom.title": "Масштабирование щипком",
+  "settings.general.row.pinchZoom.description": "Разрешить масштабирование щипком на трекпаде и прокруткой с Ctrl",
 
   "settings.general.row.releaseNotes.title": "Примечания к выпуску",
   "settings.general.row.releaseNotes.description": 'Показывать всплывающие окна "Что нового" после обновлений',
+  "settings.general.background.title": "Фоновый режим",
+  "settings.general.background.description": "Что делает Vector, когда вы закрываете его последнее окно.",
+  "settings.general.background.row.title": "Продолжать работу в фоне",
+  "settings.general.background.option.auto": "Авто",
+  "settings.general.background.option.always": "Всегда работать",
+  "settings.general.background.option.never": "Никогда",
+  "settings.general.background.auto.description":
+    "Vector продолжает работать в трее, пока есть запланированная задача или идёт запуск, а затем закрывается. В macOS он остаётся открытым, как другие приложения Mac.",
+  "settings.general.background.always.description":
+    "Vector продолжает работать в трее после закрытия последнего окна. Закройте его из трея.",
+  "settings.general.background.never.description":
+    "Vector закрывается, когда вы закрываете его последнее окно, даже если есть запланированные задачи. Они выполняются, только пока Vector открыт. Уже идущий запуск сначала завершится.",
+  "settings.general.background.saveFailed": "Не удалось сохранить настройку фонового режима.",
 
   "settings.updates.row.startup.title": "Проверять обновления при запуске",
   "settings.updates.row.startup.description": "Автоматически проверять обновления при запуске Vector",
@@ -717,6 +750,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Воспроизводить звук когда требуется разрешение",
   "settings.general.sounds.errors.title": "Ошибки",
   "settings.general.sounds.errors.description": "Воспроизводить звук когда происходит ошибка",
+  "settings.notifications.advanced.title": "Дополнительно",
+  "settings.notifications.advanced.description":
+    "Выберите, какие оповещения присылают уведомления и какой звук играет каждое.",
+  "settings.notifications.advanced.permissions.title": "Уведомления о разрешениях",
+  "settings.notifications.advanced.sound.agent": "Звук агента",
+  "settings.notifications.advanced.sound.permissions": "Звук разрешений",
+  "settings.notifications.advanced.sound.errors": "Звук ошибок",
+  "settings.notifications.advanced.soundsOff":
+    "Звуковые эффекты выключены, поэтому оповещения не воспроизводят звук. Включите их, чтобы выбрать звук для каждого оповещения.",
 
   "settings.shortcuts.title": "Горячие клавиши",
   "settings.shortcuts.reset.button": "Сбросить к умолчаниям",
@@ -758,6 +800,17 @@ export const dict = {
   "settings.permissions.description": "Контролируйте какие инструменты сервер может использовать по умолчанию.",
   "settings.permissions.section.tools": "Инструменты",
   "settings.permissions.toast.updateFailed.title": "Не удалось обновить разрешения",
+  "settings.permissions.page.description":
+    "Правило каждого инструмента для агента {{agent}} в этой папке — из ваших настроек и значений Vector по умолчанию. Чтобы изменить правило, отредактируйте permission в файле настроек.",
+  "settings.permissions.approved.title": "Разрешено всегда",
+  "settings.permissions.approved.description":
+    "То, на что вы ответили «Разрешить всегда» в этой папке. Это остаётся разрешённым, пока вы не закроете Vector. Удалите пункт, чтобы вас снова спрашивали.",
+  "settings.permissions.approved.empty": "В этой папке пока ничего не разрешено всегда.",
+  "settings.permissions.approved.remove": "Удалить",
+  "settings.permissions.approved.removeFailed": "Не удалось удалить. Попробуйте ещё раз.",
+  "settings.permissions.noFolder": "Откройте репозиторий, чтобы увидеть его разрешения.",
+  "settings.permissions.loadFailed": "Не удалось прочитать разрешения этой папки.",
+  "settings.permissions.rules.specific": "Исключения:",
 
   "settings.permissions.action.allow": "Разрешить",
   "settings.permissions.action.ask": "Спрашивать",
@@ -867,6 +920,7 @@ export const dict = {
 
   "app.server.unreachable": "Не удалось связаться с {{server}}",
   "app.server.retrying": "Автоматическая повторная попытка...",
+  "app.engine.stopped": "Движок Vector остановился.",
   "app.server.otherServers": "Другие серверы",
   "dialog.server.add.usernamePlaceholder": "имя пользователя",
   "dialog.server.add.passwordPlaceholder": "пароль",

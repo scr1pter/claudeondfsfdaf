@@ -1297,14 +1297,22 @@ export const JDTLS: Info = {
       })(),
     )
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vector-jdtls-data"))
+    // Equinox locks and writes its configuration area on every start, and the sandbox keeps Vector's cache folder (and
+    // so the install) read-only. The install's area is read as a shared, read-only one, and each run writes its own, as
+    // JDTLS's own launcher does for read-only installs. These are the JVM's properties, so they go before -jar.
+    const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "vector-jdtls-config"))
     return {
       process: spawn(
         java,
         [
+          `-Dosgi.sharedConfiguration.area=${configFile}`,
+          "-Dosgi.sharedConfiguration.area.readOnly=true",
+          "-Dosgi.checkConfiguration=true",
+          "-Dosgi.configuration.cascaded=true",
           "-jar",
           launcherJar,
           "-configuration",
-          configFile,
+          configDir,
           "-data",
           dataDir,
           "-Declipse.application=org.eclipse.jdt.ls.core.id1",
