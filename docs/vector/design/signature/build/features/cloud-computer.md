@@ -1,6 +1,11 @@
 # Cloud computer pane (U49)
 
-Board `canvas/Codium.dc.html`, `view=watch` and `view=control`; spec `specs/5-app-map.md` section 3.5 and decision D11; plan row U49. U32 owns the board's other views. Behind `shell.signature`; shows only when the plan includes a cloud computer.
+Board `canvas/Codium.dc.html`, `view=watch` and `view=control`; spec `specs/5-app-map.md` section 3.5 and decision D11; plan row U49. Panes and file order: [shared.md](shared.md). U32 owns the board's other views. Behind `shell.signature`; shows only when the plan includes a cloud computer. A path that is not on `redesign` yet is NEW.
+
+- **Claim** U49. It waits for nothing, U32 included.
+- **By Dec 28:** U49.2, U49.4, then U49.1, U49.3, U49.5. If late, keep the first two and hide the pane.
+- **Board lines** in `canvas/Codium.dc.html`: bar 467 to 482, pane 552 to 631, toast 681, words 1080 to 1088.
+- **Check:** `bun e2e/tools/signature-run.ts Codium --state view=watch --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
 
 ## 1. What the person sees and does
 
@@ -39,7 +44,7 @@ Three facts decide the design:
 | Person drives | `view=control` | Linked run is `takeover` | Same, with a control link |
 | Stopped | after Stop | Linked run is `ended`, or gone from a successful status read | Status and the saved link |
 
-Words on the board, kept: toolbar "Cloud computer", "Working · 4m" / "You have control · 4m" / "Ended · 4m", size "Standard", Files. Bar "Vector is using its cloud computer · …" with Take over and Stop; or "You have control of the cloud computer · Vector waits until you give it back" with Give back and Stop. Under the screen "3% of this month’s cloud computer hours used". Stopped: "The cloud computer stopped" / "You stopped it."
+Words on the board, kept: toolbar "Cloud computer", "Working · 4m" / "You have control · 4m" / "Ended · 4m", size "Standard", Files. Bar "Vector is using its cloud computer · …" with Take over and Stop; or "You have control of the cloud computer · Vector waits until you give it back" with Give back and Stop. Under the screen "3% of this month’s cloud computer hours used". Stopped: "The cloud computer stopped" / "You stopped it.", and the toast "Vector is saving the computer’s disk and stopping it." right after Stop.
 
 **Where data is missing, stay honest:**
 - The board names the current step ("Running the packaging dry run"). The service sends none. Show the run's `title` there; if it has none, end the line after "cloud computer".
@@ -111,7 +116,7 @@ export function runFor(server: string | undefined, session: string | undefined):
 export type PaneView =
   | { kind: "screen"; mode: "view" | "control" }
   | { kind: "message"; title: string; detail?: string; retry?: boolean }
-export function paneView(input: { session?: HostedSession; phase?: PanePhase; error?: string; tries: number }): PaneView
+export function paneContent(input: { session?: HostedSession; phase?: PanePhase; error?: string; tries: number }): PaneView
 export function retryDelay(tries: number): number | undefined // 1 s, 2 s, 5 s, then none
 export function covered(frame: DOMRect, layers: readonly DOMRect[]): boolean
 export function hoursUsedLine(status: HostedStatus | undefined): string | undefined
@@ -121,7 +126,7 @@ export function hoursUsedLine(status: HostedStatus | undefined): string | undefi
 
 **IPC.** `hosted-pane-open` (invoke), `hosted-pane-place` and `hosted-pane-close` (send), `hosted-pane-changed` (event). Main accepts them only from an app window's own top frame, as `handle()` does, checks the run id and that all bounds are finite, scales by the zoom factor, and clips to the window.
 
-**The view.** One per window and run. Web preferences are those of `liveViewWindowOptions`: no preload, sandbox, own in-memory partition. Use the partition `<liveViewPartition(id)>-pane`, so the pane and the separate window never clear or re-register each other's session. Permissions, pop-ups, downloads and navigation are refused exactly as in `hosted-window.ts`; move that hardening into one shared function there and call it from both. On `dom-ready`, `insertCSS` hides the viewer's header, padding and border, so only the screen shows. Call `setBorderRadius(8)`.
+**The view.** One per window and run. Web preferences are those of `liveViewWindowOptions`: no preload, sandbox, own in-memory partition. Use the partition `<liveViewPartition(id)>-pane-<window id>`, so the pane, the separate window and a second app window on the same chat never clear or re-register each other's session. Permissions, pop-ups, downloads and navigation are refused exactly as in `hosted-window.ts`; move that hardening into one shared function there and call it from both. On `dom-ready`, `insertCSS` hides the viewer's header, padding and border, so only the screen shows. Call `setBorderRadius(8)`.
 
 **Knowing the phase.** Main reads the text of `#status` in an isolated world every 2 seconds while the view is visible, and passes it through `panePhase`. Also map `did-fail-load` and `render-process-gone` to `lost`.
 
@@ -129,15 +134,15 @@ export function hoursUsedLine(status: HostedStatus | undefined): string | undefi
 
 **Covering.** A native view paints over everything in the page. Hide it when any of these is true: `dialog.active`; `openSignatureOverlays().length > 0`; a menu, popover or tooltip in `document.body` overlaps the frame (watch `body` with a `MutationObserver` and test with `covered`); another pane is active; the page is hidden. Show it again on the next frame after all clear.
 
-**Focus and keys.** Watching: the view must not hold focus. If it gets focus, main returns it to the app. In control: clicking the screen focuses it and every key, Escape included, goes to the cloud computer, except the Panels shortcut ⌥⌘0 (`Ctrl+Alt+0`), which main catches in `before-input-event` to return focus to Give back. Escape in the app never stops a run while the person has control.
+**Focus and keys.** Watching: the view must not hold focus. If it gets focus, main returns it to the app. In control: clicking the screen focuses it and every key, Escape included, goes to the cloud computer, except the side panel's shortcut (digit 0 in [shared.md](shared.md) 3), which main catches in `before-input-event` to return focus to Give back. Compare `input.code === "Digit0"`, never `input.key`: Option changes the character. Escape in the app never stops a run while the person has control.
 
 **Take over.** Send `takeover`; only when it is accepted, open the pane with `mode: "control"`. If the view then fails to open, still show Give back. **Give back:** send `release`, refresh the status, reopen in `view`. When the phase is `handed-back`, or the status says `running` again, do the same without being asked. **Stop** in the pane acts at once, as drawn, and stops the run. In the bar above the message box it is two steps, Stop then "Stop now", as today.
 
-**Joining `/cloud`.** U43 owns the command (`commands.md`), which opens `DialogRunOnCloudComputer`. When Start succeeds, that dialog calls `linkHostedRun` with the id from `decodeSessionAnswer`; U43G's `onStarted` prop then opens pane `cloud-computer`. A run started elsewhere has no link: its bar still shows in every chat, as today, so nothing runs unseen, and Watch opens the separate window.
+**Joining `/cloud`.** U43 owns the command (`commands.md`), which opens `DialogRunOnCloudComputer`. When Start succeeds, that dialog calls `linkHostedRun` with the id from `decodeSessionAnswer`; U43A.3's `onStarted` prop then calls `ctx.openPanel("cloud-computer")`. A run started elsewhere has no link: its bar still shows in every chat, as today, so nothing runs unseen, and Watch opens the separate window.
 
-**Pane file.** `signature/panels/cloud-computer.panel.tsx`: id `cloud-computer`, order 30, no shortcut, `canOpen` when the chat has a linked live run. An open tab stays after the run ends, to show the stopped state.
+**Pane file.** `signature/panels/cloud-computer.panel.tsx`: id `cloud-computer`, order 60, no shortcut, `canOpen` when the chat has a linked live run. An open tab stays after the run ends, to show the stopped state.
 
-**Bar.** Inside `hosted-composer.tsx`, `HostedBar` renders `SignatureHostedBar` when `useSignature()()` is true; `prompt-input.tsx` needs no edit. Above it, while the chat itself is idle, one quiet line: "4m · Codium · Using the cloud computer".
+**Bar.** Inside `hosted-composer.tsx`, `HostedBar` renders `SignatureHostedBar` when `useSignature()()` is true; `prompt-input.tsx` needs no edit. **Watch** is a toggle: pressed while the pane shows ("Hide the cloud computer"), and a second press closes the side panel. Otherwise its tooltip is "Watch the cloud computer beside the chat". While the person has control it reads "Open control", "Show the cloud computer beside the chat, with control". Under the bar, today's link "Done by Morning: jobs and reports" stays and opens the jobs dialog, U32's once merged. Above it, while the chat itself is idle, one quiet line: "4m · Codium · Using the cloud computer".
 
 **Saved data and restart.** Links are stored in `Persist.global("hosted.links")`, at most 50, removed 30 days after they start. After a restart the run keeps going; the pane tab returns, the status is read, and a fresh link is requested. Closing or reloading the window closes its views and clears their storage; the run and any take-over continue.
 
@@ -154,29 +159,29 @@ export function hoursUsedLine(status: HostedStatus | undefined): string | undefi
 
 | Unit | Work and files | Depends on | Fake until then | Model, size |
 |---|---|---|---|---|
-| U49A | Desktop: `hosted-pane.ts` with test, shared hardening in `hosted-window.ts`, `paneView` in `hosted-client.ts`, channels in `ipc.ts`, preload, `HostedPlatform.pane` | nothing | nothing | Strong, L (about 400 lines) |
-| U49B | Renderer logic: `hosted-link.ts`, `hosted-pane-model.ts`, tests; the call in `DialogRunOnCloudComputer` | nothing | nothing | Fast, S (about 220 lines) |
-| U49C | Pane: `signature/panels/cloud-computer.panel.tsx`, `signature/screens/cloud-computer/{pane.tsx,native-frame.ts,cloud.css}`, `signature/i18n/cloud.ts` | U49A types, U49B | A fake `platform.hosted.pane` that paints a still picture | Strong, L (about 400 lines) |
-| U49D | Bar: `features/cloud/hosted/signature-hosted-bar.tsx`, the switch in `HostedBar` | U49B; U34 leaves this bar to U49D | Fixed `HostedSession` values | Fast, S (about 220 lines) |
-| U49E | Board states, scenario `cloud`, browser spec | U49C, U49D | nothing | Fast, S (about 250 lines) |
+| U49.1 | Desktop: `hosted-pane.ts` with test, shared hardening in `hosted-window.ts`, `paneView` in `hosted-client.ts`, channels in `ipc.ts`, preload, `HostedPlatform.pane` | nothing | nothing | Strong, L (about 400 lines) |
+| U49.2 | Renderer logic: `hosted-link.ts`, `hosted-pane-model.ts`, tests; the call in `DialogRunOnCloudComputer` | nothing | nothing | Fast, S (about 220 lines) |
+| U49.3 | Pane: `signature/panels/cloud-computer.panel.tsx`, `signature/screens/cloud-computer/{pane.tsx,native-frame.ts,cloud.css}`, `signature/i18n/cloud.ts` | U49.1 types, U49.2 | A fake `platform.hosted.pane` that paints a still picture | Strong, L (about 400 lines) |
+| U49.4 | Bar: `features/cloud/hosted/signature-hosted-bar.tsx`, the switch in `HostedBar` | U49.2 | Fixed `HostedSession` values | Fast, S (about 220 lines) |
+| U49.5 | Board states, scenario `cloud`, browser spec | U49.3, U49.4 | nothing | Fast, S (about 250 lines) |
 
-U49A, U49B and U49D can start today against the merged frame.
+U49.1, U49.2 and U49.4 start now against the merged frame. U49.4 creates `signature-states/Codium.ts` unless U32 already has.
 
 ## 7. Shared files and order
 
 | File | Order |
 |---|---|
-| `packages/desktop/src/main/ipc.ts`, `preload/index.ts`, `preload/types.ts` | Also edited by U43 and U46: append beside the hosted lines, land one at a time |
+| `packages/desktop/src/main/ipc.ts`, `preload/index.ts`, `preload/types.ts` | Append beside the hosted lines, one merge at a time ([shared.md](shared.md) 6) |
 | `context/platform.tsx` | Additive; one optional field |
-| `features/cloud/hosted/hosted-composer.tsx` | U32 (dialog, jobs), then U49B and U49D, then U43G |
+| `features/cloud/hosted/hosted-composer.tsx` | U49.2 (one call), U49.4 (one switch) and U43A.3 (`onStarted`) go in now; U32 restyles afterwards |
 | `signature/i18n/index.ts`, `signature/styles.css` | One appended line each |
-| `signature/registry/panels.ts`, `signature/session/panel-host.tsx` | The strip chip shows an orbit while working. U44B adds `badge?(ctx)` first; then the first of U49C or U33C adds `orbit?: boolean` to its result |
-| `signature/composer/where-chips.tsx` | `HostChip` shows the cloud glyph and "Cloud computer" when the chat has a linked live run; U43 owns the edit and calls `runFor` |
+| `signature/registry/panels.ts`, `signature/session/panel-host.tsx` | The strip chip shows an orbit while working. U07B.2 adds it as `badge`'s `orbit` |
+| `signature/composer/where-chips.tsx` | `HostChip` shows the cloud glyph and "Cloud computer" when the chat has a linked live run; U43A.3 owns the edit and calls `runFor` |
 
 ## 8. Tests
 
 - **Unit:** `hosted-pane.test.ts` (fake views: hostile sender, other origin, bad bounds, zoom, window closed, each viewer sentence and an invented one); extend `hosted-client.test.ts` (no link or token in any result); `hosted-pane-model.test.ts` (every row of section 3); `hosted-link.test.ts` (limits, two servers with the same session id).
-- **Browser spec** `packages/app/e2e/signature/cloud-computer.spec.ts`, with a fake `platform.hosted`: watch, take over refused and accepted, give back, control ending by itself, stop, three failed connections then Try again, view hidden under a menu, dialog and tour, 700 px window uses the separate window.
+- **Browser spec** `packages/app/e2e/signature/cloud-computer.spec.ts`, with a fake `platform.hosted`: watch, take over refused and accepted, give back, control ending by itself, stop, three failed connections then Try again, view hidden under a menu, dialog and tour, Watch pressed and unpressed, two app windows on one chat, 700 px window uses the separate window.
 - **Gate:** `e2e/tools/signature-states/Codium.ts` (shared with U32; one file, separate tweak entries). Mask the picture inside the screen, the transcript's sample rows, and the bar's step text.
 - **Owner only:** a real run with a real account: watch, take over, type, give back, stop, files; a second monitor; sleep and wake.
 
@@ -193,4 +198,4 @@ U49A, U49B and U49D can start today against the merged frame.
 
 ## 10. If time runs short
 
-Ship U49B and U49D, with Watch and Take over opening today's separate window. The bar then matches the board. Hide the pane's menu row until U49A and U49C both land. Never pass a still picture off as live.
+Ship U49.2 and U49.4, with Watch and Take over opening today's separate window. The bar then matches the board. Hide the pane's menu row until U49.1 and U49.3 both land. Never pass a still picture off as live.

@@ -7,20 +7,21 @@ Paths are relative to `packages/app/src/signature`; `pages/`, `components/`, `fe
 | Unit | Files it owns | Tip |
 |---|---|---|
 | **U14** | `session/{new-session,home}.tsx`, a new `session/new-session.css`, `pages/new-session.tsx`, `signature-states/Chat.ts` (view=new), `signature-states/Onboarding.ts` (creates it) | **Claimed by the lead on Dec 22** (branch `redesign-u14`). Pass `where` to the chip row (status/u11.md); the old project row must go. The branch menu is checked here for the first time. |
+| **M2A** | the nine files in `features/new-screens.md` section 6 | One of them merges cleanly and is wrong: read that section first. Compare the old design before and after. |
 | **U16** | every Stage 2 file while it runs; `signature-states/frame-masks.ts`; `status/frame.md` | Not a gate for the screen units any more. Apply the settled defaults (section 5), export shared masks for the frame parts where a board differs from Chat, and answer the frame requests in `questions/`. Known open items are in `status/m-frame.md`: the chips row at 0.53% on a Mac (92 px, one glyph), the Simulator sidebar top at 2.60% (order in Live, the purple line), the count 5 against 4, and new flag-off baselines to shoot and commit. |
 | **U17** | `places/settings.place.tsx`, `settings/{shell,nav,search-index,parts}.tsx`, `settings/settings.css`, empty states files for the four Settings boards | Place and page registries are merged. Build `parts.tsx` first (page title, section, card, row with a control, note) from the General and Settings-More boards, and push it within two hours: twelve units copy it. `ctx.openPlace("settings", "<page>")` opens a page. Opening it by address fails until U07B's first commit (the place fix) is merged, and nothing in the frame opens it until the rest of U07B is. |
-| **U07B** | `places/outlet.tsx`, `frame/{doors.ts,shell-bridge.tsx,overlays.tsx,frame-root.tsx,feeds.ts}`, `registry/feeds.ts`, `registry/load.glob.ts`, `pages/layout-new.tsx`, the callers of `DialogSettings`, `.gitattributes` | It touches `frame/` and `registry/`, so the lead reviews it whoever builds it. Today a new place or overlay is reached only from the sidebar; the keyboard, deep links and other screens still open the old surface, because their openers live in `layout-new.tsx`. Make each opener ask one `openDoor(id, props)`: a registered place or overlay wins, else today's surface. Add the missing data and actions to `ShellBridge` (agent workspaces, coordinated runs, launcher, review callbacks, team conversations, onboarding steps). First commit, on its own and merged at once: `places/outlet.tsx` must wait for `settings.ready()` before it sends an unknown place to Home (today every place opened by address or reload lands on Home; the fix was tried and works). Mount `VxsToastRegion` (nothing mounts it today). Add a feeds registry for facts that must load while their screen is closed. Mark the two append-only files `merge=union`. Push the new types in the first hour. |
+| **U07B** | `places/outlet.tsx`, `frame/{doors.ts,shell-bridge.tsx,overlays.tsx,frame-root.tsx,feeds.ts}`, `registry/feeds.ts`, `registry/load.glob.ts`, `pages/layout-new.tsx`, the callers of `DialogSettings`, `.gitattributes`, `registry/{panels,panel-key}.ts`, `data/{live-marks,sidebar-facts}.ts` | It touches `frame/` and `registry/`, so the lead reviews it whoever builds it. Today a new place or overlay is reached only from the sidebar; the keyboard, deep links and other screens still open the old surface, because their openers live in `layout-new.tsx`. Make each opener ask one `openDoor(id, props)`: a registered place or overlay wins, else today's surface. Add the missing data and actions to `ShellBridge` (agent workspaces, coordinated runs, launcher, review callbacks, team conversations, onboarding steps). First commit, on its own and merged at once: `places/outlet.tsx` must wait for `settings.ready()` before it sends an unknown place to Home (today every place opened by address or reload lands on Home; the fix was tried and works). Mount `VxsToastRegion` (nothing mounts it today). Add a feeds registry for facts that must load while their screen is closed. Mark the two append-only files `merge=union`. Push the new types in the first hour. Section 2 of `features/shared.md` lists the pane hooks to add; the Live marks part waits for the lead's one-row-per-session change. |
 | **U20** | `panels/preview.panel.tsx`, `screens/browser/*`, `pages/session/preview-panel.tsx` (small exports) | Host merged. Keep the pane id `preview`. The live page is a native view above all DOM: never draw over it. Leave stub `run-view.tsx` and `inspect-view.tsx`. |
 | **U19** | `screens/tasks/*`, one line in `pages/session.tsx` | Host merged. Swap `<BackgroundTasksPane/>` in session.tsx with a flag check; keep the placement rules of SESSION 3.4. |
 | **U21** | `screens/browser/run-view.tsx`, `run-card.tsx`, one line in `pages/session.tsx` | Full stage with a floating chat card. |
 | **U22B** | `desktop/src/main/browser-agent.ts` (one read), `ipc.ts`, `preload/{index,types}.ts` (own lines) | One read-only call for the console and network logs the desktop already keeps. |
 | **U22A** | `screens/browser/inspect-view.tsx`, `inspect/*` | Build on the types U22B pushes; a fake log list in the scenario is enough for the gate. |
-| **U43A** | `commands/*.command.ts` (new areas), `components/prompt-input/slash-popover.tsx`, `composer/popover.tsx`, creates `signature-states/Commands.ts` | Commands registry merged; nothing draws `commands.slash()` yet. No `/agent`, no `/workspace`. `state=palette` is gated once U23 is merged. |
-| **U43B** | `overlays/hands-first-run.overlay.tsx`, `screens/commands/*`, `desktop/src/main/windows.ts`, own lines in `ipc.ts`, `preload/{index,types}.ts` | Alongside narrows the window and restores it. Write the name as `Hands.NAME`. |
-| **U44** | `panels/plan.panel.tsx`, `screens/plan/*`, own lines in `session-composer-region.tsx` (plan dock) | Panel registry merged. Client-side plan model from plan mode and the todo tool. If U34C is open, let it merge first for the dock. |
-| **U45** | `panels/artifacts.panel.tsx`, `screens/artifacts/*`, `data/artifact-index.ts` | Panel registry merged. The index is derived from session parts; no engine change. Export `openArtifact()` for U33. |
+| **U43A** | `commands/*.command.ts` (new areas), `components/prompt-input/slash-popover.tsx`, `composer/popover.tsx`, creates `signature-states/Commands.ts`, `commands/slash-*`, `commands/composer*`, `context/command.tsx` | Commands registry merged; nothing draws `commands.slash()` yet. No `/agent`, no `/workspace`. `state=palette` is gated once U23 is merged. |
+| **U43B** | `screens/commands/*`, the first-run dialog, the on-screen overlay's new look, `desktop/src/main/windows.ts`, own lines in `ipc.ts`, `preload/{index,types}.ts` | Alongside narrows the window and restores it. Write the name as `Hands.NAME`. The first-run dialog is a normal dialog, not an overlay file. |
+| **U44** | `panels/plan.panel.tsx`, `screens/plan/*`, own lines in `session-composer-region.tsx` (plan dock), two engine tools (`plan_write`, `plan_step`), own lines in `engine/src/tool/registry.ts` and `engine/src/agent/agent.ts` | Panel registry merged. The plan comes from the two engine tools, not from the todo list, which has no ids, files or details. |
+| **U45** | `panels/artifacts.panel.tsx`, `screens/artifacts/*`, `data/artifact-index.ts`, `desktop/src/main/artifact-capture.ts`, one engine route for the project list | Panel registry merged. Without the engine route, offer only "This session". Export `openArtifact()` for U33. The page capture needs a security review. |
 | **U46A** | `panels/simulator.panel.tsx`, `screens/simulator/*`, `features/simulator/types.ts`, `signature-states/Simulator.ts` | Built on a fake bridge. Push `features/simulator/types.ts` in the first hour: U46B implements it. macOS only. |
-| **U46B** | `desktop/src/main/simulator.ts` + test, own lines in `ipc.ts`, `preload/{index,types}.ts` | List, boot, install, launch, frames, taps, build logs, behind the Hands permission gate. Never boots a real simulator in a test. |
+| **U46B** | `desktop/src/main/simulator/*`, the Swift runner, `.github/workflows/simulator.yml`, own lines in `ipc.ts`, `preload/{index,types}.ts` | Driving uses its own ask (`simulator`), and building has another (`simulator_build`); neither uses the Hands gate. Prove touch on a macOS CI runner first. Never boots a real simulator in a test. |
 | **U46C** | `engine/src/tool/simulator.{ts,txt}`, one line in `tool/registry.ts`, the tool row in `screens/simulator/tool-row.tsx` | First to drop if behind (section 6). |
 | **U53A** | CI fixes only, by the owner of the failing file | No CI run exists for `redesign` yet: its workflows run on pull requests. Open the draft pull request `redesign` into `main` (O5), read the failures, fix or hand them out. Finding these on Dec 30 would sink the date. |
 | **U27** | `places/vectorscope.place.tsx`, `screens/vectorscope/*`, small exports from `features/pull-requests/*` | Place registry merged and the verb already looks for the id `vectorscope`. Starting a review goes through the bridge U07B extends. |
@@ -36,7 +37,7 @@ Paths are relative to `packages/app/src/signature`; `pages/`, `components/`, `fe
 | **U26C** | `overlays/review-sheet.overlay.tsx`, `screens/workflows/review/*` | Reuse `parallel-diff-review.tsx`; actions come from the bridge. |
 | **U32** | `overlays/{morning,cloud-jobs}.overlay.tsx`, `screens/codium/*`, creates `signature-states/Codium.ts`, `pages/session/timeline/turn-error-card.tsx` | Overlay registry merged; the toast needs U07B's region. Percentages only. |
 | **U47A** | `places/oncall.place.tsx`, `screens/oncall/*`, `features/oncall/types.ts` | Place registry merged; the verb does nothing until this file exists. Push the types first; gate on fake data. |
-| **U47B** | one read endpoint and a `duty` setting in `packages/engine` and `packages/core`, then `bun run generate` in `packages/client` | Only if today's endpoints cannot list requests with a status. Existing config writers stay. |
+| **U47B** | `desktop/src/main/oncall-*`, `packages/core/src/everywhere/{duty,oncall}.ts` | A journal in the desktop app, not an engine endpoint. Existing config writers stay. |
 | **U49** | `panels/cloud-computer.panel.tsx`, `screens/cloud-computer/*`, `desktop/src/main/hosted-window.ts`, own lines in `ipc.ts`, `preload/{index,types}.ts` | The pane passes on a fake stream first; the embedded live view is the second half, with today's window as the fallback. Shares `signature-states/Codium.ts` with U32. |
 | **U24A** | `composer/model-picker/*`, `components/dialog-select-model.tsx`, `model-picker-state.ts` | U11's controlled popover is merged. Percentages only, never tokens or prices. |
 | **U18** | `panels/changes.panel.tsx`, `signature-states/Changes.ts`, `signature-scenarios/changes.ts` | Host merged. The panel's inside stays today's. A good first unit. |
@@ -62,11 +63,11 @@ Paths are relative to `packages/app/src/signature`; `pages/`, `components/`, `fe
 | **U30B** | `screens/startup/*`, flag checks in `pages/error.tsx` | Leave the launch HTML as it is. `Onboarding.ts` comes from U14. |
 | **U33** | `panels/sources.panel.tsx`, `screens/research/*` | `plan` and `running` need nothing. `report` opens in the Artifacts pane, so that one state waits for U45. |
 | **U48** | `overlays/walkthrough.overlay.tsx`, `screens/walkthrough/*` | Its targets (sidebar, header, composer) are merged. Reuse `spotlight-geometry.ts`. |
-| **U56** | new files only, as its document lists | Permissions, Zero data retention, the engine-stopped notice and others. The size is a guess until the document exists. |
+| **U56** | the files each step lists in `features/new-screens.md` and `features/feature-parity.md` | Steps 2, 13, 14 and 16 need nothing. The rest wait for U17 or M2A. |
 | **U50** | `status/sweep.md` | Run in three parts at once on different machines. Group failures into the two fix units. |
 | **U51** | the files of the units it fixes | Split again by board if two helpers are free. |
 | **U52** | the files of the units it fixes | Split again by board if two helpers are free. |
-| **U53B** | `packages/app/e2e/**` specs named in the old plan U53 | Rewrite the old specs that assume the old shell, with the flag on. |
+| **U53B** | `packages/app/e2e/**` specs named in the old plan U53 | Rewrite the old specs that assume the old shell, with the flag on. Step 2, sorting today's failures with the switch off, can start now. Never run the whole suite on the owner's Mac. |
 | **U54** | reads the whole diff; fixes go to the owners | Flag-off guarantee, copy rules, window and simulator safety. Can review merged lanes from Dec 27. |
 | **U55** | `context/settings.tsx`, `app.tsx`, `pages/layout-new.tsx`, `i18n/en.ts`, the deploy console files (O3) | Merge `main` first (M4): pull requests #191, #192 and #193 change nine files the redesign also changes, so get them finished early and do not leave this merge for the last day. Delete the deploy console in its own commit. Never the cloud computer, workspaces or agents (`features/cloud/{hosted,ops}`). |
 
@@ -93,18 +94,22 @@ U22A, U24A, U24B, U34C, U43A and U44 add or change files in `composer/`, so the 
 | File | Order |
 |---|---|
 | `pages/session.tsx` (one line each) | U19, U34A, U21 |
-| `pages/session/composer/session-composer-region.tsx` | U34C, U44, U29B |
+| `pages/session/composer/session-composer-region.tsx`, `composer/docks.tsx` | U34C, U44, U33, U46A, U29B, U56 |
 | `components/prompt-input/slash-popover.tsx`, `composer/popover.tsx` | U43A only |
 | `composer/box-rows.tsx` (new chip kinds) | U22A, U44 |
 | `components/dialog-select-model.tsx`, `model-picker-state.ts` | U24A, U24B |
-| `components/dialog-select-file.tsx`, `context/command.tsx` | U23, U43A |
+| `components/dialog-select-file.tsx` | U23, U43A |
+| `context/command.tsx` | U43A, U23 |
+| `components/prompt-input.tsx` | U43A, M2A, U56, U33 |
+| `components/prompt-input/submit.ts` | U44, U43A |
+| `engine/src/tool/registry.ts`, `engine/src/agent/agent.ts` | U44, U46C |
 | `features/pull-requests/*` | U27, U28 |
 | `features/agents/*` | U25A, U25B |
 | `features/background-tasks/*` | U19; `workflow-dialog.tsx` and `workflow-model.ts` U26B |
-| `features/cloud/hosted/*` | U32, U49 |
+| `features/cloud/hosted/*` | U49, U43A, U32 |
 | `features/computer/*` (small exports) | U39A, U43B |
 | `features/memory/*` | U29A, U29B |
-| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B |
+| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B, U45, U47B |
 | `signature-states/SessionTools.ts` | U34A creates; U34B, U34C, U35 add |
 | `signature-states/Settings-*.ts` | U17 creates; each page unit adds |
 | `signature-states/Workflows.ts` | U26B creates; U26A, U26C add |

@@ -51,7 +51,8 @@ gh pr create --draft --base redesign --title "[U18] Changes panel states" --body
 3. **One writer per file.** Edit only the files your unit owns. Shared files and their order are at the end of build/units.md. Need a change in `signature/{frame,sidebar,header,composer,registry}`? Ask the lead first (below).
 4. Every visible word goes in `packages/app/src/signature/i18n/<area>.ts`, in plain, short, sentence-case English.
 5. Never edit old CSS: `index.css`, `vector-premium.css`, `product-suite.css`, `packages/ui/src/{components,v2,theme}`. Every selector you write starts with `html[data-shell="signature"]`.
-6. Commit and push at least every two hours. Unpushed work does not exist.
+6. When you rebuild a control, keep today's `data-` attributes and accessible names. That keeps most of the existing browser tests working.
+7. Commit and push at least every two hours. Unpushed work does not exist.
 
 ## Prove it
 
@@ -106,7 +107,7 @@ Merge checklist:
 
 1. The pull request is ready, has a status file and a gate table, and touches only files its unit owns.
 2. `git fetch && git switch redesign && git pull --ff-only`, then `git merge --no-ff origin/redesign-uNN -m "Merge UNN (name) into redesign"`.
-3. In an append-only file (build/units.md) keep both sides. Any other conflict goes back to the unit's agent.
+3. In an append-only file (the list is at the end of build/units.md) keep both sides. Any other conflict goes back to the unit's agent.
 4. Run both typechecks, `registry.test.ts`, the unit's spec and its gate. Start the app once in Chrome: a duplicate id or shortcut stops it at start.
 5. Every third merge: flag-off pictures, and the frame regions in `build/status/u10b.md`.
 6. Push without force. If rejected, someone else pushed: fetch, merge, check again.
