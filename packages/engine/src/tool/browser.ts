@@ -821,7 +821,8 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         if (read?.action !== "allow") return false
         if (Permission.evaluate("browser_interact", origin, own).action !== "deny") return false
         if (Permission.evaluate("browser_external", origin, own).action !== "allow") return false
-        if (!ctx.denyRules) return false
+        // The refusal must also be the one in effect: a later "ask" from elsewhere keeps its question.
+        if (!ctx.denyRules || !(yield* denied("browser_interact", origin, ctx))) return false
         const theirs = (yield* ctx.denyRules("browser_interact", origin)).every((rule) =>
           own.some(
             (item) => item.action === "deny" && item.permission === rule.permission && item.pattern === rule.pattern,

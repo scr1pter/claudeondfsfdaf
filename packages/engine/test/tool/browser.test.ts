@@ -502,13 +502,18 @@ describe("browser tool", () => {
             ),
           ),
         )
-      expect((yield* read(readOnly)).asked).toEqual([])
+      expect((yield* read(readOnly, ["browser_interact https://docs.example.com"])).asked).toEqual([])
       // Without the person's own rule, their refusal to act, or their leave to open, it is asked about as before.
       const { "browser:read": _, ...without } = readOnly
       expect((yield* read(without)).asked).toEqual(["browser_interact"])
       expect((yield* read({ "browser:read": "allow" })).asked).toEqual(["browser_interact"])
       expect((yield* read({ ...readOnly, browser_external: "ask" })).asked).toEqual(["browser_interact"])
       expect((yield* read(readOnly, ["browser_external https://docs.example.com"])).asked).toEqual(["browser_interact"])
+      // Where the refusal is no longer in effect (a company's "ask" replaced it), its question stays.
+      const asks = yield* run({ action: "read" }, undefined, undefined, ruled([], [])).pipe(
+        Effect.provideService(Config.Service, yield* own(readOnly)),
+      )
+      expect(asks.asked).toEqual(["browser_interact"])
       // A refusal that is not the person's own (a company's "*", say) covers reading too.
       const other = yield* run({ action: "read" }, undefined, undefined, ruled([], ["*"])).pipe(
         Effect.provideService(Config.Service, yield* own(readOnly)),
