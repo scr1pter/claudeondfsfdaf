@@ -51,7 +51,7 @@ export function preview(status: Pick<ZdrStatus, "models">) {
 
 /** What Settings says about the network log, which Vector Local keeps too. */
 export function logCardText(days: number) {
-  return `What Vector sent and what was refused: where each request went and why, never what it said. ${retention(days)} The log records while zero data retention is on. It doesn't list connections that commands, MCP servers and other programs on this computer make themselves.`
+  return `What Vector sent and what was refused: where each request went and why, never what it said. ${retention(days)} The log records while zero data retention is on. It doesn't list connections that commands, MCP servers and other programs on this computer make themselves, or a message the composer stops before it is sent.`
 }
 
 /**

@@ -135,6 +135,7 @@ describe("zero data retention settings", () => {
     const text = logCardText(30)
     expect(text).toContain("Kept for 30 days on this computer.")
     expect(text).toContain("It doesn't list connections that commands, MCP servers and other programs")
+    expect(text).toContain("or a message the composer stops before it is sent.")
     expect(text).not.toMatch(/\bproves?\b/i)
   })
 
