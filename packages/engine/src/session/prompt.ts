@@ -88,6 +88,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { eq } from "drizzle-orm"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionReminders } from "./reminders"
+import { UndoNotes } from "./undo-notes"
 import { SessionMemory } from "./memory"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
@@ -2470,13 +2471,24 @@ const layer = Layer.effect(
       const recovered = human
         ? yield* SubagentLifecycle.recover(sessions, database, input.sessionID, messageID).pipe(Effect.orDie)
         : []
+      // What the user undid in the Changes view since the last message, which the model otherwise knows nothing of.
+      const undone = human ? UndoNotes.take(input.sessionID) : []
       // Reports recovered after a restart precede the actual human text in the same input; they cannot become
       // a newer synthetic user turn or start model execution on their own. A message refused before it was saved, such
       // as a guest's to a model that may train, gives their claims back.
       const message = yield* createUserMessage(
-        { ...input, messageID, parts: [...recovered, ...input.parts] },
+        {
+          ...input,
+          messageID,
+          parts: [
+            ...recovered,
+            ...input.parts,
+            ...(undone.length > 0 ? [{ type: "text" as const, synthetic: true, text: UndoNotes.render(undone) }] : []),
+          ],
+        },
         options,
       ).pipe(
+        Effect.onError(() => Effect.sync(() => undone.forEach((note) => UndoNotes.add([input.sessionID], note)))),
         Effect.onError(() =>
           SubagentLifecycle.releaseNotifications(
             sessions,

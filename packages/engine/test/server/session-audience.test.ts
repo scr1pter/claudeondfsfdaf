@@ -404,6 +404,17 @@ it.instance(
           body: JSON.stringify({ path: target, content: "guest overwrite" }),
         })).status,
       ).toBe(403)
+      expect(
+        (yield* requestInDirectory("/file/undo", directory, {
+          method: "POST",
+          headers: relay,
+          body: JSON.stringify({
+            file: target,
+            source: "git",
+            block: { line: 1, before: "", after: "owner data" },
+          }),
+        })).status,
+      ).toBe(403)
       expect(yield* Effect.promise(() => readFile(path.join(directory, target), "utf8"))).toBe("owner data")
       const object = ".git/objects/http-private-object"
       yield* Effect.promise(() => writeFile(path.join(directory, object), "private stored Git bytes"))
