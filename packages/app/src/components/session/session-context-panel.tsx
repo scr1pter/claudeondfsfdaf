@@ -1,3 +1,4 @@
+import { Billing } from "@vectordevai/schema/billing"
 import type { McpStatus, SessionContext } from "@vectordevai/sdk/v2/client"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { SelectV2 } from "@vectordevai/ui/v2/select-v2"
@@ -7,6 +8,7 @@ import {
   compactChoices,
   contextFormat,
   contextRows,
+  contextUsage,
   contextWhole,
   largeServers,
   SENT,
@@ -21,8 +23,6 @@ export type SessionContextPanelProps = {
   supported: boolean
   failed: boolean
   onRetry: () => void
-  /** The gauge's own percentage, so the two never differ by a rounding. */
-  usage: number | null | undefined
   model: string | undefined
   /** A subagent's session: what it was told came from another agent, not from you. */
   subagent: boolean
@@ -107,6 +107,8 @@ function Measured(props: SessionContextPanelProps & { info: SessionContext }) {
     props.info.last &&
     new Intl.DateTimeFormat(language.intl(), { hour: "numeric", minute: "2-digit" }).format(props.info.last.time)
   const at = () => props.info.compact.at
+  // The gauge's own percentage, so the two never differ by a rounding.
+  const used = () => format().percent(contextUsage(props.info) ?? 0)
 
   const Toggle = (item: { server: string }) => (
     <Show when={status(item.server) === "connected" || off(item.server)}>
@@ -229,9 +231,15 @@ function Measured(props: SessionContextPanelProps & { info: SessionContext }) {
       <div class="vector-context-panel-total">
         <Show
           when={props.info.window !== undefined}
-          fallback={<strong>{language.t("context.parts.used", { tokens: format().tokens(props.info.tokens) })}</strong>}
+          fallback={
+            <strong>
+              {props.info.codium
+                ? Billing.LABEL
+                : language.t("context.parts.used", { tokens: format().tokens(props.info.tokens) })}
+            </strong>
+          }
         >
-          <strong>{format().percent(props.usage ?? 0)}</strong>
+          <strong>{used()}</strong>
           <span>
             {props.info.codium
               ? language.t("context.parts.usedOfWindow")
@@ -250,7 +258,7 @@ function Measured(props: SessionContextPanelProps & { info: SessionContext }) {
         aria-label={
           props.info.window === undefined
             ? language.t("context.parts.barUsed", { parts: parts() })
-            : language.t("context.parts.bar", { percent: format().percent(props.usage ?? 0), parts: parts() })
+            : language.t("context.parts.bar", { percent: used(), parts: parts() })
         }
       >
         <For each={rows()}>
@@ -304,7 +312,10 @@ function Measured(props: SessionContextPanelProps & { info: SessionContext }) {
               {off(server.name)
                 ? language.t("context.parts.off", { server: server.name })
                 : props.info.codium
-                  ? language.t("context.parts.largeShare", { server: server.name, percent: share(server.tokens) })
+                  ? language.t(
+                      props.info.window === undefined ? "context.parts.largeShareUsed" : "context.parts.largeShare",
+                      { server: server.name, percent: share(server.tokens) },
+                    )
                   : language.t("context.parts.large", {
                       server: server.name,
                       tokens: format().short(server.tokens),
@@ -362,7 +373,8 @@ function Measured(props: SessionContextPanelProps & { info: SessionContext }) {
             {language.t(props.running && !props.compacting ? "context.parts.compactBusy" : "context.parts.compactNote")}
           </span>
         </div>
-        <Show when={props.info.window !== undefined}>
+        {/* On, but the engine could not say where: nothing is claimed about it. */}
+        <Show when={props.info.window !== undefined && (at() !== undefined || !props.info.compact.auto)}>
           <p class="vector-context-panel-note">
             <Show when={at() !== undefined} fallback={language.t("context.parts.autoOff")}>
               {props.info.codium

@@ -1,9 +1,14 @@
+import { Billing } from "@vectordevai/schema/billing"
 import type { Message, SessionContext } from "@vectordevai/sdk/v2/client"
-import type { getSessionContext } from "./session-context-metrics"
+import { brandProviderName } from "@/utils/provider-brand"
 
 /** What the engine measured of the session's context (GET /session/:id/context), arranged for the Context tab. */
 
-type Reading = NonNullable<ReturnType<typeof getSessionContext>>
+type Provider = {
+  id: string
+  name?: string
+  models: Record<string, { name?: string; limit: { context: number } } | undefined>
+}
 type EngineKey = SessionContext["groups"][number]["key"]
 // The latest reply is a reply to the reader: the engine lists it apart because it is not in the last request.
 export type ContextKey = Exclude<EngineKey, "reply">
@@ -46,18 +51,39 @@ export function largeServers(info: SessionContext) {
   )
 }
 
-/** The gauge's reading with the engine's numbers in place of the ones worked out from the messages. */
-export function measuredContext(reading: Reading | undefined, info: SessionContext | undefined): Reading | undefined {
-  if (!reading || !info) return reading
-  const limit = info.window ?? reading.limit
-  return { ...reading, limit, tokens: info.tokens, usage: limit ? Math.round((info.tokens / limit) * 100) : null }
+/**
+ * The measurement with the window the app knows, for a model the engine cannot load any more, such as one of a provider
+ * that was signed out of.
+ */
+export function withKnownWindow(info: SessionContext, providers: readonly Provider[]): SessionContext {
+  const last = info.last
+  if (info.window !== undefined || !last) return info
+  const window = providers.find((item) => item.id === last.providerID)?.models[last.modelID]?.limit.context
+  return window ? { ...info, window, free: Math.max(0, window - info.tokens) } : info
 }
 
-/** The messages up to the request the engine describes: an undone turn after it is not the latest one any more. */
-export function describedMessages(messages: Message[], info: SessionContext | undefined) {
-  const last = info?.last?.messageID
-  if (!last) return messages
-  return messages.filter((message) => message.id <= last)
+/** The share of the window in use, in whole percent; null when the window is not known. */
+export function contextUsage(info: SessionContext) {
+  return info.window ? Math.round((info.tokens / info.window) * 100) : null
+}
+
+/**
+ * The gauge's reading of the engine's measurement. Taken from the measurement alone: the reply it describes is often
+ * not among the messages the app has loaded. None when no request is left to describe, or when what the provider was is
+ * not known, as its usage may then be Codium's.
+ */
+export function measuredContext(info: SessionContext, providers: readonly Provider[]) {
+  const last = info.last
+  if (!last || (!info.codium && !Billing.hasOwnIdentity(last))) return undefined
+  const provider = providers.find((item) => item.id === last.providerID)
+  return {
+    providerLabel: brandProviderName(last.providerID, provider?.name),
+    modelLabel: provider?.models[last.modelID]?.name ?? last.modelID,
+    limit: info.window,
+    tokens: info.tokens,
+    usage: contextUsage(info),
+    codium: info.codium,
+  }
 }
 
 /**

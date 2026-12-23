@@ -145,8 +145,41 @@ test("shows what fills the context, and turns off the server that takes most of 
   await waitForIdle(page)
   await slash(page, "undo")
   await expect.poll(async () => (await context(id)).tokens).toBe(40_008)
-  if (!(await panel(page).isVisible())) await gauge(page).click()
+  // The tab was open before the page was loaded again, so it is open still.
   await expect(panel(page)).toContainText("40,008 of 100,000 tokens")
+})
+
+test("reading the numbers again after a reply leaves what is being typed alone", async ({ page, model }) => {
+  const project = await newProject("context-typing")
+  await model.queue(
+    { text: "Ready." },
+    { text: "First round done.", hold: 1_500 },
+    { text: "Second round done.", hold: 1_500 },
+  )
+  await openProject(page, project)
+  await enterSession(page)
+  await sendPrompt(page, "Say ready")
+  await waitForReply(page, "Ready.")
+  const read = () =>
+    page.waitForResponse((response) => /\/session\/ses_[^/]+\/context/.test(response.url()) && response.ok())
+  // Each time the tab opens anew, on numbers the gauge has already read.
+  for (const round of ["First", "Second"]) {
+    await gauge(page).click()
+    await expect(panel(page)).toContainText("40,008 of 100,000 tokens")
+    await sendPrompt(page, `${round} round`)
+    const again = read()
+    const typed = `${round} abcdefghijklmnopqrstuvwxyz 0123456789`
+    await page.keyboard.type(typed, { delay: 80 })
+    await waitForReply(page, `${round} round done.`)
+    await again
+    await page.keyboard.type(" and the end")
+    await expect(composer(page)).toBeFocused()
+    await expect(composer(page)).toHaveText(`${typed} and the end`)
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+    await gauge(page).click()
+    await expect(panel(page)).toBeHidden()
+  }
 })
 
 test("Compact now waits for the run to end, then shrinks the conversation", async ({ page, model }) => {
@@ -211,6 +244,38 @@ test("where auto-compact runs can be changed and put back to the default", async
     "max_context",
   )
   expect((await context(id)).compact.at).toBe(90_000)
+})
+
+test.describe("after a refused request", () => {
+  test.use({ allowedErrors: { "the model refuses it": /Scripted refusal/ } })
+
+  test("the gauge and the tab still say what the last answered one held, also once the page is loaded again", async ({
+    page,
+    model,
+  }) => {
+    const project = await newProject("context-refused")
+    await openProject(page, project)
+    await enterSession(page)
+    await model.text("The build has two steps.")
+    await sendPrompt(page, "Describe the build")
+    await waitForReply(page, "The build has two steps.")
+    await gauge(page).click()
+    await expect(panel(page)).toContainText("40%")
+    await model.error(400, { error: { message: "Scripted refusal" } })
+    // Long enough for the page to open on the refused turn alone, without the answer that was measured.
+    await sendPrompt(page, `Now the tests. ${"Look at each in turn and say what it proves. ".repeat(60)}`)
+    await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
+    await waitForIdle(page)
+
+    await page.reload()
+    await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
+    await expect(panel(page)).toContainText("40,008 of 100,000 tokens")
+    await expect(panel(page).locator(".vector-context-panel-total")).toContainText("40%")
+    await gauge(page).hover()
+    const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+    await expect(tooltip).toContainText("40%")
+    await expect(tooltip).toContainText("40,008")
+  })
 })
 
 test("a session without a request says so, and an unknown one is refused", async ({ page }) => {

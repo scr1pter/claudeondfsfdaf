@@ -89,7 +89,6 @@ function render(over: Partial<SessionContextPanelProps> = {}) {
     supported: true,
     failed: false,
     onRetry: () => calls.push("retry"),
-    usage: 20,
     model: "One",
     subagent: false,
     running: false,
@@ -169,9 +168,29 @@ describe("SessionContextPanel", () => {
   })
 
   test("a model without a known window shows tokens and no percentage of it", () => {
-    const view = render({ info: { ...info, window: undefined, free: undefined }, usage: null })
+    const view = render({ info: { ...info, window: undefined, free: undefined } })
     expect(view.text()).toContain("40,000 tokens in use")
     expect(view.text()).toContain("there is no percentage")
     expect(view.text()).not.toContain("Free space")
+  })
+
+  test("a Codium session without a known window shows neither tokens nor a share of a window", () => {
+    const view = render({
+      info: { ...info, codium: true, window: undefined, free: undefined, compact: { auto: true, reserved: 0 } },
+    })
+    expect(view.host.querySelector(".vector-context-panel-total")?.textContent).toBe("Codium")
+    expect(view.text()).toContain("there is no percentage")
+    expect(view.text()).toContain("github takes 87% of the context in use.")
+    const everything = view.host.innerHTML.replace(/flex-grow: ?[\d.]+/g, "")
+    expect(everything).not.toMatch(/of the window|tokens|34\.7|34,?700|40,?000|\$/)
+  })
+
+  test("says nothing about where auto-compact runs when the engine could not tell", () => {
+    const view = render({ info: { ...info, compact: { auto: true, reserved: 0 } } })
+    expect(view.text()).toContain("40,000 of 200,000 tokens")
+    expect(view.text()).not.toContain("Auto-compact runs at")
+    expect(view.text()).not.toContain("Auto-compact is off")
+    const off = render({ info: { ...info, compact: { auto: false, reserved: 0 } } })
+    expect(off.text()).toContain("Auto-compact is off in your settings.")
   })
 })

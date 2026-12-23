@@ -96,7 +96,6 @@ export function SessionContextSection(props: { context: ReturnType<typeof useSes
       supported={props.context.supported()}
       failed={props.context.failed()}
       onRetry={props.context.retry}
-      usage={props.context.reading()?.usage}
       model={model()}
       subagent={params.id !== undefined && sync().session.get(params.id)?.parentID !== undefined}
       running={running()}

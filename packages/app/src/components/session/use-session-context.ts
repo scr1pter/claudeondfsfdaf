@@ -7,7 +7,7 @@ import { useProviders } from "@/hooks/use-providers"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createObservedQuery } from "@/utils/observed-query"
 import { getSessionContext } from "./session-context-metrics"
-import { contextRevision, describedMessages, measuredContext } from "./session-context-model"
+import { contextRevision, measuredContext, withKnownWindow } from "./session-context-model"
 
 /**
  * The open session's context, from the engine's own measurement. The gauge and the Context tab both read it here, so
@@ -20,6 +20,7 @@ export function useSessionContext() {
   const serverSync = useServerSync()
   const providers = useProviders(() => sdk().directory)
   const { params } = useSessionLayout()
+  const known = () => [...providers.all().values()]
 
   const messages = createMemo(() => (params.id ? (sync().data.message[params.id] ?? []) : []))
   const session = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
@@ -50,10 +51,14 @@ export function useSessionContext() {
     }
   })
 
-  const info = createMemo(() => (params.id && supported() ? query().data : undefined))
-  const reading = createMemo(() =>
-    measuredContext(getSessionContext(describedMessages(messages(), info()), [...providers.all().values()]), info()),
-  )
+  const info = createMemo(() => {
+    const data = params.id && supported() ? query().data : undefined
+    return data && withKnownWindow(data, known())
+  })
+  const reading = createMemo(() => {
+    const measured = info()
+    return measured ? measuredContext(measured, known()) : getSessionContext(messages(), known())
+  })
 
   return {
     supported,

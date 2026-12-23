@@ -139,7 +139,11 @@ export function SessionContextUsage(props: SessionContextUsageProps) {
   const tooltipValue = () => (
     <div class="flex w-[120px] flex-col gap-2">
       <ContextTooltipRow name={language.t("context.usage.cost")} value={cost()} />
-      <ContextTooltipRow name={language.t("context.usage.usage")} value={`${context()?.usage ?? 0}%`} />
+      {/* Null for a model that lists no window, of which nothing can be a share. */}
+      <ContextTooltipRow
+        name={language.t("context.usage.usage")}
+        value={context()?.usage === null ? "Unavailable" : `${context()?.usage ?? 0}%`}
+      />
       <ContextTooltipRow
         name={language.t("context.usage.tokens")}
         value={context()?.codium ? Billing.LABEL : (context()?.tokens.toLocaleString(language.intl()) ?? "Unavailable")}

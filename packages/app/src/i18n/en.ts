@@ -621,6 +621,7 @@ export const dict = {
   "context.parts.toolCount": "{{count}} tools",
   "context.parts.large": "{{server}} adds {{tokens}} tokens to every request.",
   "context.parts.largeShare": "{{server}} takes {{percent}} of the window with every request.",
+  "context.parts.largeShareUsed": "{{server}} takes {{percent}} of the context in use.",
   "context.parts.off": "{{server}} is off from the next message.",
   "context.parts.turnOff": "Turn off",
   "context.parts.turnOffServer": "Turn off {{server}}",

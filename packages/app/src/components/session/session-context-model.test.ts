@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import type { AssistantMessage, Message, SessionContext } from "@vectordevai/sdk/v2/client"
-import { getSessionContext } from "./session-context-metrics"
+import type { AssistantMessage, SessionContext } from "@vectordevai/sdk/v2/client"
 import {
   compactChoices,
   contextFormat,
   contextRevision,
   contextRows,
+  contextUsage,
   contextWhole,
-  describedMessages,
   largeServers,
   measuredContext,
+  withKnownWindow,
 } from "./session-context-model"
 
 const info = (over: Partial<SessionContext> = {}): SessionContext => ({
@@ -89,27 +89,50 @@ describe("largeServers", () => {
 describe("measuredContext", () => {
   const providers = [
     { id: "acme", name: "Acme", models: { one: { name: "One", limit: { context: 200_000 } } } },
-  ] as unknown as Parameters<typeof getSessionContext>[1]
+    { id: "vector-plan", name: "Vector Codium", models: {} },
+  ]
+  const last = { messageID: "msg_1", providerID: "acme", modelID: "one", agent: "build", time: 1 }
 
-  test("shows the engine's tokens and window, with the percentage rounded the way the gauge does", () => {
-    const reading = getSessionContext([assistant("msg_1", 90_000)], providers)
-    expect(measuredContext(reading, undefined)).toBe(reading)
-    expect(measuredContext(reading, info({ tokens: 40_499 }))).toMatchObject({
-      tokens: 40_499,
-      limit: 100_000,
-      usage: 40,
+  test("shows the engine's tokens and window, with the percentage in whole percent", () => {
+    expect(measuredContext(info({ tokens: 40_499, last }), providers)).toEqual({
+      providerLabel: "Acme",
       modelLabel: "One",
+      limit: 100_000,
+      tokens: 40_499,
+      usage: 40,
+      codium: false,
     })
-    expect(measuredContext(reading, info({ window: undefined }))).toMatchObject({ limit: 200_000, usage: 20 })
-    expect(measuredContext(undefined, info())).toBeUndefined()
+    expect(contextUsage(info({ tokens: 40_500 }))).toBe(41)
   })
 
-  test("an undone turn is not the latest one", () => {
-    const messages: Message[] = [assistant("msg_1", 10), assistant("msg_2", 20)]
-    const last = { messageID: "msg_1", providerID: "acme", modelID: "one", agent: "build", time: 1 }
-    expect(describedMessages(messages, info({ last })).map((message) => message.id)).toEqual(["msg_1"])
-    expect(describedMessages(messages, info())).toBe(messages)
-    expect(describedMessages(messages, undefined)).toBe(messages)
+  // A session opens on its newest messages only, so the reply that was measured is often not loaded. The engine's
+  // reading names its model itself, also after an undo, when a later reply is still loaded.
+  test("needs nothing but the measurement, and names the model it describes", () => {
+    expect(measuredContext(info({ last: { ...last, modelID: "gone" } }), providers)).toMatchObject({
+      providerLabel: "Acme",
+      modelLabel: "gone",
+      usage: 40,
+    })
+    expect(measuredContext(info({ last: { ...last, providerID: "other" } }), [])).toMatchObject({
+      providerLabel: "other",
+      tokens: 40_000,
+    })
+  })
+
+  test("reads as nothing when no request is left, or when who answered it is not known", () => {
+    expect(measuredContext(info({ state: "empty", tokens: 0, groups: [] }), providers)).toBeUndefined()
+    expect(measuredContext(info({ last: { ...last, providerID: " " } }), providers)).toBeUndefined()
+  })
+
+  test("a window the engine does not know is the app's, and without either there is no percentage", () => {
+    const unknown = info({ window: undefined, free: undefined, compact: { auto: true, reserved: 0 }, last })
+    const known = withKnownWindow(unknown, providers)
+    expect(known).toMatchObject({ window: 200_000, free: 160_000 })
+    expect(measuredContext(known, providers)).toMatchObject({ limit: 200_000, usage: 20 })
+    const codium = { ...unknown, codium: true, last: { ...last, providerID: "vector-plan" } }
+    expect(withKnownWindow(codium, providers)).toBe(codium)
+    expect(measuredContext(codium, providers)).toMatchObject({ limit: undefined, usage: null, codium: true })
+    expect(withKnownWindow(info({ last }), providers).window).toBe(100_000)
   })
 })
 
