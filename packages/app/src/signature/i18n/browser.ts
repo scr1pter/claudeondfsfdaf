@@ -44,7 +44,7 @@ export const browser = {
   "vxs.browser.stop.failed": "Couldn’t stop the run",
   "vxs.browser.servers": "Dev servers",
   "vxs.browser.servers.in": "Dev servers in {{project}}",
-  "vxs.browser.servers.none": "No dev server found in this project.",
+  "vxs.browser.servers.none": "No dev server found in this repository.",
   "vxs.browser.servers.starting": "Starting…",
   "vxs.browser.servers.running": "Running",
   "vxs.browser.servers.answering": "Something answers at {{address}}",
