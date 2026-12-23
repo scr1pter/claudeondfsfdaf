@@ -14,7 +14,7 @@ import { formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
-import { handFocus } from "../frame/hand-focus"
+import { AFTER_CLOSE, handFocus } from "../frame/hand-focus"
 import { PaneBadge, PaneGlyph, PanelsMenuContent, usePanelsMenu, useSidePanelState } from "../header/panels-button"
 import { changesReader } from "../panels/changes-reader"
 import type { PanelContext } from "../registry/context"
@@ -65,13 +65,6 @@ function CloseGlyph(props: { kind: PanelStripKind; size: 14 | 16 }) {
     </Show>
   )
 }
-
-// Where the keyboard goes when a tab or the whole panel is closed: the tab that is now picked, or the way back in.
-const AFTER_CLOSE = [
-  '#review-panel [role="tab"][aria-selected="true"]',
-  '[data-vxs-tool="panels"]',
-  '[data-component="prompt-input"]',
-]
 
 function Chip(props: {
   kind: PanelStripKind
@@ -300,7 +293,7 @@ export function SignaturePanelStrip(props: {
           </For>
         </SortableProvider>
         <Show when={kind() === "panes"}>
-          <AddMenu active={props.active} session={props.session} onPick={props.onPick} onToggle={props.onTogglePanel} />
+          <AddMenu active={props.active} session={props.session} onPick={props.onPick} onToggle={() => handFocus(props.onTogglePanel, AFTER_CLOSE)} />
         </Show>
         <span data-vxs-part="panel-close">
           <button

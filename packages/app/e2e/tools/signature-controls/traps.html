@@ -35,6 +35,7 @@
 <input id="lead" aria-label="Find a row" aria-controls="rows" />
 <div id="rows"><button id="r0" tabindex="-1">Led alive</button><button id="r1" tabindex="-1">Led dead</button></div>
 <p><button onclick="this.remove(); show('gone')">Leaves</button> <button onclick="show('stays')">Stays</button></p>
+<input id="filter" aria-label="Mute filter" /><span id="f0">Filtered</span>
 <button id="finder">Finder</button>
 <div id="out"></div>
 <script>
@@ -62,6 +63,8 @@
     if (event.key === "ArrowDown") at("lead").setAttribute("aria-activedescendant", `r${(row = Math.min(row + 1, 1))}`)
     if (event.key === "Enter") pick(row)
   }
+  at("filter").oninput = () => show("filtered")
+  at("filter").onkeydown = (event) => event.key === "ArrowDown" && at("f0").setAttribute("data-active", "")
   // Lights a row for the eye and says nothing of it to a screen reader.
   at("finder").onclick = () => {
     const box = document.createElement("div")

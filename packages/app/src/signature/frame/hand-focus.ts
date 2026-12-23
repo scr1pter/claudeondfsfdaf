@@ -5,11 +5,13 @@
 const ready = (el: HTMLElement) => el.isConnected && el.checkVisibility() && !el.closest("[inert]")
 
 /**
- * Does `act`. If the focus is on nothing afterwards, it goes to the first of `next` (selectors, best first) that can
+ * Does `act`. If that leaves the focus on nothing, it goes to the first of `next` (selectors, best first) that can
  * take it. Someone whose focus is still somewhere keeps it.
  */
 export function handFocus(act: () => void, next: string[]) {
+  const before = document.activeElement
   act()
+  if (!before || before === document.body) return
   // Two frames: the first draws the change, and only then does the browser let go of a part that was hidden or inert.
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
@@ -28,4 +30,11 @@ export const SIDEBAR_TOGGLE = [
   '[data-vxs-part="sidebar-chrome"] button',
   '[data-vxs-sidebar] [data-rail="show"]',
   '[data-vxs-part="hidden-chrome"] button',
+]
+
+/** After a tab of the side panel, or the whole panel, is closed: the tab that is now picked, or the way back in. */
+export const AFTER_CLOSE = [
+  '#review-panel [role="tab"][aria-selected="true"]',
+  '[data-vxs-tool="panels"]',
+  '[data-component="prompt-input"]',
 ]

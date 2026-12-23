@@ -61,6 +61,64 @@ test("closing panel tabs moves the keyboard to the picked tab, and at the end to
   await expect(page.locator('[data-vxs-tool="panels"]')).toBeFocused()
 })
 
+test("closing the panel by Esc, from the + menu or from the Browser pane does not lose the keyboard", async ({
+  page,
+}) => {
+  await open(page, panels())
+  const panel = page.locator("#review-panel")
+  const button = page.locator('[data-vxs-tool="panels"]')
+  await pick(page, "Context")
+  await panel.getByRole("tab", { name: "Context" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(panel).toHaveAttribute("aria-hidden", "true")
+  await expect(button).toBeFocused()
+
+  await pick(page, "Context")
+  await panel.getByRole("button", { name: "Open a panel" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio").first()).toBeFocused()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+  await expect(panel).toHaveAttribute("aria-hidden", "true")
+  await expect(button).toBeFocused()
+
+  await pick(page, "Browser")
+  await panel.locator("[data-vxs-browser]").getByRole("button", { name: "Close browser" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(panel).toHaveAttribute("aria-hidden", "true")
+  await expect(button).toBeFocused()
+})
+
+test("the sidebar's shortcut takes the focus out of the sidebar, and leaves it elsewhere alone", async ({ page }) => {
+  // This sample poses as a Mac.
+  await open(page, tree())
+  await page.locator('[data-component="vxs-tree-view"]').first().focus()
+  await page.keyboard.press("Meta+b")
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toBeFocused()
+  const editor = page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')
+  await editor.click()
+  await page.keyboard.press("Meta+b")
+  await expect(page.getByRole("button", { name: "Hide sidebar" })).toBeVisible()
+  await expect(editor).toBeFocused()
+})
+
+test("the branch search says which row the arrow keys are on", async ({ page }) => {
+  const setup = composer({})
+  // While an agent works, no branch can be picked.
+  setup.mock.sessionStatus = {}
+  await open(page, setup)
+  await page.locator('[data-vxs-part="branch-chip"]').focus()
+  await page.keyboard.press("Enter")
+  const field = page.locator('[data-vxs-part="branch-search"] input')
+  await expect(field).toBeFocused()
+  await expect(field).not.toHaveAttribute("aria-activedescendant")
+  await expect(page.locator('[data-vxs-part="branch-row"]').first()).toBeVisible()
+  await page.keyboard.press("ArrowDown")
+  const row = page.locator("[data-vxs-branch-popover] [data-active]")
+  await expect(row).toHaveCount(1)
+  await expect(field).toHaveAttribute("aria-activedescendant", (await row.getAttribute("id"))!)
+})
+
 test("the arrow keys walk the panel tabs past Browser, which Enter picks", async ({ page }) => {
   await open(page, panels())
   await pick(page, "Browser")
@@ -156,10 +214,31 @@ test("a composer tooltip opens when the keyboard reaches its button, and describ
   const tip = page.locator('[data-component="vxs-tooltip"]')
   await expect(tip).toBeVisible()
   await expect(attach).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!)
+  await expect(
+    page.locator('[data-component="vxs-tooltip-trigger"][aria-describedby]:not([aria-describedby=""])'),
+  ).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(tip).toHaveCount(0)
   await expect(attach).not.toHaveAttribute("aria-describedby")
   await expect(attach).toBeFocused()
+})
+
+test("a tooltip does not come up when its button's menu closes", async ({ page }) => {
+  await open(page, composer({}))
+  await page.locator('[data-chip="model"], [data-action="prompt-model"]').first().waitFor()
+  const chip = page.locator('[data-component="vxs-tooltip-trigger"] [aria-haspopup]').first()
+  await page.keyboard.press("Tab")
+  await chip.focus()
+  const tip = page.locator('[data-component="vxs-tooltip"]')
+  await expect(tip).toBeVisible()
+  await page.keyboard.press("Enter")
+  await expect(chip).toHaveAttribute("aria-expanded", "true")
+  await expect(tip).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(chip).toHaveAttribute("aria-expanded", "false")
+  await expect(chip).toBeFocused()
+  await page.waitForTimeout(600)
+  await expect(tip).toHaveCount(0)
 })
 
 test("the status legend describes its menu, which takes the focus", async ({ page }) => {

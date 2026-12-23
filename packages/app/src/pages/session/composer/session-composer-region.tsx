@@ -13,8 +13,10 @@ import { SessionWorkingStatus } from "@/pages/session/composer/session-working-s
 import { SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { workingLine } from "@/features/background-tasks/computer-card-model"
+import { computerAsk } from "@/features/computer/ask-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { Hands } from "@vectordevai/schema/hands"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
@@ -94,6 +96,17 @@ export function SessionComposerRegion(props: {
       .filter(Boolean)
       .join(" · ")
   })
+  // A permission ask in words: the command, or what the tool does. The patterns of other asks are keys, not words.
+  const asked = () => {
+    const request = controller.state.permissionRequest()
+    if (!request) return ""
+    if (PermissionPolicy.handsAsk(request.permission))
+      return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
+    const key = `settings.permissions.tool.${request.permission}.description`
+    const tool = language.t(key as Parameters<typeof language.t>[0])
+    const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
+    return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
+  }
   // Signature keeps the box under a permission ask and a research plan, as the boards draw it; any other question still
   // takes its place.
   const planned = () => {
@@ -133,11 +146,7 @@ export function SessionComposerRegion(props: {
               is not writing, so it is said as well. */}
           <div role="alert" class="sr-only">
             <Show when={controller.state.permissionRequest()?.id} keyed>
-              <span>
-                {[language.t("notification.permission.title"), controller.state.permissionRequest()?.patterns.join(", ")]
-                  .filter(Boolean)
-                  .join(": ")}
-              </span>
+              <span>{asked()}</span>
             </Show>
           </div>
         </Show>

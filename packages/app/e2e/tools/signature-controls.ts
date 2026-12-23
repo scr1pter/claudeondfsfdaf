@@ -169,6 +169,8 @@ type Probe = {
   focus(index: number): boolean
   at(index: number): boolean
   silent(index: number): boolean
+  mute(index: number): boolean
+  lit(): string
   nowhere(): boolean
   stop(index: number): boolean
   composite(index: number): { members: number; focused: boolean } | null
@@ -1484,6 +1486,15 @@ export function pageProbe() {
         (now instanceof HTMLElement && now.isContentEditable)
       return field && now !== items[index]!.element && !now.getAttribute("aria-activedescendant")
     },
+    // The field itself, while it leads a list.
+    mute: (index) => active() === items[index]!.element && !active()!.getAttribute("aria-activedescendant"),
+    lit: () =>
+      all()
+        .filter(
+          (element) => element.matches("[data-active]:not([data-active=false]),[data-highlighted]") && drawn(element),
+        )
+        .map(pathOf)
+        .join("\n"),
     nowhere: () => {
       const now = active()
       return !now || now === document.body || now === document.documentElement || !now.checkVisibility()
@@ -2428,13 +2439,31 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
         ),
       )
     }
+    /** Whether the keyboard still has a place after the use. */
+    const place = async (run: Awaited<ReturnType<typeof record>>, silent: boolean) => {
+      if ("blocked" in outcome || run.crashed) return
+      // A page that was loaded anew starts on nothing, as every page does.
+      if (run.effects.some((item) => item.kind === "route" && item.text.startsWith("loads "))) return
+      const nowhere = () => page.evaluate(() => window.__controls!.nowhere()).catch(() => false)
+      // A closing menu can hold the focus while it fades, and hand it back after that.
+      const adrift = (await nowhere()) && (await page.waitForTimeout(500).then(nowhere))
+      const said = [
+        silent &&
+          "the arrow keys light a row, but the field that keeps the focus does not say so (aria-activedescendant)",
+        adrift && "after its key was pressed the focus is on nothing, so the next Tab starts at the top of the window",
+      ].filter((item) => !!item)
+      if (said.length) outcome = { ...outcome, focus: said.join("; ") }
+    }
     const way = await reach(page, index, control.role)
     if (!way.reached)
       return void (outcome = {
         blocked: "the keyboard cannot get to it: neither Tab nor the arrow keys land on it",
         sure: true,
       })
-    if (way.chose) return done(way.chose)
+    if (way.chose) {
+      done(way.chose)
+      return input.decoy ? undefined : place(way.chose, false)
+    }
     // A search field can lead a list and keep the focus: Space then types into the field and says nothing of the row.
     const leads = await page.evaluate(() => {
       const now = document.activeElement
@@ -2465,17 +2494,14 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       input.known,
     )
     done(run)
-    if ("blocked" in outcome || input.decoy || run.crashed) return
-    // A page that was loaded anew starts on nothing, as every page does.
-    if (run.effects.some((item) => item.kind === "route" && item.text.startsWith("loads "))) return
-    const nowhere = () => page.evaluate(() => window.__controls!.nowhere()).catch(() => false)
-    // A closing menu can hold the focus while it fades, and hand it back after that.
-    const adrift = (await nowhere()) && (await page.waitForTimeout(500).then(nowhere))
-    const said = [
-      silent && "the arrow keys light it, but the field that keeps the focus does not say so (aria-activedescendant)",
-      adrift && "after its key was pressed the focus is on nothing, so the next Tab starts at the top of the window",
-    ].filter((item) => !!item)
-    if (said.length) outcome = { ...outcome, focus: said.join("; ") }
+    if (input.decoy) return
+    // A list under a field that marks a row for the eye alone.
+    const lit = () => page.evaluate(() => window.__controls!.lit()).catch(() => "")
+    const was = typed ? await lit() : ""
+    if (typed) await page.keyboard.press("ArrowDown")
+    if (typed) await page.waitForTimeout(100)
+    const rows = typed && (await lit()) !== was
+    await place(run, silent || (rows && (await page.evaluate((input) => window.__controls!.mute(input), index))))
   })
   return outcome
 }

@@ -22,6 +22,8 @@ export type VxsTooltipProps = Omit<ComponentProps<typeof Kobalte>, "children"> &
 export function VxsTooltip(props: VxsTooltipProps) {
   let ref: HTMLSpanElement | undefined
   const id = createUniqueId()
+  // When the control's own menu closed. It hands the focus back a moment later, which is no reason for a tooltip.
+  let closed = Number.NEGATIVE_INFINITY
   const [state, setState] = createStore({ open: false, block: false })
   const [local, rest] = splitProps(props, ["label", "keys", "inactive", "children"])
 
@@ -31,9 +33,11 @@ export function VxsTooltip(props: VxsTooltipProps) {
 
   const sync = () => {
     if (expanded()) {
+      closed = Number.POSITIVE_INFINITY
       setState({ block: true, open: false })
       return
     }
+    if (closed === Number.POSITIVE_INFINITY) closed = performance.now()
     if (!hovered() && !focused()) setState("block", false)
   }
 
@@ -80,9 +84,10 @@ export function VxsTooltip(props: VxsTooltipProps) {
           ref={ref}
           as="span"
           data-component="vxs-tooltip-trigger"
-          aria-describedby={undefined}
+          aria-describedby=""
           onFocusIn={(event: FocusEvent) => {
-            if (state.block || !(event.target instanceof Element) || !event.target.matches(":focus-visible")) return
+            if (state.block || performance.now() - closed < 500) return
+            if (!(event.target instanceof Element) || !event.target.matches(":focus-visible")) return
             setState("open", true)
           }}
           onPointerDownCapture={() => setState({ block: true, open: false })}
