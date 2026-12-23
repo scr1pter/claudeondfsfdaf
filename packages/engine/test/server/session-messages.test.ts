@@ -1,10 +1,12 @@
 import { afterEach, describe, expect } from "bun:test"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Database } from "@vectordevai/core/database/database"
 import { EventV2 } from "@vectordevai/core/event"
 import { SessionEvent } from "@vectordevai/core/session/event"
 import { SessionMessage } from "@vectordevai/core/session/message"
 import { SessionProjector } from "@vectordevai/core/session/projector"
+import { sql } from "drizzle-orm"
 import { DateTime, Effect, Layer } from "effect"
 import { HttpClientResponse } from "effect/unstable/http"
 import { Session as SessionNs } from "@/session/session"
@@ -19,7 +21,7 @@ import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 
 const it = testEffect(
   Layer.mergeAll(
-    LayerNode.compile(LayerNode.group([SessionNs.node, EventV2.node, SessionProjector.node])),
+    LayerNode.compile(LayerNode.group([SessionNs.node, EventV2.node, SessionProjector.node, Database.node])),
     httpApiLayer,
   ),
 )
@@ -432,6 +434,44 @@ describe("session messages endpoint", () => {
         expect((yield* post(`${url}/fork`, { messageID: last })).status).toBe(400)
         expect((yield* post(`${url}/revert`, { messageID: first })).status).toBe(400)
         expect((yield* post(`${url}/revert`, { messageID: last })).status).toBe(200)
+      }),
+    ),
+    { git: true },
+  )
+
+  // One such row made this route fail for the whole session.
+  it.instance(
+    "says in its place that a V2 message could not be read, and gives the rest",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const { db } = yield* Database.Service
+        const ids = yield* work(session.id, "five", Date.now())
+        const url = `/session/${session.id}/message`
+        const whole = yield* json<SessionV1.WithParts[]>(yield* request(url))
+        const damage = (id: string) =>
+          db.run(sql`UPDATE session_message SET data = '{"time":{"created":"yesterday"}}' WHERE id = ${id}`)
+        const text = "This message could not be read."
+
+        yield* damage(ids.edit)
+        const step = yield* json<SessionV1.WithParts[]>(yield* request(url))
+        expect([step[0], step[2]]).toEqual([whole[0], whole[2]])
+        expect(step[1]).toMatchObject({
+          info: {
+            id: ids.edit,
+            role: "assistant",
+            parentID: whole[0].info.id,
+            time: { created: whole[1].info.time.created },
+          },
+          parts: [{ type: "text", text }],
+        })
+        expect(yield* json(yield* request(`${url}/${ids.edit}`))).toEqual(step[1])
+
+        yield* damage("msg_vector_five")
+        const prompt = yield* json<SessionV1.WithParts[]>(yield* request(`${url}?limit=3`))
+        expect(prompt.map((message) => message.info.id)).toEqual(whole.map((message) => message.info.id))
+        expect(prompt[0]).toMatchObject({ info: { role: "user" }, parts: [{ type: "text", text }] })
+        expect(prompt[2]).toEqual(whole[2])
       }),
     ),
     { git: true },

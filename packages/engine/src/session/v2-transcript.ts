@@ -142,7 +142,9 @@ const entries = Effect.fnUntraced(function* (
     .pipe(Effect.orDie)
   const messages = yield* Effect.forEach(rows, (row) =>
     decode({ ...row.data, id: row.id, type: row.type }).pipe(
-      Effect.orDie,
+      // Another version of Vector may have written the row. Its place is kept, so the rest of the session still reads.
+      Effect.tapError(() => Effect.logWarning("v2 message could not be read", { sessionID: session.id, id: row.id })),
+      Effect.orElseSucceed(() => unreadable(session, row)),
       Effect.map((message) => ({ row, message })),
     ),
   )
@@ -153,7 +155,10 @@ const entries = Effect.fnUntraced(function* (
       return [{ ...position, message: assistant(session, message, parent ? turnID(parent) : MessageID.make(row.id)) }]
     }
     if (message.type !== "user" && message.type !== "compaction") return []
-    const answer = messages.slice(index + 1).find((item) => item.message.type === "assistant")?.message
+    // An answer that could not be read may name no model.
+    const answer = messages
+      .slice(index + 1)
+      .find((item) => item.message.type === "assistant" && item.message.model.id)?.message
     return [
       {
         ...position,
@@ -162,6 +167,27 @@ const entries = Effect.fnUntraced(function* (
     ]
   })
 })
+
+/** What stands in the place of a message that cannot be read. */
+function unreadable(
+  session: Session,
+  row: Pick<typeof SessionMessageTable.$inferSelect, "id" | "type" | "time_created">,
+) {
+  const text = "This message could not be read."
+  const created = DateTime.makeUnsafe(row.time_created)
+  if (row.type !== "assistant") return SessionMessage.User.make({ id: row.id, type: "user", text, time: { created } })
+  return SessionMessage.Assistant.make({
+    id: row.id,
+    type: "assistant",
+    agent: session.agent ?? "build",
+    model: {
+      id: session.model?.id ?? ModelV2.ID.make(""),
+      providerID: session.model?.providerID ?? ProviderV2.ID.make(""),
+    },
+    content: [SessionMessage.AssistantText.make({ type: "text", id: row.id, text })],
+    time: { created, completed: created },
+  })
+}
 
 /**
  * The app orders and finds messages by id as well as by time. A caller may name a prompt as it likes, such as the
