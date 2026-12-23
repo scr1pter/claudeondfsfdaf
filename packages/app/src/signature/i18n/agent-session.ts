@@ -92,6 +92,7 @@ export const agentSession = {
   "vxs.agentSession.model": "Model · {{model}}",
   "vxs.agentSession.model.next": "Model · {{model}} · a change applies from your next message",
   "vxs.agentSession.model.aria": "{{name}} model: {{model}}",
+  "vxs.agentSession.models": "This agent’s models",
   "vxs.agentSession.model.custom": "Custom model ID…",
   "vxs.agentSession.model.custom.title": "Custom model ID",
   "vxs.agentSession.model.custom.close": "Close Custom model ID",

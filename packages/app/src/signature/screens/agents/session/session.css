@@ -859,20 +859,35 @@ html[data-shell="signature"] [data-vxs-agent="opening"] [data-slot="actions"] {
   gap: 8px;
 }
 
-/* "Custom model ID…" in the model list: a hairline above it, as on the board. */
-html[data-shell="signature"] [data-option-key$="custom model"] {
-  position: relative;
-  margin-top: 9px;
+/* The model menu: the models scroll, and "Custom model ID…" stays in view under them. */
+html[data-shell="signature"] [data-vxs-agent="models"][data-vxs="menu"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-html[data-shell="signature"] [data-option-key$="custom model"]::before {
-  content: "";
-  position: absolute;
-  top: -5px;
-  right: 6px;
-  left: 6px;
-  height: 1px;
-  background: var(--vxs-hairline);
+html[data-shell="signature"] [data-vxs-agent="models"] > [role="group"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+html[data-shell="signature"] [data-vxs-agent="models"] [data-slot="list"] {
+  min-height: 0;
+  /* Half a row shows that there are more. */
+  max-height: 294px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+html[data-shell="signature"] [data-vxs-agent="models"] [data-vxs="menu-heading"] {
+  flex: none;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-agent="models"] > :not([role="group"]) {
+  flex: none;
 }
 
 html[data-shell="signature"] [data-vxs-agent="custom-model"] [data-slot="hint"] {

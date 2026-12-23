@@ -362,7 +362,9 @@ test("More options opens Run details and refreshes; the ring opens the context",
   await expect(pane(page).getByRole("region", { name: "Context" })).toContainText("about 3,200 tokens")
 })
 
-test("picks the agent's model in the app's own picker", async ({ page }) => {
+const customRow = (page: Page) => page.getByRole("menuitem", { name: "Custom model ID…" })
+
+test("picks the agent's model in the agent's own menu", async ({ page }) => {
   await open(page)
   const chip = page.locator('[data-action="external-agent-model"]')
   await expect(chip).toHaveText("Agent default")
@@ -513,9 +515,9 @@ test.describe("Custom model ID", () => {
   test("the last row takes an ID and hands it on as a listed model's", async ({ page }) => {
     await open(page)
     await chip(page).click()
-    const rows = page.getByRole("menuitemradio")
-    await expect(rows.last()).toHaveText("Custom model ID…")
-    await rows.last().click()
+    const last = page.getByRole("menu", { name: "This agent’s models" }).locator("[role^=menuitem]").last()
+    await expect(last).toHaveText("Custom model ID…")
+    await last.click()
     await expect(field(page)).toBeFocused()
     await expect(use(page)).toBeDisabled()
     await field(page).fill("  maker/model-9.1:beta ")
@@ -526,13 +528,13 @@ test.describe("Custom model ID", () => {
     // It stays in the list, above the row that asks for another.
     await chip(page).click()
     await expect(page.getByRole("menuitemradio", { name: /maker\/model-9\.1:beta/ }).first()).toBeVisible()
-    await expect(rows.last()).toHaveText("Custom model ID…")
+    await expect(last).toHaveText("Custom model ID…")
   })
 
   test("an ID the agent's command can't take is refused, by click and by key", async ({ page }) => {
     await open(page)
     await chip(page).click()
-    await page.getByRole("menuitemradio").last().click()
+    await customRow(page).click()
     for (const id of ["--dangerous", "two words", "a;b", "`x`"]) {
       await field(page).fill(id)
       await expect(dialog(page)).toContainText("starting with a letter or digit")
@@ -548,7 +550,7 @@ test.describe("Custom model ID", () => {
     await open(page)
     await chip(page).focus()
     await page.keyboard.press("Enter")
-    await expect(page.getByRole("menuitemradio").last()).toBeVisible()
+    await expect(customRow(page)).toBeVisible()
     await page.keyboard.type("custom")
     await page.keyboard.press("Enter")
     await expect(field(page)).toBeFocused()
@@ -559,7 +561,7 @@ test.describe("Custom model ID", () => {
     expect(await asked(page, "setRuntimeModel")).toEqual([])
 
     await page.keyboard.press("Enter")
-    await expect(page.getByRole("menuitemradio").last()).toBeVisible()
+    await expect(customRow(page)).toBeVisible()
     await page.keyboard.press("ArrowUp")
     await page.keyboard.press("Enter")
     await expect(field(page)).toBeFocused()
@@ -573,7 +575,7 @@ test.describe("Custom model ID", () => {
   test("the agent's default typed by its row's name is the default, never an ID", async ({ page }) => {
     await open(page, { record: { runtimeModel: "model-x" } })
     await chip(page).click()
-    await page.getByRole("menuitemradio").last().click()
+    await customRow(page).click()
     await field(page).fill("runtime-default")
     await field(page).press("Enter")
     await expect.poll(() => asked(page, "setRuntimeModel")).toEqual([[boardRecord.id, undefined]])
@@ -582,7 +584,7 @@ test.describe("Custom model ID", () => {
   test("an ID the agent refused before says so", async ({ page }) => {
     await open(page, { record: { refusedRuntimeModel: { model: "model-x", at: "2026-12-09T07:50:00.000Z" } } })
     await chip(page).click()
-    await page.getByRole("menuitemradio").last().click()
+    await customRow(page).click()
     await field(page).fill("model-x")
     await expect(dialog(page)).toContainText("refused this ID before")
     await expect(use(page)).toBeEnabled()
@@ -669,7 +671,7 @@ test("zero data retention turned on while an ID is typed takes the dialog away, 
     { route: (page) => reply(page, "/zdr", () => ({ ...retention, enabled: engine.enabled })) },
   )
   await page.locator('[data-action="external-agent-model"]').click()
-  await page.getByRole("menuitemradio").last().click()
+  await customRow(page).click()
   const dialog = page.getByRole("dialog", { name: "Custom model ID" })
   await dialog.getByRole("textbox").fill("model-x")
   engine.enabled = true

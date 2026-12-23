@@ -5,14 +5,16 @@ import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import {
   VxsMenu,
   VxsMenuContent,
+  VxsMenuHeading,
   VxsMenuItem,
+  VxsMenuRadioGroup,
+  VxsMenuRadioItem,
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createSignal, onCleanup, Show } from "solid-js"
-import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
+import { createSignal, For, onCleanup, Show } from "solid-js"
 import { registerModelPickerOpener } from "@/components/model-picker-state"
 import { pickAttachmentFiles } from "@/components/prompt-input/files"
 import { useCommand } from "@/context/command"
@@ -28,8 +30,6 @@ import { homePath, HostChip } from "../../../composer/where-chips"
 import { CustomModelDialog } from "./custom-model"
 import type { AgentRecord, InstalledAgentHost } from "./host"
 
-/** No agent takes an ID with a space (customModelError), so this row's can't be one of its models. */
-const CUSTOM_MODEL = "custom model"
 const MODEL_CHIP = '[data-action="external-agent-model"]'
 
 export function AgentComposer(props: { record: AgentRecord; host: InstalledAgentHost; name: string }) {
@@ -307,7 +307,10 @@ function RepositoryChip(props: { path: string }) {
   )
 }
 
-/** Opens the app's model picker on the agent's own models. It stays usable while a turn runs, which keeps its model. */
+/**
+ * The agent's own models, in the small menu of the board; typing jumps to a model, as in every menu. It stays usable
+ * while a turn runs, which keeps its model.
+ */
 function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; name: string }) {
   const language = useLanguage()
   const [open, setOpen] = createSignal(false)
@@ -321,21 +324,9 @@ function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; 
     set: (value) => props.host.setModel(props.record.id, value),
   })
   const [custom, setCustom] = createSignal(false)
-  // The last row asks for an ID instead. A row like the others, so the picker's search and keys reach it.
-  const state: typeof listed = {
-    ...listed,
-    list: () => {
-      const rows = listed.list()
-      return [
-        ...rows,
-        { id: CUSTOM_MODEL, name: language.t("vxs.agentSession.model.custom"), provider: rows[0]!.provider },
-      ]
-    },
-    set: (key, options) => (key?.modelID === CUSTOM_MODEL ? setCustom(true) : listed.set(key, options)),
-  }
   const closeCustom = () => {
     setCustom(false)
-    // The picker that opened the dialog is gone, so nothing hands the focus back to its chip.
+    // The menu that opened the dialog is gone, so nothing hands the focus back to its chip.
     requestAnimationFrame(() => document.querySelector<HTMLElement>(MODEL_CHIP)?.focus())
   }
   return (
@@ -349,37 +340,52 @@ function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; 
           onClose={closeCustom}
         />
       </Show>
-      <VxsTooltip
-        label={language.t(props.host.running(props.record) ? "vxs.agentSession.model.next" : "vxs.agentSession.model", {
-          model: model(),
-        })}
-        placement="top"
-      >
-        <ModelSelectorPopoverV2
-          model={state}
-          fixedCatalog
-          open={open()}
-          onOpenChange={setOpen}
-          placement="top-end"
-          triggerAs="button"
-          triggerProps={{
-            type: "button",
-            "data-component": "vxs-chip",
-            "data-kind": "blend",
-            "data-chip": "model",
-            "data-action": "external-agent-model",
-            "aria-label": language.t("vxs.agentSession.model.aria", { name: props.name, model: model() }),
-          }}
+      <VxsMenu open={open()} onOpenChange={setOpen} placement="top-end" modal={false}>
+        <VxsTooltip
+          label={language.t(props.host.running(props.record) ? "vxs.agentSession.model.next" : "vxs.agentSession.model", {
+            model: model(),
+          })}
+          placement="top"
         >
-          <span data-slot="glyph" aria-hidden="true">
-            <VxsIcon name="generic-provider" size={14} />
-          </span>
-          <span data-slot="label">{model()}</span>
-          <span data-slot="chevron" aria-hidden="true">
-            <VxsIcon name="chevron-down" size={12} />
-          </span>
-        </ModelSelectorPopoverV2>
-      </VxsTooltip>
+          <VxsMenuTrigger
+            type="button"
+            data-component="vxs-chip"
+            data-kind="blend"
+            data-chip="model"
+            data-action="external-agent-model"
+            aria-label={language.t("vxs.agentSession.model.aria", { name: props.name, model: model() })}
+          >
+            <span data-slot="glyph" aria-hidden="true">
+              <VxsIcon name="generic-provider" size={14} />
+            </span>
+            <span data-slot="label">{model()}</span>
+            <span data-slot="chevron" aria-hidden="true">
+              <VxsIcon name="chevron-down" size={12} />
+            </span>
+          </VxsMenuTrigger>
+        </VxsTooltip>
+        <VxsMenuContent
+          data-vxs-agent="models"
+          width={260}
+          label={language.t("vxs.agentSession.models")}
+          // The dialog of the last row takes the focus instead.
+          onCloseAutoFocus={(event: Event) => custom() && event.preventDefault()}
+        >
+          <VxsMenuRadioGroup
+            value={listed.current()?.id}
+            onChange={(id) => listed.set({ providerID: runtime(), modelID: id })}
+          >
+            <VxsMenuHeading>{language.t("vxs.agentSession.models")}</VxsMenuHeading>
+            <div data-slot="list" role="presentation">
+              <For each={listed.list()}>
+                {(item) => <VxsMenuRadioItem value={item.id}>{item.name}</VxsMenuRadioItem>}
+              </For>
+            </div>
+          </VxsMenuRadioGroup>
+          <VxsMenuSeparator />
+          <VxsMenuItem onSelect={() => setCustom(true)}>{language.t("vxs.agentSession.model.custom")}</VxsMenuItem>
+        </VxsMenuContent>
+      </VxsMenu>
     </>
   )
 }
