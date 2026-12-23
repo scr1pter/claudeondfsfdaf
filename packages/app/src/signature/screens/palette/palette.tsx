@@ -3,13 +3,26 @@
 import { Dialog } from "@kobalte/core/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsKbd } from "@vectordevai/ui/signature/recipes/kbd"
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+  Switch,
+  type JSX,
+} from "solid-js"
 import { useCommand } from "@/context/command"
 import { composerActions } from "../../commands/composer-actions"
 import type { IconName } from "../../commands/slash-catalogue"
 import type { PaletteArtifact } from "../../data/artifacts"
 import { useFrameContext } from "../../frame/frame-context"
-import { useSettingsAvailable } from "../../settings/nav"
+import { refreshSettingsFacts } from "../../settings/facts"
 import { CloudGlyph } from "../../sidebar/glyphs"
 import { StateGlyph } from "../../sidebar/tree/glyphs"
 import { rowAge } from "../../sidebar/tree/model"
@@ -49,10 +62,8 @@ const Drawing = (props: { name: keyof typeof DRAWINGS; size: number }) => (
 
 const optionID = (row: PaletteRow) => `vxs-palette-${row.id}`
 
-function Source(props: {
-  onReady(tree: ReturnType<typeof useTree>, available: ReturnType<typeof useSettingsAvailable>): void
-}) {
-  props.onReady(useTree(), useSettingsAvailable())
+function Source(props: { onReady(tree: ReturnType<typeof useTree>): void }) {
+  props.onReady(useTree())
   return null
 }
 
@@ -64,8 +75,9 @@ export function Palette(props: { close(): void }) {
   // From the first word on, so clearing the field does not ask again.
   const typed = createMemo((before: boolean) => before || (query().trim() !== "" && scope() === "all"), false)
   const [tree, setTree] = createSignal<ReturnType<typeof useTree>>()
-  const [available, setAvailable] = createSignal<ReturnType<typeof useSettingsAvailable>>()
-  const palette = usePalette({ query, scope, typed, tree, available })
+  const palette = usePalette({ query, scope, typed, tree })
+  // A plan can change on the website: which Settings pages there are is read again each time this opens.
+  refreshSettingsFacts()
   const rows = createMemo(() => palette.groups().flatMap((group) => group.rows()))
   const [picked, setPicked] = createSignal<string>()
   // Files and sessions arrive after the commands: the row the person moved to stays selected.
@@ -174,12 +186,7 @@ export function Palette(props: { close(): void }) {
     <Dialog open onOpenChange={(next) => !next && props.close()}>
       {/* Behind boundaries of their own: what they still wait for would hold the palette's own effects back. */}
       <Suspense>
-        <Source
-          onReady={(tree, available) => {
-            setTree(tree)
-            setAvailable(() => available)
-          }}
-        />
+        <Source onReady={setTree} />
       </Suspense>
       <Show when={typed()}>
         <Suspense>

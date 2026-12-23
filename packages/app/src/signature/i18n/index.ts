@@ -14,6 +14,8 @@ import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
 import { settings } from "./settings"
+import { settingsPermissions } from "./settings-permissions"
+import { settingsZdr } from "./settings-zdr"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
@@ -50,6 +52,8 @@ export const signature = {
   ...walkthrough,
   ...models,
   ...settings,
+  ...settingsPermissions,
+  ...settingsZdr,
   ...settingsGeneral,
   ...browser,
   ...settingsAccount,
