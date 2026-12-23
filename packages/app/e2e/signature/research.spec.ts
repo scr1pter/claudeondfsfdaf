@@ -1,0 +1,262 @@
+// Deep research in the Signature shell (U33): the plan above the message box, the chat's rows, the Sources pane and the
+// report. The engine's shapes are the ones recorded in e2e/regression/deep-research.spec.ts, and what the engine is
+// sent is compared word for word, because it reads the plan's answer as text.
+// Run: bunx playwright test e2e/signature/research.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, {
+  PLAN_REQUEST,
+  QUESTION,
+  RUN_ID,
+  researcherID,
+  type ResearchOptions,
+} from "../tools/signature-scenarios/research"
+import { seedSignature } from "./flag"
+
+type Sent = { path: string; body: unknown }
+
+async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }) {
+  const setup = scenario(options)
+  const sent: Sent[] = []
+  await page.setViewportSize(size)
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(/\/(?:question\/[^/]+\/reply|session\/[^/]+\/(?:abort|prompt_async)|memory\/research\/)/, (route) => {
+    const request = route.request()
+    if (request.method() === "GET" || request.method() === "OPTIONS") return route.fallback()
+    const text = request.postData()
+    sent.push({ path: `${request.method()} ${new URL(request.url()).pathname}`, body: text ? JSON.parse(text) : undefined })
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: "true",
+    })
+  })
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  return sent
+}
+
+const plan = (page: Page) => page.getByRole("region", { name: "Research plan" })
+const sources = (page: Page) => page.locator('[data-vxs-research="sources"]')
+const card = (page: Page) => page.locator('[data-vxs-research="report-card"]')
+const box = (page: Page) => page.locator('[data-component="prompt-input"]')
+const reply = (text: string) => [
+  { path: `POST /question/${PLAN_REQUEST}/reply`, body: { answers: [[text]] } },
+]
+
+async function openSources(page: Page) {
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator('[data-vxs-panels-menu] [role="menuitemradio"]', { hasText: "Sources" }).click()
+  await expect(sources(page).getByRole("listitem").first()).toBeVisible()
+}
+
+test.describe("the plan", () => {
+  test("Start on an unchanged plan sends the word Start and nothing else", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await expect(plan(page).getByLabel("Question", { exact: true })).toHaveValue(QUESTION)
+    // The card says it, so neither a tool row nor "Thinking" says it again.
+    await expect(page.locator('[data-timeline-row="Thinking"]')).toBeHidden()
+    await expect(page.locator('[data-vxs-research="row"]')).toHaveCount(0)
+    await plan(page).getByRole("button", { name: "Start research" }).click()
+    await expect.poll(() => sent).toEqual(reply("Start"))
+  })
+
+  test("a changed plan sends only what changed", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await plan(page).getByLabel("Sub-question 2").fill("What do they compare?")
+    await plan(page).getByRole("button", { name: "Remove github.com" }).click()
+    await plan(page).getByLabel("Add a site to sites to prefer").fill("https://arxiv.org/list")
+    await page.keyboard.press("Enter")
+    await expect(plan(page).getByRole("button", { name: "Remove arxiv.org" })).toBeVisible()
+    await plan(page).getByRole("button", { name: "Start research" }).click()
+    await expect.poll(() => sent.length).toBe(1)
+    const text = (sent[0]!.body as { answers: string[][] }).answers[0]![0]!
+    expect(JSON.parse(text.slice(text.indexOf("{")))).toEqual({
+      action: "start",
+      plan: {
+        subquestions: ["Which limits confuse people most?", "What do they compare?", "What do they ask after buying?"],
+        prefer_domains: ["vectordev.ai", "arxiv.org"],
+      },
+    })
+  })
+
+  test("a plan without a question cannot start, and says why", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await plan(page).getByLabel("Question", { exact: true }).fill(" ")
+    await expect(plan(page).getByRole("button", { name: "Start research" })).toBeDisabled()
+    await expect(plan(page).getByRole("status")).not.toBeEmpty()
+    expect(sent).toEqual([])
+  })
+
+  test("Reply to the plan takes the keyboard and sends plain words", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await plan(page).getByRole("button", { name: "Reply to the plan" }).click()
+    const field = plan(page).getByRole("textbox", { name: "Reply to the plan" })
+    await expect(field).toBeFocused()
+    await page.keyboard.type("Look at refunds too")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent).toEqual(reply("Look at refunds too"))
+  })
+
+  test("a message typed in the box is the plan's reply", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await expect(plan(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Skip the third part")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent).toEqual(reply("Skip the third part"))
+    await expect(box(page)).toHaveText("")
+  })
+
+  test("a message with a file waits its turn and does not answer the plan", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await expect(plan(page)).toBeVisible()
+    await page.locator('input[type="file"]').first().setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Ask about refunds."),
+    })
+    await box(page).click()
+    await page.keyboard.type("Use this file")
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("Use this file").first()).toBeVisible()
+    await expect(box(page)).toHaveText("")
+    await expect(plan(page)).toBeVisible()
+    expect(sent).toEqual([])
+  })
+
+  test("Stop closes the plan and leaves the turn to end by itself", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await expect(plan(page)).toBeVisible()
+    await page.locator('[data-action="prompt-submit"]').click()
+    await expect.poll(() => sent).toEqual(reply("Cancel"))
+  })
+
+  test("a closed plan says nothing was searched", async ({ page }) => {
+    await open(page, { phase: "plan", answer: "cancel" })
+    await expect(page.getByText("Research plan closed. Nothing was searched.")).toBeVisible()
+    await expect(plan(page)).toHaveCount(0)
+  })
+})
+
+test.describe("the run", () => {
+  test("the chat has a lane for each researcher and a judge that waits", async ({ page }) => {
+    await open(page, { phase: "running" })
+    const rows = page.locator('[data-vxs-research="row"]')
+    await expect(rows).toHaveCount(5)
+    await expect(rows.nth(0)).toContainText("Started · Deep · 3 sub-questions")
+    await expect(rows.nth(1)).toContainText("Reading github.com · Which limits confuse people most?")
+    await expect(rows.nth(3)).toContainText("Searching · What do they ask after buying?")
+    await expect(rows.nth(4)).toContainText("Checks the notes when the researchers finish")
+  })
+
+  test("Stop researcher ends that researcher only, and its chip stays and says so", async ({ page }) => {
+    const sent = await open(page, { phase: "running" })
+    await openSources(page)
+    const chips = sources(page).getByRole("group", { name: "Choose a research browser" }).getByRole("button")
+    await expect(chips).toHaveCount(3)
+    await chips.nth(1).click()
+    await expect(sources(page).getByRole("img", { name: "What Researcher 2 sees on vectordev.ai" })).toBeVisible()
+    await sources(page).getByRole("button", { name: "Stop researcher" }).click()
+    await expect.poll(() => sent.map((item) => item.path)).toEqual([`POST /session/${researcherID(2)}/abort`])
+    await expect(chips).toHaveCount(3)
+    await expect(chips.nth(1)).toContainText("Researcher 2 · stopped")
+    await expect(chips.nth(1)).toHaveAttribute("aria-pressed", "true")
+    await expect(sources(page).getByText("Researcher 2 stopped")).toBeVisible()
+    await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toBeDisabled()
+    // The others can still be watched and stopped.
+    await chips.nth(0).click()
+    await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toBeEnabled()
+  })
+
+  test("a source opens to its notes, and a page still being read does not open", async ({ page }) => {
+    await open(page, { phase: "running" })
+    await openSources(page)
+    const first = sources(page).getByRole("listitem").first()
+    const button = first.getByRole("button", { name: /^Does unused Codium carry over/ })
+    await button.click()
+    await expect(button).toHaveAttribute("aria-expanded", "true")
+    await expect(first.getByRole("list", { name: "Notes" }).getByRole("listitem")).toHaveCount(2)
+    const pending = sources(page).locator('[data-slot="entry"] > button[aria-disabled="true"]')
+    await expect(pending).toHaveCount(2)
+    await pending.first().click({ force: true })
+    await expect(pending.first()).not.toHaveAttribute("aria-expanded")
+  })
+
+  test("a run that was stopped says so in the chat and in the pane", async ({ page }) => {
+    await open(page, { phase: "running", stopped: true })
+    await expect(page.locator('[data-vxs-research="row"]').last()).toContainText("Stopped with the run")
+    await openSources(page)
+    await expect(sources(page).getByText("9 searches so far")).toHaveCount(0)
+    await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toHaveCount(0)
+  })
+
+  test("someone the repository does not belong to sees no sources", async ({ page }) => {
+    await open(page, { phase: "running", guest: true })
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.locator('[data-vxs-panels-menu] [role="menuitemradio"]', { hasText: "Sources" }).click()
+    await expect(sources(page).getByText("Sources are visible to the repository owner.")).toBeVisible()
+    await expect(sources(page).getByRole("listitem")).toHaveCount(0)
+  })
+
+  test("a page's title is text, never markup", async ({ page }) => {
+    const title = '<img src=x onerror="window.__ran=1"> title'
+    await open(page, { phase: "running", sourceTitle: title })
+    await openSources(page)
+    await expect(sources(page).getByText(title)).toBeVisible()
+    expect(await page.evaluate(() => "__ran" in window)).toBe(false)
+  })
+})
+
+test.describe("the report", () => {
+  test("Open shows the report beside the chat, and a citation opens its source", async ({ page }) => {
+    await open(page, { phase: "report" })
+    await expect(card(page)).toContainText("What people ask about Codium")
+    await expect(card(page)).toContainText("12 sources")
+    await card(page).getByRole("button", { name: "Open the report" }).click()
+    const article = page.getByRole("article", { name: "What people ask about Codium" })
+    await expect(article.getByRole("heading", { name: /Which limits confuse people most/ })).toContainText("High")
+    await expect(article.getByText("Confidence:").filter({ visible: true })).toHaveCount(0)
+    await expect(article.locator("ol > li")).toHaveCount(12)
+    const cite = article.getByRole("button", { name: "Citation 11: Plan limits, explained" })
+    await cite.focus()
+    await page.keyboard.press("Enter")
+    await expect(article).toHaveCount(0)
+    const row = sources(page).getByRole("button", { name: /^Plan limits, explained/ })
+    await expect(row).toHaveAttribute("aria-expanded", "true")
+    await expect(row).toBeFocused()
+  })
+
+  test("the researchers fold into one line that opens to them", async ({ page }) => {
+    await open(page, { phase: "report" })
+    const line = page.getByRole("button", { name: /3 researchers read 12 sources · a judge checked the notes/ })
+    await expect(line).toHaveAttribute("aria-expanded", "false")
+    await line.click()
+    await expect(line).toHaveAttribute("aria-expanded", "true")
+    await expect(page.locator('[data-vxs-research="rows"] [data-slot="lanes"] > *')).toHaveCount(3)
+  })
+
+  test("Forget asks first, and Keep it sends nothing", async ({ page }) => {
+    const sent = await open(page, { phase: "report" })
+    await card(page).getByRole("button", { name: "Forget" }).click()
+    await expect(card(page).getByText("Forget the report, its sources and notes?")).toBeVisible()
+    await expect(card(page).getByRole("button", { name: "Keep it" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(card(page).getByText("Forget the report, its sources and notes?")).toHaveCount(0)
+    expect(sent).toEqual([])
+    await card(page).getByRole("button", { name: "Forget" }).click()
+    await card(page).getByRole("button", { name: "Forget" }).click()
+    await expect.poll(() => sent.map((item) => item.path)).toEqual([`DELETE /memory/research/${RUN_ID}`])
+  })
+
+  test("with no room beside the chat the report opens inside its card", async ({ page }) => {
+    await open(page, { phase: "report" }, { width: 700, height: 900 })
+    await card(page).getByRole("button", { name: "Open the report" }).click()
+    await expect(card(page).getByRole("article")).toBeVisible()
+    await card(page).getByRole("button", { name: "Close the report" }).click()
+    await expect(card(page).getByRole("article")).toHaveCount(0)
+  })
+})

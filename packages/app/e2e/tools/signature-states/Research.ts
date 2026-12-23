@@ -37,7 +37,7 @@ const states: BoardStates = {
         actions: [
           { do: "click", selector: '[data-vxs-tool="panels"]' },
           { do: "click", selector: '[data-vxs-panels-menu] [role="menuitemradio"]:has-text("Sources")' },
-          { do: "wait", selector: '[data-vxs-research="sources"] [data-slot="research-source"]' },
+          { do: "wait", selector: '[data-vxs-research="sources"] [data-slot="entry"]' },
         ],
         masks: [{ x: 878, y: 192, width: 629, height: 278, note: "the page in a research browser" }],
       },

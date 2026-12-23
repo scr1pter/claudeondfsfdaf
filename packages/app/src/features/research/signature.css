@@ -193,7 +193,8 @@ html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="pair"] > [da
 }
 
 html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="pair"] > [data-narrow] {
-  flex: 0 0 196px;
+  /* The board asks for 196 px, and its field is never drawn narrower than this. */
+  flex: 0 0 224px;
 }
 
 html[data-shell="signature"] [data-vxs-research="plan"] [data-slot="sites"] {
@@ -610,16 +611,16 @@ html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="message"]
   align-self: stretch;
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="research-source"] {
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] {
   border-radius: 7px;
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="research-source"][data-open] {
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"][data-open] {
   background: var(--vxs-row-selected);
   box-shadow: var(--vxs-row-selected-shadow);
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="research-source"] > button {
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] > button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -634,11 +635,11 @@ html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="research-
   text-align: left;
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="research-source"]:not([data-open]) > button:not([aria-disabled]):hover {
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"]:not([data-open]) > button:not([aria-disabled]):hover {
   background: var(--vxs-row-hover);
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="research-source"] > button > [data-slot="glyph"] {
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] > button > [data-slot="glyph"] {
   display: grid;
   place-items: center;
   flex: none;
@@ -698,7 +699,7 @@ html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="orbit"] {
   color: var(--vxs-running);
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="research-source"] ul {
+html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] ul {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -779,6 +780,7 @@ html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="expan
 
 html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="actions"] {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 12px;
@@ -800,10 +802,7 @@ html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="expor
 }
 
 html[data-shell="signature"] [data-vxs-research="report-card"] [data-slot="ask"] {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Read in full before anything is deleted: a narrow card gives the question its own line. */
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }

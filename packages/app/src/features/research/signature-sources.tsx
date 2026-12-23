@@ -1,7 +1,7 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js"
-import { createStore } from "solid-js/store"
+import { For, Show, createComputed, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
@@ -41,22 +41,30 @@ export function SignatureSources(props: ResearchSourcesProps) {
   }
   const working = () => status() === "running"
   const live = () => lanes().filter((lane) => lane.state === "reading" || lane.state === "searching" || lane.state === "queued")
-  const rows = createMemo(() => {
-    const ended = status() === "done"
-    return sourceRows({
-      sources: detail()?.sources ?? [],
-      notes: detail()?.notes ?? [],
-      pending: ended ? [] : research.pending(),
-      stopped: !working(),
-      titles: searchTitles([...research.parts()]),
-    })
-  })
+  // Reconciled by source, so a row keeps its place and the keyboard while the run saves more of them.
+  const [list, setList] = createStore<{ rows: SourceRow[] }>({ rows: [] })
+  createComputed(() =>
+    setList(
+      "rows",
+      reconcile(
+        sourceRows({
+          sources: detail()?.sources ?? [],
+          notes: detail()?.notes ?? [],
+          pending: status() === "done" ? [] : research.pending(),
+          stopped: !working(),
+          titles: searchTitles([...research.parts()]),
+        }),
+        { key: "id" },
+      ),
+    ),
+  )
+  const rows = () => list.rows
   const viewed = createMemo(() => {
     const current = viewing()
     const source = detail()?.sources.find((item) => item.id === current?.source)
     return current && source ? { source, note: current.note } : undefined
   })
-  const list = createUniqueId()
+  const heading = createUniqueId()
   let root: HTMLDivElement | undefined
 
   // A citation, a research row or the report's card asked for something here.
@@ -168,13 +176,13 @@ export function SignatureSources(props: ResearchSourcesProps) {
                           </div>
                         </Show>
                         <div data-slot="bar">
-                          <h3 id={list}>{language.t("vxs.research.pane.sources")}</h3>
+                          <h3 id={heading}>{language.t("vxs.research.pane.sources")}</h3>
                           <span data-slot="meta">{rows().length}</span>
                           <span data-slot="space" />
                           <span data-slot="meta">{searches()}</span>
                         </div>
                         <Show when={rows().length > 0} fallback={<Message>{language.t("vxs.research.pane.empty")}</Message>}>
-                          <div data-slot="list" role="list" aria-labelledby={list}>
+                          <div data-slot="list" role="list" aria-labelledby={heading}>
                             <For each={rows()}>
                               {(row) => (
                                 <Source
@@ -237,6 +245,8 @@ function Message(props: { children: JSX.Element }) {
   )
 }
 
+type SeenChip = { id: string; runID: string; chip: BrowserChip; stopped: boolean }
+
 /** The toolbar with Stop, and the browsers of the run: a chip for each and the picture of the one picked. */
 function Browsers(props: {
   title: string
@@ -253,22 +263,22 @@ function Browsers(props: {
     { steady: true },
   )
   // Every browser seen in this run while the pane is open, so one that was stopped keeps its place and says so.
-  const [seen, setSeen] = createStore<{ run: string; chips: { chip: BrowserChip; stopped: boolean }[] }>({
-    run: "",
-    chips: [],
-  })
+  const [seen, setSeen] = createStore<{ chips: SeenChip[] }>({ chips: [] })
   const [picked, setPicked] = createSignal<string>()
   const working = () => props.status === "running"
   const halted = () => props.status === "stopped" || props.status === "failed"
-  createEffect(() => {
-    const now = browsers.chips()
-    if (seen.run !== props.runID) setSeen({ run: props.runID, chips: [] })
-    const known = seen.chips
-      .map((item) => ({ ...item, chip: now.find((chip) => chip.id === item.chip.id) ?? item.chip }))
-      .filter((item) => item.stopped || halted() || now.some((chip) => chip.id === item.chip.id))
-    const added = now.filter((chip) => !known.some((item) => item.chip.id === chip.id))
-    setSeen("chips", [...known, ...added.map((chip) => ({ chip, stopped: false }))])
-  })
+  createEffect(
+    on([browsers.chips, () => props.runID, halted], ([now, runID, ended]) => {
+      const known = seen.chips
+        .filter((item) => item.runID === runID)
+        .map((item) => ({ ...item, chip: now.find((chip) => chip.id === item.id) ?? item.chip }))
+        .filter((item) => item.stopped || ended || now.some((chip) => chip.id === item.id))
+      const added = now
+        .filter((chip) => !known.some((item) => item.id === chip.id))
+        .map((chip) => ({ id: chip.id, runID, chip, stopped: false }))
+      setSeen("chips", reconcile([...known, ...added], { key: "id" }))
+    }),
+  )
   const shown = () => (working() || halted() ? seen.chips : [])
   const isStopped = (item: { stopped: boolean }) => item.stopped || halted()
   const current = createMemo(() => shown().find((item) => item.chip.id === picked()) ?? shown()[0])
@@ -282,7 +292,7 @@ function Browsers(props: {
     if (!item || isStopped(item)) return
     const id = item.chip.id
     // Its place is kept before the browser goes, or its chip would leave with it.
-    const mark = (stopped: boolean) => setSeen("chips", (entry) => entry.chip.id === id, "stopped", stopped)
+    const mark = (stopped: boolean) => setSeen("chips", (entry) => entry.id === id, "stopped", stopped)
     mark(true)
     if (await browsers.stop(item.chip)) return
     mark(false)
@@ -421,7 +431,7 @@ function Source(props: {
   return (
     <div
       role="listitem"
-      data-slot="research-source"
+      data-slot="entry"
       data-source={props.row.id}
       data-open={props.open && saved() ? "" : undefined}
     >
