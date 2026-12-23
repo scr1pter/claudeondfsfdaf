@@ -3,9 +3,8 @@
 Read with [shared.md](shared.md) (panes, permissions, file order) and `specs/4-places.md` 1.3 (sizes, colours, spacing). Paths are repo-relative; `app/`, `engine/`, `core/`, `schema/`, `desktop/` mean `packages/<name>/src/`. Tests under `test/` sit beside `src/`. NEW files do not exist yet.
 
 - **Claim** U45. It waits for nothing.
-- **Also in U45 (owner, Dec 23):** the sidebar row the boards call "On-call" becomes "Artifacts" and opens `/place/artifacts`, a full screen built from this pane's own parts: everything Vector made in every open project, grouped by project and session, with a chip to pick one project. A wide stage shows the list beside the preview. No scope "This session" there.
-- **All of U45 ships.** The order below is only the order.
 - **By Dec 28:** U45.1, U45.2, U45.3, U45.7, then U45.4. **After, if late:** U45.4 first, U45.5, U45.6.
+- **In the sidebar:** Artifacts is the fourth row, where the boards draw On-call (owner, Dec 23). See "Decided" in [PLAN.md](../../PLAN.md).
 - **Board lines:** in `canvas/Artifacts.dc.html`: pane from 490, type menu 555, actions menu 632, rows 1080 to 1086. The report's own toolbar: `canvas/Research.dc.html` 810 to 833.
 - **Check:** `bun e2e/tools/signature-run.ts Artifacts --state view=list --region 865,87,655,813 --url ... --out ...`.
 
