@@ -362,3 +362,89 @@ describe("High contrast mode", () => {
     expect(read("--settings-faint", elements.settings)).toBe("rgba(205, 193, 213, 0.39)")
   })
 })
+
+// The Signature shell has tokens of its own (ui signature/tokens.css). High contrast raises them the same way, and so
+// does an operating system that asks for more contrast.
+describe("High contrast mode in the Signature shell", () => {
+  const tokens = path.join(SOURCE, "../../ui/src/signature/tokens.css")
+  const TEXT = ["--vxs-text", "--vxs-text-row", "--vxs-text-2", "--vxs-text-3"]
+  const LINES = [
+    "--vxs-edge",
+    "--vxs-hairline",
+    "--vxs-hairline-strong",
+    "--vxs-raised-border",
+    "--vxs-live-border",
+    "--vxs-chip-border",
+    "--vxs-active-border",
+    "--vxs-connector",
+  ]
+  const SURFACES = [
+    "--vxs-main",
+    "--vxs-sidebar",
+    "--vxs-raised",
+    "--vxs-menu",
+    "--vxs-tooltip-bg",
+    "--vxs-code",
+    "--vxs-terminal",
+    "--vxs-viewport",
+  ]
+
+  beforeEach(async () => {
+    const style = document.createElement("style")
+    style.dataset.highContrastTest = ""
+    style.textContent = await Bun.file(tokens).text()
+    document.head.append(style)
+    document.documentElement.dataset.shell = "signature"
+  })
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-shell")
+  })
+
+  const failures = (ratio: number, names: string[], under: string[]) =>
+    under.flatMap((surface) =>
+      names.flatMap((name) => (contrast(read(name), surface) >= ratio ? [] : [`${name} on ${surface}`])),
+    )
+  const hex = (channels: number[]) => `rgb(${channels.join(", ")})`
+
+  test("raises text to at least 7:1, lines to 3:1 and focus to 4.5:1", () => {
+    document.documentElement.dataset.vectorHighContrast = "true"
+    const solid = SURFACES.map((name) => read(name))
+    expect(failures(7, TEXT, solid)).toEqual([])
+    expect(failures(3, LINES, solid)).toEqual([])
+    expect(failures(4.5, ["--vxs-focus"], solid)).toEqual([])
+    // A selected row lies on the surface under it.
+    const selected = ["--vxs-main", "--vxs-sidebar"].map((name) => hex(over(read("--vxs-row-selected"), read(name))))
+    expect(failures(7, TEXT, selected)).toEqual([])
+    // Nothing shows through the sidebar that text would have to stand out from.
+    expect(read("--vxs-sidebar-fill")).toBe(read("--vxs-sidebar"))
+  })
+
+  test("keeps the order of the text steps", () => {
+    document.documentElement.dataset.vectorHighContrast = "true"
+    const steps = [...TEXT, "--vxs-text-disabled"].map((name) => contrast(read(name), read("--vxs-main")))
+    expect(steps).toEqual(steps.toSorted((a, b) => b - a))
+    expect(new Set(steps).size).toBe(steps.length)
+  })
+
+  test("a system that asks for more contrast gets the same values", async () => {
+    const css = (await Bun.file(tokens).text()).replace(/\/\*[\s\S]*?\*\//g, "")
+    const values = (pattern: RegExp) =>
+      [...(pattern.exec(css)?.[1] ?? "").matchAll(/(--vxs-[\w-]+):\s*([^;]+);/g)].map(
+        (match) => `${match[1]}: ${match[2].replace(/\s+/g, " ")}`,
+      )
+    const setting = values(/html\[data-shell="signature"\]\[data-vector-high-contrast="true"\]\s*\{([^}]*)\}/)
+    expect(setting.length).toBeGreaterThan(TEXT.length + LINES.length)
+    expect(values(/@media \(prefers-contrast: more\)\s*\{\s*html\[data-shell="signature"\]\s*\{([^}]*)\}/)).toEqual(
+      setting,
+    )
+  })
+
+  test("turned off, it leaves the boards' colours as they are", () => {
+    const names = [...TEXT, ...LINES, ...SURFACES, "--vxs-row-selected", "--vxs-focus"]
+    const before = names.map((name) => read(name))
+    document.documentElement.dataset.vectorHighContrast = "false"
+    expect(names.map((name) => read(name))).toEqual(before)
+    expect(read("--vxs-text-3")).toBe("#95929c")
+    expect(read("--vxs-hairline")).toBe("rgba(255, 255, 255, 0.07)")
+  })
+})

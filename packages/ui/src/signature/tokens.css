@@ -130,3 +130,59 @@ html[data-shell="signature"][data-vxs-glass="off"] {
   --vxs-sidebar-fill: #201f24;
   --vxs-sidebar-blur: none;
 }
+
+/* Settings > Accessibility > High contrast mode (context/settings.tsx stamps the attribute), and an operating system
+ * that asks for more contrast. The values of specs/1-concept.md 8.3, raised to what high-contrast.test.ts asks: text at
+ * least 7:1 and lines at least 3:1. Surfaces stay as they are but for the sidebar, which turns solid, and the selected
+ * row. Status and diff colours keep their value, as in today's design. Both blocks hold the same values. */
+html[data-shell="signature"][data-vector-high-contrast="true"] {
+  --vxs-sidebar-tint-vibrancy: #201f24;
+  --vxs-sidebar-tint-mica: #201f24;
+  --vxs-sidebar-fill: #201f24;
+  --vxs-sidebar-blur: none;
+  --vxs-edge: rgba(255, 255, 255, 0.46);
+  --vxs-hairline: rgba(255, 255, 255, 0.46);
+  --vxs-hairline-strong: rgba(255, 255, 255, 0.62);
+  --vxs-raised-border: rgba(255, 255, 255, 0.46);
+  --vxs-live-border: rgba(255, 255, 255, 0.46);
+  --vxs-chip-border: rgba(255, 255, 255, 0.46);
+  --vxs-active-border: rgba(182, 159, 247, 0.8);
+  --vxs-connector: rgba(255, 255, 255, 0.46);
+  --vxs-row-selected: rgba(255, 255, 255, 0.14);
+  --vxs-row-selected-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.46);
+  --vxs-text: #ffffff;
+  --vxs-text-row: #ecebef;
+  --vxs-text-2: #e4e2e9;
+  --vxs-text-3: #d5d3da;
+  --vxs-text-disabled: #a19fa8;
+  --vxs-icon: #e4e2e9;
+  --vxs-icon-quiet: rgba(255, 255, 255, 0.62);
+  --vxs-badge-text: #e4e2e9;
+}
+
+@media (prefers-contrast: more) {
+  html[data-shell="signature"] {
+    --vxs-sidebar-tint-vibrancy: #201f24;
+    --vxs-sidebar-tint-mica: #201f24;
+    --vxs-sidebar-fill: #201f24;
+    --vxs-sidebar-blur: none;
+    --vxs-edge: rgba(255, 255, 255, 0.46);
+    --vxs-hairline: rgba(255, 255, 255, 0.46);
+    --vxs-hairline-strong: rgba(255, 255, 255, 0.62);
+    --vxs-raised-border: rgba(255, 255, 255, 0.46);
+    --vxs-live-border: rgba(255, 255, 255, 0.46);
+    --vxs-chip-border: rgba(255, 255, 255, 0.46);
+    --vxs-active-border: rgba(182, 159, 247, 0.8);
+    --vxs-connector: rgba(255, 255, 255, 0.46);
+    --vxs-row-selected: rgba(255, 255, 255, 0.14);
+    --vxs-row-selected-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.46);
+    --vxs-text: #ffffff;
+    --vxs-text-row: #ecebef;
+    --vxs-text-2: #e4e2e9;
+    --vxs-text-3: #d5d3da;
+    --vxs-text-disabled: #a19fa8;
+    --vxs-icon: #e4e2e9;
+    --vxs-icon-quiet: rgba(255, 255, 255, 0.62);
+    --vxs-badge-text: #e4e2e9;
+  }
+}
