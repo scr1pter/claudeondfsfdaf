@@ -14,6 +14,8 @@ export const RULE: PermissionV1.Rule = { permission: PERMISSION, pattern: "*", a
 
 const PLANNING =
   "This conversation is planning. Approve or discard the plan, or go on with it in the app, before you send a message here. Nothing was sent."
+const MODE =
+  "This conversation is still in Plan mode. Send a message in another mode in the app before you send one here. Nothing was sent."
 const HELPER =
   "This helper reads for a conversation that is planning, so it cannot be continued here. Continue it through that conversation. Nothing was sent."
 
@@ -80,6 +82,6 @@ export const refusal = Effect.fn("PlanHold.refusal")(function* (
       parts: (owned.get(message.id) ?? []).map((part) => part.data),
     })),
   )
-    ? PLANNING
+    ? MODE
     : undefined
 })

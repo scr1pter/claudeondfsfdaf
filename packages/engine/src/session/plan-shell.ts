@@ -7,7 +7,10 @@ import type { InstanceContext } from "@/project/instance-context"
 
 // Apart from PlanGuard, whose imports lead back to the shell tool.
 
-/** ctx.extra flag for a call made while planning: a helper is held to reading, and a command runs `hardened`. */
+/**
+ * ctx.extra flag for a call made while planning: a helper is held to reading, a command runs `hardened`,
+ * and reading a file starts no language server.
+ */
 export const EXTRA = "vector.planning"
 
 const READ_ONLY_SHELL =
@@ -34,6 +37,9 @@ export function refusal(args: Record<string, unknown>, instance: InstanceContext
 function reads(words: readonly string[]) {
   if (words[0] === "ls") return true
   if (words[0] === "pwd") return words.length === 1
+  // A verbose status prints a diff, and has no option that leaves textconv out.
+  if (words[0] === "git" && words[1] === "status" && words.slice(2).some((word) => /^(--v|-[a-z]*v)/i.test(word)))
+    return false
   if (words[0] === "git")
     return ["diff", "status", "show", "log"].includes(words[1] ?? "") && !words.slice(2).some(writes)
   if (words[0] !== "gh" || words[1] !== "pr" || !["view", "diff"].includes(words[2] ?? "")) return false

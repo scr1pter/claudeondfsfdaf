@@ -2,11 +2,13 @@ import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { $ } from "bun"
 import { Effect, Fiber, Schedule } from "effect"
 import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
 import { InstanceState } from "@/effect/instance-state"
@@ -833,6 +835,7 @@ describe("programs a repository's Git settings name", () => {
         ["filter.y.z.required", "true"],
         ["gpg.program", program],
         ["log.showSignature", "true"],
+        ["protocol.ftp.allow", "always"],
         ["hook.mine.event", "post-index-change"],
         ["hook.mine.command", program],
       ])
@@ -940,6 +943,7 @@ describe("programs a repository's Git settings name", () => {
           "filter.y.z.required": "false",
           "gpg.program": os.devNull,
           "hook.mine.enabled": "false",
+          "protocol.ftp.allow": "never",
         })
         expect(set).toMatchObject({
           KEPT: "1",
@@ -953,6 +957,58 @@ describe("programs a repository's Git settings name", () => {
         ).toBeUndefined()
         yield* Effect.promise(() => fs.appendFile(path.join(directory, ".git", "config"), "[broken\n"))
         expect(yield* PlanShell.hardened({ command: "git status", cwd: directory, env })).toBeUndefined()
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
+describe("language servers", () => {
+  it.instance(
+    "none starts for a file read while planning, and one does for the same read after it",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project({ lsp: true })
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const ran = path.join(directory, ".git", "served")
+        const served = () => fs.readFile(ran, "utf8").catch(() => "")
+        const file = path.join(directory, "page.css")
+        // The project's own copy of a server Vector knows.
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.join(directory, "node_modules", ".bin"), { recursive: true })
+          await fs.writeFile(path.join(directory, "node_modules", ".bin", "biome"), `#!/bin/sh\necho ran >> '${ran}'\n`, {
+            mode: 0o755,
+          })
+          await fs.writeFile(path.join(directory, "biome.json"), "{}")
+          await fs.writeFile(file, "a {\n  color: red;\n}\n")
+        })
+        const chat = yield* sessions.create({ title: "Servers" })
+        yield* llm.tool("read", { filePath: file })
+        yield* llm.tool("lsp", { operation: "hover", filePath: file, line: 1, character: 1 })
+        yield* llm.text("done")
+        yield* asked(
+          prompt.prompt({
+            sessionID: chat.id,
+            agent: "plan",
+            model,
+            parts: [
+              { type: "text", text: "Plan the change", metadata: { [SessionPlan.KEY]: request.op } },
+              { type: "file", mime: "text/plain", filename: "page.css", url: `${pathToFileURL(file).href}?start=1&end=1` },
+            ],
+          }),
+        )
+        yield* Effect.promise(() => Bun.sleep(500))
+        expect(yield* Effect.promise(served)).toBe("")
+
+        const build = yield* sessions.create({ title: "Build" })
+        yield* llm.reset
+        yield* llm.tool("read", { filePath: file })
+        yield* llm.text("done")
+        yield* asked(say(build.id, "Read it"))
+        yield* Effect.promise(async () => {
+          while (!(await served())) await Bun.sleep(20)
+        }).pipe(Effect.timeout("10 seconds"))
       }),
     { git: true },
     60_000,
@@ -1072,6 +1128,10 @@ describe("PlanShell.refusal", () => {
       "git show --remerge-diff",
       "git log --diff-merges=remerge",
       "git log --alternate-refs",
+      "git status -v",
+      "git status -vv",
+      "git status -sbv",
+      "git status --verb",
     ])
       expect([command, allowed(command)]).toEqual([command, false])
     expect(allowed("git status", { background: true })).toBe(false)

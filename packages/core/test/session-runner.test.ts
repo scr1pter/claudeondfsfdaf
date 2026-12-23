@@ -1025,7 +1025,7 @@ describe("SessionRunnerLLM", () => {
       yield* wrote("msg_1", "plan", 1)
       yield* session.resume(sessionID)
       expect(requests).toHaveLength(0)
-      expect(yield* PlanHold.refusal(db, sessionID)).toContain("This conversation is planning.")
+      expect(yield* PlanHold.refusal(db, sessionID)).toContain("This conversation is still in Plan mode.")
 
       yield* wrote("msg_2", "build", 2)
       expect(yield* PlanHold.refusal(db, sessionID)).toBeUndefined()

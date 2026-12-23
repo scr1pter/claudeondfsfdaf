@@ -24,8 +24,9 @@ export const HELPERS: readonly string[] = ["explore", "review", "security"]
 /** A rule in a helper's session that keeps it read-only for good, whichever agent or mode continues it. */
 export const HELD: PermissionV1.Rule = PlanHold.RULE
 
-// The tools a helper keeps. Everything else, MCP and plugin tools among them, is out.
-const READING = ["read", "grep", "glob", "list", "webfetch", "websearch", "skill", "lsp", "bash"]
+// The tools a helper keeps. Everything else, MCP and plugin tools among them, is out, and so are language servers: they
+// run the project's own programs and build files into it.
+const READING = ["read", "grep", "glob", "list", "webfetch", "websearch", "skill", "bash"]
 const TOOLS = {
   plan: [...READING, "question", "browser", "computer", "task", "plan_write"],
   helper: READING,

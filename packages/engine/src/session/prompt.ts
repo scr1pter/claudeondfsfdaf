@@ -2154,12 +2154,19 @@ const layer = Layer.effect(
                 git,
                 instance: yield* InstanceState.context,
               })
+              // Reading this file for a plan starts no language server, as the plan agent's own reading does not.
+              const planning =
+                PlanMessage.opOf(input.parts)?.op === "request" ||
+                (yield* planningOf(current, input.agent ?? "")) !== undefined
               const readContext: Tool.Context = {
                 sessionID: input.sessionID,
                 abort: controller.signal,
                 agent: input.agent!,
                 messageID: info.id,
-                extra: attachedByUser ? { bypassCwdCheck: true } : undefined,
+                extra: {
+                  ...(attachedByUser ? { bypassCwdCheck: true } : {}),
+                  ...(planning ? { [PlanShell.EXTRA]: true } : {}),
+                },
                 messages: [],
                 metadata: () => Effect.void,
                 assertReadable: (request) =>
@@ -2187,7 +2194,7 @@ const layer = Layer.effect(
                   const filePathURI = part.url.split("?")[0]
                   let start = parseInt(range.start)
                   let end = range.end ? parseInt(range.end) : undefined
-                  if (start === end) {
+                  if (start === end && !planning) {
                     const symbols = yield* lsp.documentSymbol(filePathURI).pipe(Effect.catch(() => Effect.succeed([])))
                     for (const symbol of symbols) {
                       let r: LSP.Range | undefined

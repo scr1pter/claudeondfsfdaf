@@ -70,10 +70,12 @@ export async function make(cwd: string, programs: readonly string[], env: NodeJS
   }
 }
 
-/** What switches off the filter or the hook this setting is about. */
+/** What switches off the filter, the hook or the kind of remote this setting is about. */
 function off(name: string): [name: string, value: string][] {
   if (/^filter\..*\.(clean|smudge|process)$/is.test(name)) return [[name, ""]]
   if (/^filter\..*\.required$/is.test(name)) return [[name, "false"]]
+  // One the repository allows by name would beat the general "never", and a fetch can start a credential program.
+  if (/^protocol\..*\.allow$/is.test(name)) return [[name, "never"]]
   const hook = /^(hook\..+)\.(command|event)$/is.exec(name)
   return hook ? [[`${hook[1]}.enabled`, "false"]] : []
 }
