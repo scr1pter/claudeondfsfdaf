@@ -94,7 +94,12 @@ test("search looks through every provider and server, and Escape clears it befor
   await open(page)
   const search = page.getByRole("textbox", { name: "Search models" })
   await search.fill("model 12")
-  await expect(show(page, "Your API key model 12")).toBeVisible()
+  for (const at of [5, 6, 7, 8, 9, 10, 11, 12]) {
+    await search.fill(`model ${at}`)
+    const before = await show(page, `Your API key model ${at}`).isChecked()
+    await flip(page, `Your API key model ${at}`)
+    await expect(show(page, `Your API key model ${at}`)).toBeChecked({ checked: !before })
+  }
   await expect(view(page).getByText("No Vector Codium models match “model 12”.")).toBeVisible()
   await expect(view(page).getByText("No models on gpu-box match “model 12”.")).toBeVisible()
   await expect(view(page).getByText("No models on this computer match “model 12”.")).toBeVisible()
@@ -113,6 +118,14 @@ test("a job's model is saved under the config key Vector Local's Roles uses, and
   await open(page)
   await chip(page, "Main agent").click()
   await expect(menu(page).getByText("Now follows the session's model")).toBeVisible()
+  // The one already chosen only closes the menu.
+  await menu(page).getByRole("button", { name: "Same as the session's model" }).click()
+  await expect(menu(page)).toHaveCount(0)
+  await chip(page, "Titles and summaries").click()
+  await menu(page).getByRole("button", { name: "Picked by Vector from the allowed models" }).click()
+  await expect(menu(page)).toHaveCount(0)
+  expect(sent).toEqual([])
+  await chip(page, "Main agent").click()
   await menu(page).getByRole("textbox").fill("coder")
   await expect(menu(page).getByRole("button", { name: /Same as/ })).toHaveCount(0)
   await menu(page).getByRole("button", { name: /coder-large/ }).hover()
