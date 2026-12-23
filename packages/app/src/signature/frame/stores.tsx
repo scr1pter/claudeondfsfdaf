@@ -7,11 +7,11 @@ import { Persist, persisted } from "@/utils/persist"
 import { useSignature } from "../flag"
 import { movePin, pinKey, PINNED_KEY, withPin, withoutPin, type PinnedState } from "./pinned-store"
 import {
+  carriedWidth,
   clampSidebarWidth,
   defaultSidebarState,
   isSidebarMode,
   LEGACY_WIDTH_KEY,
-  migratedWidth,
   SIDEBAR_KEY,
   sidebarColumnWidth,
   toggledSidebar,
@@ -54,13 +54,12 @@ export function SignatureStores() {
   onCleanup(() => setCurrent(undefined))
 
   createEffect(() => {
-    if (!sidebar[3]() || sidebar[0].migrated) return
+    if (!sidebar[3]() || sidebar[0].carried) return
     let raw: string | null | undefined
     try {
       raw = globalThis.localStorage?.getItem(LEGACY_WIDTH_KEY)
     } catch {}
-    const width = migratedWidth(raw)
-    sidebar[1]((state) => ({ ...state, migrated: true, ...(width ? { width } : {}) }))
+    sidebar[1]((state) => ({ ...state, carried: true, width: carriedWidth(state.width, raw) }))
   })
 
   // Translucent sidebar off draws the solid set (tokens.css). Only while the shell is on, so flag off leaves html as is.

@@ -19,7 +19,7 @@ Line numbers in MAP were taken at an older commit (`f3d7ac742`). The ones below 
 ## 2. Canvas facts
 
 - `canvas/canvas.json`: version 3, 32 boards in 12 rows (the main title at y = -300 and 11 row titles at y = 1120, 2540, 3960, 5380, 6800, 8220, 9640, 11060, 12480, 13900, 15320), canvas title "Vector Glass Sidebar Concept", every board `is_interactive: true`. Row notes ("rowChatNote" and so on) are purple 400-wide notes at x = -480.
-- Two artboard sizes carry the window: **1440 x 960** (Chat, Main, Settings-General, Settings-Models, Settings-Account; window max 1360 x 860, sidebar 264, stage 1096) and **1600 x 1000** (all others; window max 1520 x 900, sidebar 264, stage 1256). Exceptions: Sidebar is a 1440 x 1000 sheet; Commands `state=running, mode=alongside` narrows its window to 1180.
+- Two artboard sizes carry the window: **1440 x 960** (Chat, Main, Settings-General, Settings-Models, Settings-Account; window max 1360 x 860, sidebar 383, stage 977) and **1600 x 1000** (all others; window max 1520 x 900, sidebar 383, stage 1137). Exceptions: Sidebar is a 1440 x 1000 sheet, and it and Main (both replaced) still draw 264; Commands `state=running, mode=alongside` narrows its window to 1180.
 - All boards are dark only. Light theme exists only on Main (`theme` tweak); no blend board draws it. The SIG light tokens exist in the spec only.
 - The `glass` (0-100, default 50) and `accent` (4 colours, default `#9274EC`) tweaks on the older boards are canvas look controls. The only user-facing control is Settings › Appearance (Settings-General page=appearance: Frame Flush / Inset card, Density, Translucent sidebar, When hidden, Open sessions as tabs). There is no accent colour setting on any board. Build accent `#9274EC` fixed; treat glass as the Translucent sidebar switch.
 - `Settings-General`, `Settings-Models` and `Settings-Account` have `shell` = `route` (Signature sidebar visible, the proposal in SCREENS 3.0) or `takeover` (today's full-window Settings, for comparison). Build `route`; `takeover` is a comparison view only. Settings is today a dialog (`packages/app/src/components/settings-v2/dialog-settings-v2.tsx`, `DialogSettings`, opened by command `settings.open` at `packages/app/src/pages/layout-new.tsx:919`), so the route shell is new work.
@@ -74,7 +74,7 @@ Fields: **Is** (screen or feature) | **Size** (artboard / window) | **Tweaks** (
 - **Status:** approved, build 1:1. Child-session composer: Chat draws the normal composer at lines 503 and 1870-1873; build SessionTools `view=child` instead (MAP section 8, item 10).
 
 #### Changes.dc.html: today's panel, kept
-- **Is:** the Changes side panel (file list, expanded hunks, reader, line comments) beside the chat. **Size:** 1600 x 1000 / 1520 x 900, chat column 600, panel 655.
+- **Is:** the Changes side panel (file list, expanded hunks, reader, line comments) beside the chat. **Size:** 1600 x 1000 / 1520 x 900, chat column 600, panel 537.
 - **Tweaks:** `view` list | expanded | reader | empty (list); `mode` git | branch | turn (git); `glass`; `accent`.
 - **Code (restyle only, behaviour as today):** `pages/session/v2/review-panel-v2.tsx`, `pages/session/review-tab.tsx`, `pages/session/file-tabs.tsx`, `packages/session-ui/src/v2/components/session-review-*-v2.tsx`, `packages/ui/src/v2/components/diff-changes-v2.tsx`, `line-comment-v2.tsx`, tab strip in `pages/session/session-side-panel.tsx`.
 - **Uses:** SB, HDR (Changes active, badge 6), CMP, PANEL. Sidebar selected: "Warn on review model evidence". **Deploy:** `Changes.dc.html:153`. **Status:** approved; "today's panel, unchanged" means build the frame and skin only.
@@ -90,19 +90,19 @@ Fields: **Is** (screen or feature) | **Size** (artboard / window) | **Tweaks** (
 All three share: sidebar vectordev.ai with sessions "Check the Codium page at tablet width" (selected on A and B) and "Stack the Codium plan cards on phones" (selected on C); the same 7-step story; the sample pages localhost:4321/codium and vectordev.ai/docs/browser (these are mock pages, not part of the build); driving / control / waiting bars. Browser chrome follows BLEND 6.G (tab strip with "+", slim toolbar row, centred dev-server card on the empty state).
 
 #### Browser-A.dc.html: Beside (docked panel; the recommended default)
-- **Size:** 1600 x 1000 / 1520 x 900, chat 600, panel 655.
+- **Size:** 1600 x 1000 / 1520 x 900, chat 585, panel 552.
 - **Tweaks:** `state` empty | idle | driving | control | waiting (driving); `steps` boolean (true: steps drawer open); `tabs` boolean (true: two tabs); `glass`; `accent`.
 - **Code:** restyle the browser tab of `pages/session/session-side-panel.tsx` (`data-vector-browser-panel` at 4046; forward 4051; secondary controls 4155; empty-state text 4227), `features/browser-agent/browser-activity.tsx`, `activity.ts`, `types.ts`, `utils/browser-address.ts`; desktop side already exists (`packages/desktop/src/main/browser-agent.ts`, `browser-bridge.ts`). New in A: the page tab strip, steps drawer with filmstrip, pick-element button, Shared chip, "Browsing data…" popover, "Vector is using another tab" bar.
 - **Uses:** SB, HDR, CMP, DOCK (permission dock in `waiting`), PANEL, BAR. **Deploy:** `Browser-A.dc.html:137`. **Status:** approved; A is the default, B and C are modes (owner choice pending on shape).
 
 #### Browser-B.dc.html: Run view (full stage, floating chat)
-- **Size:** 1600 x 1000 / 1520 x 900, page 1252 wide.
+- **Size:** 1600 x 1000 / 1520 x 900, page 1133 wide.
 - **Tweaks:** `state` driving | control | waiting | idle | empty (driving); `card` chat | steps | minimized (chat); `accent`.
 - **Code:** new mode. Nearest: the same browser panel in `session-side-panel.tsx` (~4046-4250) plus the transcript and composer rendered inside a floating, corner-snapping card. No code for the floating card or the run pill.
 - **Uses:** SB, HDR, CMP (how-chips only), BAR. **Deploy:** `Browser-B.dc.html:139`. **Status:** approved mode. Its Changes and collapse buttons only show a note on the board ("Back to the side panel").
 
 #### Browser-C.dc.html: Inspect (device preview, console, network, pick)
-- **Size:** 1600 x 1000 / 1520 x 900, chat column 560.
+- **Size:** 1600 x 1000 / 1520 x 900, chat column 560, panel 577.
 - **Tweaks:** `state` empty | idle | driving | control | waiting (idle); `device` phone | tablet | desktop | fit (phone); `drawer` console | network | server | closed (console); `pick` boolean (true; forced off while driving); `glass`; `accent`.
 - **Code:** new mode. The desktop browser agent already keeps per-tab console logs and network errors (`packages/desktop/src/main/browser-agent.ts:53-71, 188-191`), but there is no device frame, viewport bar, console / network / server-log drawers, pick-element overlay, pins, or "Send to chat" atoms in `packages/app/src`.
 - **Uses:** SB, HDR, CMP (composer atoms), PANEL, BAR. **Deploy:** `Browser-C.dc.html:130`. **Status:** approved mode.
@@ -168,7 +168,7 @@ All three use the same route shell (header "Settings", nav 224 wide with search,
 ### Row 7: panes (Phase C features)
 
 #### Plan.dc.html: Plan pane
-- **Size:** 1600 x 1000, chat 600 | panel 655. Sidebar: "Warn on review model evidence".
+- **Size:** 1600 x 1000, chat 481 | panel 656. Sidebar: "Warn on review model evidence".
 - **Tweaks:** `state` ready | drafting | running | done | stopped | empty (ready); `edit` boolean (false; only in ready).
 - **Code:** mostly new. Exists: `context/plan-mode.tsx` (Plan mode), `pages/session/composer/session-todo-dock.tsx` (todo dock). New: the pane, plan cards with sub-steps and comments, Approve and run / Keep planning, the plan dock, the context chip "Plan · Step 3", the Panels button and menu (shared with Artifacts, Simulator).
 - **Uses:** SB, HDR (Panels button), CMP (mode chip, plan context chip), DOCK, PANEL. **Deploy:** none. **Status:** new feature, "none is built yet" (canvas note).

@@ -14,6 +14,8 @@ export type LiveSource = {
   updated: number
   /** Where a click goes. */
   href?: string
+  /** The session it stands for, when the sidebar tree has it: its row and helpers are then drawn in Live, not there. */
+  session?: string
 }
 
 export type LiveItem = LiveSource & {
@@ -34,11 +36,15 @@ export function compactAge(from: number, now: number) {
   return `${Math.floor(minutes / (60 * 24))}d`
 }
 
-/** Needs-you first, then running; inside each group the oldest first. A key listed twice keeps its first entry. */
+/**
+ * Needs-you first, then running; inside each group the oldest first. A key or a session listed twice keeps its first
+ * entry.
+ */
 export function orderLive(sources: readonly LiveSource[], now: number): LiveItem[] {
   const rank = (item: LiveSource) => (item.state === "needs" ? 0 : 1)
+  const same = (a: LiveSource, b: LiveSource) => a.key === b.key || (!!a.session && a.session === b.session)
   return sources
-    .filter((item, index) => sources.findIndex((other) => other.key === item.key) === index)
+    .filter((item, index) => sources.findIndex((other) => same(other, item)) === index)
     .sort((a, b) => rank(a) - rank(b) || a.created - b.created || a.key.localeCompare(b.key))
     .map((item) => ({
       ...item,

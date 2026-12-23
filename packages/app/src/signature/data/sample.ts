@@ -12,6 +12,8 @@ export type SampleLiveItem = {
   title: string
   state: "needs" | "running"
   kind?: "scope" | "cloud"
+  /** The `id` of the tree session below that it stands for: while Live draws it, the tree leaves that row out. */
+  session?: string
   /** Minutes since it started, and since its last activity. */
   age: number
   ago: number
@@ -39,7 +41,7 @@ export type SignatureSample = {
         /** A label group ("Morning queue") instead of a repository. */
         label?: boolean
         branch?: string
-        sessions: { title: string; state: "running" | "queued" | "ready" | "done"; ago?: number; time?: string }[]
+        sessions: { id?: string; title: string; state: "running" | "queued" | "ready" | "done"; ago?: number; time?: string }[]
       }[]
     }[]
   }

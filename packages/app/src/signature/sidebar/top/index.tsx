@@ -4,8 +4,9 @@ import { provideSidebarFacts } from "../../data/sidebar-facts"
 import { SidebarChromeRow } from "./chrome-row"
 import { SidebarLiveStrip } from "./live-strip"
 import { SidebarVerbs } from "./verbs"
+import type { Tree } from "../tree/use-tree"
 
-export function SidebarTop() {
+export function SidebarTop(props: { tree: Tree }) {
   const serverSync = useServerSync()
   // The connected workspace is on when the engine says so (More › Connected tools).
   provideSidebarFacts(() => ({ connected: serverSync().capabilities().connections ? true : undefined }))
@@ -14,7 +15,7 @@ export function SidebarTop() {
     <>
       <SidebarChromeRow />
       <SidebarVerbs />
-      <SidebarLiveStrip />
+      <SidebarLiveStrip tree={props.tree} />
     </>
   )
 }

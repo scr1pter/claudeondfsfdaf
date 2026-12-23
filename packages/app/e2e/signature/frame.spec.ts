@@ -1,4 +1,4 @@
-// The Signature frame skeleton (U07): with the flag on, the sidebar column is 264, 52 or 0 and the stage starts at the
+// The Signature frame skeleton (U07): with the flag on, the sidebar column is 383, 52 or 0 and the stage starts at the
 // same x; header row 1 is 44 tall with left padding 20, 26 or 78. With the flag off, the old frame is untouched.
 // Run: bunx playwright test e2e/signature/frame.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
@@ -38,7 +38,7 @@ const geometry = (page: Page) =>
   })
 
 for (const [mode, width, padding] of [
-  ["expanded", 264, "20px"],
+  ["expanded", 383, "20px"],
   ["rail", 52, "26px"],
   ["hidden", 0, "78px"],
 ] as const) {
@@ -63,7 +63,7 @@ for (const [mode, width, padding] of [
 
 test("flag on: ⌘B toggles expanded and hidden, and the choice persists", async ({ page }) => {
   await open(page, { on: true })
-  expect((await geometry(page)).sidebar).toBe(264)
+  expect((await geometry(page)).sidebar).toBe(383)
   // "mod" follows the page's platform (the device preset may say Windows on a Mac host).
   const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
   await page.keyboard.press(`${mod}+b`)

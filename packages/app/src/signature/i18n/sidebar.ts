@@ -27,6 +27,8 @@ export const sidebar = {
   "vxs.sidebar.live.reviewTip": "Open the session at its permission prompt",
   "vxs.sidebar.live.more": "+{{count}} more",
   "vxs.sidebar.live.moreTip": "Show every live item in Search",
+  "vxs.sidebar.live.helpers": "Helpers of {{title}}",
+  "vxs.sidebar.live.helpersTip": "Open {{title}}",
   "vxs.sidebar.live.status.needs": "Needs you",
   "vxs.sidebar.live.status.running": "Running",
   "vxs.sidebar.more.agentDashboard": "Agent Dashboard",

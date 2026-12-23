@@ -26,9 +26,22 @@ export const cloudHost = {
       label: true,
       sessions: [{ title: "Upgrade the site’s framework on vectordev.ai", state: "queued", time: "6:00" }],
     },
-    { name: "vector", sessions: [{ title: "Reproduce Windows packaging limit", state: "running", ago: 4 }] },
+    { name: "vector", sessions: [{ id: "cloud-packaging", title: "Reproduce Windows packaging limit", state: "running", ago: 4 }] },
   ],
 }
+// The two Live items that are no session of this Mac: a review, and the Cloud computer's own session, which Live draws
+// in place of its row in the group above.
+export const liveSample = [
+  { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
+  {
+    title: "Reproduce Windows packaging limit",
+    state: "running",
+    kind: "cloud",
+    ago: 4,
+    age: 40,
+    session: "cloud-packaging",
+  },
+]
 const box = { name: "build-box", kind: "server", offline: true }
 
 const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => ({
@@ -37,10 +50,7 @@ const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => 
       account: { name: "You", plan: "Max" },
       update: { version: "2.0.1" },
       verbs: { automations: "2:00", oncall: { needs: 1, working: 2, until: "6:00 PM" }, vectorscope: 3 },
-      live: [
-        { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
-        { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
-      ],
+      live: liveSample,
       more: { ...(more.runs ? { runs: { total: 2, running: 2 } } : {}), connected: more.connect },
       tree: { hosts: more.hosts3 ? [cloudHost, box] : [cloudHost] },
     }),
@@ -80,7 +90,7 @@ const states: BoardStates = {
   },
   tweaks: {
     // No masks. The board's open More menu has one row more than the app draws (Deploy, U08; FRAME 15), so on the
-    // board its lower edge and shadow lie over the tree's right margin (247,384 17 x 68). The tree band is gated whole
+    // board its lower edge and shadow lie over the tree's right margin (352,384 31 x 68). The tree band is gated whole
     // where the menu is closed (menu=help) and, in the default state, in the two rectangles around that corner.
     runs: { true: {}, false: sample({ runs: false, connect: true }) },
     connect: { true: {}, false: sample({ runs: true, connect: false }) },
