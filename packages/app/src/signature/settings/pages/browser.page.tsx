@@ -38,6 +38,7 @@ import {
   type Site,
   type SiteAccess,
 } from "./browser-model"
+import { LocalServers } from "./browser-servers"
 
 function BrowserPage() {
   const ctx = useFrameContext()
@@ -46,6 +47,7 @@ function BrowserPage() {
       <Access />
       <Profile />
       <Links />
+      <LocalServers />
     </SettingsPage>
   )
 }
@@ -66,7 +68,9 @@ function Access() {
 
   const save = (permission: Record<string, unknown>, done: string) =>
     void serverSync()
-      .updateConfig({ permission: permission as NonNullable<ReturnType<typeof serverSync>["data"]["config"]["permission"]> })
+      .updateConfig({
+        permission: permission as NonNullable<ReturnType<typeof serverSync>["data"]["config"]["permission"]>,
+      })
       .then(() => showVxsToast({ title: done, variant: "pill", duration: 2400 }))
       .catch((error: unknown) =>
         showVxsToast({
@@ -104,7 +108,11 @@ function Access() {
             placeholder={ctx.t("vxs.settings.browser.custom")}
             disabled={!loaded() || !on() || !newSitesWritable(rules())}
             options={[
-              { value: "ask", label: ctx.t("vxs.settings.browser.new.ask"), note: ctx.t("vxs.settings.browser.default") },
+              {
+                value: "ask",
+                label: ctx.t("vxs.settings.browser.new.ask"),
+                note: ctx.t("vxs.settings.browser.default"),
+              },
               { value: "allow", label: ctx.t("vxs.settings.browser.new.allow") },
               { value: "read", label: ctx.t("vxs.settings.browser.read") },
               { value: "block", label: ctx.t("vxs.settings.browser.new.block") },
@@ -313,5 +321,6 @@ export default defineSettingsPage({
     { section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] },
     { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data"] },
     { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
+    { section: "vxs.settings.browser.servers", keywords: ["dev server", "localhost", "stop"] },
   ],
 })
