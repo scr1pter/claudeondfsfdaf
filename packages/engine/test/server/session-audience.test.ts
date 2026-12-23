@@ -88,7 +88,7 @@ it.instance(
 )
 
 it.instance(
-  "a guest reads an open session's context without the owner's own files and memory",
+  "a guest reads an open session's context without the owner's own files, memory and skills",
   () =>
     Effect.gen(function* () {
       const { directory } = yield* TestInstance
@@ -114,7 +114,7 @@ it.instance(
         agent: "build",
         path: { cwd: directory, root: directory },
         cost: 0,
-        tokens: { input: 1_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        tokens: { input: 1_300, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
         modelID: ModelV2.ID.make("test"),
         providerID: ProviderV2.ID.make("test"),
         time: { created: Date.now(), completed: Date.now() },
@@ -131,7 +131,8 @@ it.instance(
                 { name: "RULES.md", size: 5 },
               ],
               memory: 20,
-              skills: 0,
+              skills: 30,
+              listed: [{ name: "deploy-private-client", size: 20 }],
               tools: { size: 0, count: 0 },
               mcp: [],
             },
@@ -144,7 +145,7 @@ it.instance(
           Effect.flatMap((response) => response.json),
         )
       expect(yield* read()).toMatchObject({
-        tokens: 1_000,
+        tokens: 1_300,
         groups: [
           { key: "system", tokens: 400 },
           {
@@ -153,14 +154,16 @@ it.instance(
             items: [{ name: "AGENTS.md" }, { name: "~/private-client.md" }, { name: "RULES.md" }],
           },
           { key: "memory", tokens: 200 },
+          { key: "skills", tokens: 300, items: [{ name: "deploy-private-client", tokens: 200 }] },
         ],
       })
       const guest = yield* read(relay)
       expect(guest).toMatchObject({
-        tokens: 1_000,
+        tokens: 1_300,
         groups: [
           { key: "system", tokens: 600 },
           { key: "rules", tokens: 400, items: [{ name: "AGENTS.md", tokens: 250 }] },
+          { key: "skills", tokens: 300 },
         ],
       })
       expect(JSON.stringify(guest)).not.toContain("private-client")

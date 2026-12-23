@@ -376,7 +376,7 @@ function grouped(parts: readonly Leaf[]): SessionContext.Group[] {
 /**
  * What a guest the session is open to sees of it. How much Vector remembers of the owner counts with the system prompt,
  * and the owner's rules files outside the project, whose paths lie in their home, go unnamed, as do the rules in their
- * Vector settings.
+ * Vector settings and every skill: a measurement does not tell the ones Vector learned from the owner's work apart.
  */
 export function forGuest(info: SessionContext.Info): SessionContext.Info {
   const own = info.groups.filter((group) => group.key === "system" || group.key === "memory")
@@ -387,16 +387,16 @@ export function forGuest(info: SessionContext.Info): SessionContext.Info {
       ...(system > 0 ? [{ key: "system" as const, tokens: system }] : []),
       ...info.groups
         .filter((group) => !own.includes(group))
-        .map((group) =>
-          group.key === "rules" && group.items
-            ? {
-                ...group,
-                items: group.items.filter(
-                  (item) => item.name !== OWN_RULES && !item.name.startsWith("~/") && !path.isAbsolute(item.name),
-                ),
-              }
-            : group,
-        ),
+        .map((group) => {
+          if (group.key === "skills") return { key: group.key, tokens: group.tokens }
+          if (group.key !== "rules" || !group.items) return group
+          return {
+            ...group,
+            items: group.items.filter(
+              (item) => item.name !== OWN_RULES && !item.name.startsWith("~/") && !path.isAbsolute(item.name),
+            ),
+          }
+        }),
     ],
   }
 }

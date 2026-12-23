@@ -429,11 +429,11 @@ describe("room", () => {
 })
 
 describe("forGuest", () => {
-  test("names no file outside the project, folds saved memory into the system prompt, and keeps the total", () => {
+  test("names no file outside the project and no skill, folds saved memory into the system prompt, and keeps the total", () => {
     const info: SessionContext.Info = {
       state: "measured",
-      tokens: 1_000,
-      input: 1_000,
+      tokens: 1_150,
+      input: 1_150,
       compact: { auto: true, reserved: 0 },
       groups: [
         { key: "system", tokens: 300 },
@@ -450,6 +450,15 @@ describe("forGuest", () => {
           ],
         },
         { key: "memory", tokens: 100 },
+        {
+          key: "skills",
+          tokens: 150,
+          items: [
+            { name: "customize-vector", tokens: 80 },
+            // Learned from the owner's work.
+            { name: "deploy-private-client", tokens: 50 },
+          ],
+        },
         { key: "prompts", tokens: 400 },
       ],
       codium: false,
@@ -465,6 +474,7 @@ describe("forGuest", () => {
           { name: ".vector/RULES.md", tokens: 10 },
         ],
       },
+      { key: "skills", tokens: 150 },
       { key: "prompts", tokens: 400 },
     ])
     expect(total(seen)).toBe(total(info))
