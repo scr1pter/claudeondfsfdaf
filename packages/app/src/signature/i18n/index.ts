@@ -20,6 +20,11 @@ import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { artifacts } from "./artifacts"
 import { commands } from "./commands"
+import { settingsAbout } from "./settings-about"
+import { settingsAccessibility } from "./settings-accessibility"
+import { settingsNotifications } from "./settings-notifications"
+import { settingsRoadmap } from "./settings-roadmap"
+import { settingsShortcuts } from "./settings-shortcuts"
 
 export const signature = {
   ...frame,
@@ -43,6 +48,11 @@ export const signature = {
   ...newSession,
   ...artifacts,
   ...commands,
+  ...settingsAbout,
+  ...settingsAccessibility,
+  ...settingsNotifications,
+  ...settingsRoadmap,
+  ...settingsShortcuts,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */
