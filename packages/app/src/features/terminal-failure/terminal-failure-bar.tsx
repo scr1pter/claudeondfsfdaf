@@ -54,8 +54,9 @@ export function TerminalFailureBar() {
           if (state.disposed || !Array.isArray(result.data)) return
           for (const info of result.data) if (!told.has(info.id)) note(info.id, info.failure)
         })
-        // The bar only offers something extra, so a list that cannot be read leaves it out.
-        .catch((error: unknown) => console.error("Failed to read the terminals' failed commands", error))
+        // The bar only offers something extra, so a list that cannot be read leaves it out. A page that reloads ends the
+        // request like this too.
+        .catch((error: unknown) => console.debug("[terminal-failure] failed to read the terminals", error))
     }
     // From the server, not from the folder's own SDK: that one's events end with the first page that held it.
     const stops = [
