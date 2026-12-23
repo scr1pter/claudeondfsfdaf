@@ -1,4 +1,3 @@
-import { createQuery } from "@tanstack/solid-query"
 import type { AssistantMessage } from "@vectordevai/sdk/v2/client"
 import { createMemo, createSignal } from "solid-js"
 import { useCommand } from "@/context/command"
@@ -11,6 +10,7 @@ import { useSync } from "@/context/sync"
 import { useProviders } from "@/hooks/use-providers"
 import { ownerFromStatus } from "@/components/settings-v2/subagent-limits"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { createObservedQuery } from "@/utils/observed-query"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { compactChoices } from "./session-context-model"
@@ -43,7 +43,7 @@ export function SessionContextSection(props: { context: ReturnType<typeof useSes
 
   // Only the owner may change the global config, and a guest is refused the owner's saved workflows: the same question
   // Settings asks before it shows what is the owner's.
-  const owner = createQuery(() => ({
+  const owner = createObservedQuery(() => ({
     queryKey: [serverSDK().scope, "context-owner"] as const,
     enabled: props.context.supported(),
     staleTime: Number.POSITIVE_INFINITY,
@@ -61,7 +61,7 @@ export function SessionContextSection(props: { context: ReturnType<typeof useSes
     const info = props.context.info()
     // A Codium session shows shares only, and this choice is a number of tokens.
     if (!info || info.codium || compactChoices(info).length === 0) return undefined
-    if (!owner.isSuccess || !owner.data) return undefined
+    if (!owner().data) return undefined
     const config = serverSync().globalConfig()
     if (!config || config.locked?.includes("compaction")) return undefined
     // The project's own setting wins over the one this saves.

@@ -1,4 +1,3 @@
-import { createQuery } from "@tanstack/solid-query"
 import type { SessionContext } from "@vectordevai/sdk/v2/client"
 import { createMemo } from "solid-js"
 import { useSDK } from "@/context/sdk"
@@ -6,6 +5,7 @@ import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { useProviders } from "@/hooks/use-providers"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { createObservedQuery } from "@/utils/observed-query"
 import { getSessionContext } from "./session-context-metrics"
 import { contextRevision, describedMessages, measuredContext } from "./session-context-model"
 
@@ -26,7 +26,7 @@ export function useSessionContext() {
   const revision = createMemo(() => contextRevision(messages(), session()?.revert))
   const supported = () => serverSync().capabilities().sessionContext
 
-  const query = createQuery(() => {
+  const query = createObservedQuery(() => {
     const sessionID = params.id
     const client = sdk().client
     return {
@@ -50,8 +50,7 @@ export function useSessionContext() {
     }
   })
 
-  // Reading the data of a query still on its way would suspend the whole tab, so it is not read until there is some.
-  const info = () => (params.id && supported() && !query.isPending ? query.data : undefined)
+  const info = createMemo(() => (params.id && supported() ? query().data : undefined))
   const reading = createMemo(() =>
     measuredContext(getSessionContext(describedMessages(messages(), info()), [...providers.all().values()]), info()),
   )
@@ -60,7 +59,7 @@ export function useSessionContext() {
     supported,
     info,
     reading,
-    failed: () => query.isError && info() === undefined,
-    retry: () => void query.refetch(),
+    failed: () => query().isError && info() === undefined,
+    retry: () => void query().refetch(),
   }
 }
