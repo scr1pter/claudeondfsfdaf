@@ -96,6 +96,37 @@ const parseValue = (raw: string): unknown => {
 
 type Prepared = { page: string; width: number; height: number }
 
+/**
+ * Runs in the board's page before it draws. The boards say "project" where Vector says "repository" (the owner's rule,
+ * kept by test/no-project-wording.test.ts), and they are not redrawn: this is the one wanted difference in words, so
+ * the board is read the way the app must say it. Pictures, copy and the button check all get the board from here.
+ * Another product's own project keeps its word ("the hosting project"), and so do paths and template expressions.
+ */
+function sayRepository() {
+  const word =
+    /(?<![\w\-./#@$]|\{\{\s*|\b(?:hosting|database|link|Vercel|Supabase|GitLab) )([Pp])roject(s?)\b(?![\w\-/]| board| you want Vector)(?!\.\w)/g
+  const swap = (text: string) =>
+    text.replace(word, (_, first: string, many: string) => (first === "P" ? "R" : "r") + (many ? "epositories" : "epository"))
+  const names = ["title", "aria-label", "placeholder", "alt"]
+  const say = (node: Node) => {
+    if (node instanceof Text) {
+      if (node.parentElement?.closest("script, style")) return
+      const text = swap(node.data)
+      if (text !== node.data) node.data = text
+      return
+    }
+    if (node instanceof Element)
+      for (const name of names) {
+        const text = node.getAttribute(name)
+        if (text && swap(text) !== text) node.setAttribute(name, swap(text))
+      }
+    node.childNodes.forEach(say)
+  }
+  new MutationObserver((changes) =>
+    changes.forEach((change) => (change.type === "childList" ? change.addedNodes.forEach(say) : say(change.target))),
+  ).observe(document, { subtree: true, childList: true, characterData: true, attributeFilter: names })
+}
+
 /** The board's page with the requested tweak values written into its data-props. */
 export function prepareBoard(board: string, values: Record<string, string> = {}): Prepared {
   const source = join(canvas, `${board}.dc.html`)
@@ -110,7 +141,9 @@ export function prepareBoard(board: string, values: Record<string, string> = {})
   }
   const preview = (props.$preview ?? {}) as { width?: number; height?: number }
   return {
-    page: html.replace(match[0], `data-props='${escapeAttr(JSON.stringify(props))}'`),
+    page: html
+      .replace(match[0], () => `data-props='${escapeAttr(JSON.stringify(props))}'`)
+      .replace("<head>", () => `<head>\n<script>(${sayRepository.toString()})()</script>`),
     width: preview.width ?? 1600,
     height: preview.height ?? 1000,
   }
@@ -145,6 +178,26 @@ function pinSidebar(selector: string) {
   nav.style.display = display
   for (const entry of scrolled) entry.item.scrollTop = entry.top
   return whole
+}
+
+/**
+ * Keeps a pane docked beside the chat in the window. Where the 383 px sidebar leaves too little room for both, the
+ * board's row wraps and draws the pane below the chat; the app never wraps that row.
+ */
+function keepPaneBeside(selector: string) {
+  const inFlow = (item: Element) => ["static", "relative"].includes(getComputedStyle(item).position)
+  for (const pane of document.querySelector(selector)?.querySelectorAll<HTMLElement>("aside") ?? []) {
+    const row = pane.parentElement
+    if (!row || !inFlow(pane)) continue
+    const layout = getComputedStyle(row)
+    if (layout.display !== "flex" || !layout.flexDirection.startsWith("row")) continue
+    const top = pane.getBoundingClientRect().top
+    const wrapped = Array.from(row.children).some((item) => {
+      const box = item.getBoundingClientRect()
+      return item !== pane && inFlow(item) && box.height > 0 && box.width > 0 && top >= box.bottom
+    })
+    if (wrapped) row.style.flexWrap = "nowrap"
+  }
 }
 
 /**
@@ -286,6 +339,7 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
         let width = Math.ceil(wanted / 0.94) + 2
         if ((width - wanted) % 2 !== 0) width++
         if (width > item.width) await tab.setViewportSize({ width, height: item.height })
+        await tab.evaluate(keepPaneBeside, WINDOW)
         const box = await window.boundingBox()
         if (!box) throw new Error(`${request.board} has no window box`)
         rect = {
@@ -301,6 +355,7 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
       let docked = dock ? (await tab.evaluate(dockStage, WINDOW)) > 0 : undefined
       for (const action of request.actions ?? []) await act(tab, action)
       if (dock && request.actions?.length) docked = (await tab.evaluate(dockStage, WINDOW)) > 0 || docked
+      if (request.clip === "window" && request.actions?.length) await tab.evaluate(keepPaneBeside, WINDOW)
       if (request.actions?.length) {
         await tab.mouse.move(0, 0)
         await tab.waitForTimeout(400)

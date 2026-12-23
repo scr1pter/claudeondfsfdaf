@@ -204,7 +204,8 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 **By the owner**
 - Match the boards exactly. Fewer controls, never clutter.
 - The sidebar starts at 383 px. Every screen must work from 228 to 460. People can make it smaller by dragging its edge, down to a slim row of icons or away completely (U58).
-- A running session shows once in the sidebar: in Live while it runs, otherwise in its project.
+- A running session shows once in the sidebar: in Live while it runs, otherwise in its repository.
+- **Vector says "repository", never "project",** also where a board writes "project" (Dec 23). It is the one wanted difference in words. The boards are not redrawn: `board-shot.ts` reads them that way, so pictures and words are still compared exactly. Another product's own project (Vercel, Supabase, GitLab) keeps its word; names in code and translation keys stay as they are.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
 - Codium shows percentages only, never tokens or prices.
 - On-call comes after the release. **Artifacts takes its place:** the fourth row of the sidebar is Artifacts, where many boards draw On-call. Until then nothing in the app mentions On-call, and the Live row that came from Slack is left out too. The boards are not redrawn. For the sidebar's position compare with the More board, which also has six rows; the Chat board has five, so its lower rows sit 30 px higher.
