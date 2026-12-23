@@ -159,7 +159,7 @@ Copy (`vxs.walkthrough.*`), exactly as the board except stop 1. The ⌘K row and
 | File | Edit | Order |
 |---|---|---|
 | `signature/i18n/index.ts`, `signature/styles.css` | One appended line each | Any time; keep both sides in a merge |
-| `signature/header/index.tsx` | One mounted component | Any time; the lead reviews |
+| `signature/header/index.tsx` | One mounted component | Any time; a second agent reviews |
 | `signature/sidebar/footer/help-menu.tsx` | The row calls `ctx.overlays.open("walkthrough", { source: "replay" })` | Any time; one `onSelect` line. U36 edits other rows |
 | `features/onboarding/onboarding-progress.ts` | One optional key, `"tour-signature"?: boolean` | U36 also reads it; the key is additive |
 
