@@ -22,7 +22,7 @@ const OVERLAYS = [
 async function open(
   page: Page,
   fixtures: DoorFixtures,
-  input: { on?: boolean; storage?: Record<string, string>; settings?: Record<string, unknown>; path?: "home" } = {},
+  input: { on?: boolean; storage?: Record<string, string>; settings?: Record<string, unknown>; path?: string } = {},
 ) {
   const setup = scenario()
   await page.setViewportSize({ width: 1520, height: 900 })
@@ -33,7 +33,7 @@ async function open(
     settings: input.settings,
     storage: { ...setup.storage, ...input.storage },
   })
-  await page.goto(setup.paths[input.path ?? "session"])
+  await page.goto(input.path ?? setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return setup
 }
@@ -83,7 +83,7 @@ test("flag on: Settings opens the place once the page is there", async ({ page }
 })
 
 test("flag on: Settings opens today's dialog while the page is not built", async ({ page }) => {
-  await open(page, { places: PLACES, settings: ["usage"] })
+  await open(page, { places: PLACES, settings: ["usage"], unbuilt: ["general"] })
   await page.keyboard.press(`${await mod(page)}+Comma`)
   await expect(page.getByRole("dialog")).toBeVisible()
   await expect(page).not.toHaveURL(/\/place\//)
@@ -120,7 +120,7 @@ test("flag on: the overlays' openers reach the registered overlays", async ({ pa
 })
 
 test("flag on, nothing registered: the openers still open today's surfaces", async ({ page }) => {
-  await open(page, {})
+  await open(page, { unbuilt: ["general"] })
   await help(page, "Send feedback")
   await expect(page.getByRole("dialog")).toBeVisible()
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
@@ -212,6 +212,7 @@ for (const deleted of [false, true])
     await page.goto(`/${base64Encode(directory)}/session`)
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
     await expect(page).toHaveURL(/draftId=/)
+    const draft = new URL(page.url()).searchParams.get("draftId")!
     await verb(page, "Vectorscope").click()
     await expect(door(page, "place:vectorscope")).toBeVisible()
     const made = () =>
@@ -240,6 +241,9 @@ for (const deleted of [false, true])
       await expect(page).toHaveURL(/\/session\/ses_launched/)
       await page.goForward()
       await expect(door(page, "place:vectorscope")).toBeVisible()
+      // The sidebar's own Back too.
+      await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
+      await expect(page).toHaveURL(/\/session\/ses_launched/)
       return
     }
     await page.evaluate(() =>
@@ -247,10 +251,10 @@ for (const deleted of [false, true])
         new CustomEvent("vector:session-tabs-removed", { detail: { directory: "", sessionIDs: ["ses_launched"] } }),
       ),
     )
-    // Its session is gone, so Back leads Home, as for any draft that is no longer there.
+    // Its session is gone, so Back leads Home, as for any draft that is no longer there, and Home is a new session.
     await page.goBack()
-    await expect(page).not.toHaveURL(/draftId=|place\/vectorscope/)
-    await expect(page).not.toHaveURL(/ses_launched/)
+    await expect(page).toHaveURL((url) => ![null, draft].includes(url.searchParams.get("draftId")))
+    await expect(page).not.toHaveURL(/ses_launched|place\/vectorscope/)
   })
 
 test("flag on: the /mcp command reaches the same place as the More menu", async ({ page }) => {
@@ -269,7 +273,7 @@ type ShowToast = (options: { title: string; actions?: { label: string; onClick: 
 test("flag on: a toast of either kind shows once, in the redesign's one region, and its buttons work", async ({
   page,
 }) => {
-  await open(page, { toast: true }, { path: "home" })
+  await open(page, { toast: true }, { path: "/place/artifacts" })
   const region = page.locator('[data-vxs="toast-region"]')
   await expect(region).toHaveCount(1)
   await expect(page.locator('[data-component="toast-v2-region"]')).toHaveCount(0)
@@ -309,7 +313,7 @@ for (const on of [true, false])
   test(`flag ${on ? "on" : "off"}: a first launch ${on ? "leaves today's checklist closed" : "opens the checklist"}`, async ({
     page,
   }) => {
-    await open(page, {}, { on, path: "home", storage: { "vector.onboarding.v1": "{}" } })
+    await open(page, {}, { on, path: "/", storage: { "vector.onboarding.v1": "{}" } })
     const checklist = page.getByRole("button", { name: "Close getting started" })
     if (!on) return expect(checklist).toBeVisible()
     // It opens 600 ms after the start.
