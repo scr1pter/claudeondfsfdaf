@@ -13,6 +13,7 @@ import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTerminal } from "@/context/terminal"
 import { showToast } from "@/utils/toast"
+import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { extractPromptFromParts } from "@/utils/prompt"
@@ -55,6 +56,7 @@ const withCategory = (category: string) => {
 
 export const useSessionCommands = (actions: SessionCommandContext) => {
   const command = useCommand()
+  const signature = useSignature()
   const dialog = useDialog()
   const file = useFile()
   const language = useLanguage()
@@ -205,7 +207,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     void tabs().open("codespace")
     tabs().setActive("codespace")
     announceWorkspaceMode("editor")
-    if (alreadyOpen) return
+    // Signature's editor fills the window: it needs no notice saying that it opened.
+    if (alreadyOpen || signature()) return
     showToast({
       title: "Vector Codespace opened",
       description: "The synced editor is open. Pick a file in Codespace to inspect or review code.",

@@ -2,6 +2,7 @@
 import { cloud } from "./cloud"
 import { automations } from "./automations"
 import { composer } from "./composer"
+import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
 import { newSession } from "./new-session"
@@ -29,6 +30,7 @@ export const signature = {
   ...tree,
   ...cloud,
   ...automations,
+  ...editor,
   ...settings,
   ...settingsGeneral,
   ...browser,
