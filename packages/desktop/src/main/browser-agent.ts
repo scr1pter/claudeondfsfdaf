@@ -180,9 +180,13 @@ const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload", "open
 export const TAB_TAKEN =
   "The user put another tab in front while this command ran, so Vector stopped it. List the tabs before going on."
 export const PAGE_PRIVATE =
-  "The user made this page private, so Vector cannot read, capture or use it. Do not look for a way around that: work in another tab, or ask the user to share the page again."
-// What the agent may still do while a private page is in front: none of these reads or touches that page.
+  "The user made this page private, so Vector cannot read, capture or use it. Do not look for a way around that, and open no other tab over it: ask the user to share the page again or to put another tab in front."
+// What the agent may still do while a private page is in front: none of these reads or touches that page. While the
+// Preview shows it, not even those of COVERS_PRIVATE.
 const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", "closeBrowser", "detach", "setBounds", "setVisible"])
+// Commands that change what the Preview shows. The user may be typing a password into the private page there: a tab put
+// over it would take their next keys, and Vector reads that one.
+const COVERS_PRIVATE = new Set(["openTab", "switchTab", "detach", "setVisible"])
 // Commands that start no browser for a context that has none.
 const PASSIVE_COMMANDS = new Set(["setShared", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
@@ -597,7 +601,9 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
       blockNavigation(url)
       return { action: "deny" }
     }
-    if (byUser || context.tabs.length >= MAX_TABS) {
+    // Nor does a page behind the user's private one come up over it.
+    const behind = tab.id !== context.active && privateShown(context)
+    if (byUser || behind || context.tabs.length >= MAX_TABS) {
       void contents.loadURL(url).catch(() => undefined)
       return { action: "deny" }
     }
@@ -1030,6 +1036,15 @@ function destroyContext(context: BrowserContext) {
   emitActivity(context, true)
 }
 
+/** The Preview shows a page the user keeps private: only the user may change which tab is in front. */
+function privateShown(context: BrowserContext) {
+  return !!context.hostWindow && !context.hostWindow.isDestroyed() && activeTab(context)?.private === true
+}
+
+function refuseOverPrivate(context: BrowserContext) {
+  if (contextStorage.getStore()?.agent && privateShown(context)) throw new Error(PAGE_PRIVATE)
+}
+
 function ensureTab() {
   if (tabTaken()) throw new Error(TAB_TAKEN)
   const tab = activeTab(currentContext())
@@ -1102,6 +1117,7 @@ export async function openTab(url: string, allowExternal = false) {
   const context = currentContext()
   safeUrl(url, allowExternal)
   pruneTabs(context)
+  refuseOverPrivate(context)
   if (context.tabs.length >= MAX_TABS)
     throw new Error(`This browser already has ${MAX_TABS} tabs open, the most it holds. Close one first.`)
   if (context.tabs.length === 0) ensureBrowserView(context)
@@ -1121,6 +1137,7 @@ function findTab(tabId: string | undefined) {
 
 export async function switchTab(tabId: string | undefined) {
   const tab = findTab(tabId)
+  refuseOverPrivate(currentContext())
   activate(currentContext(), tab)
   pushAction(`Switched to ${tab.id}`)
 }
@@ -1219,6 +1236,8 @@ export async function type(selector: string, text: string) {
   // keystrokes and update state. Each goes only while focus is still on that element: a tab in the text moves focus,
   // and a page's key handler can move it, so the characters after would land on another control.
   if (text.length > 0) {
+    // The page may have answered slowly: it can be private, or another tab in front, by now.
+    ensureView()
     contents.focus()
     const moved = await sendGuardedCharacters(
       text,
@@ -1260,6 +1279,8 @@ export async function typeRef(ref: string, text: string) {
   const focused = await runPageScript<Focus>(focusField, ref, isCredentialField)
   if (!focused.ok) throw new Error(focused.credential ? credentialRefusal(ref) : focused.reason)
   if (text.length > 0) {
+    // The page may have answered slowly: it can be private, or another tab in front, by now.
+    ensureView()
     contents.focus()
     const moved = await sendGuardedCharacters(
       text,
@@ -1937,6 +1958,7 @@ async function runBrowserAgentInContext(
   let settled: Settled | undefined
 
   try {
+    if (COVERS_PRIVATE.has(command)) refuseOverPrivate(currentContext())
     if (input.command === "setVisible") {
       const context = currentContext()
       if (context.hostWindow && !context.hostWindow.isDestroyed()) {

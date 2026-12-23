@@ -445,7 +445,9 @@ describe("tabs", () => {
       expect(JSON.stringify(report)).not.toMatch(/secret/i)
     }
     expect(page.url).toBe("http://localhost:3000/secret")
-    // Another tab is the agent's to use, and tells it nothing of the private one.
+    // The user may be typing in it, so while the panel shows it the agent puts no other tab in front. Out of the panel,
+    // another tab is the agent's to use, and tells it nothing of the private one.
+    await run({ contextId, command: "detach" }, event)
     const beside = await run({ contextId, command: "openTab", url: "http://localhost:3000/open" })
     expect(beside).toMatchObject({ ok: true, activeTab: "tab_2" })
     expect(JSON.stringify(beside)).not.toMatch(/secret/i)
@@ -472,6 +474,69 @@ describe("tabs", () => {
     expect(shared).toMatchObject({ ok: true, url: "http://localhost:3000/plain", console: [], network: [] })
     expect(JSON.stringify(shared)).not.toMatch(/secret/i)
     await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("nothing of the agent's changes what the panel shows, or where the keyboard is, over a private page", async () => {
+    const { event, window } = panel()
+    const contextId = "ses_typing"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/open" })
+    const open = latest().webContents
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/login" }, event)
+    const login = latest()
+    await run({ contextId, command: "setShared", shared: false }, event)
+    const made = views.length
+    const focused: number[] = []
+    ;[open, login.webContents].forEach((page) => (page.focus = () => void focused.push(page.id)))
+    const still = async () => {
+      const list = await run({ contextId, command: "listTabs" }, event)
+      expect(list.activeTab).toBe("tab_2")
+      expect(views.length).toBe(made)
+      expect(window.children.has(login)).toBe(true)
+      expect(focused).toEqual([])
+    }
+    for (const command of [
+      { contextId, command: "openTab", url: "http://localhost:3000/other" },
+      { contextId, command: "switchTab", tabId: "tab_1" },
+      { contextId, command: "detach" },
+      { contextId, command: "setVisible", visible: false },
+      { contextId, command: "type", selector: "input", text: "x" },
+      { contextId, command: "press", key: "a" },
+    ] as const) {
+      expect(await run(command)).toMatchObject({ ok: false, error: agent.PAGE_PRIVATE })
+      await still()
+    }
+    // A page behind it cannot put a tab in front either: its new page opens in its own place.
+    expect(open.openHandler!({ url: "http://localhost:3000/pop" })).toEqual({ action: "deny" })
+    await still()
+    expect(open.url).toBe("http://localhost:3000/pop")
+    // A tab behind may still be closed, and the user's own tabs are theirs to change.
+    expect(await run({ contextId, command: "closeTab", tabId: "tab_1" })).toMatchObject({ ok: true })
+    expect((await run({ contextId, command: "listTabs" }, event)).activeTab).toBe("tab_2")
+    expect(await run({ contextId, command: "openTab", url: "http://localhost:3000/mine" }, event)).toMatchObject({ ok: true })
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("typing does not take the keyboard once the user has put another tab in front", async () => {
+    const { event } = panel()
+    const contextId = "ses_keyboard"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/login" }, event)
+    await run({ contextId, command: "setShared", shared: false }, event)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/form" }, event)
+    const form = latest().webContents
+    const focused: number[] = []
+    form.focus = () => void focused.push(form.id)
+    const held = { answer: (_: unknown) => {} }
+    form.executeJavaScriptInIsolatedWorld = () => new Promise((resolve) => (held.answer = resolve))
+    const typing = run({ contextId, command: "typeRef", ref: "ref_1", text: "hello" })
+    await Bun.sleep(20)
+    await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
+    held.answer({ ok: true })
+    expect(await typing).toMatchObject({ ok: false })
+    expect(focused).toEqual([])
+    expect(form.inputs).toEqual([])
+    await run({ contextId, command: "closeBrowser" }, event)
   })
 
   test("a page made private under a running command ends it with nothing, and only the user can switch it", async () => {
