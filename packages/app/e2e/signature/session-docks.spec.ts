@@ -686,6 +686,26 @@ for (const item of [
     await expect(page.locator("#elsewhere")).toBeFocused()
   })
 
+for (const role of ["dialog", "alertdialog"])
+  test(`an ask leaves the focus in an open ${role}`, async ({ page }) => {
+    const app = await open(page, { ...busy })
+    // A bare one: the app's own would take the focus back at once and hide that it had gone.
+    await page.evaluate((role) => {
+      const dialog = document.createElement("div")
+      dialog.setAttribute("role", role)
+      dialog.append(Object.assign(document.createElement("button"), { textContent: "Later" }))
+      document.body.append(dialog)
+      dialog.querySelector("button")!.focus()
+    }, role)
+    for (const ask of [fetchAsk, commandAsk]) {
+      app.ask("per_live", ask)
+      await armed(page, ask.patterns[0]!)
+      await expect(page.getByRole(role as "dialog").getByRole("button", { name: "Later" })).toBeFocused()
+      app.answered("per_live")
+      await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+    }
+  })
+
 test("a picture in the message box is a draft: an ask leaves the focus there", async ({ page }) => {
   const app = await open(page, { ...busy })
   await app.editor.click()

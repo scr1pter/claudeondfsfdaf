@@ -164,7 +164,7 @@ export function SignatureAsk(props: {
 /** Someone with a draft in a field, inside a dialog or a menu, or answering another ask keeps the focus. */
 export function focusFree() {
   const active = document.activeElement
-  if (active?.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-vxs-ask]')) return false
+  if (active?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]')) return false
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return false
   if (!(active instanceof HTMLElement) || !active.isContentEditable) return true
   // Attached files are a draft too.
