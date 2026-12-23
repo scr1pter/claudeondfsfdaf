@@ -1,7 +1,7 @@
 // The six verbs (FRAME 3.2, B13): New session, Search, Automations, On-call, Vectorscope, More. A verb whose place is
-// on screen is the selected row. Automations and On-call open their place once a screen unit registers it;
-// Vectorscope opens today's panel until then and keeps today's tour anchor. Counts come from data/sidebar-facts.ts
-// and hide when empty.
+// on screen is the selected row. Automations opens its place once a screen unit registers it; Vectorscope opens
+// today's panel until then and keeps today's tour anchor. On-call comes after the release, so its row is not drawn
+// until its place exists. Counts come from data/sidebar-facts.ts and hide when empty.
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { Show } from "solid-js"
 import { sidebarFacts } from "../../data/sidebar-facts"
@@ -66,29 +66,31 @@ export function SidebarVerbs() {
       >
         {ctx.t("vxs.sidebar.verb.automations")}
       </VxsRow>
-      <VxsRow
-        glyph={<OncallGlyph />}
-        aria-label={[ctx.t("vxs.sidebar.verb.oncall"), ...oncallWords()].join(", ")}
-        title={[
-          ctx.t("vxs.sidebar.verb.oncall"),
-          ...oncallWords(),
-          ...(oncall()?.until ? [ctx.t("vxs.sidebar.verb.oncall.until", { time: oncall()?.until ?? "" })] : []),
-        ].join(" · ")}
-        meta={
-          <Show when={(oncall()?.needs ?? 0) > 0}>
-            <span data-vxs-part="verb-needs">
-              <span data-slot="mark">
-                <DiamondGlyph size={10} />
+      <Show when={places.get("oncall")}>
+        <VxsRow
+          glyph={<OncallGlyph />}
+          aria-label={[ctx.t("vxs.sidebar.verb.oncall"), ...oncallWords()].join(", ")}
+          title={[
+            ctx.t("vxs.sidebar.verb.oncall"),
+            ...oncallWords(),
+            ...(oncall()?.until ? [ctx.t("vxs.sidebar.verb.oncall.until", { time: oncall()?.until ?? "" })] : []),
+          ].join(" · ")}
+          meta={
+            <Show when={(oncall()?.needs ?? 0) > 0}>
+              <span data-vxs-part="verb-needs">
+                <span data-slot="mark">
+                  <DiamondGlyph size={10} />
+                </span>
+                {oncall()?.needs}
               </span>
-              {oncall()?.needs}
-            </span>
-          </Show>
-        }
-        selected={onPlace("oncall")}
-        onClick={() => openPlace("oncall")}
-      >
-        {ctx.t("vxs.sidebar.verb.oncall")}
-      </VxsRow>
+            </Show>
+          }
+          selected={onPlace("oncall")}
+          onClick={() => openPlace("oncall")}
+        >
+          {ctx.t("vxs.sidebar.verb.oncall")}
+        </VxsRow>
+      </Show>
       <VxsRow
         glyph={<VectorscopeGlyph />}
         title={
