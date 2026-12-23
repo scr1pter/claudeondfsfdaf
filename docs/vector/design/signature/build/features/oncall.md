@@ -1,5 +1,7 @@
 # On-call (U47)
 
+**After the release.** The owner moved On-call to after Jan 1 on 2026-12-23. Do not build it before then.
+
 Board: `canvas/Oncall.dc.html`. Text: `specs/4-places.md` 2, 5.1 and 6.5. File order: [shared.md](shared.md). Paths starting `signature/`, `components/`, `features/`, `context/` or `pages/` are under `packages/app/src/`; `main/` is `packages/desktop/src/main/`. A path that is not on `redesign` yet is NEW.
 
 - **Claim** U47A (the place), U47B (this computer's side).

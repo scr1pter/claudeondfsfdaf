@@ -10,7 +10,8 @@ Paths are relative to `packages/app/src/signature`; `pages/`, `components/`, `fe
 | **M2A** | the nine files in `features/new-screens.md` section 6 | One of them merges cleanly and is wrong: read that section first. Compare the old design before and after. |
 | **U16** | every Stage 2 file while it runs; `signature-states/frame-masks.ts`; `status/frame.md` | Not a gate for the screen units any more. Apply the settled defaults (section 5), export shared masks for the frame parts where a board differs from Chat, and answer the frame requests in `questions/`. Known open items are in `status/m-frame.md`: the chips row at 0.53% on a Mac (92 px, one glyph), the Simulator sidebar top at 2.60% (order in Live, the purple line), the count 5 against 4, and new flag-off baselines to shoot and commit. |
 | **U17** | `places/settings.place.tsx`, `settings/{shell,nav,search-index,parts}.tsx`, `settings/settings.css`, empty states files for the four Settings boards | Place and page registries are merged. Build `parts.tsx` first (page title, section, card, row with a control, note) from the General and Settings-More boards, and push it within two hours: twelve units copy it. `ctx.openPlace("settings", "<page>")` opens a page. Opening it by address fails until U07B's first commit (the place fix) is merged, and nothing in the frame opens it until the rest of U07B is. |
-| **U07B** | `places/outlet.tsx`, `frame/{doors.ts,shell-bridge.tsx,overlays.tsx,frame-root.tsx,feeds.ts}`, `registry/feeds.ts`, `registry/load.glob.ts`, `pages/layout-new.tsx`, the callers of `DialogSettings`, `.gitattributes`, `registry/{panels,panel-key}.ts`, `data/{live-marks,sidebar-facts}.ts` | It touches `frame/` and `registry/`, so the lead reviews it whoever builds it. Today a new place or overlay is reached only from the sidebar; the keyboard, deep links and other screens still open the old surface, because their openers live in `layout-new.tsx`. Make each opener ask one `openDoor(id, props)`: a registered place or overlay wins, else today's surface. Add the missing data and actions to `ShellBridge` (agent workspaces, coordinated runs, launcher, review callbacks, team conversations, onboarding steps). First commit, on its own and merged at once: `places/outlet.tsx` must wait for `settings.ready()` before it sends an unknown place to Home (today every place opened by address or reload lands on Home; the fix was tried and works). Mount `VxsToastRegion` (nothing mounts it today). Add a feeds registry for facts that must load while their screen is closed. Mark the two append-only files `merge=union`. Push the new types in the first hour. Section 2 of `features/shared.md` lists the pane hooks to add. Also give each pane its opening width (PLAN.md, section 8); today the chat keeps 600 px and the panel takes the rest. |
+| **U07B** | `places/outlet.tsx`, `frame/{doors.ts,shell-bridge.tsx,overlays.tsx,frame-root.tsx,feeds.ts}`, `registry/feeds.ts`, `registry/load.glob.ts`, `pages/layout-new.tsx`, the callers of `DialogSettings`, `.gitattributes`, `registry/{panels,panel-key}.ts`, `data/{live-marks,sidebar-facts}.ts` | It touches `frame/` and `registry/`, so a second agent reviews it whoever builds it. Today a new place or overlay is reached only from the sidebar; the keyboard, deep links and other screens still open the old surface, because their openers live in `layout-new.tsx`. Make each opener ask one `openDoor(id, props)`: a registered place or overlay wins, else today's surface. Add the missing data and actions to `ShellBridge` (agent workspaces, coordinated runs, launcher, review callbacks, team conversations, onboarding steps). First commit, on its own and merged at once: `places/outlet.tsx` must wait for `settings.ready()` before it sends an unknown place to Home (today every place opened by address or reload lands on Home; the fix was tried and works). Mount `VxsToastRegion` (nothing mounts it today). Add a feeds registry for facts that must load while their screen is closed. Mark the two append-only files `merge=union`. Push the new types in the first hour. Section 2 of `features/shared.md` lists the pane hooks to add. Also give each pane its opening width (PLAN.md, section 8); today the chat keeps 600 px and the panel takes the rest. |
+| **U57** | `e2e/tools/signature-controls.ts`, its unit test and two small test pages, a section in `HOW-TO.md` | Same arguments as `signature-run.ts` (`<Board> --state --region --url --out`); reuse `board-shot.ts` and `signature-shot.ts`, change neither. **Step 1, list:** every control in the region of the board and of the app (role, accessible name, pressed, checked, expanded, disabled); print the missing, the extra and the different ones. On the board, count anything with a click handler, even without a role. **Step 2, click:** in the app, from a fresh state each time, use every control that is not disabled, by mouse and by keyboard. Report as dead any that changes nothing: no DOM change, focus move, route change, request or desktop-bridge call. Never leave this machine: fakes only. Wanted differences go in an optional `controls` list in the board's states file, each with a reason. A test page with one missing and one dead button must fail. |
 | **U20** | `panels/preview.panel.tsx`, `screens/browser/*`, `pages/session/preview-panel.tsx` (small exports) | Host merged. Keep the pane id `preview`. The live page is a native view above all DOM: never draw over it. Leave stub `run-view.tsx` and `inspect-view.tsx`. |
 | **U19** | `screens/tasks/*`, one line in `pages/session.tsx` | Host merged. Swap `<BackgroundTasksPane/>` in session.tsx with a flag check; keep the placement rules of SESSION 3.4. |
 | **U21** | `screens/browser/run-view.tsx`, `run-card.tsx`, one line in `pages/session.tsx` | Full stage with a floating chat card. |
@@ -76,18 +77,18 @@ Paths are relative to `packages/app/src/signature`; `pages/`, `components/`, `fe
 **Append-only.** Add your own line at the end of the list, touch no other line. On a conflict keep both sides.
 `i18n/index.ts`, `styles.css`, `packages/ui/src/signature/icons.ts`, `pages/session/session-registrations.ts`, optional fields in `data/sample.ts`.
 
-**One owner.** Ask for a change with a "FRAME:" comment.
+**One owner.** To change one that is not yours, open a small "[FRAME]" pull request ([HOW-TO.md](../HOW-TO.md), "How we talk").
 
 | File | Owner |
 |---|---|
 | `frame/*`, `registry/*`, `places/outlet.tsx`, `pages/layout-new.tsx` | U07B, then U16, then U55 |
-| `sidebar/*`, `header/*`, `session/*`, the existing files in `composer/`, all recipes | the lead (U16); U14 for `session/{new-session,home}.tsx` |
+| `sidebar/*`, `header/*`, `session/*`, the existing files in `composer/`, all recipes | whoever has the open "[FRAME]" pull request, one at a time; U14 for `session/{new-session,home}.tsx` |
 | `settings/{shell,nav,parts}.tsx`, `settings.css` | U17 |
-| `signature-scenarios/{base,header,panels,sidebar,composer}.ts` | the lead; wrap them, do not edit them |
+| `signature-scenarios/{base,header,panels,sidebar,composer}.ts` | nobody; wrap them, do not edit them |
 | `pages/session/session-side-panel.tsx` | U34B |
 | `app.tsx`, `context/settings.tsx`, `i18n/en.ts` | U55 |
 
-U22A, U24A, U24B, U34C, U43A and U44 add or change files in `composer/`, so the lead reviews their pull requests before the merge.
+U22A, U24A, U24B, U34C, U43A and U44 add or change files in `composer/`, so compare the Chat board before and after each merge.
 
 **Two or more units.** The first in the list goes first if both are open. Each edits only its own lines; the later one merges the earlier.
 
@@ -109,7 +110,7 @@ U22A, U24A, U24B, U34C, U43A and U44 add or change files in `composer/`, so the 
 | `features/cloud/hosted/*` | U49, U43A, U32 |
 | `features/computer/*` (small exports) | U39A, U43B |
 | `features/memory/*` | U29A, U29B |
-| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B, U45, U47B |
+| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B, U45 |
 | `signature-states/SessionTools.ts` | U34A creates; U34B, U34C, U35 add |
 | `signature-states/Settings-*.ts` | U17 creates; each page unit adds |
 | `signature-states/Workflows.ts` | U26B creates; U26A, U26C add |

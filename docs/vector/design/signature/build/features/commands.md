@@ -72,7 +72,7 @@ Two facts shape this plan:
 | `/model` | Select a different model | `model.choose` |
 | `/init` (not drawn) | Set up AGENTS.md for this project | Engine; takes arguments |
 
-`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07B.2), "Open On-call" (U47A.2) and "Take the tour" (U48.3).
+`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07B.2), "Open On-call" (U47A.2, after the release) and "Take the tour" (U48.3).
 
 ### The terminal interface
 
@@ -250,7 +250,7 @@ Merge order: U43A.1, U43B.1 and U43B.2 in any order, U43A.2, U43A.3, U43A.4 afte
 | `packages/schema/src/computer.ts` | U43B.3 adds one channel and one optional method |
 | `packages/desktop/src/main/windows.ts` | U43B.4 only |
 | `hosted-composer.tsx` | U43A.3 adds the optional `onStarted` now. U32 restyles later |
-| `SF/composer/where-chips.tsx`, `SF/sidebar/menus/row.tsx` | U43A.3: `HostChip` reads U49.2's `runFor`; the two menu items. The lead reviews |
+| `SF/composer/where-chips.tsx`, `SF/sidebar/menus/row.tsx` | U43A.3: `HostChip` reads U49.2's `runFor`; the two menu items. A second agent reviews |
 
 ## 8. Tests
 
