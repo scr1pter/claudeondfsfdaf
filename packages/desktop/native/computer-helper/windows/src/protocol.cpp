@@ -316,7 +316,8 @@ JsonObject response_failure(uint64_t id, std::wstring_view code, std::wstring_vi
   result.Insert(L"code", JsonValue::CreateStringValue(winrt::hstring(code)));
   result.Insert(L"error", JsonValue::CreateStringValue(winrt::hstring(bounded)));
   if (!reason.empty()) result.Insert(L"reason", JsonValue::CreateStringValue(winrt::hstring(reason)));
-  // Only a new helper can go on after these. The desktop app starts one when the person presses Resume.
+  // The desktop app starts a new helper after these when the person presses Resume. This one never acts again after
+  // action_unconfirmed; after input_release_unproven it does only if the guardian still proves every release.
   if (reason == L"input_release_unproven" || reason == L"action_unconfirmed") result.Insert(L"restart", JsonValue::CreateBooleanValue(true));
   return result;
 }

@@ -1040,6 +1040,29 @@ size_t run_input_tests() {
     check(run(L"input.click", [](JsonObject& args) { args.Insert(L"ref", JsonValue::CreateStringValue(L"other-ref")); }), "input.referenced-click-observes-first");
     check(!run(L"input.drag", targets(LR"([{"pid":123},{"pid":123},{"pid":123,"ref":"other-ref"}])")) && run(L"input.drag", targets(LR"([{"pid":123,"ref":"other-ref"},{"pid":123},{"pid":123}])")), "input.drag-step-follows-its-first-point");
   });
+  test([] {
+    // Whatever refuses the rest, an operation that already pressed something says that it may have happened.
+    Fixture twice; auto click = twice.args(L"input.click"); click.Insert(L"count", JsonValue::CreateNumberValue(2));
+    twice.guardian->on_observed = [&](bool down) { if (!down) twice.point_current = false; };
+    failure(twice.take(L"input.click", click), L"changed"); check(downs(twice) == 1 && reason(*twice.result) == L"outcome_unknown", "input.first-click-is-not-reported-as-nothing");
+    Fixture typed; typed.after_batch = [&](size_t count) { if (count == 3) typed.keyboard_current = false; };
+    failure(typed.take(L"input.type"), L"changed"); check(typed.batches.size() == 3 && reason(*typed.result) == L"outcome_unknown", "input.typed-part-is-not-reported-as-nothing");
+    Fixture lost; lost.post_result = InputPostResult::uncertain; lost.reflect_uncertain = true;
+    failure(lost.take(L"input.key"), L"failed"); check(reason(*lost.result) == L"outcome_unknown" && lost.service->spent(), "input.uncertain-post-is-named-and-final");
+    check(std::get<Failure>(*lost.result).message.find(L"look at the screen") != std::wstring::npos, "input.unknown-outcome-says-what-to-do");
+    // The guardian starts with the first input. Until then it is not lost, and nothing may be refused for it.
+    Fixture fresh; check(!fresh.guardian->alive() && !fresh.service->spent(), "input.unstarted-guardian-is-not-a-lost-one"); success(fresh.take(L"input.click")); check(!fresh.service->spent(), "input.finished-click-spends-nothing");
+    Fixture gone; gone.guardian->ready_result = false; failure(gone.take(L"input.click"), L"unavailable"); check(gone.service->spent(), "input.lost-guardian-is-final");
+    // Nothing was pressed here, so nothing says that it was.
+    Fixture none; none.post_result = InputPostResult::not_posted; failure(none.take(L"input.key"), L"failed"); check(reason(*none.result).empty() && !none.service->spent(), "input.refused-post-did-nothing");
+    Fixture before; before.point_current = false; before.send(L"input.click"); check(before.result && std::holds_alternative<Failure>(*before.result) && reason(*before.result).empty() && before.events.empty(), "input.refused-click-did-nothing");
+  });
+  test([] {
+    // Menus that cannot be read refuse the key press. Typing text does not need them.
+    Fixture fixture; fixture.during_menus = [] { throw Failure{L"no_ui_tree", L"fixture menus slow"}; };
+    failure(fixture.take(L"input.key"), L"no_ui_tree"); check(fixture.events.empty() && reason(*fixture.result).empty(), "input.unreadable-menus-press-nothing");
+    fixture.pump(); success(fixture.take(L"input.type"));
+  });
   return groups;
 }
 }

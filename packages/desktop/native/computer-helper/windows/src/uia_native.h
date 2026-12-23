@@ -202,7 +202,9 @@ struct WindowsUiaBackend {
   std::function<std::optional<UiaMenuShortcut>(const UiaElement&, const UiaElement&)> menu_target;
   // False for an element of another worker. Empty means one worker for good, as in most fixtures.
   std::function<bool(const UiaElement&)> owns;
-  // Only recovering_uia_backend sets it. The caller says that a new step starts, before its first observation.
+  // Only recovering_uia_backend sets these two. True once an accessibility action was never answered; it stays true.
+  std::function<bool()> unanswered;
+  // The caller says that a new step starts, before its first observation.
   // False forbids a new worker, for a step whose first observation may come after it has pressed something.
   std::function<void(bool may_replace)> begin_step;
   static WindowsUiaBackend system(std::shared_ptr<WindowsUiaDiagnostic> diagnostic = {},

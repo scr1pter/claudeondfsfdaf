@@ -587,6 +587,7 @@ size_t run_uia_native_tests() {
     SlowApp app; const auto root = app.step(); app.slow = {"act"};
     refusal_with(L"changed", L"action_unconfirmed", [&] { (void)app.commit(root); }); app.slow.clear();
     refusal([&] { (void)app.commit(root); });
+    require(app.uia.unanswered(), "uia-native.recovery-remembers-an-unanswered-action");
     for (int i = 0; i < 3; ++i) { app.clock += windows_uia_replacement_window_ms; refusal_with(L"no_ui_tree", L"action_unconfirmed", [&] { (void)app.step(); }); }
     require(app.workers.size() == 1 && app.workers[0]->actions == 1, "uia-native.recovery-never-crosses-an-unknown-action");
   });
@@ -607,14 +608,14 @@ size_t run_uia_native_tests() {
   test([] {
     // The app answered the action with an error. It may have happened, the step says so, and the next step looks again.
     SlowApp app; const auto root = app.step(); app.slow = {"error"}; refusal_with(L"changed", L"outcome_unknown", [&] { (void)app.commit(root); }); app.slow.clear();
-    (void)app.step(); require(app.workers.size() == 1 && app.workers[0]->actions == 1, "uia-native.recovery-answered-error-keeps-the-worker");
+    (void)app.step(); require(app.workers.size() == 1 && app.workers[0]->actions == 1, "uia-native.recovery-answered-error-keeps-the-worker"); require(!app.uia.unanswered(), "uia-native.recovery-answered-error-is-not-unanswered");
     const auto none = uia_commit_failure(UiaCommitStep::checking, true), late = uia_commit_failure(UiaCommitStep::preparing, false), prepared = uia_commit_failure(UiaCommitStep::preparing, true);
     require(!none && !late && prepared && prepared->code == L"changed" && prepared->reason.empty(), "uia-native.commit-names-only-an-issued-action");
   });
   test([] {
     // A menu scan that is always too slow costs one worker, not one at every look.
     SlowApp app; app.slow = {"menus"}; const auto root = app.step(); refusal_with(L"no_ui_tree", L"", [&] { (void)app.uia.menu_shortcuts(root); });
-    for (int i = 0; i < 10; ++i) { const auto next = app.step(); require(!app.uia.menu_shortcuts(next) && app.uia.focused(next) == app.workers.back()->app.element, "uia-native.recovery-looks-without-slow-menus"); }
+    for (int i = 0; i < 10; ++i) { const auto next = app.step(); refusal_with(L"no_ui_tree", L"", [&] { (void)app.uia.menu_shortcuts(next); }); require(app.uia.available() && app.uia.focused(next) == app.workers.back()->app.element, "uia-native.recovery-looks-without-slow-menus"); }
     require(app.workers.size() == 2, "uia-native.recovery-slow-menus-cost-one-worker");
     app.slow.clear(); app.clock += windows_uia_replacement_window_ms; require(app.uia.menu_shortcuts(app.step()).has_value(), "uia-native.recovery-asks-for-menus-again");
   });

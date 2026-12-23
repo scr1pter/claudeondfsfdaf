@@ -550,6 +550,21 @@ size_t run_accessibility_tests() {
       require(fixture.code() == L"no_ui_tree" && std::get<Failure>(fixture.results[0]).reason == L"action_unconfirmed" && fixture.writes == 1 && state.opened == 1, "accessibility.unknown-action-is-never-crossed");
     }
   });
+  test([] {
+    // The app accepted the action. A window that closes, changes or rewrites the text must not read as a plain refusal.
+    for (const int kind : {0, 1, 2}) {
+      Fixture fixture(true, true); const auto ref = fixture.mint(kind == 2 ? L"Plain field" : L"Increment"); fixture.reset();
+      if (kind == 0) fixture.on_provider_prepare = [&] { fixture.inventory.clear(); };
+      if (kind == 1) fixture.on_provider_prepare = [&] { ++fixture.inventory[0].owner.process.creation_time; };
+      if (kind == 2) fixture.on_value = [&] { if (fixture.writes) fixture.nodes[fixture.text->identity].value = L"reformatted"; };
+      if (kind == 2) fixture.service->set_value(fixture.action(ref, L"value", L"new"), fixture.context(), fixture.done());
+      else fixture.service->perform(fixture.action(ref, L"action", L"Invoke"), fixture.context(), fixture.done());
+      require(fixture.code() == L"changed" && std::get<Failure>(fixture.results[0]).reason == L"outcome_unknown" && fixture.performed + fixture.writes == 1, "accessibility.accepted-action-is-never-a-plain-refusal");
+    }
+    // A look at an app with slow menus still answers, without the menus.
+    Fixture slow(true, false, [](WindowsUiaBackend app) { app.menu_shortcuts = [](const auto&) -> std::optional<std::vector<UiaMenuShortcut>> { throw Failure{L"no_ui_tree", L"fixture menus slow"}; }; return app; });
+    slow.service->focused(slow.focus_args(), slow.context(), slow.done()); require(slow.reply().HasKey(L"ref") && !slow.reply().HasKey(L"focusedMenuShortcuts"), "accessibility.slow-menus-are-left-out");
+  });
   test([]{
     Fixture fixture(true,true);const auto ref=fixture.mint();fixture.reset();
     fixture.service->set_value(fixture.action(ref,L"value",L"accepted"),fixture.context(),fixture.done());

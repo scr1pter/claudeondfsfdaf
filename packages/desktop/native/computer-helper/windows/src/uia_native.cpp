@@ -634,8 +634,8 @@ void require_uia_mutation_gate(const std::function<bool()>& gate) {
 }
 
 std::optional<Failure> uia_commit_failure(UiaCommitStep step, bool answered) {
-  constexpr auto message = L"The native accessibility action could not be confirmed.";
-  if (step == UiaCommitStep::issued) return Failure{L"changed", message, answered ? L"outcome_unknown" : L"action_unconfirmed"};
+  constexpr auto message = L"The native accessibility action could not be confirmed.", maybe = L"The native accessibility action could not be confirmed. It may have happened: look at the screen before trying again.";
+  if (step == UiaCommitStep::issued) return Failure{L"changed", maybe, answered ? L"outcome_unknown" : L"action_unconfirmed"};
   // A ticket that ran out during the preparation keeps no_ui_tree: nothing was done.
   if (step == UiaCommitStep::preparing && answered) return Failure{L"changed", message};
   return {};
@@ -826,7 +826,8 @@ struct RecoveringUia {
   std::deque<uint64_t> replaced;
   std::wstring app;
   // Apps whose menus were too slow to scan. They are not asked again for a minute, so that the scan does not cost a
-  // worker at every look. Without menus the caller refuses key combinations that need them.
+  // worker at every look. A missing list would let a combination through that a menu label refuses, so a key press is
+  // refused, and only a look goes on without the menus.
   std::map<DWORD, uint64_t> slow_menus;
   DWORD process = 0;
   bool closed = false, starting = false, acted = false, unconfirmed = false;
@@ -847,7 +848,7 @@ struct RecoveringUia {
     std::lock_guard lock(mutex); if (worker != used || !acted) return false;
     unconfirmed = true; return true;
   }
-  [[noreturn]] static void unknown_result() { throw Failure{L"changed", L"The native accessibility action could not be confirmed.", L"action_unconfirmed"}; }
+  [[noreturn]] static void unknown_result() { throw *uia_commit_failure(UiaCommitStep::issued, false); }
   template<class Body> auto ask(Body body) -> decltype(body(std::declval<const WindowsUiaBackend&>())) {
     const auto used = begin_question();
     try {
@@ -889,7 +890,7 @@ struct RecoveringUia {
     {
       std::lock_guard lock(mutex); asked = process; const auto time = now();
       std::erase_if(slow_menus, [&](const auto& entry) { return time < entry.second || time - entry.second >= windows_uia_replacement_window_ms; });
-      if (slow_menus.contains(asked)) return {};
+      if (slow_menus.contains(asked)) throw Failure{L"no_ui_tree", L"The app's menus could not be read in time, so a key press cannot be checked. Clicking and typing text still work."};
     }
     const auto used = begin_question();
     try { return ask([&](const auto& uia) { owned(uia, root); return uia.menu_shortcuts(root); }); }
@@ -931,6 +932,7 @@ WindowsUiaBackend recovering_uia_backend(std::function<WindowsUiaBackend()> open
   backend.commit = [state](const auto& observed, const auto& name, std::wstring_view action, const auto& text, const auto& gate) {
     return state->act(true, [&](const auto& uia) { state->owned(uia, observed.element); state->owned(uia, observed.root); return uia.commit(observed, name, action, text, gate); });
   };
+  backend.unanswered = [state] { std::lock_guard lock(state->mutex); return state->unconfirmed; };
   backend.available = [state] { std::lock_guard lock(state->mutex); return !state->closed && RecoveringUia::alive(*state->worker); };
   backend.owns = [state](const auto& element) { std::lock_guard lock(state->mutex); return element && (!state->worker->owns || state->worker->owns(element)); };
   backend.close = [state] {

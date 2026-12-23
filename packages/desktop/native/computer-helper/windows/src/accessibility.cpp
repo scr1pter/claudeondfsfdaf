@@ -169,7 +169,11 @@ Reply AccessibilityService::hit(UiaElement element, const WindowsWindow& window,
   fields.Insert(L"editable", JsonValue::CreateBooleanValue(observed.native.security.editable())); fields.Insert(L"documentStatus", JsonValue::CreateStringValue(L"unknown"));
   menu_fields(fields, observed.facts);
   if (backend_.uia.menu_shortcuts) {
-    if (const auto raw = backend_.uia.menu_shortcuts(observed.native.root)) if (const auto shortcuts = parse_uia_menu_shortcuts(*raw, backend_.key_rules)) {
+    std::optional<std::vector<UiaMenuShortcut>> raw;
+    // The menus of a slow app are left out while its element is still readable. Every other failure ends the look.
+    try { raw = backend_.uia.menu_shortcuts(observed.native.root); }
+    catch (const Failure& error) { if (error.code != L"no_ui_tree" || !backend_.uia.available || !backend_.uia.available()) throw; }
+    if (raw) if (const auto shortcuts = parse_uia_menu_shortcuts(*raw, backend_.key_rules)) {
       JsonArray values;
       for (const auto& shortcut : *shortcuts) { JsonObject item; JsonArray combo; for (const auto& key : shortcut.combo) combo.Append(JsonValue::CreateStringValue(key)); item.Insert(L"combo", combo); item.Insert(L"label", JsonValue::CreateStringValue(shortcut.label)); values.Append(item); }
       fields.Insert(L"focusedMenuShortcuts", values);
@@ -330,46 +334,52 @@ void AccessibilityService::mutate(const JsonObject& args, const OperationContext
       if (!original || original->size() > 4000) failure(L"unsupported_action");
     }
     bool attempted = false, accepted = false;
-    backend_.commit(window, session, context, operation, [&] {
-      current(context); if (closed_.load()) failure(L"changed");
-      const auto active = registry_.resolve(record.ref, session);
-      if (active.element->identity != record.element->identity || active.root->identity != record.root->identity || !same_windows_window(active.window, window)) failure(L"stale_ref");
-      WindowsSessionPolicy(session).require(window, operation, prepared.native.security.password);
-      if (menu(prepared.native.security.control_type)) require_menu(prepared.facts, menu_rules);
-      if (backend_.uia.commit) {
-        if(!backend_.mutation_current)failure(L"changed");
-        const auto metadata_gate=[valid=backend_.mutation_current,session] {return valid(session);};
-        require_uia_mutation_gate(metadata_gate);
-        attempted = true;
-        accepted = backend_.uia.commit(prepared.native, prepared.facts.name, setting ? std::wstring_view{} : std::wstring_view(*payload), setting ? std::optional<std::wstring>(*payload) : std::nullopt,metadata_gate);
-      } else {
-        // Explicit injected backends run the same fresh-fact fence synchronously. Production uses
-        // the single-job UIA commit above, with one total RPC deadline and late-result quarantine.
-        const auto began = backend_.now(); const auto live = observe(record.element, window, session, context, record.root);
-        if (!same_accessibility_facts(prepared.facts, live.facts) || backend_.now() - began >= 50) failure(L"stale_ref");
-        WindowsSessionPolicy(session).require(window, operation, live.native.security.password);
-        if (live.native.security.password) failure(L"secure_field");
-        current(context);if(backend_.mutation_current && !backend_.mutation_current(session))failure(L"changed");
-        attempted = true;
-        accepted = setting ? backend_.uia.set_value(record.element, *payload) : backend_.uia.perform(record.element, *payload);
+    try {
+      backend_.commit(window, session, context, operation, [&] {
+        current(context); if (closed_.load()) failure(L"changed");
+        const auto active = registry_.resolve(record.ref, session);
+        if (active.element->identity != record.element->identity || active.root->identity != record.root->identity || !same_windows_window(active.window, window)) failure(L"stale_ref");
+        WindowsSessionPolicy(session).require(window, operation, prepared.native.security.password);
+        if (menu(prepared.native.security.control_type)) require_menu(prepared.facts, menu_rules);
+        if (backend_.uia.commit) {
+          if(!backend_.mutation_current)failure(L"changed");
+          const auto metadata_gate=[valid=backend_.mutation_current,session] {return valid(session);};
+          require_uia_mutation_gate(metadata_gate);
+          attempted = true;
+          accepted = backend_.uia.commit(prepared.native, prepared.facts.name, setting ? std::wstring_view{} : std::wstring_view(*payload), setting ? std::optional<std::wstring>(*payload) : std::nullopt,metadata_gate);
+        } else {
+          // Explicit injected backends run the same fresh-fact fence synchronously. Production uses
+          // the single-job UIA commit above, with one total RPC deadline and late-result quarantine.
+          const auto began = backend_.now(); const auto live = observe(record.element, window, session, context, record.root);
+          if (!same_accessibility_facts(prepared.facts, live.facts) || backend_.now() - began >= 50) failure(L"stale_ref");
+          WindowsSessionPolicy(session).require(window, operation, live.native.security.password);
+          if (live.native.security.password) failure(L"secure_field");
+          current(context);if(backend_.mutation_current && !backend_.mutation_current(session))failure(L"changed");
+          attempted = true;
+          accepted = setting ? backend_.uia.set_value(record.element, *payload) : backend_.uia.perform(record.element, *payload);
+        }
+      }, prepared.native.security.password);
+      if (!attempted) failure(L"changed"); current(context);
+      const auto actual_window = backend_.windows.observe(window.hwnd);
+      if (!same_windows_window(actual_window, window) || !backend_.windows.current(actual_window)) failure(L"changed");
+      if (!setting) {
+        if (!accepted) failure(L"unsupported_action");
+        JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(true)); return Reply{fields, {}};
       }
-    }, prepared.native.security.password);
-    if (!attempted) failure(L"changed"); current(context);
-    const auto actual_window = backend_.windows.observe(window.hwnd);
-    if (!same_windows_window(actual_window, window) || !backend_.windows.current(actual_window)) failure(L"changed");
-    if (!setting) {
-      if (!accepted) failure(L"unsupported_action");
-      JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(true)); return Reply{fields, {}};
+      const auto security = backend_.uia.security(record.element);
+      if (security.pid != window.owner.process.pid || security.password || !backend_.uia.belongs(record.element, actual_window)) failure(L"changed");
+      const auto value = backend_.uia.value(record.element);
+      current(context); if (!backend_.windows.current(actual_window) || !value || value->size() > 4000) failure(L"changed");
+      const auto took = *value == *payload;
+      // No blind typing after partial/uncertain provider mutation. Only an exact unchanged original
+      // may truthfully report no effect, allowing the caller to choose a new explicit step.
+      if (!took && *value != *original) failure(L"changed");
+      JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(took)); return Reply{fields, {}};
+    } catch (const Failure& error) {
+      // The app accepted the action, so a later refusal must not read as if nothing had happened.
+      if (!accepted || !error.reason.empty()) throw;
+      throw Failure{L"changed", L"The accessibility action was accepted, but its effect could not be checked. Look at the screen before trying again.", L"outcome_unknown"};
     }
-    const auto security = backend_.uia.security(record.element);
-    if (security.pid != window.owner.process.pid || security.password || !backend_.uia.belongs(record.element, actual_window)) failure(L"changed");
-    const auto value = backend_.uia.value(record.element);
-    current(context); if (!backend_.windows.current(actual_window) || !value || value->size() > 4000) failure(L"changed");
-    const auto took = *value == *payload;
-    // No blind typing after partial/uncertain provider mutation. Only an exact unchanged original
-    // may truthfully report no effect, allowing the caller to choose a new explicit step.
-    if (!took && *value != *original) failure(L"changed");
-    JsonObject fields; fields.Insert(L"took", JsonValue::CreateBooleanValue(took)); return Reply{fields, {}};
   });
 }
 void AccessibilityService::verify_input(const UiaObservation& observed, const InputExpectedTarget& expected, const ServerSession& session) {

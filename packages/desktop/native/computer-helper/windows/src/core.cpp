@@ -268,6 +268,7 @@ int serve(const Command& command, HANDLE output) {
     };
     options.observations_invalidated = [programs, captures, accessibility] { programs->invalidate_observations(); captures->invalidate(); accessibility->invalidate_observations(); };
     options.cleanup = [programs, captures, accessibility](std::wstring_view) { programs->invalidate_observations(); captures->invalidate(); accessibility->invalidate_observations(true); };
+    options.spent=[uia,inputs]()->std::wstring_view {return uia.unanswered && uia.unanswered()?L"action_unconfirmed":inputs->spent()?L"input_release_unproven":L"";};
     options.release_all=[inputs] { return inputs->release_all(); };
     options.prepare_release_all=[inputs] { return inputs->prepare_release_all(); };
     options.features = [windows, programs, captures, inputs, accessibility,detector] {

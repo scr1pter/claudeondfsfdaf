@@ -35,6 +35,7 @@ struct Fixture {
   std::vector<ServerSession> announced;
   uint32_t releases = 0, invalidations = 0, stops = 0;
   bool write_ok = true, available = true, ready = true, pending = false, receiving = false, throw_cleanup = false, detection_current = true;
+  std::wstring spent;
   std::optional<ServerSession> readiness_scope;
   std::unique_ptr<Dispatcher> dispatcher;
   explicit Fixture(CleanupMode mode) : Fixture(1000, 2 * kMaxFrameBytes, 2 * kMaxFrameBytes + 8, true, mode != CleanupMode::synchronous, mode == CleanupMode::prepared) {}
@@ -65,6 +66,7 @@ struct Fixture {
     options.observations_invalidated = [this] { ++invalidations; };
     options.session_changed = [this](const auto& session) { if (session) announced.push_back(*session); };
     options.available = [this] { return available; };
+    options.spent = [this]() -> std::wstring_view { return spent; };
     options.foreground_ready = [this](const auto& session) {
       return ready && (!readiness_scope || (readiness_scope->run_epoch == session.run_epoch && readiness_scope->observation_epoch == session.observation_epoch && readiness_scope->id == session.id && readiness_scope->revision == session.revision));
     };
@@ -629,6 +631,23 @@ size_t run_server_tests() {
     require(fixture.dispatcher->input_detection(true, L"", current), "server.positive-current-detector-witness"); fixture.outputs();
     const auto event = fixture.event(L"input_detection");
     require(event.GetNamedBoolean(L"alive") && !event.HasKey(L"reason") && fixture.releases == releases && fixture.dispatcher->session_snapshot()->observation_epoch == current.observation_epoch, "server.positive-health-is-observation-without-release-or-authority-change");
+  });
+  test([] {
+    // After an action that nobody can account for, no later request, release or session lets this helper act again.
+    Fixture fixture; size_t acted = 0, looked = 0;
+    for (const auto op : {L"input.click", L"ui.perform", L"app.activate"}) fixture.dispatcher->register_handler(op, 1000, true, true, [&](const auto&, const auto&, auto done) { ++acted; done(Reply{}); });
+    fixture.dispatcher->register_handler(L"synthetic.read", 1000, true, false, [&](const auto&, const auto&, auto done) { ++looked; done(Reply{}); });
+    fixture.begin(); fixture.receive(2, L"input.click"); fixture.drain(); require(acted == 1, "server.acts-before-an-unknown-result");
+    fixture.spent = L"action_unconfirmed"; uint64_t id = 3;
+    for (int round = 0; round < 3; ++round) {
+      for (const auto op : {L"input.click", L"ui.perform", L"app.activate"}) {
+        fixture.receive(id, op); fixture.drain();
+        require(fixture.code(id, L"unavailable") && fixture.reply(id).GetNamedString(L"reason") == L"action_unconfirmed" && fixture.reply(id).GetNamedBoolean(L"restart"), "server.spent-helper-says-why"); ++id;
+      }
+      if (round == 0) { fixture.receive(id++, L"input.releaseAll"); fixture.drain(); }
+      if (round == 1) fixture.receive(id++, L"session.begin", begin_args()); fixture.drain();
+    }
+    require(acted == 1, "server.spent-helper-never-acts"); fixture.receive(id, L"synthetic.read"); fixture.drain(); require(looked == 1, "server.spent-helper-still-looks");
   });
   test([] {
     for (const auto detail : {L"", L"device_changed"}) {

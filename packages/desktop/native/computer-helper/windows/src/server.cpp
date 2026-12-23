@@ -604,6 +604,9 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
       const bool unproven = registration.mutating && release_failed && releases.empty() && session && code == std::wstring_view(L"unavailable") && available;
       pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, code, L"The native operation is not currently available.", unproven ? release_unproven : std::wstring_view{}); pump(); return;
     }
+    if (const auto spent = registration.mutating ? options.spent() : std::wstring_view{}; !spent.empty()) {
+      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"unavailable", L"An earlier action has an unknown result. Computer use must start again before it can act.", spent); pump(); return;
+    }
     if (registration.mutating && session->revision && (text(field(queued.request.args, L"sessionId"), 256) != session->id || safe_integer(field(queued.request.args, L"phaseRevision")) != session->revision)) {
       pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"changed", L"The computer session phase changed."); pump(); return;
     }

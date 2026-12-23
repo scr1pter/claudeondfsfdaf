@@ -104,6 +104,8 @@ class InputService final {
   JsonObject features() const;
   void handle(std::wstring_view operation, const JsonObject&, const OperationContext&, Dispatcher::Completion);
   uint32_t release_all() noexcept;
+  // True once a press can never be accounted for. A late release that the guardian still proves is not that.
+  bool spent() const noexcept;
   // Revokes immediately; completion follows matching actual tagged UP receipts outside authority.
   void release_all_async(CleanupCompletion);
   PreparedCleanup prepare_release_all();

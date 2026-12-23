@@ -146,6 +146,8 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
     std::optional<InputNativeChord> chord; std::optional<std::vector<InputMenuShortcut>> menus; std::wstring layout;
     std::vector<OwnedTicket> tickets;
     std::atomic<bool> expired{false}, finished{false}, timer_armed{false}, full_chord{false}, cleanup_started{false}, release_proven{false};
+    // Something was pressed, typed, scrolled or dragged, or may have been. Moving the pointer alone does not count.
+    std::atomic<bool> acted{false};
     InputService::Cancel cancel, cancel_inspection; uint64_t started=0; std::atomic<uint64_t> hold_started_ms{0};
     Flight(InputRequest value, ServerSession snapshot, OperationContext current, Dispatcher::Completion completion)
       : request(std::move(value)),session(std::move(snapshot)),context(std::move(current)),done(std::move(completion)) {}
@@ -155,7 +157,8 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
   struct CleanupWaiter { std::shared_ptr<CleanupCredit> credit; std::function<void(bool,uint32_t)> done; };
   // faulted never clears: a native outcome or an UP stayed unknown. unconfirmed marks an accepted post whose
   // receipt came late; only the guardian's receipt that every owned key and button is up clears it.
-  bool closed=false, faulted=false, unconfirmed=false, cleanup_unknown=false; size_t cleaning=0; std::shared_ptr<Flight> active;
+  // guardian_lost: the guardian starts with the first input, and once it is gone it never comes back.
+  bool closed=false, faulted=false, unconfirmed=false, cleanup_unknown=false, guardian_lost=false; size_t cleaning=0; std::shared_ptr<Flight> active;
   std::map<uint64_t,OwnedTicket> debt; std::vector<CleanupWaiter> cleanup_waiters;
   State(InputObservationProvider provider, InputBackend native, Schedule timer, std::function<uint64_t()> clock, Schedule inspect)
     : observations(std::move(provider)),backend(std::move(native)),schedule(std::move(timer)),inspections(std::move(inspect)),now(clock?std::move(clock):monotonic),
@@ -193,6 +196,10 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
   }
   void finish(const std::shared_ptr<Flight>& flight, Dispatcher::Result result) {
     if (flight->finished.exchange(true)) return;
+    if (const auto refused=std::get_if<Failure>(&result); refused && flight->acted.load()) {
+      refused->message+=L" Part of it may have happened: look at the screen before trying again.";
+      if (refused->reason.empty()) refused->reason=L"outcome_unknown";
+    }
     Cancel cancel, cancel_inspection;
     { std::lock_guard lock(mutex); cancel=std::move(flight->cancel); cancel_inspection=std::move(flight->cancel_inspection); if (active==flight) active.reset(); }
     if (cancel) cancel(); if (cancel_inspection) cancel_inspection();
@@ -313,8 +320,7 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
   // The post was accepted, so it may still take effect and is never posted again. No input is admitted until
   // the guardian proves this flight's keys and buttons up, which a concurrent Stop may already have done.
   void late_receipt(const std::shared_ptr<Flight>& flight) {
-    { std::lock_guard lock(mutex); if (!flight->release_proven.load()) unconfirmed=true; }
-    throw Failure{L"failed",L"The native input was not confirmed. It may have happened.",L"outcome_unknown"};
+    { std::lock_guard lock(mutex); if (!flight->release_proven.load()) unconfirmed=true; } failed();
   }
   void settle_cleanup(const std::shared_ptr<Flight>& flight,bool complete) noexcept {
     std::lock_guard lock(mutex); if (cleaning) --cleaning;
@@ -437,13 +443,13 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
     try { commit(flight,point,[&] {
       (void)journal.press(flight->lease,ticket.id,ticket.ticket.release,[&] {
         arm(flight); const auto kind=ticket.ticket.release.kind==InputReleaseKind::mouse_button?InputEventKind::button_down:InputEventKind::key_down;
-        attempted(flight,ticket); outcome=InputPostResult::uncertain;
+        attempted(flight,ticket); outcome=InputPostResult::uncertain;const bool before=flight->acted.exchange(true);
         try { outcome=backend.post({kind,point?point->point:POINT{},ticket.ticket.release,0,0,backend.tag},flight->context.is_current); }
         catch (const InputPrePostRefusal& error) {
           if (error.code!=L"changed" && error.code!=L"elevated" && error.code!=L"secure_desktop" && error.code!=L"unavailable") throw;
           refusal=static_cast<const Failure&>(error); outcome=InputPostResult::not_posted;
         }
-        if (outcome==InputPostResult::not_posted) attempted(flight,ticket,false);
+        if (outcome==InputPostResult::not_posted) { attempted(flight,ticket,false); flight->acted.store(before); }
         return outcome;
       });
     }); } catch (...) { if (refusal) retire_refused(); if (outcome==InputPostResult::uncertain) { std::lock_guard lock(mutex); faulted=true; } throw; }
@@ -465,7 +471,11 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
     retire_completed(flight,ticket);
   }
   void event(const std::shared_ptr<Flight>& flight,const WindowsPointOwner& point,InputPostedEvent event) {
-    event.tag=backend.tag; commit(flight,point,[&] { journal.post(flight->lease,[&] { return backend.post(event,flight->context.is_current); }); });
+    event.tag=backend.tag; commit(flight,point,[&] { journal.post(flight->lease,[&] {
+      const bool scroll=event.kind==InputEventKind::scroll; const bool before=scroll?flight->acted.exchange(true):flight->acted.load();
+      const auto outcome=backend.post(event,flight->context.is_current);
+      if (scroll && outcome==InputPostResult::not_posted) flight->acted.store(before); return outcome;
+    }); });
   }
   void run_pointer(const std::shared_ptr<Flight>& flight) {
     flight->receipt=backend.receipt(flight->request.capture_id,flight->session);
@@ -502,7 +512,9 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
           InputPostResult outcome=InputPostResult::not_posted;
           try { commit(flight,{},[&] { journal.post(flight->lease,[&] {
             for (const auto& ticket:tickets) attempted(flight,ticket);
+            const bool before=flight->acted.exchange(true);
             outcome=InputPostResult::uncertain; outcome=backend.post_batch(events,flight->context.is_current);
+            if (outcome==InputPostResult::not_posted) flight->acted.store(before);
             if (outcome==InputPostResult::not_posted) for (const auto& ticket:tickets) attempted(flight,ticket,false);
             return outcome;
           }); }); } catch (...) { if (outcome==InputPostResult::uncertain) { std::lock_guard lock(mutex); faulted=true; } throw; }
@@ -547,7 +559,7 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
       if (flight->request.pointer) { flight->receipt=backend.receipt(flight->request.capture_id,flight->session); (void)pointer(flight,0); }
       else { flight->window=backend.focused_window(flight->session); (void)keyboard(flight,true); }
       if (flight->session.mode!=L"foreground") throw Failure{L"needs_foreground",L"Windows input requires foreground mode."};
-      if (!backend.guardian->ready()) unproven(L"The native input release guardian is unavailable."); require(flight);
+      if (!backend.guardian->ready()) { { std::lock_guard lock(mutex); guardian_lost=true; } unproven(L"The native input release guardian is unavailable."); } require(flight);
       if (flight->request.pointer) run_pointer(flight); else run_keyboard(flight);
       if (flight->request.op==L"input.hold" && flight->request.milliseconds>0) return;
       require(flight); (void)journal.release(flight->lease,0); if (journal.pending(flight->lease)) failed(); finish(flight,Reply{});
@@ -561,6 +573,7 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
       else done(Failure{L"failed",L"The native input operation failed."});
     }
   }
+  bool spent() noexcept { std::lock_guard lock(mutex); return faulted || cleanup_unknown || guardian_lost || backend.guardian->exited(); }
   uint32_t release_all() noexcept {
     try {
       std::shared_ptr<Flight> flight; Cancel cancel, cancel_inspection;
@@ -621,6 +634,7 @@ InputService::InputService(InputObservationProvider observations,InputBackend ba
 InputService::~InputService() { close(); }
 JsonObject InputService::features() const { JsonObject value; value.Insert(L"input.pointer",JsonValue::CreateBooleanValue(true)); value.Insert(L"input.keyboard",JsonValue::CreateBooleanValue(true)); value.Insert(L"input.unicode",JsonValue::CreateBooleanValue(true)); value.Insert(L"background",JsonValue::CreateBooleanValue(false)); return value; }
 void InputService::handle(std::wstring_view op,const JsonObject& args,const OperationContext& context,Dispatcher::Completion done) { state_->handle(op,args,context,std::move(done)); }
+bool InputService::spent() const noexcept { return state_->spent(); }
 uint32_t InputService::release_all() noexcept { return state_->release_all(); }
 void InputService::release_all_async(CleanupCompletion done) { state_->prepare_release_all()(std::move(done)); }
 InputService::PreparedCleanup InputService::prepare_release_all() { return state_->prepare_release_all(); }

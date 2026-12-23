@@ -133,6 +133,11 @@ size_t run_uia_input_tests() {
     refusal([&] { provider.bind(actual, {}, fixture.session); }, L"stale_ref");
   });
   test([] {
+    // Unreadable menus must not look like an app without menus: a label may refuse the combination.
+    Fixture fixture; fixture.backend.menu_shortcuts = [](const auto&) -> std::optional<std::vector<UiaMenuShortcut>> { throw Failure{L"no_ui_tree", L"Fixture menus."}; };
+    auto provider = fixture.provider(); const auto actual = provider.focused(fixture.window, fixture.session); refusal([&] { static_cast<void>(provider.menus(actual, fixture.session)); }, L"no_ui_tree");
+  });
+  test([] {
     // Only an app without any element path gets the structural fallback. A silent app is reported by name.
     Fixture fixture; std::vector<bool> steps; fixture.backend.begin_step = [&](bool may_replace) { steps.push_back(may_replace); };
     fixture.backend.root = [](const auto&) -> UiaElement { throw Failure{L"no_ui_tree", L"Fixture did not answer.", L"app_not_responding"}; };
