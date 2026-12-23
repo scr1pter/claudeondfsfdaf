@@ -11,7 +11,9 @@
 // Run: bunx playwright test e2e/signature/composer.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import composer from "../tools/signature-scenarios/composer"
+import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import scenario from "../tools/signature-scenarios/header"
+import searchScenario from "../tools/signature-scenarios/search"
 import { installScenario, NOW, type Scenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
 import { editorBox, openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
@@ -357,7 +359,12 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
   })
   const tile = box.locator('[data-slot="tile"]')
   await expect(tile).toHaveCount(1)
-  await expect(tile.getByRole("img", { name: "panel.png" })).toBeVisible()
+  const picture = tile.getByRole("button", { name: "Open panel.png" })
+  await picture.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   await expect(tile.locator('[data-slot="name"]')).toHaveText("panel.png")
   expect(await tile.evaluate((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height])).toEqual([
     48, 48,
@@ -370,6 +377,58 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
   await page.keyboard.press("Enter")
   await expect(tile).toHaveCount(0)
   await expect(box.locator('[data-action="prompt-submit"]')).toBeDisabled()
+})
+
+test("flag on: the @ list tells a screen reader which row is active, and that nothing matches", async ({ page }) => {
+  // Its file search answers.
+  await open(page, {}, searchScenario())
+  const editor = page.locator('[data-component="prompt-input"]')
+  await editor.click()
+  await page.keyboard.type("@model")
+  const list = page.getByRole("listbox", { name: "Agents and files" })
+  const selected = list.locator('[role="option"][aria-selected="true"]')
+  await expect(list.getByRole("option")).toHaveCount(3)
+  await expect(selected).toHaveCount(1)
+  const named = async () => (await editor.getAttribute("aria-activedescendant")) ?? ""
+  const first = await named()
+  expect(first).not.toBe("")
+  expect(first).toBe(await selected.getAttribute("id"))
+  await page.keyboard.press("ArrowDown")
+  await expect.poll(named).not.toBe(first)
+  await expect.poll(async () => (await named()) === (await selected.getAttribute("id"))).toBe(true)
+  await page.keyboard.type("zzzz")
+  await expect(list).toContainText("No results")
+  await expect(page.locator('[data-slot="editor"] [role="status"]')).toHaveText("No results")
+  expect(await editor.getAttribute("aria-activedescendant")).toBeNull()
+})
+
+test("flag on: a comment's chip opens its file by keyboard, and Remove stays beside it", async ({ page }) => {
+  const setup = searchScenario()
+  const path = "packages/core/src/review/model-evidence.ts"
+  const selection = { startLine: 12, startChar: 0, endLine: 14, endChar: 0 }
+  const comment = { type: "file", path, selection, comment: "Say when", commentID: "c1", commentOrigin: "file" }
+  // The draft is kept under the address's own form of the folder (context/prompt.tsx, utils/persist.ts).
+  const folder = base64Encode(setup.directory)
+  const store = `vector.workspace.${folder.slice(0, 12)}.${checksum(folder)}.dat`
+  await open(page, {}, {
+    ...setup,
+    storage: {
+      ...setup.storage,
+      [`${store}:session:${setup.sessionID}:prompt`]: JSON.stringify({
+        prompt: [{ type: "text", content: "", start: 0, end: 0 }],
+        cursor: 0,
+        context: { items: [{ key: "c1", ...comment }] },
+      }),
+    },
+  })
+  const chip = page.locator('[data-vxs-composer="box"] [data-slot="chip"]')
+  await expect(chip).toContainText("Say when")
+  await expect(chip).not.toHaveAttribute("data-active")
+  await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+  await chip.getByRole("button", { name: "Remove" }).click()
+  await expect(chip).toHaveCount(0)
 })
 
 test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {

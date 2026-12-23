@@ -6,18 +6,21 @@ import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
-import { installScenario } from "../tools/signature-scenarios/base"
-import { installDoorFixtures } from "./doors-fixture"
+import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
 type Options = NonNullable<Parameters<typeof scenario>[0]>
 
-async function open(page: Page, options: Options = {}, seed: { on?: boolean } = {}) {
-  const setup = scenario(options)
+async function open(
+  page: Page,
+  options: Options = {},
+  seed: { on?: boolean; change?: (setup: Scenario) => Scenario } = {},
+) {
+  const setup = seed.change?.(scenario(options)) ?? scenario(options)
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { ...seed, storage: setup.storage })
+  await seedSignature(page, { on: seed.on, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -453,6 +456,78 @@ test("with the switch off, zero data retention keeps the cloud computer's button
   await expect(page.getByRole("dialog")).toBeVisible()
 })
 
+const RETENTION_OFF = {
+  ...{ enabled: false, web: false, attested: [], forced: false, locked: false, held: [], problems: [] },
+  ...{ unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] },
+}
+
+for (const on of [true, false]) {
+  const design = on ? "in the new design" : "with the switch off"
+  const ask = async (page: Page) => {
+    if (!on) return page.locator('[data-action="prompt-hosted"]').click()
+    await type(page, "/cloud")
+    await page.keyboard.press("Enter")
+  }
+  const start = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+
+  test(`${design}, the cloud computer waits until zero data retention is read`, async ({ page }) => {
+    const read = Promise.withResolvers<void>()
+    await open(page, { cloud: {}, zeroDataRetention: () => read.promise.then(() => RETENTION_OFF) }, { on })
+    await ask(page)
+    await expect(page.getByText("Checking zero data retention…")).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    read.resolve()
+    await expect(start(page)).toBeVisible()
+    await expect(page.getByText("Checking zero data retention…")).toHaveCount(0)
+  })
+
+  test(`${design}, a zero data retention that cannot be read keeps the cloud computer closed`, async ({ page }) => {
+    const engine = { fails: true }
+    await open(page, { cloud: {}, zeroDataRetention: () => (engine.fails ? undefined : RETENTION_OFF) }, { on })
+    await ask(page)
+    await expect(page.getByText(/could not read zero data retention/)).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    engine.fails = false
+    await page.getByRole("button", { name: "Try again" }).click()
+    await expect(start(page)).toBeVisible()
+  })
+
+  test(`${design}, Start sends nothing once zero data retention cannot be read`, async ({ page }) => {
+    const engine = { fails: false, reloaded: false }
+    await open(
+      page,
+      { cloud: {}, zeroDataRetention: () => (engine.fails ? undefined : RETENTION_OFF) },
+      {
+        on,
+        change: (setup) => ({
+          ...setup,
+          mock: {
+            ...setup.mock,
+            eventRetry: 200,
+            events: () => (engine.reloaded ? [{ payload: { type: "global.disposed", properties: {} } }] : []),
+          },
+        }),
+      },
+    )
+    await ask(page)
+    await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+    const failed = page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
+    engine.fails = true
+    engine.reloaded = true
+    await failed
+    await start(page).click()
+    await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
+    expect((await hostedCalls(page)).filter((call) => call.kind === "start")).toEqual([])
+    engine.reloaded = false
+    engine.fails = false
+    await page.getByRole("button", { name: "Try again" }).last().click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect((await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)).toEqual([
+      "run the slow tests",
+    ])
+  })
+}
+
 test("a draft longer than a cloud job can hold stays after Start", async ({ page }) => {
   await open(page, { cloud: {} })
   await editor(page).click()
@@ -510,11 +585,7 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
 
 test("Settings › Shortcuts sees a clash by the key pressed, and a free one works at once", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
-  // Without the new General page, Settings is today's dialog, which has the shortcuts until their own page is built.
-  await installDoorFixtures(page, { unbuilt: ["general"] })
   await open(page)
-  const settings = page.locator(".settings-v2-workspace")
-  // The shortcuts' own page is not built yet, so its row opens today's dialog there.
   await page.keyboard.press("Meta+k")
   await page.getByRole("combobox").fill("hotkeys")
   await page.getByRole("option", { name: "Keyboard shortcuts" }).click()
@@ -539,8 +610,8 @@ test("Settings › Shortcuts sees a clash by the key pressed, and a free one wor
   await page.keyboard.press("Control+Shift+Digit7")
   await expect(page.getByText(/is already assigned to Toggle sidebar/)).toBeVisible()
   await page.locator('[data-keybind-id="terminal.toggle"]').click()
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
-  await expect(settings).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="content"]')).toHaveCount(0)
   await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
   // Shortcuts wait while Settings is still closing.
   await expect(async () => {

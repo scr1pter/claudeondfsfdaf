@@ -600,6 +600,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
     /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */
     capabilitiesRead: () => !capabilitiesQuery.isPending,
+    /** The same, telling a failed read from an answer, for what must not take a missing answer for "off". */
+    capabilitiesState: () => {
+      if (capabilitiesQuery.isPending || capabilitiesQuery.isFetching) return "unread" as const
+      return capabilitiesQuery.isError ? ("failed" as const) : ("read" as const)
+    },
+    rereadCapabilities: () => capabilitiesQuery.refetch(),
     mcp: {
       add: async (
         directory: string,
