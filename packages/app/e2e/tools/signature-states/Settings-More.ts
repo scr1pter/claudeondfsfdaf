@@ -17,6 +17,12 @@ const github = data("github")
 const playbooks = data("playbooks")
 const step = (value: string) => data("github", { github: value })
 
+/** Remote and Production read fake desktop bridges and a fake plan (U40A). */
+const remote = (page: string, extra: Record<string, unknown> = {}): StatePatch => ({
+  scenario: "settings-remote",
+  scenarioOptions: { ...settingsPage(page).scenarioOptions, ...extra },
+})
+
 const states: BoardStates = {
   board: "Settings-More",
   viewport: { width: 1520, height: 900 },
@@ -32,7 +38,7 @@ const states: BoardStates = {
     storage: { ...sample.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
   },
   tweaks: {
-    page: { hands: {}, github, playbooks },
+    page: { hands: {}, github, playbooks, remote: remote("remote"), production: remote("production") },
     state: {
       "github-signin": step("signin"),
       "github-bind": step("bind"),
@@ -72,6 +78,16 @@ const states: BoardStates = {
           { do: "type", selector: `[data-vxs-playbooks] input[id$="max_agents"]`, text: "100" },
           { do: "click", selector: `[data-vxs-playbooks] button:has-text("Save workflow limits")` },
           { do: "wait", selector: `[data-vxs="dialog"]` },
+        ],
+      },
+      pair: {
+        ...remote("remote", { scans: true }),
+        actions: [
+          { do: "click", selector: `[data-vxs-settings="content"] button:has-text("Pair a phone")` },
+          { do: "wait", selector: `[data-vxs="dialog"]:has-text("482 913")` },
+        ],
+        masks: [
+          { x: 537, y: 295, width: 148, height: 148, note: "pairing code: the board draws a made-up pattern, the app the real code" },
         ],
       },
     },
