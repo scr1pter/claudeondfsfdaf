@@ -6,6 +6,7 @@ export const settingsPlaybooks = {
   "vxs.settings.playbooks.above": "Subagents, Subagent specialists and Limits are on the Agents page.",
   "vxs.settings.playbooks.loading": "Loading…",
   "vxs.settings.playbooks.unreadable": "Could not read this setting. Reopen Settings to try again.",
+  "vxs.settings.playbooks.unsupported": "This server's version has no workflow settings.",
   "vxs.settings.playbooks.owner": "Only the server’s owner can change workflows and install Playbooks here.",
   "vxs.settings.playbooks.workflows": "Workflows",
   "vxs.settings.playbooks.workflows.text":
@@ -36,8 +37,11 @@ export const settingsPlaybooks = {
   "vxs.settings.playbooks.tools.text": "Every tool the agent can reach, where it runs and where it sends code.",
   "vxs.settings.playbooks.tools.counts": "{{project}} · {{count}} tools · {{local}} run on this computer",
   "vxs.settings.playbooks.tools.open": "Open",
+  "vxs.settings.playbooks.tools.loading": "Loading connected tools…",
+  "vxs.settings.playbooks.tools.close": "Close",
   "vxs.settings.playbooks.ask.on": "Turn workflows on?",
   "vxs.settings.playbooks.ask.off": "Turn workflows off?",
   "vxs.settings.playbooks.cancel": "Cancel",
+  "vxs.settings.playbooks.left": "Nothing changed, because work is running. Try again to be asked.",
   "vxs.settings.playbooks.confirm": "Save anyway",
 }

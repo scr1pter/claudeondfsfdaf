@@ -9,8 +9,12 @@ import { backPath, followPath, forwardPath, type TitlebarHistory } from "@/compo
 const [history, setHistory] = createStore<TitlebarHistory>({ stack: [], index: 0, action: undefined })
 
 /** Call with the current path (pathname, search and hash) and the drafts there are (useTabs) whenever they change. */
-export function followHistory(current: string, drafts?: readonly string[]) {
-  const next = followPath(history, current, drafts)
+export function followHistory(
+  current: string,
+  drafts?: readonly string[],
+  sentTo?: (draftID: string) => string | undefined,
+) {
+  const next = followPath(history, current, drafts, sentTo)
   if (next !== history) setHistory(next)
 }
 

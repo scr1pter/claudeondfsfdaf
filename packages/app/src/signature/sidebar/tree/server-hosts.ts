@@ -25,7 +25,7 @@ import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions
 import type { TreeGroup, TreeHost } from "./use-tree"
 
 /** "All": without a limit the server stops at a hundred. */
-export const EVERY_SESSION = 10_000
+const EVERY_SESSION = 10_000
 
 /** The id of another server's session or repository in the tree. */
 export const onServer = (server: ServerConnection.Key, id: string) => `${server} ${id}`

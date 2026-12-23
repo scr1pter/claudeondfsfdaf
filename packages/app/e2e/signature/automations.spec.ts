@@ -1,0 +1,665 @@
+// Automations as a place (U31B): every control by mouse and by keyboard, what it asks of the scheduler, and today's
+// screen with the switch off. The scheduler and GitHub are stand-ins in the page (signature-scenarios/automations.ts):
+// they keep a list and note what was asked. Nothing is ever run, and no provider or host is reached.
+// Run: bunx playwright test e2e/signature/automations.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import type { AutomationRecord } from "../../src/features/scheduled/schedule-model"
+import { installScenario } from "../tools/signature-scenarios/base"
+import { installSseTransport } from "../utils/sse-transport"
+import scenario, { fakeScheduler, morning, nightly, weekly } from "../tools/signature-scenarios/automations"
+import { SIDEBAR_KEY } from "../tools/signature-states/types"
+import { seedSignature } from "./flag"
+
+type Fake = Window & {
+  api?: Record<string, unknown>
+  schedulerCalls: [string, ...unknown[]][]
+  schedulerFails: Record<string, string>
+  schedulerSet: (records: AutomationRecord[]) => void
+  githubCalls?: unknown[]
+}
+
+const VECTOR = "/Users/you/vector"
+const SITE = "/Users/you/vectordev.ai"
+
+async function open(
+  page: Page,
+  input: {
+    records?: AutomationRecord[]
+    path?: "home" | "session"
+    on?: boolean
+    storage?: Record<string, string>
+    before?: () => Promise<unknown>
+  } = {},
+) {
+  const setup = scenario()
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // Registered after the scenario's own, so this list is the one the page gets.
+  await fakeScheduler(page, input.records ?? [nightly, morning, weekly])
+  await input.before?.()
+  await seedSignature(page, { on: input.on ?? true, storage: { ...setup.storage, ...input.storage } })
+  await page.goto(input.path ? setup.paths[input.path] : "/place/automations")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  if (!input.path) await expect(root(page)).toBeVisible()
+  return setup
+}
+
+const root = (page: Page) => page.locator('[data-vxs-auto="root"]')
+const card = (page: Page, id: string) => page.locator(`[data-automation="${id}"]`)
+const button = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true })
+const row = (page: Page) =>
+  page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Automations/ })
+const calls = (page: Page) => page.evaluate(() => (window as unknown as Fake).schedulerCalls)
+const fail = (page: Page, name: string, words: string) =>
+  page.evaluate(([name, words]) => void ((window as unknown as Fake).schedulerFails[name!] = words!), [name, words])
+const set = (page: Page, records: AutomationRecord[]) =>
+  page.evaluate((records) => {
+    ;(window as unknown as Fake).schedulerSet(records)
+    window.dispatchEvent(new Event("focus"))
+  }, records)
+const summary = (page: Page) => page.locator("#vxs-auto-summary")
+const create = (page: Page) => page.locator('[data-vxs-auto="create"]')
+const repeat = (page: Page) => page.getByRole("group", { name: "Repeat" })
+/** Tab until it has the focus: it must be on the way, and not far. */
+const tabTo = async (page: Page, target: Locator, most: number) => {
+  for (const _ of Array(most)) {
+    await page.keyboard.press("Tab")
+    if (await target.evaluate((element) => element === document.activeElement)) return
+  }
+  throw new Error(`Not reached with ${most} Tabs`)
+}
+const task = (page: Page) => page.getByLabel("What should Vector do, every time?")
+
+test("the sidebar's row shows the next run and opens the screen; Close and Escape go back to where it was opened", async ({
+  page,
+}) => {
+  await open(page, { path: "session" })
+  await expect(row(page)).toContainText("2:00")
+  await expect(row(page)).toHaveAttribute("title", /next run 2:00/)
+  for (const leave of [() => button(page, "Close automations").click(), () => page.keyboard.press("Escape")]) {
+    const from = page.url()
+    await row(page).click()
+    await expect(page).toHaveURL(/\/place\/automations$/)
+    await expect(page.getByRole("heading", { level: 1, name: "Automations" })).toBeVisible()
+    await expect(root(page).locator("header")).toContainText("3 scheduled · 1 paused")
+    await leave()
+    await expect(root(page)).toHaveCount(0)
+    await expect(page).toHaveURL(from)
+    await expect(row(page)).toBeFocused()
+  }
+})
+
+test("opened from a link, Close goes to Home", async ({ page }) => {
+  await open(page)
+  await expect(root(page)).toBeFocused()
+  await button(page, "Close automations").click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/)
+})
+
+test("each card says what it does, when it runs next and how its last run went", async ({ page }) => {
+  await open(page)
+  await expect(card(page, "nightly")).toContainText("Every day at 2:00 AM · next in 9h · 1 repository")
+  await expect(card(page, "nightly")).toContainText("Vector Local was on, so cloud models were refused")
+  await expect(card(page, "morning")).toContainText("Weekdays at 8:00 AM · next tomorrow at 8:00 AM · 2 repositories")
+  await expect(card(page, "morning").getByRole("listitem")).toHaveText([
+    "vector · new session each run · completed",
+    /^vectordev\.ai · new session each run · failed\s*Open run$/,
+  ])
+  await expect(card(page, "morning").getByRole("listitem").first()).toHaveAttribute("title", "Today at 8:00 AM")
+  await expect(card(page, "morning")).toContainText(
+    "Caught up with a single run; 2 earlier runs were missed while Vector was closed and will not be replayed.",
+  )
+  await expect(card(page, "weekly")).toContainText("Fridays at 4:00 PM · paused · 1 repository")
+  // A run can only be opened when it left a session.
+  await expect(button(card(page, "nightly"), "Open run: Nightly branch review in vector")).toHaveCount(0)
+  await button(card(page, "morning"), "Open run: Morning repo brief in vectordev.ai").click()
+  await expect(page).toHaveURL(/\/session\/ses_site_1$/)
+})
+
+test("a run at work, one that is over and one that never ran are told apart", async ({ page }) => {
+  const once: AutomationRecord = {
+    ...morning,
+    id: "once",
+    title: undefined,
+    recurrence: { kind: "once", at: "2026-11-10T09:00:00.000Z" },
+    runAt: "2026-11-10T09:00:00.000Z",
+    status: "completed",
+    missedRuns: 0,
+  }
+  await open(page, {
+    records: [{ ...nightly, status: "running" }, once, { ...morning, results: [], missedRuns: 0 }],
+  })
+  await expect(card(page, "nightly")).toContainText("running now")
+  await expect(card(page, "once").getByRole("heading")).toHaveText("Automation")
+  await expect(card(page, "once")).toContainText("no further runs")
+  // Nothing is left to pause; it can still be deleted.
+  await expect(button(card(page, "once"), "Pause Automation")).toHaveCount(0)
+  await expect(button(card(page, "once"), "Delete Automation")).toHaveCount(1)
+  const waiting = card(page, "morning").getByRole("listitem").first()
+  await expect(waiting).toHaveText("vector · new session each run · not run yet")
+  await expect(waiting).toHaveAttribute("title", "First run Nov 12, 8:00 AM")
+})
+
+test("by keyboard alone: write, choose, create", async ({ page }) => {
+  await open(page, { records: [morning, weekly], path: "session" })
+  await row(page).focus()
+  await page.keyboard.press("Enter")
+  await expect(root(page)).toBeFocused()
+  await tabTo(page, button(page, "New automation"), 1)
+  await page.keyboard.press("Enter")
+  await expect(task(page)).toBeFocused()
+  // Create can be reached and says what is missing, and does nothing until it is there.
+  await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(create(page)).toHaveAttribute("title", "Write the task first")
+  await expect(create(page)).toHaveAccessibleDescription("Write the task first")
+  await expect(summary(page)).toHaveText("Every day at 9:00 AM · first run Nov 12, 9:00 AM")
+  // Four repositories, a session, four repeats, a time, Cancel, Create.
+  await tabTo(page, create(page), 13)
+  await page.keyboard.press("Enter")
+  await expect(summary(page)).toHaveText("Write the task first")
+  expect(await calls(page)).toEqual([])
+
+  await task(page).focus()
+  await page.keyboard.type("Review the branch")
+  await page.keyboard.press("Tab")
+  await expect(page.getByLabel("Name (optional)")).toBeFocused()
+  await page.keyboard.type("Nightly branch review")
+  await page.keyboard.press("Tab")
+  // The repository that was open is ticked.
+  await expect(page.getByRole("checkbox", { name: /^vector 12 sessions/ })).toBeFocused()
+  await expect(page.getByRole("checkbox", { name: /^vector 12 sessions/ })).toBeChecked()
+  await page.keyboard.press("Space")
+  await expect(create(page)).toHaveAttribute("title", "Pick at least one repository")
+  await page.keyboard.press("Space")
+  await page.keyboard.press("Tab")
+  await expect(button(page, "Each run in vector: Start a new session each run")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitemradio", { name: "Start a new session each run" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(page.getByRole("menuitemradio", { name: "Continue: Warn on review model evidence" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(button(page, "Each run in vector: Continue: Warn on review model evidence")).toBeFocused()
+
+  // On past the other three repositories and the four repeats.
+  await tabTo(page, page.getByLabel("Time", { exact: true }), 8)
+  await page.keyboard.press("Control+A")
+  await page.keyboard.type("later")
+  await expect(summary(page)).toHaveText("Enter a time such as 2:00 AM")
+  await expect(page.getByLabel("Time", { exact: true })).toHaveAttribute("aria-invalid", "true")
+  await page.keyboard.press("Control+A")
+  await page.keyboard.type("2am")
+  await expect(summary(page)).toHaveText("Every day at 2:00 AM · first run Nov 12, 2:00 AM")
+  await tabTo(page, create(page), 2)
+  await expect(create(page)).toHaveAccessibleDescription("Every day at 2:00 AM · first run Nov 12, 2:00 AM")
+  await page.keyboard.press("Enter")
+
+  await expect(page.getByRole("status").filter({ hasText: "Automation created" })).toContainText(
+    "Automation created · first run Nov 12, 2:00 AM",
+  )
+  const made = await calls(page)
+  expect(made).toHaveLength(1)
+  expect(made[0]).toEqual([
+    "create",
+    expect.objectContaining({
+      title: "Nightly branch review",
+      prompt: "Review the branch",
+      recurrence: { kind: "daily", time: "02:00" },
+      runAt: "2026-11-12T02:00:00.000Z",
+      targets: [{ directory: VECTOR, sessionId: "ses_warn" }],
+      model: expect.objectContaining({ id: expect.any(String), providerID: expect.any(String) }),
+    }),
+  ])
+  await expect(page.locator('[data-vxs-auto="form"]')).toHaveCount(0)
+  await expect(page.locator('[data-automation]:has([data-slot="flash"])')).toHaveCount(1)
+  await expect(page.locator('[data-automation]:has([data-slot="flash"])')).toContainText("Nightly branch review")
+  await expect(button(page, "New automation")).toBeFocused()
+  await expect(page.getByRole("heading", { level: 4, name: "Nightly branch review" })).toBeVisible()
+  // The sidebar's row follows at once: the new one runs before the others.
+  await expect(row(page)).toContainText("2:00")
+  await button(page, "Dismiss").click()
+  await expect(page.getByText("Automation created")).toHaveCount(0)
+})
+
+test("weekly on a chosen day, in two repositories, and once at a typed moment", async ({ page }) => {
+  await open(page, { records: [] })
+  await expect(
+    page.getByText("Nothing scheduled yet. Create one above, or start from a suggestion below."),
+  ).toBeVisible()
+  await expect(root(page).locator("header")).toContainText("Nothing scheduled")
+  await expect(row(page)).toHaveText("Automations")
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  for (const name of ["vector", "vectordev.ai"])
+    await page.getByRole("checkbox", { name: new RegExp(`^${name} \\d`) }).setChecked(true)
+
+  await button(repeat(page), "Weekly").click()
+  await button(page, "Day: Friday").click()
+  await expect(page.getByRole("menuitemradio")).toHaveText([
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+  ])
+  await page.getByRole("menuitemradio", { name: "Sunday" }).click()
+  await expect(summary(page)).toHaveText("Sundays at 9:00 AM · first run Nov 15, 9:00 AM")
+  await button(repeat(page), "Weekdays").click()
+  await expect(summary(page)).toHaveText("Weekdays at 9:00 AM · first run Nov 12, 9:00 AM")
+
+  await button(repeat(page), "Once").click()
+  await expect(page.getByLabel("When")).toHaveValue("Nov 12, 9:00 AM")
+  await page.getByLabel("When").fill("Nov 10, 9:00 AM")
+  await expect(summary(page)).toHaveText("That time has already passed. Pick a moment in the future.")
+  await create(page).click({ force: true })
+  expect(await calls(page)).toEqual([])
+  await page.getByLabel("When").fill("tomorrow 6 pm")
+  await expect(summary(page)).toHaveText("Once · Nov 12, 6:00 PM")
+  await create(page).click()
+  await expect
+    .poll(() => calls(page))
+    .toEqual([
+      [
+        "create",
+        expect.objectContaining({
+          prompt: "Check the site",
+          recurrence: { kind: "once", at: "2026-11-12T18:00:00.000Z" },
+          targets: [{ directory: VECTOR }, { directory: SITE }],
+        }),
+      ],
+    ])
+})
+
+test("a suggestion fills the form, and fills it again; Cancel and Escape leave it", async ({ page }) => {
+  await open(page, { records: [] })
+  await page.getByRole("button", { name: /^Start from Weekly review/ }).click()
+  await expect(task(page)).toHaveValue("Write a short review of the week’s merged work and what is still open.")
+  await expect(task(page)).toBeFocused()
+  await expect(page.getByLabel("Name (optional)")).toHaveValue("Weekly review")
+  await expect(button(page, "Day: Friday")).toBeVisible()
+  await expect(page.getByLabel("Time", { exact: true })).toHaveValue("4:00 PM")
+  await page.getByRole("button", { name: /^Start from Dependency check/ }).click()
+  await expect(page.getByLabel("Name (optional)")).toHaveValue("Dependency check")
+  await expect(button(page, "Day: Monday")).toBeVisible()
+  await task(page).fill("something else")
+  await page.getByRole("button", { name: /^Start from Dependency check/ }).click()
+  await expect(task(page)).toHaveValue("Check for outdated or vulnerable dependencies and propose safe updates.")
+
+  // Escape closes an open menu first, then the form, then the screen.
+  await button(page, "Day: Monday").click()
+  await expect(page.getByRole("menu")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(task(page)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toHaveCount(0)
+  await expect(button(page, "New automation")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(task(page)).toHaveValue("")
+  // Escape in the sidebar is the sidebar's.
+  await row(page).focus()
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toBeVisible()
+  // Words of one's own are not thrown away by Escape, only by Cancel. Taken out again, there is nothing to keep.
+  await task(page).fill("Not this")
+  await task(page).fill("")
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toHaveCount(0)
+  await button(page, "New automation").click()
+  await task(page).fill("My own words")
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toHaveValue("My own words")
+  await button(page.locator('[data-vxs-auto="form"]'), "Cancel").click()
+  await expect(button(page, "New automation")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/)
+})
+
+test("pause, resume, and delete after asking", async ({ page }) => {
+  await open(page)
+  const acts = card(page, "nightly").locator('[data-slot="acts"]')
+  await expect(acts).toHaveCSS("opacity", "0")
+  await card(page, "nightly").hover()
+  await expect(acts).toHaveCSS("opacity", "1")
+  await button(page, "Pause Nightly branch review").click()
+  await expect(card(page, "nightly")).toContainText("Every day at 2:00 AM · paused · 1 repository")
+  await expect(row(page)).toContainText("8:00")
+  // The same button brings it back, with the focus still on it.
+  await expect(button(page, "Resume Nightly branch review")).toBeFocused()
+  await set(page, [weekly])
+  await expect(row(page)).toContainText("Paused")
+  await expect(row(page)).toHaveAttribute("title", "Automations · all paused")
+  await set(page, [{ ...nightly, paused: true, status: "canceled" }, morning, weekly])
+  await button(page, "Resume Nightly branch review").focus()
+  await page.keyboard.press("Enter")
+  await expect(card(page, "nightly")).toContainText("next in 9h")
+  await expect(row(page)).toContainText("2:00")
+
+  await button(page, "Delete Nightly branch review").click()
+  const ask = card(page, "nightly").getByRole("group", { name: "Confirm delete" })
+  await expect(ask).toContainText("Delete this automation? Runs already done stay in their sessions.")
+  await expect(button(ask, "Cancel")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(ask).toHaveCount(0)
+  await expect(button(page, "Delete Nightly branch review")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await button(ask, "Cancel").click()
+  await expect(ask).toHaveCount(0)
+  expect(await calls(page)).toEqual([
+    ["setPaused", "nightly", true],
+    ["setPaused", "nightly", false],
+  ])
+
+  await button(page, "Delete Nightly branch review").click()
+  await button(ask, "Delete").click()
+  await expect(card(page, "nightly")).toHaveCount(0)
+  await expect(button(page, "New automation")).toBeFocused()
+  await expect(root(page).locator("header")).toContainText("2 scheduled · 1 paused")
+  expect((await calls(page)).at(-1)).toEqual(["remove", "nightly"])
+
+  // With the form open there is no New automation button; the page keeps the focus.
+  await button(page, "New automation").click()
+  await button(page, "Delete Weekly review").focus()
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Shift+Tab")
+  await page.keyboard.press("Enter")
+  await expect(card(page, "weekly")).toHaveCount(0)
+  await expect(root(page)).toBeFocused()
+})
+
+test("what the scheduler refuses is said, and nothing is lost", async ({ page }) => {
+  await open(page)
+  await button(page, "New automation").click()
+  await task(page).fill("Keep me")
+  await fail(page, "create", "The disk is full")
+  await create(page).click()
+  await expect(page.getByText("Could not create that automation")).toBeVisible()
+  await expect(page.getByText("The disk is full")).toBeVisible()
+  await expect(task(page)).toHaveValue("Keep me")
+  await expect(create(page)).toHaveText("Create automation")
+
+  await fail(page, "setPaused", "Not now")
+  await button(page, "Pause Morning repo brief").focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("Could not pause that automation")).toBeVisible()
+  await expect(card(page, "morning")).toContainText("next tomorrow at 8:00 AM")
+
+  await fail(page, "list", "No answer")
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(root(page).getByRole("alert")).toHaveText("Vector could not refresh automations: No answer")
+  await expect(card(page, "morning")).toBeVisible()
+})
+
+test("a list that cannot be read is never called empty", async ({ page }) => {
+  await open(page, {
+    records: [],
+    before: () => page.addInitScript(() => void ((window as unknown as Fake).schedulerFails.list = "No answer")),
+  })
+  await expect(root(page).getByRole("alert")).toHaveText("Vector could not refresh automations: No answer")
+  await expect(page.getByText("Nothing scheduled")).toHaveCount(0)
+})
+
+test("a run cannot be resumed once it is over, and deleting one at work says that it stops", async ({ page }) => {
+  await open(page, {
+    records: [
+      { ...nightly, status: "running" },
+      {
+        ...weekly,
+        recurrence: { kind: "once", at: "2026-11-11T16:00:00.000Z" },
+        // Paused while it was at work.
+        status: "completed",
+        paused: true,
+      },
+    ],
+  })
+  await expect(card(page, "weekly")).toContainText("Once on Nov 11 at 4:00 PM · no further runs")
+  await expect(button(page, "Resume Weekly review")).toHaveCount(0)
+  await expect(root(page).locator("header")).toContainText("2 scheduled")
+  await expect(root(page).locator("header")).not.toContainText("paused")
+  await button(page, "Delete Nightly branch review").click()
+  await expect(card(page, "nightly").getByRole("group", { name: "Confirm delete" })).toContainText(
+    "The run at work now stops.",
+  )
+})
+
+test("a form left open names and sends the next run from now, not from when it was filled in", async ({ page }) => {
+  await open(page, { records: [] })
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await page.getByLabel("Time", { exact: true }).fill("5:10 PM")
+  await expect(summary(page)).toHaveText("Every day at 5:10 PM · first run Nov 11, 5:10 PM")
+  // The line at the foot moves on by itself, and what is sent is right at any moment.
+  await page.clock.setFixedTime(Date.parse("2026-11-11T17:30:00.000Z"))
+  await expect(summary(page)).toHaveText("Every day at 5:10 PM · first run Nov 12, 5:10 PM", { timeout: 15_000 })
+  await page.getByLabel("Time", { exact: true }).fill("6:10 PM")
+  await expect(summary(page)).toHaveText("Every day at 6:10 PM · first run Nov 11, 6:10 PM")
+  await page.clock.setFixedTime(Date.parse("2026-11-11T18:30:00.000Z"))
+  await create(page).click()
+  await expect(page.locator('[data-vxs-auto="pill"]')).toContainText("first run Nov 12, 6:10 PM")
+  expect((await calls(page))[0]).toEqual(["create", expect.objectContaining({ runAt: "2026-11-12T18:10:00.000Z" })])
+
+  await button(page, "New automation").click()
+  await task(page).fill("Check it once")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await button(repeat(page), "Once").click()
+  await page.getByLabel("When").fill("today 7 pm")
+  await expect(create(page)).not.toHaveAttribute("aria-disabled")
+  await page.clock.setFixedTime(Date.parse("2026-11-11T21:30:00.000Z"))
+  await create(page).click()
+  await expect(summary(page)).toHaveText("That time has already passed. Pick a moment in the future.")
+  expect(await calls(page)).toHaveLength(1)
+})
+
+test("a session or a repository that changes leaves an open menu where it was", async ({ page }) => {
+  const events: { send: (event: unknown) => Promise<unknown> }[] = []
+  const setup = await open(page, {
+    records: [],
+    before: async () => {
+      events.push(
+        await installSseTransport<unknown>(page, {
+          server: "http://127.0.0.1:4096",
+          path: "/global/event",
+          connected: true,
+        }),
+      )
+    },
+  })
+  const session = setup.mock.sessions.find((item) => item.id === "ses_warn") as unknown as {
+    directory: string
+    title: string
+    time: { created: number; updated: number }
+  }
+  const send = async (title: string) => {
+    await events[0]!.send({
+      directory: session.directory,
+      payload: {
+        type: "session.updated",
+        properties: { info: { ...session, title, time: { ...session.time, updated: session.time.updated + 5000 } } },
+      },
+    })
+  }
+  await button(page, "New automation").click()
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await button(page, "Each run in vector: Start a new session each run").focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitemradio", { name: "Start a new session each run" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(page.getByRole("menuitemradio", { name: /^Continue: Warn/ })).toBeFocused()
+  await send("Warn, renamed")
+  // The new title is there, on the row that still has the focus.
+  await expect(page.getByRole("menuitemradio", { name: "Continue: Warn, renamed" })).toBeFocused()
+  const project = (setup.mock.project as { time?: object }) ?? {}
+  await events[0]!.send({
+    directory: "global",
+    payload: { type: "project.updated", properties: { ...project, time: { ...project.time, updated: 1 } } },
+  })
+  await send("Warn, renamed again")
+  await expect(page.getByRole("menuitemradio", { name: "Continue: Warn, renamed again" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Each run in vector: Continue: Warn, renamed again")).toBeFocused()
+})
+
+test("Close waits for a slow engine and still ends in the session", async ({ page }) => {
+  await open(page, { path: "session" })
+  const from = page.url()
+  await row(page).click()
+  await expect(root(page)).toBeVisible()
+  await page.route(/127\.0\.0\.1:4096/, async (route) => {
+    await new Promise((done) => setTimeout(done, 900))
+    await route.fallback()
+  })
+  await button(page, "Close automations").click()
+  // Not an empty stage while it waits.
+  await expect(root(page)).toBeHidden()
+  await expect(root(page)).toBeVisible()
+  // Nor one to write in: it would be lost.
+  expect(
+    await root(page).evaluate((element) => [
+      element.querySelector('[data-vxs-auto="new"]') === null,
+      element.querySelector('[data-vxs-auto="body"]')!.matches("[inert]"),
+    ]),
+  ).toEqual([true, true])
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(from)
+})
+
+test("with the sidebar hidden the header keeps clear of the frame's buttons and shows what is live", async ({
+  page,
+}) => {
+  await open(page, { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "hidden", width: 383, collapsed: "hidden" }) } })
+  const chrome = await page.locator('[data-vxs-part="hidden-chrome"]').boundingBox()
+  const title = await page.getByRole("heading", { level: 1, name: "Automations" }).boundingBox()
+  expect(chrome!.width).toBeGreaterThan(80)
+  expect(title!.x).toBeGreaterThan(chrome!.x + chrome!.width)
+  await root(page)
+    .getByRole("button", { name: /^Live: / })
+    .click()
+  await expect(page.getByRole("dialog").getByText("Fix Codium P8 CI")).toBeVisible()
+  // Escape closes the popover first and the screen after it.
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(root(page)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(root(page)).toHaveCount(0)
+})
+
+test("a finished run shows without a click, and a focused button stays focused", async ({ page }) => {
+  await open(page, { records: [{ ...morning, results: [], missedRuns: 0 }] })
+  await expect(card(page, "morning").getByRole("listitem").first()).toContainText("not run yet")
+  await button(page, "Pause Morning repo brief").focus()
+  await set(page, [morning])
+  await expect(card(page, "morning").getByRole("listitem").first()).toContainText("completed")
+  await expect(button(page, "Pause Morning repo brief")).toBeFocused()
+})
+
+test("without a scheduler the screen says so and offers nothing that would do nothing", async ({ page }) => {
+  await open(page, {
+    before: () => page.addInitScript(() => void delete (window as unknown as Fake).api),
+  })
+  await expect(root(page)).toContainText("Automations run from the Vector desktop app")
+  await expect(button(page, "New automation")).toHaveCount(0)
+  await expect(page.locator('[data-vxs-auto="suggestions"]')).toHaveCount(0)
+  await expect(page.getByText("Your automations")).toHaveCount(0)
+  await expect(row(page)).toHaveText("Automations")
+})
+
+test("a schedule in GitHub Actions opens a pull request and creates nothing on this computer", async ({ page }) => {
+  await open(page, {
+    records: [],
+    before: () =>
+      page.addInitScript(() => {
+        const self = window as unknown as Fake
+        self.githubCalls = []
+        self.api!.githubAgents = {
+          status: async () => ({
+            repo: "owner/one",
+            repositoryId: "17",
+            authorityId: "authority",
+            defaultBranch: "main",
+            publicRepository: true,
+            signedIn: true,
+            canDispatch: true,
+            workflow: "current",
+            options: { mode: "own-key", keys: [], autoReview: false, version: "1.99.113", schedules: [] },
+            listed: { agents: false },
+            bound: "yours",
+          }),
+          schedules: async (input: unknown) => {
+            self.githubCalls!.push(input)
+            return { url: "https://example.invalid/pull/1" }
+          },
+        }
+      }),
+  })
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  const actions = page.getByRole("checkbox", { name: /^Run in GitHub Actions when this computer is off/ })
+  if (!(await page.getByRole("checkbox", { name: /^vector \d/ }).isChecked()))
+    await page.getByRole("checkbox", { name: /^vector \d/ }).check()
+  await expect(create(page)).toHaveText("Create automation")
+  await actions.check()
+  await expect(page.getByText("This repository is public: its Actions logs are public.")).toBeVisible()
+  await create(page).click()
+  await expect(page.getByRole("link", { name: "Open schedule update pull request" })).toHaveAttribute(
+    "href",
+    "https://example.invalid/pull/1",
+  )
+  await expect(create(page)).toHaveAttribute("aria-disabled", "true")
+  await create(page).click({ force: true })
+  // A day later the first run is another one, the schedule is not: the link stays, and there is no second pull request.
+  await page.clock.setFixedTime(Date.parse("2026-11-12T17:00:00.000Z"))
+  await create(page).click({ force: true })
+  await expect(summary(page)).toHaveText("Every day at 9:00 AM · first run Nov 13, 9:00 AM")
+  await expect(page.getByRole("link", { name: "Open schedule update pull request" })).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as Fake).githubCalls!.length)).toBe(1)
+  expect(await calls(page)).toEqual([])
+})
+
+for (const width of [228, 383, 460])
+  test(`beside a sidebar of ${width} px nothing is cut off or out of reach`, async ({ page }) => {
+    await open(page, {
+      records: [nightly, morning, weekly],
+      storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width }) },
+    })
+    await page.setViewportSize({ width: 800, height: 700 })
+    await button(page, "New automation").click()
+    await button(repeat(page), "Weekly").click()
+    await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+    expect(
+      await root(page).evaluate((element) => {
+        const edge = element.getBoundingClientRect()
+        return [...element.querySelectorAll("button, input, textarea, h1, h2, h4, p, [data-slot='name']")]
+          .filter((item) => {
+            const box = item.getBoundingClientRect()
+            // A title squeezed to nothing is as lost as one that is cut off.
+            if (item.matches("h1, h2, h4") && box.width < 40) return true
+            if (item.matches("[data-slot='name']") && item.scrollWidth > item.clientWidth) return true
+            return box.width > 0 && (box.left < edge.left || box.right > edge.right)
+          })
+          .map((item) => item.outerHTML.slice(0, 120))
+      }),
+    ).toEqual([])
+    const scroll = page.locator('[data-vxs-auto="scroll"]')
+    expect(await scroll.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
+  })
+
+test("switch off: today's screen still opens from Home, creates, pauses and deletes", async ({ page }) => {
+  await open(page, { on: false, path: "home", records: [weekly] })
+  await page.locator('[data-action="home-open-automations"]').click()
+  const panel = page.locator("[data-vector-automations]")
+  await expect(panel).toBeVisible()
+  await expect(root(page)).toHaveCount(0)
+  await button(panel, "New automation").first().click()
+  await panel.locator("textarea").fill("Do the old thing")
+  await panel.getByRole("checkbox").first().check()
+  await panel.getByRole("button", { name: "Create automation", exact: true }).click()
+  await expect(panel.getByText("Do the old thing").first()).toBeVisible()
+  await button(panel, "Resume").first().click({ force: true })
+  await button(panel, "Delete").first().click({ force: true })
+  await expect.poll(async () => (await calls(page)).map((call) => call[0])).toEqual(["create", "setPaused", "remove"])
+})

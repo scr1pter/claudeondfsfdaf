@@ -23,6 +23,9 @@ enum class UserInputFailure {
   native_readback_keyboard_flags, native_readback_closed, count
 };
 std::wstring_view user_input_failure_stage(UserInputFailure)noexcept;
+// Why a verified mouse and Shift check stopped counting. It only explains: nothing here keeps or renews a check.
+enum class UserInputLoss { none, locked_or_prompt, elevated_app, no_window, device_changed, listener_lost, check_expired, unknown };
+std::wstring_view user_input_loss_name(UserInputLoss)noexcept;
 struct UserInputRouteReadback {
   bool query_ok=false,closed=false,mouse_present=false,keyboard_present=false,mouse_target=false,keyboard_target=false;
   DWORD mouse_flags=0,keyboard_flags=0;
@@ -44,7 +47,10 @@ UserInputFailure user_input_route_failure(const UserInputRouteReadback&,const Us
 struct UserInputSetupStatus {
   UserInputSetupState state=UserInputSetupState::needs_calibration;
   bool mouse=false,keyboard=false;
+  UserInputLoss lost=UserInputLoss::none;
 };
+// The desktop app refuses a setup reply with an unknown key, so lost is sent only to a caller that asked for it.
+JsonObject user_input_setup_fields(const UserInputSetupStatus&,bool detail);
 UserInputOrigin classify_user_input_origin(const INPUT_MESSAGE_SOURCE&,bool known,DWORD raw_type)noexcept;
 struct UserInputCursor {
   int64_t x=0,y=0;
@@ -62,6 +68,8 @@ struct UserInputSample {
   UserInputModifier modifier=UserInputModifier::none;
   bool motion_only=false;
   uint64_t context_generation=0;
+  // Set only on configuration samples.
+  UserInputLoss loss=UserInputLoss::unknown;
 };
 struct UserInputListenerStatus {
   bool installed=false,registered=false,alive=false;
@@ -80,7 +88,11 @@ struct UserInputEnvironment {
   WindowsSurfaceState state=WindowsSurfaceState::unavailable;
   uint64_t observed_at_ms=0;
   uint64_t context_generation=0;
+  bool no_window=false;
+  // Why context_generation last moved on. It says nothing about state.
+  UserInputLoss moved=UserInputLoss::none;
 };
+UserInputLoss user_input_environment_loss(const UserInputEnvironment&)noexcept;
 // Private listener-thread metadata, never a raw input event or evidence of recent hardware delivery.
 struct UserInputHealthChallenge {
   uint64_t listener_generation=0,context_generation=0,scope_ticket=0;
@@ -109,7 +121,7 @@ struct UserInputCallbacks {
   // input cleanup and final wire publication; callback false means the original scope was retired.
   std::function<bool(const JsonObject&,const ServerSession&,bool takeover)> physical;
   std::function<bool(std::wstring_view by,const ServerSession&)> stop;
-  std::function<bool(bool alive,std::wstring_view reason,const ServerSession&)> detection;
+  std::function<bool(bool alive,std::wstring_view reason,const ServerSession&,std::wstring_view detail)> detection;
   // Enqueue-only wake for a bounded pending-readiness operation; never an implicit Resume.
   std::function<void(const ServerSession&)> readiness_changed;
 };
