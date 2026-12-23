@@ -260,7 +260,8 @@ export function useTree(options: { archived?: boolean } = {}) {
       setComplete([])
     })
     unfolded().forEach((directory) => void readOlder(directory))
-    if (asked.size) void readArchived([...asked])
+    // Also with "Show archived" off: a session archived meanwhile would stay in the list.
+    if (options.archived !== false) void readArchived(folders())
   }
 
   createEffect(() => {
@@ -297,6 +298,9 @@ export function useTree(options: { archived?: boolean } = {}) {
     if (next.length) untrack(() => void readArchived(next))
   })
 
+  // The app's list is not read again after the connection was down; the archived sessions are, so that copy is newer.
+  const isActive = (session: Session) => !session.time.archived && !read[session.id]?.time.archived
+
   const projects = createMemo((): TreeGroup[] => {
     const sync = serverSync()
     return layout.projects.list().map((project): TreeGroup => {
@@ -305,7 +309,7 @@ export function useTree(options: { archived?: boolean } = {}) {
       const sessions = directories.flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
         return (store.session ?? [])
-          .filter((session) => !isInternalSession(session) && !session.time?.archived)
+          .filter((session) => !isInternalSession(session) && isActive(session))
           .map((session) => entry(session, directory))
       })
       const held = new Set(sessions.map((item) => item.id))
@@ -315,7 +319,7 @@ export function useTree(options: { archived?: boolean } = {}) {
           directories.includes(session.directory) && !held.has(session.id) && (!session.time.archived || view().archived),
       )
       const known = [...(root.session ?? []), ...own].filter(
-        (session) => !session.parentID && !session.time.archived && session.directory === project.worktree,
+        (session) => !session.parentID && isActive(session) && session.directory === project.worktree,
       )
       return {
         key: project.worktree,

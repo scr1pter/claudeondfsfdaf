@@ -439,8 +439,27 @@ test("what happened while the connection was down shows after it comes back", as
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
   server.state.quiet = true
   server.unarchive(LOGS.id)
+  server.archive("ses_installer")
   server.reconnected()
-  await expect.poll(() => archivedNames(page)).toEqual(SHOWN.slice(0, 1))
+  await expect
+    .poll(() => archivedNames(page))
+    .toEqual(["Shorten Windows installer progress copy, Archived", ...SHOWN.slice(0, 1)])
+  await expect(row(page, "ses_installer")).toHaveCount(1)
+  // The one out of the archive is old: it is offered with the other older sessions.
+  await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveText("Show 8 more")
+})
+
+test("a session archived while the connection was down leaves the list, also with Show archived off", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server, {})
+  await expect(row(page, "ses_installer")).toHaveCount(1)
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(more).toHaveText("Show 7 more")
+  server.state.quiet = true
+  server.archive("ses_installer")
+  server.reconnected()
+  await expect(row(page, "ses_installer")).toHaveCount(0)
+  await expect(more).toHaveText("Show 7 more")
 })
 
 test("renaming an archived session keeps its repository's older sessions on offer", async ({ page }) => {
