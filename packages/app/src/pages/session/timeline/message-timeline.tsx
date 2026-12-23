@@ -81,6 +81,7 @@ import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
+import { ResearchRow } from "@/features/research/research-rows"
 import { taskBatchEntries } from "@vectordevai/ui/task-batch"
 
 const emptyMessages: MessageType[] = []
@@ -799,30 +800,33 @@ export function MessageTimeline(props: {
         {(message) => (
           <Show when={part()}>
             {(part) => (
-              <Show
-                when={chip()}
-                fallback={
-                  <MessagePart
-                    part={part()}
-                    message={message()}
-                    showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
-                    turnDurationMs={turnDurationMs(row().userMessageID)}
-                    useV2Actions={settings.general.newLayoutDesigns()}
-                    defaultOpen={defaultOpen()}
-                    toolOpen={toolOpen[part().id] ?? defaultOpen()}
-                    onToolOpenChange={(open) => setToolOpen(part().id, open)}
-                    deferToolContent
-                    virtualizeDiff={false}
-                    onContentRendered={onSizeChange}
-                  />
-                }
-              >
-                {(location) => (
-                  <Show when={location().first}>
-                    <SubagentTaskChip location={location} onSizeChange={onSizeChange} />
-                  </Show>
-                )}
-              </Show>
+              // Signature: a research run has rows of its own (features/research).
+              <ResearchRow part={part()}>
+                <Show
+                  when={chip()}
+                  fallback={
+                    <MessagePart
+                      part={part()}
+                      message={message()}
+                      showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
+                      turnDurationMs={turnDurationMs(row().userMessageID)}
+                      useV2Actions={settings.general.newLayoutDesigns()}
+                      defaultOpen={defaultOpen()}
+                      toolOpen={toolOpen[part().id] ?? defaultOpen()}
+                      onToolOpenChange={(open) => setToolOpen(part().id, open)}
+                      deferToolContent
+                      virtualizeDiff={false}
+                      onContentRendered={onSizeChange}
+                    />
+                  }
+                >
+                  {(location) => (
+                    <Show when={location().first}>
+                      <SubagentTaskChip location={location} onSizeChange={onSizeChange} />
+                    </Show>
+                  )}
+                </Show>
+              </ResearchRow>
             )}
           </Show>
         )}

@@ -21,6 +21,8 @@ export function createComputerNotify(input: {
   /** Whether one of Vector's own windows has focus. */
   focused(): boolean
   open(target: ComputerNotifyTarget): void
+  /** Opens the setting that a run ended for. */
+  setup(request: Computer.SetupRequest): void
   /** Brings Vector back to the front after a foreground run ends. */
   front?(): void
   now?(): number
@@ -31,11 +33,11 @@ export function createComputerNotify(input: {
   const state: { holder?: Holder; failure?: Failure; closed: boolean } = { closed: false }
   const key = (target: ComputerNotifyTarget) => JSON.stringify([target.directory, target.sessionID])
 
-  function send(message: ComputerNotification, target: ComputerNotifyTarget) {
+  function send(message: ComputerNotification, target: ComputerNotifyTarget, setup?: Computer.SetupRequest) {
     if (state.closed || !input.enabled()) return
     const destination = { sessionID: target.sessionID, directory: target.directory }
     try {
-      input.show(message, () => input.open(destination))
+      input.show(message, () => (setup ? input.setup(setup) : input.open(destination)))
     } catch {
       // A notification is a courtesy: the banner, tray and Tasks card still show the run.
     }
@@ -49,7 +51,11 @@ export function createComputerNotify(input: {
     send({ title: Hands.NAME, body: ComputerMainCopy.notificationStart() }, holder)
   }
 
-  function ended(holder: Holder, phase: Computer.ComputerPhase) {
+  function ended(holder: Holder, phase: Computer.ComputerPhase, problem?: Computer.ComputerState["problem"]) {
+    if (problem === "stop_shortcut") {
+      state.failure = undefined
+      return send({ title: Hands.NAME, body: ComputerMainCopy.notificationShortcut() }, holder, "stop-shortcut")
+    }
     const failure = state.failure && key(state.failure) === key(holder) ? state.failure.reason : undefined
     state.failure = undefined
     const body =
@@ -107,7 +113,7 @@ export function createComputerNotify(input: {
       state.holder = undefined
       asked.clear()
       // A run that ended without its Done or Stopped flash lost its engine (D18 disconnect).
-      ended(previous, next.phase === "done" || next.phase === "stopped" ? next.phase : "off")
+      ended(previous, next.phase === "done" || next.phase === "stopped" ? next.phase : "off", next.problem)
     },
     /** The next end of this conversation's run reads "couldn't finish", with a fixed reason. */
     fail(target: ComputerNotifyTarget, reason: Failure["reason"]) {

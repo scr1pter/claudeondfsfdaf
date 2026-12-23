@@ -202,7 +202,7 @@ export function createComputerTakeover(input: {
     const notify = state.failure !== failure
     state.failure = failure
     if (active()) {
-      if (terminal) void input.controller.stop().catch(() => {})
+      if (terminal) void input.controller.stop("stopped", "stop_shortcut").catch(() => {})
       else if (input.controller.state().phase !== "paused") void input.controller.pause("detection").catch(() => {})
     }
     if (notify) {
@@ -246,6 +246,19 @@ export function createComputerTakeover(input: {
       return success
     } catch {
       return false
+    }
+  }
+  /** Setup's own try: registers the shortcut and lets it go at once. Nothing is tried while a run needs it. */
+  function testShortcut(stopChord: string): "ok" | "taken" | undefined {
+    if (state.closed || active() || owned.size > 0) return
+    const chord = validateChord(stopChord, input.platform)
+    if (!chord) return "taken"
+    try {
+      if (input.shortcuts.isRegistered(chord) || !input.shortcuts.register(chord, () => {})) return "taken"
+      input.shortcuts.unregister(chord)
+      return "ok"
+    } catch {
+      return "taken"
     }
   }
   function refresh() {
@@ -417,6 +430,7 @@ export function createComputerTakeover(input: {
   return {
     event,
     refresh,
+    testShortcut,
     target(scope: SessionScope, target: { pid: number; name: string }) {
       refresh()
       input.controller.scope(scope)

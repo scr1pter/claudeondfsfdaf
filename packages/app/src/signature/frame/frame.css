@@ -168,7 +168,6 @@ html[data-shell="signature"] [data-vxs-session-route] [data-vector-session-panel
 }
 
 html[data-shell="signature"] [data-vxs-new-session],
-html[data-shell="signature"] [data-vxs-home],
 html[data-shell="signature"] [data-vxs-place] {
   position: relative;
   box-sizing: border-box;
@@ -267,24 +266,9 @@ html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-clos
   }
 }
 
-html[data-shell="signature"] [data-vxs-part="new-session-body"],
-html[data-shell="signature"] [data-vxs-part="home-body"],
 html[data-shell="signature"] [data-vxs-part="place-body"] {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-}
-
-html[data-shell="signature"] [data-vxs-part="new-session-body"] {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-html[data-shell="signature"] [data-vxs-part="new-session-column"] {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 720px;
-  padding: 0 24px;
 }

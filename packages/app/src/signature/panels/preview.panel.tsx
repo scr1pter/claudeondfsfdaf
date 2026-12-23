@@ -1,5 +1,6 @@
 // Browser: the page beside the chat (U20, screens/browser). The id stays `preview`, today's id for the pane. The icon set's window is a 16 box drawing, so the
 // glyph is the boards' own (FRAME 4.6; Simulator 316).
+import { panelKey } from "../registry/panel-key"
 import { definePanel } from "../registry/panels"
 import { BrowserPane } from "../screens/browser/browser-pane"
 
@@ -12,7 +13,7 @@ export default definePanel({
       <path d="M3.5 9.5h17" />
     </svg>
   ),
-  shortcut: "mod+alt+2",
+  shortcut: panelKey(2),
   order: 20,
   canOpen: (ctx) => !!ctx.session,
   render: (ctx) => <BrowserPane ctx={ctx} />,

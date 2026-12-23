@@ -13,6 +13,8 @@ export type DoorFixtures = {
   panes?: string[]
   toast?: boolean
   runs?: { total: number; running: number }
+  /** An update waiting to be installed: a web build has no updater. The agents a restart stops are the app's own count. */
+  update?: string
 }
 
 /** The module with each registry's list extended by the page's stand-ins. */
@@ -63,8 +65,9 @@ function withFixtures(kind, modules) {
       canOpen: (ctx) => !!ctx.session,
       render: () => box("pane:" + id)(),
     })),
-    feed: wanted.places || wanted.runs ? [{ id: "e2e", run: () => {
+    feed: wanted.places || wanted.runs || wanted.update ? [{ id: "e2e", run: (ctx) => {
       document.documentElement.dataset.feed = "ran"
+      if (wanted.update) ctx.bridge.update.pending = () => ({ version: wanted.update, installing: false })
       if (wanted.runs) provideSidebarFacts(() => ({ runs: wanted.runs }))
     } }] : [],
   }
