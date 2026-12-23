@@ -254,7 +254,16 @@ export namespace EffectFlock {
               return yield* Effect.gen(function* () {
                 const current = yield* inspect(target)
                 if (current && !LockFs.abandoned(current, STALE_MS)) return undefined
-                if (current) yield* removeDir(target).pipe(Effect.orDie)
+                if (current) {
+                  const left = yield* retryTransient(
+                    Effect.tryPromise({
+                      try: () => LockFs.claim(target, current, token, STALE_MS),
+                      catch: (cause) => cause,
+                    }),
+                  ).pipe(Effect.orDie)
+                  if (!left) return undefined
+                  yield* removeDir(left).pipe(Effect.orDie)
+                }
                 const folder = yield* create(target)
                 if (folder && target === lockDir) yield* Effect.promise(() => LockFs.sweep(lockDir, STALE_MS))
                 return folder

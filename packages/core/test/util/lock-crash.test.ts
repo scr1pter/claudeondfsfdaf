@@ -180,6 +180,67 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
     }, 30_000)
   }
 
+  for (const kind of kinds)
+    for (const how of ["its process ends", "its heartbeat had stopped"] as const) {
+      test(`${kind}: a lock given back while it is judged, where ${how}, is not the next one's`, async () => {
+        await using tmp = await tmpdir()
+        const key = "crash:judged"
+        const lock = lockOf(tmp.path, key)
+        const events: string[] = []
+        const third: { lease?: Flock.Lease } = {}
+        const arrived = Promise.withResolvers<void>()
+        const living = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })
+        const over = new Promise((resolve) => living.on("close", resolve))
+        const held = how === "its process ends"
+        // The first look finds the lock of a process that has ended, or one whose heartbeat stopped.
+        await abandon(lock, held ? await endedPid() : living.pid!)
+        const old = new Date(Date.now() - 120_000)
+        if (!held) await fs.utimes(path.join(lock, "heartbeat"), old, old)
+
+        // Every file call is the real one. While the one that judges holds the breaker, right after it read the owner,
+        // that owner gives the lock back and ends, and the next process makes its own.
+        const lstat = fs.lstat
+        const readFile = fs.readFile
+        const looks = { breaker: 0, owner: 0, others: false }
+        const spies = [
+          spyOn(fs, "lstat").mockImplementation((async (file: string) => {
+            if (!looks.others && file === lock + ".breaker" && looks.breaker++ === 0 && held) {
+              await fs.rm(lock, { recursive: true })
+              await abandon(lock, living.pid!)
+            }
+            return lstat(file)
+          }) as never),
+          spyOn(fs, "readFile").mockImplementation((async (file: string, encoding: "utf8") => {
+            const text = await readFile(file, encoding)
+            if (looks.others || file !== path.join(lock, "meta.json") || looks.owner++ !== 1) return text
+            looks.others = true
+            await fs.rm(lock, { recursive: true })
+            if (held) living.kill("SIGKILL")
+            if (held) await over
+            third.lease = await Flock.acquire(key, { dir: tmp.path })
+            events.push("next")
+            looks.others = false
+            arrived.resolve()
+            return text
+          }) as never),
+        ]
+        try {
+          const judging = withLock[kind](key, tmp.path, async () => void events.push("judging"))
+          await arrived.promise
+          // Time for the one that judges to do what it is about to do.
+          await Bun.sleep(300)
+          events.push("next gives back")
+          await third.lease?.release()
+          await judging
+          expect(events).toEqual(["next", "next gives back", "judging"])
+          expect(await fs.readdir(tmp.path)).toEqual([])
+        } finally {
+          spies.forEach((spy) => spy.mockRestore())
+          living.kill("SIGKILL")
+        }
+      }, 30_000)
+    }
+
   test("two living processes never hold it, while others are killed at random", async () => {
     await using tmp = await tmpdir()
     const loop = {

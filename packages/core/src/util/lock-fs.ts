@@ -103,6 +103,7 @@ export namespace LockFs {
     pid: Schema.Number,
     hostname: Schema.String,
     machine: Schema.optional(Schema.String),
+    started: Schema.optional(Schema.Number),
   })
   const decodeJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
   const decodeOwner = Schema.decodeUnknownOption(Owner)
@@ -122,17 +123,44 @@ export namespace LockFs {
     }
   }
 
+  // What Linux says of a process: when it started, in clock ticks since the computer did, and whether it is a zombie, one
+  // that has ended and that its parent has not asked about yet. The program's name comes before the fields read here, in
+  // parentheses, and may hold any character. A zombie with threads left is still ending.
+  function running(pid: number) {
+    if (process.platform !== "linux") return undefined
+    try {
+      const fields = readFileSync(`/proc/${pid}/stat`, "utf8")
+        .replace(/^.*\) /s, "")
+        .split(" ")
+      const started = Number(fields[19])
+      return {
+        zombie: fields[0] === "Z" && fields[17] === "1",
+        started: Number.isSafeInteger(started) ? started : undefined,
+      }
+    } catch {
+      return undefined
+    }
+  }
+
   /** The meta.json text by which this process owns a lock. */
   export function owner(token: string) {
     return JSON.stringify(
-      { token, pid: process.pid, hostname: os.hostname(), machine: machine(), createdAt: new Date().toISOString() },
+      {
+        token,
+        pid: process.pid,
+        started: running(process.pid)?.started,
+        hostname: os.hostname(),
+        machine: machine(),
+        createdAt: new Date().toISOString(),
+      },
       null,
       2,
     )
   }
 
-  // Whether the owner's process has ended, which only "no such process" from the same process table proves. A process id
-  // in use may belong to another program by now, on Windows soon after: then the heartbeat decides, as it always did.
+  // Whether the owner's process has ended, which only the same process table can prove: it has no such process, or on
+  // Linux a zombie or one that started at another time. Elsewhere an id in use may belong to another program by now, on
+  // Windows soon after, and macOS says nothing of a zombie: then the heartbeat decides, as it always did.
   function ended(value: typeof Owner.Type) {
     if (!Number.isSafeInteger(value.pid) || value.pid <= 0) return false
     // An older Vector named only the host, which is enough on macOS alone: Linux has process namespaces, and WSL gives
@@ -143,10 +171,12 @@ export namespace LockFs {
     if (!here) return false
     try {
       process.kill(value.pid, 0)
-      return false
     } catch (err) {
-      return code(err) === "ESRCH"
+      if (code(err) === "ESRCH") return true
     }
+    const now = running(value.pid)
+    if (!now) return false
+    return now.zombie || (value.started !== undefined && now.started !== undefined && value.started !== now.started)
   }
 
   export interface Seen {
@@ -196,6 +226,39 @@ export namespace LockFs {
     return (seen.owner !== undefined && ended(seen.owner)) || wall() - seen.heartbeat > staleMs
   }
 
+  /**
+   * What to delete to clear away the lock at this path that was judged abandoned, or undefined when it is not that one any
+   * more. Its owner may have given it back since it was read, and another process may have made the next one. Only for the
+   * holder of its breaker.
+   */
+  export async function claim(target: string, judged: Seen, token: string, staleMs: number) {
+    // Settled before the lock is read again: an owner that is gone by then cannot give back what is read.
+    const over = judged.ownerless || (judged.owner !== undefined && ended(judged.owner))
+    const same = (seen: Seen | undefined) =>
+      seen !== undefined &&
+      seen.ownerless === judged.ownerless &&
+      seen.owner?.token === judged.owner?.token &&
+      seen.owner?.pid === judged.owner?.pid
+    const seen = await inspect(target)
+    if (!seen || !same(seen) || !abandoned(seen, staleMs)) return undefined
+    if (over) return target
+    // The owner may be living, and late after the computer slept: it can give its lock back at any moment. Moved aside,
+    // what was taken no longer changes, and can be looked at before it is deleted.
+    const aside = `${target}.${token}.aside`
+    await fs.rename(target, aside)
+    if (same(await inspect(aside).catch(() => undefined))) return aside
+    await giveBack(aside, target)
+    return undefined
+  }
+
+  // Puts a lock back that belongs to another process. Never replaces one made meanwhile.
+  async function giveBack(aside: string, target: string) {
+    const to = await fs.readlink(aside).catch(() => undefined)
+    if (to === undefined) return void (await fs.rename(aside, target).catch(() => undefined))
+    await fs.symlink(to, target, "junction").catch(() => undefined)
+    await fs.rm(aside, { recursive: true, force: true }).catch(() => undefined)
+  }
+
   /** Whether the lock at this path names another owner than this token. */
   export async function heldByOther(target: string, token: string) {
     const seen = await inspect(target).catch(() => undefined)
@@ -225,7 +288,8 @@ export namespace LockFs {
   }
 
   /**
-   * Deletes the prepared folders of this lock whose processes ended before they could. Best effort: they hold nothing.
+   * Deletes the prepared folders of this lock whose processes ended before they could, and abandoned locks they had moved
+   * aside. Best effort: they hold nothing.
    * Only for the lock's owner right after it took the lock from an ended process, so no lock links to them.
    */
   export async function sweep(lockDir: string, staleMs: number) {

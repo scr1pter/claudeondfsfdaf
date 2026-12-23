@@ -109,6 +109,69 @@ describe("util.lock-fs", () => {
       expect(await judge(JSON.stringify({ ...mine(), pid: await endedPid() }), 0)).toBe(true)
     })
 
+    test.skipIf(process.platform !== "linux")(
+      "an owner that has ended is known although its id is in use: by a zombie, or by another process",
+      async () => {
+        // The shell becomes a program that never asks about the shell's own child.
+        const parent = spawn("/bin/sh", ["-c", "sleep 0 & echo $!; exec sleep 30"])
+        try {
+          const pid = Number(String(await new Promise((resolve) => parent.stdout.once("data", resolve))))
+          const state = () => fs.readFile(`/proc/${pid}/stat`, "utf8").then((text) => text.split(") ").at(-1)?.at(0))
+          while ((await state()) !== "Z") await Bun.sleep(10)
+          expect(process.kill(pid, 0)).toBe(true)
+          expect(await judge(JSON.stringify({ ...mine(), pid, started: undefined }), 0)).toBe(true)
+
+          const now = mine()
+          expect(now.started).toBeGreaterThan(0)
+          expect(await judge(JSON.stringify({ ...now, started: now.started - 1 }), 0)).toBe(true)
+          // An owner that did not say when it started is living as far as anyone can tell.
+          expect(await judge(JSON.stringify({ ...now, started: undefined }), 0)).toBe(false)
+        } finally {
+          parent.kill()
+        }
+      },
+    )
+
+    for (const links of [true, false])
+      test(`the next owner's lock, ${links ? "a link" : "a folder"}, is put back when it was moved aside`, async () => {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lock-fs-"))
+        const lock = path.join(dir, "a.lock")
+        const make = async (token: string, beat: Date) => {
+          const folder = links ? LockFs.prepared(lock, token) : lock
+          await fs.mkdir(folder)
+          await fs.writeFile(path.join(folder, "heartbeat"), "")
+          await fs.writeFile(path.join(folder, "meta.json"), LockFs.owner(token))
+          await fs.utimes(path.join(folder, "heartbeat"), beat, beat)
+          if (links) await LockFs.link(folder, lock)
+        }
+        const old = new Date(Date.now() - 70_000)
+        const rename = fs.rename
+        try {
+          await make("late", old)
+          const judged = (await LockFs.inspect(lock))!
+          expect(LockFs.abandoned(judged, 60_000)).toBe(true)
+          // The late owner gives its lock back at the last moment, and another process makes the next one.
+          const spy = spyOn(fs, "rename").mockImplementationOnce((async (from: string, to: string) => {
+            await fs.rm(lock, { recursive: true })
+            await make("next", new Date())
+            return rename(from, to)
+          }) as never)
+          expect(await LockFs.claim(lock, judged, "mine", 60_000)).toBeUndefined()
+          expect(spy).toHaveBeenCalled()
+          spy.mockRestore()
+          expect((await LockFs.inspect(lock))?.owner?.token).toBe("next")
+          expect((await fs.readdir(dir)).filter((name) => name.endsWith(".aside"))).toEqual([])
+
+          // One that is still the same is moved aside, and deleted there.
+          await fs.utimes(path.join(lock, "heartbeat"), old, old)
+          const stopped = (await LockFs.inspect(lock))!
+          expect(await LockFs.claim(lock, stopped, "mine", 60_000)).toBe(`${lock}.mine.aside`)
+          expect(await LockFs.inspect(lock)).toBeUndefined()
+        } finally {
+          await fs.rm(dir, { recursive: true, force: true })
+        }
+      })
+
     test("no process with that id proves nothing about an owner that ran elsewhere", async () => {
       const pid = await endedPid()
       expect(await judge(JSON.stringify({ ...mine(), pid, machine: "elsewhere" }), 0)).toBe(false)

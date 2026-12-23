@@ -218,7 +218,11 @@ export namespace Flock {
       try {
         const current = await retryTransient(() => LockFs.inspect(target))
         if (current && !LockFs.abandoned(current, opts.staleMs)) return
-        if (current) await removeDir(target)
+        if (current) {
+          const left = await retryTransient(() => LockFs.claim(target, current, token, opts.staleMs))
+          if (!left) return
+          await removeDir(left)
+        }
         const folder = await create(target)
         if (folder && target === lockDir) await LockFs.sweep(lockDir, opts.staleMs)
         return folder
