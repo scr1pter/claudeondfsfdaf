@@ -167,7 +167,37 @@ const HUNKS: { file: string; additions: number; deletions: number; status: strin
   },
 ]
 
-const CHANGED = HUNKS.map(({ hunks, ...item }) => ({ ...item, patch: patch(item.file, hunks) }))
+// The lines the board shows when a fold is opened; the rest of the file is filler nobody sees.
+const AROUND: Record<number, string[]> = {
+  138: [
+    "function toFinding(raw: RawFinding, ctx: ReviewContext): Finding {",
+    "  // A finding keeps the location the reviewer saw.",
+    "  const location = resolveLocation(raw, ctx.files)",
+    "  if (!location) return orphanFinding(raw)",
+  ],
+  154: ["    location,", "    body: raw.body,", "    suggestion: raw.suggestion,", "  }", "}"],
+  189: ["", "/** How many findings stand on checked evidence, and how many on stale. */", ""],
+}
+
+// ai-review.ts as the engine sends a change: the whole file on both sides, so the reader folds the unchanged lines and
+// counts them.
+function wholeFile(file: string, hunks: Hunk[], length: number) {
+  const lines = Array.from({ length }, (_, index) => `// line ${index + 1}`)
+  Object.entries(AROUND).forEach(([start, block]) => lines.splice(Number(start) - 1, block.length, ...block))
+  const body: string[] = []
+  let next = 1
+  for (const hunk of hunks) {
+    body.push(...lines.slice(next - 1, hunk.new - 1).map((line) => ` ${line}`), ...hunk.lines)
+    next = hunk.new + hunk.lines.filter((line) => !line.startsWith("-")).length
+  }
+  body.push(...lines.slice(next - 1).map((line) => ` ${line}`))
+  return `diff --git a/${file} b/${file}\n${patch(file, [{ old: 1, new: 1, lines: body }])}`
+}
+
+const CHANGED = HUNKS.map(({ hunks, ...item }) => ({
+  ...item,
+  patch: item.file === AI_REVIEW ? wholeFile(item.file, hunks, 195) : patch(item.file, hunks),
+}))
 
 /** What the last turn edited. */
 const TURN = [
@@ -193,16 +223,6 @@ const TURN = [
     ]),
   },
 ]
-
-// The whole of ai-review.ts, so the reader can offer to open the lines its folds stand for.
-function aiReview() {
-  const lines = Array.from({ length: 195 }, (_, index) => `// line ${index + 1}`)
-  for (const hunk of AI)
-    hunk.lines
-      .filter((line) => !line.startsWith("-"))
-      .forEach((line, index) => (lines[hunk.new - 1 + index] = line.slice(1)))
-  return lines.join("\n") + "\n"
-}
 
 /**
  * The board's one comment, on line 145 of ai-review.ts, under the key the app keeps the session's comments in (the
@@ -245,7 +265,6 @@ export default function scenario(options: ScenarioOptions & { empty?: boolean } 
     mock: {
       ...base.mock,
       vcsDiff: diff,
-      fileContent: (path) => ({ type: "text", content: path.endsWith("ai-review.ts") ? aiReview() : "" }),
       events: () => [{ directory: open.directory, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff } } }],
       // "Last turn changes" lists what the last message's summary holds.
       pageMessages: (id, limit, before) => {
