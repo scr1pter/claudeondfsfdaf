@@ -1,0 +1,203 @@
+// Every opener reaches the redesign's place or overlay once one is registered, and today's surface until then or with
+// the switch off (frame/doors.ts). The places, overlays, pages and panes here are stand-ins (doors-fixture.ts); the
+// openers are the app's own. Also: feeds run once, one toast region, the pane commands and the panel's opening width.
+// Run: bunx playwright test e2e/signature/doors.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import scenario, { installScenario } from "../tools/signature-scenarios/base"
+import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
+import { seedSignature } from "./flag"
+
+const PLACES = ["settings", "vectorscope", "agent-dashboard", "connections", "automations", "oncall", "search"]
+const OVERLAYS = ["launcher", "coordinated-runs", "getting-started", "help-drawer", "feedback", "walkthrough", "palette"]
+const SAMPLE = "vector.signature.sample.v1"
+
+async function open(page: Page, fixtures: DoorFixtures, input: { on?: boolean; storage?: Record<string, string> } = {}) {
+  const setup = scenario()
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await installDoorFixtures(page, fixtures)
+  await seedSignature(page, { on: input.on ?? true, storage: { ...setup.storage, ...input.storage } })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  return setup
+}
+
+const door = (page: Page, id: string) => page.locator(`[data-door="${id}"]`)
+const verb = (page: Page, name: string) =>
+  page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: new RegExp(`^${name}`) })
+const footer = (page: Page, name: string) =>
+  page.locator("[data-vector-nav-footer]").getByRole("button", { name, exact: true })
+const mod = (page: Page) =>
+  page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+const more = async (page: Page, name: string) => {
+  await verb(page, "More").click()
+  await page.getByRole("menuitem", { name: new RegExp(`^${name}`) }).click()
+}
+const help = async (page: Page, name: string) => {
+  await footer(page, "Help").click()
+  await page.getByRole("menuitem", { name, exact: true }).click()
+}
+
+test("flag on: the sidebar's openers reach the registered places", async ({ page }) => {
+  await open(page, { places: PLACES, settings: ["general"] })
+  for (const [name, id] of [
+    ["Search", "search"],
+    ["Automations", "automations"],
+    ["On-call", "oncall"],
+    ["Vectorscope", "vectorscope"],
+  ] as const) {
+    await verb(page, name).click()
+    await expect(door(page, `place:${id}`)).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/place/${id}$`))
+  }
+  await more(page, "Agent Dashboard")
+  await expect(door(page, "place:agent-dashboard")).toBeVisible()
+  await more(page, "MCP")
+  await expect(door(page, "place:connections")).toHaveAttribute("data-rest", "mcp")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+test("flag on: Settings opens the place, and a page nobody has built yet opens today's dialog", async ({ page }) => {
+  const setup = await open(
+    page,
+    { places: PLACES, settings: ["general"] },
+    { storage: { [SAMPLE]: JSON.stringify({ account: { name: "Sam Rivera", plan: "Max" } }) } },
+  )
+  await footer(page, "Settings").click()
+  await expect(door(page, "place:settings")).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+
+  await page.goto(setup.paths.session)
+  await page.keyboard.press(`${await mod(page)}+Comma`)
+  await expect(door(page, "place:settings")).toBeVisible()
+
+  // The account row asks for the Account page.
+  await page.locator("[data-vector-account-chip]").click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
+test("flag on: the overlays' openers reach the registered overlays", async ({ page }) => {
+  await open(
+    page,
+    { overlays: OVERLAYS },
+    {
+      storage: {
+        [SAMPLE]: JSON.stringify({ more: { runs: { total: 2, running: 1 } } }),
+        "vector.onboarding.v1": JSON.stringify({ tour: true }),
+      },
+    },
+  )
+  await verb(page, "Search").click()
+  await expect(door(page, "overlay:palette")).toBeAttached()
+  await more(page, "Getting started")
+  await expect(door(page, "overlay:getting-started")).toBeAttached()
+  await more(page, "Coordinated runs")
+  await expect(door(page, "overlay:coordinated-runs")).toBeAttached()
+  await help(page, "Send feedback")
+  await expect(door(page, "overlay:feedback")).toBeAttached()
+  await help(page, "Take the tour")
+  await expect(door(page, "overlay:walkthrough")).toBeAttached()
+  // The composer hands several tasks to the launcher with this event.
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests", "Update the docs"] } })),
+  )
+  await expect(door(page, "overlay:launcher")).toBeAttached()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+test("flag on, nothing registered: the openers still open today's surfaces", async ({ page }) => {
+  await open(page, {})
+  await help(page, "Send feedback")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await footer(page, "Settings").click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
+})
+
+test("flag off: registered places and overlays change nothing", async ({ page }) => {
+  await open(page, { places: PLACES, overlays: OVERLAYS, settings: ["general"], panes: ["plan"] }, { on: false })
+  await page.keyboard.press(`${await mod(page)}+Comma`)
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
+  await expect(page.locator("[data-door]")).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.dataset.feed)).toBeUndefined()
+})
+
+test("flag on: feeds run while their screen is closed", async ({ page }) => {
+  await open(page, { places: ["oncall"] })
+  await expect(page.locator("html")).toHaveAttribute("data-feed", "ran")
+})
+
+test("flag on: today's toasts land in the redesign's one region and can be closed", async ({ page }) => {
+  const setup = await open(page, {})
+  await page.goto(setup.paths.home)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page.locator('[data-vxs="toast-region"]')).toHaveCount(1)
+  await expect(page.locator('[data-component="toast-v2-region"]')).toHaveCount(0)
+  // Without a task there is nothing to launch agents for, and the launcher says so in a toast.
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
+  )
+  const toast = page.locator('[data-vxs="toast-region"] li')
+  await expect(toast).toContainText("Open a repository first")
+  // Today's launcher opens over it all the same.
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
+  await toast.getByRole("button").first().click()
+  await expect(toast).toHaveCount(0)
+})
+
+const chat = (page: Page) =>
+  page.locator("[data-vector-session-conversation]").evaluate((node) => (node as HTMLElement).offsetWidth)
+
+test("flag on: the panel opens as wide as its first pane's board and keeps that width", async ({ page }) => {
+  await open(page, { panes: ["plan"] })
+  const stage = await page.locator("[data-vector-session-split]").evaluate((node) => (node as HTMLElement).offsetWidth)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitemradio", { name: /^On-call/ }).click()
+  await expect(door(page, "pane:plan")).toBeVisible()
+  await expect.poll(() => chat(page)).toBe(stage - 656)
+  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+  await expect(strip.getByRole("img", { name: "2 of 5 steps" })).toHaveText("2/5")
+
+  // Another tab keeps it.
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(() => chat(page)).toBe(stage - 656)
+
+  // Opened again with Changes first, it is Changes' width.
+  await strip.getByRole("button", { name: "Close panel" }).click()
+  await expect.poll(() => chat(page)).toBe(stage)
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect.poll(() => chat(page)).toBe(stage - 537)
+
+  // A drag starts from the width on screen, and wins from then on.
+  const edge = await page.locator("#review-panel").evaluate((node) => node.getBoundingClientRect().x)
+  await page.mouse.move(edge, 400)
+  await page.mouse.down()
+  await page.mouse.move(edge - 60, 400, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(() => chat(page)).toBe(stage - 537 - 60)
+  await strip.getByRole("button", { name: "Close panel" }).click()
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitemradio", { name: /^On-call/ }).click()
+  await expect.poll(() => chat(page)).toBe(stage - 537 - 60)
+})
+
+test("flag on: a pane's command opens it, runs onCommand, and from the palette hides it again", async ({ page }) => {
+  await open(page, { panes: ["plan"] })
+  // ⌘K also searches files; the scenario's own answer is no list.
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  const run = async () => {
+    await page.keyboard.press(`${await mod(page)}+KeyK`)
+    await page.getByRole("dialog").getByRole("textbox").fill("Toggle On-call")
+    await page.getByRole("dialog").getByText("Toggle On-call").first().click()
+  }
+  await run()
+  await expect(door(page, "pane:plan")).toBeVisible()
+  await expect(page.locator("html")).toHaveAttribute("data-pane-command", "palette")
+  await run()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+})
