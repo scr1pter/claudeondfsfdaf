@@ -53,16 +53,27 @@ export function readCommentMetadata(value: unknown) {
   } satisfies PromptComment
 }
 
+function lineRange(selection: FileSelection | undefined) {
+  if (!selection) return "this file"
+  const start = Math.min(selection.startLine, selection.endLine)
+  const end = Math.max(selection.startLine, selection.endLine)
+  return start === end ? `line ${start}` : `lines ${start} through ${end}`
+}
+
 export function formatCommentNote(input: { path: string; selection?: FileSelection; comment: string }) {
-  const start = input.selection ? Math.min(input.selection.startLine, input.selection.endLine) : undefined
-  const end = input.selection ? Math.max(input.selection.startLine, input.selection.endLine) : undefined
-  const range =
-    start === undefined || end === undefined
-      ? "this file"
-      : start === end
-        ? `line ${start}`
-        : `lines ${start} through ${end}`
-  return `The user made the following comment regarding ${range} of ${input.path}: ${input.comment}`
+  return `The user made the following comment regarding ${lineRange(input.selection)} of ${input.path}: ${input.comment}`
+}
+
+/** The changed lines the user picked in the Changes view to have written again, for the agent only. */
+export function formatRedoNote(input: { path: string; selection?: FileSelection; diff: string }) {
+  // Longer than any run of backticks in the diff, so the code cannot end the block.
+  const fence = "`".repeat(Math.max(2, ...Array.from(input.diff.matchAll(/`+/g), (match) => match[0].length)) + 1)
+  return [
+    `The user asks you to redo this part of a change, at ${lineRange(input.selection)} of ${input.path}. Their message says what should be different; if it does not, ask them. Change only this part. This is the change as they saw it, removed lines first:`,
+    `${fence}diff`,
+    input.diff,
+    fence,
+  ].join("\n")
 }
 
 export function parseCommentNote(text: string) {

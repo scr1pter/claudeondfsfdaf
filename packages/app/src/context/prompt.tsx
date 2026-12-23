@@ -73,6 +73,8 @@ export type FileContextItem = {
   commentID?: string
   commentOrigin?: "review" | "file"
   preview?: string
+  /** The changed lines the user asks to have written again; the comment is then only their label. */
+  diff?: string
 }
 
 export type ContextItem = FileContextItem
@@ -141,7 +143,7 @@ function clonePrompt(prompt: Prompt): Prompt {
   return prompt.map(clonePart)
 }
 
-function contextItemKey(item: ContextItem) {
+export function contextItemKey(item: ContextItem) {
   if (item.type !== "file") return item.type
   const start = item.selection?.startLine
   const end = item.selection?.endLine
@@ -153,7 +155,7 @@ function contextItemKey(item: ContextItem) {
 
   const comment = item.comment?.trim()
   if (!comment) return key
-  const digest = checksum(comment) ?? comment
+  const digest = checksum(comment + (item.diff ?? "")) ?? comment
   return `${key}:c=${digest.slice(0, 8)}`
 }
 
