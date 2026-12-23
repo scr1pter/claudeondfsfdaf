@@ -42,6 +42,7 @@ import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { SignatureHeader } from "@/signature/header"
+import { TasksPane } from "@/signature/screens/tasks"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -2411,7 +2412,7 @@ export default function Page() {
             size={size}
           />
 
-          <BackgroundTasksPane />
+          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
           <BrowserActivity
             sessionID={params.id}
             parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
