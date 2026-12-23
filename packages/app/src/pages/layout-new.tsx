@@ -1092,13 +1092,13 @@ export default function NewLayout(props: ParentProps) {
     if (!draftID) return ""
     const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
     if (!draft || draft.type !== "draft") return ""
-    return draft.worktree || draft.directory
+    // The worktree can be "create" (one that is made with the first message) or "main": no folder, so the draft's own.
+    return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draft.directory
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const coveredSessionID = () =>
     onPlace()
-      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) ||
-        undefined
+      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
       : undefined
   const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
   // An agent's session names the session it works for in its address: that one runs in the repository, the agent's own
@@ -1264,8 +1264,7 @@ export default function NewLayout(props: ParentProps) {
     )
     return {
       projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
-      taskId:
-        routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
+      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
   createEffect(() => {
@@ -1372,9 +1371,7 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest(
-        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
-      ),
+      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -4468,8 +4465,7 @@ export default function NewLayout(props: ParentProps) {
     lastRepository: () => server.projects.last(),
     sessionDirectory: () => {
       if (coveredWorkspace()) return coveredWorkspace()?.isolatedPath
-      // A draft's worktree can be "create", for one that is made with the first message: no folder yet.
-      return [activeSessionDirectory(), coveredDirectory()].find((path): path is string => isUsableProjectPath(path))
+      return activeSessionDirectory() || coveredDirectory() || undefined
     },
     sessionDirectoryState: () => {
       const covered = coveredWorkspace()

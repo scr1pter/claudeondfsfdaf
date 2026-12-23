@@ -53,14 +53,16 @@ const isolated = `${repository}/isolated`
 async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail") {
   await page.addInitScript(
     ({ workspace, start }) => {
+      const read = async () => {
+        const mode = () => (window as { workspaces?: string }).workspaces ?? start
+        while (mode() === "hold") await new Promise((resolve) => setTimeout(resolve, 50))
+        if (mode() === "fail") throw new Error("The workspaces could not be read")
+        return structuredClone(workspace)
+      }
       const api = {
-        list: async () => {
-          const mode = () => (window as { workspaces?: string }).workspaces ?? start
-          while (mode() === "hold") await new Promise((resolve) => setTimeout(resolve, 50))
-          if (mode() === "fail") throw new Error("The workspaces could not be read")
-          return [structuredClone(workspace)]
-        },
-        refresh: async () => structuredClone(workspace),
+        list: async () => [await read()],
+        // The workspace's own view reads it by itself too.
+        refresh: read,
         stop: async () => structuredClone(workspace),
       }
       Object.defineProperty(window, "api", { configurable: true, value: { parallelWorkspaces: api } })
@@ -201,7 +203,8 @@ test("loading, then an empty folder", async ({ page }) => {
 
 test("with no repository the page asks for one", async ({ page }) => {
   const server = permissionsServer()
-  await open(page, server, { folder: false })
+  // By its address: Home opens a draft, and a draft has a folder.
+  await open(page, server, { folder: false, route: "/place/settings/permissions" })
   await expect(content(page)).toContainText("Open a repository to see its permissions.")
   await expect(content(page).getByRole("region")).toHaveCount(0)
   expect(server.listed).toEqual([])

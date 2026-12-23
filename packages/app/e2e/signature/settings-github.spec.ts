@@ -22,6 +22,8 @@ async function open(
     last?: string
     /** What Settings is opened from: a session's id, a draft that makes a worktree, an agent's session, or Home. */
     route?: string
+    /** The switch. Off opens nothing: today's Settings is a dialog. */
+    on?: boolean
   } = {},
 ) {
   const setup = scenario({ settings: input.settings ?? "github", github: input.step, working: input.working })
@@ -39,7 +41,7 @@ async function open(
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const server = JSON.parse(setup.storage!["vector.global.dat:server"]!)
   await seedSignature(page, {
-    on: true,
+    on: input.on ?? true,
     storage: {
       ...setup.storage,
       ...(input.last
@@ -73,6 +75,7 @@ async function open(
             : `/${base64Encode(projects[2]!.directory)}/session/${input.route}`,
   )
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  if (input.on === false) return
   await page.locator("[data-vxs-sidebar]").waitFor()
   await page.keyboard.press("F9")
   await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
@@ -203,6 +206,16 @@ test("a page that is not built opens today's dialog at its tab, and Playbooks ha
   await row("Playbooks").click()
   await expect(root(page).getByRole("heading", { level: 1 })).toHaveText("Subagents and subagent specialists")
   await expect(row("Playbooks")).toHaveAttribute("aria-current", "page")
+})
+
+test("flag off: today's dialog over such a draft acts on the draft's repository", async ({ page }) => {
+  await open(page, { step: "bind", route: "draft", last: projects[1]!.directory, on: false })
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await page.keyboard.press(`${mac ? "Meta" : "Control"}+Comma`)
+  await page.getByRole("dialog").getByRole("tab", { name: "GitHub" }).click()
+  await expect.poll(async () => (await folders(page)).length).toBeGreaterThan(0)
+  expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
 })
 
 test("with nothing open it is about the repository used last, not the first in the list", async ({ page }) => {
