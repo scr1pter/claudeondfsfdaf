@@ -21,8 +21,10 @@ afterAll(() => mock.restore())
 
 const SIGN_IN = { name: "linear", url: "https://auth.example.com/authorize?state=s1", state: "s1" }
 
-function ask(input: { on?: boolean; overlay?: boolean; active?: boolean } = {}) {
-  const shown: McpSignInProps[] = []
+function ask(
+  input: { on?: boolean; overlay?: boolean; active?: boolean; name?: string; shown?: McpSignInProps[] } = {},
+) {
+  const shown = input.shown ?? []
   const today: (() => void)[] = []
   createRoot((dispose) => {
     roots.push(dispose)
@@ -43,7 +45,7 @@ function ask(input: { on?: boolean; overlay?: boolean; active?: boolean } = {}) 
     push: (_element: unknown, onClose: () => void) => today.push(onClose),
   }
   const from = document.createElement("button")
-  return { shown, today, from, answer: askMcpSignIn(dialog as never, SIGN_IN, from) }
+  return { shown, today, from, answer: askMcpSignIn(dialog as never, { ...SIGN_IN, name: input.name ?? SIGN_IN.name }, from) }
 }
 
 test("the overlay gets the sign-in and what had the focus, and its code is the answer", async () => {
@@ -61,6 +63,25 @@ test("an overlay that goes away without a code ends the sign-in", async () => {
   const { shown, answer } = ask()
   shown[0].onCancel()
   expect(await answer).toBeUndefined()
+})
+
+test("another server's question waits for the one on the screen, and the same server's takes its place", async () => {
+  const shown: McpSignInProps[] = []
+  const names = () => shown.map((props) => props.name)
+  const first = ask({ shown })
+  const other = ask({ shown, name: "docs" })
+  const newer = ask({ shown })
+  expect(names()).toEqual(["linear", "linear"])
+  // The frame takes the older one away as it draws the newer one.
+  shown[0].onCancel()
+  expect(await first.answer).toBeUndefined()
+  expect(names()).toEqual(["linear", "linear"])
+  shown[1].onCode("abc")
+  expect(await newer.answer).toBe("abc")
+  await Bun.sleep(0)
+  expect(names()).toEqual(["linear", "linear", "docs"])
+  shown[2].onCode("def")
+  expect(await other.answer).toBe("def")
 })
 
 test.each([

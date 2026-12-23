@@ -63,6 +63,8 @@ export async function fixInSession(input: {
   client: Pick<ReturnType<typeof createConnectClient>, "get">
   signal: AbortSignal
   current: () => boolean
+  /** The session, or one of its subagents, waits for a permission or an answer: its message box takes nothing. */
+  waits: () => boolean
 }) {
   const sessionID = input.run.request.requester.sessionID
   if (!sessionID) throw new Error("These findings are no longer available in this conversation.")
@@ -97,9 +99,10 @@ export async function fixInSession(input: {
   // The message box comes once the session's saved draft is in it. It is asked once: a draft it holds is the person's,
   // and nothing may be sent after they have dealt with it.
   const ready = await until(() => !there() || !!document.querySelector('[data-component="prompt-input"]'), 3_000)
-  if (!there()) return
-  // A session that waits for an answer shows no box.
-  if (!ready) throw new Error("This conversation is waiting for you. Answer it first, then try the review action again.")
-  if (requestComposerPrompt({ text: prompt.text, send: true })) return
-  throw new Error("Keep or send your current draft, then try the review action again.")
+  if (!there() || (ready && requestComposerPrompt({ text: prompt.text, send: true }))) return
+  throw new Error(
+    !ready || input.waits()
+      ? "This conversation is waiting for you. Answer it first, then try the review action again."
+      : "Keep or send your current draft, then try the review action again.",
+  )
 }

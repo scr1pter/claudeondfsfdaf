@@ -9,13 +9,13 @@ import { seedSignature } from "./flag"
 
 async function open(
   page: Page,
-  input: { on?: boolean; other?: boolean; size?: { width: number; height: number } } = {},
+  input: { on?: boolean; query?: string; size?: { width: number; height: number } } = {},
 ) {
   const setup = scenario()
   await page.setViewportSize(input.size ?? { width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { on: input.on, storage: setup.storage })
-  await page.goto(`/e2e/fixtures/engine-stopped.html${input.other ? "?server=other" : ""}`)
+  await page.goto(`/e2e/fixtures/engine-stopped.html?${input.query ?? ""}`)
 }
 
 const launched = (page: Page) => page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -89,19 +89,14 @@ for (const size of [
   })
 
 test("an engine that stops during the launch takes the launch screen away", async ({ page }) => {
-  await open(page)
-  await expect
-    .poll(async () => {
-      await page.evaluate(() => (window as unknown as { engine?: { stop(): void } }).engine?.stop())
-      return notice(page).count()
-    })
-    .toBe(1)
+  await open(page, { query: "stop=now" })
   await launched(page)
   await expect(notice(page).getByRole("button", { name: "Restart" })).toBeInViewport({ ratio: 1 })
+  await expect(sidebar(page)).toHaveCount(0)
 })
 
 test("with another computer's server active the app stays", async ({ page }) => {
-  await open(page, { other: true })
+  await open(page, { query: "server=other" })
   await launched(page)
   await expect(sidebar(page)).toBeVisible()
   await stop(page)

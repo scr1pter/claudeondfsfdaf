@@ -15,6 +15,7 @@ import {
   on,
   onCleanup,
   Suspense,
+  untrack,
   type Accessor,
   type ParentProps,
 } from "solid-js"
@@ -46,7 +47,7 @@ import { pluginServerName, usePlugins } from "@/components/plugins/use-plugins"
 import { desktopOwns } from "@/pages/layout-computer-notify"
 import { showToast } from "@/utils/toast"
 import {
-  refusal,
+  underPolicy,
   type AutoReviewSource,
   type CloudSource,
   type HandsSource,
@@ -159,11 +160,20 @@ export function useRepositoryTools() {
       })
       .finally(() => asked[name] === now && setAsked(name, undefined))
   }
-  // The engine's config is not read again after an add, so what was added here says itself what kind it is.
-  const [added, setAdded] = createStore<Record<string, McpSource["type"]>>({})
+  // The engine ends a sign-in whose server is removed: that is no failure to tell the person about.
   createEffect(() => {
-    for (const add of [servers.add, plugins.add])
-      if (add.isSuccess && add.variables) setAdded(add.variables.name, add.variables.config.type)
+    for (const remove of [servers.remove, plugins.remove])
+      if (remove.isPending && remove.variables) setAsked(remove.variables, undefined)
+  })
+  // The engine's config is not read again after an add, so what was added here says itself what kind it is. An add that
+  // failed may have changed nothing: a server the config knows stays what it was.
+  const [added, setAdded] = createStore<Record<string, Pick<McpSource, "type" | "url">>>({})
+  createEffect(() => {
+    for (const add of [servers.add, plugins.add]) {
+      const input = add.isSuccess ? add.variables : undefined
+      if (!input || (add.data?.status === "failed" && untrack(() => sync().data.config.mcp?.[input.name]))) continue
+      setAdded(input.name, { type: input.config.type, url: "url" in input.config ? input.config.url : undefined })
+    }
   })
   // In the order the repository's config lists them, which is the order they were added in.
   const mcp = createMemo(() =>
@@ -179,8 +189,8 @@ export function useRepositoryTools() {
           name: item.name,
           status: item.status,
           error: servers.error(item.name),
-          type: added[item.name] ?? (config && "type" in config ? config.type : undefined),
-          url: config && "url" in config ? config.url : undefined,
+          type: added[item.name]?.type ?? (config && "type" in config ? config.type : undefined),
+          url: added[item.name] ? added[item.name]?.url : config && "url" in config ? config.url : undefined,
           signingIn: item.status === "needs_auth" && asked[item.name] !== undefined,
           // Cards that share one server (Microsoft 365) are one tool here, by the name of their group.
           plugin: plugin && {
@@ -254,7 +264,7 @@ export function useRepositoryTools() {
     (input) =>
       input.computer
         .request({ kind: "jobs" })
-        .then((answer) => (answer.ok ? decodeJobs(answer.body)?.jobs : undefined)),
+        .then((answer) => (answer.ok ? decodeJobs(answer.body)?.jobs : Promise.reject(new Error("No answer")))),
     // Asked again whenever the shared status changes: a job starts and ends with a session.
     () => hosted()?.status(),
   )
@@ -463,7 +473,13 @@ export function useToolSources(input: {
   })
 
   const hands = useHands((key) => language.t(key))
-  const status = () => local()?.status()
+  // Kept when asking again fails: the list would say that everything may run.
+  const kept = createMemo((before: { server: string; status: LocalStatusValue } | undefined) => {
+    const status = local()?.status()
+    if (status) return { server: server.key, status }
+    return before?.server === server.key ? before : undefined
+  })
+  const status = () => kept()?.status
   const restricted = createMemo(() => {
     const value = status()
     if (!value?.policy.enabled) return
@@ -520,7 +536,7 @@ export function useToolSources(input: {
       hands: sample.hands ?? (desktopOwns(platform.computer, serverSDK().scope) ? hands() : undefined),
       cloud: input.repository?.cloud(),
       autoReview: autoReview(),
-      mcp: (input.repository?.mcp() ?? []).map((item) => ({ ...item, refused: refusal(status()?.policy, item) })),
+      mcp: (input.repository?.mcp() ?? []).map((item) => underPolicy(status()?.policy, item)),
       workflows: input.repository?.workflows() ?? [],
       skills: input.repository?.skills(),
     }),

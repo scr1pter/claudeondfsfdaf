@@ -245,8 +245,7 @@ for (const [name, leave] of Object.entries(ways))
     await field(page).fill(ENDED)
     await leave(page)
     await expect(ask(page)).toHaveCount(0)
-    // The sign-in has ended: its button works again and has the focus, over the screen it was asked from.
-    await expect(authorize(page)).toBeEnabled()
+    // The sign-in has ended: its button has the focus again, over the screen it was asked from.
     await expect(authorize(page)).toBeFocused()
     await expect(page).toHaveURL(/\/place\/connections$/)
     expect(app.callbacks()).toEqual([])
@@ -282,7 +281,7 @@ test("over the Plugins dialog, only the question closes", async ({ page }) => {
   expect(app.callbacks()).toEqual([])
 })
 
-test("a second sign-in takes the place of the first, which ends as cancelled", async ({ page }) => {
+test("a second sign-in waits for the first, and each gets its own address", async ({ page }) => {
   const app = await open(page)
   const engine = Promise.withResolvers<void>()
   app.held.until = engine.promise
@@ -291,17 +290,62 @@ test("a second sign-in takes the place of the first, which ends as cancelled", a
   const plugins = page.getByRole("dialog", { name: "Plugins", exact: true })
   await plugins.getByRole("button", { name: "Authorize Error monitor" }).click()
   await expect.poll(() => app.calls.map((call) => call.path)).toEqual(["/mcp/docs/auth", "/mcp/errors/auth"])
-  await expect(page.locator('[data-tool="mcp:docs"] [data-action="authorize"]')).toBeDisabled()
+  await expect(page.locator('[data-tool="mcp:docs"]')).toContainText("Finish signing in in your browser")
   engine.resolve()
-  await expect(ask(page, "errors")).toBeVisible()
-  await expect(ask(page)).toHaveCount(0)
+  await expect(ask(page)).toBeVisible()
+  await field(page).fill(ENDED)
+  // Both have been answered by now: the other question has not taken this one's place.
+  await expect.poll(app.opened).toHaveLength(2)
+  await expect(ask(page, "errors")).toHaveCount(0)
+  await expect(field(page)).toHaveValue(ENDED)
+  await finish(page).click()
   await expect(ask(page, "errors").getByRole("textbox")).toBeFocused()
-  await expect(page.locator('[data-tool="mcp:docs"] [data-action="authorize"]')).toBeEnabled()
+  await expect(ask(page, "errors").getByRole("textbox")).toHaveValue("")
+  await expect(ask(page)).toHaveCount(0)
   await ask(page, "errors").getByRole("textbox").fill(ENDED)
   await ask(page, "errors").getByRole("button", { name: "Finish sign-in" }).click()
   await expect(ask(page, "errors")).toHaveCount(0)
   await expect(plugins).toBeVisible()
-  expect(app.callbacks()).toEqual([{ path: "/mcp/errors/auth/callback", body: { code: CODE } }])
+  await expect
+    .poll(app.callbacks)
+    .toEqual([
+      { path: "/mcp/docs/auth/callback", body: { code: CODE } },
+      { path: "/mcp/errors/auth/callback", body: { code: CODE } },
+    ])
+})
+
+test("asked late over another page, it gives the focus back to what was written there", async ({ page }) => {
+  const app = await open(page)
+  const engine = Promise.withResolvers<void>()
+  app.held.until = engine.promise
+  await authorize(page).click()
+  await expect.poll(() => app.calls.length).toBe(1)
+  await page.keyboard.press("Meta+N")
+  const box = page.locator('[data-component="prompt-input"]')
+  await box.click()
+  await page.keyboard.type("half written")
+  engine.resolve()
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(ask(page)).toHaveCount(0)
+  await expect(box).toBeFocused()
+  await expect(box).toHaveText("half written")
+})
+
+test("the app's shortcuts wait while it asks", async ({ page }) => {
+  await open(page)
+  await authorize(page).click()
+  await expect(field(page)).toBeFocused()
+  const before = page.url()
+  for (const keys of ["Meta+N", "Meta+BracketLeft", "Meta+Comma"]) await page.keyboard.press(keys)
+  await page.keyboard.type("x")
+  await expect(field(page)).toHaveValue("x")
+  await page.keyboard.press("Escape")
+  await expect(ask(page)).toHaveCount(0)
+  expect(page.url()).toBe(before)
+  // They work again now.
+  await page.keyboard.press("Meta+N")
+  await expect(page).not.toHaveURL(before)
 })
 
 test("with the switch off it is today's dialog", async ({ page }) => {

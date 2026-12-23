@@ -5,8 +5,11 @@ import { Dialog } from "@vectordevai/ui/dialog"
 import { TextField } from "@vectordevai/ui/text-field"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
-import { openDoor } from "@/signature/frame/doors"
+import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { useMcpSignIn } from "./use-mcp-sign-in"
+
+/** The redesign's question on the screen. It shows one at a time, where today's dialogs lie on top of each other. */
+const shown: { name?: string; answer?: Promise<unknown> } = {}
 
 /**
  * Asks for the address a sign-in on this computer ended on, for an engine on another computer (`signInMcp`). Resolves
@@ -18,9 +21,11 @@ export function askMcpSignIn(
   input: { name: string; url: string; state: string },
   from: Element | null = null,
 ): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    const answer: { code?: string } = {}
-    const today = () =>
+  // Today's dialogs are drawn over the redesign's and take Escape first, so a sign-in asked for while one is open goes
+  // on top of it.
+  if (dialog.active || !hasDoor("mcp-sign-in"))
+    return new Promise((resolve) => {
+      const answer: { code?: string } = {}
       void dialog.push(
         () => {
           // A dialog shown over the stack disposes this one without its onClose; the sign-in then ends as cancelled.
@@ -36,14 +41,22 @@ export function askMcpSignIn(
         },
         () => resolve(answer.code),
       )
-    // Today's dialogs are drawn over the redesign's and take Escape first, so a sign-in asked for while one is open
-    // goes on top of it.
-    if (dialog.active) {
-      today()
-      return
-    }
-    openDoor("mcp-sign-in", { ...input, from, onCode: resolve, onCancel: () => resolve(undefined) }, today)
-  })
+    })
+  const show = () => {
+    const answer = new Promise<string | undefined>((resolve) =>
+      openDoor("mcp-sign-in", { ...input, from, onCode: resolve, onCancel: () => resolve(undefined) }),
+    )
+    Object.assign(shown, { name: input.name, answer })
+    void answer.then(() => {
+      if (shown.answer === answer) shown.answer = undefined
+    })
+    return answer
+  }
+  // Another server's question waits until this one is answered or closed: in its place it would take what was pasted
+  // with it. The same server asked again is the newer sign-in, and takes the place of the older one.
+  const next = (): Promise<string | undefined> =>
+    shown.answer && shown.name !== input.name ? shown.answer.then(next) : show()
+  return next()
 }
 
 export function DialogMcpSignIn(props: { name: string; url: string; state: string; onCode: (code: string) => void }) {
