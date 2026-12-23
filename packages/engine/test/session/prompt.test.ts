@@ -1737,6 +1737,47 @@ computerPrompts.instance(
   30_000,
 )
 
+const asked = "The user asked for this to be done on their computer"
+
+computerPrompts.instance(
+  "a computer mention tells the model the person asked, to look at the screen first, and that nothing is allowed yet",
+  () =>
+    withComputer(
+      Effect.gen(function* () {
+        const body = yield* firstRequestBody({ computerMention: true, captureComputer: true })
+        expect(body).toContain(asked)
+        expect(body).toContain("Start by looking at the screen")
+        expect(body).toContain("This is not permission")
+        expect(body).toContain("asks as before")
+      }),
+    ),
+  30_000,
+)
+
+computerPrompts.instance(
+  "a message without the computer mention gets no computer instruction",
+  () =>
+    withComputer(
+      Effect.gen(function* () {
+        const body = yield* firstRequestBody({ captureComputer: true })
+        expect(body).not.toContain(asked)
+      }),
+    ),
+  30_000,
+)
+
+computerPrompts.instance(
+  "a computer mention that cannot be served never says to use the computer",
+  () =>
+    withComputer(
+      Effect.gen(function* () {
+        const body = yield* firstRequestBody({ guest: true, computerMention: true, captureComputer: true })
+        expect(body).not.toContain(asked)
+      }),
+    ),
+  30_000,
+)
+
 it.instance(
   "a computer mention without the desktop bridge gives the desktop explanation",
   () =>
