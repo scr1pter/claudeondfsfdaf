@@ -1,6 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Effect, Exit } from "effect"
 import { Agent } from "../../src/agent/agent"
 import { Config } from "@/config/config"
@@ -435,11 +438,14 @@ const run = (
   params: Tool.InferParameters<typeof BrowserTool>,
   extra?: Tool.Context["extra"],
   guests?: FreeModelGuests.Interface,
+  policy?: Partial<Pick<Tool.Context, "deniedResources" | "denyRules" | "parentID">>,
 ) =>
   Effect.gen(function* () {
     asked.length = 0
     const from = bridge.calls().length
-    const browser = yield* guests ? BrowserTool.pipe(Effect.provideService(FreeModelGuests.Service, guests)) : BrowserTool
+    const browser = yield* guests
+      ? BrowserTool.pipe(Effect.provideService(FreeModelGuests.Service, guests))
+      : BrowserTool
     const tool = yield* browser.init()
     const result = yield* tool.execute(params, {
       sessionID: SessionID.make("ses_browser"),
@@ -453,12 +459,86 @@ const run = (
         Effect.sync(() => {
           asked.push(input)
         }),
+      ...policy,
     })
     const sent = FakeBridge.sent(bridge, from)
     return { result, sent, commands: sent.map((body) => body.command), asked: asked.map((item) => item.permission) }
   })
 
 describe("browser tool", () => {
+  const ruled = (
+    denied: readonly string[],
+    refusals: readonly string[] = ["https://docs.example.com"],
+  ): Pick<Tool.Context, "deniedResources" | "denyRules"> => ({
+    denyRules: (permission) =>
+      Effect.succeed(refusals.map((pattern) => ({ permission, pattern, action: "deny" as const }))),
+    deniedResources: (req) =>
+      Effect.succeed(req.patterns.filter((pattern) => denied.includes(`${req.permission} ${pattern}`))),
+  })
+
+  const readOnly = {
+    browser_external: { "https://docs.example.com": "allow" },
+    browser_interact: { "https://docs.example.com": "deny" },
+    "browser:read": { "https://docs.example.com": "allow" },
+  } as const
+
+  it.instance("a read-only site is read without asking to act on it, only on the person's own global rule", () =>
+    Effect.gen(function* () {
+      bridge.answer(showing("https://docs.example.com/page"))
+      const own = (permission: Record<string, unknown>) =>
+        Config.Service.pipe(
+          Effect.map((config) =>
+            Config.Service.of({
+              ...config,
+              getGlobal: () => Effect.succeed({ permission } as ConfigV1.Info),
+            }),
+          ),
+        )
+      const read = (permission: Record<string, unknown>, denied: readonly string[] = []) =>
+        own(permission).pipe(
+          Effect.flatMap((config) =>
+            run({ action: "read" }, undefined, undefined, ruled(denied)).pipe(
+              Effect.provideService(Config.Service, config),
+            ),
+          ),
+        )
+      expect((yield* read(readOnly, ["browser_interact https://docs.example.com"])).asked).toEqual([])
+      // Without the person's own rule, their refusal to act, or their leave to open, it is asked about as before.
+      const { "browser:read": _, ...without } = readOnly
+      expect((yield* read(without)).asked).toEqual(["browser_interact"])
+      expect((yield* read({ "browser:read": "allow" })).asked).toEqual(["browser_interact"])
+      expect((yield* read({ ...readOnly, browser_external: "ask" })).asked).toEqual(["browser_interact"])
+      expect((yield* read(readOnly, ["browser_external https://docs.example.com"])).asked).toEqual(["browser_interact"])
+      // Where the refusal is no longer in effect (a company's "ask" replaced it), its question stays.
+      const asks = yield* run({ action: "read" }, undefined, undefined, ruled([], [])).pipe(
+        Effect.provideService(Config.Service, yield* own(readOnly)),
+      )
+      expect(asks.asked).toEqual(["browser_interact"])
+      // A refusal that is not the person's own (a company's "*", say) covers reading too.
+      const other = yield* run({ action: "read" }, undefined, undefined, ruled([], ["*"])).pipe(
+        Effect.provideService(Config.Service, yield* own(readOnly)),
+      )
+      expect(other.asked).toEqual(["browser_interact"])
+    }),
+  )
+
+  it.instance(
+    "under Vector Local a blocked site is refused on its own name before the whole address is asked about",
+    () =>
+      Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => Egress.configure({ ...LocalPolicy.resolve({ global: { enabled: true } }), web: "ask" })),
+          () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+        )
+        bridge.answer(showing("https://blocked.example.com/x?q=1"))
+        yield* run({ action: "open_url", url: "https://blocked.example.com/x?q=1" }, undefined, undefined, {
+          ...ruled(["browser_external https://blocked.example.com"]),
+          parentID: SessionID.make("ses_parent"),
+        })
+        expect(asked[0]).toMatchObject({ permission: "browser_external", patterns: ["https://blocked.example.com"] })
+      }),
+  )
+
   it.instance(
     "with a ref and a selector, the ref is inspected, judged and clicked, and the selector never sent (B14)",
     () =>
@@ -792,9 +872,12 @@ describe("browser tool", () => {
           { action: "open_url", url: "example.com/login" },
         ] as const) {
           const refused = yield* run(params)
-          expect({ url: params.url, output: refused.result.output, sent: refused.sent, asked: refused.asked }).toEqual(
-            { url: params.url, output: NOT_WEB, sent: [], asked: [] },
-          )
+          expect({ url: params.url, output: refused.result.output, sent: refused.sent, asked: refused.asked }).toEqual({
+            url: params.url,
+            output: NOT_WEB,
+            sent: [],
+            asked: [],
+          })
           expect(refused.result.title).toBe("Not done")
         }
         // A full https address still asks for its origin and opens.

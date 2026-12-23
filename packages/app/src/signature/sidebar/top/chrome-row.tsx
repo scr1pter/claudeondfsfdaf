@@ -5,6 +5,7 @@ import { useLocation } from "@solidjs/router"
 import { createEffect, untrack } from "solid-js"
 import { useTabs } from "@/context/tabs"
 import { useFrameContext } from "../../frame/frame-context"
+import { handFocus, SIDEBAR_TOGGLE } from "../../frame/hand-focus"
 import { AgentGlyph, BackGlyph, EditorGlyph, ForwardGlyph, HideSidebarGlyph } from "../glyphs"
 import { shortcut } from "../keys"
 import { canBack, canForward, followHistory, historyBack, historyForward } from "./history"
@@ -27,7 +28,7 @@ export function SidebarChromeRow() {
         size={28}
         label={ctx.t("vxs.frame.sidebar.hide")}
         title={`${ctx.t("vxs.frame.sidebar.hide")}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
-        onClick={() => ctx.sidebar.toggle()}
+        onClick={() => handFocus(ctx.sidebar.toggle, SIDEBAR_TOGGLE)}
       >
         <HideSidebarGlyph />
       </VxsIconButton>

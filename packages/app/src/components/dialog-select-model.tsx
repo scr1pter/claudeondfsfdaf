@@ -28,11 +28,12 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { Dialog as DialogV2, DialogBody, DialogTitle } from "@vectordevai/ui/v2/dialog-v2"
 import { useLanguage } from "@/context/language"
 import { decode64 } from "@/utils/base64"
-import { offInLocalProviders, type OffModel } from "@/features/local/local-model"
-import { pickerGroupLabel, pickerRows, type PickerRow } from "@/components/settings-v2/zdr-model"
-import { DialogZdrAgreement } from "@/features/zdr/attest-dialog"
-import { useZdrStatus } from "@/features/zdr/use-zdr"
+import type { OffModel } from "@/features/local/local-model"
+import { pickerGroupLabel, type PickerRow } from "@/components/settings-v2/zdr-model"
 import { useCodiumPurchase } from "@/components/codium-purchase"
+import { SignatureModelDialog, SignatureModelPicker } from "@/signature/composer/model-picker/picker"
+import { useSignature } from "@/signature/flag"
+import { createPointerGuard, useNotZdr, useOffInLocal } from "./model-picker-parts"
 import { createPickerCurrent } from "./model-picker-state"
 import {
   brandProviderName,
@@ -142,20 +143,6 @@ function createModelSections(input: {
   // Another picker may have opened or closed sections since this one last showed.
   const reload = () => setOpenSections(readOpenSections())
   return { current, currentRow, sections, views, navigation, toggle, reload }
-}
-
-/** Pointer highlight that follows real movement only. Rows render under a resting
-    pointer (when the picker opens, on every keystroke, while the arrow keys scroll the
-    list), and the browser then reports the pointer again at the same spot. Acting on
-    that would steal the keyboard highlight. */
-function createPointerGuard() {
-  let last: string | undefined
-  return (event: MouseEvent) => {
-    const at = `${event.clientX},${event.clientY}`
-    const moved = last !== undefined && last !== at
-    last = at
-    return moved
-  }
 }
 
 /** Vector's own models (Free models inside of Vector, Vector Codium) carry Vector's chip, drawn in the text colour like
@@ -285,20 +272,6 @@ function PickerSearch(props: {
   )
 }
 
-/** What Vector Local keeps out of the picker, from the provider list the picker reads, so nothing leaves it silently. */
-function useOffInLocal(directory?: () => string | undefined) {
-  const serverSync = useServerSync()
-  return createMemo(() => {
-    const dir = directory?.()
-    const child = dir ? serverSync().child(dir)[0] : undefined
-    const catalog = child?.provider_ready ? child.provider : serverSync().data.provider
-    return offInLocalProviders(catalog.unavailable).map((item) => ({
-      ...item,
-      name: brandProviderName(item.id, catalog.all.get(item.id)?.name),
-    }))
-  })
-}
-
 /** The collapsed "Off in Vector Local" group under the models: each provider Vector Local keeps off, and why. */
 function OffInLocalGroup(props: { items: readonly (OffModel & { name: string })[] }) {
   const [open, setOpen] = createSignal(false)
@@ -332,32 +305,6 @@ function OffInLocalGroup(props: { items: readonly (OffModel & { name: string })[
       </div>
     </Show>
   )
-}
-
-/** The models zero data retention keeps out of the picker while it is on, each with why; none of them can be picked. */
-function useNotZdr(directory?: () => string | undefined) {
-  const reader = useZdrStatus({ directory })
-  const serverSync = useServerSync()
-  const dialog = useDialog()
-  return {
-    rows: createMemo(() => pickerRows(reader.status())),
-    /** "Needs your agreement" rows open the agreement dialog for their provider. */
-    agreement: (row: PickerRow, before?: () => void) => {
-      const client = reader.client()
-      if (!client) return
-      before?.()
-      const name = brandProviderName(row.providerID, serverSync().data.provider.all.get(row.providerID)?.name)
-      void dialog.show(() => (
-        <DialogZdrAgreement
-          providerID={row.providerID}
-          name={name}
-          {...(row.host ? { host: row.host } : {})}
-          client={client}
-          onDone={reader.set}
-        />
-      ))
-    },
-  }
 }
 
 /** The collapsed "Not zero data retention (n)" group under the models, as the "Off in Vector Local" group is built. */
@@ -429,7 +376,7 @@ function PickerEmpty(props: { term: string }) {
 
 type ModelSelectorTriggerProps = Omit<ComponentProps<typeof Kobalte.Trigger>, "as" | "ref">
 
-export function ModelSelectorPopoverV2(props: {
+type ModelSelectorPopoverProps = {
   provider?: string
   model?: ModelSelectorModelState
   children?: JSX.Element
@@ -447,7 +394,20 @@ export function ModelSelectorPopoverV2(props: {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   placement?: ComponentProps<typeof MenuV2>["placement"]
-}) {
+}
+
+/** The model picker as a popover, for every model chip and field. With the Signature shell on it is that shell's own
+    picker (signature/composer/model-picker), over the same model state. */
+export function ModelSelectorPopoverV2(props: ModelSelectorPopoverProps) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<ModelSelectorPopover {...props} />}>
+      <SignatureModelPicker {...props} />
+    </Show>
+  )
+}
+
+function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
   const model = props.model ?? useLocal().model
   const serverSync = useServerSync()
   const language = useLanguage()
@@ -714,6 +674,15 @@ export function ModelSelectorPopoverV2(props: {
     composer's model button and mod+' open it through the model.choose command. Same
     sections, rows and keyboard order as the popover. */
 export const DialogSelectModelV2: Component<{ provider?: string; model?: ModelState }> = (props) => {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<DialogSelectModel {...props} />}>
+      <SignatureModelDialog {...props} />
+    </Show>
+  )
+}
+
+const DialogSelectModel: Component<{ provider?: string; model?: ModelState }> = (props) => {
   const local = useLocal()
   const model = props.model ?? local.model
   const serverSync = useServerSync()
