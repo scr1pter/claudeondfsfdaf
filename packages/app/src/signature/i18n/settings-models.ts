@@ -2,8 +2,7 @@
 // check found and what a company lock says come from today's features/local/local-model.ts.
 export const settingsModels = {
   "vxs.settings.models.title": "Models",
-  "vxs.settings.models.subtitle":
-    "Choose which models show up in the model picker, and which model does each job.",
+  "vxs.settings.models.subtitle": "Choose which models show up in the model picker, and which model does each job.",
   "vxs.settings.models.search": "Search models",
   "vxs.settings.models.search.clear": "Clear model search",
   "vxs.settings.models.search.clear.title": "Clear search",
@@ -47,15 +46,12 @@ export const settingsModels = {
     "Your providers' models run on servers outside your company, and Vector Local refuses them while it is on. Your keys stay saved in Providers & keys. Change it in Vector Local.",
 
   "vxs.settings.models.local": "Local models",
-  "vxs.settings.models.local.text":
-    "Models on servers you or your company host. Servers are added in Vector Local.",
+  "vxs.settings.models.local.text": "Models on servers you or your company host. Servers are added in Vector Local.",
   "vxs.settings.models.local.open": "Vector Local",
   "vxs.settings.models.local.none": "No model server has been added.",
   "vxs.settings.models.local.computer": "This computer",
   "vxs.settings.models.local.computer.search": "this computer",
-  "vxs.settings.models.local.checking": "Checking…",
   "vxs.settings.models.local.reachable": "Reachable",
-  "vxs.settings.models.local.unreachable": "Not reachable",
   "vxs.settings.models.local.one": "1 model",
   "vxs.settings.models.local.many": "{{count}} models",
   "vxs.settings.models.local.context": "{{context}} context",
@@ -85,11 +81,19 @@ export const settingsModels = {
   "vxs.settings.models.jobs.anyway.title":
     "Run the check again and load the model even if it may not fit in free memory",
   "vxs.settings.models.jobs.error": "Vector could not save the role: {{error}}",
+  "vxs.settings.models.jobs.reading": "Reading…",
+  "vxs.settings.models.jobs.unread": "Not read",
+  "vxs.settings.models.jobs.readError": "Vector could not read which model does each job.",
+  "vxs.settings.models.jobs.readError.kept":
+    "Vector could not read the jobs' models again. These are the ones it read last.",
+  "vxs.settings.models.jobs.retry": "Try again",
+  "vxs.settings.models.jobs.guest": "The model for each job is visible to the owner of this Vector.",
   "vxs.settings.models.jobs.loosen": "This change would loosen Vector Local.",
 
   // Where a job's requests go, in the picker's foot and on the Vectorscope row.
   "vxs.settings.models.to.provider": "{{name}}, a model provider you configured",
   "vxs.settings.models.to.server": "your model server {{name}}",
+  "vxs.settings.models.to.remote": "your model server on {{name}}",
   "vxs.settings.models.to.computer": "this computer",
   "vxs.settings.models.where.network": "your network",
   "vxs.settings.models.where.local": "local",
@@ -110,6 +114,10 @@ export const settingsModels = {
   "vxs.settings.models.review.tip": "Vectorscope sends the diff to {{to}}",
   "vxs.settings.models.review.same": "wherever the session's model runs",
   "vxs.settings.models.review.none": "Sends no code",
+  "vxs.settings.models.review.scope": "for pull request reviews and vector review",
+  "vxs.settings.models.review.service": "Reviews VectorScope runs itself use {{model}}.",
+  "vxs.settings.models.review.service.default": "Reviews VectorScope runs itself use Vector's default model.",
+  "vxs.settings.models.review.unread": "Vector could not read this repository's .vector/review.json.",
   "vxs.settings.models.review.triage": "Triage model: {{model}}",
   "vxs.settings.models.review.triage.none": "none",
   "vxs.settings.models.review.triage.in": "set in",

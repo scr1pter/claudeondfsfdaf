@@ -21,10 +21,25 @@ export type ModelsOptions = {
   /** Only the models the board's job menu lists are in the picker (that board state shows no provider card). */
   menu?: boolean
   bars?: boolean
+  /**
+   * With `local`: also list the models of every refused provider, as the board draws them. The engine does not: it
+   * lists only those of providers in its public catalog. For the gate alone, to compare the drawing.
+   */
+  refusedModels?: boolean
+  /** The model saved for the Vectorscope job (agent.review.model). Default: Codium Auto, as on the board. */
+  reviewer?: string
+  /** VectorScope's own reviews are on, with this model or none. */
+  scope?: { model?: string }
+  /** The page gets `window.failConfig(true)`: from then on the global config cannot be read. */
+  failConfig?: boolean
+  /** The status the Vector Local routes answer an invited guest with. */
+  guest?: boolean
+  /** The model servers' answer to being read: found (default), or not. */
+  probe?: "none"
   /** The models each server answers a check with. Default: it works. */
   check?: "works" | "ask" | "error"
-  /** The repository's own .vector/review.json. */
-  review?: Record<string, unknown>
+  /** The repository's own .vector/review.json, or a read that fails. Default: there is no file. */
+  review?: Record<string, unknown> | "error"
   /** A company lock on the jobs' models. */
   locked?: boolean
 }
@@ -65,7 +80,13 @@ const provider = (id: string, name: string, source: string, models: { id: string
   models: Object.fromEntries(
     models.map((model) => [
       model.id,
-      { limit: { context: 200_000, output: 8_000 }, cost: { input: 0, output: 0 }, variants: {}, ...model, providerID: id },
+      {
+        limit: { context: 200_000, output: 8_000 },
+        cost: { input: 0, output: 0 },
+        variants: {},
+        ...model,
+        providerID: id,
+      },
     ]),
   ),
 })
@@ -76,13 +97,15 @@ const server = (id: string, context: number, toolcall = true) => ({
   capabilities: { toolcall, output: { text: toolcall } },
 })
 const gpu = [server("coder-large", 128_000), server("coder-medium", 64_000), server("embed-small", 8_000, false)]
-const here = [server("coder-small", 32_000)]
+/** Its id and its provider's name are not what the card shows, so a search can be tried on each. */
+const here = [{ ...server("coder-small", 32_000), id: "cs-32" }]
 const servers: Record<string, { class: string; models: { id: string }[] }> = {
   [GPU]: { class: "your-network", models: gpu },
   [HERE]: { class: "this-computer", models: here },
 }
 
-function providers(local: boolean) {
+/** As the engine answers GET /provider (engine handlers/provider.ts). */
+function providers(local: boolean, drawn: boolean) {
   const cloud = [
     provider("vector-plan", "Vector Codium", "api", [
       { id: AUTO, name: "Codium Auto" },
@@ -92,16 +115,39 @@ function providers(local: boolean) {
         ...(model.plan === "vector-200" ? { codium: { locked: { plan: model.plan, name: "Ultra" } } } : {}),
       })),
     ]),
-    provider("your-api-key", "Your API key", "api", key.map(({ id, name }) => ({ id, name }))),
-    provider("custom-provider", "Custom provider", "custom", custom.map(({ id, name }) => ({ id, name }))),
+    provider(
+      "your-api-key",
+      "Your API key",
+      "api",
+      key.map(({ id, name }) => ({ id, name })),
+    ),
+    provider(
+      "custom-provider",
+      "Custom provider",
+      "custom",
+      custom.map(({ id, name }) => ({ id, name })),
+    ),
   ]
-  const hosted = [provider("gpu-box", "gpu-box", "config", gpu), provider("this-computer", "This computer", "config", here)]
+  const hosted = [
+    provider("gpu-box", "Rack models", "config", gpu),
+    provider("this-computer", "Desk models", "config", here),
+  ]
+  // While Vector Local is on, a refused provider keeps only its public catalog entry, which has source "custom"; Codium
+  // and one a person set up are not in that catalog.
+  const listed =
+    !local || drawn
+      ? cloud
+      : cloud.filter((item) => item.id === "your-api-key").map((item) => ({ ...item, source: "custom" }))
   return {
-    all: [...cloud, ...hosted],
+    all: [...listed, ...hosted],
     connected: [...(local ? [] : cloud), ...hosted].map((item) => item.id),
     default: { "vector-plan": AUTO },
     unavailable: local
-      ? cloud.map((item) => ({ id: item.id, reason: "off-in-local", message: `${item.name}: off in Vector Local.` }))
+      ? cloud.map((item) => ({
+          id: item.id,
+          reason: "off-in-local",
+          message: `${item.id}: off in Vector Local. ${WHY}`,
+        }))
       : [],
     hosted: [
       ...gpu.map((model) => ({ providerID: "gpu-box", modelID: model.id, origin: GPU, local: true })),
@@ -109,6 +155,8 @@ function providers(local: boolean) {
     ],
   }
 }
+
+const WHY = "Its models run on servers outside your company."
 
 const policy = (options: ModelsOptions) => ({
   enabled: options.local === true,
@@ -131,7 +179,9 @@ const localSession =
   (messages: Messages): Messages =>
   (...args) =>
     JSON.parse(
-      JSON.stringify(messages(...args)).replaceAll("vector-plan", "gpu-box").replaceAll(AUTO, "coder-large"),
+      JSON.stringify(messages(...args))
+        .replaceAll("vector-plan", "gpu-box")
+        .replaceAll(AUTO, "coder-large"),
     ) as ReturnType<Messages>
 
 const CHECKS = {
@@ -173,18 +223,25 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
-      provider: providers(options.local === true),
+      provider: providers(options.local === true, options.refusedModels === true),
       // With Vector Local on, the open session last ran on a model it allows, or the app would say it chose another.
       ...(options.local ? { pageMessages: localSession(inner.mock.pageMessages) } : {}),
-      globalConfig: { agent: { review: { model: `vector-plan/${AUTO}` } } },
-      ...(options.review
+      globalConfig: {
+        provider: { "custom-provider": { name: "Custom provider", npm: "@ai-sdk/openai-compatible" } },
+        agent: {
+          review: { model: options.reviewer ?? `vector-plan/${AUTO}` },
+          ...(options.scope?.model ? { vectorscope: { model: options.scope.model } } : {}),
+        },
+        ...(options.scope ? { experimental: { vectorscope: true } } : {}),
+      },
+      ...(options.review && options.review !== "error"
         ? {
             fileContent: (path: string) =>
               path === ".vector/review.json"
                 ? { type: "text", content: JSON.stringify(options.review) }
                 : { type: "text", content: "" },
           }
-        : {}),
+        : { fileContent: () => ({ type: "text", content: "" }) }),
     },
     storage: {
       ...inner.storage,
@@ -206,20 +263,22 @@ export default function scenario(options: Options = {}): Scenario {
       const asked = (route: Route) =>
         ["GET", "POST"].includes(route.request().method()) && ["fetch", "xhr"].includes(route.request().resourceType())
       await page.route(/\/local(?:\?|$)/, (route) =>
-        asked(route)
-          ? answer(route, {
-              policy: policy(options),
-              locked: options.locked ? ["model", "agent"] : [],
-              log: { directory: `${directory}/log`, retain_days: 14 },
-              agent: false,
-              sources: [],
-            })
-          : route.fallback(),
+        options.guest && asked(route)
+          ? answer(route, { message: "Not allowed." }, 403)
+          : asked(route)
+            ? answer(route, {
+                policy: policy(options),
+                locked: options.locked ? ["model", "agent"] : [],
+                log: { directory: `${directory}/log`, retain_days: 14 },
+                agent: false,
+                sources: [],
+              })
+            : route.fallback(),
       )
       await page.route(/\/local\/probe(?:\?|$)/, (route) => {
         if (!asked(route)) return route.fallback()
         const url = (route.request().postDataJSON() as { url: string }).url
-        const found = servers[url]
+        const found = options.probe === "none" ? undefined : servers[url]
         if (!found) return answer(route, { server: null, message: "No model server answered." })
         return answer(route, {
           server: {
@@ -250,6 +309,19 @@ export default function scenario(options: Options = {}): Scenario {
           },
         })
       })
+      if (options.review === "error")
+        await page.route(/\/file\/content(?:\?|$)/, (route) =>
+          asked(route) ? answer(route, { message: "The file could not be read." }, 500) : route.fallback(),
+        )
+      if (options.failConfig) {
+        const state = { failing: false }
+        await page.route(/\/global\/config(?:\?|$)/, (route) =>
+          state.failing && route.request().method() === "GET" && asked(route)
+            ? answer(route, { message: "The config could not be read." }, 500)
+            : route.fallback(),
+        )
+        await page.exposeFunction("failConfig", (failing: boolean) => (state.failing = failing))
+      }
       if (!options.bars) return
       await page.addInitScript((css) => {
         document.addEventListener("DOMContentLoaded", () => {

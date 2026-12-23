@@ -48,7 +48,8 @@ const states: BoardStates = {
     local: {
       false: {},
       true: {
-        scenarioOptions: { local: true },
+        // The board lists the models of refused providers, which the engine does not: this compares the drawing only.
+        scenarioOptions: { local: true, refusedModels: true },
         actions: [{ do: "wait", selector: `${page} [data-part="off"]` }],
       },
     },

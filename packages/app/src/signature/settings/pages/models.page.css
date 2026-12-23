@@ -8,12 +8,21 @@ html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"]:h
   letter-spacing: normal;
 }
 
-html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"]:has([data-vxs-models="search"]) > [data-part="title"] {
+html[data-shell="signature"]
+  [data-vxs-settings="page"]
+  > [data-part="column"]:has([data-vxs-models="search"])
+  > [data-part="title"] {
   letter-spacing: normal;
 }
 
-html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"]:has([data-vxs-models="search"]) > [data-part="title"],
-html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"]:has([data-vxs-models="search"]) > [data-part="subtitle"] {
+html[data-shell="signature"]
+  [data-vxs-settings="page"]
+  > [data-part="column"]:has([data-vxs-models="search"])
+  > [data-part="title"],
+html[data-shell="signature"]
+  [data-vxs-settings="page"]
+  > [data-part="column"]:has([data-vxs-models="search"])
+  > [data-part="subtitle"] {
   margin-right: 236px;
 }
 
@@ -90,7 +99,11 @@ html[data-shell="signature"] [data-vxs-models="page"] > [data-vxs-settings="sect
   gap: 8px 16px;
 }
 
-html[data-shell="signature"] [data-vxs-models="page"] > [data-vxs-settings="section"] > [data-part="head"] > [data-part="text"] {
+html[data-shell="signature"]
+  [data-vxs-models="page"]
+  > [data-vxs-settings="section"]
+  > [data-part="head"]
+  > [data-part="text"] {
   flex: 1 1 300px;
 }
 
@@ -103,7 +116,12 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-component="vxs-butto
   border-radius: 7px;
 }
 
-html[data-shell="signature"] [data-vxs-models="page"] > [data-vxs-settings="section"] > [data-part="head"] > [data-part="actions"] [data-part="go"] {
+html[data-shell="signature"]
+  [data-vxs-models="page"]
+  > [data-vxs-settings="section"]
+  > [data-part="head"]
+  > [data-part="actions"]
+  [data-part="go"] {
   gap: 4px;
   margin-bottom: -3px;
   padding: 0 8px 0 10px;
@@ -230,7 +248,10 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="codium"][data-
   padding: 7px 14px;
 }
 
-html[data-shell="signature"] [data-vxs-models="page"] [data-part="codium"] > :is([data-part="what"], [data-part="about"]) {
+html[data-shell="signature"]
+  [data-vxs-models="page"]
+  [data-part="codium"]
+  > :is([data-part="what"], [data-part="about"]) {
   flex: 1;
   min-width: 0;
 }
@@ -295,7 +316,10 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="card"] > [data
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-models="page"] [data-part="card"] > button[data-part="head"]:not(:disabled):hover {
+html[data-shell="signature"]
+  [data-vxs-models="page"]
+  [data-part="card"]
+  > button[data-part="head"]:not(:disabled):hover {
   background: var(--vxs-row-hover);
 }
 
@@ -312,7 +336,11 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="head"] > [data
   font-weight: 500;
 }
 
-html[data-shell="signature"] [data-vxs-models="page"] [data-part="card"] > [data-part="head"] > :is([data-part="detail"], [data-part="address"], [data-part="total"]) {
+html[data-shell="signature"]
+  [data-vxs-models="page"]
+  [data-part="card"]
+  > [data-part="head"]
+  > :is([data-part="detail"], [data-part="address"], [data-part="total"]) {
   font: var(--vxs-type-meta);
   font-variant-numeric: tabular-nums;
   color: var(--vxs-text-3);
@@ -340,10 +368,6 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="dot"] {
   height: 6px;
   border-radius: 50%;
   background: var(--vxs-ready);
-}
-
-html[data-shell="signature"] [data-vxs-models="page"] [data-part="reach"][data-state="failed"] > [data-part="dot"] {
-  background: var(--vxs-diff-del);
 }
 
 html[data-shell="signature"] [data-vxs-models="page"] [data-part="chevron"] {
@@ -412,6 +436,35 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="empty"] {
 html[data-shell="signature"] [data-vxs-models="page"] [data-part="empty"][data-indent] {
   padding-left: 40px;
   border-top: 1px solid var(--vxs-hairline);
+}
+
+/* A provider Vector Local refuses, with no models to list: its name and why. */
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="refused"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 14px;
+}
+
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="refused"] > [data-part="glyph"] {
+  height: 18px;
+}
+
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="refused"] > [data-part="about"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="refused"] > [data-part="about"] > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="refused"] [data-part="text"] {
+  overflow-wrap: anywhere;
 }
 
 /* Off in Vector Local. */
@@ -585,7 +638,10 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="found"][data-r
   background: var(--vxs-ready);
 }
 
-html[data-shell="signature"] [data-vxs-models="page"] [data-part="found"]:is([data-result="ask"], [data-result="context-too-small"]) > [data-part="dot"] {
+html[data-shell="signature"]
+  [data-vxs-models="page"]
+  [data-part="found"]:is([data-result="ask"], [data-result="context-too-small"])
+  > [data-part="dot"] {
   background: var(--vxs-needs);
 }
 
@@ -604,6 +660,28 @@ html[data-shell="signature"] [data-vxs-models="page"] [data-part="error"] {
   margin-top: 8px;
   font: var(--vxs-type-line2);
   color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="unread"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--vxs-hairline);
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="unread"] > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-models="page"] [data-part="guest"] {
+  padding: 12px 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
 }
 
 /* Vectorscope: where the diff goes, and what the repository's own file sets. */
@@ -786,7 +864,11 @@ html[data-shell="signature"] [data-vxs-models-menu] [data-part="list"] button[ar
   color: var(--vxs-text-disabled);
 }
 
-html[data-shell="signature"] [data-vxs-models-menu] [data-part="list"] button > :is([data-part="text"], [data-part="name"]) {
+html[data-shell="signature"]
+  [data-vxs-models-menu]
+  [data-part="list"]
+  button
+  > :is([data-part="text"], [data-part="name"]) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -873,8 +955,14 @@ html[data-shell="signature"] [data-vxs-models-menu] [data-part="foot"] > span {
 }
 
 @container vxs-settings-page (max-width: 599px) {
-  html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"]:has([data-vxs-models="search"]) > [data-part="title"],
-  html[data-shell="signature"] [data-vxs-settings="page"] > [data-part="column"]:has([data-vxs-models="search"]) > [data-part="subtitle"] {
+  html[data-shell="signature"]
+    [data-vxs-settings="page"]
+    > [data-part="column"]:has([data-vxs-models="search"])
+    > [data-part="title"],
+  html[data-shell="signature"]
+    [data-vxs-settings="page"]
+    > [data-part="column"]:has([data-vxs-models="search"])
+    > [data-part="subtitle"] {
     margin-right: 0;
   }
 
@@ -884,7 +972,6 @@ html[data-shell="signature"] [data-vxs-models-menu] [data-part="foot"] > span {
     margin-top: 4px;
     max-width: 100%;
   }
-
 }
 
 /* Narrow pages (no board draws them): long rows give up room instead of being cut. */
@@ -918,7 +1005,6 @@ html[data-shell="signature"] [data-vxs-models-menu] [data-part="foot"] > span {
     flex-wrap: wrap;
     gap: 2px 10px;
   }
-
 }
 
 @media (prefers-reduced-motion: reduce) {
