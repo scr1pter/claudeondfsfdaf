@@ -7,6 +7,7 @@ import {
   parseSubagentLimit,
   parseSubagentLimits,
   readSubagentLimits,
+  subagentLimitPatch,
   subagentLimitsChanged,
   subagentLimitsPatch,
   subagentLimitsResetPatch,
@@ -49,9 +50,9 @@ export function useSubagentLimits(props: {
     const parsed = parseSubagentLimit(key, input)
     setError(parsed.ok ? undefined : parsed.message)
     if (!parsed.ok) return false
-    const limits = { ...saved(), [key]: parsed.value }
-    if (!subagentLimitsChanged(props.config, limits)) return true
-    props.confirm("Save subagent limits?", () => void apply(subagentLimitsPatch(limits)))
+    if (saved()[key] === parsed.value) return true
+    // Only this limit: another one picked a moment ago may still be on its way.
+    props.confirm("Save subagent limits?", () => void apply(subagentLimitPatch(key, parsed.value)))
     return true
   }
   const changed = () => subagentLimitsChanged(props.config, { ...SUBAGENT_LIMIT_DEFAULTS })

@@ -3,6 +3,12 @@ html[data-shell="signature"] [data-vxs-everywhere] [data-part="elsewhere"] {
   padding-top: 24px;
 }
 
+/* A form around a section keeps the space between sections (settings.css). */
+html[data-shell="signature"] [data-vxs-everywhere] > [data-vxs-settings="section"] + form,
+html[data-shell="signature"] [data-vxs-everywhere] > form + [data-vxs-settings="section"] {
+  margin-top: 16px;
+}
+
 html[data-shell="signature"] [data-vxs-everywhere] [data-part="problem"] {
   margin: 12px 0 0;
   font: var(--vxs-type-line2);

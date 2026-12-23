@@ -8,9 +8,11 @@ import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import baseline from "../../test/fixtures/config-top-level-keys-1.99.99.json" with { type: "json" }
 import {
   SUBAGENT_LIMIT_DEFAULTS,
+  subagentLimitPatch,
   subagentLimitsPatch,
   subagentLimitsResetPatch,
 } from "../../../app/src/components/settings-v2/subagent-limits"
+import { readReviewSettings, reviewSettingsPatch } from "../../../app/src/features/connect/connect-model"
 import { vectorScopePatch } from "../../../app/src/components/settings-v2/vectorscope-model"
 import {
   workflowCeilingsPatch,
@@ -122,6 +124,8 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
     // The switches' and Vectorscope's saves, which today's pages and the new Agents and Vectorscope pages share.
     "packages/app/src/components/settings-v2/use-agent-switches.ts",
     "packages/app/src/components/settings-v2/use-vectorscope.ts",
+    // Connected tools' review settings, which only an engine with the connected workspace is sent.
+    "packages/app/src/signature/settings/pages/connected-tools-today.tsx",
     // Saves what the subagent limits and workflow cards build, on today's page and on the new Playbooks page.
     "packages/app/src/components/settings-v2/use-running-work.ts",
   ])
@@ -188,6 +192,7 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
   const config = { permission: "allow", tools: { workflow: false } } as const
   const patches = [
     subagentLimitsPatch({ ...SUBAGENT_LIMIT_DEFAULTS }),
+    subagentLimitPatch("perRequest", 4),
     subagentLimitsResetPatch(),
     workflowSwitchPatch(config, true, "ask"),
     workflowSwitchPatch(config, false, "ask"),
@@ -201,6 +206,7 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
     "permission",
     "tools",
   ])
+  expect(Object.keys(reviewSettingsPatch(readReviewSettings()))).toEqual(["connect"])
   // Nothing else may hand it a patch: a new card's producer belongs in the list above.
   expect(
     sources(path.join(ROOT, "packages/app/src"))

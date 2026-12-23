@@ -15,5 +15,6 @@ export function usePlanStatus() {
     onCleanup(account.onChange(() => void refetch()))
     onCleanup(onCodiumChange(() => void refetch()))
   }
-  return () => (status.state === "errored" ? undefined : status.latest)
+  // `latest` suspends the whole page until the first answer, so it is read only once there is one.
+  return () => (status.state === "ready" || status.state === "refreshing" ? status.latest : undefined)
 }

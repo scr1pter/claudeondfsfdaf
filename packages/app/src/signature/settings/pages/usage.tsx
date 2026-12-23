@@ -46,20 +46,17 @@ export default function UsagePage() {
   const platform = usePlatform()
   const codium = useCodiumStatus()
   const local = useLocalUsage()
+  // A refresh keeps the last counts on the page. Before the first answer `latest` would suspend it.
+  const counted = () =>
+    local.summary.state === "ready" || local.summary.state === "refreshing" ? local.summary.latest : undefined
   return (
     <SettingsPage title={ctx.t("vxs.settings.usage.title")} subtitle={ctx.t("vxs.settings.usage.subtitle")}>
       <div data-vxs-usage="">
         <Show when={platform.vectorAccount?.codium}>
-          <CodiumSection
-            codium={codium}
-            // A refresh keeps the last counts on the page.
-            summary={
-              local.summary.state === "ready" || local.summary.state === "refreshing" ? local.summary.latest : undefined
-            }
-          />
+          <CodiumSection codium={codium} summary={counted()} />
         </Show>
         <Show
-          when={local.summary.state !== "errored" && local.summary.latest}
+          when={counted()}
           fallback={
             <SettingsSection
               title="vxs.settings.usage.activity"
@@ -97,7 +94,7 @@ export default function UsagePage() {
               title={ctx.t("vxs.settings.usage.billing")}
               description={ctx.t("vxs.settings.usage.billing.text")}
             >
-              <VxsButton size={24} onClick={() => ctx.openPlace("settings", "account")}>
+              <VxsButton size={24} onClick={() => ctx.bridge.open.settings("account")}>
                 {ctx.t("vxs.settings.usage.codium.account")}
               </VxsButton>
             </SettingsRow>
@@ -125,7 +122,12 @@ export default function UsagePage() {
   )
 }
 
-function Tile(props: { label: string; value: JSX.Element; detail?: string; meter?: { name: string; share: number; tone: string } }) {
+function Tile(props: {
+  label: string
+  value: JSX.Element
+  detail?: string
+  meter?: { name: string; share: number; tone: string }
+}) {
   return (
     <div data-part="tile">
       <div data-part="label">{props.label}</div>
@@ -174,9 +176,7 @@ function CodiumSection(props: { codium: Codium; summary?: DisplayUsageSummary })
     <SettingsSection
       title="vxs.settings.usage.codium"
       description={
-        plan()
-          ? ctx.t("vxs.settings.usage.codium.text", { plan: planName() })
-          : ctx.t("vxs.settings.usage.codium.none")
+        plan() ? ctx.t("vxs.settings.usage.codium.text", { plan: planName() }) : ctx.t("vxs.settings.usage.codium.none")
       }
     >
       <div data-part="codium" aria-busy={state.busy}>
@@ -206,7 +206,7 @@ function CodiumSection(props: { codium: Codium; summary?: DisplayUsageSummary })
             <SettingsNote
               kind="box"
               actions={
-                <VxsButton size={24} onClick={() => ctx.openPlace("settings", "account")}>
+                <VxsButton size={24} onClick={() => ctx.bridge.open.settings("account")}>
                   {ctx.t("vxs.settings.usage.codium.account")}
                 </VxsButton>
               }
@@ -234,11 +234,7 @@ function CodiumSection(props: { codium: Codium; summary?: DisplayUsageSummary })
                       <Show
                         when={row.share}
                         fallback={
-                          <Tile
-                            label={row.label}
-                            value={ctx.t("vxs.settings.usage.unavailable")}
-                            detail={row.detail}
-                          />
+                          <Tile label={row.label} value={ctx.t("vxs.settings.usage.unavailable")} detail={row.detail} />
                         }
                       >
                         {(share) => (
@@ -277,7 +273,11 @@ function CodiumSection(props: { codium: Codium; summary?: DisplayUsageSummary })
                 </div>
                 <Show when={notice()}>
                   {(current) => (
-                    <p data-part="line" data-kind={current().kind} role={current().kind === "empty" ? "alert" : "status"}>
+                    <p
+                      data-part="line"
+                      data-kind={current().kind}
+                      role={current().kind === "empty" ? "alert" : "status"}
+                    >
                       {current().text}
                     </p>
                   )}
@@ -408,22 +408,20 @@ function Activity(props: { summary: DisplayUsageSummary }) {
   const [view, setView] = createSignal<ActivityView>("daily")
   const codium = () => props.summary.codiumResponses ?? 0
   /** Own tokens as a number, or nothing when all the work was on Codium. */
-  const own = (tokens: number) =>
-    props.summary.lifetimeTokens > 0 || !codium() ? number.format(tokens) : undefined
+  const own = (tokens: number) => (props.summary.lifetimeTokens > 0 || !codium() ? number.format(tokens) : undefined)
   const days = (count: number) =>
     count === 1 ? ctx.t("vxs.settings.usage.day") : ctx.t("vxs.settings.usage.days", { count: number.format(count) })
   const week = createMemo(() => usageStreakCalendar(props.summary))
   const weeks = createMemo(() => activityWeeks(props.summary, view()))
   const streakText = () => {
     if (props.summary.currentStreak === 0) return ctx.t("vxs.settings.usage.streak.start")
-    return ctx.t(
-      week().at(-1)?.active ? "vxs.settings.usage.streak.counted" : "vxs.settings.usage.streak.open",
-      { longest: days(props.summary.longestStreak) },
-    )
+    return ctx.t(week().at(-1)?.active ? "vxs.settings.usage.streak.counted" : "vxs.settings.usage.streak.open", {
+      longest: days(props.summary.longestStreak),
+    })
   }
-  /** The model the work was on: the one with the most own tokens, or Codium, which is never named model by model. */
+  /** The model the work was on: Codium, which is never named model by model, or the top own one. Both: no name. */
   const model = () => {
-    if (codium()) return "Codium"
+    if (codium()) return props.summary.lifetimeTokens > 0 ? undefined : "Codium"
     const top = props.summary.favoriteModels[0]
     return top ? modelLabel(top.modelID) : undefined
   }

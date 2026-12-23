@@ -94,7 +94,8 @@ export const settingsUsage = {
   "vxs.settings.usage.own.active": "Active days",
   "vxs.settings.usage.page": "This page",
   "vxs.settings.usage.billing": "Plan and billing",
-  "vxs.settings.usage.billing.text": "Change your plan, update your card or open your invoices on the Account page.",
+  "vxs.settings.usage.billing.text":
+    "Change your plan, update your card or open your invoices on the Account page. Codium shares are rounded to the nearest whole percent, so a small request may not change them.",
   "vxs.settings.usage.fresh": "Usage and activity",
   "vxs.settings.usage.refresh": "Refresh",
 }

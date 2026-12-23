@@ -61,9 +61,12 @@ export const settingsSubagents = {
   "vxs.settings.agents.scope.text": "The model for the reviews Vectorscope runs itself, and whether it runs them.",
   "vxs.settings.agents.scope.open": "Vectorscope reviews",
   "vxs.settings.agents.how": "How subagents work",
-  "vxs.settings.agents.how.change": "When you change a switch",
+  "vxs.settings.agents.how.change": "When you change a switch or a limit",
   "vxs.settings.agents.how.change.text":
     "A change stops background commands and lets work in progress finish with the current setting, so Vector asks first when something is running.",
+  "vxs.settings.agents.how.repository": "Limits in a repository",
+  "vxs.settings.agents.how.repository.text":
+    "A repository's own settings may only lower the counts, and never set the spend ceiling.",
   "vxs.settings.agents.how.edit": "What specialists may change",
   "vxs.settings.agents.how.edit.text":
     "Explore, Review, Security and Judge can read your repository and run checks, but cannot edit it. In Plan mode, Vector uses only Explore, Review and Security.",

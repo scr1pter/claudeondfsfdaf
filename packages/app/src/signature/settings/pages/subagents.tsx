@@ -43,8 +43,7 @@ const SPECIALISTS: Record<string, { text: VxsKey; glyph: string } | undefined> =
   },
   test: {
     text: "vxs.settings.agents.test",
-    glyph:
-      "M9.5 3.5h5M10.5 3.5v5.5L5.5 18a1.8 1.8 0 0 0 1.6 2.5h9.8a1.8 1.8 0 0 0 1.6-2.5L13.5 9V3.5M7.6 14.5h8.8",
+    glyph: "M9.5 3.5h5M10.5 3.5v5.5L5.5 18a1.8 1.8 0 0 0 1.6 2.5h9.8a1.8 1.8 0 0 0 1.6-2.5L13.5 9V3.5M7.6 14.5h8.8",
   },
   debug: {
     text: "vxs.settings.agents.debug",
@@ -60,7 +59,10 @@ const SPECIALISTS: Record<string, { text: VxsKey; glyph: string } | undefined> =
     text: "vxs.settings.agents.judge",
     glyph: "M12 4v16M8 20h8M5 7h14M5 7l-2.5 6a2.8 2.8 0 0 0 5 0zM19 7l-2.5 6a2.8 2.8 0 0 0 5 0z",
   },
-  migration: { text: "vxs.settings.agents.migration", glyph: "M4 8h13M13.5 4.5L17 8l-3.5 3.5M20 16H7M10.5 12.5L7 16l3.5 3.5" },
+  migration: {
+    text: "vxs.settings.agents.migration",
+    glyph: "M4 8h13M13.5 4.5L17 8l-3.5 3.5M20 16H7M10.5 12.5L7 16l3.5 3.5",
+  },
 }
 const ORDER = [...Object.keys(SPECIALISTS), ...SPECIALIST_IDS.filter((id) => !SPECIALISTS[id])].filter((id) =>
   SPECIALIST_IDS.includes(id),
@@ -202,7 +204,7 @@ export default function SubagentsPage() {
                   glyph={<VxsIcon name="settings-agents" size={16} />}
                   title={ctx.t("vxs.settings.agents.workflows.open")}
                   description={ctx.t("vxs.settings.agents.workflows.open.text")}
-                  onOpen={() => ctx.openPlace("settings", "playbooks")}
+                  onOpen={() => ctx.bridge.open.settings("playbooks")}
                 />
               </SettingsSection>
             </>
@@ -216,7 +218,7 @@ export default function SubagentsPage() {
             <SettingsLinkRow
               glyph={<VxsIcon name="vectorscope" size={16} />}
               title={ctx.t("vxs.settings.agents.scope.open")}
-              onOpen={() => ctx.openPlace("settings", "review")}
+              onOpen={() => ctx.bridge.open.settings("review")}
             />
           </SettingsSection>
         </Show>
@@ -235,6 +237,12 @@ export default function SubagentsPage() {
             <SettingsRow
               title={ctx.t("vxs.settings.agents.how.update")}
               description={ctx.t("vxs.settings.agents.how.update.text")}
+            />
+          </Show>
+          <Show when={owned()}>
+            <SettingsRow
+              title={ctx.t("vxs.settings.agents.how.repository")}
+              description={ctx.t("vxs.settings.agents.how.repository.text")}
             />
           </Show>
           <SettingsRow
@@ -303,6 +311,12 @@ function Limits(props: {
     setOther(undefined)
   }
   const control = (key: SubagentLimitKey, title: string) => (row: SettingsRowLabel) => {
+    /** Leaves the typed field and puts the focus on the menu that comes back in its place. */
+    const back = (form: HTMLFormElement | null | undefined) => {
+      const place = form?.parentElement
+      close()
+      queueMicrotask(() => place?.querySelector<HTMLElement>("button")?.focus())
+    }
     const value = () => limits.saved()[key]
     const label = (amount: number) => (key === "usd" ? dollars(amount) : String(amount))
     const options = () => [
@@ -338,14 +352,14 @@ function Limits(props: {
           data-part="other"
           onSubmit={(event) => {
             event.preventDefault()
-            if (limits.pick(key, typed())) close()
+            if (limits.pick(key, typed())) back(event.currentTarget)
           }}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return
             // Escape also closes Settings; here it only leaves the field.
             event.preventDefault()
             event.stopPropagation()
-            close()
+            back(event.currentTarget)
           }}
         >
           <VxsTextField
@@ -358,7 +372,7 @@ function Limits(props: {
             disabled={limits.saving()}
             onInput={(event) => setTyped(event.currentTarget.value)}
           />
-          <VxsButton type="button" kind="ghost" size={24} onClick={close}>
+          <VxsButton type="button" kind="ghost" size={24} onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => back(event.currentTarget.form)}>
             {ctx.t("vxs.settings.agents.limits.cancel")}
           </VxsButton>
           <VxsButton type="submit" size={24} disabled={limits.saving()}>

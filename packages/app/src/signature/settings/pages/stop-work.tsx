@@ -2,20 +2,31 @@
 // every Settings page that saves such a setting.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
-import { createSignal, Show } from "solid-js"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
+import { createSignal, onCleanup, Show } from "solid-js"
 import { stopWorkDescription } from "@/components/settings-v2/subagent-switches"
 import type { StopWorkQuestion } from "@/components/settings-v2/use-agent-switches"
 import { useLanguage } from "@/context/language"
 import "./stop-work.css"
 
-/** `ask` opens the question; put `dialog()` once in the page. */
+/**
+ * `ask` opens the question; put `dialog()` once in the page. Questions wait for each other: what is running is read
+ * first, so a second change can ask before the first one is answered.
+ */
 export function useStopWorkQuestion() {
   const language = useLanguage()
-  const [question, setQuestion] = createSignal<StopWorkQuestion>()
+  const [questions, setQuestions] = createSignal<StopWorkQuestion[]>([])
+  const next = () => setQuestions((all) => all.slice(1))
+  let left = false
+  onCleanup(() => (left = true))
   return {
-    ask: (next: StopWorkQuestion) => void setQuestion(next),
+    ask: (question: StopWorkQuestion) => {
+      if (!left) return void setQuestions((all) => [...all, question])
+      // The page was left before the answer about running work came: nothing can ask here any more, so say so.
+      showVxsToast({ title: question.title, description: language.t("vxs.settings.playbooks.left") })
+    },
     dialog: () => (
-      <Show when={question()}>
+      <Show when={questions()[0]} keyed>
         {(current) => (
           <VxsDialog
             open
@@ -23,23 +34,22 @@ export function useStopWorkQuestion() {
             width={440}
             class="vxs-stop-work"
             onOpenChange={(open: boolean) => {
-              if (!open) setQuestion(undefined)
+              if (!open) next()
             }}
           >
-            <VxsDialogHeader title={current().title} description={stopWorkDescription(current().work)} />
+            <VxsDialogHeader title={current.title} description={stopWorkDescription(current.work)} />
             <VxsDialogFooter>
-              <VxsButton kind="ghost" data-vxs-safe onClick={() => setQuestion(undefined)}>
+              <VxsButton kind="ghost" data-vxs-safe onClick={next}>
                 {language.t("vxs.settings.playbooks.cancel")}
               </VxsButton>
               <VxsButton
                 kind="primary"
                 onClick={() => {
-                  const apply = current().onConfirm
-                  setQuestion(undefined)
-                  apply()
+                  next()
+                  current.onConfirm()
                 }}
               >
-                {current().confirm}
+                {current.confirm}
               </VxsButton>
             </VxsDialogFooter>
           </VxsDialog>

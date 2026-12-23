@@ -13,6 +13,7 @@ import {
   CONTINUE_NOTE,
   everywhereOffered,
   folderTrustLine,
+  HOW_JOBS_RUN,
   JOB_RUNNING,
   OWN_SESSION_LIMITS,
   PAGE_DESCRIPTION,
@@ -63,9 +64,7 @@ export default function EverywherePage() {
             <div data-part="elsewhere">
               <SettingsNote kind="box">
                 {ctx.t(
-                  platform.platform === "desktop"
-                    ? "vxs.settings.everywhere.other"
-                    : "vxs.settings.everywhere.desktop",
+                  platform.platform === "desktop" ? "vxs.settings.everywhere.other" : "vxs.settings.everywhere.desktop",
                 )}
               </SettingsNote>
             </div>
@@ -100,23 +99,25 @@ export default function EverywherePage() {
             <Show when={jobs.preferences.legacy()}>
               <SettingsRow title={ctx.t("vxs.settings.everywhere.version")} description={VERSION_NOTE} />
             </Show>
+            <Show when={jobs.problem()} keyed>
+              {(problem) => (
+                // The button that failed can be far down the page.
+                <p
+                  ref={(line) => queueMicrotask(() => line.scrollIntoView({ block: "nearest" }))}
+                  data-part="problem"
+                  role="alert"
+                >
+                  {problem}
+                </p>
+              )}
+            </Show>
           </SettingsSection>
-          <Show when={jobs.problem()}>
-            {(problem) => (
-              <p data-part="problem" role="alert">
-                {problem()}
-              </p>
-            )}
-          </Show>
           <Show when={jobs.settings()}>
             {(rows) => (
               <Show
                 when={jobs.editable()}
                 fallback={
-                  <SettingsSection
-                    title="vxs.settings.everywhere.how"
-                    description={ctx.t("vxs.settings.everywhere.how.text")}
-                  >
+                  <SettingsSection title="vxs.settings.everywhere.how" description={HOW_JOBS_RUN}>
                     <For each={rows()}>
                       {(row) => (
                         <SettingsRow title={row.label} description={row.note}>
@@ -181,7 +182,7 @@ function JobSettings(props: { jobs: Everywhere }) {
     >
       <SettingsSection
         title="vxs.settings.everywhere.how"
-        description={ctx.t("vxs.settings.everywhere.how.text")}
+        description={HOW_JOBS_RUN}
         actions={
           <VxsButton type="submit" size={24} disabled={props.jobs.saving()}>
             {ctx.t("vxs.settings.everywhere.save")}
@@ -238,7 +239,6 @@ function JobSettings(props: { jobs: Everywhere }) {
 
 function Folders(props: { jobs: Everywhere }) {
   const ctx = useFrameContext()
-  const [repository, setRepository] = createSignal("")
   const choosable = () => props.jobs.editable() && props.jobs.view().projects.length < 64
   return (
     <SettingsSection
@@ -247,54 +247,51 @@ function Folders(props: { jobs: Everywhere }) {
       body="plain"
       actions={
         choosable() ? (
-          <VxsButton
-            kind="ghost"
-            size={24}
-            disabled={props.jobs.saving()}
-            onClick={() => void props.jobs.pickFolder()}
-          >
+          <VxsButton kind="ghost" size={24} disabled={props.jobs.saving()} onClick={() => void props.jobs.pickFolder()}>
             {ctx.t("vxs.settings.everywhere.folders.choose")}
           </VxsButton>
         ) : undefined
       }
     >
       <Show when={choosable() && props.jobs.folder()} keyed>
-        {(directory) => (
-          <form
-            data-part="folder"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void props.jobs
-                .save({
-                  projects: [...props.jobs.view().projects, { directory, repository: repository().trim() }],
-                })
-                .then((saved) => {
-                  if (!saved) return
-                  props.jobs.setFolder(undefined)
-                  setRepository("")
-                })
-            }}
-          >
-            <p data-part="path">{directory}</p>
-            <VxsTextField
-              aria-label={ctx.t("vxs.settings.everywhere.folders.repository")}
-              name="repository"
-              required
-              autocomplete="off"
-              spellcheck={false}
-              placeholder="owner/repository"
-              value={repository()}
-              disabled={props.jobs.saving()}
-              onInput={(event) => setRepository(event.currentTarget.value)}
-            />
-            <VxsButton type="button" kind="ghost" size={24} onClick={() => props.jobs.setFolder(undefined)}>
-              {ctx.t("vxs.settings.everywhere.folders.cancel")}
-            </VxsButton>
-            <VxsButton type="submit" size={24} disabled={props.jobs.saving()}>
-              {ctx.t("vxs.settings.everywhere.folders.allow")}
-            </VxsButton>
-          </form>
-        )}
+        {(directory) => {
+          // Made with the form, so the next folder starts with an empty name.
+          const [repository, setRepository] = createSignal("")
+          return (
+            <form
+              data-part="folder"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void props.jobs
+                  .save({
+                    projects: [...props.jobs.view().projects, { directory, repository: repository().trim() }],
+                  })
+                  .then((saved) => {
+                    if (saved) props.jobs.setFolder(undefined)
+                  })
+              }}
+            >
+              <p data-part="path">{directory}</p>
+              <VxsTextField
+                aria-label={ctx.t("vxs.settings.everywhere.folders.repository")}
+                name="repository"
+                required
+                autocomplete="off"
+                spellcheck={false}
+                placeholder="owner/repository"
+                value={repository()}
+                disabled={props.jobs.saving()}
+                onInput={(event) => setRepository(event.currentTarget.value)}
+              />
+              <VxsButton type="button" kind="ghost" size={24} onClick={() => props.jobs.setFolder(undefined)}>
+                {ctx.t("vxs.settings.everywhere.folders.cancel")}
+              </VxsButton>
+              <VxsButton type="submit" size={24} disabled={props.jobs.saving()}>
+                {ctx.t("vxs.settings.everywhere.folders.allow")}
+              </VxsButton>
+            </form>
+          )
+        }}
       </Show>
       <Show
         when={props.jobs.view().projects.length > 0}
@@ -407,9 +404,13 @@ function Jobs(props: { jobs: Everywhere }) {
                 glyph="session"
                 title={job.title}
                 description={
-                  props.jobs.running(job)
-                    ? JOB_RUNNING
-                    : `${job.platformName} · ${new Date(job.updated).toLocaleString()}`
+                  <>
+                    {`${job.platformName} · ${new Date(job.updated).toLocaleString()}`}
+                    <Show when={props.jobs.running(job)}>
+                      <br />
+                      {JOB_RUNNING}
+                    </Show>
+                  </>
                 }
               >
                 <VxsButton

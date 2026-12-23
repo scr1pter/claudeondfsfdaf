@@ -63,7 +63,7 @@ test("while the plan does not offer it, the settings are read-only", async ({ pa
 
 test("a computer that already takes jobs can still stop, with no plan offering it", async ({ page }) => {
   await open(page, "", { enabled: true })
-  const take = page.getByRole("switch", { name: "Take jobs on this computer" })
+  const take = page.getByRole("switch", { name: "Allow this computer to take jobs" })
   await expect(take).toBeChecked()
   await expect(page.getByText("Needs setup")).toBeVisible()
   await take.press("Space")
@@ -73,8 +73,8 @@ test("a computer that already takes jobs can still stop, with no plan offering i
 
 test("offered, every setting saves together and survives a reload", async ({ page }) => {
   await open(page, "?offered")
-  await page.getByRole("switch", { name: "Take jobs on this computer" }).press("Space")
-  await expect(page.getByRole("switch", { name: "Take jobs on this computer" })).toBeChecked()
+  await page.getByRole("switch", { name: "Allow this computer to take jobs" }).press("Space")
+  await expect(page.getByRole("switch", { name: "Allow this computer to take jobs" })).toBeChecked()
   await page.getByRole("spinbutton", { name: "Minutes per job" }).fill("25")
   await page.getByRole("switch", { name: "Wait for my computer" }).press("Space")
   const wait = await page.getByRole("switch", { name: "Wait for my computer" }).isChecked()
@@ -89,7 +89,13 @@ test("offered, every setting saves together and survives a reload", async ({ pag
 test("a folder is chosen, allowed and removed", async ({ page }) => {
   await open(page, "?offered")
   await page.getByRole("button", { name: "Choose a folder" }).click()
-  await page.getByRole("textbox", { name: "GitHub repository" }).fill("acme/widgets")
+  const repository = page.getByRole("textbox", { name: "GitHub repository" })
+  await repository.fill("acme/wrong")
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await page.getByRole("button", { name: "Choose a folder" }).click()
+  // A cancelled folder's name does not carry over.
+  await expect(repository).toHaveValue("")
+  await repository.fill("acme/widgets")
   await page.getByRole("button", { name: "Allow this folder" }).click()
   await expect(page.getByText("acme/widgets", { exact: true })).toBeVisible()
   await expect(page.getByText("Not open in Vector.")).toBeVisible()

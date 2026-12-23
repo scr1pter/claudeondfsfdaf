@@ -19,6 +19,12 @@ export default function ReviewPage() {
   const ctx = useFrameContext()
   const work = useRunningWork()
   const scope = useVectorScopeAccess(work)
+  const serverSync = useServerSync()
+  const missing = () => {
+    if (serverSync().globalConfigFailed()) return "vxs.settings.agents.unreadable"
+    if (!serverSync().globalConfig() || work.ownerCheck.loading) return "vxs.settings.agents.loading"
+    return "vxs.settings.review.unavailable"
+  }
   return (
     <SettingsPage title={ctx.t("vxs.settings.review.title")} subtitle={ctx.t("vxs.settings.review.subtitle")}>
       <div data-vxs-review="">
@@ -26,7 +32,7 @@ export default function ReviewPage() {
           when={scope.offered()}
           fallback={
             <div data-part="unavailable">
-              <SettingsNote kind="box">{ctx.t("vxs.settings.review.unavailable")}</SettingsNote>
+              <SettingsNote kind="box">{ctx.t(missing())}</SettingsNote>
             </div>
           }
         >
@@ -124,56 +130,51 @@ function Reviews(props: {
             />
           )}
         </SettingsRow>
+        <div data-part="state">
+          <Show when={reviews.locked()}>
+            <SettingsNote>{ctx.t("vxs.settings.review.locked")}</SettingsNote>
+          </Show>
+          <Show when={reviews.state.error}>
+            {(error) => (
+              <p data-part="error" role="alert">
+                {error()}
+              </p>
+            )}
+          </Show>
+          <Show when={reviews.state.saved && !reviews.dirty()}>
+            <SettingsNote live>{ctx.t("vxs.settings.review.saved")}</SettingsNote>
+          </Show>
+          <Show when={reviews.dirty() && !reviews.locked()}>
+            <SettingsNote
+              kind="box"
+              actions={
+                <>
+                  <VxsButton kind="ghost" size={24} disabled={reviews.inactive()} onClick={() => reviews.discard()}>
+                    {ctx.t("vxs.settings.review.discard")}
+                  </VxsButton>
+                  <VxsButton
+                    size={24}
+                    disabled={reviews.inactive()}
+                    onClick={() =>
+                      switches.confirmSave(ctx.t("vxs.settings.review.confirm"), () => void reviews.apply())
+                    }
+                  >
+                    {ctx.t(reviews.state.pending ? "vxs.settings.review.saving" : "vxs.settings.review.save")}
+                  </VxsButton>
+                </>
+              }
+            >
+              {ctx.t("vxs.settings.review.unsaved")}
+            </SettingsNote>
+          </Show>
+        </div>
       </SettingsSection>
-      <div data-part="state">
-        <Show when={reviews.locked()}>
-          <SettingsNote>{ctx.t("vxs.settings.review.locked")}</SettingsNote>
-        </Show>
-        <Show when={reviews.state.error}>
-          {(error) => (
-            <p data-part="error" role="alert">
-              {error()}
-            </p>
-          )}
-        </Show>
-        <Show when={reviews.state.saved && !reviews.dirty()}>
-          <SettingsNote live>{ctx.t("vxs.settings.review.saved")}</SettingsNote>
-        </Show>
-        <Show when={reviews.dirty() && !reviews.locked()}>
-          <SettingsNote
-            kind="box"
-            actions={
-              <>
-                <VxsButton
-                  kind="ghost"
-                  size={24}
-                  disabled={reviews.inactive()}
-                  onClick={() => reviews.discard()}
-                >
-                  {ctx.t("vxs.settings.review.discard")}
-                </VxsButton>
-                <VxsButton
-                  size={24}
-                  disabled={reviews.inactive()}
-                  onClick={() =>
-                    switches.confirmSave(ctx.t("vxs.settings.review.confirm"), () => void reviews.apply())
-                  }
-                >
-                  {ctx.t(reviews.state.pending ? "vxs.settings.review.saving" : "vxs.settings.review.save")}
-                </VxsButton>
-              </>
-            }
-          >
-            {ctx.t("vxs.settings.review.unsaved")}
-          </SettingsNote>
-        </Show>
-      </div>
       <SettingsSection title="vxs.settings.review.others">
         <SettingsRow
           title={ctx.t("vxs.settings.review.others.name")}
           description={ctx.t("vxs.settings.review.others.text")}
         >
-          <VxsButton kind="ghost" size={24} onClick={() => ctx.openPlace("settings", "subagents")}>
+          <VxsButton kind="ghost" size={24} onClick={() => ctx.bridge.open.settings("subagents")}>
             {ctx.t("vxs.settings.review.others.open")}
           </VxsButton>
         </SettingsRow>
