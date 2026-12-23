@@ -42,6 +42,7 @@ import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { SignatureHeader } from "@/signature/header"
+import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
@@ -209,6 +210,7 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
+  const signature = useSignature()
   const displayServer = createMemo(() => {
     const key = props.serverKey ?? server.key
     const conn = server.list.find((item) => ServerConnection.key(item) === key)
@@ -219,6 +221,15 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
     tabs.removeSessionTab({ server: props.serverKey ?? server.key, sessionId: props.sessionID })
   }
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
+    if (signature())
+      return (
+        <SessionNotFound
+          server={props.serverKey ?? server.key}
+          sessionID={props.sessionID}
+          header={!!props.serverKey}
+          onClose={closeTab}
+        />
+      )
     return (
       <div class="flex-1 min-h-0 overflow-hidden">
         <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-4">

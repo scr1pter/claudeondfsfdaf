@@ -1,7 +1,8 @@
-// Context: today's context tab, opened from the ring in row 2 and from the Panels menu (no shortcut on the boards).
+// Context: how full the model's context is (U34A, screens/session-tools/context.tsx), opened from the ring in row 2 and
+// from the Panels menu (no shortcut on the boards).
 // The icon set has no ring with an arc, so the glyph is the boards' own drawing (FRAME 4.6; Simulator 320).
 import { definePanel } from "../registry/panels"
-import { PanelSlot } from "../session/panel-slots"
+import { ContextPane } from "../screens/session-tools/context"
 
 export default definePanel({
   id: "context",
@@ -14,5 +15,5 @@ export default definePanel({
   ),
   order: 80,
   canOpen: (ctx) => !!ctx.session,
-  render: () => <PanelSlot id="context" />,
+  render: () => <ContextPane />,
 })

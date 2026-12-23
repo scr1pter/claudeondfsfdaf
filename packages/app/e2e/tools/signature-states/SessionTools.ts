@@ -6,6 +6,7 @@
 // The default state needs U34B's session-tools.ts; the docks bring their own data (session-docks.ts).
 
 import { cloudHost, liveSample } from "./More"
+import { CHILD_ROUTE, goneRoute } from "../signature-scenarios/session-context"
 import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
@@ -53,6 +54,28 @@ const docks2: StatePatch = {
   ],
 }
 
+// U34A. The gate's part of these views is the pane under its strip (--region 865,87,655,813), the stage beside the
+// sidebar (383,0,1137,900) and the notice above where the composer would be (592,836,720,48).
+const context: StatePatch = {
+  scenario: "session-context",
+  scenarioOptions: { header: true },
+  actions: [
+    { do: "click", selector: '[aria-label="View context usage"]' },
+    { do: "wait", selector: "[data-vxs-context]" },
+    { do: "hover", selector: "[data-vxs-header]" },
+  ],
+}
+const notfound: StatePatch = {
+  scenario: "session-context",
+  route: goneRoute(),
+  actions: [{ do: "wait", selector: "[data-vxs-not-found]" }],
+}
+const child: StatePatch = {
+  scenario: "session-context",
+  route: CHILD_ROUTE,
+  actions: [{ do: "wait", selector: '[data-vxs-composer="child"]' }],
+}
+
 const states: BoardStates = {
   board: "SessionTools",
   viewport: { width: 1520, height: 900 },
@@ -65,9 +88,20 @@ const states: BoardStates = {
     masks: [],
   },
   tweaks: {
-    view: { docks, docks2 },
+    view: { docks, docks2, context, notfound, child },
     overlay: { none: {} },
   },
 }
+
+/** What the button check (signature-controls.ts) may find on one side only. */
+export const controls = [
+  {
+    problem: "extra",
+    role: "button",
+    name: "Session details",
+    state: "view=context",
+    reason: "what today's Context tab lists and the board leaves out (the ledger, the token mix, model economics)",
+  },
+] as const
 
 export default states

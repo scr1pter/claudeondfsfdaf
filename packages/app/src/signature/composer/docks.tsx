@@ -7,7 +7,9 @@ import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
+import { useSync } from "@/context/sync"
 import { focusFree } from "./docks-session"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
@@ -224,16 +226,39 @@ export function SignatureChildNotice(props: {
   onBack?: () => void
 }) {
   const language = useLanguage()
+  const sync = useSync()
+  const params = useParams()
+  const child = () => (params.id ? sync().session.get(params.id) : undefined)
+  // The buttons' hover texts name the two sessions, once their titles are known.
+  const name = () => child()?.title
+  const main = () => {
+    const id = child()?.parentID
+    return id ? sync().session.get(id)?.title : undefined
+  }
   return (
     <div ref={props.ref} role="note" data-component="session-child-notice" data-vxs-composer="child">
       <span data-slot="text">{language.t("session.child.notice")}</span>
       <Show when={props.onTalk}>
-        <VxsButton kind="secondary" size={24} title={language.t("vxs.composer.child.talk")} onClick={props.onTalk}>
+        <VxsButton
+          kind="secondary"
+          size={24}
+          title={
+            name() ? language.t("vxs.child.talk", { name: name() ?? "" }) : language.t("vxs.composer.child.talk")
+          }
+          onClick={props.onTalk}
+        >
           {language.t("session.child.talk")}
         </VxsButton>
       </Show>
       <Show when={props.onBack}>
-        <VxsButton kind="ghost" size={24} title={language.t("vxs.composer.child.back")} onClick={props.onBack}>
+        <VxsButton
+          kind="ghost"
+          size={24}
+          title={
+            main() ? language.t("vxs.child.back", { name: main() ?? "" }) : language.t("vxs.composer.child.back")
+          }
+          onClick={props.onBack}
+        >
           {language.t("session.child.backToParent")}
         </VxsButton>
       </Show>
