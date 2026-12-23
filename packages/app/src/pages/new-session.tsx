@@ -42,7 +42,12 @@ export default function NewSessionPage() {
   const route = useSessionKey()
   const signature = useSignature()
   const tabs = useTabs()
-  const [searchParams, setSearchParams] = useSearchParams<{ draftId?: string; prompt?: string; send?: string }>()
+  const [searchParams, setSearchParams] = useSearchParams<{
+    draftId?: string
+    prompt?: string
+    send?: string
+    mention?: string
+  }>()
   // The prompt to send once models load, when one arrives with send (a Fix
   // this deploy handoff, for example). `true` sends what the composer holds: a
   // message that waited for its project to be chosen (Signature).
@@ -95,8 +100,14 @@ export default function NewSessionPage() {
     untrack(() => {
       const text = searchParams.prompt
       if (!text) return
-      takePrompt({ text, send: searchParams.send === "1" })
-      setSearchParams({ ...searchParams, prompt: undefined, send: undefined })
+      const send = searchParams.send === "1"
+      // A Hands pill only ever goes into a draft that waits to be sent: an address never starts computer use.
+      takePrompt({
+        text,
+        send,
+        mention: signature() && !send && searchParams.mention === "computer" ? "computer" : undefined,
+      })
+      setSearchParams({ ...searchParams, prompt: undefined, send: undefined, mention: undefined })
     })
   })
 

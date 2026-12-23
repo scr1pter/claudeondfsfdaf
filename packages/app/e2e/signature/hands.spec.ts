@@ -161,15 +161,23 @@ test("a warning that comes up on the last step is shown there", async ({ page })
   await expect(dialog.locator('[data-onboarding-row="preview"]')).toBeVisible()
 })
 
-test("from Settings, the picked example goes into the message box and is not sent", async ({ page }) => {
-  await open(page, { granted: true })
+// Settings has no message box of its own, so the example waits in a new session's draft.
+const fromSettings = async (page: Page) => {
   await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2")
-  await settings.getByRole("tab", { name: "Vector Hands", exact: true }).click()
-  await settings.getByRole("switch", { name: "Use Vector Hands" }).press("Space")
+  const settings = page.locator("[data-vxs-settings='root']")
+  await settings.getByRole("navigation").getByText("Vector Hands", { exact: true }).click()
+  await expect(settings.getByRole("heading", { level: 1, name: "Vector Hands" })).toBeVisible()
+  await settings.getByRole("switch", { name: "Use Vector Hands" }).click({ force: true })
   await setup(page, "Let Vector use your apps").getByRole("button", { name: "Turn on Vector Hands" }).click()
   await setup(page, "Permissions").getByRole("button", { name: "Continue" }).click()
-  const dialog = setup(page, "Try it")
+  return setup(page, "Try it")
+}
+
+test("from Settings, the picked example goes into a new message box and is not sent", async ({ page }) => {
+  await open(page, { granted: true })
+  await editor(page).click()
+  await page.keyboard.type(NOTES_DRAFT)
+  const dialog = await fromSettings(page)
   const examples = dialog.getByRole("group", { name: "Examples" }).getByRole("button")
   await expect(examples.nth(0)).toHaveAttribute("aria-pressed", "true")
   await examples.nth(2).press("Space")
@@ -180,6 +188,20 @@ test("from Settings, the picked example goes into the message box and is not sen
   await dialog.getByRole("button", { name: "Finish" }).click()
   await expect(dialog).toHaveCount(0)
   await expect(editor(page)).toContainText("copy the Q3 chart into my Keynote deck")
+  await expect(editor(page).locator('[data-type="computer"]')).toHaveText("@Hands")
+  await expect(editor(page)).not.toContainText(NOTES_DRAFT)
+  expect((await calls(page)).filter((call) => call.method === "command")).toEqual([])
+  // The words already written are still where they were.
+  await page.goto(scenario().paths.session)
+  await expect(editor(page)).toContainText(NOTES_DRAFT)
+})
+
+test("Finish is one click when no example was picked by hand", async ({ page }) => {
+  await open(page, { granted: true })
+  const dialog = await fromSettings(page)
+  await dialog.getByRole("button", { name: "Finish" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor(page).locator('[data-type="computer"]')).toHaveText("@Hands")
   expect((await calls(page)).filter((call) => call.method === "command")).toEqual([])
 })
 
