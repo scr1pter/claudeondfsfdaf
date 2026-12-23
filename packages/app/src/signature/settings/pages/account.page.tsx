@@ -18,7 +18,7 @@ import { placeHref } from "../../registry/places"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { signatureSample } from "../../data/sample"
 import { SettingsPage, SettingsSection } from "../parts"
-import { Organization } from "./account-organization"
+import { Organization } from "./organization"
 import { settingsEntry } from "../search-index"
 import "./account.page.css"
 
@@ -734,7 +734,6 @@ function AccountPage() {
           </SettingsSection>
         </Show>
 
-        <Organization />
         <Show when={account().authenticated}>
           <SettingsSection
             title="vxs.settings.account.delete"
@@ -817,6 +816,7 @@ function AccountPage() {
             </div>
           </SettingsSection>
         </Show>
+        <Organization />
       </div>
     </SettingsPage>
   )
@@ -829,5 +829,6 @@ export default defineSettingsPage({
     { section: "vxs.settings.account.codium", keywords: ["plan", "billing", "invoices", "subscription", "usage"] },
     { section: "vxs.settings.account.reports", keywords: ["bug", "report"] },
     { section: "vxs.settings.account.delete", keywords: ["delete", "remove"] },
+    { section: "vxs.settings.account.organization", keywords: ["organization"] },
   ],
 })

@@ -438,7 +438,7 @@ const run = (
   params: Tool.InferParameters<typeof BrowserTool>,
   extra?: Tool.Context["extra"],
   guests?: FreeModelGuests.Interface,
-  policy?: Partial<Pick<Tool.Context, "deniedResources" | "parentID">>,
+  policy?: Partial<Pick<Tool.Context, "deniedResources" | "denyRules" | "parentID">>,
 ) =>
   Effect.gen(function* () {
     asked.length = 0
@@ -466,7 +466,12 @@ const run = (
   })
 
 describe("browser tool", () => {
-  const ruled = (denied: readonly string[]): Pick<Tool.Context, "deniedResources"> => ({
+  const ruled = (
+    denied: readonly string[],
+    refusals: readonly string[] = ["https://docs.example.com"],
+  ): Pick<Tool.Context, "deniedResources" | "denyRules"> => ({
+    denyRules: (permission) =>
+      Effect.succeed(refusals.map((pattern) => ({ permission, pattern, action: "deny" as const }))),
     deniedResources: (req) =>
       Effect.succeed(req.patterns.filter((pattern) => denied.includes(`${req.permission} ${pattern}`))),
   })
@@ -504,6 +509,11 @@ describe("browser tool", () => {
       expect((yield* read({ "browser:read": "allow" })).asked).toEqual(["browser_interact"])
       expect((yield* read({ ...readOnly, browser_external: "ask" })).asked).toEqual(["browser_interact"])
       expect((yield* read(readOnly, ["browser_external https://docs.example.com"])).asked).toEqual(["browser_interact"])
+      // A refusal that is not the person's own (a company's "*", say) covers reading too.
+      const other = yield* run({ action: "read" }, undefined, undefined, ruled([], ["*"])).pipe(
+        Effect.provideService(Config.Service, yield* own(readOnly)),
+      )
+      expect(other.asked).toEqual(["browser_interact"])
     }),
   )
 

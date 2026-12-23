@@ -2,48 +2,64 @@
 // The board draws no such part, so it shows only to an account that belongs to an organization; everyone else sees
 // the board's page as drawn. Without it, someone whose organization is active would have no way back to their own.
 import { useQueryClient } from "@tanstack/solid-query"
-import { createMemo, createResource, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, createResource, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
-import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { useFrameContext } from "../../frame/frame-context"
-import { SettingsRow, SettingsSection, SettingsSelect } from "../parts"
+import { SettingsNote, SettingsRow, SettingsSection, SettingsSelect } from "../parts"
+
+type Org = { orgID: string; orgName: string; accountID: string; active: boolean }
 
 export function Organization() {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const serverSDK = useServerSDK()
   const queryClient = useQueryClient()
-  // With a first value and read as `latest`: an unresolved read would blank the whole page.
-  const [found, { refetch }] = createResource(
-    () => serverSDK(),
-    (sdk) =>
-      sdk.client.experimental.console
-        .listOrgs()
-        .then((result) => result.data?.orgs ?? [])
-        .catch(() => []),
-    { initialValue: [] },
-  )
+  // A server or account change starts over, so one's organizations are never shown or chosen as another's.
+  const [revision, setRevision] = createSignal(0)
   onMount(() => {
-    const stop = platform.vectorAccount?.onChange(() => void refetch())
+    const stop = platform.vectorAccount?.onChange(() => setRevision((value) => value + 1))
     if (stop) onCleanup(stop)
   })
-  const orgs = createMemo(() => found.latest)
+  const scope = createMemo(() => ({ sdk: serverSDK(), revision: revision() }))
+  return (
+    <Show when={scope()} keyed>
+      {(current) => <Choice sdk={current.sdk} />}
+    </Show>
+  )
+}
+
+function Choice(props: { sdk: ReturnType<ReturnType<typeof useServerSDK>> }) {
+  const ctx = useFrameContext()
+  const queryClient = useQueryClient()
+  const [failed, setFailed] = createSignal(false)
+  // With a first value and read as `latest`: an unresolved read would blank the whole page. A later read that fails
+  // keeps the list: it says so only to someone who already saw one.
+  const [found, { refetch }] = createResource(
+    async (_, info: { value: Org[] | undefined }) => {
+      const result = await props.sdk.client.experimental.console.listOrgs().catch(() => undefined)
+      if (result?.data) return result.data.orgs
+      if (info.value?.length) setFailed(true)
+      return info.value ?? []
+    },
+    { initialValue: [] as Org[] },
+  )
+  const orgs = () => found.latest
   const active = () => orgs().find((org) => org.active)?.orgID ?? ""
 
   const select = async (orgID: string) => {
-    const sdk = serverSDK()
+    setFailed(false)
     const org = orgs().find((item) => item.orgID === orgID)
-    const switched = await sdk.client.experimental.console
+    const switched = await props.sdk.client.experimental.console
       .switchOrg({ orgID: org?.orgID ?? null, ...(org ? { accountID: org.accountID } : {}) })
       .then((result) => result.data === true)
       .catch(() => false)
-    if (!switched) showVxsToast({ title: ctx.t("vxs.settings.account.organization.failed") })
+    if (!switched) setFailed(true)
     // Read again either way: what is active is the server's answer.
     void refetch()
     if (switched)
       void queryClient
-        .invalidateQueries({ predicate: (query) => query.queryKey[0] === sdk.scope })
+        .invalidateQueries({ predicate: (query) => query.queryKey[0] === props.sdk.scope })
         .catch(() => undefined)
   }
 
@@ -66,6 +82,11 @@ export function Organization() {
             />
           )}
         </SettingsRow>
+        <Show when={failed()}>
+          <SettingsNote kind="text">
+            <span role="alert">{ctx.t("vxs.settings.account.organization.failed")}</span>
+          </SettingsNote>
+        </Show>
       </SettingsSection>
     </Show>
   )

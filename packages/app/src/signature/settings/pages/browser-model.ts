@@ -94,7 +94,9 @@ export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
 // is for sites not in the list: a listed site that nothing lets be read keeps it that way.
 function readRules(rules: BrowserRules, choice: NewSites): Record<string, Action> {
   if (choice !== "read") return { "*": "deny" }
-  const listed = sites(rules).filter((site) => action(rules, "browser:read", site.key) !== "allow")
+  const listed = sites(rules).filter(
+    (site) => action({ "browser:read": rules["browser:read"] }, "browser:read", site.key) !== "allow",
+  )
   return { "*": "allow", ...Object.fromEntries(listed.map((site) => [site.key, "deny" as const])) }
 }
 

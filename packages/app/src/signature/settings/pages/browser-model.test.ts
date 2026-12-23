@@ -106,4 +106,13 @@ describe("browser permission rules", () => {
     const rules = { browser_external: { "*": "ask", "https://a.example": "ask" }, browser_interact: { "*": "deny" } }
     expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
   })
+
+  test("an allow for everything does not count as a rule that lets a listed site be read", () => {
+    const rules = {
+      "*": "allow",
+      browser_external: { "*": "ask", "https://a.example": "allow" },
+      browser_interact: { "*": "ask", "https://a.example": "deny" },
+    }
+    expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
+  })
 })

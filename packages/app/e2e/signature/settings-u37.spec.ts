@@ -372,7 +372,11 @@ test("Browser: the repository's dev server is listed, and only one Vector starte
 })
 
 /** Settings › Account with the organizations this account belongs to; what the app asks to switch to is kept. */
-async function account(page: Page, orgs: { orgID: string; orgName: string; accountID: string; active: boolean }[]) {
+async function account(
+  page: Page,
+  orgs: { orgID: string; orgName: string; accountID: string; active: boolean }[],
+  fails = false,
+) {
   const switched: Json[] = []
   const setup = accountScenario({ settings: "account" })
   await page.setViewportSize({ width: 1360, height: 860 })
@@ -394,6 +398,7 @@ async function account(page: Page, orgs: { orgID: string; orgName: string; accou
     if (route.request().method() !== "POST") return route.fulfill(answer(true))
     const body = route.request().postDataJSON() as { orgID: string | null }
     switched.push(body)
+    if (fails) return route.fulfill({ ...answer({}), status: 500 })
     orgs.forEach((org) => (org.active = org.orgID === body.orgID))
     return route.fulfill(answer(true))
   })
@@ -418,6 +423,7 @@ test("an account in no organization sees no Organization part", async ({ page })
 test("an account in an organization chooses whose settings it uses", async ({ page }) => {
   const { switched, show } = await account(page, [
     { orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true },
+    { orgID: "org_2", orgName: "Globex", accountID: "acc_1", active: false },
   ])
   const select = page.getByRole("button", { name: /^Settings from/ })
   await expect(select).toContainText("Acme")
@@ -425,10 +431,19 @@ test("an account in an organization chooses whose settings it uses", async ({ pa
   await page.getByRole("menuitemradio", { name: "Personal" }).click()
   await expect(select).toContainText("Personal")
   await select.press("Enter")
-  await page.getByRole("menuitemradio", { name: "Acme" }).press("Enter")
-  await expect(select).toContainText("Acme")
-  expect(switched.map((body) => body.orgID)).toEqual([null, "org_1"])
+  await page.getByRole("menuitemradio", { name: "Globex" }).press("Enter")
+  await expect(select).toContainText("Globex")
+  expect(switched.map((body) => body.orgID)).toEqual([null, "org_2"])
   await page.reload()
   await show()
-  await expect(page.getByRole("button", { name: /^Settings from/ })).toContainText("Acme")
+  await expect(page.getByRole("button", { name: /^Settings from/ })).toContainText("Globex")
+})
+
+test("a switch the server does not confirm says so and keeps what was active", async ({ page }) => {
+  await account(page, [{ orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true }], true)
+  const select = page.getByRole("button", { name: /^Settings from/ })
+  await select.click()
+  await page.getByRole("menuitemradio", { name: "Personal" }).click()
+  await expect(page.getByRole("alert").filter({ hasText: "Vector could not confirm the switch." })).toBeVisible()
+  await expect(select).toContainText("Acme")
 })

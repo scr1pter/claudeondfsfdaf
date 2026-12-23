@@ -810,7 +810,8 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
     // "Read only" (Settings › Browser) refuses acting on a site and still lets the page be read and captured. It is
     // honoured only as the person's own global config says it: `browser:read` allow (a name no tool of a server can
     // take) beside their own refusal to act and their own leave to open. A repository, an agent or a session cannot
-    // grant it, and without it a refusal covers reading, as it always has.
+    // grant it, and without it a refusal covers reading, as it always has. A refusal to act that is not one of their own
+    // (a company's, a repository's, an agent's, a session's) covers reading too.
     function readOnly(origin: string, ctx: Tool.Context) {
       return Effect.gen(function* () {
         if (!config) return false
@@ -820,7 +821,13 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         if (read?.action !== "allow") return false
         if (Permission.evaluate("browser_interact", origin, own).action !== "deny") return false
         if (Permission.evaluate("browser_external", origin, own).action !== "allow") return false
-        return !(yield* denied("browser_external", origin, ctx))
+        if (!ctx.denyRules) return false
+        const theirs = (yield* ctx.denyRules("browser_interact", origin)).every((rule) =>
+          own.some(
+            (item) => item.action === "deny" && item.permission === rule.permission && item.pattern === rule.pattern,
+          ),
+        )
+        return theirs && !(yield* denied("browser_external", origin, ctx))
       })
     }
 
