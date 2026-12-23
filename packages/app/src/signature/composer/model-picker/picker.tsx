@@ -77,15 +77,16 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
         <VxsPopoverContent
           portal={false}
           data-vxs-picker="popover"
+          // Settings is a dialog, and a dialog takes Escape before anything in it: this leaves the key to the picker.
+          data-dialog-keys="capture"
           width={WIDTH}
           aria-label={language.t("vxs.models.title")}
           style={{ "margin-left": `${nudge()}px`, "z-index": props.overlayZIndex }}
-          onCloseAutoFocus={(event: Event) => {
+          onCloseAutoFocus={() => {
+            // The focus is back on the trigger first, so whatever comes next has a place to return it to.
             const run = after.run
-            if (!run) return
             after.run = undefined
-            event.preventDefault()
-            requestAnimationFrame(run)
+            if (run) requestAnimationFrame(run)
           }}
         >
           <ModelPickerBody

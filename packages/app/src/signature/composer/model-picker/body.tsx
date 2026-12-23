@@ -89,7 +89,7 @@ export type ModelPickerBodyProps = {
   /** Closes the picker and runs `next` once it has gone. */
   leave: (next: () => void) => void
   onEscape: () => void
-  /** After a model was picked or a plan asked for. */
+  /** After a model was picked. */
   onPicked?: () => void
 }
 
@@ -228,7 +228,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     reveal()
   }
 
-  const pick = (item: PickerModel) =>
+  const pick = (item: PickerModel) => {
+    if (isLocked(item)) return plans()
     props.leave(() => {
       pickModel(item, {
         set: (chosen) => props.model.set({ modelID: chosen.id, providerID: chosen.provider.id }, { recent: true }),
@@ -236,6 +237,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       })
       props.onPicked?.()
     })
+  }
   const plans = () => props.leave(() => void codiumPlans())
   const signIn = () =>
     props.leave(() => {
