@@ -3268,6 +3268,24 @@ export type FileWriteResult = {
   bytes: number
 }
 
+export type FileUndoResult = {
+  id: string
+  file: string
+  change: "block" | "file-removed" | "file-restored"
+}
+
+export type FileUndoError = {
+  name: "FileUndoError"
+  data: {
+    message: string
+    reason: "busy" | "changed" | "unsupported" | "read-only" | "too-large" | "expired" | "failed"
+  }
+}
+
+export type FileUndoRestoreResult = {
+  file: string
+}
+
 export type File = {
   path: string
   added: number
@@ -14971,6 +14989,89 @@ export type FileWriteResponses = {
 }
 
 export type FileWriteResponse = FileWriteResponses[keyof FileWriteResponses]
+
+export type FileUndoData = {
+  body?: {
+    /**
+     * The path the diff names: relative to the repository's root
+     */
+    file: string
+    source: "git" | "branch" | "turn"
+    sessionID?: string
+    messageID?: string
+    block: {
+      /**
+       * First line of the block in the version the file is compared with
+       */
+      line: number
+      before: string
+      after: string
+    }
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/file/undo"
+}
+
+export type FileUndoErrors = {
+  /**
+   * FileUndoError | InvalidRequestError
+   */
+  400: FileUndoError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type FileUndoError2 = FileUndoErrors[keyof FileUndoErrors]
+
+export type FileUndoResponses = {
+  /**
+   * Block undone
+   */
+  200: FileUndoResult
+}
+
+export type FileUndoResponse = FileUndoResponses[keyof FileUndoResponses]
+
+export type FileUndoRestoreData = {
+  body?: {
+    id: string
+    file: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/file/undo/restore"
+}
+
+export type FileUndoRestoreErrors = {
+  /**
+   * FileUndoError | InvalidRequestError
+   */
+  400: FileUndoError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type FileUndoRestoreError = FileUndoRestoreErrors[keyof FileUndoRestoreErrors]
+
+export type FileUndoRestoreResponses = {
+  /**
+   * Block put back
+   */
+  200: FileUndoRestoreResult
+}
+
+export type FileUndoRestoreResponse = FileUndoRestoreResponses[keyof FileUndoRestoreResponses]
 
 export type FileStatusData = {
   body?: never

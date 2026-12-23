@@ -6047,6 +6047,214 @@
         ]
       }
     },
+    "/file/undo": {
+      "post": {
+        "tags": ["file"],
+        "operationId": "file.undo",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Block undone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUndoResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "FileUndoError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FileUndoError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.",
+        "summary": "Undo a block of a change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "description": "The path the diff names: relative to the repository's root"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": ["git", "branch", "turn"]
+                  },
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^ses"
+                  },
+                  "messageID": {
+                    "type": "string",
+                    "pattern": "^msg"
+                  },
+                  "block": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "description": "First line of the block in the version the file is compared with"
+                      },
+                      "before": {
+                        "type": "string"
+                      },
+                      "after": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["line", "before", "after"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["file", "source", "block"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.file.undo({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/file/undo/restore": {
+      "post": {
+        "tags": ["file"],
+        "operationId": "file.undoRestore",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Block put back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUndoRestoreResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "FileUndoError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FileUndoError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.",
+        "summary": "Put an undone block back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id", "file"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.file.undoRestore({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/file/status": {
       "get": {
         "tags": ["file"],
@@ -42548,6 +42756,58 @@
           }
         },
         "required": ["path", "bytes"],
+        "additionalProperties": false
+      },
+      "FileUndoResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string",
+            "enum": ["block", "file-removed", "file-restored"]
+          }
+        },
+        "required": ["id", "file", "change"],
+        "additionalProperties": false
+      },
+      "FileUndoError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["FileUndoError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["busy", "changed", "unsupported", "read-only", "too-large", "expired", "failed"]
+              }
+            },
+            "required": ["message", "reason"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "FileUndoRestoreResult": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": ["file"],
         "additionalProperties": false
       },
       "File": {
