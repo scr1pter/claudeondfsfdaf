@@ -42,6 +42,8 @@ The suite is not part of CI. A first run takes a few minutes longer while Vite o
   the model catalog is a copy of the engine's test fixture; update checks and downloads are off. The children get only
   PATH, the temporary HOME, XDG and TMPDIR folders and their own settings, never the shell's keys. A control server lets
   a spec restart the engine with other config. Teardown stops everything (see below) and removes the temporary folder.
+  On Linux that folder is made in `/var/tmp`, not `/tmp`: the shell sandbox mounts an empty `/tmp` over the real one, so
+  a HOME under it would not be the read-only HOME a user's sandboxed command sees.
 - Loopback only. The children's `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` point at a closed loopback port, with
   `NO_PROXY` for `127.0.0.1` and `localhost`, and the browser gets the same proxy: Bun's fetch, npm and bun install,
   git and curl, whatever an agent runs, and the page all fail at once on anything else (a plugin or provider download, a

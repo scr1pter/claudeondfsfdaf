@@ -22,6 +22,9 @@ const MARK = "VECTOR_ACCEPTANCE_PROCESS"
 // Where the children's HTTP clients (Bun's fetch, npm and bun install, git, curl) send anything not on loopback: a
 // closed port, so a spec that reaches for the internet fails at once instead of passing only where it is reachable.
 const DEAD_PROXY = "http://127.0.0.1:9"
+// Where each run's temporary folder is made. On Linux not in /tmp: the shell sandbox gives a command an empty /tmp of
+// its own, so a HOME in it is not the read-only one a user's command sees.
+const temporary = process.platform === "linux" ? "/var/tmp" : os.tmpdir()
 
 // Every process the setup started, until it exits, with the command that started it. Module state: setup, restarts and
 // teardown share this one process.
@@ -39,7 +42,7 @@ export default async function globalSetup(config: FullConfig) {
   await reapStale()
   await rm(logs, { recursive: true, force: true })
   await mkdir(logs, { recursive: true })
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "vector-acceptance-")))
+  const root = await realpath(await mkdtemp(path.join(temporary, "vector-acceptance-")))
   const run = { root, runner: { pid: process.pid, started: startedAt(process.pid) } }
   remember(run)
   const base = await isolatedEnv(root)
@@ -392,7 +395,7 @@ async function reapStale() {
   // Only a folder this harness makes: the record is a file on disk, and this stops what works in the folder it names
   // and deletes it.
   if (
-    path.dirname(stale.root) !== (await realpath(os.tmpdir())) ||
+    path.dirname(stale.root) !== (await realpath(temporary)) ||
     !path.basename(stale.root).startsWith("vector-acceptance-")
   )
     return
