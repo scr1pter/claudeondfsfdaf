@@ -1,4 +1,5 @@
 import { join } from "node:path"
+import { GitState } from "@vectordevai/core/git-state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalStartup } from "@vectordevai/core/local-mode/startup"
 
@@ -11,8 +12,12 @@ import { LocalStartup } from "@vectordevai/core/local-mode/startup"
 // desktop's own folder (VECTOR_AGENT_CONFIG_DIR), and the engine's state and data folders (LocalStartup.policy). While
 // the app runs, local-mode.ts reads them again each time it compares with the engine (connectDesktopLocal).
 
-/** Resolves this process's Vector Local policy from the desktop's own folders; preferAppEnv must have run. */
+/**
+ * Resolves this process's Vector Local policy from the desktop's own folders; preferAppEnv must have run. This
+ * process's git reads what the engine notes for it in the same state folder (core git-state.ts).
+ */
 export function resolveDesktopLocal(userData: string) {
+  GitState.setGlobal(desktopLocalFolders(userData))
   return Egress.configure(readDesktopLocal(userData))
 }
 

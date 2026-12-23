@@ -13,6 +13,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { Effect, Layer, Scope, Context, Stream, Types, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { AppProcess } from "@vectordevai/core/process"
 import { ProjectV2 } from "@vectordevai/core/project"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
@@ -127,7 +128,10 @@ const layer = Layer.effect(
         return { code, text, stderr } satisfies GitResult
       },
       Effect.scoped,
-      Effect.catch(() => Effect.succeed({ code: 1, text: "", stderr: "" } satisfies GitResult)),
+      // Why git could not start, or may not (core git-guard.ts), which initGit says.
+      Effect.catch((error) =>
+        Effect.succeed({ code: 1, text: "", stderr: GitGuard.reason(error) ?? error.message } satisfies GitResult),
+      ),
     )
 
     const emitUpdated = (data: Info) =>

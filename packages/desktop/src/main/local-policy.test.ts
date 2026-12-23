@@ -22,7 +22,14 @@ Object.assign(process.env, {
 })
 const policy = resolveDesktopLocal(userData)
 const account = Egress.decide({ source: "vector-account", url: "https://vectordev.ai/api/account/profile" })
-console.log(JSON.stringify({ started, pending: policy.pending === true, enabled: policy.enabled, account: account.rule }))
+// What this process's git reads: a note the engine leaves in its own state folder.
+const { GitGuard } = await import(${JSON.stringify(path.join(CORE, "../git-guard.ts"))})
+const opened = path.join(process.env.HOME, "opened")
+const note = path.join(userData, "xdg-state", "vector", "repositories", new Bun.CryptoHasher("sha256").update(opened).digest("hex") + ".json")
+await Bun.write(note, JSON.stringify({ folder: opened, settings: null }, null, 2) + "\\n")
+await Bun.write(path.join(opened, ".git", "HEAD"), "ref: refs/heads/main\\n")
+const git = GitGuard.start(["status"], opened, process.env).refused?.includes(note) === true
+console.log(JSON.stringify({ started, pending: policy.pending === true, enabled: policy.enabled, account: account.rule, git }))
 `
 
 const write = (file: string, value: unknown) => {
@@ -49,7 +56,13 @@ describe("desktop main's Vector Local policy", () => {
     const home = await mkdtemp(path.join(tmpdir(), "vector-desktop-local-"))
     try {
       write(path.join(home, ".config", "vector", "vector.json"), { local: { enabled: true } })
-      expect(await start(home)).toEqual({ started: true, pending: false, enabled: false, account: "local-off" })
+      expect(await start(home)).toEqual({
+        started: true,
+        pending: false,
+        enabled: false,
+        account: "local-off",
+        git: false,
+      })
     } finally {
       await rm(home, { recursive: true, force: true })
     }
@@ -72,6 +85,7 @@ describe("desktop main's Vector Local policy", () => {
           pending: false,
           enabled: true,
           account: "vector-service",
+          git: true,
         })
         rmSync(file)
       }
@@ -89,7 +103,13 @@ describe("desktop main's Vector Local policy", () => {
       write(path.join(home, "user-data", "xdg-data", "vector", "local-confirmed-0123456789abcdef.json"), {
         local: { enabled: true },
       })
-      expect(await start(home)).toEqual({ started: false, pending: false, enabled: true, account: "vector-service" })
+      expect(await start(home)).toEqual({
+        started: false,
+        pending: false,
+        enabled: true,
+        account: "vector-service",
+        git: true,
+      })
     } finally {
       await rm(home, { recursive: true, force: true })
     }

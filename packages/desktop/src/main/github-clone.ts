@@ -390,6 +390,7 @@ async function moveIntoPlace(run: CloneRun, partial: string, context: CloneConte
         { suggestedFolder: await suggestFolder(context) },
       )
     }
+    GitGuard.forget(context.target)
     const error = await rename(partial, context.target).then(
       () => undefined,
       (error: NodeJS.ErrnoException) => error,

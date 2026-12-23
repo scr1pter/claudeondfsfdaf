@@ -1,7 +1,9 @@
 export * as GitGuard from "./git-guard"
 
-import { readFileSync } from "node:fs"
+import { lstatSync, readdirSync, readFileSync } from "node:fs"
+import os from "node:os"
 import path from "node:path"
+import { GitState } from "./git-state"
 import { Egress } from "./local-mode/egress"
 import { WorkTree } from "./util/work-tree"
 
@@ -11,8 +13,9 @@ import { WorkTree } from "./util/work-tree"
  * settings read-only (engine sandbox.ts, `checkoutSettings`), so the drivers and hooks the owner set up (Git LFS,
  * git-crypt) go on working for the engine and for commands alike. What a mount cannot keep out is decided here, with
  * Vector Local on, for every git the engine starts but the unattended checkouts' (engine worktree/index.ts), which has
- * stricter rules of its own: settings read from another folder, and a repository inside the repository, whose settings
- * are its own and may be a command's. Nothing changes with Vector Local off.
+ * stricter rules of its own: settings read from another folder, a repository inside the repository, whose settings are
+ * its own and may be a command's, and a repository made where Vector works after a command first ran there (`remember`).
+ * Nothing changes with Vector Local off.
  *
  * A command may still be running, so nothing here may rest on a look at the files alone: git gets what decides which
  * settings it reads as an argument or in its environment.
@@ -51,6 +54,12 @@ export class Refused extends Error {
   readonly syscall = "spawn git"
 }
 
+/** What a Refused under `error`, what starting git through a process service failed with, says to the person. */
+export function reason(error: unknown): string | undefined {
+  if (error instanceof Refused) return error.message
+  return error instanceof Error ? reason(error.cause) : undefined
+}
+
 /** Where the subcommand starts: past git's own options, and the value of each that takes one. */
 export function subcommandAt(args: readonly string[]) {
   const at = args.findIndex((word, index) => !word.startsWith("-") && !GLOBAL_VALUED.has(args[index - 1] ?? ""))
@@ -65,18 +74,36 @@ export function start(command: readonly string[], cwd: string, env: NodeJS.Proce
   const policy = Egress.policy()
   const subcommand = command[subcommandAt(command)]
   // `init` and `clone` make a repository of their own, and a caller that names the settings to read has decided.
-  const place =
-    !policy.enabled || subcommand === "init" || subcommand === "clone" || env.GIT_COMMON_DIR
-      ? undefined
-      : repository(command, cwd, env)
+  const makes = subcommand === "init" || subcommand === "clone"
+  const place = !policy.enabled || makes || env.GIT_COMMON_DIR ? undefined : repository(command, cwd, env)
   const settings = place && settingsOf(place.folder)
-  const refused = policy.enabled ? refusal(subcommand, place?.folder, settings) : undefined
+  const refused = !policy.enabled
+    ? undefined
+    : makes
+      ? making(command, cwd, env)
+      : (refusal(subcommand, place?.folder, settings) ?? later(place?.at, settings))
   if (refused !== undefined) return { refused }
+  if (!place || !settings || !pins(place, settings)) return { refused, args: args(command), env }
   return {
     refused,
     args: args(command),
-    env: place && settings && pins(place, settings) ? { ...env, GIT_COMMON_DIR: settings } : env,
+    env: { ...env, GIT_COMMON_DIR: settings, ...(hooked(place.folder, settings, env) ? GitState.hooks(env) : {}) },
   }
+}
+
+/**
+ * Notes, before a command runs that may write `writable`, what repository each of `folders` and each folder around it is
+ * the top of, or that it is of none. git takes the nearest one, so a command could make one there, with settings that
+ * run its programs. What a sandbox keeps as it is needs no note: a `.git` that is there and is no link. Throws where a
+ * note cannot be kept, and then the command may not run.
+ */
+export function remember(folders: readonly string[], writable: readonly string[]) {
+  const around = (folder: string): string[] =>
+    writable.some((place) => WorkTree.within(folder, place)) ? [folder, ...outside(folder).flatMap(around)] : []
+  new Set(folders.flatMap((folder) => around(WorkTree.real(folder)))).forEach((place) => {
+    const settings = settingsAt(place)
+    if (settings === undefined || lstatSync(path.join(place, ".git")).isSymbolicLink()) GitState.note(place, settings)
+  })
 }
 
 /** The arguments the engine's git gets: `args`, kept out of the repositories inside the one it runs in. */
@@ -110,24 +137,80 @@ function refusal(subcommand: string | undefined, folder: string | undefined, set
   return `Vector did not run git here. ${path.join(folder, "commondir")} makes git read another folder's settings, which no checkout git makes does, so a command may have left it there. Delete that file if you did not write it.`
 }
 
-// The Git folder a command works in, and its work tree: the ones its options or environment name, or the checkout
-// around the folder it starts in.
+/** Drops what is noted about `folder` (`remember`), which need not be there: Vector makes or removes it itself. */
+export function forget(folder: string) {
+  GitState.forget(path.join(WorkTree.real(path.dirname(folder)), path.basename(folder)))
+}
+
+/** The repository in `folder` where it was made after a command first ran there (`remember`), and the note that says so. */
+export function made(folder: string) {
+  const place = WorkTree.real(folder)
+  const settings = settingsAt(place)
+  const file = settings && GitState.changed(place, settings)
+  return file ? { folder: place, file } : undefined
+}
+
+// Why git may not use the repository at `at`, a real path, with the settings it has now (`remember`).
+function later(at: string | undefined, settings: string | undefined) {
+  const file = at === undefined ? undefined : GitState.changed(at, settings)
+  if (file === undefined) return undefined
+  return `Vector did not run git here. The repository in ${at} was made after a command first ran there with Vector Local on, so its settings may be a command's, and git runs the programs they name. If you made it yourself, delete ${file}, then try again.`
+}
+
+// `git init` where it starts makes the repository of a folder that had none, and so does a clone into one: what was noted
+// there is over. What is there already, a repository or the start of one, may be a command's, and init would take it as
+// it is.
+function making(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
+  const at = subcommandAt(command)
+  const options = command.slice(0, at)
+  const named = env.GIT_DIR || options.some((word) => word.startsWith("--git-dir") || word === "--bare")
+  const target = command[at] === "clone" ? command.at(-1)! : "."
+  if (named || (command[at] === "init" && command.slice(at + 1).some((word) => !word.startsWith("-")))) return undefined
+  const place = WorkTree.real(path.resolve(startOf(options, cwd), target))
+  const git = path.join(place, ".git")
+  if (WorkTree.stat(git)) return later(place, settingsAt(place) ?? git)
+  forget(place)
+  return undefined
+}
+
+function startOf(options: readonly string[], cwd: string) {
+  return path.resolve(cwd, ...options.filter((_, index) => options[index - 1] === "-C"))
+}
+
+// The Git folder a command works in, its work tree and `at`, the folder whose `.git` it is: the ones its options or
+// environment name, or the checkout around the folder it starts in, and then whether that lies `below` its top.
 function repository(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
   const options = command.slice(0, subcommandAt(command))
-  const start = path.resolve(cwd, ...options.filter((_, index) => options[index - 1] === "-C"))
+  const start = startOf(options, cwd)
   const named = (option: string) =>
     options.flatMap((word, index) =>
       word.startsWith(`${option}=`) ? [word.slice(option.length + 1)] : options[index - 1] === option ? [word] : [],
     )
   const place = (value: string | undefined) => (value ? WorkTree.real(path.resolve(start, value)) : undefined)
-  const chosen = place(named("--git-dir").at(-1) ?? env.GIT_DIR)
+  const git = named("--git-dir").at(-1) ?? env.GIT_DIR
+  const chosen = place(git)
   const work = place(named("--work-tree").at(-1) ?? env.GIT_WORK_TREE)
-  if (chosen) return { folder: chosen, top: work }
-  const at = WorkTree.real(start)
-  const found = checkout(at)
+  if (git && chosen) {
+    const marker = path.resolve(start, git)
+    const kept = path.basename(marker) === ".git" && WorkTree.stat(path.join(chosen, "HEAD"))
+    return { folder: chosen, top: work, at: kept ? WorkTree.real(path.dirname(marker)) : undefined, below: false }
+  }
+  const from = WorkTree.real(start)
+  const found = checkout(from)
   // Started inside a Git folder, git takes the innermost one there, a submodule's say, for the repository.
-  if (!found || (at !== found.folder && WorkTree.within(at, found.folder))) return undefined
-  return { folder: found.folder, top: work ?? found.top }
+  if (!found || (from !== found.folder && WorkTree.within(from, found.folder))) return undefined
+  return { folder: found.folder, top: work ?? found.top, at: found.top, below: from !== found.top }
+}
+
+// The settings folder of the repository `place` is the top of.
+function settingsAt(place: string) {
+  const git = WorkTree.gitFolder(place)
+  return git && WorkTree.stat(path.join(git, "HEAD")) ? settingsOf(git) : undefined
+}
+
+function outside(folder: string) {
+  const parent = path.dirname(folder)
+  return parent === folder ? [] : [parent]
 }
 
 // As git looks for it: a `.git` that is no Git folder, an empty one say, is passed over for the checkout around it.
@@ -152,21 +235,48 @@ function settingsOf(folder: string) {
 
 /**
  * Whether git is told by name which folder's settings to read, so that it reads the config, filters and hooks of its
- * own repository whatever a command does to `commondir` meanwhile. In a linked checkout always. Elsewhere only where the
- * sandbox cannot keep that file from being made: no mount on Linux can, seatbelt does, and Windows has no sandbox. The
- * hooks git runs get the name too, as a linked checkout's get GIT_DIR, so one that works in another repository has to
- * clear git's variables first.
+ * own repository whatever a command does to `commondir` meanwhile, or makes in a folder git looks in on its way up. In a
+ * linked checkout always. Elsewhere only where the sandbox cannot keep that from being made: no mount on Linux can,
+ * seatbelt keeps out a `commondir`, and Windows has no sandbox. The owner's hooks run without the name (GitState.hooks).
  */
-function pins(place: { folder: string; top: string | undefined }, settings: string) {
+function pins(place: { folder: string; top: string | undefined; below: boolean }, settings: string) {
   if (settings !== place.folder) return process.platform !== "win32"
   // Of a folder named to it, git does not read whether the repository is bare or keeps its work tree elsewhere.
   const config = read(path.join(place.folder, "config")) ?? ""
   const work = config.match(/^\s*worktree\s*=\s*"?(.+?)"?\s*$/im)?.[1]
   return (
-    process.platform === "linux" &&
+    (process.platform === "linux" || (process.platform === "darwin" && place.below)) &&
     !/^\s*bare\s*=\s*true\b/im.test(config) &&
     (work === undefined || WorkTree.real(path.resolve(place.folder, work)) === place.top)
   )
+}
+
+// Whether git may find a hook to run. Where a config names another hooks folder, or another config, it may.
+function hooked(folder: string, settings: string, env: NodeJS.ProcessEnv) {
+  const home = env.HOME ?? os.homedir()
+  const configs = [
+    path.join(settings, "config"),
+    path.join(folder, "config.worktree"),
+    path.join(home, ".gitconfig"),
+    path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "git", "config"),
+    env.GIT_CONFIG_GLOBAL,
+    env.GIT_CONFIG_SYSTEM ?? "/etc/gitconfig",
+  ]
+  return (
+    configs.some((file) => file && /hookspath|^\s*\[\s*include/im.test(read(file) ?? "")) ||
+    Object.entries(env).some(([name, value]) => name.startsWith("GIT_CONFIG_") && /hookspath/i.test(value ?? "")) ||
+    entries(path.join(settings, "hooks")).some(
+      (name) => !name.endsWith(".sample") && (WorkTree.stat(path.join(settings, "hooks", name))?.mode ?? 0) & 0o111,
+    )
+  )
+}
+
+function entries(folder: string) {
+  try {
+    return readdirSync(folder)
+  } catch {
+    return []
+  }
 }
 
 function read(file: string) {

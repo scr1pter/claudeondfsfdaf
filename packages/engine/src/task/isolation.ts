@@ -1676,6 +1676,7 @@ export const make = Effect.gen(function* () {
       yield* io(() => dropBaselines(valid))
     }
     yield* io(() => WorkspaceTrust.forget(Global.Path.state, valid.directory))
+    GitGuard.forget(valid.directory)
     TaskClaims.unprotect(valid.taskID)
   })
   const stats = Effect.fn("TaskIsolation.stats")(function* (record: Record) {

@@ -2168,6 +2168,14 @@ export const ShellTool = Tool.define(
             }) ?? Sandbox.checkoutSettingsNotice(failed))
           : undefined
       if (linked) meta.push(linked)
+      const made =
+        local &&
+        Sandbox.madeRepositoryNotice({
+          command: input.command,
+          output: raw,
+          folders: [input.cwd, input.workspaceRoot],
+        })
+      if (made) meta.push(made)
       const end = headAndTail({ head: start, rest: raw, total, cut, ...limits })
       if (end.cut) cut = true
       if (!file && end.cut) {

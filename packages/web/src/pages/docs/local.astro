@@ -101,14 +101,20 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             again.
           </p>
           <p>
-            A repository that a command makes inside yours is not covered: a command can write its config and hooks.
-            While Vector Local is on, the Git behind the changes view, undo, branch switching, the Commit button and
-            agents' working trees does not look inside one. It saves only the commit that repository is at. It does not
-            run <code>git submodule</code> either, so resetting a working tree does not fetch a missing submodule. The
-            desktop app's GitHub and GitLab buttons, its parallel workspaces and Git in your own terminal do look inside,
-            so check a repository you did not make before you use them. On Linux, a Git hook of yours that works in
-            another repository must first run <code>unset $(git rev-parse --local-env-vars)</code>, because Vector's Git
-            tells hooks which repository they belong to.
+            Two kinds of repository inside yours are not covered, and a command can write their config and hooks: one
+            that a command makes, and a submodule whose <code>.git</code> is a folder of its own rather than a file.
+            While Vector Local is on, Vector's own Git does not look inside either. That is the Git behind the changes
+            view, undo, branch switching, the Commit button, agents' working trees, and the desktop app's GitHub and
+            GitLab buttons and parallel workspaces. It saves only the commit such a repository is at. It does not run
+            <code>git submodule</code> either, so resetting a working tree does not fetch a missing submodule, and does
+            not reset one that has filters of its own, such as git-crypt. Git in your own terminal does look inside, so
+            check a repository you did not make before you use Git in it. Check it before you open its folder in Vector
+            too, because Vector uses the settings of a repository that was there when you opened it.
+          </p>
+          <p>
+            When a command makes a repository in the very folder you opened, Vector's Git does not use that one. Its
+            changes do not show in Vector, and the Commit button says why and names the file to delete if the repository
+            is yours to trust. Commands can go on using it.
           </p>
 
           <h2 id="servers">Model servers</h2>

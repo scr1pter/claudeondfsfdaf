@@ -11,6 +11,7 @@ import { AGENT_MARKER } from "@vectordevai/core/child-environment"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { legacyName } from "@vectordevai/core/flag/legacy"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
 import { OpenFolders } from "@vectordevai/core/open-folders"
@@ -1055,6 +1056,9 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
       ...cargoCredentialPaths(home),
       ...credentialStorePaths(home, input.data ?? Global.Path.data),
     ]
+    // Vector's own git must be able to tell a repository a command made from the owner's.
+    if (hostHome === undefined && Egress.policy().enabled)
+      GitGuard.remember([root, ...OpenFolders.all()], [...writable, ...temporary])
     // An unattended caller has bound the checkout's whole .git read-only itself.
     const settings = checkoutSettings({
       writable: hostHome === undefined ? writable : [],
@@ -1225,6 +1229,18 @@ export function checkoutSettingsNotice(input: { output: string; code: number | n
   return `A repository's Git config and hooks can only be changed outside the sandbox. ${input.sandbox === "local" ? "While Vector Local is on, its sandbox" : "The shell sandbox"} keeps them read-only, because Git runs the programs they name, also when it runs outside the sandbox. So a command here cannot set a Git option, add a remote, track a branch or install a hook. Do that from your own terminal. To make a branch that tracks nothing, use git switch --no-track.`
 }
 
+/**
+ * What the shell tool adds after a command under Vector Local's sandbox makes a repository where Vector works
+ * (GitGuard.remember): commands go on using it, and Vector's own git does not. Undefined for any other run.
+ */
+export function madeRepositoryNotice(input: { command: string; output: string; folders: readonly string[] }) {
+  if (!/\bgit\b[^|;&]*\binit\b/.test(input.command) && !input.output.includes("Initialized empty Git repository"))
+    return
+  const made = input.folders.flatMap((folder) => GitGuard.made(folder) ?? []).at(0)
+  if (!made) return
+  return `Vector does not use the repository in ${made.folder}, because a command made it while Vector Local is on, and Git runs the programs a repository's settings name. Its changes do not show in Vector, and Vector cannot commit them. Commands here can go on using it. To have Vector use it too, its owner has to delete ${made.file}.`
+}
+
 function linkedWorktreeMetadata(workspaceRoot: string) {
   const marker = path.join(canonical(workspaceRoot), ".git")
   if (!fs.existsSync(marker) || !fs.statSync(marker).isFile()) return { writable: [], readonly: [] }
@@ -1279,9 +1295,12 @@ function linkedWorktreeMetadata(workspaceRoot: string) {
  * repository uses one, and the same for each submodule git keeps there. Attributes only choose among the drivers a
  * config defines, as a .gitattributes in the checkout does, so they stay writable. A `commondir` file would make git
  * read another folder's settings: seatbelt keeps one from being made, and where a mount cannot, the engine's git is told
- * which folder to read (core git-guard.ts). That also keeps it out of a repository a command makes in here, which has
- * settings of its own that nothing protects. `make` is for a sandbox that protects only what exists: an empty config or
+ * which folder to read (core git-guard.ts). `make` is for a sandbox that protects only what exists: an empty config or
  * hooks folder is made where git would read one a command could make.
+ *
+ * Nothing here protects a repository a command makes, or one it may write that is none of those: a submodule whose .git is
+ * a folder of its own, say. With Vector Local on the engine's git refuses the first where it works itself
+ * (GitGuard.remember) and reads the settings of neither inside a repository (GitGuard.args). The owner's git does.
  */
 function checkoutSettings(input: {
   writable: readonly string[]

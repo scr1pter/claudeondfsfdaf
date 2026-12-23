@@ -17,6 +17,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { GitState } from "@vectordevai/core/git-state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { git, plantCommondir, plantGit, repository } from "./git.fixture"
@@ -599,9 +600,13 @@ describe.skipIf(!runnable)("cloneGithubRepository", () => {
   }
 
   test("clones into a hidden sibling, then moves it to parent/folder, with a fixed argv and rising progress", async () => {
+    const target = join(parent, "n")
+    // A folder without a repository was here when a command ran in it, and is gone.
+    GitState.setGlobal({ state })
+    GitState.note(target, undefined)
     const run = start({}, { token: async () => TOKEN })
     const result = await run.result
-    const target = join(parent, "n")
+    expect(GitState.changed(target, join(target, ".git"))).toBeUndefined()
     expect(result).toEqual({ ok: true, directory: target, reused: false, fullName: "o/n" })
     const argv = (await readFile(join(state, "argv"), "utf8")).trim().split("\n")
     expect(argv.slice(0, 4)).toEqual(["clone", "--progress", "--", "https://github.com/o/n.git"])

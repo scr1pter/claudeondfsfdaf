@@ -1,6 +1,7 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { AppProcess } from "@vectordevai/core/process"
 import { refusal, gitEnvironment } from "@vectordevai/core/git"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { GitStage } from "@vectordevai/core/git-stage"
 import { Global } from "@vectordevai/core/global"
 import { WorkTree } from "@vectordevai/core/util/work-tree"
@@ -29,7 +30,7 @@ const fail = (err: unknown) =>
     exitCode: 1,
     text: () => "",
     stdout: Buffer.alloc(0),
-    stderr: Buffer.from(err instanceof Error ? err.message : String(err)),
+    stderr: Buffer.from(GitGuard.reason(err) ?? (err instanceof Error ? err.message : String(err))),
     truncated: false,
   }) satisfies Result
 

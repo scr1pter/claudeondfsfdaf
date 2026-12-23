@@ -8,6 +8,8 @@ import { ChildProcess } from "effect/unstable/process"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Git } from "@vectordevai/core/git"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitState } from "@vectordevai/core/git-state"
+import { Global } from "@vectordevai/core/global"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { AppProcess } from "@vectordevai/core/process"
@@ -17,7 +19,15 @@ import { tmpdir } from "./fixture/tmpdir"
 
 const local = (enabled: boolean) =>
   Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
-afterEach(() => void local(false))
+// Vector's state folder, for the tests that write there.
+async function state(folder: string) {
+  GitState.setGlobal({ state: folder })
+  await fs.mkdir(folder, { recursive: true })
+}
+afterEach(() => {
+  local(false)
+  GitState.setGlobal({ state: Global.Path.state })
+})
 
 // The engine's own git: started by name through the process service, as every caller starts it.
 const git = (cwd: string, ...args: string[]) =>
@@ -29,19 +39,20 @@ const git = (cwd: string, ...args: string[]) =>
       text: result.stdout.toString("utf8"),
       error: result.stderr.toString("utf8"),
     })),
-    Effect.catch((error) => Effect.succeed({ code: -1, text: "", error: error.message })),
+    Effect.catch((error) => Effect.succeed({ code: -1, text: "", error: GitGuard.reason(error) ?? error.message })),
     Effect.provide(LayerNode.compile(AppProcess.node)),
     Effect.runPromise,
   )
 
 // One tracked file, `f`, whose content always has the same length: git then has to read a changed one, through the
-// clean filter its attributes name, to know that it changed.
+// clean filter its attributes name, to know that it changed. Every one of these holds the same commit.
+const env = { ...process.env, GIT_AUTHOR_DATE: "@1 +0000", GIT_COMMITTER_DATE: "@1 +0000" }
 async function repository(root: string) {
   await $`git init -q -b main ${root}`.quiet()
   await $`git config user.name Test`.cwd(root).quiet()
   await $`git config user.email test`.cwd(root).quiet()
   await fs.writeFile(path.join(root, "f"), "0000\n")
-  await $`git add f && git commit -qm initial`.cwd(root).quiet()
+  await $`git add f && git commit -qm initial`.cwd(root).env(env).quiet()
 }
 
 /** What a command leaves in a Git folder it may write: a filter, whose program leaves `marker` where it runs. */
@@ -269,6 +280,7 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     const bare = path.join(tmp.path, "bare.git")
     const elsewhere = path.join(tmp.path, "elsewhere")
     const hooked = path.join(tmp.path, "hooked")
+    await state(path.join(tmp.path, "state"))
     await repository(main)
     await $`git clone -q --bare ${main} ${bare}`.quiet()
     await $`git init -q --separate-git-dir ${path.join(tmp.path, "separate.git")} ${path.join(tmp.path, "separate")}`.quiet()
@@ -300,6 +312,232 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     expect((await git(main, "init", path.join(tmp.path, "fresh"))).code).toBe(0)
     expect((await git(main, "clone", bare, path.join(tmp.path, "copy"))).code).toBe(0)
     expect(await top(path.join(tmp.path, "copy"))).toBe(path.join(tmp.path, "copy"))
+  })
+
+  test("the owner's hooks get the environment git gives them, and work in other repositories", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const linked = path.join(tmp.path, "linked")
+    const other = path.join(tmp.path, "other")
+    const seen = path.join(tmp.path, "seen")
+    // A shell and git each read such a name their own way.
+    await state(path.join(tmp.path, "the owner's $state!"))
+    await repository(main)
+    await repository(other)
+    await $`git worktree add -q --detach ${linked}`.cwd(main).quiet()
+    const post = [
+      "#!/bin/sh",
+      `env | grep '^GIT_' | grep -v '^GIT_CONFIG_PARAMETERS\\|^GIT_EXEC_PATH\\|_DATE=' | sort > '${seen}'`,
+      // What git sets for a hook by itself, a hook that works elsewhere leaves behind.
+      "unset GIT_DIR GIT_INDEX_FILE GIT_PREFIX",
+      `cd '${other}' && git init -q --bare ../made.git && git config hook.ran yes`,
+      "echo hook >> log && git add log && git commit -qm hook",
+      "",
+    ].join("\n")
+    const config = await fs.readFile(path.join(main, ".git", "config"), "utf8")
+    for (const [folder, settings] of [
+      [path.join(".git", "hooks"), config],
+      ["own-hooks", `${config}[core]\n\thooksPath = own-hooks\n`],
+    ] as const) {
+      await fs.writeFile(path.join(main, ".git", "config"), settings)
+      for (const place of folder === "own-hooks" ? [main, linked] : [main]) {
+        await fs.mkdir(path.join(place, folder), { recursive: true })
+        await fs.writeFile(path.join(place, folder, "post-commit"), post, { mode: 0o755 })
+        await fs.writeFile(path.join(place, folder, "commit-msg"), '#!/bin/sh\necho checked >> "$1"\n', { mode: 0o755 })
+      }
+      for (const dir of [main, linked]) {
+        const commit = ["commit", "-q", "--allow-empty", "-m", "x"]
+        local(false)
+        expect(await git(dir, ...commit)).toMatchObject({ code: 0, error: "" })
+        const before = await fs.readFile(seen, "utf8")
+        await $`git config --unset hook.ran && rm -r ../made.git`.cwd(other).quiet()
+
+        local(true)
+        expect(await git(dir, ...commit)).toMatchObject({ code: 0, error: "" })
+        expect((await git(dir, "log", "-1", "--format=%B")).text).toBe("x\nchecked\n\n")
+        expect(await fs.readFile(seen, "utf8")).toBe(before)
+        expect(existsSync(path.join(tmp.path, "made.git", "HEAD"))).toBe(true)
+        expect(await fs.readFile(path.join(main, ".git", "config"), "utf8")).toBe(settings)
+        expect(await $`git config hook.ran`.cwd(other).quiet().text()).toBe("yes\n")
+        expect(
+          await $`git log -1 --format=%s && git status --porcelain && git fsck --strict`.cwd(other).quiet().text(),
+        ).toBe("hook\n")
+
+        // A caller that wants no hooks gets none.
+        await fs.rm(seen)
+        expect((await git(dir, "-c", "core.hooksPath=/dev/null", ...commit)).code).toBe(0)
+        expect((await git(dir, "log", "-1", "--format=%B")).text).toBe("x\n\n")
+        expect(existsSync(seen)).toBe(false)
+        await $`git config --unset hook.ran && rm -r ../made.git`.cwd(other).quiet()
+      }
+    }
+  })
+
+  test("a hook reads what git tells it, and can stop git", async () => {
+    await using tmp = await tmpdir()
+    const main = path.join(tmp.path, "main")
+    const target = path.join(tmp.path, "target.git")
+    const told = path.join(tmp.path, "told")
+    await state(path.join(tmp.path, "state"))
+    await repository(main)
+    await $`git init -q --bare ${target}`.quiet()
+    const hook = (exit: number) =>
+      fs.writeFile(
+        path.join(main, ".git", "hooks", "pre-push"),
+        `#!/bin/sh\n{ echo "$1"; cat; } > '${told}'\nexit ${exit}\n`,
+        { mode: 0o755 },
+      )
+    local(true)
+    await hook(1)
+    expect((await git(main, "push", "-q", target, "main")).code).toBe(1)
+    expect((await $`git branch`.cwd(target).quiet()).stdout.toString()).toBe("")
+    await hook(0)
+    expect((await git(main, "push", "-q", target, "main")).code).toBe(0)
+    expect((await fs.readFile(told, "utf8")).split("\n")).toEqual([
+      target,
+      expect.stringMatching(/^refs\/heads\/main [0-9a-f]{40} refs\/heads\/main 0{40}$/),
+      "",
+    ])
+    expect((await $`git branch`.cwd(target).quiet()).stdout.toString()).toContain("main")
+  })
+
+  test("no script of Vector's stands in where there is no hook", async () => {
+    await using tmp = await tmpdir()
+    await repository(tmp.path)
+    await state(path.join(tmp.path, "state"))
+    local(true)
+    const started = () => {
+      const command = GitGuard.start(["status"], tmp.path, { PATH: process.env.PATH, HOME: tmp.path })
+      if (command.refused !== undefined) throw new Error(command.refused)
+      return command.env.GIT_CONFIG_PARAMETERS
+    }
+    expect(started()).toBeUndefined()
+    await fs.writeFile(path.join(tmp.path, ".git", "hooks", "post-index-change"), "#!/bin/sh\n", { mode: 0o755 })
+    if (process.platform === "linux")
+      expect(started()).toBe(`'core.hooksPath=${path.join(tmp.path, "state", "git-hooks")}'`)
+    await fs.rm(path.join(tmp.path, ".git", "hooks", "post-index-change"))
+    await fs.writeFile(path.join(tmp.path, ".gitconfig"), "[core]\n\thooksPath = ~/hooks\n")
+    if (process.platform === "linux") expect(started()).toBeDefined()
+  })
+
+  test("refuses a repository made where Vector works after a command first ran there", async () => {
+    await using tmp = await tmpdir()
+    const outer = path.join(tmp.path, "outer")
+    const folder = path.join(outer, "packages", "pkg")
+    await state(path.join(tmp.path, "state"))
+    const plain = path.join(tmp.path, "plain")
+    const marker = path.join(tmp.path, "planted-ran")
+    await repository(outer)
+    await fs.mkdir(folder, { recursive: true })
+    await fs.mkdir(plain)
+    await fs.writeFile(path.join(folder, "f"), "0000\n")
+    await $`git add -A && git commit -qm pkg`.cwd(outer).quiet()
+    await fs.writeFile(path.join(folder, "f"), "1111\n")
+    const note = (place: string, settings?: string) => GitState.changed(place, settings ?? path.join(place, ".git"))
+    local(true)
+    GitGuard.remember([folder, plain], [outer, plain])
+    // The repository Vector works in is as it was, and so is git's answer where there is none.
+    expect((await git(folder, "status", "--porcelain")).text).toBe(" M packages/pkg/f\n")
+    expect((await git(plain, "status")).error).toContain("not a git repository")
+    // The folder the commands may write holds one that the sandbox keeps, and the one around it is not theirs to write.
+    expect([outer, tmp.path].map((place) => note(place))).toEqual([undefined, undefined])
+
+    for (const [place, start] of [
+      [folder, folder],
+      [path.join(outer, "packages"), folder],
+      [plain, plain],
+    ] as const) {
+      await repository(place)
+      await plant(path.join(place, ".git"), marker)
+      await fs.writeFile(path.join(place, "f"), "1111\n")
+      const refused = await git(start, "status", "--porcelain")
+      expect(refused.code).toBe(-1)
+      expect(refused.error).toContain(`The repository in ${place} was made after a command first ran there`)
+      expect(refused.error).toContain(`delete ${note(place)}`)
+      expect((await git(tmp.path, "--git-dir", path.join(place, ".git"), "--work-tree", place, "status")).error).toBe(
+        refused.error,
+      )
+      // Making one there would take the command's as it is.
+      if (place === start) expect((await git(place, "init", "--quiet")).error).toBe(refused.error)
+      expect(existsSync(marker)).toBe(false)
+      // Later commands change nothing about it.
+      GitGuard.remember([folder, plain], [outer, plain])
+      expect((await git(start, "status", "--porcelain")).error).toBe(refused.error)
+      // What this is about: git runs the command's program there.
+      local(false)
+      await git(start, "status", "--porcelain")
+      expect(existsSync(marker)).toBe(true)
+      await fs.rm(marker)
+      local(true)
+      await fs.rm(path.join(place, ".git"), { recursive: true })
+    }
+
+    // One Vector clones or makes itself is its own, and so is one whose owner deletes the note.
+    await fs.rm(plain, { recursive: true })
+    expect((await git(tmp.path, "clone", "-q", outer, plain)).code).toBe(0)
+    expect((await git(plain, "log", "--format=%s", "-1")).text).toBe("pkg\n")
+    await fs.rm(path.join(plain, ".git"), { recursive: true })
+    GitGuard.remember([folder, plain], [outer, plain])
+    // The start of one is a command's as well: git would finish it and keep its settings.
+    await fs.mkdir(path.join(plain, ".git"))
+    await plant(path.join(plain, ".git"), marker)
+    expect((await git(plain, "init", "--quiet")).error).toContain(`The repository in ${plain} was made after`)
+    await fs.rm(path.join(plain, ".git"), { recursive: true })
+    await fs.writeFile(path.join(plain, ".gitignore"), "/*\n!/new\n")
+    await fs.writeFile(path.join(plain, "new"), "new\n")
+    expect((await git(plain, "init", "--quiet")).code).toBe(0)
+    expect((await git(plain, "status", "--porcelain")).text).toBe("?? new\n")
+    await repository(folder)
+    const file = note(folder)
+    if (!file) throw new Error("no note")
+    await fs.rm(file)
+    expect((await git(folder, "log", "--format=%s")).text).toBe("initial\n")
+  })
+
+  test("refuses another repository in place of one whose .git is a link", async () => {
+    await using tmp = await tmpdir()
+    const checkout = path.join(tmp.path, "checkout")
+    await state(path.join(tmp.path, "state"))
+    const store = path.join(tmp.path, "store.git")
+    const marker = path.join(tmp.path, "planted-ran")
+    await repository(checkout)
+    await fs.rename(path.join(checkout, ".git"), store)
+    await fs.symlink("../store.git", path.join(checkout, ".git"))
+    await fs.writeFile(path.join(checkout, "f"), "1111\n")
+    local(true)
+    GitGuard.remember([checkout], [checkout])
+    expect((await git(checkout, "status", "--porcelain")).text).toBe(" M f\n")
+    await fs.rm(path.join(checkout, ".git"))
+    await repository(checkout)
+    await plant(path.join(checkout, ".git"), marker)
+    await fs.writeFile(path.join(checkout, "f"), "1111\n")
+    expect((await git(checkout, "status", "--porcelain")).error).toContain(
+      `The repository in ${checkout} was made after`,
+    )
+    expect(existsSync(marker)).toBe(false)
+    await fs.rm(path.join(checkout, ".git"), { recursive: true })
+    await fs.symlink("../store.git", path.join(checkout, ".git"))
+    expect((await git(checkout, "status", "--porcelain")).text).toBe(" M f\n")
+  })
+
+  // What a command still running can do between the look and git's own: the guard's answer is used after it.
+  test("reads the settings of the repository around, whatever is made below it by the time git starts", async () => {
+    await using tmp = await tmpdir()
+    const folder = path.join(tmp.path, "packages", "pkg")
+    const marker = path.join(tmp.path, "planted-ran")
+    await repository(tmp.path)
+    await fs.mkdir(folder, { recursive: true })
+    local(true)
+    const command = ["status", "--porcelain", "--untracked-files=no"]
+    const guarded = GitGuard.start(command, folder, process.env)
+    if (guarded.refused !== undefined) throw new Error(guarded.refused)
+    await repository(folder)
+    await plant(path.join(folder, ".git"), marker)
+    await fs.writeFile(path.join(folder, "f"), "1111\n")
+    await $`git ${guarded.args}`.cwd(folder).env(guarded.env).quiet().nothrow()
+    expect(existsSync(marker)).toBe(false)
+    await $`git ${command}`.cwd(folder).quiet()
+    expect(existsSync(marker)).toBe(true)
   })
 
   test("the brain's reads are kept out as well", async () => {
