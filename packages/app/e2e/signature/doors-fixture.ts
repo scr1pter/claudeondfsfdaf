@@ -68,7 +68,7 @@ function withFixtures(kind, modules) {
       if (wanted.runs) provideSidebarFacts(() => ({ runs: wanted.runs }))
     } }] : [],
   }
-  // A stand-in takes the place of the real entry with its id, for this page only.
+  // A stand-in takes the place of the real screen with its id; the app itself still refuses two of one id.
   const fakes = made[kind] ?? []
   return [...fromModules(kind, modules).filter((def) => !fakes.some((fake) => fake.id === def.id)), ...fakes]
 }
