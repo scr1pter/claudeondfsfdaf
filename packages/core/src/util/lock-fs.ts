@@ -1,5 +1,18 @@
-// How the two lock implementations, flock.ts and effect-flock.ts, treat a file system error. Both read these rules from
-// here, so they retry, ignore and report the same errors.
+import { readFileSync, readlinkSync } from "fs"
+// The module object, not named imports, so the lock's file calls can be replaced in tests (spyOn) to inject errors.
+import fs from "fs/promises"
+import os from "os"
+import path from "path"
+import { Option, Schema } from "effect"
+
+// How the two lock implementations, flock.ts and effect-flock.ts, treat a file system error, and how they make a lock
+// and judge one that is already there. Both read these rules from here, so they retry, ignore and report the same
+// errors, and never disagree about whether a lock is free.
+//
+// A lock is a folder, `<hash>.lock`, with its owner in meta.json and a heartbeat file. A process first fills a folder of
+// its own, `<hash>.lock.<token>`, then makes `<hash>.lock` a link to it: the lock never exists without its owner. An
+// older Vector makes the folder first and writes the owner into it after, and so does this one where the file system has
+// no links; a process stopped between the two leaves a lock folder that names nobody.
 export namespace LockFs {
   /** How long a lock file operation keeps retrying an error that clears by itself before it reports it. */
   export const TRANSIENT_WINDOW_MS = 2_000
@@ -76,5 +89,145 @@ export namespace LockFs {
 
   export function notRemoved(lockDir: string, err: unknown) {
     return `Lock dir ${lockDir} could not be removed on release: ${describe(err)}`
+  }
+
+  /**
+   * How long a lock folder that names no owner is left to the process that may still be writing it, which takes a few
+   * milliseconds. Counted from the last change to the folder.
+   */
+  export const OWNERLESS_MS = 5_000
+
+  // createdAt and token are for people and for the release, so a lock is judged without them.
+  const Owner = Schema.Struct({
+    token: Schema.optional(Schema.String),
+    pid: Schema.Number,
+    hostname: Schema.String,
+    machine: Schema.optional(Schema.String),
+  })
+  const decodeJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
+  const decodeOwner = Schema.decodeUnknownOption(Owner)
+
+  export function wall() {
+    return performance.timeOrigin + performance.now()
+  }
+
+  // Where this process's id can be looked up. On Linux two processes with one host name may not see each other's ids (a
+  // container, a sandbox), so the running kernel and its process namespace are named; undefined when they cannot be read.
+  function machine() {
+    if (process.platform !== "linux") return `${process.platform}:${os.hostname()}`
+    try {
+      return `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}:${readlinkSync("/proc/self/ns/pid")}`
+    } catch {
+      return undefined
+    }
+  }
+
+  /** The meta.json text by which this process owns a lock. */
+  export function owner(token: string) {
+    return JSON.stringify(
+      { token, pid: process.pid, hostname: os.hostname(), machine: machine(), createdAt: new Date().toISOString() },
+      null,
+      2,
+    )
+  }
+
+  // Whether the owner's process has ended, which only "no such process" from the same process table proves. A process id
+  // in use may belong to another program by now, on Windows soon after: then the heartbeat decides, as it always did.
+  function ended(value: typeof Owner.Type) {
+    if (!Number.isSafeInteger(value.pid) || value.pid <= 0) return false
+    // An older Vector named only the host, which is enough on macOS alone: Linux has process namespaces, and WSL gives
+    // its processes the Windows host's name.
+    const here = value.machine
+      ? value.machine === machine()
+      : process.platform === "darwin" && value.hostname === os.hostname()
+    if (!here) return false
+    try {
+      process.kill(value.pid, 0)
+      return false
+    } catch (err) {
+      return code(err) === "ESRCH"
+    }
+  }
+
+  async function present<T>(run: Promise<T>) {
+    return run.catch((err: unknown) => {
+      if (isGone(err)) return undefined
+      throw err
+    })
+  }
+
+  /**
+   * What the lock at this path says of itself, or undefined when there is none. The owner is read last: a process that
+   * writes into the folder meanwhile is seen.
+   */
+  export async function inspect(target: string) {
+    // Not followed, so that a link whose folder is gone still counts as a lock (without an owner).
+    const entry = await present(fs.lstat(target))
+    if (!entry) return undefined
+    const heartbeat = await present(fs.stat(path.join(target, "heartbeat")))
+    const meta = await present(fs.stat(path.join(target, "meta.json")))
+    const text = await present(fs.readFile(path.join(target, "meta.json"), "utf8"))
+    // Text that is no JSON was cut off while it was written: the owner never got the lock.
+    const written = text === undefined ? Option.none() : decodeJson(text)
+    return {
+      ownerless: Option.isNone(written),
+      owner: Option.getOrUndefined(Option.flatMap(written, decodeOwner)),
+      heartbeat: heartbeat?.mtimeMs ?? meta?.mtimeMs ?? entry.mtimeMs,
+      changed: Math.max(entry.mtimeMs, heartbeat?.mtimeMs ?? 0, meta?.mtimeMs ?? 0),
+    }
+  }
+
+  /**
+   * Whether nobody holds this lock any more: its process has ended, its heartbeat stopped staleMs ago, or it never got
+   * an owner. The one rule by which a lock is taken from its owner.
+   */
+  export function abandoned(seen: NonNullable<Awaited<ReturnType<typeof inspect>>>, staleMs: number) {
+    if (seen.ownerless) return wall() - seen.changed > Math.min(staleMs, OWNERLESS_MS)
+    return (seen.owner !== undefined && ended(seen.owner)) || wall() - seen.heartbeat > staleMs
+  }
+
+  /** Whether the lock at this path names another owner than this token. */
+  export async function heldByOther(target: string, token: string) {
+    const seen = await inspect(target).catch(() => undefined)
+    return seen?.owner !== undefined && seen.owner.token !== token
+  }
+
+  /** The folder an attempt fills with its owner before it links the lock to it. */
+  export function prepared(lockDir: string, token: string) {
+    return `${lockDir}.${token}`
+  }
+
+  /**
+   * Makes the lock a link to the prepared folder: true when this call made it, false when the lock exists already in
+   * whatever form. Never replaces anything. Fails where the file system has no links.
+   */
+  export async function link(folder: string, target: string) {
+    // Windows lets every user make a junction, which names its folder in full. A plain link names its neighbour, so it
+    // stays right when the lock folder is reached by another path.
+    const to = process.platform === "win32" ? path.resolve(folder) : path.basename(folder)
+    try {
+      await fs.symlink(to, target, "junction")
+      return true
+    } catch (err) {
+      if (isExists(err)) return false
+      throw err
+    }
+  }
+
+  /**
+   * Deletes the prepared folders of this lock whose processes ended before they could. Best effort: they hold nothing.
+   * Only for the lock's owner right after it took the lock from an ended process, so no lock links to them.
+   */
+  export async function sweep(lockDir: string, staleMs: number) {
+    const parent = path.dirname(lockDir)
+    const names = await fs.readdir(parent).catch(() => [])
+    await Promise.all(
+      names
+        .filter((name) => name.startsWith(path.basename(lockDir) + ".") && !name.endsWith(".breaker"))
+        .map(async (name) => {
+          const seen = await inspect(path.join(parent, name))
+          if (seen && abandoned(seen, staleMs)) await fs.rm(path.join(parent, name), { recursive: true, force: true })
+        }),
+    ).catch(() => undefined)
   }
 }
