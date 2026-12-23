@@ -7,7 +7,7 @@ import { createEffect, on, type Accessor } from "solid-js"
 export function giveFocusBack(target: Element | null) {
   if (!(target instanceof HTMLElement)) return
   const give = () => {
-    if (document.activeElement === document.body) target.focus()
+    if (document.activeElement === document.body) target.focus({ preventScroll: true })
   }
   if (!target.matches(":disabled")) return give()
   const watch = new MutationObserver(() => {

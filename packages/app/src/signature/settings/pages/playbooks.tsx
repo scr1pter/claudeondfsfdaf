@@ -99,6 +99,7 @@ function Workflows(props: {
               value={form.settings().mode}
               options={MODE_OPTIONS}
               menuWidth={260}
+              disabled={form.saving()}
               onChange={form.pickMode}
             />
           )}
