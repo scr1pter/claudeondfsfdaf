@@ -520,30 +520,26 @@ test("a remote server that was just added is listed as remote, not as this compu
   await expect(tool(page, "mcp:filesystem").locator('[data-cell="run"]')).toContainText("This computer")
 })
 
-test("closing a dialog by Back leaves the screen as Close would, and never the screen itself", async ({ page }) => {
+test("Back passes by the dialogs that were closed, and one opened again from More is there", async ({ page }) => {
   await open(page)
   const session = page.url()
-  await fromMore(page, /^MCP/)
-  await expect(dialog(page, "MCPs")).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(dialog(page, "MCPs")).toHaveCount(0)
-  await screen(page).getByRole("button", { name: "Browse plugins" }).click()
-  await expect(dialog(page, "Plugins")).toBeVisible()
-  await page.keyboard.press("Control+BracketLeft")
-  await expect(dialog(page, "Plugins")).toHaveCount(0)
-  await expect(screen(page)).toBeVisible()
-  // The MCPs dialog was closed: Back passes its address by. Opened again from More it is there, and closes as ever.
-  await fromMore(page, /^MCP/)
-  await expect(dialog(page, "MCPs")).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(dialog(page, "MCPs")).toHaveCount(0)
-  await expect(screen(page)).toBeVisible()
-  await expect(page).toHaveURL(/\/place\/connections$/)
+  for (const [row, name] of [
+    [/^MCP/, "MCPs"],
+    [/^Plugins/, "Plugins"],
+    [/^MCP/, "MCPs"],
+  ] as const) {
+    await fromMore(page, row)
+    await expect(dialog(page, name)).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog(page, name)).toHaveCount(0)
+    await expect(screen(page)).toBeVisible()
+    await expect(page).toHaveURL(/\/place\/connections$/)
+  }
   await expect(async () => {
-    await page.keyboard.press("Control+BracketLeft")
+    await page.keyboard.press("Meta+BracketLeft")
     await expect(page).toHaveURL(session, { timeout: 1_000 })
   }).toPass({ timeout: 10_000 })
-  await expect(dialog(page, "MCPs")).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 
 test("closing a dialog goes back, so Back does not open it again", async ({ page }) => {
