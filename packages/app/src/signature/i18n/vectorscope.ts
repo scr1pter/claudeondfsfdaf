@@ -293,6 +293,7 @@ export const vectorscope = {
   "vxs.vectorscope.review.before": "this is the run before it",
   "vxs.vectorscope.review.opened.failed": "The run you opened did not finish: {{reason}}",
   "vxs.vectorscope.review.opened.unkept": "The run you opened was too long to keep.",
+  "vxs.vectorscope.review.opened.unread": "Vector can't read the run you opened.",
   "vxs.vectorscope.review.opened.latest": "This is the newest run with a review.",
   "vxs.vectorscope.review.away":
     "Another repository was opened before this review started, so nothing was sent. Open this repository to review it.",

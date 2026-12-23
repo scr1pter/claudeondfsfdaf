@@ -348,10 +348,7 @@ function Notes(props: { state: VectorscopeState; pr?: PullRequestDetail; changes
             type="button"
             data-vxs-part="vs-quiet"
             disabled={Boolean(props.state.model.busy())}
-            onClick={() => {
-              void props.state.showLatest()
-              refocus('[data-vxs-part="vr-runs"]')
-            }}
+            onClick={() => void props.state.showLatest().then(() => refocus('[data-vxs-part="vr-runs"]'))}
           >
             {language.t("vxs.vectorscope.review.latest")}
           </button>
@@ -878,7 +875,8 @@ function PostBar(props: { state: VectorscopeState; pr: PullRequestDetail }) {
   const off = () => Boolean(model().busy()) || props.state.isPosting()
   const post = async (event: ReviewEvent) => {
     await props.state.post(event)
-    refocus('[data-vxs-part="vr-post"] :is(a, button)')
+    // Refused, the same button again: what Enter does next is what the person chose.
+    refocus(`[data-vxs-part="vr-post"] :is(a, [data-event="${event}"])`)
   }
   const pullState = () => props.state.pullState(props.pr)
   const login = () => model().status()?.login
@@ -921,15 +919,22 @@ function PostBar(props: { state: VectorscopeState; pr: PullRequestDetail }) {
             </span>
           }
         >
-          <VxsButton kind="primary" data-vxs-part="vr-comment" disabled={off()} onClick={() => void post("comment")}>
+          <VxsButton
+            kind="primary"
+            data-vxs-part="vr-comment"
+            data-event="comment"
+            disabled={off()}
+            onClick={() => void post("comment")}
+          >
             <Comment />
             {language.t("vxs.vectorscope.post.comment")}
           </VxsButton>
-          <VxsButton disabled={off()} onClick={() => void post("request-changes")}>
+          <VxsButton data-event="request-changes" disabled={off()} onClick={() => void post("request-changes")}>
             {language.t("vxs.vectorscope.post.changes")}
           </VxsButton>
           <VxsButton
             data-vxs-part="vr-approve"
+            data-event="approve"
             disabled={off()}
             aria-disabled={approve() ? undefined : "true"}
             title={approve() ? language.t("vxs.vectorscope.post.approve.tip") : model().approvalNote()}

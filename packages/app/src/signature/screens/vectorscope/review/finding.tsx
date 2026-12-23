@@ -98,10 +98,16 @@ export function FindingCard(props: {
     })
   let card: HTMLElement | undefined
   // The card changes its shape, so the button that was pressed is gone: the keyboard goes on from the one in its place.
+  // Under an evidence filter the whole card goes, and that filter is what is left of it.
   const follow = (part: string) =>
-    requestAnimationFrame(() =>
-      card?.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`)?.focus({ preventScroll: true }),
-    )
+    requestAnimationFrame(() => {
+      const next = card?.isConnected
+        ? card.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`)
+        : document.querySelector<HTMLElement>(
+            '[data-vxs-vectorscope] [data-vxs-part="vr-evidence"] [aria-pressed="true"]',
+          )
+      next?.focus({ preventScroll: true })
+    })
 
   const evidence = () => compared()?.evidence(finding()) ?? (finding().verified ? "checked" : "missing")
   const evidenceTip = () => {

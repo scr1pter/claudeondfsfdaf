@@ -3,7 +3,7 @@
 // and what the disk held is damaged or was too long to keep.
 // Run: bunx playwright test e2e/signature/vectorscope-meanwhile.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { RUNS } from "../tools/signature-scenarios/vectorscope"
+import { RUNS, RUNS_KEY } from "../tools/signature-scenarios/vectorscope"
 import { HEAD, REVIEWED } from "../tools/signature-scenarios/vectorscope-review"
 import {
   active,
@@ -36,6 +36,7 @@ const overview = (page: Page) =>
     .click()
 const sidebar = (page: Page) =>
   page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ })
+const recheck = (page: Page) => list(page).getByRole("button", { name: /Recheck keyboard focus/ })
 const post = (page: Page, name: string) => review(page).getByRole("button", { name, exact: true })
 const kept = RUNS.map((run) => ({ ...run, ...REVIEWED[run.id] }))
 
@@ -88,11 +89,16 @@ test.describe("while a review is posted", () => {
 
   test("GitHub can refuse it: on the page, and when something else is open", async ({ page }) => {
     await openReview(page)
-    await answer(page, "pullRequests.review", { error: "GitHub refused it" })
-    await post(page, "Request changes").press("Enter")
-    await expect(screen(page).getByRole("alert")).toContainText("GitHub refused it")
-    await expect(post(page, "Request changes")).toBeEnabled()
-    expect(await focused(page)).not.toBe("nowhere")
+    // The keyboard stays with the kind of review that was chosen: Enter again must not post another kind.
+    for (const kind of ["Request changes", "Approve", "Comment"]) {
+      await answer(page, "pullRequests.review", { wait: true, error: `GitHub refused to ${kind}` })
+      if (kind === "Approve") await dismiss(page, crash(page), "Not a bug")
+      await post(page, kind).press("Enter")
+      await expect(post(page, kind)).toBeDisabled()
+      await release(page)
+      await expect(screen(page).getByRole("alert")).toContainText(`GitHub refused to ${kind}`)
+      await expect(post(page, kind)).toBeFocused()
+    }
 
     await answer(page, "pullRequests.review", { wait: true, error: "GitHub refused it" })
     await post(page, "Comment").click()
@@ -101,6 +107,19 @@ test.describe("while a review is posted", () => {
       .click()
     await release(page)
     await expect(page.getByText("The review of PR #2184 was not posted")).toBeVisible()
+  })
+
+  test("one that cannot be put together says so, and can be tried again", async ({ page }) => {
+    const [newest, ...others] = kept
+    const { selection } = newest!.outcome!
+    // Written by another version: a rule that is not a sentence.
+    const inline = selection.inline.map((item) => ({ ...item, rule: 7 }))
+    await keep(page, [{ ...newest, outcome: { ...newest!.outcome, selection: { ...selection, inline } } }, ...others])
+    await openReview(page)
+    await post(page, "Comment").press("Enter")
+    await expect(page.getByText("The review of PR #2184 was not posted")).toBeVisible()
+    await expect(post(page, "Comment")).toBeFocused()
+    expect(await calls(page, "review")).toEqual([])
   })
 })
 
@@ -116,9 +135,10 @@ test("a rule that is still being saved is taken out again by Undo after another 
   await page.getByRole("menuitemradio", { name: /Run 1 · 9f8e7d6/ }).click()
   // Two seconds is what the page waits for the rule before it moves on without it.
   await expect(review(page).getByText(/^This is an earlier run/)).toBeVisible()
-  await release(page)
   await review(page).getByRole("button", { name: "Show the latest run" }).press("Enter")
   await expect.poll(() => focused(page)).toMatch(/^Run 2 of 2/)
+  await expect(gone).toContainText("Saving to .vector/RULES.md…")
+  await release(page)
   await expect(gone).toContainText("Won't be flagged again · saved to .vector/RULES.md")
   await gone.getByRole("button", { name: "Undo" }).click()
   await expect.poll(() => calls(page, "rules.remove")).toEqual(["rule-1"])
@@ -131,6 +151,68 @@ test("a rule that is still being saved is taken out again by Undo after another 
   await reopen(page)
   await expect(gone).toContainText("To see it again, take its rule out of that file.")
   await expect(gone.getByRole("button", { name: "Undo" })).toHaveCount(0)
+})
+
+test("a page that had to wait for a rule does not open over a later one", async ({ page }) => {
+  const reviewer = gate()
+  await openReview(page, { reports: [first], until: reviewer.until })
+  await answer(page, "repoRules.save", { wait: true })
+  await dismiss(page, tone(page), "Don't flag this again")
+  await recheck(page).click()
+  await overview(page)
+  await expect(card(page)).toBeVisible()
+  await page.clock.runFor(5_000)
+  await expect(card(page)).toBeVisible()
+  expect(await calls(page, "view")).toHaveLength(1)
+
+  // A review that was asked for starts all the same: it runs wherever the person goes.
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
+  await dismiss(page, crash(page), "Don't flag this again")
+  await review(page).getByRole("button", { name: "Review again" }).click()
+  await overview(page)
+  await page.clock.runFor(5_000)
+  await reviewer.asked
+  await expect(card(page)).toBeVisible()
+})
+
+test("a pull request that was on its way when the screen closed opens with the screen", async ({ page }) => {
+  await open(page, { review: true })
+  await answer(page, "pullRequests.view", { wait: true })
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
+  await page.getByRole("button", { name: "Close Vectorscope" }).click()
+  await expect(screen(page)).toHaveCount(0)
+  await sidebar(page).click()
+  await expect(screen(page)).toBeVisible()
+  await expect.poll(() => calls(page, "view")).toHaveLength(2)
+  await release(page)
+  await expect(page.getByRole("heading", { name: "Warn on review model evidence" })).toBeVisible()
+  await expect(crash(page)).toBeVisible()
+  await expect(screen(page).getByText(/^Vector couldn't load this pull request/)).toHaveCount(0)
+})
+
+test("one that was on its way does not open in the repository the screen opens on next", async ({ page }) => {
+  await open(page, { review: true })
+  await answer(page, "pullRequests.view", { wait: true })
+  await runs(page).first().click()
+  await expect.poll(() => calls(page, "view")).toHaveLength(1)
+  await page.locator('[data-component="vxs-tree-project"]').filter({ hasText: "vectordev.ai" }).click()
+  await page.getByText("Show 2 sessions").click()
+  await page.getByText("Fix the pricing table").click()
+  await expect(screen(page)).toHaveCount(0)
+  await sidebar(page).click()
+  await expect(
+    screen(page)
+      .getByText(/^vectordev\.ai · /)
+      .first(),
+  ).toBeVisible()
+  await release(page)
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible()
+  await expect(crash(page)).toHaveCount(0)
+  expect(await calls(page, "view")).toHaveLength(1)
 })
 
 test("a fix that is still being written is applied when its run comes back", async ({ page }) => {
@@ -242,6 +324,27 @@ test("a review is read from this computer while GitHub cannot be reached", async
   await expect(post(page, "Comment")).toBeVisible()
 })
 
+test("a run without a review names itself, with GitHub and without", async ({ page }) => {
+  const failed = {
+    ...RUNS[0]!,
+    id: "failed",
+    verdict: "not-reviewed" as const,
+    note: "The model did not answer",
+  }
+  await keep(page, [failed, ...kept])
+  await open(page, { review: true })
+  const why = "The run you opened did not finish: The model did not answer This is the newest run with a review."
+  await answer(page, "pullRequests.view", { error: "getaddrinfo ENOTFOUND api.github.com" })
+  await runs(page).first().click()
+  await expect(crash(page)).toBeVisible()
+  await expect(review(page).getByText(why)).toBeVisible()
+  await overview(page)
+  await answer(page, "pullRequests.view", {})
+  await runs(page).first().click()
+  await expect(page.getByRole("heading", { name: "Warn on review model evidence" })).toBeVisible()
+  await expect(review(page).getByText(why)).toBeVisible()
+})
+
 test("the changes are reviewed from their newest run, also when an older one was open", async ({ page }) => {
   await open(page, {
     reports: [first, second, { summary: "Nothing new.", findings: [second.findings[1]!] }],
@@ -305,6 +408,17 @@ test("Show all findings puts the keyboard on the filters it cleared", async ({ p
   await expect.poll(() => focused(page)).toMatch(/^All/)
 })
 
+test("a dismissed finding that the evidence filter hides leaves the keyboard on that filter", async ({ page }) => {
+  await openReview(page)
+  await review(page)
+    .getByRole("button", { name: /^Checked/ })
+    .click()
+  await crash(page).getByRole("button", { name: "Dismiss" }).press("Enter")
+  await page.getByRole("menuitem", { name: "Not a bug" }).press("Enter")
+  await expect(crash(page)).toHaveCount(0)
+  await expect.poll(() => focused(page)).toMatch(/^Checked/)
+})
+
 test("a review too long to keep is whole until the window closes, and says so afterwards", async ({ page }) => {
   const body = "This sentence is here to make the review too long to keep on this computer. ".repeat(30)
   await open(page, {
@@ -324,6 +438,20 @@ test("a review too long to keep is whole until the window closes, and says so af
       },
     ],
   })
+  // Long lines, so the code around its findings is too long to keep as well.
+  await page.route(/\/file\/content/, (route) =>
+    new URL(route.request().url()).searchParams.get("path")?.endsWith("review.format.ts")
+      ? route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: JSON.stringify({
+            type: "text",
+            content: Array.from({ length: 24 }, (_, line) => `const line${line} = "${"x".repeat(180)}"`).join("\n"),
+          }),
+        })
+      : route.fallback(),
+  )
   await card(page).getByRole("button", { name: "Review my changes" }).click()
   await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
   await expect(review(page).getByText("This run sent the diff to")).toBeVisible()
@@ -350,7 +478,7 @@ test("runs that another version wrote differently do not take the screen down", 
   // The one without its notes keeps its line; the two that name nothing readable are left out.
   await expect(runs(page)).toHaveCount(6)
   await runs(page).first().click()
-  await expect(screen(page).getByText("The run you opened was too long to keep.")).toBeVisible()
+  await expect(review(page).getByText("Vector can't read the run you opened.")).toBeVisible()
   await expect(review(page).getByText(/^One concern: stale evidence is still labelled/)).toBeVisible()
 })
 
@@ -381,3 +509,37 @@ test("changes that cannot be read are not called none", async ({ page }) => {
   await expect(card(page).getByText("Vector couldn't read this repository's changes")).toBeVisible()
   await expect(card(page).getByText("No uncommitted changes")).toHaveCount(0)
 })
+
+for (const [holdback, words] of [
+  ["off", "are kept with the run"],
+  ["secrets", "are not kept where the repository holds secrets back"],
+] as const)
+  test(`the lines around a finding ${words}`, async ({ page }) => {
+    await open(page, { reports: [first], noRuns: true })
+    await page.route(/\/file\/content/, (route) => {
+      const path = new URL(route.request().url()).searchParams.get("path") ?? ""
+      const content = path.endsWith("review.json")
+        ? JSON.stringify({ holdback })
+        : path.endsWith("review.format.ts")
+          ? "const kept = 2\nconst added = 3\nexport { kept }\n"
+          : undefined
+      if (content === undefined) return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({ type: "text", content }),
+      })
+    })
+    await page.reload()
+    await card(page).getByRole("button", { name: "Review my changes" }).click({ timeout: 30_000 })
+    await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+    const lines = () =>
+      page.evaluate((key) => {
+        const [run] = JSON.parse(localStorage.getItem(key) ?? '{"list":[]}').list
+        return run && Object.keys(run.code ?? {}).length
+      }, RUNS_KEY)
+    if (holdback === "off") await expect.poll(lines).toBe(2)
+    await page.clock.runFor(2_000)
+    expect(await lines()).toBe(holdback === "off" ? 2 : 0)
+  })

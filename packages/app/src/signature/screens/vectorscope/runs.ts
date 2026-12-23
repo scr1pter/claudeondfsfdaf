@@ -48,6 +48,8 @@ export type VectorscopeRun = {
   origin?: { code?: string; text: string }
   /** The review itself, without the files it read. */
   outcome?: ReviewOutcomeLite
+  /** The review was kept, and this version of Vector cannot read it. */
+  unread?: true
   /** The run it went on from: the review whose findings it took over where a file had not changed. */
   after?: string
   /** Finding id → the code around it, as this review read it. */
@@ -60,7 +62,11 @@ export type VectorscopeRun = {
 export function readRuns(value: unknown): { list: VectorscopeRun[] } {
   const list = isRecord(value) && Array.isArray(value.list) ? value.list : []
   return {
-    list: list.filter(isRun).map((run) => (isOutcome(run.outcome) ? run : { ...run, outcome: undefined })),
+    list: list
+      .filter(isRun)
+      .map((run) =>
+        run.outcome === undefined || isOutcome(run.outcome) ? run : { ...run, outcome: undefined, unread: true },
+      ),
   }
 }
 

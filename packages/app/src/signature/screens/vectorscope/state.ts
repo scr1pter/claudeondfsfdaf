@@ -426,7 +426,13 @@ export function createVectorscope(ctx: FrameContext) {
     writes.add(work)
     return work.finally(() => writes.delete(work))
   }
-  const written = () => until(() => !writes.size)
+  // Every click that goes somewhere counts, so one that had to wait for a rule or a fix gives way to a later one.
+  let clicks = 0
+  const mayGo = async () => {
+    const click = ++clicks
+    if (writes.size) await until(() => !writes.size)
+    return click === clicks
+  }
   const runOf = (scope: ServerScope, directory: string, id: string) =>
     runs.list(scope, directory).find((run) => run.id === id)
 
@@ -458,7 +464,13 @@ export function createVectorscope(ctx: FrameContext) {
     const scope = serverSDK().scope
     if (!run || !directory || isPosting()) return
     setPosting((ids) => [...ids, run.id])
-    const result = await model.postReview(event)
+    // What GitHub refuses comes back as an answer. This is a review that could not be put together.
+    const result = await model.postReview(event).catch((cause: unknown) => ({
+      posted: false,
+      note: undefined,
+      failure: pullRequestErrorMessage(cause),
+      shown: false,
+    }))
     batch(() => {
       setPosting((ids) => ids.filter((id) => id !== run.id))
       if (!result || result.shown) return
@@ -520,8 +532,7 @@ export function createVectorscope(ctx: FrameContext) {
 
   /** Another run of what is open. Not while something is posted or merged: that ends on the review it began with. */
   const switchRun = async (run: VectorscopeRun | undefined) => {
-    if (writes.size) await written()
-    if (run && !model.busy()) showRun(run)
+    if ((await mayGo()) && run && !model.busy()) showRun(run)
   }
 
   // A review that was stopped or failed leaves nothing to show, so the run before it comes back, with a line that says
@@ -550,14 +561,13 @@ export function createVectorscope(ctx: FrameContext) {
   )
 
   /** A run that left no review to show: why, over the newest one that did, if there is any. */
-  const showInstead = (run: VectorscopeRun) => {
-    const latest = latestRun()
+  const showInstead = (run: VectorscopeRun, latest = latestRun()) => {
     if (latest) showRun(latest)
     setNotice(
       [
         run.verdict === "not-reviewed"
           ? ctx.t("vxs.vectorscope.review.opened.failed", { reason: run.note ?? "" })
-          : ctx.t("vxs.vectorscope.review.opened.unkept"),
+          : ctx.t(run.unread ? "vxs.vectorscope.review.opened.unread" : "vxs.vectorscope.review.opened.unkept"),
         ...(latest ? [ctx.t("vxs.vectorscope.review.opened.latest")] : []),
       ].join(" "),
     )
@@ -565,7 +575,10 @@ export function createVectorscope(ctx: FrameContext) {
 
   /** Goes on from the newest run, so only what changed since is read again. `fresh` reads everything. */
   const reviewAgain = async (fresh = false) => {
-    if (writes.size) await written()
+    // It was asked for, so it starts as well when the person went to the Overview while a rule was being saved.
+    const about = subject()
+    if (writes.size) await until(() => !writes.size)
+    if (subject() !== about || !onScreen()) return
     const latest = latestRun()
     if (latest && earlier()) showRun(latest)
     await (subject() === "changes" ? model.reviewChanges(fresh) : model.runReview(fresh))
@@ -609,7 +622,7 @@ export function createVectorscope(ctx: FrameContext) {
       return page() === "overview" || (page() === "detail" && model.panel.view === "changes")
     return page() === "detail" && !model.panel.view
   }
-  const showRunning = () => (model.reviewRun()?.subject === "changes" ? overview() : setPage("detail"))
+  const showRunning = () => (model.reviewRun()?.subject === "changes" ? overview() : go("detail"))
 
   const live = (): LiveSource[] => {
     const run = model.reviewRun()
@@ -633,28 +646,37 @@ export function createVectorscope(ctx: FrameContext) {
   const running = () => model.reviewRun()?.subject
   const localRunner = () => Boolean(review().factoryLocal && review().localReview)
 
-  /** An unanswered estimate is turned down before anything else opens. Other reviews are left running. */
-  const settle = async () => {
-    if (writes.size) await written()
-    if (!model.estimate()) return !model.reviewRun()
-    model.stopReview()
-    await until(() => !model.reviewRun())
-    return !model.reviewRun()
+  const go = (to: "overview" | "detail" | "automatic") => {
+    clicks++
+    setPage(to)
   }
 
-  const overview = () => batch(() => (setPage("overview"), setRow("overview"), setNotice(undefined)))
+  /** An unanswered estimate is turned down before anything else opens. Other reviews are left running. */
+  const settle = async () => {
+    if (!(await mayGo())) return false
+    if (!model.estimate()) return !model.reviewRun()
+    const click = clicks
+    model.stopReview()
+    await until(() => !model.reviewRun())
+    return click === clicks && !model.reviewRun()
+  }
+
+  const overview = () => batch(() => (go("overview"), setRow("overview"), setNotice(undefined)))
 
   // While a pull request is on its way the detail has nothing to show yet, whatever else ends in the meantime.
   const [opening, setOpening] = createSignal(0)
   let loads = 0
+  let loading: { number: number; run?: VectorscopeRun; directory?: string } | undefined
   const load = async (number: number, run?: VectorscopeRun) => {
     const turn = ++loads
+    loading = { number, run, directory: repository() }
     batch(() => {
       setOpening((count) => count + 1)
       setPage("detail")
       setNotice(undefined)
     })
     await model.openPr(number)
+    if (turn === loads) loading = undefined
     if (turn === loads && onScreen() && !model.review()) {
       // A pull request that was reviewed before opens with its newest run, or with the one that was chosen last.
       const shown = run ?? latestRun()
@@ -665,27 +687,48 @@ export function createVectorscope(ctx: FrameContext) {
       // GitHub did not give it (the error says why): what was kept of it can be read all the same.
       if (!model.selected() && !model.panel.view) {
         const back = [...(run ? [run] : []), ...history().filter((item) => item.pr?.number === number)].find(outcomeOf)
-        if (back) showRun(back)
+        if (back && (!run || back === run)) showRun(back)
+        if (back && run && back !== run) showInstead(run, back)
       }
     }
     setOpening((count) => count - 1)
   }
+  // Closing the screen cuts a load short in the model, so what was on its way is asked for again when it opens.
+  createEffect(
+    on(
+      onScreen,
+      (open) => {
+        clicks++
+        if (!open) return void loads++
+        const cut = loading
+        loading = undefined
+        // Another repository can have opened in the meantime, with a pull request of the same number.
+        if (cut?.directory !== repository() || page() !== "detail" || model.selected() || model.panel.view) return
+        if (cut) void load(cut.number, cut.run)
+      },
+      { defer: true },
+    ),
+  )
 
   /** Opens a pull request. One that is open already comes back as it was left; chosen again there, it is read again. */
   const openPullRequest = async (number: number) => {
-    if (running() === number) return setPage("detail")
-    if (model.selected()?.number === number && !model.panel.view && page() !== "detail") return setPage("detail")
-    if (await settle()) await load(number)
+    const open = model.selected()?.number === number && !model.panel.view && page() !== "detail"
+    if (open || running() === number) {
+      go("detail")
+      return true
+    }
+    if (!(await settle())) return false
+    await load(number)
+    return true
   }
 
   const reviewPullRequest = async (number: number) => {
-    await openPullRequest(number)
-    if (model.selected()?.number === number) await model.runReview()
+    if ((await openPullRequest(number)) && model.selected()?.number === number) await model.runReview()
   }
 
   /** The row and its card: the last review's result when there is one, else the card itself. */
   const openChanges = async () => {
-    if (writes.size) await written()
+    if (!(await mayGo())) return
     if (localRunner() || (model.review() && model.review()!.pr === undefined && !model.reviewRun())) {
       model.openChanges()
       batch(() => (setPage("detail"), setRow("changes")))
@@ -720,7 +763,7 @@ export function createVectorscope(ctx: FrameContext) {
   }
 
   /** A page of its own over the model's, so a running review, or one that waits for an answer, stays as it is. */
-  const openAutomatic = () => setPage("automatic")
+  const openAutomatic = () => go("automatic")
 
   const openLocalReviews = async () => {
     if (!(await settle())) return
@@ -772,7 +815,7 @@ export function createVectorscope(ctx: FrameContext) {
     on(
       () =>
         page() === "detail" && !opening() && !model.selected() && !model.panel.view && !model.reviewRun() && !kept(),
-      (empty) => empty && setPage("overview"),
+      (empty) => empty && !loading && setPage("overview"),
       { defer: true },
     ),
   )

@@ -255,6 +255,13 @@ describe("the runs that were kept", () => {
     const { [field]: _, ...damaged } = kept.outcome as unknown as Record<string, unknown>
     const [run] = readRuns({ list: [{ ...kept, outcome: damaged }] }).list
     expect(run!.outcome).toBeUndefined()
+    expect(run!.unread).toBe(true)
+    // It says so for good: the line is written back without the review.
+    expect(readRuns({ list: [run] }).list[0]!.unread).toBe(true)
+  })
+
+  test("a run that was too long to keep is not called unreadable", () => {
+    expect(readRuns({ list: [{ ...kept, outcome: undefined }] }).list[0]!.unread).toBeUndefined()
   })
 
   test.each(["inline", "outsideDiff", "elsewhere", "nits", "overflow", "risk"])(
@@ -270,6 +277,9 @@ describe("the runs that were kept", () => {
     const damaged = [
       { selection: { ...kept.outcome!.selection, nits: [{ id: "one" }] } },
       { selection: { ...kept.outcome!.selection, inline: [{ ...finding("one", "nit"), severity: "worst" }] } },
+      { selection: { ...kept.outcome!.selection, nits: [{ ...finding("one", "nit"), confidence: undefined }] } },
+      { report: { ...kept.outcome!.report, files: [{ path: "src/list.ts" }] } },
+      { selection: { ...kept.outcome!.selection, dropped: ["nit"] } },
       { skipped: [{ path: "bun.lock", reason: "a new reason" }] },
       { fixes: { one: { path: "src/list.ts" } } },
       { verification: { checked: "1" } },
