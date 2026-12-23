@@ -2,6 +2,7 @@
 import { automations } from "./automations"
 import { cloud } from "./cloud"
 import { composer } from "./composer"
+import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
 import { newSession } from "./new-session"
@@ -9,16 +10,26 @@ import { panels } from "./panels"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { commands } from "./commands"
 import { settings } from "./settings"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { settingsUsage } from "./settings-usage"
+import { settingsSubagents } from "./settings-subagents"
+import { settingsEverywhere } from "./settings-everywhere"
+import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { palette } from "./palette"
 import { artifacts } from "./artifacts"
-import { commands } from "./commands"
+import { settingsAbout } from "./settings-about"
+import { settingsAccessibility } from "./settings-accessibility"
+import { settingsNotifications } from "./settings-notifications"
+import { settingsRoadmap } from "./settings-roadmap"
+import { settingsShortcuts } from "./settings-shortcuts"
 
 export const signature = {
   ...frame,
@@ -29,18 +40,31 @@ export const signature = {
   ...tree,
   ...automations,
   ...cloud,
+  ...commands,
+  ...cloud,
+  ...automations,
+  ...editor,
   ...settings,
   ...settingsGeneral,
   ...browser,
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...settingsUsage,
+  ...settingsSubagents,
+  ...settingsEverywhere,
+  ...settingsReview,
   ...tasks,
   ...hands,
+  ...palette,
   ...research,
   ...newSession,
   ...artifacts,
-  ...commands,
+  ...settingsAbout,
+  ...settingsAccessibility,
+  ...settingsNotifications,
+  ...settingsRoadmap,
+  ...settingsShortcuts,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

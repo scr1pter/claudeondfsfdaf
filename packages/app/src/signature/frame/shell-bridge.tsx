@@ -139,8 +139,10 @@ export type ShellBridge = {
   conversations: { list: Accessor<TeamConversation[]>; refresh(): Promise<void> }
   /** What today's Pull Requests panel is given: running a review, reading changes, applying a fix, asking the agent. */
   review: Omit<ComponentProps<typeof PullRequests>, "open" | "onClose" | "projectPath">
-  /** The repository the open session or draft belongs to; undefined when none is open. */
+  /** The repository the open session or draft belongs to; undefined when none is open, or while it is not known. */
   repository: Accessor<string | undefined>
+  /** Whether a session, a draft or an agent workspace is open, or covered by the place on screen. */
+  taskOpen: Accessor<boolean>
   /** The repository the person worked in last, whatever is open now. */
   lastRepository: Accessor<string | undefined>
   /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
@@ -258,6 +260,7 @@ const empty: ShellBridge = {
   conversations: { list: () => [], refresh: idle },
   review: { onReview: async () => undefined },
   repository: () => undefined,
+  taskOpen: () => false,
   lastRepository: () => undefined,
   sessionDirectory: () => undefined,
   gettingStarted: { steps: () => [], done: () => 0, dismiss: noop },

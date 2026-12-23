@@ -23,7 +23,7 @@ import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/components/titlebar-session-events"
 import { useGlobal } from "@/context/global"
 import { ServerConnection, useServer } from "@/context/server"
-import { useTabs } from "@/context/tabs"
+import { tabHref, useTabs } from "@/context/tabs"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { NativeWindowChrome } from "./native-window-chrome"
 import "./titlebar.css"
@@ -108,7 +108,7 @@ export function Titlebar() {
     const drafts = signature() ? tabs.drafts() : undefined
 
     untrack(() => {
-      const next = signature() ? followPath(history, current, drafts) : applyPath(history, current)
+      const next = signature() ? followPath(history, current, drafts, tabs.sentTo) : applyPath(history, current)
       if (next === history) return
       setHistory(next)
     })
@@ -249,8 +249,11 @@ export function Titlebar() {
             const work = createMemo<LayoutRoute | undefined>((covered) => {
               if (!onPlace() || !covered) return layout.route()
               const sent = covered.type === "draft" && !tabs.drafts()?.includes(covered.draftID)
-              const became = sent ? tabs.promotedTo(covered.draftID) : undefined
-              return became ? { type: "session", server: became.server, sessionId: became.sessionId } : covered
+              const href = sent ? tabs.sentTo(covered.draftID) : undefined
+              const became = href ? tabsStore.find((tab) => tab.type === "session" && tabHref(tab) === href) : undefined
+              return became?.type === "session"
+                ? { type: "session", server: became.server, sessionId: became.sessionId }
+                : covered
             })
             const [session] = createResource(
               () => {
