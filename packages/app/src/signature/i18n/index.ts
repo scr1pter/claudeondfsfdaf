@@ -7,6 +7,7 @@ import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { settings } from "./settings"
 import { settingsPermissions } from "./settings-permissions"
+import { settingsZdr } from "./settings-zdr"
 
 export const signature = {
   ...frame,
@@ -17,6 +18,7 @@ export const signature = {
   ...tree,
   ...settings,
   ...settingsPermissions,
+  ...settingsZdr,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */
