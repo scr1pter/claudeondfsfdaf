@@ -3,11 +3,11 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
-import { engineJSON, git, toast } from "./support"
+import { engineJSON, git, openSessionID, toast } from "./support"
 
 // Feature 72: git in a session. The session header's branch chip lists the project's branches, switches to one and
 // creates one from the current commit; the review panel shows uncommitted changes and the branch's changes against
-// main; "Commit to main" commits the working tree to the current branch; a folder without git gets "Create Git
+// main; "Commit to <branch>" commits the working tree to the current branch; a folder without git gets "Create Git
 // repository". Each step is checked in the project's own git and through the engine's /vcs routes.
 
 type FileDiff = { file: string; additions: number; deletions: number; status?: string }
@@ -146,13 +146,13 @@ test("the review panel shows uncommitted and branch changes, and Commit commits 
   await review(page).locator('[data-slot="session-review-v2-summary-label"]').getByRole("button").click()
   await page.getByRole("option", { name: "Git changes" }).click()
   await expect(row(page, "feature.ts")).toBeVisible()
-  await page.getByRole("button", { name: "Commit to main" }).first().click()
+  await page.getByRole("button", { name: "Commit to topic" }).first().click()
   const dialog = page.getByRole("dialog").filter({ hasText: "Commit message" })
   await expect(dialog).toContainText("commits it to the current branch")
   await expect(dialog.getByRole("textbox", { name: "Commit message" })).toHaveValue("Update feature.ts")
   await dialog.getByRole("textbox", { name: "Commit message" }).fill("Add the feature flag")
-  await dialog.getByRole("button", { name: "Commit to main" }).click()
-  await expect(toast(page, "Committed to main")).toBeVisible()
+  await dialog.getByRole("button", { name: "Commit to topic" }).click()
+  await expect(toast(page, "Committed to topic")).toBeVisible()
 
   // The commit is on topic; main has not moved; the working tree is clean and the list empty.
   expect(git(project, "log", "-1", "--format=%s", "topic")).toBe("Add the feature flag")
@@ -164,14 +164,10 @@ test("the review panel shows uncommitted and branch changes, and Commit commits 
   expect(await readFile(path.join(project, "feature.ts"), "utf8")).toBe(feature)
 
   // Commit with nothing left: the dialog cannot open, since the button is gone.
-  await expect(page.getByRole("button", { name: "Commit to main" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Commit to topic" })).toHaveCount(0)
 })
 
 test("the commit button names the branch it commits to", async ({ page, model }) => {
-  // bug: on any branch but main the button, the dialog and the notice all say "Commit to main" / "Committed to main",
-  // while the commit goes to the current branch (pages/session.tsx CommitToMainDialog and commitMutation hard-code
-  // "main"). Repro: check out a branch "topic", change a file, open Toggle review: the button reads "Commit to main".
-  test.fail(true, "bug: Commit to main is named after main on every branch, though it commits to the current branch")
   const project = await newProject("commit-label")
   git(project, "checkout", "-q", "-b", "topic")
   await openSession(page, model, project)
@@ -185,7 +181,13 @@ test("the commit button names the branch it commits to", async ({ page, model })
 test("a folder without git offers Create Git repository, which makes it a git repository", async ({ page, model }) => {
   const project = await newProject("no-git")
   await rm(path.join(project, ".git"), { recursive: true, force: true })
+  // Such a folder's project has the file system's root as its own. The page asks for nothing there: the engine would
+  // load and watch the whole disk.
+  const asked: string[] = []
+  page.on("request", (request) => asked.push(new URL(request.url()).searchParams.get("directory") ?? ""))
   await openSession(page, model, project)
+  expect(asked).toContain(project)
+  expect(asked).not.toContain("/")
   expect((await engineJSON<{ vcs?: string }>("/project/current", project)).vcs).toBeUndefined()
   await expect(picker(page)).toHaveCount(0)
 
@@ -198,11 +200,32 @@ test("a folder without git offers Create Git repository, which makes it a git re
   expect(git(project, "rev-parse", "--is-inside-work-tree")).toBe("true")
   expect((await engineJSON<{ vcs?: string }>("/project/current", project)).vcs).toBe("git")
 
-  // After a reload the panel offers git's views, and the new file shows as an uncommitted change.
+  // After a reload the panel, still open, offers git's views, and the new file shows as an uncommitted change.
   await page.reload()
-  await page.getByRole("button", { name: "Toggle review" }).click()
   await review(page).locator('[data-slot="session-review-v2-summary-label"]').getByRole("button").click()
   await expect(page.getByRole("option", { name: "Git changes" })).toBeVisible()
   await page.getByRole("option", { name: "Git changes" }).click()
   await expect(row(page, "README.md")).toBeVisible()
+})
+
+test("a folder without git runs its session there, also after Local repository is chosen", async ({ page, model }) => {
+  const project = await newProject("no-git-local")
+  await rm(path.join(project, ".git"), { recursive: true, force: true })
+  const asked: string[] = []
+  page.on("request", (request) => asked.push(new URL(request.url()).searchParams.get("directory") ?? ""))
+  await openProject(page, project)
+  await newSession(page)
+
+  // Run session in: the folder is the local one from the start, and choosing it again keeps it.
+  const menu = page.getByRole("button", { name: "Local", exact: true }).and(page.locator("[aria-haspopup]"))
+  await menu.click()
+  await page.getByRole("menuitem", { name: "Local repository", exact: true }).click()
+  await expect(menu).toBeVisible()
+  await model.text("Working in the folder.")
+  await sendPrompt(page, "Work in this folder")
+  await waitForReply(page, "Working in the folder.")
+  const session = await engineJSON<{ directory: string }>(`/session/${await openSessionID(page)}`)
+  expect(session.directory).toBe(project)
+  expect(asked).toContain(project)
+  expect(asked).not.toContain("/")
 })

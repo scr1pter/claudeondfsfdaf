@@ -305,6 +305,21 @@ describe("applyDirectoryEvent", () => {
     expect(store.session_status.ses_1).toBeUndefined()
   })
 
+  test("counts a session out once when it left the list before the event that archived it", () => {
+    // The Archive action takes the newest session, the last of the list, off it as soon as the engine answers.
+    const [store, setStore] = createStore(baseState({ session: [rootSession({ id: "ses_1" })], sessionTotal: 2 }))
+    applyDirectoryEvent({
+      event: { type: "session.updated", properties: { info: rootSession({ id: "ses_2", archived: 10 }) } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+    })
+    expect(store.session.map((x) => x.id)).toEqual(["ses_1"])
+    expect(store.sessionTotal).toBe(1)
+  })
+
   test("counts an unarchived root session back into sessionTotal, so more sessions can still load", () => {
     // Ten of eleven root sessions are listed, so the sidebar can load one more (sessionTotal > listed).
     const listed = Array.from({ length: 10 }, (_, index) =>

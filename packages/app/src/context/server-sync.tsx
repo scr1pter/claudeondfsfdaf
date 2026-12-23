@@ -59,6 +59,7 @@ import { useGlobal } from "./global"
 import { ServerConnection, useServer } from "./server"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
+import { Worktree } from "@/utils/worktree"
 import { addMcp, authenticateMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
 import {
@@ -440,6 +441,15 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       return
     }
 
+    // A prompt sent to a new workspace waits for one of these, whatever screen is open (prompt-input/submit.ts).
+    if (event.type === "worktree.ready") {
+      Worktree.ready(serverSDK.scope, directory)
+      // It can be made where a deleted one was.
+      queue.rejoin(directory)
+    }
+    if (event.type === "worktree.failed")
+      Worktree.failed(serverSDK.scope, directory, event.properties.message ?? language.t("common.requestFailed"))
+
     const existing = children.children[key]
     if (!existing) return
     children.mark(key)
@@ -504,6 +514,18 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const projectApi = {
     loadSessions,
+    /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
+    async removeWorkspace(root: string, directory: string) {
+      queue.leave(directory)
+      return serverSDK.client.worktree
+        .remove({ directory: root, worktreeRemoveInput: { directory } })
+        .then((result) => result.data)
+        .catch((error) => {
+          queue.rejoin(directory)
+          if (children.children[directoryKey(directory)]) queue.push(directory)
+          throw error
+        })
+    },
     meta(directory: string, patch: ProjectMeta) {
       children.projectMeta(directory, patch)
     },

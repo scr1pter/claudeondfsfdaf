@@ -23,7 +23,10 @@ const optimistic: Array<{
 }> = []
 const optimisticSeeded: boolean[] = []
 const storedSessions: Record<string, Array<{ id: string; title?: string }>> = {}
-const promoted: Array<{ directory: string; sessionID: string }> = []
+type Choice = { providerID: string; modelID: string }
+const promoted: Array<{ directory: string; sessionID: string; model?: Choice }> = []
+// Every model the composer was moved to.
+const chosen: Choice[] = []
 const sentShell: string[] = []
 const sentShellAgents: string[] = []
 const sentPrompts: Array<{
@@ -206,6 +209,7 @@ beforeAll(async () => {
       model: {
         current: () => currentModel,
         list: () => availableModels,
+        set: (model: Choice) => chosen.push(model),
         variant: { current: () => variant },
       },
       agent: {
@@ -213,8 +217,8 @@ beforeAll(async () => {
         list: () => [{ name: "agent", mode: "primary" }],
       },
       session: {
-        promote(directory: string, sessionID: string) {
-          promoted.push({ directory, sessionID })
+        promote(directory: string, sessionID: string, model?: Choice) {
+          promoted.push({ directory, sessionID, model })
         },
       },
     }),
@@ -371,6 +375,7 @@ beforeEach(() => {
   optimistic.length = 0
   optimisticSeeded.length = 0
   promoted.length = 0
+  chosen.length = 0
   promotedDrafts.length = 0
   params = {}
   search = {}
@@ -1859,6 +1864,51 @@ describe("image attachments", () => {
       files: [["a.buy (page element)", "text/plain"]],
     })
     expect(toasts).toEqual([])
+  })
+})
+
+describe("automatic model routing", () => {
+  const send = async (sessionID?: string) => {
+    params = { id: sessionID }
+    promptValue = typed("Be thorough: plan and implement a full rewrite of the README")
+    availableModels = [
+      currentModel,
+      { id: "opus", name: "Opus", provider: { id: "provider" }, capabilities: { reasoning: true, toolcall: true } },
+    ] as typeof availableModels
+    await createPromptSubmit({
+      prompt,
+      info: () => (sessionID ? { id: sessionID } : undefined),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      autoModelRouting: () => true,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      onSubmit: () => undefined,
+    }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  const opus = { providerID: "provider", modelID: "opus" }
+
+  test("the first prompt's model goes with its new session, whose composer shows it", async () => {
+    await send()
+    expect(optimistic[0]?.message.model).toMatchObject(opus)
+    expect(promoted).toEqual([{ directory: "/repo/main", sessionID: "session-1", model: opus }])
+    expect(chosen).toEqual([opus])
+  })
+
+  test("a later prompt moves the open session's model", async () => {
+    await send("session-1")
+    expect(optimistic[0]?.message.model).toMatchObject(opus)
+    expect(promoted).toEqual([])
+    expect(chosen).toEqual([opus])
   })
 })
 

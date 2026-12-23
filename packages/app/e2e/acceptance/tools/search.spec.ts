@@ -65,9 +65,13 @@ test("glob and grep find files in hidden folders and leave .git out", async ({ p
   const list = transcript(page).locator('[data-component="context-tool-group-list"]')
   const rows = list.locator('[data-slot="context-tool-group-item"]')
   await expect(rows).toHaveCount(3)
-  await expect(rows.nth(0).locator('[data-slot="basic-tool-tool-title"]')).toHaveText("Glob")
+  // A title is drawn twice, a copy for the shimmer exactly over the text, both hidden from assistive technology. Its
+  // label is the name, once.
+  const title = (row: number, name: string) =>
+    rows.nth(row).locator('[data-slot="basic-tool-tool-title"]').getByLabel(name, { exact: true })
+  await expect(title(0, "Glob")).toBeVisible()
   await expect(rows.nth(0).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=**/*.yml"])
-  await expect(rows.nth(1).locator('[data-slot="basic-tool-tool-title"]')).toHaveText("Grep")
+  await expect(title(1, "Grep")).toBeVisible()
   await expect(rows.nth(1).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=needle"])
   await expect(rows.nth(2).locator('[data-slot="basic-tool-tool-arg"]')).toHaveText(["pattern=needle", "include=*.md"])
 
