@@ -138,8 +138,8 @@ From `git merge-tree` against `origin/redesign` on 2026-12-22: nine files, three
 |---|---|---|---|---|---|---|---|
 | M2A | The merge above | the nine files | the pull requests, until Dec 24 | none | strong, lead | 40 | yes, as a trial branch |
 | U56.1 | Hide pages, row markers, leftover callers | `settings-pages.ts`, `S/settings/{facts,*}.ts` | U17, U07B | facts | strong, the U17 builder | 130 | with U17 |
-| U56.3 | ZDR in the composer | `prompt-input.tsx`, `S/composer/zdr.tsx`, `zdr.css` | M2A | status | strong; the lead reviews | 130 | no |
-| U56.4 | Archived rows, Unarchive | `S/sidebar/tree/use-tree.ts`, `menus/row.tsx` | M2A | sessions | strong; the lead reviews | 150 | no |
+| U56.3 | ZDR in the composer | `prompt-input.tsx`, `S/composer/zdr.tsx`, `zdr.css` | M2A | status | strong; a second agent reviews | 130 | no |
+| U56.4 | Archived rows, Unarchive | `S/sidebar/tree/use-tree.ts`, `menus/row.tsx` | M2A | sessions | strong; a second agent reviews | 150 | no |
 | U56.2 | Toasts | `utils/toast.tsx`, `R/toast.tsx` | U07B to be seen | all | fast | 120 | **yes** |
 | U42B | Everywhere and Review pages | `S/settings/pages/{everywhere,review}.page.tsx` | U56.1 | server | fast | 520 | bodies now |
 | U42A | The three undrawn Usage cards | `usage.page.tsx` | U56.1 | server | fast | 250 | bodies now |
@@ -155,7 +155,7 @@ From `git merge-tree` against `origin/redesign` on 2026-12-22: nine files, three
 
 - `prompt-input.tsx`: the order in [shared.md](shared.md) 6. "/" work goes first and does not wait for the merge. `dialog-select-model.tsx`: M2A, then U24A, then U56.7.
 - `session-side-panel.tsx`: M2A resolves the conflict; every other change is U34B's.
-- `S/composer`, `S/sidebar` and `S/registry` are the lead's: any helper may build U56.1, U56.3 and U56.4, and the lead reviews.
+- `S/composer`, `S/sidebar` and `S/registry` are shared: any helper may build U56.1, U56.3 and U56.4, and a second agent reviews.
 - `utils/toast.tsx` had no owner; U56.2 takes it. `S/i18n/index.ts` is append-only.
 - Order: M2A, U17 with U56.1, then pages in any order. U56.2 and U56.13 go at any time.
 
