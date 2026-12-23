@@ -43,6 +43,7 @@ export const sidebar = {
   "vxs.sidebar.account.foundingMember": "Founding member",
   "vxs.sidebar.account.signIn": "Sign in to Vector",
   "vxs.sidebar.account.pending": "Finish signing in in your browser",
+  "vxs.sidebar.account.unnamed": "Your account",
   "vxs.sidebar.account.workspace": "Vector workspace",
   "vxs.sidebar.account.meter": "Share of this month's Codium usage left",
   "vxs.sidebar.account.left": "{{share}}% of this month left",
