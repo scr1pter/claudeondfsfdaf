@@ -13,7 +13,7 @@ export const isPlugin = (failure: PluginFailure, name: string) => {
   return [name, plain, `${plain}@latest`, `${plain}@`].includes(failure.plugin)
 }
 
-const FAILURE = /^(?:Failed to (?:install|load) plugin|Plugin) (\S+?)(?: skipped)?: /
+const FAILURE = /^(?:Failed to (?:install|load) plugin|Plugin) (.+?)(?: skipped)?: /
 
 /** The failures in this folder since `since`, the last one of each plugin, oldest first. */
 export function pluginFailures(list: readonly Notification[], directory: string, since: number): PluginFailure[] {

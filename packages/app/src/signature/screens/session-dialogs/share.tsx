@@ -19,13 +19,13 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
-import { userMessages } from "@/components/session/fork-session"
 import { createShareSession } from "@/components/session/share-session"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { messageAtCursor } from "@/pages/session/message-cursor"
 import { Check, CloseButton, moveRadio, SessionDialog } from "./frame"
+import { shareEnds } from "./share-until"
 
 const DAYS = [1, 7, 30]
 
@@ -40,6 +40,7 @@ export function ShareDialog(props: { sessionID: string }) {
   const [published, setPublished] = createSignal(false)
   const [transcript, setTranscript] = createSignal(false)
   const included = createUniqueId()
+  const ending = createUniqueId()
   const expiry = createUniqueId()
   const link = createUniqueId()
   const screenshots = () => language.t("computer.share.includeScreenshots", { name: Hands.NAME })
@@ -51,17 +52,31 @@ export function ShareDialog(props: { sessionID: string }) {
   const clock = (at: number) =>
     new Date(at).toLocaleTimeString(language.intl(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
   const root = document.querySelector("[data-message-id]")?.closest<HTMLElement>(".scroll-view__viewport")
-  const [last, setLast] = createSignal(root && messageAtCursor(root))
-  const asked = createMemo(() => userMessages(sync().data, props.sessionID).toReversed())
-  // By the reader's choice, else the message being read, else the newest one.
-  const chosen = () => asked().find((message) => message.id === last()) ?? asked().at(-1)
-  const end = (id: string | undefined) =>
-    sync().data.message[props.sessionID]?.findLast((message) => message.role === "assistant" && message.parentID === id)
-      ?.id ?? id
-  const scope = (until: string | undefined) => {
-    if (share.state.until === until) return
-    share.setState("until", until)
+  const [last, setLast] = createSignal(root ? messageAtCursor(root) : undefined)
+  const ends = createMemo(() =>
+    shareEnds({
+      data: sync().data,
+      sessionID: props.sessionID,
+      undone: sync().session.get(props.sessionID)?.revert?.messageID,
+      attachment: `[${language.t("common.attachment")}]`,
+    }),
+  )
+  const chosen = () => ends().reading(last())
+  const endAt = (id: string) => {
+    setLast(id)
+    share.setState("until", ends().end(id))
     share.refresh()
+  }
+  // Reads the conversation again. An answer that has grown since is taken whole.
+  const again = () => {
+    const message = chosen()
+    if (share.state.until && message) return endAt(message.id)
+    share.refresh()
+  }
+  const review = () => {
+    const message = chosen()
+    if (share.state.until && message && ends().end(message.id) !== share.state.until) endAt(message.id)
+    setReviewing(true)
   }
   const until = (at: number) =>
     language.t("vxs.dialogs.share.until", {
@@ -154,12 +169,7 @@ export function ShareDialog(props: { sessionID: string }) {
                     },
                   )}
                 </label>
-                <VxsButton
-                  kind="ghost"
-                  size={20}
-                  disabled={share.state.busy || share.state.loading}
-                  onClick={share.refresh}
-                >
+                <VxsButton kind="ghost" size={20} disabled={share.state.busy || share.state.loading} onClick={again}>
                   {language.t("vxs.dialogs.share.review.refresh")}
                 </VxsButton>
               </div>
@@ -176,7 +186,7 @@ export function ShareDialog(props: { sessionID: string }) {
                   })}
                   onChange={(value) => {
                     share.setState("screenshots", value)
-                    share.refresh()
+                    again()
                   }}
                 >
                   {screenshots()}
@@ -241,7 +251,11 @@ export function ShareDialog(props: { sessionID: string }) {
                   role="radio"
                   aria-checked={!share.state.until}
                   tabIndex={share.state.until ? -1 : 0}
-                  onClick={() => scope(undefined)}
+                  onClick={() => {
+                    if (!share.state.until) return
+                    share.setState("until", undefined)
+                    share.refresh()
+                  }}
                 >
                   {language.t("vxs.dialogs.share.whole")}
                 </button>
@@ -251,7 +265,10 @@ export function ShareDialog(props: { sessionID: string }) {
                   aria-checked={!!share.state.until}
                   disabled={!chosen()}
                   tabIndex={share.state.until ? 0 : -1}
-                  onClick={() => share.state.until || scope(end(chosen()?.id))}
+                  onClick={() => {
+                    const message = chosen()
+                    if (message && !share.state.until) endAt(message.id)
+                  }}
                 >
                   {language.t("vxs.dialogs.share.until.label")}
                 </button>
@@ -284,22 +301,28 @@ export function ShareDialog(props: { sessionID: string }) {
                   </Show>
                 </Show>
               </div>
-              <Show when={share.state.until}>
+            </div>
+            <Show when={share.state.until}>
+              <div>
+                <div id={ending} data-part="label">
+                  {language.t("vxs.dialogs.share.until.last")}
+                </div>
                 <Choice
+                  labelID={ending}
                   label={language.t("vxs.dialogs.share.until.last")}
                   wide
                   value={chosen()?.id ?? ""}
-                  options={asked().map((message) => ({
+                  options={ends().questions.map((message) => ({
                     value: message.id,
                     label: `${clock(message.created)} · ${message.text}`,
                   }))}
-                  onChange={(id) => {
-                    setLast(id)
-                    scope(end(id))
-                  }}
+                  onChange={endAt}
                 />
-              </Show>
-            </div>
+                <Show when={sync().session.history.more(props.sessionID)}>
+                  <p data-part="note">{language.t("vxs.dialogs.share.until.older")}</p>
+                </Show>
+              </div>
+            </Show>
             <div>
               <div id={expiry} data-part="label">
                 {language.t("vxs.dialogs.share.expiry")}
@@ -321,7 +344,7 @@ export function ShareDialog(props: { sessionID: string }) {
               {share.state.error}
             </p>
             <Show when={!share.state.info && !share.state.previewHash && !share.state.loading}>
-              <VxsButton size={24} onClick={share.refresh}>
+              <VxsButton size={24} onClick={again}>
                 {language.t("vxs.dialogs.retry")}
               </VxsButton>
             </Show>
@@ -355,7 +378,7 @@ export function ShareDialog(props: { sessionID: string }) {
                   <VxsButton
                     kind="primary"
                     disabled={share.state.loading || (!share.state.previewHash && !share.state.tooLarge)}
-                    onClick={() => setReviewing(true)}
+                    onClick={review}
                   >
                     {language.t("vxs.dialogs.share.create")}
                   </VxsButton>
@@ -407,8 +430,8 @@ const Transcript = (props: { id: string; value: string }) => (
 /** A field that opens a menu of choices. */
 function Choice(props: {
   label: string
-  /** The label on show, when the dialog draws one. */
-  labelID?: string
+  /** The label on show. */
+  labelID: string
   value: string
   options: { value: string; label: string }[]
   /** As wide as the dialog, for a line of text. */
@@ -417,38 +440,40 @@ function Choice(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   const id = createUniqueId()
+  const labels = createMemo(() => new Map(props.options.map((option) => [option.value, option.label])))
+  // The menu opens at the choice made, as a select does. Its own first focus comes in a timer of the same turn.
+  const reveal = () =>
+    setTimeout(() =>
+      document.getElementById(`${id}-menu`)?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(),
+    )
   // The marks keep Escape for the menu: the dialog stack hears the key first and would close it all. The trigger has
   // one too, for the moment before the open menu takes the focus.
   return (
-    <>
-      <Show when={!props.labelID}>
-        <span id={id} data-part="hidden-label">
-          {props.label}
-        </span>
-      </Show>
-      <VxsMenu placement="bottom-start" gutter={4} onOpenChange={setOpen}>
-        <VxsMenuTrigger
-          data-component="vxs-dialog-select"
-          data-wide={props.wide ? "" : undefined}
-          data-dialog-keys={open() ? "capture" : undefined}
-          aria-labelledby={`${props.labelID ?? id} ${id}-value`}
-        >
-          <span id={`${id}-value`}>{props.options.find((option) => option.value === props.value)?.label}</span>
-          <VxsIcon name="chevron-down" size={12} />
-        </VxsMenuTrigger>
-        <VxsMenuContent
-          width={props.wide ? 486 : 160}
-          label={props.label}
-          data-vxs-dialog-menu
-          data-dialog-keys="capture"
-        >
-          <VxsMenuRadioGroup value={props.value} onChange={props.onChange}>
-            <For each={props.options}>
-              {(option) => <VxsMenuRadioItem value={option.value}>{option.label}</VxsMenuRadioItem>}
-            </For>
-          </VxsMenuRadioGroup>
-        </VxsMenuContent>
-      </VxsMenu>
-    </>
+    <VxsMenu placement="bottom-start" gutter={4} onOpenChange={setOpen}>
+      <VxsMenuTrigger
+        data-component="vxs-dialog-select"
+        data-wide={props.wide ? "" : undefined}
+        data-dialog-keys={open() ? "capture" : undefined}
+        aria-labelledby={`${props.labelID} ${id}-value`}
+      >
+        <span id={`${id}-value`}>{labels().get(props.value)}</span>
+        <VxsIcon name="chevron-down" size={12} />
+      </VxsMenuTrigger>
+      <VxsMenuContent
+        id={`${id}-menu`}
+        width={props.wide ? 486 : 160}
+        label={props.label}
+        onOpenAutoFocus={reveal}
+        data-vxs-dialog-menu
+        data-dialog-keys="capture"
+      >
+        <VxsMenuRadioGroup value={props.value} onChange={props.onChange}>
+          {/* By value: a row that is made again while the agent works would lose the focus. */}
+          <For each={[...labels().keys()]}>
+            {(value) => <VxsMenuRadioItem value={value}>{labels().get(value)}</VxsMenuRadioItem>}
+          </For>
+        </VxsMenuRadioGroup>
+      </VxsMenuContent>
+    </VxsMenu>
   )
 }

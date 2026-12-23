@@ -135,6 +135,8 @@ test("share: a copy can end at a message the reader chooses, and then never prom
   // The whole conversation is on screen, so no scrolling could choose another one: the menu can.
   await last.press("Enter")
   await expect(page.getByRole("menuitemradio")).toHaveCount(3)
+  // It opens at the choice made, as a select does.
+  await expect(page.getByRole("menuitemradio", { checked: true })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("menuitemradio")).toHaveCount(0)
   await expect(share).toBeVisible()
@@ -160,6 +162,65 @@ test("share: a copy can end at a message the reader chooses, and then never prom
   await expect(share.getByRole("textbox")).toHaveValue(SHARE_URL)
   expect(requests).toHaveLength(1)
   expect(requests[0]!.body).toMatchObject({ untilMessageID: chosen, consent: { updates: false }, remember: false })
+})
+
+test("share: while the agent works the menu keeps the keyboard, and a copy holds the whole answer", async ({
+  page,
+}) => {
+  const live: { say?: (text: string, id?: string) => void } = {}
+  await open(page, { live })
+  const previews = sent(page, ["GET"], /\/share\/preview$/)
+  const end = () => previews.at(-1)?.url.searchParams.get("untilMessageID")
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  await share.getByRole("radio", { name: "Up to this message" }).click()
+  const last = share.getByRole("button", { name: /^Last message, included with its answer/ })
+  await last.press("Enter")
+  await expect(page.getByRole("menuitemradio").nth(0)).toBeFocused()
+  await page.keyboard.press("End")
+  const newest = page.getByRole("menuitemradio").nth(2)
+  await expect(newest).toBeFocused()
+  live.say?.("The answer goes on.")
+  await expect(page.getByText("The answer goes on.")).toBeAttached()
+  await expect(newest).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(last).toContainText("12:06 · ")
+  await expect.poll(end).toBe("msg_1099_assistant")
+
+  // It is written on during the review: another look at the transcript takes the new part along.
+  await share.getByRole("button", { name: "Create public copy" }).click()
+  await expect(share.getByText("Included transcript, 15 messages")).toBeVisible()
+  live.say?.("And it goes on.", "msg_1100_assistant")
+  await expect(page.getByText("And it goes on.")).toBeAttached()
+  await share.getByRole("button", { name: "Refresh" }).click()
+  await expect.poll(end).toBe("msg_1100_assistant")
+  // The same when it grew before the review was opened.
+  await share.getByRole("button", { name: "Back" }).click()
+  live.say?.("To its end.", "msg_1101_assistant")
+  await expect(page.getByText("To its end.")).toBeAttached()
+  await share.getByRole("button", { name: "Create public copy" }).click()
+  await expect.poll(end).toBe("msg_1101_assistant")
+  await expect(share.getByText("Included transcript, 15 messages")).toBeVisible()
+})
+
+test("share: the menu leaves out what an undo took back and says where older messages are", async ({ page }) => {
+  await open(page, { undone: "msg_1020_user" })
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  const last = share.getByRole("button", { name: /^Last message, included with its answer/ })
+  await share.getByRole("radio", { name: "Up to this message" }).click()
+  await expect(share.getByText("Last message, included with its answer")).toBeVisible()
+  await expect(share.getByText("For an older message, scroll up in the chat first.")).toHaveCount(0)
+  await last.click()
+  await expect(page.getByRole("menuitemradio")).toHaveText([/^11:42 · /, /^11:58 · /])
+
+  await page.unrouteAll({ behavior: "ignoreErrors" })
+  await open(page, { long: "needle", older: true })
+  await pick(page, "Share publicly…")
+  await share.getByRole("radio", { name: "Up to this message" }).click()
+  await expect(share.getByText("For an older message, scroll up in the chat first.")).toBeVisible()
+  await last.click()
+  await expect(page.getByRole("menuitemradio")).toHaveText([/^12:06 · /])
 })
 
 test("share: a server that cannot end a copy at a message is never allowed to share the whole one instead", async ({

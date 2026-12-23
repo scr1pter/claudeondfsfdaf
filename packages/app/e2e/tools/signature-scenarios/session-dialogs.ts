@@ -70,10 +70,14 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   plugins?: string[]
   /** What the engine says about a plugin that did not start. */
   pluginError?: string
-  /** Filled in by the scenario: the agent of the open conversation writes this, as one more answer that grows. */
-  live?: { say?: (text: string) => void }
+  /** Filled in by the scenario: the agent of the open conversation writes this, as one more message of its answer. */
+  live?: { say?: (text: string, id?: string) => void }
   /** The last message runs over many screens, with this word on its first and its last line only. */
   long?: string
+  /** The server hands out the newest question and answer first, the ones before them when asked. */
+  older?: boolean
+  /** An undo took back this message and what follows it. */
+  undone?: string
 }
 
 const open = projects[0]!
@@ -154,10 +158,17 @@ export const archive = {
 /** The engine's answer for a share that ends at a message: everything up to it, then the notice. */
 function archiveUntil(id: string) {
   const index = archive.messages.findIndex((message) => message.id === id)
+  const held =
+    index < 0
+      ? [
+          ...archive.messages,
+          { id, role: "assistant", createdAt: at("12:06"), parts: [{ type: "text", text: "Written since." }] },
+        ]
+      : archive.messages.slice(0, index + 1)
   return {
     ...archive,
     messages: [
-      ...archive.messages.slice(0, index + 1),
+      ...held,
       {
         id: "share-end",
         role: "notice",
@@ -403,6 +414,9 @@ export default function scenario(options: Options = {}): Scenario {
   const inner = sidebarScenario({ ...options, header: true })
   const holder = options.own ? WARN_ID : RECHECK_ID
   const messages = inner.mock.pageMessages
+  // On the row itself: the session lists the sidebar scenario answers with hold the same one.
+  if (options.undone)
+    Object.assign(inner.mock.sessions.find((row) => row.id === WARN_ID)!, { revert: { messageID: options.undone } })
   // Engine events, each said once: a reconnecting stream does not repeat them.
   const events: unknown[] = options.pluginError
     ? [
@@ -418,17 +432,20 @@ export default function scenario(options: Options = {}): Scenario {
     : []
   let last: Item | undefined
   if (options.live)
-    options.live.say = (text) => {
-      const id = "msg_1099_assistant"
+    options.live.say = (text, id = "msg_1099_assistant") => {
       const event = (type: string, properties: Record<string, unknown>) => ({
         directory: open.directory,
-        payload: { id: `evt_live_${type}_${text.length}`, type, properties: { sessionID: WARN_ID, ...properties } },
+        payload: {
+          id: `evt_live_${type}_${id}_${text.length}`,
+          type,
+          properties: { sessionID: WARN_ID, ...properties },
+        },
       })
       events.push(
         event("message.updated", { info: { ...last?.info, id, time: { created: NOW } } }),
         event("message.part.updated", {
           time: NOW,
-          part: { id: "prt_1099", sessionID: WARN_ID, messageID: id, type: "text", text },
+          part: { id: `prt_${id}`, sessionID: WARN_ID, messageID: id, type: "text", text },
         }),
       )
     }
@@ -459,6 +476,8 @@ export default function scenario(options: Options = {}): Scenario {
         if (id !== WARN_ID) return page
         const items = transcript(page.items, options.long)
         last = items.at(-1)
+        if (options.older && !before) return { items: items.slice(-2), cursor: String(items.at(-2)?.info.id) }
+        if (options.older) return { items: items.slice(0, -2) }
         return { ...page, items }
       },
     },

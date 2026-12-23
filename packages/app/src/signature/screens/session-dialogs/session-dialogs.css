@@ -220,7 +220,8 @@ html[data-shell="signature"] textarea[data-component="vxs-dialog-field"][data-pa
   height: 208px;
   line-height: 18px;
 }
-html[data-shell="signature"] [data-part="transcript"] + [data-part="note"] {
+html[data-shell="signature"] [data-part="transcript"] + [data-part="note"],
+html[data-shell="signature"] [data-component="vxs-dialog-select"] + [data-part="note"] {
   margin-top: 6px;
 }
 html[data-shell="signature"] [data-component="vxs-dialog-select"] {
@@ -245,7 +246,6 @@ html[data-shell="signature"] [data-component="vxs-dialog-select"] > span {
 }
 html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] {
   width: 100%;
-  margin-top: 8px;
 }
 html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] > span {
   min-width: 0;

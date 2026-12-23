@@ -16,11 +16,13 @@ test("reads every way the engine says a plugin did not start", () => {
     failure("Failed to install plugin vector-notify@1.2.0: registry said no", 10),
     failure("Failed to load plugin file:///work/plugin.ts: no default export", 11),
     failure("Plugin vector-old skipped: needs Vector 3", 12),
+    failure("Failed to load plugin file:///work/My Plugins/a.ts: no default export", 13),
   ]
   expect(pluginFailures(list, "/work/vector", 0).map((item) => item.plugin)).toEqual([
     "vector-notify@1.2.0",
     "file:///work/plugin.ts",
     "vector-old",
+    "file:///work/My Plugins/a.ts",
   ])
 })
 
