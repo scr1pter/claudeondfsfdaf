@@ -13,6 +13,7 @@ async function open(
     settings?: "github" | "playbooks"
     step?: GithubStep
     working?: boolean
+    old?: boolean
     width?: number
     sidebar?: number
     /** The folder of the repository picked last, when it is not the open session's. */
@@ -21,7 +22,12 @@ async function open(
     route?: string
   } = {},
 ) {
-  const setup = scenario({ settings: input.settings ?? "github", github: input.step, working: input.working })
+  const setup = scenario({
+    settings: input.settings ?? "github",
+    github: input.step,
+    working: input.working,
+    old: input.old,
+  })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const server = JSON.parse(setup.storage!["vector.global.dat:server"]!)
@@ -239,3 +245,25 @@ for (const sidebar of [228, 460]) {
     }
   })
 }
+
+for (const step of ["stale", "taken"] as const) {
+  test(`${step}: bindings, Unbind, runs and schedules stay`, async ({ page }) => {
+    await open(page, { step })
+    await expect(button(page, "Unbind")).toBeVisible()
+    await expect(root(page).getByText("Fix the lint error · PR #2188")).toBeVisible()
+    await expect(root(page).getByText("nightly-deps")).toBeVisible()
+  })
+}
+
+test("Connected tools opens today's section instead of leaving for a new session", async ({ page }) => {
+  await open(page, { settings: "playbooks" })
+  await button(page, "Open").click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/new-session/)
+})
+
+test("an older engine is said to have no workflow settings", async ({ page }) => {
+  await open(page, { settings: "playbooks", old: true })
+  await expect(root(page).getByText("This server's version has no workflow settings.")).toBeVisible()
+  await expect(root(page).getByText("Loading…", { exact: true })).toHaveCount(0)
+})
