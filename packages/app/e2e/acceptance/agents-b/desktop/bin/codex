@@ -1,0 +1,25 @@
+#!/bin/sh
+# A stand-in for the Codex command line, as Vector calls it: --version, `login status`, `debug models`, and a headless
+# `exec --json` run. Every call is logged, one argument per line, to $AGENTS_B_DESKTOP_STATE/cli.log.
+log="$AGENTS_B_DESKTOP_STATE/cli.log"
+{
+  echo "--- codex cwd=$(pwd)"
+  for arg in "$@"; do echo "arg: $arg"; done
+} >>"$log"
+case "$1" in
+  --version) echo "codex-cli 0.154.0"; exit 0 ;;
+  login) echo "Logged in using ChatGPT"; exit 0 ;;
+  debug) echo '{"models":[{"slug":"gpt-fake-codex","display_name":"GPT Fake Codex"},{"slug":"gpt-fake-mini","display_name":"GPT Fake Mini"}]}'; exit 0 ;;
+esac
+# `exec ... -C <dir> <prompt>`: the run works in the folder after -C.
+dir=""
+previous=""
+for arg in "$@"; do
+  [ "$previous" = "-C" ] && dir="$arg"
+  previous="$arg"
+done
+[ -n "$dir" ] && echo "fake codex was here" >"$dir/codex-note.txt"
+echo '{"type":"thread.started","thread_id":"fake-codex-thread-1"}'
+echo '{"type":"turn.started"}'
+echo '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Fake Codex wrote codex-note.txt."}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}'

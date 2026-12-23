@@ -706,6 +706,7 @@ describe("the new chat agents through a real local process", () => {
       const cli = await fakeCli(run.runtime, run.cli, print(run.events))
       const chats: ReturnType<ReturnType<typeof createAgentChat>>[] = []
       const result = await runExternalCodingAgent({
+        zeroDataRetention: async () => false,
         runtime: run.runtime,
         cwd: workspace,
         prompt: "fixture only",
@@ -720,6 +721,7 @@ describe("the new chat agents through a real local process", () => {
       expect(await cli.argv()).toEqual(runtimeArguments(run.runtime, workspace, "fixture only"))
 
       await runExternalCodingAgent({
+        zeroDataRetention: async () => false,
         runtime: run.runtime,
         cwd: workspace,
         prompt: "next",
@@ -734,6 +736,7 @@ describe("the new chat agents through a real local process", () => {
     const cli = await fakeCli("pi-linger", "pi", `${print(PI_EDIT)}\nsleep 30`)
     const startedAt = Date.now()
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "pi",
       cwd: workspace,
       prompt: "fixture only",
@@ -757,6 +760,7 @@ describe("the new chat agents through a real local process", () => {
     ] as const) {
       const cli = await fakeCli(`${runtime}-gone`, runtime, `echo '${said.replaceAll("'", "'\\''")}' >&2\nexit 1`)
       const result = await runExternalCodingAgent({
+        zeroDataRetention: async () => false,
         runtime,
         cwd: workspace,
         prompt: "next",
@@ -770,7 +774,13 @@ describe("the new chat agents through a real local process", () => {
   test("Amp, which runs without asking before tools, never reaches a headless spawn", async () => {
     const cli = await fakeCli("amp-terminal", "amp", print(AMP_DOCUMENTED))
     await expect(
-      runExternalCodingAgent({ runtime: "amp" as never, cwd: workspace, prompt: "x", env: cli.env }),
+      runExternalCodingAgent({
+        zeroDataRetention: async () => false,
+        runtime: "amp" as never,
+        cwd: workspace,
+        prompt: "x",
+        env: cli.env,
+      }),
     ).rejects.toThrow("runs in Vector's terminal only")
     expect(await Bun.file(join(root, "cli", "amp-terminal", "argv")).exists()).toBe(false)
   })

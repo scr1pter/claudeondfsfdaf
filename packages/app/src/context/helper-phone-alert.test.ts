@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { trackAutoAnswer } from "./auto-answers"
 import { createHelperPhoneAlerts, helperPhoneAlert } from "./helper-phone-alert"
 import { sessionNotificationAllowed } from "./notification-event-gate"
 import type { PhoneAlert } from "./phone-alerts"
@@ -62,6 +63,22 @@ describe("createHelperPhoneAlerts", () => {
     void alerts("/repo", helper({}))
     await pending
     expect(sent).toEqual([])
+  })
+
+  test("a request auto-accept answers after the settle sends nothing; one it leaves to a person alerts", async () => {
+    const { sent, alerts } = fixture()
+    // Auto-accept took the request up and is still asking the desktop whether a phone started its turn.
+    const decision = Promise.withResolvers<boolean>()
+    trackAutoAnswer("per_late", decision.promise)
+    const pending = alerts("/repo", waiting(NOW - 20, "per_late"))
+    await Bun.sleep(20)
+    decision.resolve(true)
+    await pending
+    expect(sent).toEqual([])
+    // Held for a person, as a request in a phone's turn is.
+    trackAutoAnswer("per_held", Promise.resolve(false))
+    await alerts("/repo", waiting(NOW - 10, "per_held"))
+    expect(sent.length).toBe(1)
   })
 
   test("a late update repeating a wait answered during the settle sends nothing", async () => {

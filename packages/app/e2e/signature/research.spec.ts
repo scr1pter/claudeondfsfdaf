@@ -3,6 +3,7 @@
 // sent is compared word for word, because it reads the plan's answer as text.
 // Run: bunx playwright test e2e/signature/research.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
   PLAN_REQUEST,
@@ -15,12 +16,25 @@ import { seedSignature } from "./flag"
 
 type Sent = { path: string; body: unknown }
 
-async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }, chat?: number) {
+async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }, chat?: number, zdr?: ZdrStatus) {
   const setup = scenario(options)
   const sent: Sent[] = []
   await page.setViewportSize(size)
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
-  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await installScenario(
+    page,
+    zdr ? { ...setup, mock: { ...setup.mock, capabilities: { zeroDataRetention: true } } } : setup,
+    test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+  )
+  if (zdr)
+    await page.route(/\/zdr(?:\?|$)/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify(zdr),
+      }),
+    )
   await page.route(/\/(?:question\/[^/]+\/reply|session\/[^/]+\/(?:abort|prompt_async)|memory\/research\/)/, (route) => {
     const request = route.request()
     if (request.method() === "GET" || request.method() === "OPTIONS") return route.fallback()
@@ -55,7 +69,49 @@ async function openSources(page: Page) {
   await expect(sources(page).getByRole("listitem").first()).toBeVisible()
 }
 
+// The engine's answer when zero data retention refuses the picked model.
+const refused: ZdrStatus = {
+  enabled: true,
+  web: false,
+  attested: [],
+  forced: false,
+  locked: false,
+  held: [],
+  problems: [],
+  unreadable: [],
+  legacy: [],
+  review: { privacy: "standard", attested: [] },
+  models: [
+    {
+      providerID: "vector-plan",
+      modelID: "vector/codium-auto",
+      name: "Codium Auto",
+      status: "needs-agreement",
+      refusal: "codium-unaccepted",
+      why: "Codium has no agreement yet.",
+      fix: "Pick a model marked Ready.",
+    },
+  ],
+}
+
 test.describe("the plan", () => {
+  test("zero data retention holds the box's reply to the plan, and Stop still closes the plan", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" }, undefined, undefined, refused)
+    await expect(plan(page)).toBeVisible()
+    await expect(page.locator('[data-component="zdr-banner"]')).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Skip the third question")
+    await expect(page.locator('[data-action="prompt-submit"]')).toBeDisabled()
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("Zero data retention is on", { exact: true })).toBeVisible()
+    await expect(box(page)).toHaveText("Skip the third question")
+    await expect(plan(page)).toBeVisible()
+    expect(sent).toEqual([])
+    await box(page).fill("")
+    await page.locator('[data-action="prompt-submit"]').click()
+    await expect.poll(() => sent).toEqual(reply("Cancel"))
+  })
+
   test("Start on an unchanged plan sends the word Start and nothing else", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await expect(plan(page).getByLabel("Question", { exact: true })).toHaveValue(QUESTION)

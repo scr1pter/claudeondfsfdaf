@@ -64,7 +64,7 @@ import { usePromptWorkspace } from "./workspace"
 import { usePromptMove } from "./move"
 import { readLocalAttachment } from "./local-attachment"
 import { formatEditorContext } from "../../prompt/editor-context"
-import { useVectorLocal } from "../../context/vector-local"
+import { isZdrRefusal, useVectorLocal } from "../../context/vector-local"
 
 export type PromptProps = {
   sessionID?: string
@@ -970,6 +970,18 @@ export function Prompt(props: PromptProps) {
     }
   })
 
+  // A prompt or command the engine refused shows the engine's own words; one zero data retention refused says why and
+  // what to pick instead, and nothing was saved. A refusal that is also the session's error is shown once, by the
+  // notifications.
+  function sendFailed(sessionID: string, error: unknown) {
+    if (!showSessionErrorOnce("reply", sessionID, errorMessage(error))) return
+    toast.show({
+      title: isZdrRefusal(error) ? "Zero data retention is on" : "Failed to send prompt",
+      message: errorMessage(error),
+      variant: "error",
+    })
+  }
+
   let submitting = false
   async function submit() {
     // Prevent overlapping invocations (e.g. a double-pressed Enter, or the
@@ -1121,17 +1133,22 @@ export function Prompt(props: PromptProps) {
       // Parse command from first line, preserve multi-line content in arguments
       const command = slashCommand(inputText, expanded.pasted)
 
-      void sdk.client.session.command({
-        sessionID,
-        command: command.name,
-        arguments: command.arguments,
-        // What the user pasted after the command vouches for nothing either.
-        ...(command.pasted.length ? { pasted: command.pasted } : {}),
-        agent: agent.name,
-        model: `${selectedModel.providerID}/${selectedModel.modelID}`,
-        variant,
-        parts: nonTextParts.filter((x) => x.type === "file"),
-      })
+      void sdk.client.session
+        .command(
+          {
+            sessionID,
+            command: command.name,
+            arguments: command.arguments,
+            // What the user pasted after the command vouches for nothing either.
+            ...(command.pasted.length ? { pasted: command.pasted } : {}),
+            agent: agent.name,
+            model: `${selectedModel.providerID}/${selectedModel.modelID}`,
+            variant,
+            parts: nonTextParts.filter((x) => x.type === "file"),
+          },
+          { throwOnError: true },
+        )
+        .catch((error) => sendFailed(sessionID, error))
     } else {
       move.startSubmit()
       sdk.client.session
@@ -1155,15 +1172,7 @@ export function Prompt(props: PromptProps) {
           },
           { throwOnError: true },
         )
-        .catch((error) => {
-          // A prompt the engine refused is also the session's error, which the notifications show.
-          if (!showSessionErrorOnce("reply", sessionID, errorMessage(error))) return
-          toast.show({
-            title: "Failed to send prompt",
-            message: errorMessage(error),
-            variant: "error",
-          })
-        })
+        .catch((error) => sendFailed(sessionID, error))
       if (editorParts.length > 0) editor.markSelectionSent()
     }
     history.append({
@@ -1704,6 +1713,13 @@ export function Prompt(props: PromptProps) {
           <Show when={status().type !== "retry"}>
             <box gap={2} flexDirection="row">
               <Show when={vectorLocal.badge()}>
+                {(label) => (
+                  <text fg={theme.success} wrapMode="none">
+                    {label()}
+                  </text>
+                )}
+              </Show>
+              <Show when={vectorLocal.zdrBadge()}>
                 {(label) => (
                   <text fg={theme.success} wrapMode="none">
                     {label()}

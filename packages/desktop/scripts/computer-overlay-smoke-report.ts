@@ -632,6 +632,13 @@ export const COMPUTER_SMOKE_DRIVER_CAUSES = [
 export const COMPUTER_SMOKE_DRIVER_UIA_LOOKUPS = ["first", "refresh"] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_CALLS = ["root", "hit"] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_ACTORS = ["healthy", "retired"] as const
+export const COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS = [
+  "initial",
+  "replacement",
+  "second-replacement",
+  "third-replacement",
+] as const
+export const COMPUTER_SMOKE_DRIVER_UIA_ROOT_WAITS = ["exited", "running"] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_EXPIRIES = ["none", "worker-current", "worker-budget", "caller-wait"] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_HRESULTS = ["unobserved", ...COMPUTER_SMOKE_DRIVER_HRESULT_CLASSES] as const
 export type ComputerSmokeDriverStage = (typeof COMPUTER_SMOKE_DRIVER_STAGES)[number]
@@ -642,7 +649,8 @@ export type ComputerSmokeDriverUiaFailure = {
   actor: (typeof COMPUTER_SMOKE_DRIVER_UIA_ACTORS)[number]
   expiry: (typeof COMPUTER_SMOKE_DRIVER_UIA_EXPIRIES)[number]
   hresult: (typeof COMPUTER_SMOKE_DRIVER_UIA_HRESULTS)[number]
-  rootAttempt?: "initial" | "replacement"
+  rootAttempt?: (typeof COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS)[number]
+  rootWait?: (typeof COMPUTER_SMOKE_DRIVER_UIA_ROOT_WAITS)[number]
 }
 export type ComputerSmokeDriverFailure = {
   stage: ComputerSmokeDriverStage
@@ -678,11 +686,12 @@ export function computerSmokeDriverFailure(value: Record<string, unknown>): Comp
   }
 }
 
-// An attempt label is optional on the first root only. A healthy actor cannot name an expiry side.
+// An attempt label is optional on the first root only, and only beside it how the last wait for a retired
+// actor's thread ended. A healthy actor cannot name an expiry side.
 function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFailure {
   if (
     !record(value) ||
-    !exact(value, ["lookup", "call", "actor", "expiry", "hresult", "rootAttempt"]) ||
+    !exact(value, ["lookup", "call", "actor", "expiry", "hresult", "rootAttempt", "rootWait"]) ||
     !(COMPUTER_SMOKE_DRIVER_UIA_LOOKUPS as readonly unknown[]).includes(value.lookup) ||
     !(COMPUTER_SMOKE_DRIVER_UIA_CALLS as readonly unknown[]).includes(value.call) ||
     !(COMPUTER_SMOKE_DRIVER_UIA_ACTORS as readonly unknown[]).includes(value.actor) ||
@@ -692,7 +701,10 @@ function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFa
     (value.rootAttempt !== undefined &&
       (value.lookup !== "first" ||
         value.call !== "root" ||
-        (value.rootAttempt !== "initial" && value.rootAttempt !== "replacement")))
+        !(COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS as readonly unknown[]).includes(value.rootAttempt))) ||
+    (value.rootWait !== undefined &&
+      (value.rootAttempt === undefined ||
+        !(COMPUTER_SMOKE_DRIVER_UIA_ROOT_WAITS as readonly unknown[]).includes(value.rootWait)))
   )
     throw new Error("The native driver UIA failure facts are invalid.")
   return {
@@ -701,7 +713,10 @@ function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFa
     actor: value.actor as ComputerSmokeDriverUiaFailure["actor"],
     expiry: value.expiry as ComputerSmokeDriverUiaFailure["expiry"],
     hresult: value.hresult as ComputerSmokeDriverUiaFailure["hresult"],
-    ...(value.rootAttempt === undefined ? {} : { rootAttempt: value.rootAttempt }),
+    ...(value.rootAttempt === undefined
+      ? {}
+      : { rootAttempt: value.rootAttempt as ComputerSmokeDriverUiaFailure["rootAttempt"] }),
+    ...(value.rootWait === undefined ? {} : { rootWait: value.rootWait as ComputerSmokeDriverUiaFailure["rootWait"] }),
   }
 }
 

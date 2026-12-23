@@ -47,7 +47,7 @@ export const research = {
   "vxs.research.pane.searches.soFar.other": "{{count}} searches so far",
   "vxs.research.pane.loading": "Reading sources…",
   "vxs.research.pane.empty": "No sources yet.",
-  "vxs.research.pane.none": "No research in this chat yet.",
+  "vxs.research.pane.none": "Sources appear here once a research plan starts.",
   "vxs.research.pane.failed": "Vector could not read this research.",
   "vxs.research.pane.retry": "Try again",
   "vxs.research.pane.notes": "Notes",

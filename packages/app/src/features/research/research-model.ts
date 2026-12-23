@@ -387,6 +387,23 @@ export function sessionRuns(parts: readonly Part[]) {
   ]
 }
 
+/**
+ * Whether a session has research to show in the Sources tab: a run its own parts name, or a research lead the build
+ * agent started with its research tool. That lead runs in a child session, which the Sources tab reads too.
+ */
+export function researched(parts: readonly Part[]) {
+  return (
+    sessionRuns(parts).length > 0 ||
+    parts.some(
+      (part) =>
+        part.type === "tool" &&
+        part.tool === "research" &&
+        "metadata" in part.state &&
+        typeof part.state.metadata?.sessionId === "string",
+    )
+  )
+}
+
 /** Addresses this session's agents are reading right now, which the store has not saved yet. */
 export function reading(parts: readonly Part[]) {
   return [
@@ -595,7 +612,7 @@ export function ownerOnly(status: number | undefined) {
   return status === 401 || status === 403
 }
 
-/** The event that opens the Sources tab, from the report card or a research tool row. */
+/** The event that opens the Sources tab, from the report card's citations and its Sources button. */
 export const OPEN_SOURCES = "vector:open-research-sources"
 
 export type OpenSources = {
