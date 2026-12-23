@@ -1,5 +1,5 @@
 // The Settings boards' scenario with an engine global config (U37): the Browser board's three decided sites, served
-// for GET and merged on PATCH, as the engine does.
+// for GET and merged on PATCH, as the engine does, and its one dev server, which answers.
 import type { Scenario } from "./base"
 import settingsScenario from "./settings"
 
@@ -53,6 +53,22 @@ export default function scenario(options: Parameters<typeof settingsScenario>[0]
           body: JSON.stringify(providers),
         })
       })
+      // The repository's manifest and lock file, and the dev server they name.
+      const json = (body: unknown) => ({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify(body),
+      })
+      const manifest = { name: "vectordev.ai web", packageManager: "pnpm@9.0.0", scripts: { dev: "vite --port 4321" } }
+      await page.route(/\/file\/content(?:\?|$)/, (route) => {
+        if (route.request().method() === "OPTIONS") return route.fallback()
+        if (new URL(route.request().url()).searchParams.get("path") !== "package.json") return route.fallback()
+        return route.fulfill(json({ type: "text", content: JSON.stringify(manifest) }))
+      })
+      await page.route(/^http:\/\/localhost:4321\//, (route) =>
+        route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: "ok" }),
+      )
       await page.route(/\/global\/config(?:\?|$)/, (route) => {
         if (route.request().method() === "OPTIONS") return route.fallback()
         return route.fulfill({
