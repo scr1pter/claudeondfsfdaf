@@ -759,6 +759,11 @@ export const ComputerPartMetadata = Schema.Struct({
   handoff: optional(Schema.Struct({ reason: HandoffReason })),
   setup: optional(Schema.Boolean),
   code: optional(ComputerErrorCode),
+  /**
+   * How many of the call's steps ran, as its action log recorded them, on every exit: done, paused, handed off,
+   * stopped or refused. Parts written before the engine recorded it have none.
+   */
+  executed: optional(NonNegativeInt),
   intent: optional(Bounded(LIMITS.intentChars)),
 }).annotate({ identifier: "Computer.PartMetadata" })
 

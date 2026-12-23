@@ -127,9 +127,10 @@ test("preferences suppress OS alerts while replies and close dismiss the real in
   expect(fake.state.dismissed).toEqual([1, 2])
 })
 
-test("Enable notifications off silences permission asks as well, whatever the older permissions switch says", async () => {
-  // Settings shows one switch for "when the agent finishes or needs input" (notifications.agent). The permissions
-  // preference keeps its default of on and has no control in Settings, so it must not raise an OS notification alone.
+test("Enable notifications off silences permission asks as well, whatever Permission notifications says", async () => {
+  // Enable notifications (notifications.agent) is the switch for "when the agent finishes or needs input", and covers
+  // every ask. Permission notifications, under Settings > Notifications > Advanced, can only keep permission asks quiet
+  // as well, so on by itself it must not raise an OS notification.
   const fake = fixture()
   fake.state.preferences = { agent: false, permissions: true, permissionSound: false }
   await fake.controller.observe(permission("per_bash_muted", "bash"))

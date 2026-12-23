@@ -1,6 +1,6 @@
 // The documentation's shape: groups in order, each leaf a page under /docs.
 // Edit here and the sidebar, the pager and the search index all follow.
-import { release111, release113 } from "./vector-releases"
+import { release111, release113, release121 } from "./vector-releases"
 
 export type DocLink = { id: string; title: string; blurb: string }
 export type DocGroup = { label: string; links: DocLink[] }
@@ -139,6 +139,11 @@ export const docsNav: DocGroup[] = [
         id: "local",
         title: "Vector Local",
         blurb: `${release111.since} run Vector's AI features on model servers you or your company host, with a log of what Vector sent.`,
+      },
+      {
+        id: "zdr",
+        title: "Zero data retention",
+        blurb: `${release121.since} send model calls only to providers you have told Vector keep no data from your account, and refuse any call Vector cannot check.`,
       },
       {
         id: "cloud-services",
