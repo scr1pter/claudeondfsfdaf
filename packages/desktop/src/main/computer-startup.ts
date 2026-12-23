@@ -949,9 +949,15 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     if (!windowsInputReady(await permissions.list())) return false
     return permissions.inputSetup("status").then(Computer.inputSetupReady, () => false)
   }
+  /** A fresh helper is the person's to ask for, and starts only where one may run at all. */
+  async function freshHelper() {
+    const { prefs, policy } = settings!.get()
+    if (!prefs.consentedAt || !policy.enabled || elevation.value !== false) return false
+    return controller.recover()
+  }
   async function trustedControl(action: Computer.OverlayAction, requestID?: string) {
     // A fresh Windows helper has verified no mouse and keyboard yet, so it starts first and the check below decides.
-    const replaced = action === "resume" && platform === "win32" && (await controller.recover())
+    const replaced = action === "resume" && platform === "win32" && !!controller.state().holder && (await freshHelper())
     if (
       (action === "resume" || action === "hand-over" || action === "not-now") &&
       platform === "win32" &&
@@ -1238,6 +1244,10 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       if (elevation.value === undefined && (platform !== "win32" || deps.elevated)) learn(await checkElevated())
       alive()
+      // Asked for by the person's Check again or an open setup, never by a read of the status. A task keeps its own
+      // Resume. The view is read beside the start and shares it, so a slow helper costs no second wait, and one that
+      // does not start is what the view then says.
+      if (!controller.state().holder) void freshHelper().catch(() => {})
       return permissions.recheck().then(observed)
     },
     takeSetup() {
@@ -1252,7 +1262,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
         throw new ComputerError("unsupported_action", "Input calibration is only available on Windows.")
       if (action !== "status") await controller.pause("button")
       // The person asked for the check, so it may start a fresh helper. A paused task stays paused.
-      if (action === "start") await controller.recover()
+      if (action === "start") await freshHelper()
       const setup = await permissions.inputSetup(action)
       alive()
       controller.inputCheck(!Computer.inputSetupReady(setup))

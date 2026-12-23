@@ -1,8 +1,8 @@
 // The sidebar tree's data (FRAME 3.5-3.8, 3.12): the selected server as a host with its repositories and their
 // sessions, the pinned rows, the view options and the rail's tiles. One hook for the tree and for the rail. Row rules
-// live in model.ts. Hosts with no real feed in a web build (the Cloud computer's own sessions, other servers) come
-// from the dev sample only (data/sample.ts). It also says what the Live strip draws of the tree (`strip`: live.ts,
-// hold.ts), so the strip and the tree read one answer and a session is drawn once.
+// live in model.ts. The app's other servers come from server-hosts.ts; a host with no real feed in a web build (the
+// Cloud computer's own sessions) comes from the dev sample only (data/sample.ts). It also says what the Live strip
+// draws of the tree (`strip`: live.ts, hold.ts), so the strip and the tree read one answer and a session is drawn once.
 import { useLocation } from "@solidjs/router"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { getFilename } from "@vectordevai/core/util/path"
@@ -28,14 +28,16 @@ import { usePlatform } from "@/context/platform"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
+import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
-import { legacySessionHref } from "@/utils/session-route"
+import { legacySessionHref, sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { useShellPinned, useShellTree } from "../../frame/stores"
 import { createHold } from "./hold"
+import { onServer, useServerHosts } from "./server-hosts"
 import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
 import {
   defaultView,
@@ -84,7 +86,7 @@ export type TreeHost = {
   kind: "computer" | "cloud" | "server"
   name: string
   online: boolean
-  /** The server the app is connected to; the others are listed from the sample. */
+  /** The server the app is connected to. */
   current: boolean
   /** False once its head row collapsed it: its groups are not drawn and the head shows `counts`. */
   open: boolean
@@ -102,6 +104,8 @@ const [restored, setRestored] = createSignal<ReadonlyMap<string, string>>(new Ma
 
 // The repositories of which that was said without anybody asking for it, each with its server: once per window.
 const told = new Set<string>()
+// The closed groups of the other hosts, kept the same way; this host's are in the layout's project list.
+const [closed, setClosed] = createSignal<string[]>([])
 
 const errorMessage = (error: unknown) => {
   if (!error || typeof error !== "object" || !("data" in error)) return
@@ -126,10 +130,11 @@ export function useTree(options: { archived?: boolean } = {}) {
   const live = useLiveItems()
   const [state, setState] = useShellTree()
   const view = (): ViewOptions => ({ ...defaultView(), ...state.view })
+  // The connection may have fallen back to the first server, when the chosen one is no longer in the list.
+  const home = () => (server.current ? ServerConnection.key(server.current) : server.key)
   // The marks of the server whose rows these are. useNotification() follows the server in the address, which may be
   // another one, or one outside the server list.
-  const marks = () =>
-    notification.ensureServerState(server.current ? ServerConnection.key(server.current) : server.key).session
+  const marks = () => notification.ensureServerState(home()).session
   // A state saved before hosts could collapse has no list.
   const collapsed = () => state.collapsed ?? []
 
@@ -137,7 +142,12 @@ export function useTree(options: { archived?: boolean } = {}) {
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
 
-  const selected = createMemo(() => sessionInPath(location.pathname))
+  const selected = createMemo(() => {
+    const id = sessionInPath(location.pathname)
+    const routed = decode64(/^\/server\/([^/]+)/.exec(location.pathname)?.[1])
+    const other = global.servers.list().map(ServerConnection.key).find((key) => key === routed && key !== home())
+    return id && other ? onServer(other, id) : id
+  })
   // Opening a session reads it.
   createEffect(() => {
     const id = selected()
@@ -146,8 +156,10 @@ export function useTree(options: { archived?: boolean } = {}) {
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
 
-  // A sample group's open state; a repository's own lives in the layout's project list.
-  const [closed, setClosed] = createSignal<string[]>([])
+  // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
+  const open = (key: string) =>
+    global.servers.list().length + (signatureSample().tree?.hosts ?? []).length >= 3 || !collapsed().includes(key)
+  const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key), sort: () => view().sort })
 
   /** The session above this one. The tree's own copy is gone after the sidebar was closed; the session store's stays. */
   const parentOf = (session: Session) =>
@@ -189,7 +201,10 @@ export function useTree(options: { archived?: boolean } = {}) {
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
       mark: liveMark(session.id),
-      href: legacySessionHref(session.directory, session.id),
+      // A folder's address opens the tab of that session id, which may be another server's.
+      href: servers.twin(session.id)
+        ? sessionHref(home(), session.id)
+        : legacySessionHref(session.directory, session.id),
       directory: session.directory,
     }
   }
@@ -237,7 +252,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     batch(() => {
       reading.forEach((changed) => changed.add(session.id))
       patch({ [session.id]: copySession(session) })
-      setRestored((ids) => new Map([...ids, [session.id, server.key]]))
+      setRestored((ids) => new Map([...ids, [session.id, home()]]))
     })
 
   const folders = () => layout.projects.list().flatMap(foldersOf)
@@ -277,9 +292,9 @@ export function useTree(options: { archived?: boolean } = {}) {
       .list()
       .map((project) => project.worktree)
       .filter((directory) => left.includes(directory))
-      .filter((directory) => by === "person" || (by === "retry" && !told.has(`${server.key}\n${directory}`)))
+      .filter((directory) => by === "person" || (by === "retry" && !told.has(`${home()}\n${directory}`)))
     if (failed.length) {
-      failed.forEach((directory) => told.add(`${server.key}\n${directory}`))
+      failed.forEach((directory) => told.add(`${home()}\n${directory}`))
       showToast({ variant: "error", title: language.t("vxs.tree.view.archivedFailed") })
     }
     if (by === "retry" || !left.length) return
@@ -332,7 +347,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     // What was read goes with the sidebar. The app's list has no old session, the session store has: it hears every event.
     const { session } = serverSync()
     untrack(restored).forEach((key, id) => {
-      if (key !== untrack(() => server.key)) return
+      if (key !== untrack(home)) return
       void session
         .resolve(id)
         .then(() => {
@@ -437,8 +452,6 @@ export function useTree(options: { archived?: boolean } = {}) {
     const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
     const groups = orderProjects(projects(), view().sort)
     const sampled = signatureSample().tree?.hosts ?? []
-    // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
-    const open = (key: string) => sampled.length >= 2 || !collapsed().includes(key)
     const samples = sampled.map((host, at): TreeHost => {
       const listed = (host.groups ?? []).map((group, index): TreeGroup => {
         const key = `sample:${at}:${index}`
@@ -477,12 +490,12 @@ export function useTree(options: { archived?: boolean } = {}) {
     })
     return [
       {
-        key: server.key,
+        key: home(),
         kind: local ? "computer" : "server",
         name: local ? language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer") : serverName(conn),
-        online: global.servers.health[server.key]?.healthy !== false,
+        online: global.servers.health[home()]?.healthy !== false,
         current: true,
-        open: open(server.key),
+        open: open(home()),
         groups,
         // A review Vectorscope runs here works on this host too, though it is not a session of the tree.
         running:
@@ -491,6 +504,7 @@ export function useTree(options: { archived?: boolean } = {}) {
         needs: count(groups, "needs"),
         counts: counts(groups),
       },
+      ...servers.hosts(),
       ...samples,
     ]
   })
@@ -506,7 +520,8 @@ export function useTree(options: { archived?: boolean } = {}) {
     return hosts().filter((host) => host.key === hostChoice())
   })
 
-  // What Live draws. Every host's sessions, also of one the Hosts menu leaves out: Live always lists them all.
+  // What Live draws: its items (this server's, data/live-items.ts) on their rows, also when the Hosts menu leaves the
+  // host out.
   const input = () => ({ now: now(), selected: selected(), view: view(), word })
   const lists = createMemo(() => {
     const atWork = new Set(live.unlisted().map((session) => session.id))
@@ -662,7 +677,7 @@ export function useTree(options: { archived?: boolean } = {}) {
       const parent = group?.sessions.find((item) => item.id === id)?.parentID
       return [id, ...(parent ? [parent] : []), ...(group ? [group.key] : [])]
     },
-    serverKey: () => server.key,
+    serverKey: home,
     connection: () => server.current,
     toggle: (group: TreeGroup) => {
       if (!group.project)
@@ -673,6 +688,9 @@ export function useTree(options: { archived?: boolean } = {}) {
     /** "Show N more": lists every row, and reads the repository's older sessions too. */
     unfold: async (group: TreeGroup) => {
       setUnfolded((list) => [...list, group.key])
+      const read = servers.unfold(group)
+      // Folded again when that server did not answer, so "Show N more" is there to press once more.
+      if (read) return void ((await read) || setUnfolded((list) => list.filter((key) => key !== group.key)))
       if (!group.project || !group.beyond) return
       await readOlder(group.key)
     },

@@ -10,6 +10,7 @@ import {
   remoteTab,
   secondsLeft,
   spacedCode,
+  stateKind,
   stateLine,
 } from "./remote-model"
 import { filterSettingsGroups } from "./settings-registry"
@@ -107,6 +108,14 @@ describe("what Settings → Remote says", () => {
     expect(stateLine(local({ state: "not-in-plan", message: "Remote is not in your plan." })).text).toBe(
       "Remote is not in your plan.",
     )
+  })
+
+  test("online is told apart by its phones; every other state stays itself", () => {
+    expect(stateKind(local({ state: "online" }))).toBe("jobs")
+    expect(stateKind(local({ state: "online", pairing: { state: "waiting", link: "x", expiresAt: 1 } }))).toBe("online")
+    expect(stateKind(local({ state: "online", phones: [PHONE] }))).toBe("online")
+    expect(stateKind(local({ state: "online", phones: [PHONE], viewers: 1 }))).toBe("viewing")
+    expect(stateKind(local({ state: "paused", phones: [PHONE], viewers: 1 }))).toBe("paused")
   })
 
   test("the pairing code's time and digits", () => {

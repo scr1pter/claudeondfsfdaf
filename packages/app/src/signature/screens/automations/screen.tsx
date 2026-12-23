@@ -112,7 +112,8 @@ export function AutomationsScreen() {
     return repository ? displayName(repository) : getFilename(directory)
   }
   const startIn = () => {
-    const open = ctx.bridge.repository() ?? ctx.bridge.lastRepository()
+    // The recent one stands in only when no task is open: an automation never starts in a repository nobody named.
+    const open = ctx.bridge.repository() ?? (ctx.bridge.taskOpen() ? undefined : ctx.bridge.lastRepository())
     return sources.repositories().find((repository) => repository.directory === open)?.directory
   }
 

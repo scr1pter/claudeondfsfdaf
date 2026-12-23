@@ -630,11 +630,23 @@ export function createRemoteRoutes(deps: RouteDependencies) {
       })
       // A turn the engine did not take leaves the session as it was, still held if an earlier turn holds it.
       if (restore && (answer.status < 200 || answer.status >= 300)) restore()
+      if (match.route.path === "/permission" && Array.isArray(answer.body))
+        return { ...answer, body: answer.body.map(withoutScreen) }
       if (match.route.path === "/experimental/connect/runs/:runID/cancel" && answer.status === 200 && answer.body === true)
         deps.turns.cancelledReview({ runID: match.params.runID!, sessionID: query.sessionID!, directory })
       return answer
     },
   }
+}
+
+/**
+ * A computer-use question names the control, the menu or the text it is about, which is what stands on the screen and
+ * can hold a secret. The phone shows only the kind of question, so none of that leaves this computer.
+ */
+export function withoutScreen(request: unknown) {
+  return isRecord(request) && typeof request.permission === "string" && request.permission.startsWith("computer_")
+    ? { ...request, metadata: {} }
+    : request
 }
 
 function readRequest(value: unknown) {
