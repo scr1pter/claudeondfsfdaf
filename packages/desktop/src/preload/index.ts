@@ -242,6 +242,16 @@ const api: ElectronAPI = {
     permissions: () => ipcRenderer.invoke("computer-permissions"),
     recheck: () => ipcRenderer.invoke("computer-recheck"),
     inputSetup: (action) => ipcRenderer.invoke("computer-input-setup", action),
+    onSetupRequest: (cb) => {
+      const handler = () =>
+        void ipcRenderer.invoke("computer-setup-take").then(
+          (request?: Parameters<typeof cb>[0]) => request && cb(request),
+          () => {},
+        )
+      ipcRenderer.on("computer-setup-request", handler)
+      handler()
+      return () => ipcRenderer.removeListener("computer-setup-request", handler)
+    },
     openPane: (id) => ipcRenderer.invoke("computer-open-pane", id),
     reset: (id) => ipcRenderer.invoke("computer-reset", id),
     apps: (query) => ipcRenderer.invoke("computer-apps", query),
@@ -317,6 +327,29 @@ const api: ElectronAPI = {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
+  },
+  browserWindow: {
+    open: (input) => ipcRenderer.invoke("browser-window-open", input),
+    close: (contextId) => ipcRenderer.invoke("browser-window-close", contextId),
+    list: () => ipcRenderer.invoke("browser-window-list"),
+    onChange: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window", handler)
+      return () => ipcRenderer.removeListener("browser-window", handler)
+    },
+    showChat: (href) => ipcRenderer.invoke("browser-window-chat", href),
+    onShow: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window-show", handler)
+      return () => ipcRenderer.removeListener("browser-window-show", handler)
+    },
+    chatCard: (input) => ipcRenderer.invoke("browser-chat-card", input),
+    stepPill: (pill) => ipcRenderer.invoke("browser-step-pill", pill),
+  },
+  browserData: {
+    sites: () => ipcRenderer.invoke("browser-data-sites"),
+    clear: (site) => ipcRenderer.invoke("browser-data-clear", site),
+    remember: (on) => ipcRenderer.invoke("browser-data-remember", on),
   },
   parallelWorkspaces: {
     list: (scope) => ipcRenderer.invoke("parallel-workspaces-list", scope),

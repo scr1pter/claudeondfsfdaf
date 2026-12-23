@@ -1,5 +1,5 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
-import type { AsyncStorage, SyncStorage } from "@solid-primitives/storage"
+import type { AsyncStorage, PersistenceSyncAPI, SyncStorage } from "@solid-primitives/storage"
 import type { Accessor } from "solid-js"
 import type { DesktopMenuAction } from "../desktop-menu"
 import type { ServerConnection } from "./server"
@@ -285,6 +285,12 @@ type PlatformBase = {
   /** Stable platform window identity for window-scoped persistence */
   windowID?: string
 
+  /** This copy of the app shows one part of a session: the browser in its own window, or the chat over the page. */
+  surface?: "browser" | "chat"
+
+  /** Keeps a saved store the same in the main window and in a second copy of the app (desktop only). */
+  syncStore?: (storage: string | undefined, key: string) => PersistenceSyncAPI | undefined
+
   /** Application-global desktop updater */
   updater?: UpdaterPlatform
 
@@ -362,6 +368,13 @@ type PlatformBase = {
 
   /** Turn the daily usage counts check-in on or off (desktop only) */
   setUsageSharing?(enabled: boolean): Promise<void>
+
+  /** Settings › Browser › Profile: the saved profile of Vector's own browser (desktop only). */
+  browserProfile?: {
+    remembers(): Promise<boolean>
+    setRemember(remember: boolean): Promise<void>
+    clear(): Promise<void>
+  }
 
   /**
    * What Vector does when its last window closes (desktop only): see BackgroundMode. Nothing when this computer has no
