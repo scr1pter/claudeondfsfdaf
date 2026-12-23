@@ -3,7 +3,7 @@
 // Run: bunx playwright test e2e/signature/artifacts.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import scenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, STACK_ID } from "../tools/signature-scenarios/artifacts"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
 type Options = Parameters<typeof scenario>[0] & { on?: boolean; kept?: boolean }
@@ -740,4 +740,92 @@ test("on the full screen a report is the same page, and a citation goes to its s
     .locator('[data-vxs-research="sources"]')
     .getByRole("button", { name: /^Codium questions, page 4/ })
   await expect(source).toHaveAttribute("aria-expanded", "true")
+})
+
+const WORKTREE = "/tmp/worktrees/quiet-fern"
+
+/** The open repository has a worktree, whose own session made one file. */
+const withWorktree = (page: Page) => async () => {
+  await page.route(/\/project(?:\?|$)/, (route) =>
+    ["fetch", "xhr"].includes(route.request().resourceType())
+      ? route.fulfill({
+          json: projects.map((item) => ({
+            id: item.id,
+            worktree: item.directory,
+            vcs: "git",
+            name: item.name,
+            time: { created: 1, updated: 1 },
+            sandboxes: item.id === "proj_site" ? [WORKTREE] : [],
+          })),
+        })
+      : route.fallback(),
+  )
+  await page.route(/\/artifact(?:\?|$)/, (route) => {
+    const request = route.request()
+    const asked = decodeURIComponent(`${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`)
+    if (asked.includes(WORKTREE)) return route.fulfill({ json: OTHER })
+    if (asked.includes("vectordev.ai")) return route.fallback()
+    return route.fulfill({ json: { items: [], sessions: [], more: false } })
+  })
+}
+
+test("what a worktree's sessions made is listed with its repository's, on the full screen and in the pane", async ({
+  page,
+}) => {
+  await open(page, {}, withWorktree(page))
+  await openPane(page)
+  const other = row(page, /^Document: other\.md/)
+  await expect(other).toBeVisible()
+  await expect(rows(page)).toHaveCount(8)
+  const tab = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: /^Artifacts/ })
+  await expect(tab.getByRole("img", { name: "8 artifacts" })).toBeVisible()
+  await pane(page).getByRole("button", { name: "This session", exact: true }).click()
+  await expect(rows(page)).toHaveCount(4)
+  await pane(page).getByRole("button", { name: "This repository", exact: true }).click()
+  // Its file is in the worktree, so it opens in the session that made it.
+  await other.click()
+  await pane(page).getByRole("button", { name: "Open", exact: true }).click()
+  await expect(page).toHaveURL(/\/session\/ses_other/)
+
+  await toPlace(page)
+  await expect(pane(page).locator('[data-part="project"]')).toHaveText(["vectordev.ai"])
+  await expect(other).toBeVisible()
+  await pane(page).getByRole("button", { name: "Repository: All repositories" }).click()
+  await page.getByRole("menuitemradio", { name: "vectordev.ai" }).click()
+  await expect(page).toHaveURL(/\/place\/artifacts\/.+/)
+  await expect(rows(page)).toHaveCount(8)
+})
+
+test("a report that arrives late goes into the box of the session it was added in", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  await open(page, {}, () =>
+    page.route(/\/memory\/research\/[^/]+\/export/, async (route) => {
+      await held.promise
+      await route.fulfill({ contentType: "text/markdown", body: "# Report" })
+    }),
+  )
+  // The other session has been open before, so little of the page is made anew on the way to it.
+  const other = page.getByRole("button", { name: /^Check the Codium page at tablet width, / }).first()
+  await other.click()
+  await expect(page).toHaveURL(/ses_codium_tablet/)
+  await page.goBack()
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  const asked = page.waitForRequest(/\/export/)
+  await page.getByRole("menuitem", { name: "Add to chat" }).click()
+  await asked
+  const first = page.url()
+  await other.click()
+  await expect(page).toHaveURL(/ses_codium_tablet/)
+  const arrived = page.waitForResponse(/\/export/)
+  held.resolve()
+  await arrived
+  const dock = page.locator('[data-component="session-prompt-dock"]')
+  await expect(dock).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(dock.getByText("what-people-ask-about-codium.md", { exact: true })).toHaveCount(0)
+  await page.goBack()
+  await expect(page).toHaveURL(first)
+  await expect(dock.getByText("what-people-ask-about-codium.md", { exact: true })).toBeVisible()
 })

@@ -5,6 +5,7 @@ import { createStore, produce } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
+import { pathKey } from "@/utils/path-key"
 import { Persist, persisted } from "@/utils/persist"
 import type { PanelContext } from "../../registry/context"
 import { mergeSession, partRows, sortItems, undone, type Scope, type TypeFilter } from "./artifacts-model"
@@ -15,6 +16,8 @@ type Listed = { items: Artifact.Info[]; sessions: Record<string, string> }
 
 // The engine's last list per engine and project, so the count is right in the project's next session too.
 const lists = new Map<string, Listed>()
+// How many each folder has, for the count of a repository with worktrees while nobody looks at the others.
+const [counts, setCounts] = createStore<Record<string, number>>({})
 const [held, setHeld] = createSignal<Artifacts>()
 
 /** The open session's artifacts, which its pane, its chip and the Panels menus share. */
@@ -26,9 +29,33 @@ export const heldArtifacts = held
  * list. Until then it holds what this session's own messages show.
  */
 export function holdArtifacts(ctx: PanelContext) {
-  const artifacts = useArtifacts(ctx, { quiet: true })
+  const own = useArtifacts(ctx, { quiet: true })
+  const serverSDK = useServerSDK()
+  const others = useOtherFolders()
+  const count = createMemo(() =>
+    own.access() === "owner"
+      ? others().reduce((sum, folder) => sum + (counts[`${serverSDK().scope}\n${folder}`] ?? 0), own.count())
+      : own.count(),
+  )
+  const artifacts = { ...own, count }
   setHeld(artifacts)
   onCleanup(() => setHeld((now) => (now === artifacts ? undefined : now)))
+}
+
+/** The session's repository in its other folders: the main one and its worktrees. */
+export function useOtherFolders() {
+  const sdk = useSDK()
+  const sync = useSync()
+  return createMemo(() => {
+    const project = sync().project
+    return project ? foldersOf(project).filter((folder) => pathKey(folder) !== pathKey(sdk().directory)) : []
+  })
+}
+
+export function foldersOf(project: { worktree: string; sandboxes?: readonly string[] }) {
+  return [
+    ...new Map([project.worktree, ...(project.sandboxes ?? [])].map((folder) => [pathKey(folder), folder])).values(),
+  ]
 }
 
 const line = { last: Promise.resolve() as Promise<void> }
@@ -208,6 +235,9 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
   })
   // A number of its own, so what draws it is not made anew each time the session streams.
   const count = createMemo(() => everything().length)
+  createEffect(() => {
+    if (!sessionID() && project()) setCounts(key, count())
+  })
   const mine = createMemo(() => sortItems(visible(session())))
 
   const sessionTitle = (id: string) =>

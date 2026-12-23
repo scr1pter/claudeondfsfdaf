@@ -47,8 +47,12 @@ export function useSessionTarget() {
       )
     },
     addFile: (path: string) => prompt.context.add({ type: "file", path }),
-    attach: (part: { filename: string; mime: string; dataUrl: string }) =>
-      prompt.set([...prompt.current(), { type: "image", id: uuid(), ...part }], prompt.cursor()),
+    /** For something still to be loaded: it goes into this session's box, also when another is open by then. */
+    draft() {
+      const draft = prompt.capture()
+      return (part: { filename: string; mime: string; dataUrl: string }) =>
+        draft.set([...draft.current(), { type: "image", id: uuid(), ...part }], draft.cursor())
+    },
   }
 }
 
@@ -165,10 +169,11 @@ export function useArtifactActions(input: {
         return
       }
       const filename = fileName(item, input.title(item))
+      const attach = target.draft()
       if (source.type !== "report") {
         void attempt(
           picture(item).then((dataUrl) =>
-            target.attach({ filename, mime: /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "image/png", dataUrl }),
+            attach({ filename, mime: /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "image/png", dataUrl }),
           ),
           added,
         )
@@ -183,7 +188,7 @@ export function useArtifactActions(input: {
           const text: unknown = result.data
           if (typeof text !== "string") throw new Error("The report did not arrive as text")
           const bytes = Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("")
-          target.attach({ filename, mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa(bytes)}` })
+          attach({ filename, mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa(bytes)}` })
         })(),
         added,
       )
