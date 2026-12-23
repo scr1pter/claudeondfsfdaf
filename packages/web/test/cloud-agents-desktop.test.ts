@@ -15,6 +15,8 @@ const saved = {
 }
 const state = {
   revoked: false,
+  // When the account last chose "Sign out all terminals and apps", as the store keeps it.
+  signedOutAt: null as string | null,
   wrongAccount: false,
   bindFails: false,
   enabled: true,
@@ -51,6 +53,11 @@ const api = createDesktopCloudAgentApi({
   fetcher: (async (_url, init) => {
     state.fetches++
     const command = JSON.parse(String(init?.body))
+    // The account's deletion mark, then its sign-out-everywhere mark; a desktop token has no mark of its own.
+    if (command[1] === `vector:cli-revoked:${account}:before`) {
+      expect(command).toEqual(["GET", `vector:cli-revoked:${account}:before`])
+      return Response.json({ result: state.signedOutAt })
+    }
     expect(command).toEqual(["GET", `vector:cli-revoked:${account}`])
     return Response.json({ result: state.revoked ? "1" : null })
   }) as typeof fetch,
@@ -194,6 +201,21 @@ test("only the current unrevoked desktop binder may start and renderer source/ac
       state[field] = false
     }
   }
+  // "Sign out all terminals and apps" stops a desktop token made before it, and not one made after.
+  const made = Date.now()
+  const token = mintCliToken({ id: account, email: "fixture@example.test" }, made, "desktop").token
+  state.signedOutAt = String(made + 1)
+  try {
+    state.calls = []
+    expect((await post(body, token)).status).toBe(503)
+    expect(state.calls).toEqual([])
+    state.calls = []
+    const after = mintCliToken({ id: account, email: "fixture@example.test" }, made + 1, "desktop").token
+    expect((await post(body, after)).status).toBe(200)
+    expect(state.calls).toEqual(["current-repository", "prepare", "bind", "dispatch"])
+  } finally {
+    state.signedOutAt = null
+  }
 })
 
 test("manual desktop calls cannot bypass a closed source allowance or unpublished Brain service", async () => {
@@ -269,7 +291,7 @@ test("with either switch off every Brain route answers 503 before any method, bo
   } finally {
     Object.assign(state, { enabled: true, plans: true })
   }
-  // Positive control: switched on, the same request reaches the desktop revocation read, then stops at eligibility.
+  // Positive control: switched on, the same request reaches the desktop revocation reads, then stops at eligibility.
   state.eligible = false
   try {
     const response = await fetch(`${origin}/prepare`, {
@@ -280,7 +302,7 @@ test("with either switch off every Brain route answers 503 before any method, bo
     expect(response.status).toBe(503)
     expect({ stores: state.stores, fetches: state.fetches, limits: state.limits }).toEqual({
       stores: 0,
-      fetches: 1,
+      fetches: 2,
       limits: 0,
     })
   } finally {

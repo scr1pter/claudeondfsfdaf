@@ -93,7 +93,7 @@ import type { DragEvent } from "@thisbeyond/solid-dnd"
 import type { Message, Part, SnapshotFileDiff, VcsFileDiff } from "@vectordevai/sdk/v2"
 import { Message as SessionMessage } from "@vectordevai/session-ui/message-part"
 import { ResearchSourcesTab } from "@/features/research/sources-tab"
-import { OPEN_SOURCES, sessionRuns, type OpenSources } from "@/features/research/research-model"
+import { OPEN_SOURCES, researched, type OpenSources } from "@/features/research/research-model"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 
@@ -4463,15 +4463,13 @@ export function SessionSidePanel(props: {
   globalThis.window?.addEventListener(OPEN_PREVIEW, onOpenPreview)
   onCleanup(() => globalThis.window?.removeEventListener(OPEN_PREVIEW, onOpenPreview))
 
-  // Deep research's Sources tab: offered once the session has a research run, and opened by the report card's
-  // citations and Sources button.
+  // Deep research's Sources tab: offered once the session has a research run, or the build agent delegated research
+  // to a lead in a child session, and opened by the report card's citations and Sources button.
   const [sourcesRequest, setSourcesRequest] = createSignal<OpenSources>()
   const hasResearch = createMemo(() => {
     const id = params.id
     if (!id) return false
-    return (
-      sessionRuns((sync().data.message[id] ?? []).flatMap((message) => sync().data.part[message.id] ?? [])).length > 0
-    )
+    return researched((sync().data.message[id] ?? []).flatMap((message) => sync().data.part[message.id] ?? []))
   })
   const openSourcesTab = (request?: OpenSources) => {
     view().reviewPanel.open("other")

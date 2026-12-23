@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_ID_PATTERN,
   JOB_ID_PATTERN,
   JOB_RECORD_RETENTION_MS,
   RANDOM_ID_PATTERN,
@@ -20,6 +21,20 @@ export type RunnerLedger = {
   readonly pending?: readonly Settle[]
   /** The first local observation of each receipt, since legacy receipts store only the wire payload. */
   readonly publicationObservedAt?: Readonly<Record<string, number>>
+  /** The Vector account the jobs and receipts belong to; a ledger from before it was recorded has none. */
+  readonly account?: string
+}
+
+type LoadedLedger = Required<Omit<RunnerLedger, "account">> & Pick<RunnerLedger, "account">
+
+/**
+ * Whether the ledger holds another account's work: after a sign-out (`account` undefined), anything at all; after a
+ * sign-in, a different recorded account. A ledger with no recorded account belongs to whoever is signed in.
+ */
+export function heldElsewhere(state: LoadedLedger, account: string | undefined) {
+  if (account === undefined)
+    return state.account !== undefined || state.jobs.length > 0 || state.pending.length > 0
+  return state.account !== undefined && state.account !== account
 }
 
 /** Storage is outside every job worktree. VE-21 supplies the private atomic file adapter. */
@@ -35,7 +50,7 @@ export function createLedger(input: {
     tail = result.then(() => undefined, () => undefined)
     return result
   }
-  async function load(): Promise<Required<RunnerLedger>> {
+  async function load(): Promise<LoadedLedger> {
     const now = input.now()
     const day = new Date(now).toISOString().slice(0, 10)
     const raw = await input.read()
@@ -44,6 +59,7 @@ export function createLedger(input: {
     const state = raw as Partial<RunnerLedger>
     if (typeof state.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(state.day) || !Number.isSafeInteger(state.count) || state.count! < 0 || !Array.isArray(state.jobs) || typeof state.offers !== "object" || state.offers === null) throw new Error("Everywhere ledger is invalid")
     if (state.jobs.some((job) => !JOB_ID_PATTERN.test(job.jid) || !Number.isSafeInteger(job.startedAt) || job.startedAt < 0 || (job.lease !== undefined && !RANDOM_ID_PATTERN.test(job.lease)) || (job.sessionID !== undefined && !/^ses[A-Za-z0-9_]+$/.test(job.sessionID)))) throw new Error("Everywhere ledger is invalid")
+    if (state.account !== undefined && (typeof state.account !== "string" || !ACCOUNT_ID_PATTERN.test(state.account))) throw new Error("Everywhere ledger is invalid")
     if (state.pending !== undefined && (!Array.isArray(state.pending) || state.pending.length > 32 || state.pending.some((result) => !decodeSettle(result).ok) || new Set(state.pending.map((result) => result.jid)).size !== state.pending.length)) throw new Error("Everywhere ledger is invalid")
     const jobs = state.jobs
     const pending = state.pending ?? []
@@ -76,6 +92,7 @@ export function createLedger(input: {
       offers,
       pending: retained,
       publicationObservedAt: observed,
+      ...(state.account ? { account: state.account } : {}),
     }
     if (retained.length !== pending.length || Object.keys(saved ?? {}).length !== pending.length) await input.write(current)
     return current
@@ -120,6 +137,22 @@ export function createLedger(input: {
       const publicationObservedAt = { ...state.publicationObservedAt }
       delete publicationObservedAt[result.jid]
       await input.write({ ...state, pending, publicationObservedAt })
+    }),
+    /**
+     * Gives the ledger to the signed-in account (`undefined` once signed out). Another account's reservations, receipts
+     * and their observation times go: the caller stops its running jobs first. The day's count and the single-use offer
+     * ids stay, since they guard this computer, not an account. True when something was erased.
+     */
+    own: (account: string | undefined) => serial(async () => {
+      if (account !== undefined && !ACCOUNT_ID_PATTERN.test(account)) throw new Error("Everywhere account is invalid")
+      const state = await load()
+      const owner = account ? { account } : {}
+      if (heldElsewhere(state, account)) {
+        await input.write({ day: state.day, count: state.count, offers: state.offers, jobs: [], pending: [], publicationObservedAt: {}, ...owner })
+        return true
+      }
+      if (account !== undefined && state.account === undefined) await input.write({ ...state, ...owner })
+      return false
     }),
     useOnce: (id: string, expiresAt: number) => serial(async () => {
       const state = await load()

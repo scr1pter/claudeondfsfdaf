@@ -20,12 +20,15 @@ export function projectTrustStatus(value: unknown): ProjectTrustStatus | undefin
   if (typeof status.trusted !== "boolean" || typeof status.ignored !== "boolean") return
   if (typeof status.settings !== "boolean") return
   if (status.approvable !== undefined && typeof status.approvable !== "boolean") return
+  if (status.revoked !== undefined && typeof status.revoked !== "boolean") return
   return {
     workspace: status.workspace,
     trusted: status.trusted,
     ignored: status.ignored,
     settings: status.settings,
     approvable: status.approvable ?? true,
+    // Older engines do not send it, and they cannot revoke.
+    revoked: status.revoked,
   }
 }
 

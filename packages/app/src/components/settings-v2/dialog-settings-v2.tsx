@@ -5,6 +5,7 @@ import { TabsV2 } from "@vectordevai/ui/v2/tabs-v2"
 import { Icon } from "@vectordevai/ui/icon"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { usePlatform } from "@/context/platform"
+import { useOptionalServerSync } from "@/context/server-sync"
 import { newestRead, onCodiumChange, type VectorAccountStatus } from "@/vector-account"
 import { settingsIdentity } from "./account-model"
 import { SettingsAccountV2 } from "./account"
@@ -22,6 +23,7 @@ import { SettingsServersV2 } from "./servers"
 import { SettingsUsageV2 } from "./usage"
 import { SettingsAboutV2 } from "./about"
 import { SettingsProjectTrustV2 } from "./project-trust"
+import { SettingsPermissionsV2 } from "./permissions"
 import { SettingsSubagentsV2 } from "./subagents"
 import { SettingsComputerV2 } from "./computer"
 import { SettingsSpendLimitsV2 } from "./spend-limits"
@@ -30,6 +32,7 @@ import { SettingsLocalV2 } from "./local"
 import { SettingsEverywhereV2, useEverywhereTab } from "./everywhere"
 import { everywhereOffered } from "./everywhere-model"
 import { SettingsGithubAgentsV2 } from "./github-agents"
+import { SettingsZdrV2 } from "./zdr"
 import { SettingsKeybinds } from "../settings-keybinds"
 import { spendLimitsApi } from "@/features/economics/spend-limits-api"
 import {
@@ -59,6 +62,7 @@ export type SettingsWorkspaceProps = {
  */
 export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
   const platform = usePlatform()
+  const serverSync = useOptionalServerSync()
   let searchInput: HTMLInputElement | undefined
   const [query, setQuery] = createSignal("")
   const [section, setSection] = createSignal<SettingsTab>(props.section ?? "general")
@@ -103,6 +107,9 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
     if (item === "roadmap") return voting()
     if (item === "remote") return remoting()
     if (item === "production") return producing()
+    // Zero data retention shows only for an engine that has it (its GET /zdr and the capability flag), so never while
+    // the page is mounted without a server.
+    if (item === "zdr") return serverSync !== undefined && serverSync().capabilities().zeroDataRetention
     return true
   }
   const groups = createMemo(() =>
@@ -153,6 +160,8 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
     if (item === "about") return <SettingsAboutV2 />
     if (item === "trust")
       return <SettingsProjectTrustV2 repositoryPath={props.repositoryPath} sessionDirectory={props.sessionDirectory} />
+    if (item === "permissions")
+      return <SettingsPermissionsV2 repositoryPath={props.repositoryPath} sessionDirectory={props.sessionDirectory} />
     if (item === "subagents") return <SettingsSubagentsV2 directory={props.sessionDirectory ?? props.repositoryPath} />
     if (item === "computer")
       return <Show when={platform.computer}>{(computer) => <SettingsComputerV2 computer={computer()} />}</Show>
@@ -162,6 +171,7 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
     if (item === "notifications") return <SettingsNotificationsV2 />
     if (item === "github") return <SettingsGithubAgentsV2 repositoryPath={props.repositoryPath} />
     if (item === "providers") return <SettingsProvidersV2 />
+    if (item === "zdr") return <SettingsZdrV2 />
     if (item === "models") return <SettingsModelsV2 />
     if (item === "servers") return <SettingsServersV2 />
     if (item === "everywhere") return <SettingsEverywhereV2 offered={offersEverywhere()} />

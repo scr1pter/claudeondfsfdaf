@@ -55,6 +55,11 @@ describe("engine capabilities", () => {
     expect(
       parseCapabilities({ vectorscopeRuns: true, vectorscopeSettings: true }).vectorscopeReviewMemoryControls,
     ).toBe(false)
+    // An engine that reports memory controls but not their use in reviews is one whose reviews read no memory.
+    expect(parseCapabilities({ vectorscopeReviewMemoryContext: true }).vectorscopeReviewMemoryContext).toBe(true)
+    for (const value of [undefined, null, false, 1, "true", {}, []])
+      expect(parseCapabilities({ vectorscopeReviewMemoryContext: value }).vectorscopeReviewMemoryContext).toBe(false)
+    expect(parsed.vectorscopeReviewMemoryContext).toBe(false)
     // SF-10b: the desktop's fix actions appear only on an engine that sent exactly true (SF-10a's routes exist).
     expect(parseCapabilities({ vectorscopeLocalFixes: true }).vectorscopeLocalFixes).toBe(true)
     for (const value of [undefined, null, false, 1, "true", {}, []])
@@ -78,6 +83,14 @@ describe("engine capabilities", () => {
     for (const value of [undefined, null, false, 1, "true", {}, []])
       expect(parseCapabilities({ codeReviewAfterTask: value }).codeReviewAfterTask).toBe(false)
     expect(NO_CAPABILITIES.codeReviewAfterTask).toBe(false)
+  })
+
+  test("reads zero data retention as offered only for true, so an older engine hides its settings tab", () => {
+    expect(parseCapabilities({ zeroDataRetention: true }).zeroDataRetention).toBe(true)
+    for (const value of [undefined, null, false, 1, "true", {}, []])
+      expect(parseCapabilities({ zeroDataRetention: value }).zeroDataRetention).toBe(false)
+    expect(FLAGS).toContain("zeroDataRetention")
+    expect(NO_CAPABILITIES.zeroDataRetention).toBe(false)
   })
 
   test("HTML, text, arrays and garbage read as every flag off", () => {

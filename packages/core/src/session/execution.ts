@@ -19,6 +19,8 @@ export interface Interface {
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   /** Interrupt active work owned by this process. Idle interruption is a no-op. */
   readonly interrupt: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  /** Waits until this process runs no work for the Session, however it ends. Never starts work. */
+  readonly idle: (sessionID: SessionSchema.ID) => Effect.Effect<void>
 }
 
 /** Routes execution from a Session ID to the runner owned by that Session's Location. */
@@ -36,5 +38,6 @@ export const noopLayer = Layer.succeed(
       Effect.fail(new FreeModelsResume.Rejected({ message: "Session execution is unavailable." })),
     wake: () => Effect.void,
     interrupt: () => Effect.void,
+    idle: () => Effect.void,
   }),
 )

@@ -628,6 +628,23 @@ html[data-vector-high-contrast="true"] .settings-v2-workspace {
   background: color-mix(in oklab, var(--vector-accent, #9b6cff) 88%, white);
 }
 
+/* A card's only button that is not its main action, such as Stop trusting, keeps the plain look. */
+.settings-v2-workspace
+  .settings-v2-card-body
+  > .settings-v2-action-grid
+  > .settings-v2-action[data-variant="secondary"]:first-child {
+  border-color: var(--settings-line-strong);
+  background: var(--settings-control);
+  color: var(--settings-text);
+}
+
+.settings-v2-workspace
+  .settings-v2-card-body
+  > .settings-v2-action-grid
+  > .settings-v2-action[data-variant="secondary"]:first-child:hover:not(:disabled) {
+  background: var(--settings-control-hover);
+}
+
 .settings-v2-workspace .settings-v2-card-body > .settings-v2-card-description {
   max-width: 820px;
   line-height: 1.55;

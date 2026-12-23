@@ -237,6 +237,20 @@ describe("server authentication", () => {
     expect(ServerAuth.isOwnerOnlyRoute("GET", "/locale")).toBe(false)
   })
 
+  test("every zero data retention route is the owner's own", () => {
+    for (const [method, route] of [
+      ["GET", "/zdr"],
+      ["PUT", "/zdr"],
+      ["POST", "/zdr/attestations"],
+      ["DELETE", "/zdr/attestations/:id"],
+      ["POST", "/zdr/confirm"],
+      ["POST", "/zdr/discard"],
+    ])
+      expect(ServerAuth.isOwnerOnlyRoute(method!, route!)).toBe(true)
+    // Only the zdr group: a route that merely starts with the same letters is judged on its own.
+    expect(ServerAuth.isOwnerOnlyRoute("GET", "/zdrx")).toBe(false)
+  })
+
   test("what documents are linked to, and what needs the owner's look, are the owner's own", () => {
     for (const [method, route] of [
       ["GET", "/memory/links"],
