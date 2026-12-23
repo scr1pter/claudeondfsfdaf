@@ -106,7 +106,7 @@ Merge checklist:
 
 1. The pull request is ready, has a status file and a gate table, and touches only files its unit owns.
 2. `git fetch && git switch redesign && git pull --ff-only`, then `git merge --no-ff origin/redesign-uNN -m "Merge UNN (name) into redesign"`.
-3. In an append-only file (build/units.md) keep both sides. Any other conflict goes back to the unit's agent.
+3. In an append-only file (the list is at the end of build/units.md) keep both sides. Any other conflict goes back to the unit's agent.
 4. Run both typechecks, `registry.test.ts`, the unit's spec and its gate. Start the app once in Chrome: a duplicate id or shortcut stops it at start.
 5. Every third merge: flag-off pictures, and the frame regions in `build/status/u10b.md`.
 6. Push without force. If rejected, someone else pushed: fetch, merge, check again.
