@@ -20,12 +20,19 @@ async function open(
     cloud?: Parameters<typeof tasksSample>[0]
     /** Milliseconds before the account and the cloud service answer. */
     delay?: number
+    /** The question arrives once this is done. */
+    questions?: Promise<void>
   } = {},
 ) {
   const setup = scenario(input)
   const sample = tasksSample(input.cloud ?? "off", input.empty)
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (input.questions)
+    await page.route(/\/question(?:\?|$)/, async (route) => {
+      await input.questions
+      await route.fallback()
+    })
   await seedSignature(page, {
     on: input.on ?? true,
     storage: {
@@ -100,6 +107,26 @@ test("flag on: Escape closes the pane and gives focus back to its button", async
   await expect(pane).toHaveCount(0)
   await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
 })
+
+for (const used of [true, false])
+  test(`flag on: a question that arrives late ${used ? "leaves the focus on the control in use" : "takes the focus nothing else has"}`, async ({
+    page,
+  }) => {
+    const late = Promise.withResolvers<void>()
+    const pane = await open(page, { questions: late.promise })
+    const launcher = page.locator('[data-vxs-tool="tasks"]')
+    await pane.getByRole("button", { name: "Close background tasks" }).focus()
+    await page.keyboard.press("Escape")
+    await expect(launcher).toBeFocused()
+    if (!used) await launcher.evaluate((node) => (node as HTMLElement).blur())
+    late.resolve()
+    const option = page.locator('[data-slot="question-option"]').first()
+    await expect(option).toBeVisible()
+    if (!used) return expect(option).toBeFocused()
+    // Two frames: the card's own focus would have come by then.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    await expect(launcher).toBeFocused()
+  })
 
 test("flag on: a plain question is answered on the card", async ({ page }) => {
   const pane = await open(page)

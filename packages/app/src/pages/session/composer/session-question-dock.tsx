@@ -12,6 +12,7 @@ import { useSDK } from "@/context/sdk"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useServerSDK } from "@/context/server-sdk"
+import { useSignature } from "@/signature/flag"
 import { ScopedKey } from "@/utils/server-scope"
 
 const cache = new Map<string, { tab: number; answers: QuestionAnswer[]; custom: string[]; customOn: boolean[] }>()
@@ -65,6 +66,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const language = useLanguage()
+  const signature = useSignature()
   const cacheKey = ScopedKey.from(serverSDK().scope, props.request.id)
 
   const questions = createMemo(() => props.request.questions)
@@ -161,13 +163,18 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     )
   }
 
-  const focus = (i: number) => {
+  // A question that arrives takes the place of the message box, and its focus. In the Signature shell it never takes the
+  // focus from a control outside it that the person is using (the Tasks button after Escape, a menu, the terminal).
+  const focus = (i: number, arriving = false) => {
     const next = clamp(i)
     setStore("focus", next)
     if (store.editing) return
     if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
     focusFrame = requestAnimationFrame(() => {
       focusFrame = undefined
+      const active = document.activeElement
+      const used = active !== document.body && !active?.closest('[data-component="session-prompt-dock"]')
+      if (arriving && active && used) return
       const el = next === options().length ? customRef : optsRef[next]
       el?.focus()
     })
@@ -195,7 +202,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
       if (raf !== undefined) cancelAnimationFrame(raf)
     })
 
-    focus(pickFocus())
+    focus(pickFocus(), signature())
   })
 
   createEffect(() => {
