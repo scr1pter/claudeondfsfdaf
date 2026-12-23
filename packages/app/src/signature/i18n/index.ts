@@ -45,6 +45,8 @@ export const signature = {
   ...automations,
   ...editor,
   ...walkthrough,
+  ...editor,
+  ...cloud,
   ...settings,
   ...settingsGeneral,
   ...browser,
