@@ -13,6 +13,8 @@ export type ResearchOptions = ScenarioOptions & {
   phase?: ResearchPhase
   /** The desktop's research browsers. Default true while the run works. */
   browsers?: boolean
+  /** The lead has a browser of its own too, before the researchers' three. */
+  leadBrowser?: boolean
   /** Someone the repository does not belong to. */
   guest?: boolean
   /** The turn was stopped. The store goes on calling the run `running`, as the engine's does. */
@@ -400,7 +402,7 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
     },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
-      if (working && options.browsers !== false) await researchBrowsers(page)
+      if (working && options.browsers !== false) await researchBrowsers(page, options.leadBrowser)
       await page.route(/\/session(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
         const directory = new URL(route.request().url()).searchParams.get("directory")
@@ -422,12 +424,12 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
   }
 }
 
-/** The desktop's watch bridge, standing in for the app's own: three browsers, two with a page and one without. */
-export async function researchBrowsers(page: Page) {
+/** The desktop's watch bridge, standing in for the app's own: three browsers, two with a page and one without, and the lead's if asked. */
+export async function researchBrowsers(page: Page, lead = false) {
   await page.addInitScript(
     (input) => {
       const state = { stopped: [] as string[], listeners: [] as (() => void)[], snapshots: 0 }
-      const chips = [
+      const researchers = [
         { host: "github.com", state: "reading" },
         { host: "vectordev.ai", state: "reading" },
         { host: "", state: "searching" },
@@ -438,6 +440,15 @@ export async function researchBrowsers(page: Page) {
         sessionID: `ses_researcher${index + 1}`,
         label: `Researcher ${index + 1}`,
       }))
+      const own = {
+        host: "vectordev.ai",
+        state: "reading",
+        id: `${input.runID}:${input.lead}`,
+        runID: input.runID,
+        sessionID: input.lead,
+        label: "Research lead",
+      }
+      const chips = input.withLead ? [own, ...researchers] : researchers
       Object.assign(window, {
         __researchWatch: state,
         api: {
@@ -462,7 +473,7 @@ export async function researchBrowsers(page: Page) {
         },
       })
     },
-    { runID: RUN_ID },
+    { runID: RUN_ID, lead: RESEARCH_ID, withLead: lead },
   )
 }
 

@@ -15,7 +15,7 @@ import { seedSignature } from "./flag"
 
 type Sent = { path: string; body: unknown }
 
-async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }) {
+async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }, chat?: number) {
   const setup = scenario(options)
   const sent: Sent[] = []
   await page.setViewportSize(size)
@@ -33,7 +33,8 @@ async function open(page: Page, options: ResearchOptions, size = { width: 1520, 
       body: "true",
     })
   })
-  await seedSignature(page, { storage: setup.storage })
+  const layout = chat ? { "vector.global.dat:layout": JSON.stringify({ session: { width: chat } }) } : {}
+  await seedSignature(page, { storage: { ...setup.storage, ...layout } })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return sent
@@ -180,6 +181,60 @@ test.describe("the run", () => {
     // The others can still be watched and stopped.
     await chips.nth(0).click()
     await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toBeEnabled()
+  })
+
+  test("Stop browsing closes the lead's own browser and ends nobody's work", async ({ page }) => {
+    const sent = await open(page, { phase: "running", leadBrowser: true })
+    await openSources(page)
+    const chips = sources(page).getByRole("group", { name: "Choose a research browser" }).getByRole("button")
+    await expect(chips).toHaveCount(4)
+    await expect(chips.nth(0)).toContainText("Research lead · vectordev.ai")
+    await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toHaveCount(0)
+    await sources(page).getByRole("button", { name: "Stop browsing" }).click()
+    await expect(chips.nth(0)).toContainText("Research lead · stopped")
+    await expect(sources(page).getByText("Its browser is closed. The research goes on.")).toBeVisible()
+    await expect(sources(page).getByRole("button", { name: "Stop browsing" })).toBeDisabled()
+    expect(
+      await page.evaluate(() => (window as unknown as { __researchWatch: { stopped: string[] } }).__researchWatch.stopped),
+    ).toEqual([`${RUN_ID}:ses_faq`])
+    // The run and every researcher go on, and a researcher can still be stopped.
+    await expect(sources(page).getByRole("heading", { name: "Research run · 3 researchers" })).toBeVisible()
+    await chips.nth(1).click()
+    await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toBeEnabled()
+    expect(sent).toEqual([])
+  })
+
+  test("beside the pane Deep research is whole, and the project's chevron waits for the keyboard or the pointer", async ({
+    page,
+  }) => {
+    // The board's chat is 481 px wide beside the pane.
+    await open(page, { phase: "running" }, undefined, 481)
+    await openSources(page)
+    const row = page.locator('[data-component="vxs-chip-row"]')
+    await expect(row).toHaveAttribute("data-step", "5")
+    const speed = row.locator('[data-action="prompt-execution-mode"] [data-slot="label"]')
+    await expect(speed).toHaveText("Deep research")
+    expect(await speed.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+    const project = row.locator('[data-action="prompt-project"]')
+    await expect(project.locator('[data-slot="chevron"]')).toBeHidden()
+    await project.hover()
+    await expect(project.locator('[data-slot="chevron"]')).toBeVisible()
+    await page.mouse.move(0, 0)
+    await expect(project.locator('[data-slot="chevron"]')).toBeHidden()
+    await project.focus()
+    await page.keyboard.press("Enter")
+    await expect(page.locator('[data-vxs-chips="project"]')).toBeVisible()
+    await expect(project.locator('[data-slot="chevron"]')).toBeVisible()
+  })
+
+  test("Depth and Sources leave while the chat's run works, and come back for the next question", async ({ page }) => {
+    await open(page, { phase: "running" })
+    const chips = page.getByRole("group", { name: "Deep research options" })
+    await expect(page.locator('[data-vxs-research="row"]').first()).toBeVisible()
+    await expect(chips).toHaveCount(0)
+    await box(page).fill("And what do they ask about refunds?")
+    await expect(chips.getByRole("button", { name: /^Depth/ })).toBeVisible()
+    await expect(chips.getByRole("button", { name: /^Sources/ })).toBeVisible()
   })
 
   test("a source opens to its notes, and a page still being read does not open", async ({ page }) => {

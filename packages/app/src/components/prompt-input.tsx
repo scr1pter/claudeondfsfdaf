@@ -2144,8 +2144,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </div>
             }
             research={
-              // They set up the next question, so they leave while a run answers this one and until something is typed.
-              <Show when={speed.researching() && (newSession() || (!working() && prompt.dirty()))}>
+              // They set up the next question: none while a plan waits for its answer, and in a chat that has researched
+              // already, only once something is typed.
+              <Show when={speed.researching() && !plan.waiting() && (prompt.dirty() || !plan.researched())}>
                 <SignatureResearchChips
                   depth={researchDepth()}
                   scope={researchScope()}

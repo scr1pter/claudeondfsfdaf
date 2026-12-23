@@ -30,8 +30,17 @@ export function usePlanQuestion(sessionID: () => string | undefined) {
         () => false,
       )
   }
+  const researched = createMemo(() => {
+    const id = signature() ? sessionID() : undefined
+    if (!id) return false
+    return (sync().data.message[id] ?? []).some((message) =>
+      sync().data.part[message.id]?.some((part) => part.type === "tool" && part.tool.startsWith("research_")),
+    )
+  })
   return {
     waiting: () => !!request(),
+    /** This chat has a research run of its own, working or finished. */
+    researched,
     /** True once the plan took the message. False for one it cannot carry, or when this person may not answer. */
     send: (draft: FollowupDraft) => {
       const text = replyText(draft)
