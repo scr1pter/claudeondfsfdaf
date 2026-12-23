@@ -8,8 +8,8 @@ import { LocalStartup } from "@vectordevai/core/local-mode/startup"
 // does, so once preferAppEnv has set the desktop's folders, and before app.whenReady, it is resolved here from the
 // sources the desktop's engine reads: company policy, read as the engine's config reads it (only what an administrator
 // alone could have written), the global config folder prepareSidecarEnv (sidecar.ts) points the engine at, the
-// desktop's own folder (VECTOR_AGENT_CONFIG_DIR), and the engine's state folder (LocalStartup.policy). While the app
-// runs, local-mode.ts reads them again each time it compares with the engine (connectDesktopLocal).
+// desktop's own folder (VECTOR_AGENT_CONFIG_DIR), and the engine's state and data folders (LocalStartup.policy). While
+// the app runs, local-mode.ts reads them again each time it compares with the engine (connectDesktopLocal).
 
 /** Resolves this process's Vector Local policy from the desktop's own folders; preferAppEnv must have run. */
 export function resolveDesktopLocal(userData: string) {
@@ -21,10 +21,14 @@ export function readDesktopLocal(userData: string) {
   return LocalStartup.policy(desktopLocalFolders(userData))
 }
 
-/** The folders the desktop's engine reads Vector Local from: its global config folder and its state folder. */
+/**
+ * The folders the desktop's engine reads Vector Local from: its global config folder, and its state and data folders,
+ * where it keeps the block the owner last let apply.
+ */
 export function desktopLocalFolders(userData: string) {
   return {
     config: join(process.env.XDG_CONFIG_HOME ?? join(userData, "xdg-config"), "vector"),
     state: join(process.env.XDG_STATE_HOME ?? join(userData, "xdg-state"), "vector"),
+    data: join(process.env.XDG_DATA_HOME ?? join(userData, "xdg-data"), "vector"),
   }
 }

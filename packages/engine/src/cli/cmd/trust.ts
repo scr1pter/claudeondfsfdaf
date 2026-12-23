@@ -5,7 +5,7 @@ import { effectCmd, fail } from "../effect-cmd"
 import { CliOwnerGate } from "../owner-gate"
 import { UI } from "../ui"
 
-type TrustAction = "status" | "approve" | "prompts"
+type TrustAction = "status" | "approve" | "revoke" | "prompts"
 
 const pureApprovalError = "Cannot approve workspace trust while --pure is active. Rerun without --pure."
 
@@ -27,6 +27,20 @@ export function formatTrustStatus(status: WorkspaceTrust.Status, approved: boole
   ].join("\n")
 }
 
+/**
+ * What `vector trust revoke` prints, after withdrawing an approval or finding none to withdraw. A Vector already running
+ * loaded the settings when they were trusted, and keeps them until it loads the folder again.
+ */
+export function formatRevoked(status: WorkspaceTrust.Status, revoked: boolean) {
+  return [
+    `Workspace: ${status.workspace}`,
+    `Status: ${status.trusted ? "trusted" : "untrusted"}`,
+    revoked
+      ? "Trust revoked. Vector ignores this repository's settings from now on. A Vector that is already running may keep them until it restarts."
+      : "This repository was not trusted, so nothing changed.",
+  ].join("\n")
+}
+
 /** What `vector trust prompts` prints: the prompt files outside the repository Vector holds, or that none are. */
 export function formatPromptTrust(held: readonly string[]) {
   if (held.length === 0) return "No prompt files outside this repository are waiting for your approval."
@@ -39,12 +53,12 @@ export function formatPromptTrust(held: readonly string[]) {
 
 export const TrustCommand = effectCmd({
   command: "trust <action> [step]",
-  describe: "inspect or approve trust for the current workspace, or for prompt files outside it",
+  describe: "inspect, approve or revoke trust for the current workspace, or for prompt files outside it",
   builder: (yargs) =>
     yargs
       .positional("action", {
         describe: "trust operation",
-        choices: ["status", "approve", "prompts"] as const,
+        choices: ["status", "approve", "revoke", "prompts"] as const,
         demandOption: true,
       })
       .positional("step", {
@@ -54,6 +68,7 @@ export const TrustCommand = effectCmd({
   handler: Effect.fn("Cli.trust")(function* (args: { action: TrustAction; step?: "approve" }) {
     if (args.action === "prompts") return yield* prompts(args.step === "approve")
     if (args.step) return yield* fail("Only `vector trust prompts approve` takes a second word.")
+    if (args.action === "revoke") return yield* revoke()
     // An agent that could approve trust from its shell would load the repository settings it just wrote.
     if (args.action === "approve") yield* CliOwnerGate.refuse("approve workspace trust")
     const decision = trustDecision(args.action, Flag.VECTOR_PURE)
@@ -67,6 +82,16 @@ export const TrustCommand = effectCmd({
 
     UI.println(formatTrustStatus(yield* config.trust(), approved, Flag.VECTOR_PURE))
   }),
+})
+
+// Withdraws the workspace's approval, so Vector ignores the repository's settings again.
+const revoke = Effect.fn("Cli.trust.revoke")(function* () {
+  // An agent that could revoke trust from its shell could switch the owner's repository settings off under them.
+  yield* CliOwnerGate.refuse("revoke workspace trust")
+  const { Config } = yield* Effect.promise(() => import("@/config/config"))
+  const config = yield* Config.Service
+  const revoked = yield* config.revoke()
+  UI.println(formatRevoked(yield* config.trust(), revoked))
 })
 
 // Lists the prompt files outside the repository Vector holds, or approves them as they are now (section 8.3).

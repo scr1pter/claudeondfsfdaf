@@ -14,6 +14,7 @@ const folders = (root: string) => ({
   preferences: path.join(root, "preferences"),
   config: path.join(root, "config"),
   state: path.join(root, "state"),
+  data: path.join(root, "data"),
 })
 const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -137,6 +138,15 @@ describe("LocalStartup.enabled", () => {
     expect(LocalStartup.enabled({ ...input, env: {} })).toBe(true)
     write(path.join(input.state, "local-confirmed-0123456789abcdef.json"), JSON.stringify({ local: null }))
     expect(LocalStartup.enabled({ ...input, env: {} })).toBe(false)
+  })
+
+  test("is on while the second copy, in the data folder, still turns it on after the first is deleted", async () => {
+    await using dir = await tmpdir()
+    const input = folders(dir.path)
+    write(path.join(input.config, "vector.json"), JSON.stringify({ local: { enabled: false } }))
+    write(path.join(input.data, "local-confirmed-0123456789abcdef.json"), JSON.stringify({ local: { enabled: true } }))
+    expect(LocalStartup.enabled({ ...input, env: {} })).toBe(true)
+    expect(LocalStartup.policy({ ...input, env: {} })).toMatchObject({ enabled: true })
   })
 
   test("is on for a macOS profile that sets Vector Local, which it cannot convert without running a program", async () => {
