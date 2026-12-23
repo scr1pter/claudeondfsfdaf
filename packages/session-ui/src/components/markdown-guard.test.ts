@@ -32,7 +32,11 @@ test("ordinary answers are drawn at once", () => {
     "```sh\necho $$ '<b>' \\( [a]( [a](\n```\n",
     "The area is \\(x^2\\).\n\n$$\nx^2\n$$\n",
     "a < b, <kbd>Esc</kbd> and <br>\n",
+    "\t\na\n\t\n",
+    "1. Run this:\n   ```sh\n   echo [a] `b` $x\n   ```\n2. Then that\n".repeat(60),
     "- [ ] one\n- [x] two\n".repeat(100),
+    "1. Do **one** of `these`\n2. Then [the](a) other\n   - and *this*\n   - or `that`\n".repeat(80),
+    `| Case | Now |\n| --- | --- |\n${"| a `b` **c** [d](e) | 12 ms - 3 |\n".repeat(200)}`,
   ])
     expect(looksSimple(text)).toBe(true)
 })
@@ -45,6 +49,8 @@ test("texts that may hold up the window are tried out first", () => {
     "**a ".repeat(2_000),
     "- a\n".repeat(20_000),
     "> ".repeat(8_000),
+    `- ${"> ".repeat(60)}\n`.repeat(30),
+    `- a\n  \`\`\`\n\n${"  2. [[a]([a]([a](\n".repeat(1_400)}`,
     "\\(x\\) ".repeat(500),
     "<b></p>".repeat(100),
     `<a${" ".repeat(200)}>x</a>`,
@@ -54,6 +60,18 @@ test("texts that may hold up the window are tried out first", () => {
     `Pick one [of these: ${"```a``` or ".repeat(12)}`,
     `[${"a``".repeat(32)}`,
     `${"ab".repeat(20_000)}a@b`,
+    `[\na ${"`".repeat(100)}\n`,
+    // Lines that look like the start of a paragraph, or the end of code, and are not.
+    ...["\n| ", "\n2. ", "\n      - ", "\n\u00a0\na", "\n-\t", "\n\t\n", "\n|-|\n| "].map(
+      (line) => `[a${line}${"``` ".repeat(19)}`,
+    ),
+    `\`\`\`\nx\n\`\`\`~\nq [${"``` ".repeat(19)}`,
+    `- x\n  \`\`\`\n  a\nq [${"``` ".repeat(19)}`,
+    `\`\`\`\nx\n\`\`\`~\n${`${"*aa.".repeat(250)}\n`.repeat(29)}`,
+    `a\n${`| ${"*aa.".repeat(250)}\n`.repeat(29)}`,
+    `-\ta\n      - b\n${"*a ".repeat(20)}\n`.repeat(150),
+    "+\n[*a *a *a \n".repeat(800),
+    `a\n${`2. ${"*aa.".repeat(250)}\n`.repeat(29)}`,
     "!".repeat(10_000),
     `[a](${" ".repeat(10_000)}\n- `,
     "<table><tr><td colspan=1000 rowspan=60000>a</td></tr></table>",

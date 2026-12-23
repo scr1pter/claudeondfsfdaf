@@ -19,10 +19,10 @@ type Pending = {
 let worker: Worker | undefined
 let disabled: Error | undefined
 let nextID = 0
-// Colouring can take any amount of time. The first answer waits for the highlighter and its languages to load.
+// Colouring can take any amount of time. Loading the highlighter or a language is not the code's fault.
 const PATIENCE = 4_000
 const FIRST = 15_000
-const watch: { timer?: ReturnType<typeof setTimeout>; answered: boolean } = { answered: false }
+const watch: { timer?: ReturnType<typeof setTimeout>; ready: boolean } = { ready: false }
 const stuck = new Set<string>()
 // What the worker has not answered, in the order it takes them. It answers all, also those nobody waits for any more.
 const posted = new Map<number, string>()
@@ -43,8 +43,9 @@ const transport = createWorkerTransport<Extract<MarkdownWorkerRequest, { type: "
   },
 })
 
-export function highlightStreamingCode(key: string, text: string, language: string, complete = false) {
-  if (stuck.has(key)) return Promise.reject(new MarkdownWorkerUnavailableError("This code takes too long to colour"))
+// `async`, so that a worker that cannot start is a rejected promise too.
+export async function highlightStreamingCode(key: string, text: string, language: string, complete = false) {
+  if (stuck.has(key)) throw new MarkdownWorkerUnavailableError("This code takes too long to colour")
   getWorker()
   const id = ++nextID
   latest.set(key, id)
@@ -76,7 +77,7 @@ export function disposeStreamingCode(key: string) {
 
 function guard() {
   clearTimeout(watch.timer)
-  watch.timer = posted.size ? setTimeout(unstick, watch.answered ? PATIENCE : FIRST) : undefined
+  watch.timer = posted.size ? setTimeout(unstick, watch.ready ? PATIENCE : FIRST) : undefined
 }
 
 /** Leaves the code that holds up the others without colours, and gives the others a new worker. */
@@ -88,7 +89,7 @@ function unstick() {
   }
   worker?.terminate()
   worker = undefined
-  watch.answered = false
+  watch.ready = false
   posted.clear()
   if (pending.size) {
     getWorker()
@@ -111,7 +112,10 @@ function getWorker() {
     throw new MarkdownWorkerUnavailableError(disabled.message)
   }
   worker.onmessage = (event: MessageEvent<MarkdownWorkerResponse>) => {
-    watch.answered = true
+    if (event.data.type === "loading" || event.data.type === "ready") {
+      watch.ready = event.data.type === "ready"
+      return guard()
+    }
     posted.delete(event.data.id)
     queueMicrotask(guard)
     const result = pending.get(event.data.id)

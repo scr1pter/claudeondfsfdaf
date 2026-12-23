@@ -18,7 +18,7 @@ import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { bundledLanguages } from "shiki"
-import { keepColours, limitColours } from "./markdown-colours"
+import { awaitsColours, keepColours, lateColours, limitColours } from "./markdown-colours"
 import { createGate } from "./markdown-gate"
 import { canReusePendingBlock, type Block, type Projection } from "./markdown-stream"
 import {
@@ -385,10 +385,12 @@ export function Markdown(
     () => local.text,
     () => local.streaming ?? false,
   )
+  // Drawn before all its colours were there: it is drawn again when they come.
+  const [waits, setWaits] = createSignal(false)
   const [html] = createResource(
     () => {
       const projected = projection()
-      return { text: projected.text, key: local.cacheKey, projection: projected }
+      return { text: projected.text, key: local.cacheKey, projection: projected, late: waits() ? lateColours() : 0 }
     },
     async (src) => {
       if (isServer)
@@ -446,9 +448,13 @@ export function Markdown(
           }
 
           const hash = checksum(block.raw)
-          const safe = sanitizeMarkdown(limitColours(await Promise.resolve(marked.parse(block.src))))
-          if (key && hash) touchCachedMarkdown(key, { raw: block.raw, hash, html: safe })
-          return { key: blockKey, mode: block.mode, raw: block.raw, hash: hash ?? "", html: safe }
+          const parsed = awaitsColours(await Promise.resolve(marked.parse(block.src)))
+          const safe = sanitizeMarkdown(limitColours(parsed.html))
+          if (parsed.waits) setWaits(true)
+          if (key && hash && !parsed.waits) touchCachedMarkdown(key, { raw: block.raw, hash, html: safe })
+          // Another hash, so that the page takes the same text again when its colours come.
+          const drawn = parsed.waits ? `${hash}:waits` : (hash ?? "")
+          return { key: blockKey, mode: block.mode, raw: block.raw, hash: drawn, html: safe }
         }),
       )
         .then((blocks) => ({ text: src.text, blocks }) satisfies RenderResult)

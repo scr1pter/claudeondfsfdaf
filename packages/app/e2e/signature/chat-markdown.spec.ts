@@ -51,6 +51,12 @@ const hostile = [
   { name: "a long list", text: `START\n\n${"- a\n".repeat(60_000)}` },
   { name: "thousands of formulas", text: `START ${"\\(x^2\\) ".repeat(6_000)}` },
   { name: "a hundred characters the parser never gets through", text: `START [${"``` ".repeat(24)}` },
+  { name: "the same after a line that looks like a table's", text: `START [a\n| ${"``` ".repeat(24)}` },
+  { name: "the same after code that ends in another way", text: `START\n\`\`\`\nx\n\`\`\`~\nq [${"``` ".repeat(24)}` },
+  {
+    name: "a style behind another attribute's quotes",
+    text: `START\n\n<div title='style=' color:red style="columns:1px 9999;height:1px" x=''>${"a ".repeat(20_000)}</div>`,
+  },
   { name: "nested items on one line", text: `START\n\n${"+\t".repeat(31_500)}` },
   {
     name: "a page of columns",
@@ -88,6 +94,13 @@ for (const signature of [true, false]) {
     await expect(answer.locator("pre").last().locator("span[style*='--syntax-']").first()).toBeAttached()
   })
 
+  test(`${look}: HTML and styles shown as code are read as code`, async ({ page }) => {
+    const code = `const a = <div style={{ position: "absolute" }} />\nconst b = { ...open, [props.id]: true }`
+    await open(page, signature, `START, or <br> here:\n\n\`\`\`tsx\n${code}\n\`\`\`\n`)
+    const answer = page.locator('[data-component="markdown"]', { hasText: "START" })
+    await expect(answer.locator("pre span[style*='--syntax-']").first()).toBeAttached()
+  })
+
   test(`${look}: a very long ordinary answer is drawn, with its code coloured`, async ({ page }) => {
     const step = (index: number) =>
       `## Step ${index}\n\nThe **reader** has a [note][n].\n\n\`\`\`ts\nexport const read${index} = (path: string) => Bun.file(path).text()\n\`\`\`\n\n- one\n- two\n\n`
@@ -105,3 +118,12 @@ for (const signature of [true, false]) {
     await expect(answer).not.toContainText("[n]:")
   })
 }
+
+test("code that waits behind code nobody gets through has its colours later", async ({ page }) => {
+  const slow = (end: string) => `\`\`\`cpp\n${"a.".repeat(14_900)}${end}\n\`\`\`\n\n`
+  const good = `\`\`\`ts\n${"const a: number = 1 // note\n".repeat(95)}\`\`\`\n`
+  await open(page, true, `START\n\n${slow("")}${slow("x")}${slow("y")}${good}`)
+  const last = page.locator('[data-component="markdown"]', { hasText: "START" }).locator("pre").last()
+  await expect(last).toContainText("const a: number", { timeout: 20_000 })
+  await expect(last.locator("span[style*='--syntax-']").first()).toBeAttached({ timeout: 25_000 })
+})

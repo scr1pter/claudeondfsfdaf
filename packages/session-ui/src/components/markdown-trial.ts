@@ -1,19 +1,21 @@
 import TrialWorkerUrl from "./markdown-trial.worker.ts?worker&url"
 import { looksHopeless } from "./markdown-guard"
-import { withinLimits } from "./markdown-limits"
 
 export type TrialRequest = { id: number; text: string; live: boolean }
-export type TrialResponse = { id: number; time: number; parts: number }
+export type TrialResponse = { id: number; time: number; parts: number; fits: boolean }
 
+const LONGEST = 256 * 1024
 const LIMIT = 700
 // Cleaning and drawing take time for each element.
 const PARTS = 15_000
+// A text that has waited a second goes before one that is 30,000 characters shorter.
+const WAITED = 30
 const STOP = 2_000
 const START = 10_000
 const IDLE = 30_000
 const KEPT = 4_000_000
 
-type Job = TrialRequest & { done: (quick: boolean) => void; again?: boolean }
+type Job = TrialRequest & { done: (quick: boolean) => void; turn: number; again?: boolean }
 
 const known = new Map<string, boolean>()
 const jobs: Job[] = []
@@ -40,7 +42,7 @@ export function triedMarkdown(text: string, live = false) {
 
 /** A text that needs no trial to be refused. */
 export function tooMuch(text: string) {
-  return !withinLimits(text) || looksHopeless(text)
+  return text.length > LONGEST || looksHopeless(text)
 }
 
 /** The longest beginning of this text that was found quick while it grew, for the moment its end is being tried. */
@@ -61,7 +63,8 @@ export function readsQuickly(text: string, options: { live?: boolean; signal?: A
   if (before !== undefined) return Promise.resolve(before)
   if (tooMuch(text)) return Promise.resolve(false)
   return new Promise<boolean>((resolve) => {
-    const job: Job = { id: ++state.id, text, live, done: resolve }
+    const turn = text.length + performance.now() * WAITED
+    const job: Job = { id: ++state.id, text, live, turn, done: resolve }
     jobs.push(job)
     options.signal?.addEventListener(
       "abort",
@@ -79,8 +82,9 @@ export function readsQuickly(text: string, options: { live?: boolean; signal?: A
 function next() {
   if (state.job) return
   clearTimeout(state.timer)
-  // The shortest first, and what was too slow once last, so that one long or bad text holds up few others.
-  jobs.sort((a, b) => Number(a.again ?? false) - Number(b.again ?? false) || a.text.length - b.text.length)
+  // The shortest first, and what was too slow once last, so that one long or bad text holds up few others. Waiting counts
+  // too, or growing messages, which come back all the time, would keep a longer one waiting until they end.
+  jobs.sort((a, b) => Number(a.again ?? false) - Number(b.again ?? false) || a.turn - b.turn)
   const job = jobs.shift()
   if (!job) {
     if (state.worker) state.timer = setTimeout(stop, IDLE)
@@ -112,7 +116,7 @@ function start() {
     }
     // The worker's own time: how busy the window is says nothing about the text.
     if (event.data.id !== state.job?.id) return
-    const small = event.data.parts <= PARTS
+    const small = event.data.fits && event.data.parts <= PARTS
     finish(small && event.data.time <= LIMIT, true, small && event.data.time > LIMIT)
   }
 }

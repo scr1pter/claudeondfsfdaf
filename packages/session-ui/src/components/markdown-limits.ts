@@ -1,33 +1,37 @@
-// What the window cannot be given however fast it parses. The parser is tried out in a worker (markdown-trial.ts); these
-// are the steps after it: formulas, blocks of code, and cleaning the HTML.
+import type { Token } from "marked"
 
-const MAX = { text: 256 * 1024, tags: 400, formulas: 200, math: 8 * 1024, blocks: 400, cells: 20_000 }
+// What the window cannot be given however fast it parses: these are the steps after the parser, which a trial in a worker
+// (markdown-trial.ts) cannot measure. They are counted there on what the parser found, so HTML shown as code is no HTML.
+
+const MAX = { tags: 400, formulas: 200, math: 8 * 1024, blocks: 400, cells: 20_000 }
 // Columns, effects and animations can cost any amount of time, and new ones come, so only these are drawn.
 const STYLE =
   /^(?:color|background(?:-color)?|opacity|display|float|clear|gap|flex(?:-[a-z]+)?|justify-content|align-[a-z]+|vertical-align|text-[a-z]+|font(?:-[a-z]+)?|line-height|letter-spacing|white-space|word-(?:break|wrap)|overflow(?:-[a-z]+)?|list-style(?:-[a-z]+)?|(?:min-|max-)?(?:width|height)|(?:margin|padding|border)(?:-[a-z]+)*)\s*:/i
-const EFFECT = /filter|mask|shadow|clip-path|blend|animation|url|image|&#|\\/i
+const EFFECT = /filter|mask|shadow|clip-path|blend|animation|url|image|&|\\/i
 
-/** Whether the steps after parsing take only a moment for this text. One that fails shows as text. */
-export function withinLimits(text: string) {
-  return text.length <= MAX.text && plainMath(text) && plainCode(text) && plainTags(text)
-}
-
-/** A formula takes time that grows with the square of its length, and builds many elements for each character. */
-function plainMath(text: string) {
-  if ((text.match(/\\\(|\$\$/g)?.length ?? 0) > MAX.formulas) return false
-  const formulas = [...text.matchAll(/\$\$[^]*?\$\$/g), ...text.matchAll(/\\\((?:\\.|[^\\\n])*?\\\)/g)]
-  return formulas.reduce((sum, match) => sum + match[0].length, 0) <= MAX.math
-}
-
-/** Every block of code gets a copy button. */
-function plainCode(text: string) {
-  const fences = text.match(/^[ \t>*+\-\d.]{0,40}(?:```|~~~)/gm)?.length ?? 0
-  const indented = text.match(/\n[ \t]*\n(?: {4}|\t)[ \t]*\S/g)?.length ?? 0
-  return fences / 2 + indented <= MAX.blocks
+/** Counts a text's parts: give `see` each of the parser's tokens, then ask `fits`. One that does not shows as text. */
+export function createTally() {
+  const found = { html: [] as string[], blocks: 0, formulas: 0, math: 0 }
+  return {
+    see(token: Token) {
+      if (token.type === "html") found.html.push(token.raw)
+      // Every block of code gets a copy button.
+      if (token.type === "code") found.blocks += 1
+      // A formula builds many elements for each character.
+      if (token.type !== "inlineKatex" && token.type !== "blockKatex") return
+      found.formulas += 1
+      found.math += token.raw.length
+    },
+    fits: () =>
+      found.blocks <= MAX.blocks &&
+      found.formulas <= MAX.formulas &&
+      found.math <= MAX.math &&
+      plainTags(found.html.join("\n")),
+  }
 }
 
 /** Cleaning goes back over the text for each tag, and over each run of spaces in one; a style can ask for effects. */
-function plainTags(text: string) {
+export function plainTags(text: string) {
   const tags = [...text.matchAll(/<\s{0,20}[a-z/!?]/gi)].map((match) => match.index)
   if (tags.length > MAX.tags) return false
   if (tags.length === 0) return true
@@ -40,7 +44,8 @@ function plainTags(text: string) {
   if (spaced) return false
   return (
     plainSpans(text) &&
-    [...text.matchAll(/style\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi)].every((match) => plainStyle(match[1]))
+    // Also where it stands inside another attribute: which quotes belong together is the window's to say.
+    [...text.matchAll(/style\s*=\s*(?=("[^"]*"|'[^']*'|[^\s>]+))/gi)].every((match) => plainStyle(match[1]))
   )
 }
 

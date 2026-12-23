@@ -30,6 +30,15 @@ test("the worker's colours give the HTML the highlighter writes itself", async (
 
 test("a message with too many coloured words loses its colours and not its text", () => {
   const word = '<span style="color:var(--syntax-type)">a &amp; b</span>'
-  expect(limitColours(word)).toBe(word)
-  expect(limitColours(word.repeat(30_000))).toBe("a &amp; b".repeat(30_000))
+  const block = (text: string) => `<pre class="shiki Vector"><code>${text}</code></pre>`
+  expect(limitColours(block(word))).toBe(block(word))
+  // The colours a person's own HTML asks for stay.
+  expect(limitColours(word + block(word.repeat(30_000)))).toBe(word + block("a &amp; b".repeat(30_000)))
+})
+
+test("when no worker can start, larger code is drawn without colours", async () => {
+  // Bun has no such worker file, and the app may not get a worker either.
+  const { colourCode } = await import("@vectordevai/ui/context/marked-code")
+  const code = "const a = 1\n".repeat(400)
+  for (const _ of [1, 2]) expect(await colourCode(code, "ts", (language) => language)).toBe("text")
 })

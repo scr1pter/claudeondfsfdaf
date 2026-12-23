@@ -23,7 +23,7 @@ class FakeWorker {
   }
   answer(result: Partial<TrialResponse> = {}) {
     const id = this.sent.at(-1)?.id ?? 0
-    this.onmessage?.({ data: { id, time: 1, parts: 1, ...result } })
+    this.onmessage?.({ data: { id, time: 1, parts: 1, fits: true, ...result } })
   }
 }
 const real = globalThis.Worker

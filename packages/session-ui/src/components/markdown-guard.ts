@@ -16,9 +16,9 @@ const SIMPLE = {
   fences: 600,
 }
 const HOPELESS = 50_000_000
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
-// A line that starts a part of its own: an item, a row, a heading.
-const START = /^\s*(?:[-*+|#]|\d{1,9}[.)])\s/
+const FENCE = /^( {0,3})(`{3,}(?!.*`)|~{3,})/
+const ITEM = /^( *)([-*+]|\d{1,9}[.)])( +|$)/
+const DELIMITER = /^ {0,3}\|?(?: *:?-+:? *\|)+(?: *:?-+:? *)?$/
 const MARK = /[[\]*_`~$<>&|:@(\\!]|[-+.)]\s|www/gi
 
 /**
@@ -28,13 +28,13 @@ const MARK = /[[\]*_`~$<>&|:@(\\!]|[-+.)]\s|www/gi
  */
 export function looksSimple(text: string) {
   if (text.length > SIMPLE.text) return false
-  const lines = text.split("\n")
+  const lines = text.split(/\r\n|\r|\n/)
   if (lines.length > SIMPLE.lines) return false
   // Each quote inside a quote is read again for the one around it.
-  if (lines.some((line) => /^(?:\s{0,3}>){20}/.test(line))) return false
+  if (lines.some((line) => /(?:>\s{0,3}){20}/.test(line))) return false
   const found = measure(lines, true)
   // Next to HTML, formulas or link addresses a line that looks like a fence may not be one: then code counts as text.
-  const total = found.tags || found.math || text.includes("]:") ? measure(lines, false) : found
+  const total = found.tags || found.math || found.doubt || text.includes("]:") ? measure(lines, false) : found
   if (total.tags && (/\s{100}/.test(text) || /(?:style|span)\s*=/i.test(text))) return false
   if (total.math && text.length > SIMPLE.math) return false
   return (
@@ -43,7 +43,7 @@ export function looksSimple(text: string) {
     total.block <= SIMPLE.block &&
     total.work <= SIMPLE.work &&
     total.run <= SIMPLE.run &&
-    total.spans <= SIMPLE.spans &&
+    (total.spans <= SIMPLE.spans || !total.bracket) &&
     total.code <= SIMPLE.code &&
     total.fences <= SIMPLE.fences
   )
@@ -51,9 +51,13 @@ export function looksSimple(text: string) {
 
 /** True for a text no trial could find quick, so that it does not hold up the texts behind it. */
 export function looksHopeless(text: string) {
-  return measure(text.split("\n"), true).block > HOPELESS
+  return measure(text.split(/\r\n|\r|\n/), true).block > HOPELESS
 }
 
+/**
+ * Counts what costs the parser time. The text is cut into the paragraphs the parser reads, by its own rules
+ * (marked's block rules); where those are not followed here, two paragraphs count as one.
+ */
 function measure(lines: string[], skipCode: boolean) {
   const total = {
     tags: 0,
@@ -64,39 +68,88 @@ function measure(lines: string[], skipCode: boolean) {
     code: 0,
     fences: 0,
     run: 0,
+    // Runs of several backticks after a `[` double the parser's time with each one. In the whole text, as this must
+    // not depend on where a paragraph ends.
     spans: 0,
+    bracket: false,
+    // Code inside a list ends with its item too, so it may end elsewhere than it seems to.
+    doubt: false,
   }
-  const part = { length: 0, marks: 0, spans: 0, bracket: false }
+  const part = { length: 0, marks: 0 }
   const close = () => {
     const work = part.length * part.marks
     total.work += work
     total.block = Math.max(total.block, work)
     total.marks += part.marks
-    // Runs of several backticks inside a `[` double the parser's time with each one.
-    if (part.bracket) total.spans = Math.max(total.spans, part.spans)
-    Object.assign(part, { length: 0, marks: 0, spans: 0, bracket: false })
+    Object.assign(part, { length: 0, marks: 0 })
   }
-  let fence = ""
+  // Where the text of each open list item starts.
+  const items: number[] = []
+  const state = { fence: "", blank: true, table: false, before: "" }
   for (const line of lines) {
-    const mark = FENCE.exec(line)
-    if (mark) total.fences += 1
-    if (fence) {
+    const fence = FENCE.exec(line)
+    const inside = !!state.fence
+    if (fence) total.fences += 1
+    if (inside) {
       total.code += line.length + 1
-      if (mark?.[1]?.startsWith(fence) && !mark[2]?.trim()) fence = ""
+      if (new RegExp("^ {0,3}" + state.fence + "[~`]* *$").test(line)) state.fence = ""
       if (skipCode) continue
     }
-    if (!fence && mark?.[1] && !(mark[1].startsWith("`") && mark[2]?.includes("`"))) fence = mark[1]
-    if (!line.trim() || START.test(line)) close()
+    if (!inside && fence) {
+      state.fence = fence[2] ?? ""
+      total.doubt ||= !!fence[1]
+    }
+    const blank = /^ *$/.test(line)
+    // An item with nothing in it ends at the empty line after it.
+    if (blank && /^ *(?:[-*+]|\d{1,9}[.)]) *$/.test(state.before)) items.length = 0
+    const starts = !blank && startsPart(line, items, state.blank)
+    if (blank || fence || starts) {
+      close()
+      state.table = false
+    }
+    const table = !blank && !state.table && DELIMITER.test(line) && cells(line) === cells(state.before)
+    if (table) state.table = true
     part.length += line.length + 1
     part.marks += line.match(MARK)?.length ?? 0
-    part.spans += line.match(/`{2,}/g)?.length ?? 0
-    part.bracket ||= line.includes("[")
+    // The parser never takes a line that can be a fence into a paragraph.
+    if (!fence) total.spans += (line.match(/`{2,}/g) ?? []).reduce((sum, run) => sum + (run.length >> 1), 0)
+    total.bracket ||= line.includes("[")
     total.tags += line.match(/<\s{0,20}[a-z/!?]/gi)?.length ?? 0
     total.math ||= line.includes("$$") || line.includes("\\(")
     if (line.length > SIMPLE.run) total.run = Math.max(total.run, longestRun(line))
+    if (state.table) close()
+    Object.assign(state, { blank, before: fence ? "" : line })
   }
   close()
   return total
+}
+
+/** Whether this line starts a paragraph of its own although no empty line comes before it. */
+function startsPart(line: string, items: number[], blank: boolean) {
+  const text = line.replaceAll("\t", "    ")
+  const indent = text.search(/[^ ]/)
+  const depth = items.length
+  const item = ITEM.exec(text)
+  // A heading, HTML or a rule ends a list. So may any text further left.
+  if (/^ {0,3}(?:#|<|([-*_])(?: *\1){2,} *$)/.test(text)) items.length = 0
+  if (!item && indent < (items.at(-1) ?? 0)) items.length = 0
+  while (items.length && indent < (items.at(-1) ?? 0)) items.pop()
+  if (/^ {0,3}#{1,6}(?: |$)/.test(text)) return true
+  if (!item || indent - (items.at(-1) ?? 0) > 3) return false
+  // A paragraph is only broken by a list that starts with 1; the next number needs an item before it.
+  if (items.length === depth && !blank && !/^\s*(?:[-*+]|1[.)]) /.test(line)) return false
+  const gap = item[3]?.length ?? 1
+  items.push(indent + (item[2]?.length ?? 1) + (gap > 4 || gap === 0 ? 1 : gap))
+  return true
+}
+
+/** The columns of a table's row; none when a `\` makes that hard to say. */
+function cells(line: string) {
+  if (line.includes("\\") || !line.includes("|") || /^ {4}|\t/.test(line)) return Number.NaN
+  return line
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|").length
 }
 
 /** The most characters in a row without a space, or of spaces: names, addresses and gaps are looked for from each one. */
