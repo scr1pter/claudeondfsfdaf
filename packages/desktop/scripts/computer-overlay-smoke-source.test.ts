@@ -245,6 +245,29 @@ describe("independent overlay source admission", () => {
       implementation.match(/if \(!budget\.current\(\)\) \{ self->note_budget_failure\(budget\); unavailable\(\); \}/g),
     ).toHaveLength(2)
   })
+  test("the first root retry covers exactly the phases that its running lookup can report", async () => {
+    const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
+    const implementation = await readFile(path.join(native, "uia_native.cpp"), "utf8")
+    const phases = (start: string, end: string) => {
+      const from = implementation.indexOf(start)
+      const to = implementation.indexOf(end, from)
+      expect(from, start).toBeGreaterThanOrEqual(0)
+      expect(to, end).toBeGreaterThan(from)
+      return [...implementation.slice(from, to).matchAll(/WindowsUiaPhase::(\w+)/g)].map((match) => match[1])
+    }
+    // A phase that is added to the lookup fails here until first_root_running names it or this list leaves it out.
+    const answered = /_(query_failed|variant_invalid|probe_invalid|probe_empty|probe_no_interface)$/
+    const running = [
+      "actor_current",
+      "actor_current_budget",
+      ...phases("std::vector<int> runtime_id(IUIAutomationElement* element) {", " public:"),
+      ...phases("UiaSecurity security(const UiaElement& value) {", "UiaName name("),
+      ...phases("UiaElement root(const WindowsWindow& window) {", "UiaElement parent("),
+    ].filter((phase) => phase !== "wrap_equal" && !answered.test(phase))
+    expect(phases("bool first_root_running(WindowsUiaPhase phase)", "default: return false;").toSorted()).toEqual(
+      [...new Set(running)].toSorted(),
+    )
+  })
   test("only keyboard focusability uses its documented negative default and cannot authorize focus", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
     const implementation = await readFile(path.join(native, "uia_native.cpp"), "utf8")

@@ -672,6 +672,36 @@ WindowsUiaBackend WindowsUiaBackend::system(std::shared_ptr<WindowsUiaDiagnostic
   return backend;
 }
 
+namespace {
+// Where the first root lookup's ticket is still at work: its opening and closing checks, its one-time
+// setup, the target checks, and the reads of the root, its runtime ID and its security facts. Every phase
+// is named, so a new one stays refused until it is judged here. Left out on purpose: the phases before the
+// ticket starts (root_current, actor_admission, actor_queued, actor_budget), those that name an answer it
+// already has (actor_complete and each failed, invalid or empty provider reply), and wrap_equal, which
+// needs an earlier element that a first lookup cannot have.
+bool first_root_running(WindowsUiaPhase phase) noexcept {
+  switch (phase) {
+    case WindowsUiaPhase::actor_current: case WindowsUiaPhase::actor_current_budget:
+    case WindowsUiaPhase::prepare_desktop: case WindowsUiaPhase::prepare_create: case WindowsUiaPhase::prepare_interface:
+    case WindowsUiaPhase::prepare_connection: case WindowsUiaPhase::prepare_transaction: case WindowsUiaPhase::prepare_walker:
+    case WindowsUiaPhase::prepare_cache: case WindowsUiaPhase::prepare_scope: case WindowsUiaPhase::prepare_control:
+    case WindowsUiaPhase::prepare_filter: case WindowsUiaPhase::prepare_property:
+    case WindowsUiaPhase::root_availability: case WindowsUiaPhase::root_target: case WindowsUiaPhase::root_element:
+    case WindowsUiaPhase::root_handle: case WindowsUiaPhase::root_wrap: case WindowsUiaPhase::root_pid:
+    case WindowsUiaPhase::runtime_id: case WindowsUiaPhase::runtime_shape: case WindowsUiaPhase::runtime_bounds:
+    case WindowsUiaPhase::runtime_value: case WindowsUiaPhase::wrap_limit:
+    case WindowsUiaPhase::security_cache: case WindowsUiaPhase::security_pid: case WindowsUiaPhase::security_type:
+    case WindowsUiaPhase::security_password: case WindowsUiaPhase::security_enabled: case WindowsUiaPhase::security_focus:
+    case WindowsUiaPhase::security_keyboard:
+    case WindowsUiaPhase::security_value_pattern: case WindowsUiaPhase::security_value_pattern_marker: case WindowsUiaPhase::security_value_pattern_probe:
+    case WindowsUiaPhase::security_text_pattern: case WindowsUiaPhase::security_text_pattern_marker: case WindowsUiaPhase::security_text_pattern_probe:
+    case WindowsUiaPhase::security_classify: case WindowsUiaPhase::security_value_readonly: case WindowsUiaPhase::security_text_readonly:
+    case WindowsUiaPhase::security_bounds: case WindowsUiaPhase::security_current: return true;
+    default: return false;
+  }
+}
+}
+
 UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<WindowsUiaDiagnostic>& diagnostic,
   const WindowsWindow& window, WindowsUiaDeadline deadline, const std::function<bool()>& current,
   const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open) {
@@ -686,15 +716,11 @@ UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<Wi
     bool retired = false;
     try { retired = backend.available && !backend.available(); } catch (...) {}
     if (!retired || diagnostic->failure_status(false)) throw;
-    const auto phase = diagnostic->failure_phase(false);
+    // The lookup's own ticket ran out while it was running, whichever side saw that first. The caller has
+    // no root yet, and the fresh actor repeats the whole lookup, so nothing from this attempt can be returned.
     const auto expiry = diagnostic->failure_expiry(false);
-    // root_wrap follows a matched native handle and precedes the runtime ID read. The caller has no root yet.
-    const bool caller_expired = expiry == WindowsUiaExpiry::caller_wait &&
-      (phase == WindowsUiaPhase::root_element || phase == WindowsUiaPhase::root_wrap ||
-       phase == WindowsUiaPhase::runtime_id || phase == WindowsUiaPhase::prepare_connection);
-    // At runtime_id the worker checks its ticket immediately before calling GetRuntimeId.
-    const bool worker_expired = expiry == WindowsUiaExpiry::worker_current && phase == WindowsUiaPhase::runtime_id;
-    if (!caller_expired && !worker_expired) throw;
+    if (expiry != WindowsUiaExpiry::caller_wait && expiry != WindowsUiaExpiry::worker_current) throw;
+    if (!first_root_running(diagnostic->failure_phase(false))) throw;
     if (!still_current()) throw;
 
     // A retired actor may still return late. Its ticket and snapshot belong only to the first attempt.

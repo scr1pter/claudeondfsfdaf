@@ -1,5 +1,7 @@
 #include "uia_native.h"
 #include <uiautomation.h>
+#include <algorithm>
+#include <array>
 #include <map>
 #include <stdexcept>
 
@@ -63,6 +65,23 @@ template<class Body> void refusal(Body body) {
   try { body(); } catch (const Failure& failure) { require(failure.code == L"no_ui_tree", "uia-native.fixed-refusal"); return; }
   throw std::runtime_error("uia-native.missing-refusal");
 }
+// Every phase that the first root lookup's running ticket can report. It is written out again on purpose:
+// a phase that is in only one of the two lists fails below.
+constexpr std::array first_root_phases{
+  WindowsUiaPhase::actor_current, WindowsUiaPhase::actor_current_budget,
+  WindowsUiaPhase::prepare_desktop, WindowsUiaPhase::prepare_create, WindowsUiaPhase::prepare_interface, WindowsUiaPhase::prepare_connection,
+  WindowsUiaPhase::prepare_transaction, WindowsUiaPhase::prepare_walker, WindowsUiaPhase::prepare_cache, WindowsUiaPhase::prepare_scope,
+  WindowsUiaPhase::prepare_control, WindowsUiaPhase::prepare_filter, WindowsUiaPhase::prepare_property,
+  WindowsUiaPhase::root_availability, WindowsUiaPhase::root_target, WindowsUiaPhase::root_element, WindowsUiaPhase::root_handle,
+  WindowsUiaPhase::root_wrap, WindowsUiaPhase::runtime_id, WindowsUiaPhase::runtime_shape, WindowsUiaPhase::runtime_bounds,
+  WindowsUiaPhase::runtime_value, WindowsUiaPhase::wrap_limit,
+  WindowsUiaPhase::security_cache, WindowsUiaPhase::security_pid, WindowsUiaPhase::security_type, WindowsUiaPhase::security_password,
+  WindowsUiaPhase::security_enabled, WindowsUiaPhase::security_focus, WindowsUiaPhase::security_keyboard,
+  WindowsUiaPhase::security_value_pattern, WindowsUiaPhase::security_value_pattern_marker, WindowsUiaPhase::security_value_pattern_probe,
+  WindowsUiaPhase::security_text_pattern, WindowsUiaPhase::security_text_pattern_marker, WindowsUiaPhase::security_text_pattern_probe,
+  WindowsUiaPhase::security_classify, WindowsUiaPhase::security_value_readonly, WindowsUiaPhase::security_text_readonly,
+  WindowsUiaPhase::security_bounds, WindowsUiaPhase::security_current, WindowsUiaPhase::root_pid
+};
 struct FirstRootFixture {
   Fixture first, second;
   std::shared_ptr<WindowsUiaDiagnostic> first_diagnostic = std::make_shared<WindowsUiaDiagnostic>(), diagnostic = first_diagnostic, fresh;
@@ -72,7 +91,7 @@ struct FirstRootFixture {
   WindowsUiaExpiry expiry = WindowsUiaExpiry::caller_wait;
   std::wstring code = L"no_ui_tree";
   int32_t status = 0;
-  bool first_succeeds = false, first_stays_available = false, second_admits = true, second_fails = false, current = true;
+  bool first_succeeds = false, first_stays_available = false, first_snapshots = true, second_admits = true, second_fails = false, current = true;
   size_t opened = 0;
   std::function<void()> during_open, during_second;
 
@@ -82,7 +101,7 @@ struct FirstRootFixture {
       if (first_succeeds) return first.root;
       first_diagnostic->phase.store(phase);
       first_diagnostic->note_root_element_status(status);
-      first_diagnostic->note_timeout(expiry);
+      if (first_snapshots) first_diagnostic->note_timeout(expiry);
       throw Failure{code, L"first root refusal"};
     };
     backend.available = [this] { return first.roots == 0 || first_succeeds || first_stays_available; };
@@ -130,10 +149,19 @@ size_t run_uia_native_tests() {
       fixture.backend.close();
       require(fixture.first.closed == 1 && fixture.second.closed == 1, "uia-native.first-root-closes-adopted-actor");
     };
-    for (const auto phase : {WindowsUiaPhase::root_element, WindowsUiaPhase::root_wrap,
-                             WindowsUiaPhase::runtime_id, WindowsUiaPhase::prepare_connection})
-      recovers(phase, WindowsUiaExpiry::caller_wait);
-    recovers(WindowsUiaPhase::runtime_id, WindowsUiaExpiry::worker_current);
+    // The two that Windows showed on 23 December 2026: after the last security fact was read, and at the
+    // ticket's own check, which runs both before the lookup and after it.
+    recovers(WindowsUiaPhase::security_current, WindowsUiaExpiry::caller_wait);
+    recovers(WindowsUiaPhase::actor_current, WindowsUiaExpiry::worker_current);
+    // These three were refused until then because no run had shown them. A late answer to the cached security
+    // read has no owner, and the fresh actor reads and classifies every security fact again.
+    recovers(WindowsUiaPhase::security_cache, WindowsUiaExpiry::caller_wait);
+    // The worker's check comes before ElementFromHandleBuildCache, so that call was never made.
+    recovers(WindowsUiaPhase::root_element, WindowsUiaExpiry::worker_current);
+    // The worker has no check of its own here today. One would find the same spent ticket and no root returned.
+    recovers(WindowsUiaPhase::root_wrap, WindowsUiaExpiry::worker_current);
+    for (const auto phase : first_root_phases)
+      for (const auto expiry : {WindowsUiaExpiry::caller_wait, WindowsUiaExpiry::worker_current}) recovers(phase, expiry);
   });
   test([] {
     FirstRootFixture fixture; fixture.first_succeeds = true;
@@ -141,25 +169,33 @@ size_t run_uia_native_tests() {
       "uia-native.first-root-success-keeps-initial-actor");
   });
   test([] {
-    for (const auto phase : {WindowsUiaPhase::security_cache, WindowsUiaPhase::root_current, WindowsUiaPhase::actor_admission}) {
-      FirstRootFixture fixture; fixture.phase = phase;
+    const auto refuses = [](WindowsUiaPhase phase, WindowsUiaExpiry expiry, const char* why) {
+      FirstRootFixture fixture; fixture.phase = phase; fixture.expiry = expiry;
       refusal([&] { fixture.observe(); });
-      require(fixture.opened == 0, "uia-native.first-root-other-phase-refused");
+      require(fixture.opened == 0 && fixture.first.roots == 1 && fixture.diagnostic == fixture.first_diagnostic, why);
+    };
+    // Before the lookup ran, after it had an answer, or in another lookup: hit, children and parent.
+    size_t others = 0;
+    for (size_t index = 0; index < windows_uia_phases.size(); ++index) {
+      const auto phase = static_cast<WindowsUiaPhase>(index);
+      if (std::find(first_root_phases.begin(), first_root_phases.end(), phase) != first_root_phases.end()) continue;
+      ++others;
+      for (const auto expiry : {WindowsUiaExpiry::caller_wait, WindowsUiaExpiry::worker_current}) refuses(phase, expiry, "uia-native.first-root-other-phase-refused");
     }
+    require(others + first_root_phases.size() == windows_uia_phases.size(), "uia-native.first-root-phases-are-distinct");
+    refuses(static_cast<WindowsUiaPhase>(windows_uia_phases.size()), WindowsUiaExpiry::caller_wait, "uia-native.first-root-unknown-phase-refused");
+    for (const auto phase : first_root_phases)
+      for (const auto expiry : {WindowsUiaExpiry::worker_budget, WindowsUiaExpiry::none}) refuses(phase, expiry, "uia-native.first-root-other-expiry-refused");
     FirstRootFixture healthy; healthy.first_stays_available = true;
     refusal([&] { healthy.observe(); });
-    FirstRootFixture worker; worker.expiry = WindowsUiaExpiry::worker_current;
-    refusal([&] { worker.observe(); });
-    FirstRootFixture wrap_worker; wrap_worker.phase = WindowsUiaPhase::root_wrap; wrap_worker.expiry = WindowsUiaExpiry::worker_current;
-    refusal([&] { wrap_worker.observe(); });
-    FirstRootFixture budget; budget.phase = WindowsUiaPhase::runtime_id; budget.expiry = WindowsUiaExpiry::worker_budget;
-    refusal([&] { budget.observe(); });
+    FirstRootFixture unseen; unseen.first_snapshots = false;
+    refusal([&] { unseen.observe(); });
     FirstRootFixture denied; denied.status = E_ACCESSDENIED;
     refusal([&] { denied.observe(); });
     FirstRootFixture changed; changed.code = L"changed";
     try { changed.observe(); throw std::runtime_error("uia-native.first-root-dropped-changed"); }
     catch (const Failure& failure) { require(failure.code == L"changed", "uia-native.first-root-keeps-changed"); }
-    require(healthy.opened == 0 && worker.opened == 0 && wrap_worker.opened == 0 && budget.opened == 0 && denied.opened == 0 && changed.opened == 0,
+    require(healthy.opened == 0 && unseen.opened == 0 && denied.opened == 0 && changed.opened == 0,
       "uia-native.first-root-unknown-authority-never-retries");
   });
   test([] {
@@ -183,13 +219,15 @@ size_t run_uia_native_tests() {
     require(stale_worker.opened == 0, "uia-native.worker-expiry-cannot-open-on-stale-authority");
   });
   test([] {
+    // The second attempt expires at a phase that would let a first one retry.
     FirstRootFixture fixture; fixture.second_fails = true;
+    fixture.during_second = [&] { fixture.fresh->phase.store(WindowsUiaPhase::security_current); fixture.fresh->note_timeout(WindowsUiaExpiry::caller_wait); };
     try { fixture.observe(); throw std::runtime_error("uia-native.first-root-missing-second-refusal"); }
     catch (const Failure& failure) {
       require(failure.code == L"no_ui_tree" && failure.message == L"second root refusal", "uia-native.first-root-keeps-second-refusal");
     }
-    require(fixture.opened == 1 && fixture.first.roots == 1 && fixture.second.roots == 1 && fixture.diagnostic != fixture.first_diagnostic,
-      "uia-native.first-root-second-failure-is-terminal");
+    require(fixture.opened == 1 && fixture.first.roots == 1 && fixture.second.roots == 1 && fixture.diagnostic == fixture.fresh &&
+      fixture.diagnostic->failure_phase(false) == WindowsUiaPhase::security_current, "uia-native.first-root-second-failure-is-terminal");
   });
   test([] {
     FirstRootFixture fixture; fixture.second_admits = false; fixture.second_fails = true;
