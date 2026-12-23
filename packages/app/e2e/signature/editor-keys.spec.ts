@@ -42,6 +42,8 @@ async function open(page: Page, signature: boolean) {
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
+const chatSearch = (page: Page) => page.getByPlaceholder("Search chat")
+
 for (const signature of [true, false]) {
   const look = `flag ${signature ? "on" : "off"}`
 
@@ -78,6 +80,8 @@ for (const signature of [true, false]) {
       await page.keyboard.press("Control+f")
       await expect(find).toBeVisible({ timeout: 500 })
     }).toPass({ timeout: 10_000 })
+    // One press opens one search: the file's, not the chat's beside it.
+    await expect(chatSearch(page)).toHaveCount(0)
     await page.keyboard.press("Escape")
     await expect(find).toHaveCount(0)
     await page.keyboard.press("Control+k")
@@ -86,6 +90,35 @@ for (const signature of [true, false]) {
     // Long enough for a Find that was asked for to have opened.
     await page.waitForTimeout(500)
     await expect(find).toHaveCount(0)
+    await expect(chatSearch(page)).toHaveCount(0)
     await expect(palette).toBeVisible()
   })
+
+  test(`${look}: the chat's search opens in a chat, and not behind a dialog`, async ({ page }) => {
+    await open(page, signature)
+    await page.keyboard.press("Control+k")
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await page.keyboard.press("Control+f")
+    await page.waitForTimeout(500)
+    await expect(chatSearch(page)).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await page.keyboard.press("Control+f")
+    await expect(chatSearch(page)).toBeFocused()
+  })
 }
+
+test("flag on: neither search opens behind Edit repository, a dialog of the sidebar's own", async ({ page }) => {
+  await open(page, true)
+  const row = page.locator('[data-vxs-part="tree-project"]').first()
+  await row.locator('[data-component="vxs-tree-project"]').focus()
+  await row.locator("[aria-haspopup]").focus()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  await expect(dialog.getByLabel("Name")).toBeVisible()
+  await page.keyboard.press("Control+f")
+  await page.waitForTimeout(500)
+  await expect(chatSearch(page)).toHaveCount(0)
+  await expect(page.locator('[data-component="file-search"]')).toHaveCount(0)
+})

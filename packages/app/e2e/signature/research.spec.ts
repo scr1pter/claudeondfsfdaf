@@ -177,6 +177,22 @@ test.describe("the plan", () => {
     await expect.poll(() => sent).toEqual(reply("Look at refunds too"))
   })
 
+  test("a reply too long for the plan is kept whole, and the card says why it cannot go", async ({ page }) => {
+    const sent = await open(page, { phase: "plan" })
+    await plan(page).getByRole("button", { name: "Reply to the plan" }).click()
+    const field = plan(page).getByRole("textbox", { name: "Reply to the plan" })
+    await field.fill("a".repeat(2_001))
+    await expect(field).toHaveValue("a".repeat(2_001))
+    await expect(plan(page).getByRole("status")).toContainText("over 2,000 characters")
+    await expect(plan(page).getByRole("button", { name: "Send reply" })).toBeDisabled()
+    await field.press("Enter")
+    await expect(field).toHaveValue("a".repeat(2_001))
+    expect(sent).toEqual([])
+    await field.fill("a".repeat(2_000))
+    await field.press("Enter")
+    await expect.poll(() => sent).toEqual(reply("a".repeat(2_000)))
+  })
+
   test("a message typed in the box is the plan's reply", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await expect(plan(page)).toBeVisible()
