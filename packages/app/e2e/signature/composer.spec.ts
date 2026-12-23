@@ -308,8 +308,12 @@ test("flag on: a message sent from the code editor while an ask is open waits in
   await editor.fill("While you wait, check the labels too")
   await editor.press("Enter")
   await expect(editor).toHaveText("")
-  // The editor covers the page; the queue is under it, in the chat.
-  await expect(page.locator('[data-slot="text"]', { hasText: "While you wait, check the labels too" })).toBeAttached()
+  // The editor covers the chat, so the queue is drawn above its own box too.
+  const queue = codespace.getByRole("region", { name: "Follow-up queue" })
+  await expect(queue.locator('[data-slot="text"]')).toHaveText("While you wait, check the labels too")
+  await expect(queue.getByRole("button", { name: "Steer" })).toBeInViewport({ ratio: 1 })
+  await queue.getByRole("button", { name: "Remove from queue" }).click()
+  await expect(queue).toHaveCount(0)
 })
 
 test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {
