@@ -5,6 +5,8 @@
 // it stays out until a session can really move (build/features/commands.md 9, U43C). The actions
 // are the session's own (components/session/session-actions.ts), given the row's checkout through SDKProvider. Mounted
 // once the pointer or the focus first reaches the row.
+import { useParams } from "@solidjs/router"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import {
   VxsMenu,
   VxsMenuContent,
@@ -40,7 +42,11 @@ export function RowActions(props: Props) {
 
 function Actions(props: Props) {
   const ctx = useFrameContext()
-  const actions = useSessionActions()
+  const params = useParams<{ serverKey?: string }>()
+  // The row is of the server the app is connected to, whichever server's session is on screen.
+  const actions = useSessionActions({
+    serverKey: () => (params.serverKey ? base64Encode(props.tree.serverKey()) : undefined),
+  })
   onMount(() => props.tree.know(props.id))
   const archived = createMemo(() => props.tree.isArchived(props.id))
   const busy = () => props.tree.busy(props.id)

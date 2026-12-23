@@ -1,89 +1,19 @@
 // The Settings navigation (Settings-General 437-468, Settings-More 361-389): search, the grouped rows, and the foot
 // with the version. Its rows come from search-index.tsx and the page registry; which of them this account and this
-// computer have is decided here, by the same rules as today's Settings (settings-v2/dialog-settings-v2.tsx).
+// computer have is in facts.ts.
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
-import { createStore } from "solid-js/store"
-import { useEverywhereTab } from "@/components/settings-v2/everywhere"
-import { everywhereOffered } from "@/components/settings-v2/everywhere-model"
-import { remoteTab } from "@/components/settings-v2/remote-model"
-import { roadmapTab } from "@/components/settings-v2/roadmap-model"
 import { usePlatform } from "@/context/platform"
-import { opsTab } from "@/features/cloud/ops/ops-model"
-import { spendLimitsApi } from "@/features/economics/spend-limits-api"
-import { newestRead, onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
-import { settingsPages } from "../registry/load.glob"
 import { settingsCounts } from "./page-data"
-import { filterSettingsRows, settingsRail, settingsRow, settingsRows } from "./search-index"
-
-/**
- * Whether this account and this computer have a page: Roadmap vote, Remote, Production and Vector everywhere follow
- * the plan (vectordev.ai still decides every action), and four pages need the desktop app.
- */
-export function useSettingsAvailable() {
-  const platform = usePlatform()
-  const [plan, setPlan] = createStore({ roadmap: false, remote: false, production: false, everywhere: false })
-  const everywhere = useEverywhereTab(() => plan.everywhere)
-  const newestPlan = newestRead()
-
-  const readPlan = async (signedIn: boolean) => {
-    const account = platform.vectorAccount
-    const newest = newestPlan()
-    const local = await platform.remote?.status().catch(() => undefined)
-    const status = signedIn ? await account?.codium?.().catch(() => undefined) : undefined
-    if (!newest()) return
-    setPlan({
-      roadmap: Boolean(account?.roadmap) && roadmapTab(status),
-      remote: Boolean(platform.remote) && remoteTab(status, local),
-      production: Boolean(platform.ops) && opsTab(status),
-      everywhere: Boolean(platform.remote) && everywhereOffered(status),
-    })
-  }
-
-  onMount(() => {
-    const account = platform.vectorAccount
-    const [person, setPerson] = createSignal<{ email?: string; authenticated: boolean }>({ authenticated: false })
-    // Signing in, out or as someone else reads the plan again.
-    const follow = (next: { email?: string; authenticated: boolean }) => {
-      const same = next.email === person().email && next.authenticated === person().authenticated
-      setPerson({ email: next.email, authenticated: next.authenticated })
-      if (!same) void readPlan(next.authenticated)
-    }
-    // Pairing or turning Remote on shows its row even before the plan is read again.
-    if (platform.remote)
-      onCleanup(
-        platform.remote.onChange((next) => {
-          if (remoteTab(undefined, next)) setPlan("remote", true)
-        }),
-      )
-    if (account) onCleanup(account.onChange(follow))
-    onCleanup(onCodiumChange(() => void readPlan(person().authenticated)))
-    void readPlan(false)
-    void account
-      ?.status()
-      .then(follow)
-      .catch(() => undefined)
-  })
-
-  return (page: string) => {
-    const sample = signatureSample().settings?.pages?.[page]
-    if (sample !== undefined) return sample
-    if (page === "everywhere") return everywhere()
-    if (page === "roadmap" || page === "remote" || page === "production") return plan[page]
-    if (page === "spend") return !!spendLimitsApi()
-    if (page === "account") return !!platform.vectorAccount
-    if (page === "hands") return !!platform.computer
-    return true
-  }
-}
+import { shownSettingsPages, shownSettingsRows } from "./rows"
+import { filterSettingsRows, settingsRail, settingsRow } from "./search-index"
 
 export function SettingsNav(props: { page: string; onPick: (page: string) => void }) {
   const ctx = useFrameContext()
   const platform = usePlatform()
-  const available = useSettingsAvailable()
   const [query, setQuery] = createSignal("")
   const sample = () => signatureSample().settings
   const version = () => sample()?.version ?? platform.version
@@ -104,15 +34,9 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
     onCleanup(() => observer.disconnect())
   })
 
-  const groups = createMemo(() =>
-    filterSettingsRows(
-      // A page nobody has built yet has a row in development builds only.
-      settingsRows(settingsPages.list(), { shown: available, unbuilt: import.meta.env.DEV }),
-      settingsPages.list(),
-      query(),
-      ctx.t,
-    ),
-  )
+  const pages = createMemo(() => shownSettingsPages(ctx))
+  const rows = createMemo(() => shownSettingsRows(ctx))
+  const groups = createMemo(() => filterSettingsRows(rows(), pages(), query(), ctx.t))
   const clear = () => {
     setQuery("")
     input?.focus()
@@ -213,7 +137,7 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
                       data-settings-page={row.id}
                       title={rail() ? ctx.t(row.label) : undefined}
                       glyph={row.glyph}
-                      selected={settingsRow(props.page) === row.id}
+                      selected={settingsRow(props.page, rows()) === row.id}
                       meta={counts.get(row.id)?.() || sample()?.counts?.[row.id] || undefined}
                       onClick={() => props.onPick(row.id)}
                     >

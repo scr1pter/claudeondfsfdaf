@@ -49,6 +49,16 @@ const local = (options: Record<string, unknown> = {}, actions: StatePatch["actio
 })
 const step = (value: string) => data("github", { github: value })
 
+/** Remote and Production read fake desktop bridges and a fake plan (U40A). */
+const remote = (page: string, extra: Record<string, unknown> = {}): StatePatch => ({
+  scenario: "settings-remote",
+  scenarioOptions: { ...settingsPage(page).scenarioOptions, ...extra },
+})
+
+/** Servers, Repository trust and Spend limits read fake servers, trust answers and a spend ledger (U40B). */
+const u40b = (page: string): StatePatch => ({ ...settingsPage(page), scenario: "settings-servers" })
+const env = u40b("servers")
+
 const at = (month: number, day: number) => Date.UTC(2026, month - 1, day, 12)
 // The roadmap board's ballot, last quarter's totals and an Ultra account that has not nominated yet.
 const roadmap = {
@@ -112,6 +122,11 @@ const states: BoardStates = {
       local: local(),
       github,
       playbooks,
+      remote: remote("remote"),
+      production: remote("production"),
+      env,
+      trust: u40b("trust"),
+      spend: u40b("spend"),
       // U41. The overrides stand for what the board lists as unassigned or re-keyed by the person.
       keys: {
         ...settingsPage("shortcuts"),
@@ -199,6 +214,21 @@ const states: BoardStates = {
         { do: "wait", selector: `.vxs-local-log [data-decision]` },
         { do: "click", selector: `.vxs-local-log h2` },
       ]),
+      "add-server": {
+        ...env,
+        actions: [
+          { do: "click", selector: `[data-vxs-settings="content"] button:has-text("Add server")` },
+          { do: "wait", selector: `[data-vxs="dialog"]` },
+        ],
+      },
+      "edit-server": {
+        ...env,
+        actions: [
+          { do: "click", selector: `button[aria-label="Options for build-box"]` },
+          { do: "click", selector: `[data-vxs="menu-item"]:has-text("Edit")` },
+          { do: "wait", selector: `[data-vxs="dialog"]` },
+        ],
+      },
       "github-run": {
         ...github,
         actions: [
@@ -220,6 +250,22 @@ const states: BoardStates = {
           { do: "type", selector: `[data-vxs-playbooks] input[id$="max_agents"]`, text: "100" },
           { do: "click", selector: `[data-vxs-playbooks] button:has-text("Save workflow limits")` },
           { do: "wait", selector: `[data-vxs="dialog"]` },
+        ],
+      },
+      pair: {
+        ...remote("remote", { scans: true }),
+        actions: [
+          { do: "click", selector: `[data-vxs-settings="content"] button:has-text("Pair a phone")` },
+          { do: "wait", selector: `[data-vxs="dialog"]:has-text("482 913")` },
+        ],
+        masks: [
+          {
+            x: 537,
+            y: 295,
+            width: 148,
+            height: 148,
+            note: "pairing code: the board draws a made-up pattern, the app the real code",
+          },
         ],
       },
     },
