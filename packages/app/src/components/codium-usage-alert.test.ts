@@ -51,9 +51,9 @@ const off = { desktop: false, phone: false }
 /**
  * One app window: its alert state, a desktop `notify` that rejects (never throws) while `fails` says so, and the real
  * `sendPhoneAlert` over a fake phone sender, so `phone` holds what `platform.phoneAlerts.send` was handed. `quiet` is
- * the quiet hours `sendPhoneAlert` reads at each send.
+ * the quiet hours `sendPhoneAlert` reads at each send. With `signature` the window says it in the app too (`toasts`).
  */
-function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
+function app(fails: boolean[] = [], phoneFails: boolean[] = [], signature = false) {
   const phone: PhoneAlert[] = []
   const desktop: {
     title: string
@@ -62,7 +62,8 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
     options?: { force?: boolean }
     delivered: boolean
   }[] = []
-  const sent = { periods: new Set<string>(), phone: new Set<string>() }
+  const sent = { periods: new Set<string>(), phone: new Set<string>(), shown: new Set<string>() }
+  const toasts = { shown: 0 }
   const choices = { quiet: null as QuietHours | null }
   const platform = {
     notify: async (title: string, description?: string, href?: string, options?: { force?: boolean }) => {
@@ -83,6 +84,7 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
   return {
     phone,
     desktop,
+    toasts,
     choices,
     async read(
       next: ModelPlanStatus.Status | undefined,
@@ -105,6 +107,7 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
             alert,
             noon,
           ),
+        show: signature ? () => void toasts.shown++ : undefined,
       })
       // Lets a rejected notification's handler and the phone sender's plan read settle before the next status read,
       // whether or not the check hands back the notification's promise.
@@ -244,5 +247,27 @@ describe("the Codium 80% usage alert", () => {
     await phoneFirst.read(status(0.18), both)
     expect(phoneFirst.phone).toHaveLength(1)
     expect(phoneFirst.desktop).toHaveLength(0)
+  })
+
+  test("the Signature shell says it in the app once a period, with the same switch and threshold", async () => {
+    const card = app([true, true], [], true)
+    await card.read(status(0.21))
+    await card.read(status(0.19), off)
+    expect(card.toasts.shown).toBe(0)
+    // Beside this computer's notification, so not for someone who only has the phone alert on.
+    const phoneOnly = app([], [], true)
+    await phoneOnly.read(status(0.19), { desktop: false, phone: true })
+    expect(phoneOnly.toasts.shown).toBe(0)
+    // Said once, while the notification that failed is tried again.
+    await card.read(status(0.19))
+    await card.read(status(0.18))
+    await card.read(status(0.17))
+    expect(card.toasts.shown).toBe(1)
+    expect(card.desktop).toHaveLength(3)
+    // The next billing period, and another account.
+    await card.read(status(0.1, { renewsAt: 1_802_600_000_000 }))
+    expect(card.toasts.shown).toBe(2)
+    await card.read(status(0.1), both, "account-b")
+    expect(card.toasts.shown).toBe(3)
   })
 })

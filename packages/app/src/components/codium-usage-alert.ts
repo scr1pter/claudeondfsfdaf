@@ -14,15 +14,19 @@ import { usageShare } from "./settings-v2/codium-usage-model"
  * alert went or is on its way, so that retry never repeats the phone alert (F28). Its key is added before the send, so
  * overlapping reads cannot send twice, and removed only when `sendPhoneAlert` held the alert back or the send failed,
  * so a later retry (while the desktop notification keeps failing) tries the phone again, as before.
+ *
+ * `show` says the same in the app, beside this computer's notification, for the Signature shell. Like the phone alert,
+ * a period is said once (`sent.shown`), whatever becomes of the notification.
  */
 export function sendUsageAlert(input: {
   status: ModelPlanStatus.Status | undefined
   identity: string | undefined
   desktop: boolean
   phone: boolean
-  sent: { periods: Set<string>; phone: Set<string> }
+  sent: { periods: Set<string>; phone: Set<string>; shown?: Set<string> }
   platform: Pick<Platform, "notify">
   sendPhone: (alert: PhoneAlert) => Promise<boolean>
+  show?: () => void
 }) {
   const status = input.status
   const share = usageShare(status?.plan?.left)
@@ -46,6 +50,10 @@ export function sendUsageAlert(input: {
     })
   }
   if (!input.desktop) return
+  if (input.show && !input.sent.shown?.has(key)) {
+    input.sent.shown?.add(key)
+    input.show()
+  }
   return input.platform
     .notify(
       "Vector Codium usage",
