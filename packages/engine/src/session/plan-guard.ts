@@ -3,6 +3,8 @@ export * as PlanGuard from "./plan-guard"
 import path from "path"
 import { Effect } from "effect"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
+import { UntrustedGitEnvironment } from "@vectordevai/core/untrusted-git-environment"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
@@ -21,7 +23,7 @@ import { SessionID } from "./schema"
 /** The built-in helpers a planning conversation may start. None of them can write, and their runs are held to it. */
 export const HELPERS: readonly string[] = ["explore", "review", "security"]
 /** A rule in a helper's session that keeps it read-only for good, whichever agent or mode continues it. */
-export const HELD: PermissionV1.Rule = { permission: "plan_mode", pattern: "*", action: "deny" }
+export const HELD: PermissionV1.Rule = { permission: PlanHold.PERMISSION, pattern: "*", action: "deny" }
 
 /** ctx.extra flag for a call made while planning: the task tool then holds the helper it starts (`HELD`). */
 export const EXTRA = "vector.planning"
@@ -86,9 +88,7 @@ const BROWSER = new Set([
 export type Kind = keyof typeof TOOLS
 
 /** Whether a session's own rules hold it read-only: a helper a planning conversation started. */
-export function held(rules: PermissionV1.Ruleset | undefined) {
-  return rules?.some((rule) => rule.permission === HELD.permission && rule.action === "deny") === true
-}
+export const held = PlanHold.held
 
 /** Whether a tool may be offered or run at all. */
 export function allows(kind: Kind, tool: string) {
@@ -133,6 +133,44 @@ export function rules(kind: Kind, input: PermissionV1.Ruleset): PermissionV1.Rul
     ...Permission.fromConfig({ browser_sensitive: "deny", computer_interact: "deny", computer_sensitive: "deny" }),
   ]
 }
+
+/**
+ * A command `shellRefusal` let through, as it has to run: without the programs the repository's Git settings name, which
+ * git would start on a read. Undefined when that cannot be done, and the command must not run then.
+ */
+export const hardened = Effect.fnUntraced(function* (input: { command: string; cwd: string; env: NodeJS.ProcessEnv }) {
+  const statements = split(input.command)
+  if (!statements) return undefined
+  const named = new Set(statements.map(({ words }) => words[0]))
+  const env = yield* Effect.promise(() =>
+    UntrustedGitEnvironment.make(
+      input.cwd,
+      ["git", "gh", "ls"].filter((name) => named.has(name)),
+      input.env,
+    ),
+  )
+  if (!env) return undefined
+  const chars = [...input.command.trim()]
+  const flags = new Map(
+    statements.flatMap(({ words, ends }) => (words[0] === "git" ? [[ends[1], FLAGS[words[1]]] as const] : [])),
+  )
+  return {
+    command: chars.map((char, index) => `${flags.get(index) ?? ""}${char}`).join("") + (flags.get(chars.length) ?? ""),
+    env,
+  }
+})
+
+// Put right after the subcommand. A submodule is a repository of its own, whose settings none of this reaches, so git
+// is told not to look for changes inside one.
+const FLAGS: Record<string, string> = {
+  status: " --ignore-submodules=dirty",
+  diff: " --no-ext-diff --no-textconv --ignore-submodules=dirty",
+  show: " --no-ext-diff --no-textconv",
+  log: " --no-ext-diff --no-textconv",
+}
+
+export const UNPREPARED =
+  "Vector could not switch off the programs this repository's Git settings can start, so the command was not run."
 
 /** Why a planning step may not make this call, or undefined when it may. */
 export const refusal = Effect.fnUntraced(function* (input: {
@@ -197,11 +235,11 @@ const READ_ONLY_SHELL =
 export function shellRefusal(args: Record<string, unknown>, instance: InstanceContext) {
   if (args.background) return "Planning does not run commands in the background. The command was not run."
   const statements = typeof args.command === "string" ? split(args.command) : undefined
-  if (!statements || statements.length === 0 || !statements.every(reads)) return READ_ONLY_SHELL
+  if (!statements || statements.length === 0 || !statements.every((item) => reads(item.words))) return READ_ONLY_SHELL
   const cwd = typeof args.workdir === "string" ? path.resolve(instance.directory, args.workdir) : instance.directory
   // A folder inside a project can pose as a Git repository whose settings run a program.
   if (
-    statements.some((words) => words[0] !== "ls" && words[0] !== "pwd") &&
+    statements.some(({ words }) => words[0] !== "ls" && words[0] !== "pwd") &&
     ![instance.directory, instance.worktree].includes(cwd)
   )
     return "Planning runs git and gh only in the project folder; name the path in the command instead. The command was not run."
@@ -217,17 +255,34 @@ function reads(words: readonly string[]) {
   return !words.slice(3).some((word) => /^(-[a-z]*w|--w)/i.test(word))
 }
 
+// Options that write a file, or start a program the repository's settings name (`hardened` cannot switch these off):
+// textconv and external diffs, signature checks, a diff inside a submodule, merge drivers, other repositories' refs.
+const REFUSED = [
+  "--output",
+  "--no-index",
+  "--ext-diff",
+  "--extcmd",
+  "--textconv",
+  "--submodule",
+  "--ignore-submodules",
+  "--show-signature",
+  "--remerge-diff",
+  "--diff-merges",
+  "--alternate-refs",
+]
+
 // Git takes any unambiguous beginning of a long option, so `--outp=f` writes a file too.
 function writes(word: string) {
   const name = word.split("=")[0]
   if (name === "--") return false
-  if (/^-o/.test(word) || name.startsWith("--output")) return true
-  return ["--output", "--no-index", "--ext-diff", "--extcmd"].some(
-    (option) => name.startsWith("--") && name.length > 3 && option.startsWith(name),
-  )
+  // %G in a format checks the signature.
+  if (/^-o/.test(word) || word.includes("%G")) return true
+  return name.startsWith("--") && REFUSED.some((option) => option.startsWith(name) || name.startsWith("--output"))
 }
 
-type Scan = { statements: string[][]; word?: string; quote?: string; failed?: true; joined?: true }
+/** A statement's words, and where each ends in the command. */
+type Statement = { words: string[]; ends: number[] }
+type Scan = { statements: Statement[]; word?: string; quote?: string; failed?: true; joined?: true }
 
 // Words of each statement with their quotes taken off, or undefined for anything but plain words joined by && or ;.
 function split(command: string) {
@@ -236,7 +291,8 @@ function split(command: string) {
   // Control characters, and the quotes and dashes PowerShell takes for the plain ones.
   if (/[\u0000-\u001f\u007f\u00a0\u2010-\u201f\u2028\u2029]/.test(command)) return undefined
   if (windows && /[$`\\<>(){}|^%]/.test(command)) return undefined
-  const end = [...command.trim().replace(/;$/, "")].reduce<Scan>(
+  const chars = [...command.trim().replace(/;$/, "")]
+  const end = chars.reduce<Scan>(
     (scan, char, index, all) => {
       if (scan.failed) return scan
       if (scan.joined) return { ...scan, joined: undefined }
@@ -247,31 +303,32 @@ function split(command: string) {
         return { ...scan, word: `${scan.word ?? ""}${char}` }
       }
       if (char === "'" || char === '"') return { ...scan, quote: char, word: scan.word ?? "" }
-      if (char === " ") return close(scan)
-      if (char === ";") return next(scan)
-      if (char === "&" && all[index + 1] === "&") return { ...next(scan), joined: true }
+      if (char === " ") return close(scan, index)
+      if (char === ";") return next(scan, index)
+      if (char === "&" && all[index + 1] === "&") return { ...next(scan, index), joined: true }
       if (/[$`\\<>(){}|&#!]/.test(char)) return { ...scan, failed: true }
       // A name a glob finds could be an option, such as a file called `--output=x`.
       if (/[*?[]/.test(char) && (scan.word === undefined || /^-|^$/.test(scan.word))) return { ...scan, failed: true }
       return { ...scan, word: `${scan.word ?? ""}${char}` }
     },
-    { statements: [[]] },
+    { statements: [{ words: [], ends: [] }] },
   )
   if (end.failed || end.quote) return undefined
-  const statements = close(end).statements
-  return statements.some((words) => words.length === 0) ? undefined : statements
+  const statements = close(end, chars.length).statements
+  return statements.some(({ words }) => words.length === 0) ? undefined : statements
 }
 
-function close(scan: Scan): Scan {
-  if (scan.word === undefined) return scan
+function close(scan: Scan, index: number): Scan {
+  const last = scan.statements.at(-1)
+  if (scan.word === undefined || !last) return scan
   return {
     ...scan,
     word: undefined,
-    statements: [...scan.statements.slice(0, -1), [...(scan.statements.at(-1) ?? []), scan.word]],
+    statements: [...scan.statements.slice(0, -1), { words: [...last.words, scan.word], ends: [...last.ends, index] }],
   }
 }
 
-function next(scan: Scan): Scan {
-  const closed = close(scan)
-  return { ...closed, statements: [...closed.statements, []] }
+function next(scan: Scan, index: number): Scan {
+  const closed = close(scan, index)
+  return { ...closed, statements: [...closed.statements, { words: [], ends: [] }] }
 }
