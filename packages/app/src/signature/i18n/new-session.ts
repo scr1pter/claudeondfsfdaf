@@ -2,9 +2,9 @@
 // message still needs before it can go out. Short, plain, sentence case.
 export const newSession = {
   "vxs.new.headline": "What should we build?",
-  "vxs.new.recents": "Recent projects",
+  "vxs.new.recents": "Recent repositories",
   "vxs.new.loading": "Loading the message box",
-  "vxs.new.need.project": "Choose a project to send",
+  "vxs.new.need.project": "Choose a repository to send",
   "vxs.new.need.connect": "Connect a model to send",
   "vxs.new.need.model": "Choose a model to send",
   "vxs.new.offline.title": "Vector runtime is offline",
@@ -34,12 +34,12 @@ export const newSession = {
   "vxs.new.setup.model.done.provider": "{{model}}, from {{provider}}.",
   "vxs.new.setup.model.pick.plan": "Your Codium {{plan}} plan is connected. Pick a model in the model picker.",
   "vxs.new.setup.model.pick.any": "Connected. Pick a model in the model picker.",
-  "vxs.new.setup.project.title": "Open a project",
+  "vxs.new.setup.project.title": "Open a repository",
   "vxs.new.setup.project.detail": "Choose a folder on {{host}} or clone one from GitHub.",
   "vxs.new.setup.project.mac": "this Mac",
   "vxs.new.setup.project.computer": "this computer",
   "vxs.new.setup.task.title": "Try a safe first task",
-  "vxs.new.setup.task.detail": "Vector reads the project and explains it without changing files.",
+  "vxs.new.setup.task.detail": "Vector reads the repository and explains it without changing files.",
   "vxs.new.setup.task.action": "Try it",
   "vxs.new.setup.task.prompt": "Look through this repository and explain how it is organised. Don’t change any files.",
 }

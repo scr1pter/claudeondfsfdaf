@@ -16,6 +16,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
+import { useTabs, type DraftTab } from "@/context/tabs"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
@@ -40,6 +41,7 @@ export default function NewSessionPage() {
   const language = useLanguage()
   const route = useSessionKey()
   const signature = useSignature()
+  const tabs = useTabs()
   const [searchParams, setSearchParams] = useSearchParams<{ draftId?: string; prompt?: string; send?: string }>()
   // The prompt to send once models load, when one arrives with send (a Fix
   // this deploy handoff, for example). `true` sends what the composer holds: a
@@ -61,7 +63,13 @@ export default function NewSessionPage() {
     onDone: () => inputRef?.focus(),
   })
 
-  const [store, setStore] = createStore<{ worktree?: string }>({})
+  // A draft can say where it starts, such as "create" for a new workspace of its repository (Signature).
+  const [store, setStore] = createStore<{ worktree?: string }>({
+    worktree: signature()
+      ? tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === searchParams.draftId)
+          ?.worktree
+      : undefined,
+  })
 
   const newSessionWorktree = createMemo(() => {
     if (store.worktree) return store.worktree
@@ -200,7 +208,12 @@ export default function NewSessionPage() {
           known={projectControls().available}
           ready={!!(prompt.ready() || promptReady())}
           worktree={newSessionWorktree()}
-          onWorktree={(value) => (value ? changeWorktree(value) : setStore("worktree", undefined))}
+          onWorktree={(value) => {
+            // What the draft asked for is answered: choosing another repository later does not bring it back.
+            if (searchParams.draftId) tabs.updateDraft(searchParams.draftId, { worktree: undefined })
+            if (value) return changeWorktree(value)
+            setStore("worktree", undefined)
+          }}
           root={projectRoot()}
           branch={selectedBranch()}
           ref={(el) => {

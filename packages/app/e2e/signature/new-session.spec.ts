@@ -55,7 +55,7 @@ const editor = (page: Page) => page.locator('[data-vxs-part="new-dock"] [data-co
 const chip = (page: Page, name: "project" | "branch" | "model" | "effort" | "host") =>
   page.locator(`[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="${name}"]`)
 const pills = (page: Page) => page.locator('[data-vxs-part="new-recents"] [data-component="vxs-new-pill"]')
-const picker = (page: Page) => page.getByRole("dialog", { name: "Choose a project" })
+const picker = (page: Page) => page.getByRole("dialog", { name: "Choose a repository" })
 // Which of the two toasts shows depends on the route the app was opened at.
 const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"]')
 const drafts = (page: Page) =>
@@ -180,7 +180,7 @@ test("a message written before there is a project waits in the picker and goes o
   page,
 }) => {
   const sent = await open(page, { home: true })
-  await expect(chip(page, "project")).toHaveText("Choose a project")
+  await expect(chip(page, "project")).toHaveText("Choose a repository")
   await expect(chip(page, "branch")).toHaveCount(0)
   await page.keyboard.type("Explain the release script")
   await page.keyboard.press("Enter")
@@ -248,7 +248,7 @@ test("the first run shows the card, and every button in it leads somewhere", asy
   await expect(card(page)).toBeVisible()
   await expect(card(page).getByText("0 of 3")).toBeVisible()
   await expect(page.locator('[data-vxs-part="new-recents"]')).toHaveCount(0)
-  await expect(chip(page, "project")).toHaveText("Choose a project")
+  await expect(chip(page, "project")).toHaveText("Choose a repository")
   await expect(chip(page, "model")).toHaveText("Choose a model")
   await expect(chip(page, "effort")).toHaveText("Balanced")
   await expect(step(page, 1)).toHaveAttribute("data-state", "now")
@@ -362,6 +362,30 @@ test("the branch menu switches the branch or starts in a new worktree", async ({
   await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
   await expect.poll(() => switched).toEqual(["scope-evidence"])
   await expect(toast(page).filter({ hasText: "scope-evidence" })).toBeVisible()
+})
+
+test("a draft that asks for a new worktree starts with it chosen", async ({ page }) => {
+  const draft = { type: "draft", draftID: "from-the-tree", server: "http://127.0.0.1:4096", directory: `${HOME}/vector` }
+  await open(
+    page,
+    {},
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: { "vector.window.browser.dat:tabs": JSON.stringify([{ ...draft, worktree: "create" }]) },
+    },
+  )
+  await chip(page, "branch").click()
+  const place = page.getByRole("menu").getByRole("menuitemradio", { name: "New worktree…" })
+  await expect(place).toHaveAttribute("aria-checked", "true")
+  await page.getByRole("menu").getByRole("menuitemradio", { name: "Local checkout" }).click()
+  await chip(page, "branch").click()
+  await expect(place).toHaveAttribute("aria-checked", "false")
+  await page.keyboard.press("Escape")
+  // That answer holds when the repository changes.
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "branch")).toHaveText("codium")
+  await chip(page, "branch").click()
+  await expect(place).toHaveAttribute("aria-checked", "false")
 })
 
 test("the terminal opens under the screen from the header and from the keyboard", async ({ page }) => {

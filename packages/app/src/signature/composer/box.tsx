@@ -47,7 +47,7 @@ export function SignatureComposerBox(props: {
   dictation?: { onStop: () => void }
   /** The turn is running with helpers live: the menu that chooses what Stop stops. */
   stop?: { helpers: number; onStop: (scope: StopScope) => void }
-  /** `tip` replaces the hover line while the message still needs something: "Choose a project to send". */
+  /** `tip` replaces the hover line while the message still needs something: "Choose a repository to send". */
   send: { kind: SendKind; disabled: boolean; tabIndex?: number; tip?: string }
 }) {
   const language = useLanguage()
