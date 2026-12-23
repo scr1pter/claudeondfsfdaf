@@ -50,6 +50,8 @@ export interface FakeComputer extends Computer.ComputerPlatform {
   emit(state: Computer.ComputerState): void
   /** Synthetic native status only; browser mouse/keyboard events never establish hardware calibration. */
   emitInputSetup(status: Computer.InputSetupStatus): void
+  /** What desktop main would say from now on, such as a helper that starts after all. */
+  setStatus(status: Partial<Status>): void
   /** Asks Vector's own window for a fix, as the banner's button or a notification does through desktop main. */
   requestSetup(request: Computer.SetupRequest): void
   /** A detached snapshot; callers cannot edit the recorded calls. Read methods are not logged. */
@@ -209,6 +211,7 @@ export function createFakeComputer(script: FakeComputerScript = {}): FakeCompute
       requests.add(listener)
       return () => void requests.delete(listener)
     },
+    setStatus: (next) => void Object.assign(status, next),
     requestSetup: (request) => {
       for (const listener of [...requests]) listener(request)
     },

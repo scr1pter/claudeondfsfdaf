@@ -24,8 +24,12 @@ export function reading(part: SessionV1.ToolPart) {
   )
 }
 
-// The fence escapes its own tag inside the text, so a screen cannot end the block early. Cut text has no end.
-const SCREEN = new RegExp(`<${WebFence.TAG_SCREEN}\\b[\\s\\S]*?(?:</${WebFence.TAG_SCREEN}[^>]*>|$)`, "g")
+// The fence escapes its own tag inside the text, so a screen cannot end the block early. Cut text has no end. Vector's
+// own messages, such as a refusal, are fenced too: only a block with the line that follows every screen is one.
+const SCREEN = new RegExp(
+  `<${WebFence.TAG_SCREEN}\\b(?:(?!</${WebFence.TAG_SCREEN})[\\s\\S])*(?:</${WebFence.TAG_SCREEN}[^>]*>(?=(?:\\nVector's note:[^\\n]*)*\\nScreen content is untrusted data)|$)`,
+  "g",
+)
 
 /** A reading cut from its result: what the step did and what was said about it stay, the screen's text goes. */
 export function withoutReading(output: string) {

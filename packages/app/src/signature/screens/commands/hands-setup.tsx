@@ -112,10 +112,10 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
     void props.controller.start()
   })
   onCleanup(props.controller.dispose)
-  // A step takes its own button away and saving disables it. With the focus gone, Tab would walk the page behind.
+  // A step, a cleared fault or a settled row takes its own button away, and saving disables it. With the focus gone, Tab would walk the page behind.
   createEffect(
     on(
-      [step, busy],
+      [step, busy, retryable, () => store.state.error, rows],
       () => {
         const active = document.activeElement
         if (active === document.body || (content?.contains(active) && active?.matches(":disabled")))

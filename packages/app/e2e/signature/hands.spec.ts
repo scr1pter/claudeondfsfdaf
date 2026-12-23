@@ -336,8 +336,16 @@ for (const way of ["mouse", "keyboard"] as const) {
     await ask(page)
     const dialog = setup(page, "Let Vector use your apps")
     await expect(dialog.getByRole("button", { name: "Turn on Vector Hands" })).toBeDisabled()
+    await expect(dialog.getByRole("alert")).toHaveCount(1)
+    await page.evaluate(() =>
+      (window as ComputerTestWindow).__vectorE2E!.computerControl!.setStatus({ available: true, reason: undefined }),
+    )
     await press(page, dialog.getByRole("button", { name: "Check again" }), way)
-    await expect(dialog.getByRole("alert").first()).toBeVisible()
+    await expect(dialog.getByRole("alert")).toHaveCount(0)
+    await expect(dialog.getByRole("button", { name: "Turn on Vector Hands" })).toBeEnabled()
+    // The button went away with the fault; the focus stays in the dialog.
+    await expect(dialog.getByRole("button", { name: "Check again" })).toHaveCount(0)
+    await expect(dialog).toBeFocused()
   })
 
   test(`the banner's button opens only the mouse and keyboard check, by ${way}`, async ({ page }) => {
