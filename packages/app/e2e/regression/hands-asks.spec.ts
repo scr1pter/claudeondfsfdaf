@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"

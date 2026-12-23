@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { setup } from "../utils/multiagent"
 
 test("owner Settings installs only the selected release and starts no workflow", async ({ page }) => {

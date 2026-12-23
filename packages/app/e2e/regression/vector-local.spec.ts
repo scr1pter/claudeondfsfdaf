@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Page, type Route } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
