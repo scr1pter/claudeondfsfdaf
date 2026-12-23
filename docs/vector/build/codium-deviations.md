@@ -4588,8 +4588,10 @@ now stand.
   - Reading: the settle is a timing bound, not a signal. If auto-accept's answer lands more than 3 s after the ask
     (the desktop `isPhoneTurn` IPC round trip, the reply itself, or timer throttling in a hidden Electron window), the
     phone still gets "A helper needs you" for a request nobody needed. That is a spurious alert, never a missing hold.
-    Closing it needs a shared signal (the permission provider marking a `permission` wait whose `requestID` it is
-    answering); none exists, and adding one touches `permission.tsx`, so it is left open here.
+    Closed later: `permission.tsx` shares each request it starts deciding on through `auto-answers.ts`, before the
+    `isPhoneTurn` IPC, and settles it once its answer is sent. `helperPhoneAlert` carries the wait's `requestID`, and
+    after the settle `createHelperPhoneAlerts` waits for that decision and sends nothing for a request auto-accept
+    answered (`helper-phone-alert.test.ts`, "a request auto-accept answers after the settle sends nothing").
 - **B09a-2. Confirmed: a helper a phone's turn started lost the person-only hold once the phone's turn ended.**
   - Cause: `createRemoteTurns().observe` (`remote-routes.ts:93-102` at `dfef44e3`) cleared a mark only when that
     session was idle, and only the phone's session was marked. Background subagents are on by default
@@ -4613,7 +4615,11 @@ now stand.
   - Recorded, not changed:
     - A `session.created` the desktop misses while its engine stream is down (`remote-link.ts:345-375` reopens after
       `retryMs * 5`) leaves that helper unmarked, so its later requests fail open once the root is idle. The root's mark
-      still covers it while the root's turn runs.
+      still covers it while the root's turn runs. Closed later: a mark keeps the request's directory, and on
+      `server.connected` `createRemoteTurns` reads `/session/:id/children` for every held session and holds each child
+      created since the hold began, or whose record runs again since then, as the missed events would have
+      (`remote-routes-combined.test.ts`, "a helper started while the engine's event stream was down is held once the
+      stream is back").
     - Internal child sessions are held too, for their own run. Neither alert path surfaces their asks (both skip
       internal sessions), but S6 makes no exception for them, the lineage check already held them for the root's turn,
       and the change only holds more. The lead may prefer to skip inheritance for `info.internal` children.

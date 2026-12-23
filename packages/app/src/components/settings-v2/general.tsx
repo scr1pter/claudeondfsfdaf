@@ -38,6 +38,69 @@ const TerminalCard: Component = () => {
   )
 }
 
+// Its own component so only the Accessibility page asks the desktop for this setting. Off by default (windows.ts).
+const PinchZoomRow: Component = () => {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const [enabled, { mutate }] = createResource(
+    () => Promise.resolve(platform.getPinchZoomEnabled?.() ?? false).catch(() => false),
+    { initialValue: false },
+  )
+  return (
+    <ToggleRow
+      title={language.t("settings.general.row.pinchZoom.title")}
+      description={language.t("settings.general.row.pinchZoom.description")}
+      checked={enabled.latest}
+      onChange={(checked) => {
+        mutate(checked)
+        void Promise.resolve(platform.setPinchZoomEnabled?.(checked)).catch(() => mutate(!checked))
+      }}
+    />
+  )
+}
+
+// Its own component so only the desktop's General page asks main for the stored choice (background-mode.ts). Main
+// answers nothing when its tray could not start: every choice then describes a tray that is not there, and none of
+// them changes what happens when the last window closes.
+const BackgroundModeCard: Component<{ announce: (message: string) => void }> = (props) => {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const [mode, { mutate }] = createResource(() =>
+    Promise.resolve(platform.getBackgroundMode?.()).catch(() => "auto" as const),
+  )
+  return (
+    <Show when={mode.latest}>
+      {(current) => (
+        <Card
+          icon="window-cursor"
+          title={language.t("settings.general.background.title")}
+          description={language.t("settings.general.background.description")}
+        >
+          <SelectRow
+            title={language.t("settings.general.background.row.title")}
+            description={language.t(`settings.general.background.${current()}.description`)}
+            options={[
+              { value: "auto", label: language.t("settings.general.background.option.auto") },
+              { value: "always", label: language.t("settings.general.background.option.always") },
+              { value: "never", label: language.t("settings.general.background.option.never") },
+            ]}
+            value={current()}
+            onChange={(value) => {
+              const previous = current()
+              const next = value === "always" || value === "never" ? value : "auto"
+              mutate(next)
+              void Promise.resolve(platform.setBackgroundMode?.(next)).catch(() => {
+                mutate(previous)
+                props.announce(language.t("settings.general.background.saveFailed"))
+              })
+            }}
+          />
+        </Card>
+      )}
+    </Show>
+  )
+}
+
 export const SettingsGeneralV2: Component<{
   sessionID?: string
   section?: SettingsSection
@@ -222,6 +285,9 @@ export const SettingsGeneralV2: Component<{
           </Show>
         </Card>
         <TerminalCard />
+        <Show when={platform.platform === "desktop" && platform.getBackgroundMode && platform.setBackgroundMode}>
+          <BackgroundModeCard announce={announce} />
+        </Show>
       </div>
     </Page>
   )
@@ -243,6 +309,9 @@ export const SettingsGeneralV2: Component<{
             format={(value) => `${Math.round(value * 100)}%`}
             onInput={settings.accessibility.setUIScale}
           />
+          <Show when={platform.platform === "desktop" && platform.getPinchZoomEnabled && platform.setPinchZoomEnabled}>
+            <PinchZoomRow />
+          </Show>
           <ToggleRow
             title="High contrast mode"
             checked={settings.accessibility.highContrast()}

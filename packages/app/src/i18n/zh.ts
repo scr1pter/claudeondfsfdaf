@@ -18,6 +18,9 @@ export const dict = {
   "command.category.permissions": "权限",
   "command.category.workspace": "工作区",
   "command.category.settings": "设置",
+  "command.category.app": "应用",
+  "command.window.new": "新建窗口",
+  "command.app.restart": "重启 Vector",
 
   "theme.scheme.system": "系统",
   "theme.scheme.light": "浅色",
@@ -38,6 +41,7 @@ export const dict = {
   "command.session.previous.unseen": "上一个未读会话",
   "command.session.next.unseen": "下一个未读会话",
   "command.session.archive": "归档会话",
+  "command.session.unarchive": "取消归档会话",
 
   "command.palette": "命令面板",
 
@@ -94,6 +98,7 @@ export const dict = {
 
   "command.session.undo": "撤销",
   "command.session.undo.description": "撤销上一条消息",
+  "session.undo.messagesOnly": "撤销仅恢复消息：撤销文件更改需要 git 文件夹",
   "command.session.redo": "重做",
   "command.session.redo.description": "重做上一条撤销的消息",
   "command.session.compact": "精简会话",
@@ -211,6 +216,11 @@ export const dict = {
     "只要你的配置文件中有 provider.{{id}}，{{provider}} 就会保留在列表中。",
   "provider.disconnect.toast.configured.envDescription":
     "只要你的配置文件中有 provider.{{id}}，或设置了它读取的某个环境变量（例如 {{env}}），{{provider}} 就会保留在列表中。",
+  "provider.disconnect.toast.computer.title": "{{provider}} 是在这台电脑上设置的",
+  "provider.disconnect.toast.computer.description":
+    "只要 Vector 在这台电脑上找到它的凭据，{{provider}} 就会保留在列表中。",
+  "provider.disconnect.toast.computer.envDescription":
+    "只要 Vector 在这台电脑上找到它的凭据（例如它读取的环境变量：{{env}}），{{provider}} 就会保留在列表中。",
 
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",
@@ -315,6 +325,16 @@ export const dict = {
   "mcp.status.failed": "失败",
   "mcp.status.needs_auth": "需要授权",
   "mcp.auth.clickToAuthenticate": "点击进行授权",
+  "mcp.signIn.title": "登录 {{name}}",
+  "mcp.signIn.steps":
+    "Vector 已在你的浏览器中打开登录页面。批准后，浏览器会跳转到一个无法加载的页面，因为 Vector 的引擎运行在另一台计算机上。请从地址栏复制该页面的完整地址并粘贴到这里。",
+  "mcp.signIn.field": "未能加载的页面地址",
+  "mcp.signIn.openAgain": "重新打开登录页面",
+  "mcp.signIn.finish": "完成登录",
+  "mcp.signIn.problem.invalid": "这不是网址。请粘贴浏览器地址栏中的完整地址。",
+  "mcp.signIn.problem.declined": "登录未获批准。请重新打开登录页面再试一次。",
+  "mcp.signIn.problem.missing": "此地址中没有登录代码。请粘贴批准后浏览器跳转到的页面地址。",
+  "mcp.signIn.problem.state": "此地址来自另一次登录。请重新打开登录页面并粘贴最新的地址。",
   "mcp.status.disabled": "已禁用",
 
   "dialog.fork.empty": "没有可用于分叉的消息",
@@ -645,11 +665,22 @@ export const dict = {
   "settings.general.row.shellToolPartsExpanded.description": "默认在时间线中展开 shell 工具部分",
   "settings.general.row.editToolPartsExpanded.title": "展开编辑工具部分",
   "settings.general.row.editToolPartsExpanded.description": "默认在时间线中展开 edit、write 和 patch 工具部分",
-  "settings.general.row.wayland.title": "使用原生 Wayland",
-  "settings.general.row.wayland.description": "在 Wayland 上禁用 X11 回退。需要重启。",
-  "settings.general.row.wayland.tooltip": "在混合刷新率显示器的 Linux 系统上，原生 Wayland 可能更稳定。",
+  "settings.general.row.pinchZoom.title": "双指缩放",
+  "settings.general.row.pinchZoom.description": "允许使用触控板双指捏合和 Ctrl + 滚动进行缩放",
   "settings.general.row.releaseNotes.title": "发行说明",
   "settings.general.row.releaseNotes.description": "更新后显示“新功能”弹窗",
+  "settings.general.background.title": "后台",
+  "settings.general.background.description": "关闭最后一个窗口时 Vector 的行为。",
+  "settings.general.background.row.title": "在后台继续运行",
+  "settings.general.background.option.auto": "自动",
+  "settings.general.background.option.always": "始终保持运行",
+  "settings.general.background.option.never": "从不",
+  "settings.general.background.auto.description":
+    "只要有已设定的计划任务或正在进行的运行，Vector 就会在托盘中继续运行，之后退出。在 macOS 上，它会像其他 Mac 应用一样保持打开。",
+  "settings.general.background.always.description": "关闭最后一个窗口后，Vector 会在托盘中继续运行。请从托盘退出。",
+  "settings.general.background.never.description":
+    "即使设有计划任务，关闭最后一个窗口时 Vector 也会退出。计划任务只在 Vector 打开时运行。正在进行的运行会先完成。",
+  "settings.general.background.saveFailed": "无法保存后台设置。",
 
   "settings.updates.row.startup.title": "启动时检查更新",
   "settings.updates.row.startup.description": "在 Vector 启动时自动检查更新",
@@ -719,6 +750,13 @@ export const dict = {
   "settings.general.sounds.permissions.description": "当需要权限时播放声音",
   "settings.general.sounds.errors.title": "错误",
   "settings.general.sounds.errors.description": "发生错误时播放声音",
+  "settings.notifications.advanced.title": "高级",
+  "settings.notifications.advanced.description": "选择哪些提醒会通知你，以及每种提醒播放的声音。",
+  "settings.notifications.advanced.permissions.title": "权限通知",
+  "settings.notifications.advanced.sound.agent": "智能体声音",
+  "settings.notifications.advanced.sound.permissions": "权限声音",
+  "settings.notifications.advanced.sound.errors": "错误声音",
+  "settings.notifications.advanced.soundsOff": "音效已关闭，因此不会有提醒播放声音。打开后可为每种提醒选择声音。",
 
   "settings.shortcuts.title": "键盘快捷键",
   "settings.shortcuts.reset.button": "重置为默认值",
@@ -763,6 +801,17 @@ export const dict = {
   "settings.permissions.description": "控制服务器默认可以使用哪些工具。",
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新权限失败",
+  "settings.permissions.page.description":
+    "此文件夹中 {{agent}} 智能体的每个工具规则，来自你的设置和 Vector 的默认值。要更改规则，请编辑设置文件中的 permission。",
+  "settings.permissions.approved.title": "始终允许",
+  "settings.permissions.approved.description":
+    "你在此文件夹中回答“始终允许”的项目。在你退出 Vector 之前它们一直被允许。移除某项后会再次询问。",
+  "settings.permissions.approved.empty": "此文件夹中还没有始终允许的项目。",
+  "settings.permissions.approved.remove": "移除",
+  "settings.permissions.approved.removeFailed": "无法移除，请重试。",
+  "settings.permissions.noFolder": "打开一个仓库以查看其权限。",
+  "settings.permissions.loadFailed": "无法读取此文件夹的权限。",
+  "settings.permissions.rules.specific": "例外：",
   "settings.permissions.action.allow": "允许",
   "settings.permissions.action.ask": "询问",
   "settings.permissions.action.deny": "拒绝",
@@ -867,6 +916,7 @@ export const dict = {
 
   "app.server.unreachable": "无法连接到 {{server}}",
   "app.server.retrying": "正在自动重试...",
+  "app.engine.stopped": "Vector 引擎已停止。",
   "app.server.otherServers": "其他服务器",
   "dialog.server.add.usernamePlaceholder": "用户名",
   "dialog.server.add.passwordPlaceholder": "密码",
