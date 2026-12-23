@@ -42,6 +42,8 @@ type Run = {
   seenHandsAsks: Set<string>
   revision: number
   inputAlive?: boolean
+  /** Steps that wait for the first detection answer of this native session. */
+  detecting: Set<() => void>
   lastInput: number
   lastHeard: number
   watchdog?: unknown
@@ -71,6 +73,8 @@ export const FOREGROUND_FEATURES: Record<"macos" | "windows", readonly Computer.
   macos: ["userInput.detect", "stop.esc"],
   windows: ["userInput.detect"],
 }
+/** How long a new foreground session may take to prove detection. A Mac helper needs up to about half a second. */
+const DETECTION_MS = 1_500
 const LEASE_MS = 10_000
 const WAIT_MS = 60_000
 const RETRY_MS = 10_000
@@ -329,6 +333,13 @@ export function createComputerSession(input: {
     return state.run!
   }
 
+  /** Every change of authority ends a wait for detection at once. */
+  function advance(run: Run) {
+    run.revision++
+    for (const wake of run.detecting) wake()
+    return run.revision
+  }
+
   function check(run: Run, revision = run.revision) {
     if (state.run !== run) throw new ComputerError("stopped", "This computer lease has ended.")
     if (run.revision !== revision || state.current.phase !== "working")
@@ -426,7 +437,7 @@ export function createComputerSession(input: {
   function detach(run: Run) {
     if (state.run !== run) return
     state.run = undefined
-    run.revision++
+    advance(run)
     state.epoch++
     clearRunTimers(run)
     input.helper.setRunActive(false)
@@ -527,6 +538,7 @@ export function createComputerSession(input: {
             preferenceMode: input.settings.get().prefs.mode,
             handsAsks: new Set(),
             seenHandsAsks: new Set(),
+            detecting: new Set(),
             revision: 0,
             lastInput: clock.now(),
             lastHeard: clock.now(),
@@ -695,6 +707,24 @@ export function createComputerSession(input: {
     show(run)
   }
 
+  /**
+   * The helper proves detection a moment after a foreground session begins. The session stays paused meanwhile, and
+   * beforeStep still refuses unless the answer was "alive". Outside the native queue, so Stop is never held up.
+   */
+  async function firstDetection(run: Run) {
+    if (state.current.mode !== "foreground" || run.inputAlive !== undefined || !declared(run)) return
+    const answer = Promise.withResolvers<void>()
+    run.detecting.add(answer.resolve)
+    const timer = clock.setTimeout(answer.resolve, DETECTION_MS)
+    await answer.promise
+    clock.clearTimeout(timer)
+    run.detecting.delete(answer.resolve)
+  }
+
+  function declared(run: Run) {
+    return FOREGROUND_FEATURES[run.hello.helper.platform].every((feature) => run.hello.features[feature] === true)
+  }
+
   async function beforeStep(value: SessionScope, metadata?: Computer.ComputerPartMetadata) {
     const run = requireRun(value)
     const revision = run.revision
@@ -738,6 +768,8 @@ export function createComputerSession(input: {
       if (state.run === run && run.revision === revision) void pause("helper")
       throw error instanceof ComputerError ? error : new ComputerError("paused", "The computer helper stopped.")
     }
+    await firstDetection(run)
+    check(run, revision)
     await serial(async () => {
       check(run, revision)
       try {
@@ -753,8 +785,7 @@ export function createComputerSession(input: {
       check(run, revision)
       if (
         state.current.mode === "foreground" &&
-        (FOREGROUND_FEATURES[run.hello.helper.platform].some((feature) => run.hello.features[feature] !== true) ||
-          run.inputAlive !== true)
+        (!declared(run) || run.inputAlive !== true)
       ) {
         void pause("detection")
         throw new ComputerError("paused", "Physical input detection is unavailable.")
@@ -780,7 +811,7 @@ export function createComputerSession(input: {
     const run = state.run
     if (!run) return Promise.resolve()
     if (state.current.phase === "paused" && state.current.pause === reason) return Promise.resolve()
-    run.revision++
+    advance(run)
     run.typing = undefined
     state.current = {
       ...state.current,
@@ -805,7 +836,7 @@ export function createComputerSession(input: {
     const run = state.run
     if (!run || state.current.phase !== "paused") return
     if (state.locked) throw new ComputerError("locked", "The computer is locked.")
-    const revision = ++run.revision
+    const revision = advance(run)
     if (state.needsResume || state.current.pause === "helper") {
       await recoverHelper()
       if (state.run !== run || run.revision !== revision)
@@ -900,7 +931,7 @@ export function createComputerSession(input: {
     const run = state.run
     if (!run) return
     const typing = state.current.phase === "waiting" && run.typing?.revision === run.revision ? run.typing : undefined
-    run.revision++
+    advance(run)
     if (typing) typing.revision = run.revision
     void halt()
     const inhibited = inhibit(run)
@@ -1039,7 +1070,7 @@ export function createComputerSession(input: {
       const owned = state.current.phase === "waiting" && run.typing?.revision === run.revision
       if (state.current.phase !== "working" && !owned) return
       const step = owned ? run.typing?.step : state.current.step
-      const revision = ++run.revision
+      const revision = advance(run)
       run.typing = { generation: revision, revision, step }
       state.current = {
         ...state.current,
@@ -1072,7 +1103,7 @@ export function createComputerSession(input: {
         return false
       const step = run.typing.step
       run.typing = undefined
-      run.revision++
+      advance(run)
       state.current = { ...state.current, phase: "working", step }
       show(run)
       await beforeStep(run.scope)
@@ -1094,7 +1125,7 @@ export function createComputerSession(input: {
       if (!run) return Promise.reject(new ComputerError("stopped", "This computer lease has ended."))
       if (state.current.phase === "paused")
         return Promise.reject(new ComputerError("paused", `Use Resume to continue ${Hands.NAME}.`))
-      run.revision++
+      advance(run)
       run.typing = undefined
       state.current = { ...state.current, phase, ask: ask ? structuredClone(ask) : undefined }
       show(run)
@@ -1124,7 +1155,7 @@ export function createComputerSession(input: {
         await pause("button")
         return
       }
-      run.revision++
+      advance(run)
       if (typing) typing.revision = run.revision
       void halt()
       void inhibit(run)
@@ -1285,6 +1316,7 @@ export function createComputerSession(input: {
       }
       if (event.event === "input_detection") {
         run.inputAlive = event.alive
+        for (const wake of run.detecting) wake()
         if (event.alive || state.current.mode !== "foreground") return
         void pause(
           event.reason === "secure_input"

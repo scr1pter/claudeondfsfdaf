@@ -398,10 +398,92 @@ describe("the visible helper-session barrier", () => {
     const fake = fixture()
     fake.state.autoDetect = false
     const scope = await fake.acquire()
-    const result = await fake.session.beforeStep(scope).catch((error) => error)
-    expect(result).toMatchObject({ code: "paused" })
+    const step = fake.session.beforeStep(scope).catch((error) => error)
+    await flush()
+    fake.time.advance(1_499)
+    await flush()
+    expect(fake.session.state().phase).toBe("working")
+    fake.time.advance(1)
+    expect(await step).toMatchObject({ code: "paused" })
     expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+    expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
   })
+
+  const foreground = {
+    start: async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      fake.state.autoDetect = false
+      return { fake, scope, step: fake.session.beforeStep(scope) as Promise<unknown> }
+    },
+    Resume: async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      await fake.session.pause("button")
+      fake.state.autoDetect = false
+      return { fake, scope, step: fake.session.resume() as Promise<unknown> }
+    },
+    "a hand-over from the background": async () => {
+      const fake = fixture({ prefs: { mode: "background" } })
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.state.autoDetect = false
+      fake.prefs.mode = "foreground"
+      return { fake, scope, step: fake.session.setMode("foreground") as Promise<unknown> }
+    },
+  }
+  for (const [name, begin] of Object.entries(foreground)) {
+    test(`${name} waits for the first detection answer and then goes on`, async () => {
+      const { fake, step } = await begin()
+      const before = fake.state.updates.length
+      const settled = step.then(() => "done", (error) => error)
+      await flush()
+      fake.time.advance(480)
+      await flush()
+      expect(fake.session.state().phase).toBe("working")
+      expect(fake.state.updates.slice(before).some((value) => value.paused === false)).toBe(false)
+      fake.session.helperEvent({ event: "input_detection", alive: true })
+      expect(await settled).toBe("done")
+      expect(fake.state.native).toMatchObject({ mode: "foreground", paused: false })
+    })
+
+    test(`${name} pauses at once when detection answers that it is not alive`, async () => {
+      const { fake, step } = await begin()
+      const before = fake.state.updates.length
+      const settled = step.catch((error) => error)
+      await flush()
+      fake.session.helperEvent({ event: "input_detection", alive: false, reason: "probe_missing" })
+      expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+      expect(await settled).toMatchObject({ code: "paused" })
+      // A late "alive" cannot revive a paused step: only Resume begins again.
+      fake.session.helperEvent({ event: "input_detection", alive: true })
+      await flush()
+      expect(fake.session.state().phase).toBe("paused")
+      expect(fake.state.updates.slice(before).some((value) => value.paused === false)).toBe(false)
+    })
+  }
+
+  const interruptions = {
+    Stop: [(fake: ReturnType<typeof fixture>) => void fake.session.stop(), "stopped"],
+    Esc: [(fake: ReturnType<typeof fixture>) => fake.session.helperEvent({ event: "stop", by: "esc" }), "stopped"],
+    takeover: [(fake: ReturnType<typeof fixture>) => void fake.session.pause("mouse"), "paused"],
+    lock: [(fake: ReturnType<typeof fixture>) => fake.session.powerEvent("lock-screen"), "paused"],
+    "a revoked app": [(fake: ReturnType<typeof fixture>) => void fake.session.updateGrants().catch(() => {}), "paused"],
+    "an ended session": [(fake: ReturnType<typeof fixture>) => fake.session.disconnect(), "stopped"],
+  } as const
+  for (const [name, [interrupt, code]] of Object.entries(interruptions))
+    test(`${name} ends the wait for detection at once, without input`, async () => {
+      const { fake, step } = await foreground.start()
+      const settled = step.catch((error) => error)
+      await flush()
+      expect(fake.state.begins).toHaveLength(1)
+      const at = fake.time.now()
+      interrupt(fake)
+      expect(await settled).toMatchObject({ code })
+      expect(fake.time.now()).toBe(at)
+      expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
+    })
 
   for (const missing of ["userInput.detect", "stop.esc"] as const)
     test(`a Mac helper that does not declare ${missing} never gets foreground input`, async () => {
