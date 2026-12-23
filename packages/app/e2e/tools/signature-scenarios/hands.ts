@@ -73,7 +73,8 @@ export function computerState(run: NonNullable<HandsOptions["run"]>): Computer.C
       actions: 9,
     },
     apps: [{ key: NOTES.key as never, name: NOTES.name }],
-    step: "Typing in “Codium bugs” in Notes",
+    // The board's words. Desktop main builds this line itself and never names a document: "Typing in Notes".
+    step: "Typing in Codium bugs · Notes",
     queue: [],
     escStops: run === "screen",
     stopChord: Hands.STOP_CHORD.darwin,
@@ -221,7 +222,7 @@ export function withHands(scenario: Scenario, options: HandsOptions = {}): Scena
         },
         parts: [
           text(
-            "prt_notes_plan",
+            "prt_notes_0",
             "msg_3003_assistant",
             "I’ll open Notes, make a note called “Codium bugs” and add the five bugs as a list.",
           ),

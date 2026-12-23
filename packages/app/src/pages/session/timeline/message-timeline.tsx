@@ -68,6 +68,8 @@ import { createTimelineProjection } from "./projection"
 import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
 import { TimelineDiffSummaryRow } from "./diff-summary-row"
 import { TurnErrorCard } from "./turn-error-card"
+import { handsLive } from "@/signature/screens/commands/hands-live"
+import { useComputerState } from "@/features/computer/use-computer-state"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
@@ -205,6 +207,7 @@ export function MessageTimeline(props: {
   const settings = useSettings()
   const language = useLanguage()
   const backgroundTasks = useBackgroundTasks()
+  const computerState = useComputerState()
   // Task parts render as Background tasks chips: one per phase, drawn at its
   // first task part, so the phase's other task parts render nothing. Running,
   // completed and errored calls alike; parts outside the model fall back.
@@ -728,14 +731,15 @@ export function MessageTimeline(props: {
         const message = item && messageByID().get(item.messageID)
         return item?.type === "text" && message ? { item, message } : undefined
       })
+      const busy = () =>
+        workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
       return (
         <ComputerRunCard
           parts={parts()}
           open={toolOpen[openKey()] === true}
           onOpenChange={(value) => setToolOpen(openKey(), value)}
-          busy={
-            workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
-          }
+          busy={busy()}
+          live={vxs() && busy() ? handsLive(computerState?.state(), sessionID(), language.t) : undefined}
           onSizeChange={onSizeChange}
           footer={
             <Show when={footer()}>
@@ -945,7 +949,11 @@ export function MessageTimeline(props: {
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <div
                 data-slot="session-turn-assistant-content"
-                aria-hidden={workingTurn(assistantPartRow().userMessageID)}
+                // Signature: what the computer does now, and its pictures, stay readable while the turn works.
+                aria-hidden={
+                  workingTurn(assistantPartRow().userMessageID) &&
+                  !(vxs() && assistantPartRow().group.type === "computer")
+                }
               >
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
@@ -958,10 +966,19 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={thinkingRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <TimelineThinkingRow
-                reasoningHeading={thinkingRow().reasoningHeading}
-                showReasoningSummaries={settings.general.showReasoningSummaries()}
-              />
+              {/* Signature: while the computer's own row at the turn's end says what is happening, this one says nothing. */}
+              <Show
+                when={
+                  !vxs() ||
+                  !lastAssistantGroupKey().get(thinkingRow().userMessageID)?.startsWith("computer:") ||
+                  !handsLive(computerState?.state(), sessionID(), language.t)
+                }
+              >
+                <TimelineThinkingRow
+                  reasoningHeading={thinkingRow().reasoningHeading}
+                  showReasoningSummaries={settings.general.showReasoningSummaries()}
+                />
+              </Show>
             </div>
           </TimelineRowFrame>
         )

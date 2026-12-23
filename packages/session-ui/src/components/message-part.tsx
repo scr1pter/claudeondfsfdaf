@@ -40,6 +40,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { type UiI18n, useI18n } from "@vectordevai/ui/context/i18n"
 import { BasicTool, GenericTool } from "./basic-tool"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { vxsDuration, vxsShellResult } from "../signature/copy"
 import { Orbit, ToolGlyph } from "../signature/tool-glyph"
 import { Accordion } from "@vectordevai/ui/accordion"
@@ -86,6 +87,7 @@ import { chipTitle, cites, decorateCitations, delivered, segments, type Knowledg
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Hands } from "@vectordevai/core/computer/hands"
 import { computerLabel } from "./computer-labels"
+import { computerMentions, mentionRanges } from "./computer-mentions"
 import { ComputerRunCard } from "./computer-tool"
 import { WorkflowPart, worktreeChip } from "./workflow-part"
 
@@ -1323,7 +1325,12 @@ export function UserMessageDisplay(props: {
         <>
           <div data-slot="user-message-body">
             <div data-slot="user-message-text">
-              <HighlightedText text={text()} references={inlineFiles()} agents={agents()} />
+              <HighlightedText
+                text={text()}
+                references={inlineFiles()}
+                agents={agents()}
+                mentions={vxs() ? computerMentions(props.parts) : undefined}
+              />
             </div>
           </div>
           <div data-slot="user-message-copy-wrapper">
@@ -1378,19 +1385,29 @@ export function UserMessageDisplay(props: {
   )
 }
 
-type HighlightSegment = { text: string; type?: "file" | "agent" }
+type HighlightSegment = { text: string; type?: "file" | "agent" | "computer" }
 
-function HighlightedText(props: { text: string; references: FilePart[]; agents: AgentPart[] }) {
+function HighlightedText(props: {
+  text: string
+  references: FilePart[]
+  agents: AgentPart[]
+  /** Signature: the visible text of each computer pill, in order, drawn as a pill where it stands. */
+  mentions?: string[]
+}) {
   const segments = createMemo(() => {
     const text = props.text
 
-    const allRefs: { start: number; end: number; type: "file" | "agent" }[] = [
+    const placed: { start: number; end: number; type: NonNullable<HighlightSegment["type"]> }[] = [
       ...props.references
         .filter((r) => r.source?.text?.start !== undefined && r.source?.text?.end !== undefined)
         .map((r) => ({ start: r.source!.text!.start, end: r.source!.text!.end, type: "file" as const })),
       ...props.agents
         .filter((a) => a.source?.start !== undefined && a.source?.end !== undefined)
         .map((a) => ({ start: a.source!.start, end: a.source!.end, type: "agent" as const })),
+    ]
+    const allRefs = [
+      ...placed,
+      ...mentionRanges(text, props.mentions ?? [], placed).map((range) => ({ ...range, type: "computer" as const })),
     ].sort((a, b) => a.start - b.start)
 
     const result: HighlightSegment[] = []
@@ -1414,7 +1431,26 @@ function HighlightedText(props: { text: string; references: FilePart[]; agents: 
     return result
   })
 
-  return <For each={segments()}>{(segment) => <span data-highlight={segment.type}>{segment.text}</span>}</For>
+  return (
+    <For each={segments()}>
+      {(segment, index) => (
+        <Show
+          when={segment.type === "computer"}
+          fallback={
+            <span data-highlight={segment.type}>
+              {/* The pill brings its own space. */}
+              {segments()[index() - 1]?.type === "computer" ? segment.text.replace(/^ /, "") : segment.text}
+            </span>
+          }
+        >
+          <span data-highlight="computer">
+            <VxsIcon name="hands" size={12} />
+            {segment.text.slice(1)}
+          </span>
+        </Show>
+      )}
+    </For>
+  )
 }
 
 export function Part(props: MessagePartProps) {

@@ -2,9 +2,9 @@
 // computer is always the fake one (features/computer/fake-platform.ts), which only records what it is asked.
 // Run: bunx playwright test e2e/signature/hands.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { calls } from "../utils/fake-computer"
+import { calls, pushState } from "../utils/fake-computer"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { NOTES_DRAFT, type HandsOptions } from "../tools/signature-scenarios/hands"
+import scenario, { computerState, NOTES_DRAFT, type HandsOptions } from "../tools/signature-scenarios/hands"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: HandsOptions = {}, seed: { on?: boolean } = {}) {
@@ -93,6 +93,56 @@ test("only Finish turns it on, and the message stays as it was", async ({ page }
   const made = await calls(page)
   expect(made.at(-1)).toMatchObject({ method: "setPrefs", prefs: { enabled: true } })
   expect(made.filter((call) => call.method === "command")).toEqual([])
+})
+
+const run = (page: Page) => page.locator('[data-component="computer-run"]')
+
+test("the chat shows what the computer does now, its last two pictures and, on a click, every step", async ({ page }) => {
+  await open(page, { status: "busy", run: "screen" })
+  const row = run(page).getByRole("button", { name: /^Vector Hands/ })
+  await expect(row).toHaveText(/Vector Hands\s*Typing in Codium bugs · Notes\s*9 actions/)
+  await expect(page.locator('[data-highlight="computer"]')).toHaveText("Hands")
+  await expect(page.locator('[data-slot="user-message-text"]').last()).toHaveText(`Hands${NOTES_DRAFT}`)
+  // The row says what happens; no second row says "Thinking" under it.
+  await expect(page.locator('[data-vxs-row="thinking"]')).toHaveCount(0)
+  const pictures = run(page).getByRole("button", { name: /^Step/ })
+  await expect(pictures).toHaveCount(2)
+  await expect(pictures.last()).toHaveAccessibleName("Step 2 · Typed text in Notes")
+  await pictures.last().click()
+  await expect(page.locator('[data-component="image-preview"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  await row.focus()
+  await page.keyboard.press("Enter")
+  await expect(row).toHaveAttribute("aria-expanded", "true")
+  await expect(run(page).getByRole("listitem")).toHaveCount(3)
+  // Looking at a run asks the computer for nothing.
+  expect(await calls(page)).toEqual([])
+})
+
+test("taking over, and another conversation's run, change the row's words", async ({ page }) => {
+  await open(page, { status: "busy", run: "screen" })
+  await expect(run(page)).toContainText("Typing in Codium bugs · Notes")
+  await pushState(page, computerState("paused"))
+  await expect(run(page)).toContainText("Paused · you have control")
+  // Once another conversation holds the computer, this row reads its own last step.
+  const other = computerState("screen")
+  await pushState(page, { ...other, holder: { ...other.holder!, sessionID: "ses_other" as never } })
+  await expect(run(page)).toContainText("Typed text in Notes")
+  await expect(run(page)).not.toContainText("Paused")
+})
+
+test("a stopped run says so and how long it took", async ({ page }) => {
+  await open(page, { run: "stopped" })
+  await expect(run(page).getByRole("button", { name: /^Vector Hands/ })).toHaveText(
+    /Vector Hands\s*Stopped by you\s*1m 48s/,
+  )
+})
+
+test("with the switch off, the chat keeps today's card", async ({ page }) => {
+  await open(page, { status: "busy", run: "screen" }, { on: false })
+  await expect(run(page).locator('[data-slot="computer-run-title"]')).toContainText("Vector Hands · Notes · 9 actions")
+  await expect(run(page).locator('[data-slot="computer-run-thumb"]')).toHaveCount(1)
+  await expect(page.locator('[data-highlight="computer"], [data-slot^="vxs-hands"]')).toHaveCount(0)
 })
 
 test("with the switch off, today's dialog opens", async ({ page }) => {

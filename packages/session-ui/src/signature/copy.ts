@@ -5,6 +5,8 @@
 export const vxsCopy = {
   shellPassed: "passed",
   shellFailed: "failed",
+  handsStopped: "Stopped by you",
+  handsStep: (step: number, label: string) => `Step ${step} · ${label}`,
 }
 
 /** "41s", "1m 12s": the elapsed or total time of a call. */

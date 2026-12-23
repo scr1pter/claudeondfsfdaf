@@ -54,7 +54,12 @@ const states: BoardStates = {
           { x: 350, y: 578, width: 20, height: 18, note: "the project's count in the tree (sidebar)" },
         ],
       },
-      running: { scenario: "hands", scenarioOptions: { status: "busy", run: "screen" } },
+      running: {
+        scenario: "hands",
+        scenarioOptions: { status: "busy", run: "screen" },
+        // The Tasks card (U19) is not opened yet, so the chat stands 160 further right than drawn.
+        actions: [{ do: "wait", selector: '[data-slot="vxs-hands-thumb"]' }],
+      },
     },
   },
 }

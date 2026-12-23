@@ -16,4 +16,5 @@ export const hands = {
   "vxs.commands.hands.try.examples": "Examples",
   "vxs.commands.hands.try.draft": "Finish turns on {{name}}. Your message stays as it is.",
   "vxs.commands.hands.try.chart": "@{{mention}} copy the Q3 chart into my {{app}} deck",
+  "vxs.commands.hands.paused": "Paused · you have control",
 }
