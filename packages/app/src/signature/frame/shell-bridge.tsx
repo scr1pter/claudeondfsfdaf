@@ -154,6 +154,11 @@ export type ShellBridge = {
   lastRepository: Accessor<string | undefined>
   /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
   sessionDirectory: Accessor<string | undefined>
+  /**
+   * `loading` or `failed` while the task is an agent workspace whose folder is not known: `sessionDirectory` is
+   * undefined then, and the repository must not stand in for it.
+   */
+  sessionDirectoryState: Accessor<"known" | "loading" | "failed">
   gettingStarted: { steps: Accessor<ProgressStep[]>; done: Accessor<number>; dismiss(): void }
   /** The openers. Each goes through its door (doors.ts): the new place or overlay when there is one, else today's. */
   open: {
@@ -274,6 +279,7 @@ const empty: ShellBridge = {
   taskOpen: () => false,
   lastRepository: () => undefined,
   sessionDirectory: () => undefined,
+  sessionDirectoryState: () => "known",
   gettingStarted: { steps: () => [], done: () => 0, dismiss: noop },
   open: {
     home: noop,

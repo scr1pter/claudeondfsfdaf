@@ -651,9 +651,12 @@ export default function NewLayout(props: ParentProps) {
   const agentTeamsApi = () =>
     (globalThis.window as unknown as { api?: { agentTeams?: AgentTeamsApi } })?.api?.agentTeams
 
+  // No repository means every repository to the list of agent groups.
+  const repositoryUnknown = () => onPlace() && !activeWorkspaceScope().sourcePath
   const refreshOpenTeams = async () => {
     const api = agentTeamsApi()
     if (!api) return
+    if (repositoryUnknown()) return void setOpenTeams([])
     setOpenTeams(await api.list({ sourcePath: activeWorkspaceScope().sourcePath }).catch(() => []))
   }
 
@@ -663,6 +666,7 @@ export default function NewLayout(props: ParentProps) {
   const refreshTeamConversations = async () => {
     const api = agentTeamsApi()
     if (!api) return
+    if (repositoryUnknown()) return void setTeamConversations([])
     const list = await api.list({ sourcePath: activeWorkspaceScope().sourcePath }).catch(() => [])
     setTeamConversations(list.map((team) => ({ teamId: team.id, teamName: team.name, messages: team.messages ?? [] })))
   }
@@ -1053,17 +1057,43 @@ export default function NewLayout(props: ParentProps) {
     if (!sessionID) return ""
     return serverSync().session.get(sessionID)?.directory ?? ""
   }
+  // What an address says about the task it belongs to (`project`, `parentSession`). A place has none of its own: it
+  // keeps the one of the agent, or the agent's workspace, that it covers.
+  const contextSearch = () =>
+    new URLSearchParams(
+      onPlace() ? (lastWorkspace()?.search ?? fullscreenReturnPath().split("?")[1] ?? "") : location.search,
+    )
+  // An isolated agent's own session, opened by a link without its scope (the Signature sidebar's rows): the desktop
+  // wrote the task and the repository it works for into the session. Over a place it is the session the place covers.
+  const routeAgentScope = () => {
+    if (!signature() || contextSearch().has("parentSession")) return
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(path)?.[1]))
+    const scope = sessionID ? serverSync().session.get(sessionID)?.metadata?.vector : undefined
+    if (!scope || typeof scope !== "object" || !("kind" in scope) || scope.kind !== "parallel-agent") return
+    if (!("sourcePath" in scope) || !("parentSessionId" in scope)) return
+    if (typeof scope.sourcePath !== "string" || typeof scope.parentSessionId !== "string") return
+    return { project: scope.sourcePath, parentSession: scope.parentSessionId }
+  }
+  // Its task may not be loaded yet, and the scope counts only once it is.
+  createEffect(() => {
+    const parent = routeAgentScope()?.parentSession
+    if (!parent || serverSync().session.get(parent)) return
+    void serverSync()
+      .session.lineage.resolve(parent)
+      .catch(() => undefined)
+  })
   const routeContextSessionID = () => {
-    const id = sessionIDFromRouteValue(new URLSearchParams(location.search).get("parentSession"))
+    const id = sessionIDFromRouteValue(contextSearch().get("parentSession") ?? routeAgentScope()?.parentSession)
     if (!id || !serverSync().session.get(id)) return ""
     return id
   }
   const routeContextProjectPath = () => {
-    const path = new URLSearchParams(location.search).get("project") ?? ""
+    const path = contextSearch().get("project") ?? routeAgentScope()?.project ?? ""
     const sessionID = routeContextSessionID()
     return validatedRouteProjectPath(
       path,
-      new URLSearchParams(location.search).has("parentSession"),
+      contextSearch().has("parentSession") || routeAgentScope() !== undefined,
       sessionID ? serverSync().session.get(sessionID)?.directory : undefined,
       layout.projects.list().map((project) => project.worktree),
     )
@@ -1082,10 +1112,47 @@ export default function NewLayout(props: ParentProps) {
     return place?.id === "agent-dashboard" && place.rest ? decodeRouteSegment(place.rest) : undefined
   }
   const parallelWorkspaceIDFromRoute = () => parallelWorkspaceIDFromPath(location.pathname) ?? agentPlaceID()
-  const activeDraftID = () =>
-    new URLSearchParams(location.search).get("draftId") ??
-    (onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : null) ??
-    undefined
+  // An agent workspace is not a return target, so a place remembers it here, with the address it had and what its record
+  // said: the list of workspaces can still be loading, fail or lose it while the place is open, and nothing may fall
+  // back to another folder then.
+  type CoveredWorkspace = { id: string; search: string; isolatedPath?: string; repository?: string; taskId?: string }
+  const [lastWorkspace, setLastWorkspace] = createSignal<CoveredWorkspace>()
+  // Where every workspace read so far lives, by id. It outlasts parallelRecords, which a new scope clears: a scope that
+  // was learned from a record must not be forgotten by the reload it starts, or the two would go on for ever.
+  type WorkspacePlace = Pick<ParallelWorkspaceRecord, "id" | "isolatedPath" | "sourcePath" | "parentSessionId">
+  const [workspacePlaces, setWorkspacePlaces] = createSignal<Record<string, WorkspacePlace>>({})
+  const rememberPlaces = (records: ParallelWorkspaceRecord[]) =>
+    setWorkspacePlaces((places) => ({
+      ...places,
+      ...Object.fromEntries(
+        records.map((record) => [
+          record.id,
+          {
+            id: record.id,
+            isolatedPath: record.isolatedPath,
+            sourcePath: record.sourcePath,
+            parentSessionId: record.parentSessionId,
+          },
+        ]),
+      ),
+    }))
+  const withRecord = (last: CoveredWorkspace): CoveredWorkspace => {
+    const record = parallelRecords().find((record) => record.id === last.id) ?? workspacePlaces()[last.id]
+    if (!record) return last
+    return { ...last, isolatedPath: record.isolatedPath, repository: record.sourcePath, taskId: record.parentSessionId }
+  }
+  createEffect(() => {
+    if (onPlace()) return
+    const id = parallelWorkspaceIDFromPath(location.pathname)
+    if (!id) return void setLastWorkspace(undefined)
+    const last = untrack(lastWorkspace)
+    setLastWorkspace(withRecord({ ...(last?.id === id ? last : {}), id, search: location.search }))
+  })
+  const coveredWorkspace = () => {
+    const last = onPlace() ? lastWorkspace() : undefined
+    return last && withRecord(last)
+  }
+  const activeDraftID = () => contextSearch().get("draftId") ?? undefined
   const activeDraftDirectory = () => {
     const draftID = activeDraftID()
     if (!draftID) return ""
@@ -1095,14 +1162,24 @@ export default function NewLayout(props: ParentProps) {
     return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draft.directory
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
-  const coveredSessionID = () =>
-    onPlace()
+  const returnSessionID = () =>
+    onPlace() && !coveredWorkspace()
       ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
       : undefined
-  const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
+  // The task a place covers. For an agent it is the session the agent works for, also before that session is loaded.
+  const coveredSessionID = () =>
+    onPlace()
+      ? sessionIDFromRouteValue(contextSearch().get("parentSession")) ||
+        coveredWorkspace()?.taskId ||
+        routeAgentScope()?.parentSession ||
+        returnSessionID()
+      : undefined
+  const coveredDirectory = () => (returnSessionID() && serverSync().session.get(returnSessionID()!)?.directory) || ""
   // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
   // recent one instead, because Settings binds and changes what it names. Undefined when it is not known.
   const taskRepository = () => {
+    const covered = coveredWorkspace()
+    if (covered) return covered.repository || routeContextProjectPath() || undefined
     const draftID = activeDraftID()
     const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
     const directory = [
@@ -1112,10 +1189,14 @@ export default function NewLayout(props: ParentProps) {
       routeSessionDirectory(),
       // Not its worktree: that can be "create", for one that is made with the first message.
       draft && draft.type === "draft" ? draft.directory : undefined,
+      // An agent's session runs in a folder apart; the session it works for runs in the repository.
+      serverSync().session.get(routeContextSessionID())?.directory,
       coveredDirectory(),
     ].find((path): path is string => isUsableProjectPath(path))
     if (!directory) return undefined
-    const record = parallelRecords().find((record) => record.isolatedPath === directory)
+    const record =
+      parallelRecords().find((record) => record.isolatedPath === directory) ??
+      Object.values(workspacePlaces()).find((place) => place.isolatedPath === directory)
     if (record) return record.sourcePath
     const project = layout.projects.list().find((project) => project.sandboxes?.includes(directory))
     if (project) return project.worktree
@@ -1123,8 +1204,14 @@ export default function NewLayout(props: ParentProps) {
   }
   const taskOpen = () =>
     Boolean(
-      activeTaskSessionID() || activeDraftID() || coveredSessionID() || parallelWorkspaceIDFromPath(location.pathname),
+      activeTaskSessionID() ||
+        activeDraftID() ||
+        coveredWorkspace() ||
+        coveredSessionID() ||
+        parallelWorkspaceIDFromPath(location.pathname),
     )
+  /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
+  const placeRepository = () => taskRepository() ?? (taskOpen() ? undefined : server.projects.last())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -1181,6 +1268,7 @@ export default function NewLayout(props: ParentProps) {
     const parentSessionId = lineage?.root.id ?? serverSync().session.get(requestedSessionID)?.id
     const candidates = [
       routeContextProjectPath(),
+      coveredWorkspace()?.repository,
       lineage?.root.directory,
       lineage?.session.directory,
       routeProjectPath(),
@@ -1253,7 +1341,12 @@ export default function NewLayout(props: ParentProps) {
   const activeTaskScope = (): TaskScope => {
     const routedWorkspace = routedWorkspaceScope()
     return {
-      projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
+      projectPath:
+        routeContextProjectPath() ||
+        routedWorkspace?.sourcePath ||
+        coveredWorkspace()?.repository ||
+        // Over a place the recent project is not the covered task's: none until that one is known.
+        (onPlace() && taskOpen() ? (taskRepository() ?? "") : activeProjectPath()),
       taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
@@ -1286,11 +1379,27 @@ export default function NewLayout(props: ParentProps) {
   )
   // The folder the open session or draft runs in. For an agent or parallel workspace it is not the source repository,
   // and the engine trusts it separately, so Settings, Repository trust checks it as well.
-  const activeSessionDirectory = () =>
-    routeSessionDirectory() ||
-    activeDraftDirectory() ||
-    parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.isolatedPath ||
-    undefined
+  const activeSessionDirectory = () => {
+    const covered = coveredWorkspace()
+    if (covered) return covered.isolatedPath
+    return (
+      routeSessionDirectory() ||
+      activeDraftDirectory() ||
+      parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.isolatedPath ||
+      undefined
+    )
+  }
+  /** The folder of the task that is open or covered. */
+  const taskDirectory = () => {
+    const covered = coveredWorkspace()
+    if (covered) return covered.isolatedPath
+    return activeSessionDirectory() || coveredDirectory() || undefined
+  }
+  const taskDirectoryState = () => {
+    const covered = coveredWorkspace()
+    if (!covered || covered.isolatedPath) return "known"
+    return workspacesRead() ? "failed" : "loading"
+  }
   useAskNotificationAlerts({
     directory: activeSessionDirectory,
     sessionID: currentSessionID,
@@ -1405,11 +1514,21 @@ export default function NewLayout(props: ParentProps) {
     if (surfaces.review.open()) return parallelSelectedID()
     return undefined
   })
+  let openAgentWorkspace = ""
   createEffect(() => {
     const record = activeAgentWorkspace()
-    if (!record) return
-    if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) return
-    // Over a place the sheet closes and the place stays. An agent's own page has nothing left to show.
+    if (!record) {
+      openAgentWorkspace = ""
+      return
+    }
+    if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) {
+      openAgentWorkspace = record.id
+      return
+    }
+    // Opened from the sidebar or Search after its work was merged, its conversation is there to read.
+    if ((routeAgentScope() || agentPlaceID()) && openAgentWorkspace !== record.id) return
+    openAgentWorkspace = ""
+    // Over a place the sheet closes and the place stays. An agent's own page closed with its work: the dashboard is next.
     if (onPlace()) {
       surfaces.review.hide()
       if (agentPlaceID()) navigate(placeHref("agent-dashboard"), { replace: true })
@@ -1994,7 +2113,8 @@ export default function NewLayout(props: ParentProps) {
   const loadBackgroundTasks = async (scope = activeTaskScope()) => {
     const api = backgroundTasksApi()
     if (!api) return
-    const projectPath = scope.projectPath || (await resolveActiveProjectPath())
+    // Over a place the task alone says which they are; the recent project is not its repository.
+    const projectPath = scope.projectPath || (onPlace() ? "" : await resolveActiveProjectPath())
     const records = await api
       .list({ projectPath: projectPath || undefined, taskId: scope.taskId })
       .catch(() => [] as BackgroundTaskRecord[])
@@ -2074,9 +2194,12 @@ export default function NewLayout(props: ParentProps) {
   })
   onCleanup(() => workspaceOutcomes.dispose())
 
+  // Whether the workspaces of the current task have been asked for and answered, or failed.
+  const [workspacesRead, setWorkspacesRead] = createSignal(false)
   const loadParallelWorkspaces = async (scope = activeWorkspaceScope()) => {
     const api = parallelApi()
     if (!api) {
+      setWorkspacesRead(true)
       setParallelError(PARALLEL_CONNECTION_MESSAGE)
       return
     }
@@ -2090,7 +2213,9 @@ export default function NewLayout(props: ParentProps) {
     const allRecords = [...records, ...workers].filter((record) => parallelRecordMatchesScope(record, scope))
     const current = activeWorkspaceScope()
     if (current.sourcePath !== scope.sourcePath || current.parentSessionId !== scope.parentSessionId) return
+    rememberPlaces(allRecords)
     setParallelRecords(allRecords)
+    setWorkspacesRead(true)
     for (const record of allRecords) server.projects.close(record.isolatedPath)
     if (isInternalProjectPath(lastProjectPath()) && scope.sourcePath) rememberProjectPath(scope.sourcePath)
     reconcileAgentTabOrder(allRecords)
@@ -2106,6 +2231,7 @@ export default function NewLayout(props: ParentProps) {
     const key = taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     if (key === loadedEngineeringScope) return
     loadedEngineeringScope = key
+    setWorkspacesRead(false)
     setParallelRecords([])
     setParallelSelectedID(undefined)
     setSwarmRuns([])
@@ -2117,15 +2243,16 @@ export default function NewLayout(props: ParentProps) {
     void loadParallelWorkspaces(scope)
   })
 
+  let launcherAfterNavigation = false
   const openParallelWorkspaces = () => {
     const target = fullscreenReturnPath()
     const targetIsTask = /\/session\/[^/?#]+/.test(target)
     if (
       !parallelWorkspaceComposerAvailable({
-        projectPath: activeProjectPath(),
+        projectPath: onPlace() ? activeTaskScope().projectPath : activeProjectPath(),
         taskOpen: taskRoute(),
         draftOpen: taskDraftRoute() || (onPlace() && Boolean(activeDraftID())),
-        returnTaskOpen: targetIsTask,
+        returnTaskOpen: targetIsTask || Boolean(coveredSessionID()),
       })
     ) {
       showToast({
@@ -2140,11 +2267,14 @@ export default function NewLayout(props: ParentProps) {
     setParallelOpen(false)
     setParallelLaunchMode("agent")
     setParallelCompareRuntimes(false)
-    surfaces.launcher.show()
+    const leaves = !taskConversationRoute() && !onPlace() && targetIsTask
+    // A change of page closes the launcher, so from an agent's own view it opens once the task is there.
+    launcherAfterNavigation = signature() && leaves
+    if (!launcherAfterNavigation) surfaces.launcher.show()
     surfaces.runs.hide()
     surfaces.review.hide()
     const scope = activeWorkspaceScope()
-    if (!taskConversationRoute() && !onPlace() && targetIsTask) navigate(target)
+    if (leaves) navigate(target)
     void loadParallelWorkspaces(scope)
   }
 
@@ -2169,6 +2299,7 @@ export default function NewLayout(props: ParentProps) {
         taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     )
       return false
+    rememberPlaces([record])
     setParallelRecords((records) =>
       records.some((item) => item.id === id)
         ? records.map((item) => (item.id === id ? record : item))
@@ -3696,8 +3827,21 @@ export default function NewLayout(props: ParentProps) {
         dialog.show(() => (
           <x.DialogSettings
             section={isSettingsTab(tab) ? tab : undefined}
-            repositoryPath={activeWorkspaceScope().sourcePath}
-            sessionDirectory={options?.sessionDirectory === false ? undefined : activeSessionDirectory()}
+            // Its Permissions tab takes the repository when it is given no folder, so neither is given until both are known.
+            repositoryPath={
+              !onPlace()
+                ? activeWorkspaceScope().sourcePath
+                : taskDirectoryState() === "known"
+                  ? placeRepository()
+                  : undefined
+            }
+            sessionDirectory={
+              options?.sessionDirectory === false
+                ? undefined
+                : onPlace()
+                  ? taskDirectory()
+                  : activeSessionDirectory()
+            }
           />
         ))
       })
@@ -3760,6 +3904,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     if (cloudRoute()) {
+      launcherAfterNavigation = false
       setBrowserAgentOpen(false)
       setParallelOpen(false)
       surfaces.launcher.hide()
@@ -3768,6 +3913,10 @@ export default function NewLayout(props: ParentProps) {
     setBrowserAgentOpen(false)
     setParallelOpen(false)
     surfaces.launcher.hide()
+    if (launcherAfterNavigation) {
+      launcherAfterNavigation = false
+      if (taskRoute()) setTimeout(() => surfaces.launcher.show())
+    }
     if (taskRoute()) return
     setToolsOpen(false)
     setSidePanelOpen(false)
@@ -4530,7 +4679,8 @@ export default function NewLayout(props: ParentProps) {
     repository: taskRepository,
     taskOpen,
     lastRepository: () => server.projects.last(),
-    sessionDirectory: () => activeSessionDirectory() || coveredDirectory() || undefined,
+    sessionDirectory: taskDirectory,
+    sessionDirectoryState: taskDirectoryState,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
       home: () => {

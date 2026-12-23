@@ -506,6 +506,16 @@ for (const [button, confirm, method] of [
     expect(await asked(page, method)).toHaveLength(1)
   })
 
+test("an agent merged before opens to be read, without a message box", async ({ page }) => {
+  await open(page, { record: { mergeState: "merged", status: "merged" } }, { path: PLACE })
+  await expect(session(page)).toBeVisible()
+  await expect(session(page)).toContainText("Shorten the Windows installer’s progress copy")
+  await expect(box(page)).toHaveCount(0)
+  await page.waitForTimeout(1000)
+  await expect(page).toHaveURL(new RegExp(`${PLACE}$`))
+  await expect(session(page)).toBeVisible()
+})
+
 test.describe("Custom model ID", () => {
   const dialog = (page: Page) => page.getByRole("dialog", { name: "Custom model ID" })
   const field = (page: Page) => dialog(page).getByRole("textbox")

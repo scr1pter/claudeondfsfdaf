@@ -967,3 +967,28 @@ test("the chat card's copy hands Review and Sources on, and its toasts stand in 
   await expect.poll(heard).toContainEqual({ do: "pane", pane: "sources", sources })
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--vxs-toast-left"))).toBe("0px")
 })
+
+for (const kind of ["chat", "browser", undefined] as const)
+  test(`${kind ? `the ${kind} copy of the app has` : "only the main window has"} ${kind ? "no" : "the"} hidden sidebar's buttons and session tabs`, async ({
+    page,
+  }) => {
+    const setup = scenario({ browser: "idle" })
+    await page.addInitScript((kind) => {
+      localStorage.setItem("vector.shell.session-tabs.v1", "true")
+      if (!kind) return
+      new MutationObserver(() => {
+        if (document.documentElement) document.documentElement.dataset.vxsSurface = kind
+      }).observe(document, { childList: true })
+    }, kind)
+    await page.setViewportSize(kind === "chat" ? { width: 380, height: 540 } : { width: 1200, height: 800 })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await seedSignature(page, {
+      on: true,
+      storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "hidden", width: 383 }) },
+    })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(kind === "browser" ? browser(page) : page.locator("[data-vector-session-conversation]")).toBeVisible()
+    await expect(page.locator('[data-vxs-part="hidden-chrome"]')).toHaveCount(kind ? 0 : 1)
+    await expect(page.locator("[data-vxs-session-tabs]")).toHaveCount(kind ? 0 : 1)
+  })
