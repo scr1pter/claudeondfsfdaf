@@ -13,6 +13,7 @@ import {
   transcript,
   waitForIdle,
   waitForReply,
+  type ModelServer,
 } from "../helpers"
 import { engine, openSessionID, slash, usageProxy } from "../chat-core/support"
 import {
@@ -245,91 +246,117 @@ test.describe("after a refused request", () => {
   })
 })
 
-test("reading the numbers again after a reply leaves what is being typed alone", async ({ page, model }) => {
-  const project = await newProject("context-typing")
-  const reply = (round: string) => ({ text: `${round} round done.`, hold: 1_500 })
-  await model.queue({ text: "Ready." }, reply("First"), reply("Second"), reply("Third"), reply("Fourth"))
-  await openProject(page, project)
-  await enterSession(page)
-  await sendPrompt(page, "Say ready")
-  await waitForReply(page, "Ready.")
-  const read = () =>
-    page.waitForResponse((response) => /\/session\/ses_[^/]+\/context/.test(response.url()) && response.ok())
-  // Counts the times the composer leaves the document, even within one task.
-  const watch = () =>
-    composer(page).evaluate((element) => {
-      const counted = window as Window & { composerRemoved?: number }
-      counted.composerRemoved = 0
-      new MutationObserver((records) => {
-        const removed = records.flatMap((record) => [...record.removedNodes]).filter((node) => node.contains(element))
-        counted.composerRemoved = (counted.composerRemoved ?? 0) + removed.length
-      }).observe(document.body, { childList: true, subtree: true })
+// The numbers are read again after each reply, by the ring always, and by the pop-up and the side tab while they are open.
+test.describe("reading the numbers again after a reply leaves what is being typed alone", () => {
+  /** A session with one answer, and a way to type while the next one ends. */
+  async function typing(page: Page, model: ModelServer) {
+    const project = await newProject("context-typing")
+    await model.queue(
+      { text: "Ready." },
+      ...["First", "Second"].map((round) => ({ text: `${round} done.`, hold: 1_500 })),
+    )
+    await openProject(page, project)
+    await enterSession(page)
+    await sendPrompt(page, "Say ready")
+    await waitForReply(page, "Ready.")
+    const state = { typed: "" }
+    const type = async (text: string, delay?: number) => {
+      state.typed += text
+      await page.keyboard.type(text, { delay })
+    }
+    return {
+      type,
+      /** Counts from here how often the composer leaves the document, even within one task. */
+      watch: () =>
+        composer(page).evaluate((element) => {
+          const counted = window as Window & { composerRemoved?: number }
+          counted.composerRemoved = 0
+          new MutationObserver((records) => {
+            const gone = records.flatMap((record) => [...record.removedNodes]).filter((node) => node.contains(element))
+            counted.composerRemoved = (counted.composerRemoved ?? 0) + gone.length
+          }).observe(document.body, { childList: true, subtree: true })
+        }),
+      /** Sends `round`, runs `during` while it is answered, and returns once the answer and its numbers are there. */
+      round: async (round: string, during: () => Promise<void>) => {
+        state.typed = ""
+        const again = page.waitForResponse(
+          (response) => /\/session\/ses_[^/]+\/context/.test(response.url()) && response.ok(),
+        )
+        await sendPrompt(page, `${round} round`)
+        await during()
+        await waitForReply(page, `${round} done.`)
+        await again
+      },
+      /** The composer holds what was typed, with the caret at its end, and the page around it was never taken out. */
+      whole: async () => {
+        await type(" and the end")
+        await expect(composer(page)).toBeFocused()
+        await expect(composer(page)).toHaveText(state.typed)
+        const removed = await page.evaluate(() => (window as Window & { composerRemoved?: number }).composerRemoved)
+        expect(removed).toBe(0)
+        await page.keyboard.press("ControlOrMeta+a")
+        await page.keyboard.press("Backspace")
+        await expect(composer(page)).toHaveText("")
+      },
+    }
+  }
+  const LINE = "abcdefghijklmnopqrstuvwxyz 0123456789"
+
+  test("with the pop-up closed", async ({ page, model }) => {
+    const composing = await typing(page, model)
+    // The ring comes back to a session whose numbers it has read before.
+    const session = page.url()
+    await page.keyboard.press("ControlOrMeta+Shift+s")
+    await expect(page).not.toHaveURL(session)
+    await page.goBack()
+    await expect(page).toHaveURL(session)
+    await expect(ring(page)).toBeVisible()
+    await composing.watch()
+    await composing.round("First", () => composing.type(LINE, 80))
+    await composing.whole()
+    // It was open, on those numbers, until the composer was clicked.
+    await composing.round("Second", async () => {
+      await ring(page).click()
+      await expect(popup(page)).toContainText("40K / 100K")
+      await composer(page).click()
+      await expect(popup(page)).toBeHidden()
+      await composing.type(LINE, 80)
     })
-  const untouched = async (text: string) => {
-    await expect(composer(page)).toHaveText(text)
-    expect(await page.evaluate(() => (window as Window & { composerRemoved?: number }).composerRemoved)).toBe(0)
-  }
-  const clear = async () => {
-    await page.keyboard.press("ControlOrMeta+a")
-    await page.keyboard.press("Backspace")
-    await expect(composer(page)).toHaveText("")
-  }
-  /** Types a long line while the reply ends and the numbers are read again. */
-  const typeThrough = async (round: string, before: () => Promise<void> = async () => {}) => {
-    const again = read()
-    await sendPrompt(page, `${round} round`)
-    await before()
-    const typed = `${round} abcdefghijklmnopqrstuvwxyz 0123456789`
-    await page.keyboard.type(typed, { delay: 80 })
-    await waitForReply(page, `${round} round done.`)
-    await again
-    await page.keyboard.type(" and the end")
-    await expect(composer(page)).toBeFocused()
-    await untouched(`${typed} and the end`)
-    await clear()
-  }
-
-  // The pop-up is closed, and the ring is back in a session whose numbers it has read before.
-  const session = page.url()
-  await page.keyboard.press("ControlOrMeta+Shift+s")
-  await expect(page).not.toHaveURL(session)
-  await page.goBack()
-  await expect(page).toHaveURL(session)
-  await expect(ring(page)).toBeVisible()
-  await watch()
-  await typeThrough("First")
-
-  // It was open on the numbers of the reply before until the composer was clicked.
-  await typeThrough("Second", async () => {
-    await ring(page).click()
-    await expect(popup(page)).toContainText("40K / 100K")
-    await composer(page).click()
-    await expect(popup(page)).toBeHidden()
+    await composing.whole()
   })
 
-  // It is open while the reply ends: the draft and the caret wait for it.
-  const again = read()
-  await sendPrompt(page, "Third round")
-  await page.keyboard.type("Third abcdefghijklm")
-  await ring(page).click()
-  await expect(popup(page)).toBeFocused()
-  await expect(popup(page)).toContainText("40K / 100K")
-  await waitForReply(page, "Third round done.")
-  await again
-  await expect(popup(page)).toBeFocused()
-  await untouched("Third abcdefghijklm")
-  await composer(page).click()
-  await expect(popup(page)).toBeHidden()
-  await page.keyboard.type("nopqrstuvwxyz")
-  await untouched("Third abcdefghijklmnopqrstuvwxyz")
-  await clear()
+  test("with the pop-up open", async ({ page, model }) => {
+    const composing = await typing(page, model)
+    await composing.watch()
+    for (const round of ["First", "Second"]) {
+      // Opening it takes the focus, so the line waits in the composer while the reply ends, and goes on after it.
+      await composing.round(round, async () => {
+        await composing.type(LINE)
+        await ring(page).click()
+        await expect(popup(page)).toContainText("40K / 100K")
+        await expect(popup(page)).toBeFocused()
+      })
+      await expect(popup(page)).toBeFocused()
+      await expect(popup(page)).toContainText("40K / 100K")
+      await expect(composer(page)).toHaveText(LINE)
+      await composer(page).click()
+      await expect(popup(page)).toBeHidden()
+      await composing.whole()
+    }
+  })
 
-  // The side tab reads the same numbers, and stays open beside the composer.
-  await ring(page).click()
-  await popup(page).getByRole("button", { name: "Session details" }).click()
-  await expect(ledger(page)).toContainText("40%")
-  await typeThrough("Fourth")
-  await expect(ledger(page)).toContainText("40%")
+  test("with the side tab open", async ({ page, model }) => {
+    const composing = await typing(page, model)
+    await ring(page).click()
+    await popup(page).getByRole("button", { name: "Session details" }).click()
+    await expect(ledger(page)).toContainText("40%")
+    await composing.watch()
+    for (const round of ["First", "Second"]) {
+      await composing.round(round, () => composing.type(LINE, 80))
+      await composing.whole()
+      await expect(ledger(page)).toContainText("40%")
+    }
+  })
 })
 
 test("the ring and /context open and close it, and it never opens the side panel", async ({ page, model }) => {
