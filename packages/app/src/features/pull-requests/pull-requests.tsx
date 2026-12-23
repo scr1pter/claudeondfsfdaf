@@ -660,7 +660,7 @@ function initial(name: string) {
   return (name.replace(/^@/, "").charAt(0) || "?").toUpperCase()
 }
 
-export function PullRequests(props: {
+export type PullRequestsProps = {
   open: boolean
   projectPath?: string
   onClose: () => void
@@ -680,7 +680,11 @@ export function PullRequests(props: {
   onApplyFix?: (fix: ReviewFix) => Promise<"applied" | "changed">
   // Hands a prompt to the agent in the task on screen, or starts one with it.
   onAskAgent?: (text: string) => void
-}) {
+}
+
+// What Vectorscope knows and can do, apart from how it is drawn: the panel below draws it, and so does the redesigned
+// screen (signature/screens/vectorscope). One instance holds one review at a time.
+export function createPullRequests(props: PullRequestsProps) {
   const [status, setStatus] = createSignal<AccessStatus>()
   const [list, setList] = createSignal<PullRequest[]>([])
   const [selected, setSelected] = createSignal<PullRequestDetail>()
@@ -1377,6 +1381,140 @@ export function PullRequests(props: {
     await refresh(projectPath)
   }
 
+  return {
+    status,
+    list,
+    selected,
+    review,
+    reviewRun,
+    panel,
+    setPanel,
+    checkout,
+    estimate,
+    busy,
+    liveSpend,
+    reviewFailed,
+    error,
+    setError,
+    posted,
+    postedNote,
+    dismissed,
+    menuFor,
+    setMenuFor,
+    applied,
+    query,
+    setQuery,
+    severityFilter,
+    setSeverityFilter,
+    ciRuns,
+    ciNote,
+    ciOpenRun,
+    ciDetail,
+    ciLoading,
+    ciPromptCopied,
+    setCiPromptCopied,
+    createOpen,
+    setCreateOpen,
+    createTitle,
+    setCreateTitle,
+    createBody,
+    setCreateBody,
+    createBase,
+    setCreateBase,
+    createDraft,
+    setCreateDraft,
+    createdUrl,
+    mergeStrategy,
+    setMergeStrategy,
+    confirmingMerge,
+    setConfirmingMerge,
+    selectionRequests,
+    groups,
+    dismissedIds,
+    appliedIds,
+    counts,
+    events,
+    approvalNote,
+    sections,
+    canFix,
+    shown,
+    repoName,
+    reviewing,
+    loadChanges,
+    changesSummary,
+    refresh,
+    inspectCiRun,
+    open,
+    project,
+    openChanges,
+    openGithubAgents,
+    openPr,
+    runReview,
+    reviewChanges,
+    stopReview,
+    postReview,
+    dismiss,
+    restore,
+    fixWithAgent,
+    applyFix,
+    askAgent,
+    createPr,
+    mergePr,
+  }
+}
+
+export type PullRequestsModel = ReturnType<typeof createPullRequests>
+
+// The panel's main views, over one model.
+export function pullRequestViews(props: PullRequestsProps, model: PullRequestsModel) {
+  const {
+    status,
+    review,
+    reviewRun,
+    panel,
+    setPanel,
+    checkout,
+    estimate,
+    busy,
+    liveSpend,
+    reviewFailed,
+    posted,
+    postedNote,
+    dismissed,
+    menuFor,
+    setMenuFor,
+    applied,
+    severityFilter,
+    setSeverityFilter,
+    mergeStrategy,
+    setMergeStrategy,
+    confirmingMerge,
+    setConfirmingMerge,
+    groups,
+    dismissedIds,
+    appliedIds,
+    counts,
+    events,
+    approvalNote,
+    sections,
+    canFix,
+    reviewing,
+    loadChanges,
+    changesSummary,
+    refresh,
+    open,
+    runReview,
+    reviewChanges,
+    stopReview,
+    postReview,
+    dismiss,
+    restore,
+    fixWithAgent,
+    applyFix,
+    askAgent,
+    mergePr,
+  } = model
+
   // The AI review of what the main view shows: the selected pull request, or the open project's uncommitted
   // changes (no pr), which have nothing to post.
   const ReviewSection = (subject: { pr?: PullRequestDetail }) => (
@@ -1780,6 +1918,237 @@ export function PullRequests(props: {
       />
     </div>
   )
+
+  const PullRequestView = (subject: { pr: PullRequestDetail }) => (
+    <div class="mx-auto max-w-[960px] px-6 pb-10 pt-5">
+      <div class="flex items-start gap-4">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 text-[11.5px]">
+            <span
+              class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
+              classList={{
+                "bg-[color:var(--vx-control)] text-[color:var(--vx-text-subtle)]": subject.pr.isDraft,
+                "bg-[color:color-mix(in_srgb,var(--vx-green)_14%,transparent)] text-[color:var(--vx-green)]":
+                  !subject.pr.isDraft,
+              }}
+            >
+              <Icon name={subject.pr.isDraft ? "draft" : "pull"} class="size-3" />
+              {subject.pr.isDraft ? "Draft" : "Open"}
+            </span>
+            <span class="font-mono text-[color:var(--vx-text-muted)]">#{subject.pr.number}</span>
+          </div>
+          <h2 class="mt-2 text-[19px] font-semibold leading-snug">{subject.pr.title}</h2>
+          <p class="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-[color:var(--vx-text-subtle)]">
+            <span class="font-medium text-[color:var(--vx-text)]">{subject.pr.author}</span>
+            <span>wants to merge into</span>
+            <BranchName name={subject.pr.baseRefName} />
+            <span>from</span>
+            <BranchName name={subject.pr.headRefName} />
+            <span class="text-[color:var(--vx-text-muted)]">·</span>
+            <span class="text-[color:var(--vx-green)]">+{subject.pr.additions}</span>
+            <span class="text-[color:var(--vx-red)]">−{subject.pr.deletions}</span>
+            <span class="text-[color:var(--vx-text-muted)]">·</span>
+            <span>
+              {subject.pr.changedFiles} {subject.pr.changedFiles === 1 ? "file" : "files"}
+            </span>
+            <span class="text-[color:var(--vx-text-muted)]">· updated {since(subject.pr.updatedAt)}</span>
+          </p>
+        </div>
+        <a
+          href={subject.pr.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          class={SECONDARY}
+          aria-label={`Open #${subject.pr.number} on GitHub`}
+        >
+          GitHub
+          <Icon name="external" />
+        </a>
+      </div>
+
+      <ReviewSection pr={subject.pr} />
+
+      <Show when={subject.pr.body.trim()}>
+        <section class="mt-6">
+          <h3 class={SECTION_TITLE}>Description</h3>
+          <div class="mt-2 max-h-[320px] overflow-y-auto whitespace-pre-wrap rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)] px-4 py-3 text-[12.5px] leading-relaxed text-[color:var(--vx-text-subtle)]">
+            {subject.pr.body.trim()}
+          </div>
+        </section>
+      </Show>
+
+      <Show when={subject.pr.files.length}>
+        <section class="mt-6">
+          <h3 class={SECTION_TITLE}>
+            Files changed <span class="ml-1 font-normal normal-case">{subject.pr.files.length}</span>
+          </h3>
+          <div class="mt-2 overflow-hidden rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)]">
+            <For each={subject.pr.files.slice(0, FILES_SHOWN)}>
+              {(file) => (
+                <div class="flex items-center gap-3 border-b border-[color:var(--vx-line)] px-4 py-2 last:border-b-0">
+                  <span class="min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                    <span class="text-[color:var(--vx-text-muted)]">
+                      {file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : ""}
+                    </span>
+                    <span class="text-[color:var(--vx-text)]">{file.path.split("/").pop()}</span>
+                  </span>
+                  <span class="shrink-0 text-[11px] text-[color:var(--vx-green)]">+{file.additions}</span>
+                  <span class="shrink-0 text-[11px] text-[color:var(--vx-red)]">−{file.deletions}</span>
+                </div>
+              )}
+            </For>
+            <Show when={subject.pr.files.length > FILES_SHOWN}>
+              <a
+                class="block px-4 py-2 text-[11.5px] text-[color:var(--vx-purple-bright)] hover:underline"
+                href={`${subject.pr.url}/files`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {subject.pr.files.length - FILES_SHOWN} more on GitHub ↗
+              </a>
+            </Show>
+          </div>
+        </section>
+      </Show>
+
+      <Show when={subject.pr.comments.length}>
+        <section class="mt-6">
+          <h3 class={SECTION_TITLE}>
+            Conversation <span class="ml-1 font-normal normal-case">{subject.pr.comments.length}</span>
+          </h3>
+          <div class="mt-2 flex flex-col gap-2">
+            <For each={subject.pr.comments.slice(-COMMENTS_SHOWN)}>
+              {(comment) => (
+                <div class="flex gap-3 rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)] px-4 py-3">
+                  <span class="grid size-6 shrink-0 place-items-center rounded-full bg-[color:var(--vx-surface-raised)] text-[11px] font-semibold text-[color:var(--vx-text-subtle)]">
+                    {initial(comment.author)}
+                  </span>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-baseline gap-2 text-[11.5px]">
+                      <span class="font-medium">{comment.author}</span>
+                      <span class="text-[color:var(--vx-text-muted)]">{since(comment.createdAt)}</span>
+                    </div>
+                    <p class="mt-1 line-clamp-6 whitespace-pre-wrap text-[12.5px] leading-relaxed text-[color:var(--vx-text-subtle)]">
+                      {comment.body}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </For>
+          </div>
+        </section>
+      </Show>
+
+      <section class="mt-6 flex flex-wrap items-center gap-3 rounded-[10px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)] px-4 py-3.5">
+        <span class="grid size-7 shrink-0 place-items-center rounded-[7px] bg-[color:var(--vx-control)] text-[color:var(--vx-text-subtle)]">
+          <Icon name="merge" />
+        </span>
+        <div class="min-w-[220px] flex-1">
+          <div class="text-[13px] font-semibold">Merge</div>
+          <p class="text-[11.5px] leading-relaxed text-[color:var(--vx-text-muted)]">
+            Merges only the commits shown here. If anything is pushed first, GitHub refuses the merge.
+          </p>
+        </div>
+        <div role="radiogroup" aria-label="Merge strategy" class="flex rounded-[7px] bg-[color:var(--vx-canvas)] p-0.5">
+          <For each={MERGE_STRATEGIES}>
+            {(strategy) => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mergeStrategy() === strategy.value}
+                disabled={Boolean(busy())}
+                class="rounded-[5px] px-2.5 py-1 text-[11.5px] transition disabled:opacity-45"
+                classList={{
+                  "bg-[color:var(--vx-surface-raised)] text-[color:var(--vx-text)]": mergeStrategy() === strategy.value,
+                  "text-[color:var(--vx-text-muted)] hover:enabled:text-[color:var(--vx-text)]":
+                    mergeStrategy() !== strategy.value,
+                }}
+                onClick={() => {
+                  setMergeStrategy(strategy.value)
+                  setConfirmingMerge(false)
+                }}
+              >
+                {strategy.label}
+              </button>
+            )}
+          </For>
+        </div>
+        <Show when={confirmingMerge()}>
+          <button type="button" class={GHOST} onClick={() => setConfirmingMerge(false)}>
+            Cancel
+          </button>
+        </Show>
+        <button
+          type="button"
+          disabled={Boolean(busy()) || reviewing()}
+          class={confirmingMerge() ? `${BUTTON} bg-[color:var(--vx-red)] text-white` : DANGER}
+          onClick={() => {
+            if (pullRequestMergeAction(confirmingMerge()) === "confirm") {
+              setConfirmingMerge(true)
+              return
+            }
+            void mergePr()
+          }}
+        >
+          {confirmingMerge() ? `Confirm ${mergeStrategy()} merge` : "Merge…"}
+        </button>
+      </section>
+    </div>
+  )
+
+  return { ChangesView, GithubAgentsView, PullRequestView }
+}
+
+export function PullRequests(props: PullRequestsProps) {
+  const model = createPullRequests(props)
+  const { ChangesView, GithubAgentsView, PullRequestView } = pullRequestViews(props, model)
+  const {
+    status,
+    list,
+    selected,
+    reviewRun,
+    panel,
+    setPanel,
+    busy,
+    error,
+    setError,
+    menuFor,
+    setMenuFor,
+    query,
+    setQuery,
+    ciRuns,
+    ciNote,
+    ciOpenRun,
+    ciDetail,
+    ciLoading,
+    ciPromptCopied,
+    setCiPromptCopied,
+    createOpen,
+    setCreateOpen,
+    createTitle,
+    setCreateTitle,
+    createBody,
+    setCreateBody,
+    createBase,
+    setCreateBase,
+    createDraft,
+    setCreateDraft,
+    createdUrl,
+    confirmingMerge,
+    setConfirmingMerge,
+    selectionRequests,
+    shown,
+    repoName,
+    reviewing,
+    changesSummary,
+    refresh,
+    inspectCiRun,
+    openChanges,
+    openGithubAgents,
+    openPr,
+    reviewChanges,
+    createPr,
+  } = model
 
   return (
     <Show when={props.open}>
@@ -2295,187 +2664,7 @@ export function PullRequests(props: {
                   </Show>
                 }
               >
-                {(pr) => (
-                  <div class="mx-auto max-w-[960px] px-6 pb-10 pt-5">
-                    <div class="flex items-start gap-4">
-                      <div class="min-w-0 flex-1">
-                        <div class="flex items-center gap-2 text-[11.5px]">
-                          <span
-                            class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
-                            classList={{
-                              "bg-[color:var(--vx-control)] text-[color:var(--vx-text-subtle)]": pr().isDraft,
-                              "bg-[color:color-mix(in_srgb,var(--vx-green)_14%,transparent)] text-[color:var(--vx-green)]":
-                                !pr().isDraft,
-                            }}
-                          >
-                            <Icon name={pr().isDraft ? "draft" : "pull"} class="size-3" />
-                            {pr().isDraft ? "Draft" : "Open"}
-                          </span>
-                          <span class="font-mono text-[color:var(--vx-text-muted)]">#{pr().number}</span>
-                        </div>
-                        <h2 class="mt-2 text-[19px] font-semibold leading-snug">{pr().title}</h2>
-                        <p class="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-[color:var(--vx-text-subtle)]">
-                          <span class="font-medium text-[color:var(--vx-text)]">{pr().author}</span>
-                          <span>wants to merge into</span>
-                          <BranchName name={pr().baseRefName} />
-                          <span>from</span>
-                          <BranchName name={pr().headRefName} />
-                          <span class="text-[color:var(--vx-text-muted)]">·</span>
-                          <span class="text-[color:var(--vx-green)]">+{pr().additions}</span>
-                          <span class="text-[color:var(--vx-red)]">−{pr().deletions}</span>
-                          <span class="text-[color:var(--vx-text-muted)]">·</span>
-                          <span>
-                            {pr().changedFiles} {pr().changedFiles === 1 ? "file" : "files"}
-                          </span>
-                          <span class="text-[color:var(--vx-text-muted)]">· updated {since(pr().updatedAt)}</span>
-                        </p>
-                      </div>
-                      <a
-                        href={pr().url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class={SECONDARY}
-                        aria-label={`Open #${pr().number} on GitHub`}
-                      >
-                        GitHub
-                        <Icon name="external" />
-                      </a>
-                    </div>
-
-                    <ReviewSection pr={pr()} />
-
-                    <Show when={pr().body.trim()}>
-                      <section class="mt-6">
-                        <h3 class={SECTION_TITLE}>Description</h3>
-                        <div class="mt-2 max-h-[320px] overflow-y-auto whitespace-pre-wrap rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)] px-4 py-3 text-[12.5px] leading-relaxed text-[color:var(--vx-text-subtle)]">
-                          {pr().body.trim()}
-                        </div>
-                      </section>
-                    </Show>
-
-                    <Show when={pr().files.length}>
-                      <section class="mt-6">
-                        <h3 class={SECTION_TITLE}>
-                          Files changed <span class="ml-1 font-normal normal-case">{pr().files.length}</span>
-                        </h3>
-                        <div class="mt-2 overflow-hidden rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)]">
-                          <For each={pr().files.slice(0, FILES_SHOWN)}>
-                            {(file) => (
-                              <div class="flex items-center gap-3 border-b border-[color:var(--vx-line)] px-4 py-2 last:border-b-0">
-                                <span class="min-w-0 flex-1 truncate font-mono text-[11.5px]">
-                                  <span class="text-[color:var(--vx-text-muted)]">
-                                    {file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : ""}
-                                  </span>
-                                  <span class="text-[color:var(--vx-text)]">{file.path.split("/").pop()}</span>
-                                </span>
-                                <span class="shrink-0 text-[11px] text-[color:var(--vx-green)]">+{file.additions}</span>
-                                <span class="shrink-0 text-[11px] text-[color:var(--vx-red)]">−{file.deletions}</span>
-                              </div>
-                            )}
-                          </For>
-                          <Show when={pr().files.length > FILES_SHOWN}>
-                            <a
-                              class="block px-4 py-2 text-[11.5px] text-[color:var(--vx-purple-bright)] hover:underline"
-                              href={`${pr().url}/files`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {pr().files.length - FILES_SHOWN} more on GitHub ↗
-                            </a>
-                          </Show>
-                        </div>
-                      </section>
-                    </Show>
-
-                    <Show when={pr().comments.length}>
-                      <section class="mt-6">
-                        <h3 class={SECTION_TITLE}>
-                          Conversation <span class="ml-1 font-normal normal-case">{pr().comments.length}</span>
-                        </h3>
-                        <div class="mt-2 flex flex-col gap-2">
-                          <For each={pr().comments.slice(-COMMENTS_SHOWN)}>
-                            {(comment) => (
-                              <div class="flex gap-3 rounded-[8px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)] px-4 py-3">
-                                <span class="grid size-6 shrink-0 place-items-center rounded-full bg-[color:var(--vx-surface-raised)] text-[11px] font-semibold text-[color:var(--vx-text-subtle)]">
-                                  {initial(comment.author)}
-                                </span>
-                                <div class="min-w-0 flex-1">
-                                  <div class="flex items-baseline gap-2 text-[11.5px]">
-                                    <span class="font-medium">{comment.author}</span>
-                                    <span class="text-[color:var(--vx-text-muted)]">{since(comment.createdAt)}</span>
-                                  </div>
-                                  <p class="mt-1 line-clamp-6 whitespace-pre-wrap text-[12.5px] leading-relaxed text-[color:var(--vx-text-subtle)]">
-                                    {comment.body}
-                                  </p>
-                                </div>
-                              </div>
-                            )}
-                          </For>
-                        </div>
-                      </section>
-                    </Show>
-
-                    <section class="mt-6 flex flex-wrap items-center gap-3 rounded-[10px] border border-[color:var(--vx-line)] bg-[color:var(--vx-surface)] px-4 py-3.5">
-                      <span class="grid size-7 shrink-0 place-items-center rounded-[7px] bg-[color:var(--vx-control)] text-[color:var(--vx-text-subtle)]">
-                        <Icon name="merge" />
-                      </span>
-                      <div class="min-w-[220px] flex-1">
-                        <div class="text-[13px] font-semibold">Merge</div>
-                        <p class="text-[11.5px] leading-relaxed text-[color:var(--vx-text-muted)]">
-                          Merges only the commits shown here. If anything is pushed first, GitHub refuses the merge.
-                        </p>
-                      </div>
-                      <div
-                        role="radiogroup"
-                        aria-label="Merge strategy"
-                        class="flex rounded-[7px] bg-[color:var(--vx-canvas)] p-0.5"
-                      >
-                        <For each={MERGE_STRATEGIES}>
-                          {(strategy) => (
-                            <button
-                              type="button"
-                              role="radio"
-                              aria-checked={mergeStrategy() === strategy.value}
-                              disabled={Boolean(busy())}
-                              class="rounded-[5px] px-2.5 py-1 text-[11.5px] transition disabled:opacity-45"
-                              classList={{
-                                "bg-[color:var(--vx-surface-raised)] text-[color:var(--vx-text)]":
-                                  mergeStrategy() === strategy.value,
-                                "text-[color:var(--vx-text-muted)] hover:enabled:text-[color:var(--vx-text)]":
-                                  mergeStrategy() !== strategy.value,
-                              }}
-                              onClick={() => {
-                                setMergeStrategy(strategy.value)
-                                setConfirmingMerge(false)
-                              }}
-                            >
-                              {strategy.label}
-                            </button>
-                          )}
-                        </For>
-                      </div>
-                      <Show when={confirmingMerge()}>
-                        <button type="button" class={GHOST} onClick={() => setConfirmingMerge(false)}>
-                          Cancel
-                        </button>
-                      </Show>
-                      <button
-                        type="button"
-                        disabled={Boolean(busy()) || reviewing()}
-                        class={confirmingMerge() ? `${BUTTON} bg-[color:var(--vx-red)] text-white` : DANGER}
-                        onClick={() => {
-                          if (pullRequestMergeAction(confirmingMerge()) === "confirm") {
-                            setConfirmingMerge(true)
-                            return
-                          }
-                          void mergePr()
-                        }}
-                      >
-                        {confirmingMerge() ? `Confirm ${mergeStrategy()} merge` : "Merge…"}
-                      </button>
-                    </section>
-                  </div>
-                )}
+                {(pr) => <PullRequestView pr={pr()} />}
               </Show>
             </main>
           </div>
