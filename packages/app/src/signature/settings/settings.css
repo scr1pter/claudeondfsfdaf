@@ -43,6 +43,7 @@ html[data-shell="signature"] [data-vxs-settings="content"] {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
   container: vxs-settings-page / inline-size;
+  outline: none;
 }
 
 /* Navigation. */
@@ -318,6 +319,11 @@ html[data-shell="signature"] [data-vxs-settings="switch"] {
   height: 24px;
   display: grid;
   place-items: center;
+}
+
+/* In a card the box is as wide as the switch (Settings-Models). */
+html[data-shell="signature"] [data-vxs-settings="card-row"] [data-vxs-settings="switch"] {
+  width: 32px;
 }
 
 /* Value button. */

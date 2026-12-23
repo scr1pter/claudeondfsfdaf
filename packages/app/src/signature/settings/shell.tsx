@@ -2,9 +2,9 @@
 // from the address, /place/settings/<page>/<section>; with a section the page opens scrolled to it.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
+import { useLocation } from "@solidjs/router"
 import { createEffect, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
-import { useServer } from "@/context/server"
 import { useFrameContext } from "../frame/frame-context"
 import { settingsPages } from "../registry/load.glob"
 import { parsePlacePath, placeHref } from "../registry/places"
@@ -13,20 +13,36 @@ import { SettingsNav } from "./nav"
 import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue, settingsRow } from "./search-index"
 
-/** The repository a page's own settings are about (Memory, Repository trust, GitHub): the one used last. */
-export function useSettingsRepository() {
-  const server = useServer()
-  return () => server.projects.last()
-}
-
 /** Anything open over the page takes Escape first. */
 const OVER = '[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'
 
+/**
+ * After Close the focus goes back to what had it when Settings opened. That is often gone (it was in the session, which
+ * is built again): then the message box takes it, as soon as it is there. Never takes it from anything else.
+ */
+function returnFocus(opener: Element | null) {
+  const started = performance.now()
+  const timer = setInterval(() => {
+    const free = !document.activeElement || document.activeElement === document.body
+    const kept = opener instanceof HTMLElement && opener !== document.body && opener.isConnected
+    const target = kept ? opener : document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+    if (free) target?.focus({ preventScroll: true })
+    if (!free || target || performance.now() - started > 3000) clearInterval(timer)
+  }, 50)
+}
+
 export function SettingsShell(props: { rest: string }) {
+  const opener = document.activeElement
   const ctx = useFrameContext()
+  const location = useLocation()
   const hairline = createScrolledHairline()
   const target = () => parseSettingsRest(props.rest)
-  const page = () => target().page
+  // An address with a page that does not exist, or that this build does not have yet, opens General.
+  const page = () => {
+    const id = target().page
+    const known = import.meta.env.DEV && settingsCatalogue.some((entry) => entry.id === id)
+    return settingsPages.get(id) || known ? id : "general"
+  }
   const definition = () => settingsPages.get(page())
   const row = () => {
     const id = settingsRow(page())
@@ -36,24 +52,38 @@ export function SettingsShell(props: { rest: string }) {
   const [closing, setClosing] = createSignal(false)
 
   // Close goes back past every Settings page that was opened, one step of the app's own history at a time, so Back and
-  // Forward stay in step with it. Settings opened by address has nothing before it: Home.
-  const step = () => (canBack() ? historyBack(ctx.trigger) : ctx.navigate("/"))
+  // Forward stay in step with it. Settings opened by address has nothing before it: Home. A step that goes nowhere
+  // ends at Home too, or the closed page would stay on screen.
+  const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
+  const home = () => ctx.navigate("/")
+  const step = () => {
+    clearTimeout(stuck.timer)
+    if (!canBack()) return home()
+    stuck.timer = setTimeout(home, 500)
+    historyBack(ctx.trigger)
+  }
   const close = () => {
     if (closing()) return
     setClosing(true)
     step()
   }
+  onCleanup(() => {
+    clearTimeout(stuck.timer)
+    if (closing()) returnFocus(opener)
+  })
   createEffect(
     on(
-      ctx.pathname,
-      (pathname) => {
-        if (closing() && parsePlacePath(pathname)?.id === "settings") step()
+      () => location.pathname + location.search + location.hash,
+      () => {
+        if (closing() && parsePlacePath(location.pathname)?.id === "settings") step()
       },
       { defer: true },
     ),
   )
 
   onMount(() => {
+    // Opened with nothing focused (a shortcut, a link): the page takes the focus, so Tab goes on from here.
+    if (document.activeElement === document.body) content()?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (document.querySelector(OVER)) return
@@ -71,20 +101,33 @@ export function SettingsShell(props: { rest: string }) {
       if (!scroller) return
       scroller.scrollTop = 0
       if (!section) return
-      const timers: { frame?: number; mark?: ReturnType<typeof setTimeout> } = {}
-      timers.frame = requestAnimationFrame(() => {
+      const show = () => {
         const found = [...scroller.querySelectorAll<HTMLElement>("[data-section]")].find(
           (element) => element.dataset.section === section,
         )
-        if (!found) return
+        if (!found) return false
         found.scrollIntoView({ block: "start" })
         found.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true })
         found.dataset.found = ""
-        timers.mark = setTimeout(() => delete found.dataset.found, 1600)
+        const mark = setTimeout(() => delete found.dataset.found, 1600)
+        ends.push(() => {
+          clearTimeout(mark)
+          delete found.dataset.found
+        })
+        return true
+      }
+      const ends: (() => void)[] = []
+      onCleanup(() => ends.forEach((end) => end()))
+      // A page that still loads has no headings yet: wait for them, but not for long.
+      const observer = new MutationObserver(() => show() && observer.disconnect())
+      const frame = requestAnimationFrame(() => {
+        if (!show()) observer.observe(scroller, { childList: true, subtree: true })
       })
-      onCleanup(() => {
-        if (timers.frame) cancelAnimationFrame(timers.frame)
-        clearTimeout(timers.mark)
+      const limit = setTimeout(() => observer.disconnect(), 5000)
+      ends.push(() => {
+        cancelAnimationFrame(frame)
+        clearTimeout(limit)
+        observer.disconnect()
       })
     }),
   )
@@ -107,7 +150,7 @@ export function SettingsShell(props: { rest: string }) {
       />
       <div data-vxs-settings="body">
         <SettingsNav page={page()} onPick={(id) => id !== page() && ctx.navigate(placeHref("settings", id))} />
-        <div data-vxs-settings="content" data-page={page()} ref={setContent} onScroll={hairline.onScroll}>
+        <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent} onScroll={hairline.onScroll}>
           {/* A page nobody has built yet shows its title (development builds only: the navigation lists no such page). */}
           <Show
             when={definition()}

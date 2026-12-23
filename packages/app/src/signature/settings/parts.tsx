@@ -25,7 +25,7 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createUniqueId, For, Show, type ComponentProps, type JSX, type ParentProps } from "solid-js"
+import { createMemo, createUniqueId, For, Show, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
 
@@ -43,13 +43,9 @@ export function SettingsPage(
   return (
     <div data-vxs-settings="page">
       <div data-part="column">
-        <Show when={props.eyebrow}>
-          <div data-part="eyebrow">{props.eyebrow}</div>
-        </Show>
+        <Show when={props.eyebrow}>{(eyebrow) => <div data-part="eyebrow">{eyebrow()}</div>}</Show>
         <h1 data-part="title">{props.title}</h1>
-        <Show when={props.subtitle}>
-          <p data-part="subtitle">{props.subtitle}</p>
-        </Show>
+        <Show when={props.subtitle}>{(subtitle) => <p data-part="subtitle">{subtitle()}</p>}</Show>
         <div data-part="sections">{props.children}</div>
       </div>
     </div>
@@ -74,30 +70,36 @@ export type SettingsSectionProps = ParentProps<{
 export function SettingsSection(props: SettingsSectionProps) {
   const language = useLanguage()
   const id = createUniqueId()
+  // Read once: every read of a JSX prop builds it again.
+  const description = createMemo(() => props.description)
+  const actions = createMemo(() => props.actions)
+  const head = () => !!(props.title || description() || actions())
   return (
     <section
       data-vxs-settings="section"
       data-section={props.title}
-      data-untitled={props.title ? undefined : ""}
+      data-untitled={head() ? undefined : ""}
       aria-labelledby={props.title ? id : undefined}
       aria-label={props.title ? undefined : props.label}
     >
-      <Show when={props.title}>
-        {(title) => (
-          <div data-part="head">
-            <div data-part="text">
-              <h2 id={id} data-part="title" tabIndex={-1}>
-                {language.t(title())}
-              </h2>
-              <Show when={props.description}>
-                <p data-part="description">{props.description}</p>
-              </Show>
-            </div>
-            <Show when={props.actions}>
-              <div data-part="actions">{props.actions}</div>
+      <Show when={head()}>
+        <div data-part="head">
+          <div data-part="text">
+            <Show when={props.title}>
+              {(title) => (
+                <h2 id={id} data-part="title" tabIndex={-1}>
+                  {language.t(title())}
+                </h2>
+              )}
+            </Show>
+            <Show when={description()}>
+              <p data-part="description">{description()}</p>
             </Show>
           </div>
-        )}
+          <Show when={actions()}>
+            <div data-part="actions">{actions()}</div>
+          </Show>
+        </div>
       </Show>
       <div data-part="body" data-body={props.body ?? "rows"}>
         {props.children}
@@ -109,40 +111,61 @@ export function SettingsSection(props: SettingsSectionProps) {
 /** What a row hands its control: the ids of its title and description. Spread it on one of the controls below. */
 export type SettingsRowLabel = { "aria-labelledby": string; "aria-describedby": string | undefined }
 
-/** A row: title and description at the left, its control at the right. At least 56 px tall, a hairline under it. */
-export function SettingsRow(props: {
+/** A control's name: its row's label, or words of its own when the board gives it some ("Show coder-large"). */
+export type SettingsControlName =
+  | SettingsRowLabel
+  | { "aria-label": string; "aria-labelledby"?: undefined; "aria-describedby"?: string }
+
+type RowContent = {
   title: JSX.Element
   description?: JSX.Element
   /** The control, or a function that takes the row's label and returns the control. */
   children?: JSX.Element | ((label: SettingsRowLabel) => JSX.Element)
-}) {
+}
+
+/** A row's text with its ids, and its control. Each prop is read once: every read of a JSX prop builds it again. */
+function useRow(props: RowContent) {
   const id = createUniqueId()
+  const description = createMemo(() => props.description)
   const label: SettingsRowLabel = {
     "aria-labelledby": `${id}-title`,
     get "aria-describedby"() {
-      return props.description ? `${id}-text` : undefined
+      return description() ? `${id}-text` : undefined
     },
   }
+  const control = createMemo(() => {
+    const content = props.children
+    return typeof content === "function" ? content(label) : content
+  })
+  const text = () => (
+    <div data-part="text">
+      <div id={`${id}-title`} data-part="title">
+        {props.title}
+      </div>
+      <Show when={description()}>
+        <div id={`${id}-text`} data-part="description">
+          {description()}
+        </div>
+      </Show>
+    </div>
+  )
+  return { text, control }
+}
+
+/** A row: title and description at the left, its control at the right. At least 56 px tall, a hairline under it. */
+export function SettingsRow(props: RowContent) {
+  const row = useRow(props)
   return (
     <div data-vxs-settings="row">
-      <div data-part="text">
-        <div id={`${id}-title`} data-part="title">
-          {props.title}
-        </div>
-        <Show when={props.description}>
-          <div id={`${id}-text`} data-part="description">
-            {props.description}
-          </div>
-        </Show>
-      </div>
-      <div data-part="control">{typeof props.children === "function" ? props.children(label) : props.children}</div>
+      {row.text()}
+      <div data-part="control">{row.control()}</div>
     </div>
   )
 }
 
 /** The switch of a row. */
 export function SettingsSwitch(
-  props: SettingsRowLabel & { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean },
+  props: SettingsControlName & { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean },
 ) {
   return (
     <span data-vxs-settings="switch">
@@ -150,6 +173,7 @@ export function SettingsSwitch(
         checked={props.checked}
         onChange={props.onChange}
         disabled={props.disabled}
+        ariaLabel={"aria-label" in props ? props["aria-label"] : undefined}
         aria-labelledby={props["aria-labelledby"]}
         aria-describedby={props["aria-describedby"]}
       />
@@ -168,7 +192,7 @@ export type SettingsOption<T extends string> = {
 
 /** The value button of a row, with its menu. The value is right aligned, at least 140 px wide. */
 export function SettingsSelect<T extends string>(
-  props: SettingsRowLabel & {
+  props: SettingsControlName & {
     value: T
     options: readonly SettingsOption<T>[]
     onChange: (value: T) => void
@@ -180,17 +204,21 @@ export function SettingsSelect<T extends string>(
   },
 ) {
   const id = createUniqueId()
+  const name = () => ("aria-label" in props ? props["aria-label"] : undefined)
+  const value = () =>
+    props.options.find((option) => option.value === props.value)?.label ?? props.placeholder ?? props.value
   return (
     <VxsMenu placement="bottom-end">
       <VxsMenuTrigger
         type="button"
         data-vxs-settings="select"
         disabled={props.disabled}
-        aria-labelledby={`${props["aria-labelledby"]} ${id}`}
+        aria-label={name() ? `${name()}, ${value()}` : undefined}
+        aria-labelledby={name() ? undefined : `${props["aria-labelledby"]} ${id}`}
         aria-describedby={props["aria-describedby"]}
       >
         <span id={id} data-part="value">
-          {props.options.find((option) => option.value === props.value)?.label ?? props.placeholder ?? props.value}
+          {value()}
         </span>
         <span data-part="chevron" aria-hidden="true">
           <VxsIcon name="chevron-down" size={12} />
@@ -198,6 +226,7 @@ export function SettingsSelect<T extends string>(
       </VxsMenuTrigger>
       <VxsMenuContent
         data-vxs-settings="select-menu"
+        aria-label={name()}
         aria-labelledby={props["aria-labelledby"]}
         style={{ "min-width": `${props.menuWidth ?? 220}px` }}
       >
@@ -269,18 +298,16 @@ export function SettingsCard(props: ParentProps<{ label?: string; pad?: boolean 
 
 /** A line of a card: glyph, title over a quieter line, and its controls. */
 export function SettingsCardRow(
-  props: ParentProps<{
-    title: JSX.Element
-    description?: JSX.Element
+  props: RowContent & {
     /** A Signature icon, or the board's own shape. */
     glyph?: IconName | JSX.Element
     /** The least height: 48 (default), 52 for servers, 44 or 40 for one line. */
     height?: 40 | 44 | 48 | 52
-  }>,
+  },
 ) {
-  const height = () => props.height ?? 48
+  const row = useRow(props)
   return (
-    <div data-vxs-settings="card-row" data-height={height()} role="listitem">
+    <div data-vxs-settings="card-row" data-height={props.height ?? 48} role="listitem">
       <Show when={props.glyph}>
         {(glyph) => {
           const name = () => glyph() as unknown
@@ -293,13 +320,8 @@ export function SettingsCardRow(
           )
         }}
       </Show>
-      <div data-part="text">
-        <div data-part="title">{props.title}</div>
-        <Show when={props.description}>
-          <div data-part="description">{props.description}</div>
-        </Show>
-      </div>
-      {props.children}
+      {row.text()}
+      {row.control()}
     </div>
   )
 }
@@ -327,9 +349,7 @@ export function SettingsNote(
       aria-label={props.label}
     >
       <p data-part="text">{props.children}</p>
-      <Show when={props.actions}>
-        <div data-part="actions">{props.actions}</div>
-      </Show>
+      <Show when={props.actions}>{(actions) => <div data-part="actions">{actions()}</div>}</Show>
     </div>
   )
 }

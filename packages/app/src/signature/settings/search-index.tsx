@@ -244,7 +244,7 @@ export function settingsEntry(id: SettingsPageId) {
 }
 
 /** Names other surfaces use for a page: today's `computer` tab, and the ids on the boards. */
-const aliases: Record<string, SettingsPageId> = {
+const aliases: Record<string, SettingsPageId | undefined> = {
   computer: "hands",
   env: "servers",
   keys: "shortcuts",
@@ -258,8 +258,9 @@ const aliases: Record<string, SettingsPageId> = {
 /** `/place/settings/<page>/<section>`: the page and section the rest of the address names. No page is General. */
 export function parseSettingsRest(rest: string) {
   const [page = "", ...section] = rest.split("/")
-  const id = decodeURIComponent(page) || "general"
-  return { page: aliases[id] ?? id, section: section.length ? decodeURIComponent(section.join("/")) : undefined }
+  // Ids and copy keys need no escapes, so nothing is decoded (a stray "%" would throw).
+  const id = page || "general"
+  return { page: aliases[id] ?? id, section: section.join("/") || undefined }
 }
 
 /** The rest of the address for a page, or for one section of it (the section's copy key, as in the page's `search`). */
