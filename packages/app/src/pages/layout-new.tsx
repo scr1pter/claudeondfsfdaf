@@ -1297,7 +1297,7 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]'),
+      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -1309,7 +1309,7 @@ export default function NewLayout(props: ParentProps) {
     typeof document !== "undefined" &&
     Boolean(
       document.querySelector(
-        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"]',
+        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
       ),
     )
 
