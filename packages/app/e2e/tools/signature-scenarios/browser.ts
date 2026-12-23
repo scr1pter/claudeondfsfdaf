@@ -8,6 +8,7 @@
 
 import type { Page, Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { stagePage } from "./browser-page"
 import baseScenario, { NOW, projects, type Scenario, type ScenarioOptions } from "./base"
 
 export const TABLET_ID = "ses_tablet"
@@ -23,6 +24,10 @@ export type BrowserOptions = ScenarioOptions & {
   browser?: BrowserState
   /** Both pages are open. `false` leaves the one in front alone. Default true. */
   tabs?: boolean
+  /** The docs page is drawn as wide as the stage, as the full view's board draws it. */
+  stage?: boolean
+  /** The desktop has a window for the browser and keeps site data. Default true. */
+  desktopParts?: boolean
 }
 export type FakeTab = { id: string; url: string; title: string }
 
@@ -112,7 +117,7 @@ const calls = (state: BrowserState) => {
 
 const START = NOW - 4 * 60_000
 
-function transcript(state: BrowserState) {
+function transcript(state: BrowserState, interacting = false) {
   const user = "msg_3000_user"
   const assistant = "msg_3001_assistant"
   const model = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
@@ -125,7 +130,8 @@ function transcript(state: BrowserState) {
     type: "text",
     text: value,
   })
-  const list = calls(state)
+  // Waiting to click on the docs page, Vector has opened it already.
+  const list = interacting ? calls("driving").slice(0, 6) : calls(state)
   const typed = state === "idle" ? "site permissions" : "site permis"
   const tools = list.map((call, index) => {
     const running = state === "driving" && index === list.length - 1
@@ -167,7 +173,7 @@ function transcript(state: BrowserState) {
     type: "tool",
     callID: "call_b9",
     tool: "browser",
-    state: { status: "running", input: { action: "open_tab", url: DOCS }, time: { start: START + 11_000 } },
+    state: { status: "running", input: interacting ? { action: "click", ref: "ref_7" } : { action: "open_tab", url: DOCS }, time: { start: START + (interacting ? 13_000 : 11_000) } },
   }
   return [
     {
@@ -220,7 +226,7 @@ const openTabs = (state: BrowserState, both: boolean): FakeTab[] => {
 // ---- The desktop ----
 
 /** Runs in the page before the app: `window.api`'s browser half, over an element that stands in for the native view. */
-function fakeDesktop(seed: { redirects: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
+function fakeDesktop(seed: { back: boolean; redirects: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
   type Listener<T> = (event: T) => void
   const pageListeners = new Set<Listener<unknown>>()
   const activityListeners = new Set<Listener<unknown>>()
@@ -268,7 +274,7 @@ function fakeDesktop(seed: { redirects: string; context: string; tabs: FakeTab[]
       contextId: seed.context,
       url: tab.url,
       title: tab.title,
-      canGoBack: true,
+      canGoBack: seed.back,
       canGoForward: false,
       loading: false,
     }
@@ -285,7 +291,17 @@ function fakeDesktop(seed: { redirects: string; context: string; tabs: FakeTab[]
     if (input.command === "detach") now.attached = false
     if (input.command === "setVisible") now.visible = input.visible !== false
     if (input.command === "setBounds" && input.bounds && now.attached) {
-      const { x, y, width, height } = input.bounds
+      const { width, height } = input.bounds
+      // The full view floats the chat over the page. The desktop stacks the two; here the page has to be drawn in the
+      // panel to lie under it. It still stands exactly where the panel asked.
+      const run = document.querySelector("[data-vxs-run]")
+      const host = run?.querySelector<HTMLElement>('[data-vxs-browser] [data-slot="viewport"]') ?? document.body
+      if (view().parentElement !== host) host.append(view())
+      const from = run ? host.getBoundingClientRect() : { x: 0, y: 0 }
+      const x = input.bounds.x - from.x
+      const y = input.bounds.y - from.y
+      view().style.position = run ? "absolute" : "fixed"
+      view().style.zIndex = run ? "0" : "2147483000"
       Object.assign(view().style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` })
     }
     // As the desktop: another site only when it is allowed, and a new tab stays on the origin it was asked for.
@@ -384,7 +400,10 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
     time: { created: START, updated: START },
   }
   const sessions = [...inner.mock.sessions, session]
-  const tabs = openTabs(state, options.tabs !== false)
+  // The full view's board waits on the docs page, to click and type there; Browser A's waits to open it.
+  const interacting = state === "waiting" && !!options.stage
+  const docs = !!options.stage && (state === "idle" || state === "waiting")
+  const tabs = docs ? openTabs("driving", false) : openTabs(state, options.tabs !== false)
   const typed = state === "idle" ? "site permissions" : "site permis"
   // The dev server answers once something is open on it, or once a test starts it.
   const server = { up: state !== "empty" }
@@ -407,17 +426,17 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
               {
                 id: "per_tablet",
                 sessionID: TABLET_ID,
-                permission: "browser_external",
+                permission: interacting ? "browser_interact" : "browser_external",
                 patterns: ["https://vectordev.ai"],
                 always: ["https://vectordev.ai"],
-                metadata: { action: "open_tab", url: DOCS },
+                metadata: { action: interacting ? "click" : "open_tab", url: DOCS },
                 tool: { messageID: "msg_3001_assistant", callID: "call_b9" },
               },
             ]
           : []),
       ],
       pageMessages: (id, limit, before) =>
-        id === TABLET_ID ? { items: transcript(state) } : messages(id, limit, before),
+        id === TABLET_ID ? { items: transcript(state, interacting) } : messages(id, limit, before),
       fileList: () => [{ name: "pnpm-lock.yaml", path: "pnpm-lock.yaml", absolute: `${SITE.directory}/pnpm-lock.yaml`, type: "file", ignored: false }],
       fileContent: (path) => ({
         type: "text",
@@ -448,13 +467,20 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
         return url.origin === DEV_SERVER && server.up ? route.fulfill({ status: 200, body: "" }) : route.abort()
       })
       await page.addInitScript(fakeDesktop, {
+        back: !options.stage,
         redirects: REDIRECTS,
         context: TABLET_ID,
         tabs,
         active: (state === "idle" ? tabs[0] : tabs.at(-1))?.id ?? "",
         pages: {
           [CODIUM]: codiumPage,
-          [DOCS]: docsPage(typed, state === "driving", state === "driving" || state === "control"),
+          [DOCS]: options.stage
+            ? stagePage({
+                typed: state !== "waiting",
+                caret: state === "driving" || state === "control",
+                driving: state === "driving",
+              })
+            : docsPage(typed, state === "driving", state === "driving" || state === "control"),
         },
       })
     },

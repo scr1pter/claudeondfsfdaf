@@ -1,29 +1,129 @@
 // What the browser's views share for one session and must outlive a closed panel: who took the page over, how the page
-// is shown, and the servers started from here.
-import { createStore } from "solid-js/store"
+// is shown, where the chat card floats, and the servers started from here.
+//
+// In the desktop app the browser can be in a window of its own, and the chat card is a page of its own over the native
+// view. Each is a second copy of the app, so what is set in one is told to the others over a channel. The main window
+// says nothing until such a copy has said it is there.
+import { createStore, reconcile } from "solid-js/store"
 
-/** `beside` the chat (this unit), `run` (the page takes the stage) and `inspect` (elements, console, network). */
+/** `beside` the chat, `run` (the page takes the stage) and `inspect` (elements, console, network). */
 export type BrowserViewMode = "beside" | "run" | "inspect"
 
-type Control = {
+export type CardCorner = "br" | "bl" | "tr" | "tl"
+export type RunCard = { corner: CardCorner; tab: "chat" | "steps"; minimized: boolean }
+
+type Shared = {
   /** The user message the page was taken over under. A newer message, a "Give back" included, ends the control. */
   takenOver?: string
-  view?: BrowserViewMode
+  card?: RunCard
 }
+/** Each window's own: a browser in its own window is not the main window's full view. */
+type Control = Shared & { view?: BrowserViewMode }
+
+/** What one copy asks of the others: the card is dragged in its own page, and the window it floats in moves it. */
+export type BrowserAct =
+  | { do: "drag"; dx: number; dy: number }
+  | { do: "drop"; dx: number; dy: number }
+  | { do: "film"; index: number }
+  | { do: "review" }
+
+type Start = { at: number; open: boolean }
+type Snapshot = {
+  shared: Record<string, Shared>
+  started: Record<string, string | undefined>
+  begun: Record<string, Start | undefined>
+}
+type Message =
+  | { type: "hello" }
+  | { type: "snapshot"; snapshot: Snapshot }
+  | { type: "shared"; key: string; shared: Shared }
+  | { type: "started"; key: string; terminal?: string }
+  | { type: "begun"; key: string; start?: Start }
+  | { type: "act"; key: string; act: BrowserAct }
+
+const START: RunCard = { corner: "br", tab: "chat", minimized: false }
 
 const [sessions, setSessions] = createStore<Record<string, Control>>({})
-
-export const browserControl = (key: string): Control => sessions[key] ?? {}
-export const setTakenOver = (key: string, messageID: string | undefined) =>
-  setSessions(key, (current) => ({ ...current, takenOver: messageID }))
-export const setBrowserView = (key: string, view: BrowserViewMode) =>
-  setSessions(key, (current) => ({ ...current, view }))
-
 /** Servers started here, by directory and script: the terminal tab each runs in. */
 const [started, setStarted] = createStore<Record<string, string | undefined>>({})
 /** When each start was asked for, and whether its page opens here once it answers. A session switch must not lose it. */
-const [begun, setBegun] = createStore<Record<string, { at: number; open: boolean } | undefined>>({})
+const [begun, setBegun] = createStore<Record<string, Start | undefined>>({})
+const actors = new Set<(key: string, act: BrowserAct) => void>()
+
+/** The copy of the app this is: undefined in a main window. */
+export const surface = () =>
+  typeof document === "undefined" ? undefined : (document.documentElement.dataset.vxsSurface as "browser" | "chat" | undefined)
+
+const shared = (control: Control): Shared => ({ takenOver: control.takenOver, card: control.card && { ...control.card } })
+const peers = { any: !!surface() }
+const channel =
+  typeof document === "undefined" || typeof BroadcastChannel === "undefined"
+    ? undefined
+    : new BroadcastChannel("vector.browser")
+const tell = (message: Message) => {
+  if (peers.any) channel?.postMessage(message)
+}
+
+channel?.addEventListener("message", (event: MessageEvent<Message>) => {
+  const message = event.data
+  if (message.type === "hello") {
+    peers.any = true
+    return tell({
+      type: "snapshot",
+      snapshot: {
+        shared: Object.fromEntries(Object.entries(sessions).map(([key, control]) => [key, shared(control)])),
+        started: { ...started },
+        begun: Object.fromEntries(Object.entries(begun).map(([key, start]) => [key, start && { ...start }])),
+      },
+    })
+  }
+  if (message.type === "snapshot") {
+    // Only the copy that asked has nothing of its own yet.
+    if (!surface()) return
+    Object.entries(message.snapshot.shared).forEach(([key, value]) => setSessions(key, (now) => ({ ...now, ...value })))
+    setStarted(reconcile(message.snapshot.started))
+    return setBegun(reconcile(message.snapshot.begun))
+  }
+  if (message.type === "shared") return setSessions(message.key, (now) => ({ ...now, ...message.shared }))
+  if (message.type === "started") return setStarted(message.key, message.terminal)
+  if (message.type === "begun") return setBegun(message.key, message.start)
+  actors.forEach((actor) => actor(message.key, message.act))
+})
+if (surface()) tell({ type: "hello" })
+
+export const browserControl = (key: string): Control => sessions[key] ?? {}
+const share = (key: string, change: Shared) => {
+  setSessions(key, (current) => ({ ...current, ...change }))
+  tell({ type: "shared", key, shared: shared(browserControl(key)) })
+}
+export const setTakenOver = (key: string, messageID: string | undefined) => share(key, { takenOver: messageID })
+export const setBrowserView = (key: string, view: BrowserViewMode) =>
+  setSessions(key, (current) => ({ ...current, view }))
+/** The full view is up: the page has the stage and the chat floats over it. */
+export const browserRuns = (key: string) => browserControl(key).view === "run"
+
+/** The chat is the card, in this window or as the copy over the native page. */
+export const chatInCard = (key: string) => browserRuns(key) || surface() === "chat"
+
+export const runCard = (key: string): RunCard => browserControl(key).card ?? START
+export const setRunCard = (key: string, change: Partial<RunCard>) =>
+  share(key, { card: { ...runCard(key), ...change } })
+
 export const beginningServer = (key: string) => begun[key]
-export const setBeginningServer = (key: string, start: { at: number; open: boolean } | undefined) => setBegun(key, start)
+export const setBeginningServer = (key: string, start: Start | undefined) => {
+  setBegun(key, start)
+  tell({ type: "begun", key, start })
+}
 export const startedServer = (key: string) => started[key]
-export const setStartedServer = (key: string, terminal: string | undefined) => setStarted(key, terminal)
+export const setStartedServer = (key: string, terminal: string | undefined) => {
+  setStarted(key, terminal)
+  tell({ type: "started", key, terminal })
+}
+
+/** Asks the other copies of the app to do something for this session. */
+export const askCopies = (key: string, act: BrowserAct) => tell({ type: "act", key, act })
+export const onCopyAsks = (key: string, run: (act: BrowserAct) => void) => {
+  const actor = (asked: string, act: BrowserAct) => (asked === key ? run(act) : undefined)
+  actors.add(actor)
+  return () => void actors.delete(actor)
+}

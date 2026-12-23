@@ -91,6 +91,8 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
+import { BrowserStage } from "@/signature/screens/browser/browser-stage"
+import { browserRuns, chatInCard } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -589,7 +591,8 @@ export default function Page() {
   // Signature (B19): the terminal sits at the bottom of the conversation column, so the side panel keeps the
   // stage's full height beside it (SessionTools view=terminal). The editor takes the whole stage and collapses that
   // column, so there the terminal stays under the split row, as today.
-  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen())
+  // In the Browser's full view that column floats over the page, so the terminal goes under the page too.
+  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen() && !browserRuns(sessionKey()))
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
   const chatResize = () => ({
@@ -2191,6 +2194,7 @@ export default function Page() {
         promptInput={
           <PromptInput
             controls={inputController()}
+            compact={chatInCard(sessionKey())}
             ref={(el) => {
               inputRef = el
             }}
@@ -2412,6 +2416,7 @@ export default function Page() {
           />
 
           <BackgroundTasksPane />
+          <BrowserStage />
           <BrowserActivity
             sessionID={params.id}
             parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}

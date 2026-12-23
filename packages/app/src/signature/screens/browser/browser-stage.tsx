@@ -1,0 +1,126 @@
+// What the browser needs of the session around it, whether or not its panel is open: the browser's own window, and
+// the two second copies of the app that show one part of a session each. Draws nothing itself.
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js"
+import { createStore } from "solid-js/store"
+import { useSDK } from "@/context/sdk"
+import { useSessionLayout } from "@/pages/session/session-layout"
+import { handleNotificationClick } from "@/utils/notification-click"
+import { useSignature } from "../../flag"
+import { useFrameContext } from "../../frame/frame-context"
+import type { PanelContext } from "../../registry/context"
+import { askCopies, browserRuns, onCopyAsks, setBrowserView, surface } from "./control-store"
+import { createBrowserController } from "./controller"
+import { browserWindowApi } from "./desktop-window"
+import { focusAsk } from "./focus-ask"
+import { RunCardParts } from "./run-card"
+
+/** The tasks whose browser is in a window of its own, and those whose tabs came back while another task was shown. */
+const [windows, setWindows] = createStore<Record<string, "open" | "back" | undefined>>({})
+const [reviews, setReviews] = createSignal<string>()
+let listening = false
+
+export const inOwnWindow = (contextId: string) => windows[contextId] === "open"
+
+function listen() {
+  const api = browserWindowApi()
+  if (listening || !api || surface()) return
+  listening = true
+  api.onChange((event) => setWindows(event.contextId, event.open ? "open" : "back"))
+  api.onShow((event) => {
+    if (event.href) return handleNotificationClick(event.href)
+    setReviews(event.contextId)
+  })
+  void api.list().then((list) => list.forEach((id) => setWindows(id, "open")), () => undefined)
+}
+
+export function BrowserStage() {
+  const signature = useSignature()
+  const layout = useSessionLayout()
+  return (
+    <Show when={signature() && layout.params.id} keyed>
+      {(id) => (
+        <Show when={surface()} fallback={<Main contextId={id} />}>
+          {(kind) => (
+            <Show when={kind() === "chat"} fallback={<OwnWindow />}>
+              <ChatCard contextId={id} />
+            </Show>
+          )}
+        </Show>
+      )}
+    </Show>
+  )
+}
+
+function Main(props: { contextId: string }) {
+  const layout = useSessionLayout()
+  const key = layout.sessionKey()
+  listen()
+  const beside = () => {
+    layout.view().reviewPanel.open()
+    void layout.tabs().open("preview")
+    layout.tabs().setActive("preview")
+  }
+  createEffect(
+    on(
+      () => windows[props.contextId],
+      (now) => {
+        if (now === "open") {
+          // The chat fills the stage; the page is in its own window.
+          setBrowserView(key, "beside")
+          if (layout.tabs().active() !== "preview") return
+          layout.tabs().close("preview")
+          layout.view().reviewPanel.close()
+        }
+        if (now !== "back") return
+        setWindows(props.contextId, undefined)
+        beside()
+      },
+    ),
+  )
+  createEffect(() => {
+    if (reviews() !== props.contextId) return
+    setReviews(undefined)
+    focusAsk()
+  })
+  // Another pane, or a closed panel, ends the full view: the page comes back beside the chat.
+  createEffect(() => {
+    if (!browserRuns(key)) return
+    if (layout.view().reviewPanel.opened() && layout.tabs().active() === "preview") return
+    setBrowserView(key, "beside")
+  })
+  return null
+}
+
+/** The browser's own window shows its pane and nothing else, whatever this copy's saved layout says. */
+function OwnWindow() {
+  const layout = useSessionLayout()
+  createEffect(() => {
+    if (!layout.view().reviewPanel.opened()) layout.view().reviewPanel.open()
+    if (layout.tabs().active() === "preview") return
+    void layout.tabs().open("preview")
+    layout.tabs().setActive("preview")
+  })
+  return null
+}
+
+/** The chat card shows the conversation and nothing else. */
+function ChatCard(props: { contextId: string }) {
+  const layout = useSessionLayout()
+  const frame = useFrameContext()
+  const sdk = useSDK()
+  const key = layout.sessionKey()
+  createEffect(() => {
+    if (layout.view().reviewPanel.opened()) layout.view().reviewPanel.close()
+    if (layout.view().terminal.opened()) layout.view().terminal.close()
+  })
+  const ctx: PanelContext = { ...frame, session: { id: props.contextId, directory: sdk().directory } }
+  const browser = createBrowserController({ ctx, contextId: props.contextId, sessionKey: key, watching: true })
+  onCleanup(onCopyAsks(key, (act) => (act.do === "review" ? focusAsk() : undefined)))
+  return (
+    <RunCardParts
+      browser={browser}
+      onDrag={(dx, dy) => askCopies(key, { do: "drag", dx, dy })}
+      onDrop={(dx, dy) => askCopies(key, { do: "drop", dx, dy })}
+    />
+  )
+}
