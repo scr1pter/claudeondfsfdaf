@@ -3,7 +3,21 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { For, Match, Show, Switch, type JSX } from "solid-js"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
+import { useModels } from "@/context/models"
+import { useFrameContext } from "../../../frame/frame-context"
 import type { Tone } from "./model"
+
+/**
+ * After one of these overlays closed: when nothing else took the keyboard, it goes to More, where the drawer was opened
+ * from. The menu row that was pressed there is gone by now, and so is the drawer when it opened the launcher.
+ */
+export const focusMore = () =>
+  setTimeout(() => {
+    if (document.activeElement !== document.body) return
+    document
+      .querySelector<HTMLElement>('[data-vxs-part="sidebar-verbs"] [aria-haspopup]')
+      ?.focus({ preventScroll: true })
+  })
 
 const STEP: Record<string, number | undefined> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
 
@@ -153,6 +167,25 @@ export function RunGlyph(props: { tone: Tone }) {
       </Switch>
     </span>
   )
+}
+
+/**
+ * The launcher's own model. A pick is also remembered as used last: NewLayout puts the launcher back on the last used
+ * model whenever its choice changes, so a pick it does not find there would be undone at once.
+ */
+export function useLauncherModel(): ModelSelectorModelState {
+  const ctx = useFrameContext()
+  const models = useModels()
+  const model = () => ctx.bridge.launcher.model
+  return {
+    list: () => model().list(),
+    visible: (key) => model().visible(key),
+    current: () => model().current(),
+    set: (key, options) => {
+      if (key && options?.recent) models.recent.push(key)
+      model().set(key, options)
+    },
+  }
 }
 
 /** The model chip of the launcher. `host` is an installed agent's own list: fixed, with "Model:" before the name. */

@@ -905,6 +905,9 @@ html[data-shell="signature"] .vxs-launcher [data-part="compare"] {
   align-items: center;
   gap: 12px;
 }
+html[data-shell="signature"] .vxs-launcher [data-part="hosts"] ~ [data-part="compare"] {
+  margin-top: 12px;
+}
 html[data-shell="signature"] .vxs-launcher [data-part="compare"] > div {
   flex: 1;
   min-width: 0;
@@ -1132,7 +1135,7 @@ html[data-shell="signature"] .vxs-launcher [data-part="options"]:focus-visible {
 }
 
 /* How many agents, from the "Concurrent agents" chip. */
-html[data-shell="signature"] [data-vxs-launcher-amounts] {
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-launcher-amounts] {
   padding: 12px;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text);

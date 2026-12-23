@@ -386,8 +386,7 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         getGraph: async () => ({ explicit: false, graph: { links: [] } }),
         setGraph: async (id: string, graph: unknown) => {
           await note("group.setGraph", { id, graph })
-          if (input.refusePairing) throw new Error("The pairing was not saved.")
-          return { ok: true }
+          return input.refusePairing ? { ok: false, errors: ["No such member."] } : { ok: true }
         },
       }
       const externalAgents = {

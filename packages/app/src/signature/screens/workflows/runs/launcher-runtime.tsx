@@ -12,7 +12,7 @@ import { OffInZdr } from "@/features/zdr/off-in-zdr"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useFrameContext } from "../../../frame/frame-context"
 import { hostStatus } from "./model"
-import { LauncherModel, RadioMark, radioKeys, RunSwitch } from "./parts"
+import { LauncherModel, RadioMark, radioKeys, RunSwitch, useLauncherModel } from "./parts"
 
 const desktop = () => Boolean(globalThis.window?.api)
 
@@ -67,7 +67,8 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
   const id = createUniqueId()
   const vector = () => !runtime.form().compare.get() && runtime.form().runtime.get() === "vector"
   const host = () => !runtime.form().compare.get() && Boolean(runtime.chosen())
-  const name = () => runtime.form().model.current()?.name ?? t("vxs.launcher.model.none")
+  const model = useLauncherModel()
+  const name = () => model.current()?.name ?? t("vxs.launcher.model.none")
   const hostLine = () => {
     const row = runtime.chosen()
     if (row) return `${row.agent.name} · ${t(hostStatus(row))}`
@@ -103,7 +104,7 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
             </span>
           </button>
           <LauncherModel
-            model={runtime.form().model}
+            model={model}
             name={name()}
             label={t("vxs.launcher.model", { name: name() })}
             title={t("vxs.launcher.model.tip")}

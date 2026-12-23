@@ -22,7 +22,7 @@ import {
   LauncherInstalled,
   LauncherRuntime,
 } from "../screens/workflows/runs/launcher-runtime"
-import { Choices, radioKeys, RadioMark } from "../screens/workflows/runs/parts"
+import { Choices, focusMore, radioKeys, RadioMark } from "../screens/workflows/runs/parts"
 
 function LauncherOverlay(props: OverlayProps) {
   const ctx = useFrameContext()
@@ -42,9 +42,19 @@ function LauncherOverlay(props: OverlayProps) {
 
   onMount(() => {
     ctx.bridge.workspaces.clearError()
-    setPanel(root?.closest<HTMLElement>('[data-vxs="dialog"]') ?? undefined)
-    focus("textarea")
+    const dialog = root?.closest<HTMLElement>('[data-vxs="dialog"]') ?? undefined
+    setPanel(dialog)
+    // The instructions take the first focus, not the close button (Kobalte's own event, sent once after this).
+    dialog?.addEventListener(
+      "focusScope.autoFocusOnMount",
+      (event) => {
+        event.preventDefault()
+        root?.querySelector("textarea")?.focus({ preventScroll: true })
+      },
+      { once: true },
+    )
   })
+  onCleanup(focusMore)
   // A launch that worked closes this at once, so what it could not save has nowhere else to be said.
   onCleanup(() => {
     const late = launching ? ctx.bridge.workspaces.error() : ""

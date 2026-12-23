@@ -6,6 +6,7 @@ import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { openWorkspaces, runStatus, shownRuns, workspaceTone } from "../screens/workflows/runs/model"
+import { focusMore } from "../screens/workflows/runs/parts"
 import { RunActionsBar, RunDetail } from "../screens/workflows/runs/run-detail"
 
 function CoordinatedRunsOverlay(props: OverlayProps) {
@@ -14,6 +15,9 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
   const clock = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(clock))
   let panel: HTMLDivElement | undefined
+  // The launcher takes this one's place: it has the keyboard, so the drawer does not hand it back.
+  let replaced = false
+  onCleanup(focusMore)
 
   const runs = () => shownRuns(ctx.bridge.swarmRuns())
   const selected = () => {
@@ -47,12 +51,14 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
             event.preventDefault()
             panel?.focus({ preventScroll: true })
           }}
+          onCloseAutoFocus={(event: Event) => replaced && event.preventDefault()}
         >
           <header>
             <Dialog.Title as="h2">{ctx.t("vxs.runs.title")}</Dialog.Title>
             <VxsButton
               kind="accent"
               onClick={() => {
+                replaced = true
                 ctx.bridge.launcher.mode.set("swarm")
                 ctx.overlays.open("launcher")
               }}

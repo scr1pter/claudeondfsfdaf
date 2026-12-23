@@ -1,21 +1,23 @@
 // A coordinated run's own choices: the model, how work is routed, and how many agents work at once.
+import { Popover } from "@kobalte/core/popover"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { Show } from "solid-js"
 import { useFrameContext } from "../../../frame/frame-context"
-import { Choices, LauncherModel } from "./parts"
+import { Choices, LauncherModel, useLauncherModel } from "./parts"
 
 export function LauncherRun(props: { mount: HTMLElement | undefined }) {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
-  const name = () => form().model.current()?.name ?? ctx.t("vxs.launcher.model.none")
+  const model = useLauncherModel()
+  const name = () => model.current()?.name ?? ctx.t("vxs.launcher.model.none")
   const atOnce = () => Math.min(form().concurrency.get(), form().maxAgents.get())
   return (
     <>
       <div data-part="routing">
         <LauncherModel
-          model={form().model}
+          model={model}
           name={name()}
           label={ctx.t("vxs.launcher.model", { name: name() })}
           title={ctx.t("vxs.launcher.model.runTip")}
@@ -46,40 +48,48 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
               <VxsIcon name="chevron-down" size={12} />
             </span>
           </VxsPopoverTrigger>
-          <VxsPopoverContent width={260} flush aria-label={ctx.t("vxs.launcher.run.atOnce")} data-vxs-launcher-amounts>
-            <label>
-              <span>{ctx.t("vxs.launcher.run.atOnce")}</span>
-              <input
-                type="number"
-                min="1"
-                max={form().maxAgents.get()}
-                value={atOnce()}
-                onChange={(event) => {
-                  form().concurrency.set(Number(event.currentTarget.value))
-                  event.currentTarget.value = String(atOnce())
-                }}
-              />
-            </label>
-            <label>
-              <span>{ctx.t("vxs.launcher.run.max")}</span>
-              <input
-                type="number"
-                min="2"
-                value={form().maxAgents.get()}
-                onChange={(event) => {
-                  form().maxAgents.set(Number(event.currentTarget.value))
-                  event.currentTarget.value = String(form().maxAgents.get())
-                }}
-              />
-            </label>
-            <p>
-              {ctx.t("vxs.launcher.run.maxAbout")} {ctx.t("vxs.launcher.run.untouched")}
-            </p>
-          </VxsPopoverContent>
+          {/* Inside the dialog: the page around it is hidden from assistive tools while it is open. */}
+          <Popover.Portal mount={props.mount}>
+            <VxsPopoverContent
+              width={260}
+              portal={false}
+              aria-label={ctx.t("vxs.launcher.run.atOnce")}
+              data-vxs-launcher-amounts
+            >
+              <label>
+                <span>{ctx.t("vxs.launcher.run.atOnce")}</span>
+                <input
+                  type="number"
+                  min="1"
+                  max={form().maxAgents.get()}
+                  value={atOnce()}
+                  onChange={(event) => {
+                    form().concurrency.set(Number(event.currentTarget.value))
+                    event.currentTarget.value = String(atOnce())
+                  }}
+                />
+              </label>
+              <label>
+                <span>{ctx.t("vxs.launcher.run.max")}</span>
+                <input
+                  type="number"
+                  min="2"
+                  value={form().maxAgents.get()}
+                  onChange={(event) => {
+                    form().maxAgents.set(Number(event.currentTarget.value))
+                    event.currentTarget.value = String(form().maxAgents.get())
+                  }}
+                />
+              </label>
+              <p>
+                {ctx.t("vxs.launcher.run.maxAbout")} {ctx.t("vxs.launcher.run.untouched")}
+              </p>
+            </VxsPopoverContent>
+          </Popover.Portal>
         </VxsPopover>
       </div>
       <Show
-        when={form().model.current()?.provider.id === ModelPlanStatus.PROVIDER_ID}
+        when={model.current()?.provider.id === ModelPlanStatus.PROVIDER_ID}
         fallback={<p data-part="note">{ctx.t("vxs.launcher.run.usageKeys")}</p>}
       >
         <p data-part="note">{ctx.t("vxs.launcher.run.usage")}</p>
