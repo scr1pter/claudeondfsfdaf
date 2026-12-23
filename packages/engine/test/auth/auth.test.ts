@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Effect, Result } from "effect"
+import { FSUtil } from "@vectordevai/core/fs-util"
+import { Global } from "@vectordevai/core/global"
+import { EffectFlock } from "@vectordevai/core/util/effect-flock"
+import { Effect, Option, Result } from "effect"
 import { Auth, AuthStorage } from "../../src/auth"
 import path from "node:path"
 import { tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
-const it = testEffect(LayerNode.compile(LayerNode.group([Auth.node, CrossSpawnSpawner.node])))
+const it = testEffect(
+  LayerNode.compile(LayerNode.group([Auth.node, CrossSpawnSpawner.node, EffectFlock.node, FSUtil.node])),
+)
 
 describe("Auth", () => {
   it.instance("set normalizes trailing slashes in keys", () =>
@@ -102,6 +107,25 @@ describe("Auth", () => {
       expect(data["kimi-code-plan-cn"]).toEqual({ type: "api", key: "current-fixture" })
       expect(data["kimi-for-coding"]).toEqual({ type: "api", key: "legacy-fixture" })
       yield* Effect.forEach(["kimi-code-plan-cn", "kimi-for-coding"], auth.remove)
+    }),
+  )
+
+  it.live("waits for a credential being saved only once a credential store exists", () =>
+    Effect.gen(function* () {
+      const auth = yield* Auth.Service
+      const fs = yield* FSUtil.Service
+      const flock = yield* EffectFlock.Service
+      const file = path.join(Global.Path.data, "auth.json")
+      const saving = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        flock.withLock(effect, `auth:${file}`, Global.Path.data)
+      yield* fs.remove(file, { force: true })
+      expect(yield* saving(auth.all().pipe(Effect.timeoutOption("4 seconds")))).toEqual(Option.some({}))
+      expect(yield* fs.exists(file)).toBe(false)
+
+      yield* auth.set("waited-for", { type: "api", key: "fixture" })
+      expect(yield* saving(auth.all().pipe(Effect.timeoutOption("200 millis")))).toEqual(Option.none())
+      expect(yield* auth.get("waited-for")).toEqual({ type: "api", key: "fixture" })
+      yield* auth.remove("waited-for")
     }),
   )
 
