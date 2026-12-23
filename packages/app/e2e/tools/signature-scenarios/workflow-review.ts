@@ -5,6 +5,7 @@
 // The board gives each file counts (+96 −12) far above the few lines it draws. The fake diffs carry the missing ones
 // before the first hunk, where the app counts them and draws nothing.
 
+import { parseReviewDiff } from "../../../src/utils/unified-diff"
 import baseScenario, { NOW, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
 
 type Row = [kind: "ctx" | "chg" | "add", text: string, next?: string]
@@ -261,7 +262,13 @@ export type ReviewDesk = {
   release(name: string): void
 }
 
-function installDesk(input: { agents: Record<string, unknown>[]; runs: Record<string, unknown>[]; main: string }) {
+function installDesk(input: {
+  agents: Record<string, unknown>[]
+  runs: Record<string, unknown>[]
+  main: string
+  /** Each changed file's hunk, by the first agent's diff. */
+  hunks: Record<string, string>
+}) {
   const waiting: Record<string, (() => void)[]> = {}
   const desk: ReviewDesk = {
     calls: [],
@@ -283,19 +290,23 @@ function installDesk(input: { agents: Record<string, unknown>[]; runs: Record<st
     delete desk.fail[name]
     if (words) throw new Error(words)
   }
-  const change = (list: Record<string, unknown>[], id: string, patch: Record<string, unknown>) =>
-    copy(Object.assign(list.find((item) => item.id === id)!, patch))
-  // As the desktop does: approved parts leave the diff, and the last one closes the workspace.
-  const without = (diff: string, selection: { hunkIds: string[]; files: string[] }) => {
-    const blocks = diff.split(/\n(?=diff --git )/)
-    const taken = selection.hunkIds.length + selection.files.length
-    return blocks.length > taken ? blocks.slice(taken) : []
+  // The app tells records apart by their revision, as the desktop writes them.
+  const change = (list: Record<string, unknown>[], id: string, patch: Record<string, unknown>) => {
+    const item = list.find((entry) => entry.id === id)!
+    return copy(Object.assign(item, patch, { revision: Number(item.revision) + 1 }))
   }
+  // As the desktop does: what was approved leaves the diff, and the last part closes the workspace. Every fake file
+  // has one hunk.
+  const without = (diff: string, selection: { hunkIds: string[]; files: string[] }) =>
+    diff.split(/\n(?=diff --git )/).filter((block) => {
+      const path = block.match(/^diff --git a\/(\S+)/)![1]!
+      return !selection.files.includes(path) && !selection.hunkIds.includes(input.hunks[path]!)
+    })
   const parallelWorkspaces = {
     list: async () => copy(desk.agents),
     refresh: async (id: string) => {
       await enter("refresh")
-      return change(desk.agents, id, {})
+      return copy(desk.agents.find((item) => item.id === id)!)
     },
     stop: async (id: string) => {
       await enter("stop", id)
@@ -372,6 +383,9 @@ export default function scenario(options: WorkflowReviewOptions = {}): Scenario 
         agents: [{ ...agents[0], ...options.agent }, agents[1]!],
         runs: [run],
         main: options.main ?? "",
+        hunks: Object.fromEntries(
+          parseReviewDiff(swarmDiffs.join("\n")).map((file) => [file.path, file.hunks[0]!.id]),
+        ),
       })
       if (options.open) await page.addInitScript(openWhenReady, options.open)
     },
