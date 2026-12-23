@@ -6,7 +6,6 @@ import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signatur
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
-import { createStore } from "solid-js/store"
 import { useCommand } from "@/context/command"
 import { usePlatform } from "@/context/platform"
 import {
@@ -22,12 +21,13 @@ import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
 import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
 import { DashboardGlyph } from "../../sidebar/glyphs"
-import { canBack, historyBack } from "../../sidebar/top/history"
+import { historyBack, lastPathWhere } from "../../sidebar/top/history"
 import { PlusGlyph } from "../../sidebar/tree/glyphs"
 import { openAgentSession } from "./agent-session-mount"
 import { AgentCard, AgentRow } from "./card"
 import { cloudSessionOf, createAgentsFeed } from "./feed"
 import { FilterChip } from "./filter-chip"
+import { noFilters, type Held } from "./held"
 import {
   groupKey,
   groupsOf,
@@ -37,7 +37,6 @@ import {
   statusKeys,
   whereOf,
   type DashboardAgent,
-  type Filters,
   type Where,
 } from "./model"
 import { Dot, Failed } from "./parts"
@@ -47,12 +46,13 @@ import { useAgentWords } from "./words"
 /** Anything open over the dashboard takes Escape first. */
 const OVER = '[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'
 
+/** The dashboard, or the page of one agent, at either of its addresses. */
+const AGENT_PAGE = /^\/(?:place\/agent-dashboard|parallel-workspaces)(?:[/?#]|$)/
+
 const toggled = <T,>(values: readonly T[], value: T) =>
   values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
 
-const none = { query: "", statuses: [], groups: [], where: [], pullRequest: undefined } satisfies Filters
-
-export function AgentsScreen() {
+export function AgentsScreen(props: { held: Held }) {
   const ctx = useFrameContext()
   const command = useCommand()
   const platform = usePlatform()
@@ -61,10 +61,9 @@ export function AgentsScreen() {
   const hairline = createScrolledHairline()
   const feed = createAgentsFeed(t("vxs.agents.where.cloud"))
   const [now, setNow] = createSignal(Date.now())
-  const [view, setView] = createSignal<"board" | "list">("board")
-  const [filters, setFilters] = createStore<Required<Omit<Filters, "pullRequest">> & Pick<Filters, "pullRequest">>({
-    ...none,
-  })
+  const filters = props.held.filters
+  const setFilters = props.held.setFilters
+  const view = () => props.held.state.view
   let root: HTMLElement | undefined
 
   const agents = feed.agents
@@ -92,7 +91,11 @@ export function AgentsScreen() {
       .filter((item) => item.messages.length && (!filtered() || shown.has(item.teamId)))
   })
 
-  const close = () => (canBack() ? historyBack(ctx.trigger) : ctx.navigate("/"))
+  // After an agent's page, one step back would open that page again: go to where the dashboard was opened from.
+  const close = () => {
+    const from = lastPathWhere((path) => !AGENT_PAGE.test(path))
+    return from && from === lastPathWhere(() => true) ? historyBack(ctx.trigger) : ctx.navigate(from ?? "/")
+  }
   // The launcher belongs to the task the dashboard was opened from: the dashboard closes first, as on the board.
   const launch = () => {
     const from = ctx.pathname()
@@ -107,16 +110,23 @@ export function AgentsScreen() {
     )
     close()
   }
-  const clear = () => setFilters({ ...none })
+  const clear = () => setFilters({ ...noFilters })
   const open = async (id: string) => {
     const session = cloudSessionOf(id)
-    if (!session) return openAgentSession(ctx, id)
+    if (!session) {
+      props.held.setState("opened", id)
+      return openAgentSession(ctx, id)
+    }
     const answer = await platform.hosted?.liveView({ id: session, mode: "view" }).catch(() => undefined)
     if (answer?.ok) return
     showToast({ title: t("vxs.agents.watch.failed"), description: hostedErrorText(answer), variant: "error" })
   }
 
   onMount(() => {
+    // Back from an agent's page, the focus goes to the card or the row that opened it.
+    const opened = props.held.state.opened
+    const from = opened && root?.querySelector<HTMLElement>(`[data-agent="${CSS.escape(opened)}"]`)
+    if (from) from.focus()
     if (document.activeElement === document.body) root?.focus({ preventScroll: true })
     const timer = setInterval(() => setNow(Date.now()), 1_000)
     const onKeyDown = (event: KeyboardEvent) => {
@@ -190,7 +200,7 @@ export function AgentsScreen() {
               <VxsSegmented
                 aria-label={t("vxs.agents.layout")}
                 value={view()}
-                onChange={(value) => setView(value === "list" ? "list" : "board")}
+                onChange={(value) => props.held.setState("view", value === "list" ? "list" : "board")}
               >
                 <VxsSegmentedItem value="board" title={t("vxs.agents.layout.board")}>
                   {t("vxs.agents.layout.board")}

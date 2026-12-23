@@ -1,12 +1,25 @@
-// The one place where U25B (one agent's own page: opening, picker, failed) plugs into the Agent Dashboard. The place
-// renders AgentSessionMount for /place/agent-dashboard/<workspace id>, and every card and row calls openAgentSession.
-// U25B builds its screen in screens/agents/session/, then changes both functions here: the first to render it, the
-// second to `ctx.openPlace("agent-dashboard", id)`. Until then an agent opens in today's workspace view.
-import { Navigate } from "@solidjs/router"
+// Where the Agent Dashboard and one installed agent's session (U25B, screens/agents/session) meet.
+// `/place/agent-dashboard/<workspace id>` shows the agent's page, and every card and list row opens it through
+// `openAgentSession`.
+import { decodeRouteSegment } from "@/utils/project-route"
+import { placeHref } from "../../registry/places"
 import type { FrameContext } from "../../registry/context"
+import { useFrameContext } from "../../frame/frame-context"
+import { InstalledAgentSession } from "./session"
 
 export function AgentSessionMount(props: { workspaceID: string }) {
-  return <Navigate href={`/parallel-workspaces/${encodeURIComponent(props.workspaceID)}`} />
+  const ctx = useFrameContext()
+  return (
+    <InstalledAgentSession
+      id={decodeRouteSegment(props.workspaceID)}
+      onBack={() => ctx.navigate(placeHref("agent-dashboard"))}
+    />
+  )
 }
 
-export const openAgentSession = (ctx: FrameContext, id: string) => ctx.bridge.open.workspace(id)
+/** An installed agent has a page here. Vector's own opens as its chat, and one that is merged or discarded says so. */
+export function openAgentSession(ctx: FrameContext, id: string) {
+  const record = ctx.bridge.parallelRecords().find((item) => item.id === id)
+  if (!record || record.runtime === "vector" || record.mergeState !== "none") return ctx.bridge.open.workspace(id)
+  ctx.openPlace("agent-dashboard", encodeURIComponent(id))
+}

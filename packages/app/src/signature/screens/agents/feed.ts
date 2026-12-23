@@ -1,7 +1,6 @@
 // What the Agent Dashboard lists: the agent workspaces NewLayout polls, and the cloud computer's own sessions.
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js"
 import { usePlatform } from "@/context/platform"
-import type { TeamConversation } from "@/features/agents/agent-dashboard-model"
 import {
   computerShown,
   decodeHostedStatus,
@@ -11,7 +10,7 @@ import {
   type HostedSession,
 } from "@/features/cloud/hosted/hosted-model"
 import { signatureSample } from "../../data/sample"
-import { useShellBridge, type ShellBridge } from "../../frame/shell-bridge"
+import { useShellBridge } from "../../frame/shell-bridge"
 import { CLOUD_RUNTIME, type DashboardAgent } from "./model"
 
 const CLOUD_POLL_MS = 15_000
@@ -79,34 +78,12 @@ function createCloudAgents(unnamed: string) {
   return createMemo(() => [...sessions().map((session) => fromSession(session, unnamed)), ...sample])
 }
 
-/** U07B adds the messages to the bridge. Until it lands they are read here, the way NewLayout reads them. */
-type Conversations = { list: () => TeamConversation[]; refresh(): Promise<void> }
-type GroupsApi = {
-  list(scope: {
-    sourcePath: string
-  }): Promise<{ id: string; name: string; messages?: TeamConversation["messages"] }[]>
-}
-
-function createConversations(bridge: ShellBridge & { conversations?: Conversations }) {
-  const [own, setOwn] = createSignal<TeamConversation[]>([])
-  const source = createMemo(() => bridge.parallelRecords()[0]?.sourcePath)
-  createEffect(
-    on(source, async (sourcePath) => {
-      if (bridge.conversations) return bridge.conversations.refresh()
-      const api = (globalThis.window as Window & { api?: { agentTeams?: GroupsApi } })?.api?.agentTeams
-      if (!api || !sourcePath) return setOwn([])
-      const list = await api.list({ sourcePath }).catch(() => [])
-      if (source() !== sourcePath) return
-      setOwn(list.map((group) => ({ teamId: group.id, teamName: group.name, messages: group.messages ?? [] })))
-    }),
-  )
-  return () => bridge.conversations?.list() ?? own()
-}
-
 export function createAgentsFeed(cloudName: string) {
   const bridge = useShellBridge()
   const cloud = createCloudAgents(cloudName)
-  const conversations = createConversations(bridge)
+  const conversations = bridge.conversations.list
+  // Read when the dashboard opens, and again when the repository it is about changes.
+  createEffect(on(bridge.repository, () => void bridge.conversations.refresh()))
   return {
     agents: createMemo((): DashboardAgent[] => [...bridge.parallelRecords(), ...cloud()]),
     conversations,

@@ -24,7 +24,12 @@ import type { ExternalRuntime } from "@/features/agents/external-runtimes"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { showToast } from "@/utils/toast"
 import { homePath, HostChip } from "../../../composer/where-chips"
+import { CustomModelDialog } from "./custom-model"
 import type { AgentRecord, InstalledAgentHost } from "./host"
+
+/** No agent takes an ID with a space (customModelError), so this row's can't be one of its models. */
+const CUSTOM_MODEL = "custom model"
+const MODEL_CHIP = '[data-action="external-agent-model"]'
 
 export function AgentComposer(props: { record: AgentRecord; host: InstalledAgentHost; name: string }) {
   const language = useLanguage()
@@ -161,7 +166,11 @@ export function AgentComposer(props: { record: AgentRecord; host: InstalledAgent
           </div>
         </div>
       </div>
-      <Show when={!running() && !props.record.externalSessionId && props.record.turns?.some((turn) => turn.role === "agent")}>
+      <Show
+        when={
+          !running() && !props.record.externalSessionId && props.record.turns?.some((turn) => turn.role === "agent")
+        }
+      >
         <p data-slot="notice">{language.t("vxs.agentSession.summaryNext")}</p>
       </Show>
     </form>
@@ -272,43 +281,72 @@ function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; 
   onCleanup(registerModelPickerOpener(() => setOpen(true)))
   const runtime = () => props.record.runtime as ExternalRuntime
   const model = () => externalRuntimeModelName(runtime(), props.record.runtimeModel)
-  const state = externalRuntimeModelState({
+  const listed = externalRuntimeModelState({
     runtime,
     current: () => props.record.runtimeModel,
     recent: () => props.host.recentModels(runtime()),
     set: (value) => props.host.setModel(props.record.id, value),
   })
+  const [custom, setCustom] = createSignal(false)
+  // The last row asks for an ID instead. A row like the others, so the picker's search and keys reach it.
+  const state: typeof listed = {
+    ...listed,
+    list: () => {
+      const rows = listed.list()
+      return [
+        ...rows,
+        { id: CUSTOM_MODEL, name: language.t("vxs.agentSession.model.custom"), provider: rows[0]!.provider },
+      ]
+    },
+    set: (key, options) => (key?.modelID === CUSTOM_MODEL ? setCustom(true) : listed.set(key, options)),
+  }
+  const closeCustom = () => {
+    setCustom(false)
+    // The picker that opened the dialog is gone, so nothing hands the focus back to its chip.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(MODEL_CHIP)?.focus())
+  }
   return (
-    <VxsTooltip
-      label={language.t(props.host.running(props.record) ? "vxs.agentSession.model.next" : "vxs.agentSession.model", {
-        model: model(),
-      })}
-      placement="top"
-    >
-      <ModelSelectorPopoverV2
-        model={state}
-        fixedCatalog
-        open={open()}
-        onOpenChange={setOpen}
-        placement="top-end"
-        triggerAs="button"
-        triggerProps={{
-          type: "button",
-          "data-component": "vxs-chip",
-          "data-kind": "blend",
-          "data-chip": "model",
-          "data-action": "external-agent-model",
-          "aria-label": language.t("vxs.agentSession.model.aria", { name: props.name, model: model() }),
-        }}
+    <>
+      <Show when={custom()}>
+        <CustomModelDialog
+          record={props.record}
+          host={props.host}
+          name={props.name}
+          onUse={(id) => listed.set({ providerID: runtime(), modelID: id })}
+          onClose={closeCustom}
+        />
+      </Show>
+      <VxsTooltip
+        label={language.t(props.host.running(props.record) ? "vxs.agentSession.model.next" : "vxs.agentSession.model", {
+          model: model(),
+        })}
+        placement="top"
       >
-        <span data-slot="glyph" aria-hidden="true">
-          <VxsIcon name="generic-provider" size={14} />
-        </span>
-        <span data-slot="label">{model()}</span>
-        <span data-slot="chevron" aria-hidden="true">
-          <VxsIcon name="chevron-down" size={12} />
-        </span>
-      </ModelSelectorPopoverV2>
-    </VxsTooltip>
+        <ModelSelectorPopoverV2
+          model={state}
+          fixedCatalog
+          open={open()}
+          onOpenChange={setOpen}
+          placement="top-end"
+          triggerAs="button"
+          triggerProps={{
+            type: "button",
+            "data-component": "vxs-chip",
+            "data-kind": "blend",
+            "data-chip": "model",
+            "data-action": "external-agent-model",
+            "aria-label": language.t("vxs.agentSession.model.aria", { name: props.name, model: model() }),
+          }}
+        >
+          <span data-slot="glyph" aria-hidden="true">
+            <VxsIcon name="generic-provider" size={14} />
+          </span>
+          <span data-slot="label">{model()}</span>
+          <span data-slot="chevron" aria-hidden="true">
+            <VxsIcon name="chevron-down" size={12} />
+          </span>
+        </ModelSelectorPopoverV2>
+      </VxsTooltip>
+    </>
   )
 }

@@ -2,6 +2,7 @@
 // one agent's own page (U25B), which screens/agents/agent-session-mount.tsx mounts.
 import { lazy, Show, Suspense } from "solid-js"
 import { definePlace } from "../registry/places"
+import { createHeld } from "../screens/agents/held"
 
 // Loaded when the place opens: the registry is read at start.
 const AgentsScreen = lazy(() => import("../screens/agents/screen").then((module) => ({ default: module.AgentsScreen })))
@@ -13,13 +14,16 @@ export default definePlace({
   id: "agent-dashboard",
   title: "vxs.agents.title",
   glyph: "dashboard",
-  component: (props) => (
-    <Suspense>
-      <Show when={props.rest} fallback={<AgentsScreen />}>
-        {(rest) => <AgentSessionMount workspaceID={decodeURIComponent(rest())} />}
-      </Show>
-    </Suspense>
-  ),
+  component: (props) => {
+    const held = createHeld()
+    return (
+      <Suspense>
+        <Show when={props.rest} fallback={<AgentsScreen held={held} />}>
+          {(rest) => <AgentSessionMount workspaceID={rest()} />}
+        </Show>
+      </Suspense>
+    )
+  },
   sidebarSelect: "more",
   header: "none",
 })
