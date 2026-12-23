@@ -172,6 +172,7 @@ test("a file the user comes back to is where they left it, its change marks move
   page,
 }) => {
   await openEditor(page, { busy: false })
+  const sent = writes(page)
   await row(page, `${FEATURE}/ai-review.ts`).click()
   await code(page).click()
   await page.keyboard.press("ControlOrMeta+Home")
@@ -193,6 +194,10 @@ test("a file the user comes back to is where they left it, its change marks move
   await expect(line(page, 148)).toBeInViewport()
   await expect(editor(page).locator(".vxs-code-added")).toHaveCount(8)
   expect(await top(".vxs-code-added")).toBe(before)
+  // Nothing but the edit was saved, and the last save has it.
+  await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0)
+  expect(sent.length).toBeGreaterThan(0)
+  expect(sent.filter((item) => !item.content.startsWith("// one\n"))).toEqual([])
 })
 
 test("Search finds text, opens a hit at its line, and says when nothing matches", async ({ page }) => {
@@ -289,11 +294,22 @@ test("an edit saves by itself, and one made just before the editor closes is not
   await row(page, "README.md").click()
   await editor(page).locator(".monaco-editor .view-line").first().click()
   await page.keyboard.type("hello")
-  await expect.poll(() => sent.map((item) => [item.path, item.content])).toEqual([["README.md", "hello"]])
-  await page.keyboard.type(" again")
+  await expect.poll(() => sent.at(-1)?.content).toBe("hello")
+  await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0)
+  // Typing on while a save runs loses nothing.
+  await page.keyboard.press("Enter")
+  for (const word of "one two three four five six".split(" ")) {
+    await page.keyboard.type(`${word} `)
+    await page.waitForTimeout(word.length % 2 ? 700 : 350)
+  }
+  await expect.poll(() => sent.at(-1)?.content).toBe("hello\none two three four five six ")
+  await page.keyboard.type("again")
   await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
   await expect(editor(page)).toHaveCount(0)
-  await expect.poll(() => sent.at(-1)?.content).toBe("hello again")
+  await expect.poll(() => sent.at(-1)?.content).toBe("hello\none two three four five six again")
+  // ai-review.ts was open and not edited: it is not written. The editor's own save is not someone else's change.
+  expect(sent.filter((item) => item.path !== "README.md")).toEqual([])
+  await expect(page.getByText("Workspace file changed")).toHaveCount(0)
 })
 
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {

@@ -2333,6 +2333,8 @@ export function CodespaceWorkbench(props: {
   const signature = useSignature()
   // Signature: the user closed the last tab, so no changed file opens in its place.
   let emptied = false
+  /** What this editor last wrote to each file. */
+  const written = new Map<string, string>()
   createEffect(on(editorSessionID, () => (emptied = false), { defer: true }))
   const closeFile = (path: string) => {
     const remaining = openFiles().filter((item) => item !== path)
@@ -2353,6 +2355,12 @@ export function CodespaceWorkbench(props: {
         const previousBase = draftBases[path]
         if (currentDraft === undefined || previousBase === undefined || currentDraft === previousBase) {
           setDrafts(path, nextContent)
+          setDraftBases(path, nextContent)
+          setExternalConflicts(path, false)
+          return
+        }
+        // Signature: the editor's own save read back, not someone else's change.
+        if (signature() && (nextContent === currentDraft || nextContent === written.get(path))) {
           setDraftBases(path, nextContent)
           setExternalConflicts(path, false)
           return
@@ -2401,11 +2409,14 @@ export function CodespaceWorkbench(props: {
 
     setSaving(true)
     try {
+      written.set(path, nextContent)
       await sdk().client.file.write({ directory: sdk().directory, path, content: nextContent })
       notifyWorkspaceFileSaved({ directory: sdk().directory, path })
-      if (selectedPath() === path) await file.load(path, { force: true })
+      // Signature: also when another tab was opened meanwhile, or this one comes back with the text before the save.
+      if (selectedPath() === path || signature()) await file.load(path, { force: true })
       await file.tree.refresh("")
-      setDrafts(path, nextContent)
+      // Typed on while the save ran: that text is the draft now, and its own save follows.
+      if (!signature() || drafts[path] === nextContent || drafts[path] === undefined) setDrafts(path, nextContent)
       setDraftBases(path, nextContent)
       setExternalConflicts(path, false)
       if (!options?.silent)
@@ -2896,7 +2907,16 @@ export function CodespaceWorkbench(props: {
       },
       stopWatching: stopWatchingWorkspace,
       complete: aiComplete,
-      languageService,
+      languageService: {
+        ...languageService,
+        // The language server reads the disk, so unsaved text is written before it is asked. Text that is not
+        // edited is there already, and writing it could undo what an agent has just written.
+        writeFile: async (path, content) => {
+          if (content === file.get(workspacePath(path))?.content?.content) return
+          written.set(workspacePath(path), content)
+          await languageService.writeFile?.(path, content)
+        },
+      },
       inline: {
         get open() {
           return inlineEditOpen()
