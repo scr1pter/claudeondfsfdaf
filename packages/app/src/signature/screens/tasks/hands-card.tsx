@@ -185,7 +185,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
               </>
             }
           >
-            {(id) => <AppAsk {...props} request={request()!} requestID={id} />}
+            {(id) => <AppAsk {...props} request={request()!} requestID={id} stop={stop} />}
           </Show>
         }
       >
@@ -323,6 +323,7 @@ function AppAsk(
     t: Translate
     request: PermissionRequest
     requestID: string
+    stop: () => void
   },
 ) {
   const language = useLanguage()
@@ -361,22 +362,10 @@ function AppAsk(
     const value = props.request.metadata?.target
     return value && typeof value === "object" && "appName" in value ? safeLabel(value.appName, 256) : ""
   }
-  // The board's shorter sentence for full control; an app that may only be watched keeps its own words.
-  // The full one, which says how long the permission lasts, stays on the sentence and describes the Allow button.
-  const body = () => {
-    if (props.request.metadata?.level === "interact") return props.t("vxs.tasks.hands.askBody")
-    return model()?.body
-  }
   return (
     <div data-computer-ask={props.requestID}>
       <p class="vxs-tasks-computer-line">{model()?.title ?? props.t("computer.tasks.title")}</p>
-      <Show when={body()}>
-        {(text) => (
-          <p class="vxs-tasks-computer-detail" title={model()?.body}>
-            {text()}
-          </p>
-        )}
-      </Show>
+      <Show when={model()?.body}>{(text) => <p class="vxs-tasks-computer-detail">{text()}</p>}</Show>
       <For each={model()?.warnings ?? []}>
         {(warning) => (
           <p class="vxs-tasks-computer-detail" data-variant="warning">
@@ -397,6 +386,12 @@ function AppAsk(
         )}
       </Show>
       <div class="vxs-tasks-computer-actions">
+        {/* Deny answers this ask; Stop ends the run, and is there for as long as it runs. The board leaves it out. */}
+        <Show when={props.card.stop}>
+          <VxsButton kind="accent" size={24} onClick={() => props.stop()}>
+            {props.t("computer.action.stop")}
+          </VxsButton>
+        </Show>
         <VxsButton
           kind="ghost"
           size={24}
@@ -410,7 +405,6 @@ function AppAsk(
             kind="primary"
             size={24}
             data-arm=""
-            title={model()?.body}
             data-computer-arming={!state.armed ? "true" : undefined}
             disabled={state.decided || !state.armed}
             onClick={(event: MouseEvent) => decide("once", event)}

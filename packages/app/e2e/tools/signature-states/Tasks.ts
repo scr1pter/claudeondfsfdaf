@@ -95,6 +95,13 @@ export default states
 
 /** Wanted differences for the button check (signature-controls.ts), each with its reason. */
 export const controls = [
+  {
+    problem: "extra" as const,
+    role: "button",
+    name: "Stop",
+    state: "hands=needs",
+    reason: "Stop stays on the card while Hands waits for an answer, as today; the board leaves it out.",
+  },
   ...["Bump versions 1/1", "Packaging dry run 2/4", "Draft the notes 0/2"].map((name) => ({
     problem: "extra" as const,
     role: "button",
