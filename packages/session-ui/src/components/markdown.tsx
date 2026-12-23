@@ -19,7 +19,8 @@ import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { bundledLanguages } from "shiki"
-import { canReusePendingBlock, project, type Block, type Projection } from "./markdown-stream"
+import { canReusePendingBlock, type Block, type Projection } from "./markdown-stream"
+import { createGate } from "./markdown-gate"
 import {
   disposeStreamingCode,
   highlightStreamingCode,
@@ -28,7 +29,7 @@ import {
   MarkdownWorkerUnavailableError,
 } from "./markdown-worker"
 import { markdownBlockKey, type MarkdownToken } from "./markdown-worker-protocol"
-import { shouldResetCodeTokens, type RenderedCodeState } from "./markdown-code-state"
+import { joinSpaces, shouldResetCodeTokens, type RenderedCodeState } from "./markdown-code-state"
 import { getCachedMarkdown, sanitizeMarkdown, touchCachedMarkdown, type MarkdownCacheEntry } from "./markdown-cache"
 import { inlineCodeKind } from "./markdown-inline-code-kind"
 
@@ -41,6 +42,7 @@ type RenderedBlock =
       hash: string
       language: string
       complete: boolean
+      finished?: boolean
       generation: number
       stable: MarkdownToken[]
       unstable: MarkdownToken[]
@@ -66,8 +68,18 @@ function fallback(markdown: string) {
   return escape(markdown).replace(/\r\n?/g, "\n").replace(/\n/g, "<br>")
 }
 
+/** Text that is not read as Markdown keeps its lines and its spaces. */
+function plain(text: string) {
+  return `<div data-slot="markdown-plain" style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(text)}</div>`
+}
+
+// Colouring makes an element of every word, which is what takes the window long in a very long block.
+const MAX_COLOURED = 100_000
+
 async function code(text: string, language: string | undefined, key: string, complete = false) {
   const name = language && language in bundledLanguages ? language : "text"
+  if (text.length > MAX_COLOURED)
+    return { language: name, generation: -1, stable: [], unstable: [[text, ""] as MarkdownToken] }
   try {
     const result = await highlightStreamingCode(key, text, name, complete)
     return { language: name, generation: result.generation, stable: result.stable, unstable: result.unstable }
@@ -373,15 +385,17 @@ export function Markdown(
   const owner = createUniqueId()
   const activeCodeKeys = new Set<string>()
   const completedCode = new Map<string, Extract<RenderedBlock, { mode: "code" }>>()
-  const projection = createMemo((previous: Projection | undefined) =>
-    project(previous, local.text, local.streaming ?? false),
+  const projection = createGate(
+    () => local.text,
+    () => local.streaming ?? false,
   )
   const [html] = createResource(
     () => {
+      const projected = projection()
       return {
-        text: local.text,
+        text: projected.text,
         key: local.cacheKey,
-        projection: projection(),
+        projection: projected,
       }
     },
     async (src) => {
@@ -416,11 +430,22 @@ export function Markdown(
               raw: block.raw,
               hash: String(block.raw.length),
               complete: !!block.complete,
+              finished: block.finished,
               ...result,
+              stable: block.finished ? joinSpaces(result.stable) : result.stable,
             }
             if (block.complete) completedCode.set(blockKey, rendered)
             return rendered
           }
+
+          if (block.mode === "plain")
+            return {
+              key: blockKey,
+              mode: block.mode,
+              raw: block.raw,
+              hash: `${block.raw.length}`,
+              html: plain(block.src),
+            }
 
           if (key) {
             const cached = getCachedMarkdown(key)
@@ -454,7 +479,7 @@ export function Markdown(
         )
     },
     {
-      initialValue: initialResult(local.text, local.cacheKey, projection(), owner),
+      initialValue: initialResult(projection().text, local.cacheKey, projection(), owner),
     },
   )
 
@@ -534,7 +559,13 @@ function pendingBlocks(
     if (current && canReusePendingBlock(current, block)) return current
     const key = markdownBlockKey(owner, cacheKey, index, block.mode)
     if (block.mode !== "code")
-      return { key, mode: block.mode, raw: block.raw, hash: String(block.raw.length), html: fallback(block.src) }
+      return {
+        key,
+        mode: block.mode,
+        raw: block.raw,
+        hash: String(block.raw.length),
+        html: block.mode === "plain" ? plain(block.src) : fallback(block.src),
+      }
     return {
       key,
       mode: block.mode,
@@ -542,6 +573,7 @@ function pendingBlocks(
       hash: String(block.raw.length),
       language: block.language ?? "text",
       complete: !!block.complete,
+      finished: block.finished,
       stable: [],
       generation: 0,
       unstable: [[block.src, ""] as MarkdownToken],
@@ -616,7 +648,7 @@ function updateCodeBlock(
   const code = existing?.querySelector("code")
   if (code instanceof HTMLElement) {
     const wrapper = code.closest('[data-component="markdown-code"]')
-    if (wrapper instanceof HTMLElement) applyCodeMetadata(wrapper, block.language)
+    if (wrapper instanceof HTMLElement) applyCodeMetadata(wrapper, block.finished ? undefined : block.language)
     code.className = `language-${block.language}`
     const previous = renderedCodeTokens.get(next)
     const reset = shouldResetCodeTokens(previous, {
@@ -647,7 +679,7 @@ function updateCodeBlock(
 
   const wrapper = document.createElement("div")
   wrapper.setAttribute("data-component", "markdown-code")
-  applyCodeMetadata(wrapper, block.language)
+  applyCodeMetadata(wrapper, block.finished ? undefined : block.language)
   const pre = document.createElement("pre")
   pre.className = "shiki Vector"
   const codeElement = document.createElement("code")

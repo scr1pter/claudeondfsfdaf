@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { isPlainMarkdown } from "./plain-markdown"
+import { withinLimits } from "./markdown-limits"
 
 test("ordinary documents are drawn", () => {
   for (const text of [
@@ -8,8 +8,9 @@ test("ordinary documents are drawn", () => {
     '<p style="text-align:center">x</p>\n\nThe `C:\\clipboard` filter\n',
     `| a${" ".repeat(150)}| b |\n\n<br>\n`,
     `$$\nx^2\n$$\n\n${"```js\nconst a = 1\n```\n\n".repeat(100)}`,
+    `\`\`\`ts\n${"const a = 1\n".repeat(10_000)}\`\`\`\n`,
   ])
-    expect(isPlainMarkdown(text)).toBe(true)
+    expect(withinLimits(text)).toBe(true)
 })
 
 test("documents that would hold up the window are not", () => {
@@ -28,9 +29,8 @@ test("documents that would hold up the window are not", () => {
     `<div>\n<a title=">"${" ".repeat(100_000)}>x</a></div>`,
     `<div>\n<a title="${"a".repeat(9_000)}"${" ".repeat(100_000)}>x</a></div>`,
     "```js\nx\n```\n".repeat(1_300),
-    `\`\`\`ts\n${"const a = 1\n".repeat(10_000)}\`\`\`\n`,
     "a\n\n    b\n\n".repeat(5_000),
   ])
-    expect(isPlainMarkdown(text)).toBe(false)
+    expect(withinLimits(text)).toBe(false)
   expect(performance.now() - started).toBeLessThan(1_000)
 })

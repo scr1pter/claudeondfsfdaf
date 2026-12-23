@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import type { Artifact } from "@vectordevai/schema/artifact"
+import { withinLimits } from "@vectordevai/session-ui/markdown-limits"
 import { createVectorClient, type Part } from "@vectordevai/sdk/v2/client"
 import { createBodyLoader, MAX_PREVIEW, MAX_TEXT } from "./artifact-body"
 import type { CaptureInput, CaptureResult } from "./page-assets"
@@ -43,7 +44,7 @@ function setup(answer: (url: URL) => unknown | Promise<unknown>, part?: Part) {
     client: () => client,
     part: () => part,
     text: (_, text) => texts.push(text),
-    readsQuickly: async (text) => !text.includes("slow"),
+    readsQuickly: async (text) => withinLimits(text) && !text.includes("slow"),
   })
   return { loader, asked, texts, load: (value: Artifact.Info) => loader.load(value, new AbortController().signal) }
 }

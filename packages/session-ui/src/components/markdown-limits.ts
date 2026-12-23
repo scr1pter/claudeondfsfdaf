@@ -1,11 +1,11 @@
-// What the app's Markdown renderer cannot be given in the app's own window. The parser is tried out in a worker
-// (markdown-trial.ts); these are the steps after it: formulas, coloured code, and cleaning the HTML.
+// What the window cannot be given however fast it parses. The parser is tried out in a worker (markdown-trial.ts); these
+// are the steps after it: formulas, blocks of code, and cleaning the HTML.
 
-const MAX = { text: 256 * 1024, tags: 400, formulas: 200, math: 8 * 1024, blocks: 400, code: 60 * 1024 }
+const MAX = { text: 256 * 1024, tags: 400, formulas: 200, math: 8 * 1024, blocks: 400 }
 const EFFECT = /filter|mask|shadow|clip-path|blend|animation|url|image|&#|\\/i
 
 /** Whether the steps after parsing take only a moment for this text. One that fails shows as text. */
-export function isPlainMarkdown(text: string) {
+export function withinLimits(text: string) {
   return text.length <= MAX.text && plainMath(text) && plainCode(text) && plainTags(text)
 }
 
@@ -16,12 +16,11 @@ function plainMath(text: string) {
   return formulas.reduce((sum, match) => sum + match[0].length, 0) <= MAX.math
 }
 
-/** Every block of code is coloured in the window and gets a copy button. */
+/** Every block of code gets a copy button. How much of it the window has to colour is counted in the trial. */
 function plainCode(text: string) {
-  const fences = [...text.matchAll(/^[ \t>*+\-\d.]{0,40}(?:```|~~~)/gm)].map((match) => match.index)
+  const fences = text.match(/^[ \t>*+\-\d.]{0,40}(?:```|~~~)/gm)?.length ?? 0
   const indented = text.match(/\n[ \t]*\n(?: {4}|\t)[ \t]*\S/g)?.length ?? 0
-  const code = fences.reduce((sum, at, index) => (index % 2 ? sum : sum + (fences[index + 1] ?? text.length) - at), 0)
-  return fences.length / 2 + indented <= MAX.blocks && code <= MAX.code
+  return fences / 2 + indented <= MAX.blocks
 }
 
 /** Cleaning goes back over the text for each tag, and over each run of spaces in one; a style can ask for effects. */

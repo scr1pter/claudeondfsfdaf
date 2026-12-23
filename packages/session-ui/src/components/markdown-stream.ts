@@ -1,12 +1,15 @@
-import { marked, type Tokens } from "marked"
+import { marked, type Token, type Tokens } from "marked"
 import remend from "remend"
 
 export type Block = {
   raw: string
   src: string
-  mode: "full" | "live" | "code"
+  /** `plain` is text shown as it is: nothing reads it as Markdown. */
+  mode: "full" | "live" | "code" | "plain"
   language?: string
   complete?: boolean
+  /** From a finished text: drawn as when that text is drawn in one piece, without the marks for its language. */
+  finished?: boolean
 }
 
 export type Projection = {
@@ -82,6 +85,44 @@ export function stream(text: string, live: boolean): Block[] {
   if (!open(code.raw))
     return [...result, { raw, src: code.text, mode: "code", language: language(code.lang), complete: true }]
   return [...result, { raw, src: vector(code.raw), mode: "code", language: language(code.lang) }]
+}
+
+/**
+ * A finished text in pieces, so that a worker colours its blocks of code and not the window. A piece of HTML may be open
+ * until a later one, so everything from the first to the last stays together.
+ */
+export function split(text: string): Block[] {
+  const tokens = marked.lexer(text)
+  // Every piece is read on its own, so each needs the link addresses that stand apart.
+  const links = tokens.filter((token) => token.type === "def").map((token) => token.raw.trim())
+  const known = links.length ? `\n\n${links.join("\n")}` : ""
+  const first = tokens.findIndex((token) => token.type === "html")
+  const last = tokens.findLastIndex((token) => token.type === "html")
+  const together = (raw: string): Block[] => (raw.trim() ? [{ raw, src: raw + known, mode: "full" }] : [])
+  const raw = (part: Token[]) => part.map((token) => token.raw).join("")
+  const apart = (part: Token[]) => {
+    const code = part.flatMap((token, index) => (token.type === "code" ? [{ token: token as Tokens.Code, index }] : []))
+    return [
+      ...code.flatMap(({ token, index }, at): Block[] => [
+        ...together(raw(part.slice(at ? code[at - 1]!.index + 1 : 0, index))),
+        {
+          raw: token.raw,
+          src: token.text,
+          mode: "code",
+          language: language(token.lang),
+          complete: true,
+          finished: true,
+        },
+      ]),
+      ...together(raw(part.slice(code.length ? code.at(-1)!.index + 1 : 0))),
+    ]
+  }
+  if (first < 0) return apart(tokens)
+  return [
+    ...apart(tokens.slice(0, first)),
+    ...together(raw(tokens.slice(first, last + 1))),
+    ...apart(tokens.slice(last + 1)),
+  ]
 }
 
 export function canReusePendingBlock(current: Pick<Block, "mode" | "raw"> | undefined, next: Block) {

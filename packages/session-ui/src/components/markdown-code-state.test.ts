@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { shouldResetCodeTokens } from "./markdown-code-state"
+import { joinSpaces, shouldResetCodeTokens } from "./markdown-code-state"
 
 const previous = {
   language: "ts",
@@ -29,4 +29,23 @@ test("retains tokens for an append-only streaming update", () => {
       raw: `${previous.raw}\nmore`,
     }),
   ).toBe(false)
+})
+
+test("a space joins the word after it, and a line's last space stays", () => {
+  expect(
+    joinSpaces([
+      ["const", "a"],
+      [" ", "b"],
+      ["x", "c"],
+      ["  ", "b"],
+      ["\n", ""],
+      ["\t", "b"],
+    ]),
+  ).toEqual([
+    ["const", "a"],
+    [" x", "c"],
+    ["  ", "b"],
+    ["\n", ""],
+    ["\t", "b"],
+  ])
 })
