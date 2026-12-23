@@ -602,6 +602,201 @@ describe("the request log", () => {
   })
 })
 
+describe("the logs Inspect reads", () => {
+  type Ended = { statusCode?: number; responseHeaders?: Record<string, string[]>; error?: string }
+  const request = (page: { id: number }, url: string, type: string) => {
+    const details = { id: ++ids.request, url, method: "GET", webContentsId: page.id, resourceType: type }
+    session().web.get("sendHeaders")!(details)
+    return (outcome: Ended) =>
+      session().web.get(outcome.error === undefined ? "completed" : "errorOccurred")!({ ...details, ...outcome })
+  }
+
+  test("every console level, and every request in the order it started, with what each one's row shows", async () => {
+    await run({ contextId: "ses_inspect", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    ;["debug", "info", "warning", "error"].forEach((level, index) =>
+      page.emit("console-message", {
+        level,
+        message: `${level} line`,
+        sourceId: index ? "http://localhost:3000/app.js" : "",
+        lineNumber: index,
+      }),
+    )
+    // The document starts first and ends last, as a streamed page does.
+    const document = request(page, "http://localhost:3000/", "mainFrame")
+    await Bun.sleep(5)
+    const style = request(page, "http://localhost:3000/app.css", "stylesheet")
+    await Bun.sleep(5)
+    const events = request(page, "http://localhost:4000/events", "xhr")
+    style({ statusCode: 200, responseHeaders: { "Content-Length": ["9216"] } })
+    events({ error: "net::ERR_CONNECTION_REFUSED" })
+    document({ statusCode: 200, responseHeaders: { "content-length": ["chunked"] } })
+
+    const logs = agent.readBrowserAgentLogs("ses_inspect")
+    expect(logs).toMatchObject({ contextId: "ses_inspect", tabId: "tab_1", url: "http://localhost:3000/" })
+    expect(logs.console).toEqual([
+      { id: expect.any(String), level: "debug", message: "debug line" },
+      { id: expect.any(String), level: "info", message: "info line", location: "http://localhost:3000/app.js:1" },
+      { id: expect.any(String), level: "warn", message: "warning line", location: "http://localhost:3000/app.js:2" },
+      { id: expect.any(String), level: "error", message: "error line", location: "http://localhost:3000/app.js:3" },
+    ])
+    const row = { id: expect.any(String), method: "GET", at: expect.any(String), durationMs: expect.any(Number) }
+    expect(logs.requests).toEqual([
+      { ...row, url: "http://localhost:3000/", type: "mainFrame", status: 200 },
+      {
+        ...row,
+        url: "http://localhost:3000/app.css",
+        type: "stylesheet",
+        status: 200,
+        bytes: 9216,
+      },
+      {
+        ...row,
+        url: "http://localhost:4000/events",
+        type: "xhr",
+        error: "net::ERR_CONNECTION_REFUSED",
+      },
+    ])
+    await run({ contextId: "ses_inspect", command: "closeBrowser" })
+  })
+
+  test("the page a navigation leaves keeps its requests before the new page's, and a tie keeps the order", async () => {
+    await run({ contextId: "ses_leave", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const poll = request(page, "http://localhost:3000/poll", "xhr")
+    await Bun.sleep(20)
+    const next = request(page, "http://localhost:3000/next", "mainFrame")
+    poll({ error: "net::ERR_ABORTED" })
+    const first = request(page, "http://localhost:3000/first.js", "script")
+    const second = request(page, "http://localhost:3000/second.js", "script")
+    second({ statusCode: 200 })
+    first({ statusCode: 200 })
+    next({ statusCode: 200 })
+    const requests = agent.readBrowserAgentLogs("ses_leave").requests
+    expect(requests.map((entry) => new URL(entry.url).pathname)).toEqual(["/poll", "/next", "/first.js", "/second.js"])
+    expect(requests[0]!.durationMs).toBeGreaterThanOrEqual(15)
+    expect(Date.parse(requests[0]!.at)).toBeLessThan(Date.parse(requests[1]!.at))
+    expect(agent.readBrowserAgentLogs("ses_leave").requests.map((entry) => entry.id)).toEqual(
+      requests.map((entry) => entry.id),
+    )
+    // A page that is gone has nothing to read.
+    page.destroyed = true
+    expect(agent.readBrowserAgentLogs("ses_leave")).toEqual({
+      contextId: "ses_leave",
+      url: "",
+      console: [],
+      requests: [],
+    })
+    page.destroyed = false
+    await run({ contextId: "ses_leave", command: "closeBrowser" })
+  })
+
+  test("reading leaves the agent's reports, its timeline and the idle clock as they were", async () => {
+    await run({ contextId: "ses_quiet", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    page.emit("console-message", { level: "error", message: "broke", sourceId: "", lineNumber: 0 })
+    request(
+      page,
+      "http://localhost:3000/a.js",
+      "script",
+    )({
+      statusCode: 404,
+      responseHeaders: { "Content-Length": ["12"] },
+    })
+    const { window } = panel()
+    agent.setActivityTargets(() => [window as never])
+
+    const first = agent.readBrowserAgentLogs("ses_quiet")
+    // A reader that changes what it was handed changes only its own copy.
+    first.console[0]!.message = "changed"
+    first.requests.length = 0
+    const second = agent.readBrowserAgentLogs("ses_quiet")
+    expect(second.console.map((entry) => entry.message)).toEqual(["broke"])
+    expect(second.console[0]!.id).toBe(first.console[0]!.id)
+    expect(second.requests.map((entry) => entry.url)).toEqual(["http://localhost:3000/a.js"])
+    expect(window.sent).toEqual([])
+
+    const report = await run({ contextId: "ses_quiet", command: "readLogs" })
+    expect(report.console).toEqual([{ level: "error", message: "broke", location: undefined }])
+    // Neither the id nor the size reaches the agent's own report.
+    expect(report.network).toEqual([
+      {
+        method: "GET",
+        url: "http://localhost:3000/a.js",
+        type: "script",
+        status: 404,
+        at: expect.any(String),
+        durationMs: expect.any(Number),
+      },
+    ])
+    expect(report.networkErrors).toHaveLength(1)
+    expect(report.actions.map((action) => action.label)).toEqual([
+      "Read the logs",
+      expect.stringContaining("localhost:3000"),
+      "Controlled browser launched",
+    ])
+
+    // A command does tell the window, so the silence above was the read's.
+    expect(window.sent.length).toBeGreaterThan(0)
+    agent.setActivityTargets(() => [])
+
+    // Idle since its last command, not since the last read.
+    const idleFrom = Date.now()
+    await Bun.sleep(20)
+    agent.readBrowserAgentLogs("ses_quiet")
+    expect(agent.closeIdleContexts(idleFrom + agent.IDLE_CLOSE_MS + 1)).toContain("ses_quiet")
+  })
+
+  test("secrets are masked and long text is cut", async () => {
+    await run({ contextId: "ses_masked", command: "openUrl", url: "http://localhost:3000/?token=pagesecret" })
+    const page = latest().webContents
+    page.emit("console-message", {
+      level: "info",
+      message: "Authorization: Bearer consolesecret",
+      sourceId: "http://localhost:3000/app.js?key=sourcesecret",
+      lineNumber: 1,
+    })
+    page.emit("console-message", { level: "info", message: "x".repeat(50_000), sourceId: "", lineNumber: 0 })
+    request(page, "http://localhost:3000/api?access_token=urlsecret", "xhr")({ statusCode: 200 })
+    request(page, `data:image/png;base64,${"A".repeat(50_000)}`, "image")({ statusCode: 200 })
+    const long = "y".repeat(50_000)
+    page.emit("console-message", { level: "info", message: "far", sourceId: `file:///${long}`, lineNumber: 1 })
+    request(page, "http://localhost:3000/b", "xhr")({ error: `token=errorsecret ${long}` })
+    const logs = agent.readBrowserAgentLogs("ses_masked")
+    expect(JSON.stringify(logs)).not.toMatch(/pagesecret|consolesecret|sourcesecret|urlsecret|errorsecret/)
+    expect(logs.url).toContain("http://localhost:3000/")
+    expect(logs.console[0]!.message).toContain("[REDACTED]")
+    expect(logs.console[1]!.message).toHaveLength(2_000)
+    expect(logs.console[1]!.message.endsWith("…")).toBe(true)
+    expect(logs.console[2]!.location).toHaveLength(2_000)
+    expect(logs.requests[2]!.error).toHaveLength(2_000)
+    page.url = `http://localhost:3000/${long}`
+    expect(agent.readBrowserAgentLogs("ses_masked").url).toHaveLength(2_000)
+    expect(logs.requests[1]!.url).toHaveLength(2_000)
+    expect(logs.requests[1]!.url.startsWith("data:image/png")).toBe(true)
+    await run({ contextId: "ses_masked", command: "closeBrowser" })
+  })
+
+  test("reads the tab asked for, the active one by default, and opens no browser", async () => {
+    const before = views.length
+    const none = { url: "", console: [], requests: [] }
+    expect(agent.readBrowserAgentLogs("ses_two")).toEqual({ contextId: "ses_two", ...none })
+    expect(views.length).toBe(before)
+
+    await run({ contextId: "ses_two", command: "openUrl", url: "http://localhost:3000/" })
+    latest().webContents.emit("console-message", { level: "info", message: "one", sourceId: "", lineNumber: 0 })
+    await run({ contextId: "ses_two", command: "openTab", url: "http://localhost:3000/two" })
+    latest().webContents.emit("console-message", { level: "info", message: "two", sourceId: "", lineNumber: 0 })
+    const messages = (tabId?: string) =>
+      agent.readBrowserAgentLogs("ses_two", tabId).console.map((entry) => entry.message)
+    expect(messages()).toEqual(["two"])
+    expect(messages("tab_1")).toEqual(["one"])
+    expect(agent.readBrowserAgentLogs("ses_two", "tab_9")).toEqual({ contextId: "ses_two", ...none })
+    await run({ contextId: "ses_two", command: "closeBrowser" })
+    expect(agent.readBrowserAgentLogs("ses_two")).toEqual({ contextId: "ses_two", ...none })
+  })
+})
+
 describe("settling after a driving command", () => {
   test("waits until the tab has had no request in flight for half a second, and says how it settled", async () => {
     await run({ contextId: "ses_settle", command: "openUrl", url: "http://localhost:3000/" })
