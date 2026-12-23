@@ -38,7 +38,7 @@ async function open(page: Page, input: Setup = {}) {
   const setup = scenario({ local: input.local, connections: input.connections })
   if (input.idle) setup.mock.sessionStatus = {}
   if (input.review) {
-    const config = setup.mock.globalConfig as typeof setup.mock.globalConfig & { connect: { review: object } }
+    const config = setup.mock.globalConfig as { connect: { review: object } }
     setup.mock.globalConfig = { ...config, connect: { review: { ...config.connect.review, ...input.review } } }
   }
   for (const [name, server] of Object.entries(input.servers ?? {})) {

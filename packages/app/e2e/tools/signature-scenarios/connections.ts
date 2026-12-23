@@ -77,6 +77,17 @@ const skill = (index: number) => ({
   skill: { name: `skill-${index}`, description: "A learned skill." },
 })
 
+const SENT = {
+  requests: 0,
+  helper_requests: 0,
+  model_calls: {},
+  pages: 0,
+  hosts: 0,
+  searches: 0,
+  blocked: {},
+  carried: { personal: 0, documents: 0, repository: 0 },
+}
+
 const refusal = LocalPolicy.decide(
   { ...LocalPolicy.OFF, enabled: true },
   { purpose: "mcp", source: "mcp-remote", url: "https://docs.example.com/mcp" },
@@ -107,7 +118,10 @@ export default function scenario(options: Options = {}): Scenario {
     mock: {
       ...inner.mock,
       // The workflow runs in the Warn session, so that session works here; the sidebar is not part of this gate.
-      sessionStatus: { ...inner.mock.sessionStatus, [WARN_ID]: { type: "busy" } },
+      sessionStatus: {
+        ...(inner.mock.sessionStatus as Record<string, unknown>),
+        [WARN_ID]: { type: "busy" },
+      },
       // For the side panel, which opening the browser from this screen brings up.
       vcsDiff: [],
       fileList: () => [],
@@ -165,6 +179,8 @@ export default function scenario(options: Options = {}): Scenario {
         const directory = new URL(route.request().url()).searchParams.get("directory")
         return json(route, { skills: directory === open.directory ? [0, 1, 2, 3].map(skill) : [] })
       })
+      // Settings › Vector Local, which opens from here, counts what this session sent: nothing.
+      await page.route(/\/local\/egress\/summary(?:\?|$)/, (route) => (data(route) ? json(route, SENT) : route.fallback()))
       await page.route(/\/local(?:\?|$)/, (route) =>
         data(route) ? json(route, local(options.local === true)) : route.fallback(),
       )

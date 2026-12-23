@@ -65,7 +65,7 @@ export function useMcpToggle() {
 
   return useMutation(() => ({
     mutationFn: async (name: string) => {
-      // The button that asks is off while this runs, so it has lost the focus by the time the sign-in's question opens.
+      // The button that asks can be off while this runs, and has lost the focus by the time the question opens then.
       const from = document.activeElement
       // A WSL engine runs on this computer too: it opens the sign-in page in this computer's browser, and the browser
       // comes back to it through localhost.
