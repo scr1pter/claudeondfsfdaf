@@ -9,7 +9,7 @@ import { seedSignature } from "./flag"
 async function open(
   page: Page,
   server: PermissionsServer,
-  input: { folder?: boolean; width?: number; route?: string; ready?: Locator } = {},
+  input: { folder?: boolean; width?: number; route?: string; ready?: Locator; before?: () => Promise<void> } = {},
 ) {
   const setup = scenario({ server, folder: input.folder })
   await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
@@ -24,6 +24,7 @@ async function open(
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.locator("[data-vxs-sidebar]").waitFor()
   await input.ready?.waitFor()
+  await input.before?.()
   await page.keyboard.press("F9")
   await expect(content(page).getByRole("heading", { level: 1 })).toHaveText("Permissions")
 }
@@ -44,6 +45,62 @@ function gate() {
   const open = { release: () => {} }
   return { wait: new Promise<void>((resolve) => (open.release = resolve)), release: () => open.release() }
 }
+
+const repository = projects[0]!.directory
+const isolated = `${repository}/isolated`
+
+/** A repository with one agent workspace. What its list does can be changed later (`setWorkspaces`). */
+async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail") {
+  await page.addInitScript(
+    ({ workspace, start }) => {
+      const api = {
+        list: async () => {
+          const mode = () => (window as { workspaces?: string }).workspaces ?? start
+          while (mode() === "hold") await new Promise((resolve) => setTimeout(resolve, 50))
+          if (mode() === "fail") throw new Error("The workspaces could not be read")
+          return [structuredClone(workspace)]
+        },
+        refresh: async () => structuredClone(workspace),
+        stop: async () => structuredClone(workspace),
+      }
+      Object.defineProperty(window, "api", { configurable: true, value: { parallelWorkspaces: api } })
+    },
+    {
+      start,
+      workspace: {
+        id: "workspace-one",
+        name: "Fix the search types",
+        taskPrompt: "Fix the search types",
+        runtime: "claude-code",
+        provider: "External agent",
+        model: "Runtime default",
+        sourcePath: repository,
+        parentSessionId: WARN_ID,
+        isolatedPath: isolated,
+        isolation: "git-worktree",
+        gitBranch: "vector-parallel/one",
+        status: "needs review",
+        progress: 100,
+        lastAction: "",
+        createdAt: "2026-10-23T10:00:00.000Z",
+        lastActivityAt: "2026-10-23T10:01:00.000Z",
+        changedFilesCount: 0,
+        riskLevel: "low",
+        estimatedCost: "",
+        mergeState: "none",
+        logs: [],
+        terminalOutput: [],
+        browserResults: [],
+        changedFiles: [],
+        diff: "",
+        turns: [],
+      },
+    },
+  )
+}
+const setWorkspaces = (page: Page, mode: "answer" | "fail") =>
+  page.evaluate((value) => void ((window as { workspaces?: string }).workspaces = value), mode)
+const workspaceRoute = `/parallel-workspaces/workspace-one?${new URLSearchParams({ project: repository, parentSession: WARN_ID })}`
 
 test("lists the folder's answers and each tool's rule, in the recipe's sizes", async ({ page }) => {
   const server = permissionsServer()
@@ -152,55 +209,50 @@ test("with no repository the page asks for one", async ({ page }) => {
 
 test("opened from an agent's own workspace, it is about that workspace's folder", async ({ page }) => {
   const server = permissionsServer()
-  const repository = projects[0]!.directory
-  const folder = `${repository}/isolated`
-  await page.addInitScript(
-    (workspace) => {
-      const api = {
-        list: async () => [structuredClone(workspace)],
-        refresh: async () => structuredClone(workspace),
-        stop: async () => structuredClone(workspace),
-      }
-      Object.defineProperty(window, "api", { configurable: true, value: { parallelWorkspaces: api } })
-    },
-    {
-      id: "workspace-one",
-      name: "Fix the search types",
-      taskPrompt: "Fix the search types",
-      runtime: "claude-code",
-      provider: "External agent",
-      model: "Runtime default",
-      sourcePath: repository,
-      parentSessionId: WARN_ID,
-      isolatedPath: folder,
-      isolation: "git-worktree",
-      gitBranch: "vector-parallel/one",
-      status: "needs review",
-      progress: 100,
-      lastAction: "",
-      createdAt: "2026-10-23T10:00:00.000Z",
-      lastActivityAt: "2026-10-23T10:01:00.000Z",
-      changedFilesCount: 0,
-      riskLevel: "low",
-      estimatedCost: "",
-      mergeState: "none",
-      logs: [],
-      terminalOutput: [],
-      browserResults: [],
-      changedFiles: [],
-      diff: "",
-      turns: [],
-    },
-  )
-  await open(page, server, {
-    route: `/parallel-workspaces/workspace-one?${new URLSearchParams({ project: repository, parentSession: WARN_ID })}`,
-    ready: page.locator('[data-workspace-id="workspace-one"]'),
-  })
-  await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(folder)
+  await agentWorkspace(page, "answer")
+  await open(page, server, { route: workspaceRoute, ready: page.locator('[data-workspace-id="workspace-one"]') })
+  await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(isolated)
   await removes(page).first().click()
   await expect(rows(page)).toHaveCount(2)
-  expect(new Set(server.listed)).toEqual(new Set([folder]))
-  expect(server.forgotten.map((sent) => sent.directory)).toEqual([folder])
+  expect(new Set(server.listed)).toEqual(new Set([isolated]))
+  expect(server.forgotten.map((sent) => sent.directory)).toEqual([isolated])
+})
+
+test("opened before the agent's workspace is known, it waits and never shows another folder", async ({ page }) => {
+  const server = permissionsServer()
+  await agentWorkspace(page, "hold")
+  await open(page, server, { route: workspaceRoute })
+  await expect(content(page).getByRole("status")).toHaveText("Loading…")
+  await expect(removes(page)).toHaveCount(0)
+  expect(server.listed).toEqual([])
+  await setWorkspaces(page, "answer")
+  await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(isolated)
+  expect(new Set(server.listed)).toEqual(new Set([isolated]))
+})
+
+test("an agent's workspace that cannot be read says so, without another folder", async ({ page }) => {
+  const server = permissionsServer()
+  await agentWorkspace(page, "fail")
+  await open(page, server, { route: workspaceRoute })
+  await expect(content(page).getByRole("alert")).toBeVisible()
+  await expect(removes(page)).toHaveCount(0)
+  expect(server.listed).toEqual([])
+})
+
+test("an agent's workspace that was read once stays the page's folder when the list fails", async ({ page }) => {
+  const server = permissionsServer()
+  await agentWorkspace(page, "answer")
+  await open(page, server, {
+    route: workspaceRoute,
+    ready: page.locator('[data-workspace-id="workspace-one"]'),
+    before: async () => {
+      await setWorkspaces(page, "fail")
+      // Longer than the workspace's own view waits between two reads.
+      await page.waitForTimeout(2500)
+    },
+  })
+  await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(isolated)
+  expect(new Set(server.listed)).toEqual(new Set([isolated]))
 })
 
 test("answers that cannot be read say so, and the tools still show", async ({ page }) => {

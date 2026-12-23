@@ -39,7 +39,8 @@ function ZdrAgreement(
   const open = { now: true }
   onCleanup(() => {
     open.now = false
-    setTimeout(restore)
+    // While the agreement is on its way its button is disabled: the page takes the focus.
+    setTimeout(() => restore(document.querySelector('[data-vxs-settings="content"]')))
   })
 
   const add = async () => {

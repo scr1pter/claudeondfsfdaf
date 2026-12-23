@@ -394,6 +394,29 @@ test("add agreement: closed too early, it is not sent twice and a refusal is sti
   expect(engine.sent).toHaveLength(1)
 })
 
+test("add agreement: leaving the page before the engine answers does not allow a second one", async ({ page }) => {
+  const engine = await open(page, { state: "on" })
+  const opener = row(page, "openai").getByRole("button", { name: "Add agreement" })
+  await opener.click()
+  const gate = Promise.withResolvers<void>()
+  engine.reply = async () => {
+    await gate.promise
+    return { status: 400, body: { name: "ZdrError", data: { message: "This agreement could not be read." } } }
+  }
+  await dialog(page).getByRole("button", { name: "I've checked this — add" }).click()
+  await expect.poll(() => engine.sent.length).toBe(1)
+  await page.keyboard.press("Escape")
+  await expect(content(page)).toBeFocused()
+  await page.locator('[data-settings-page="permissions"], [data-settings-page="account"]').first().click()
+  await expect(content(page).getByRole("heading", { level: 1 })).not.toHaveText("Zero data retention")
+  await navRow(page).click()
+  await expect(opener).toBeDisabled()
+  gate.resolve()
+  await expect(content(page).getByRole("alert")).toHaveText("This agreement could not be read.")
+  await expect(opener).toBeEnabled()
+  expect(engine.sent).toHaveLength(1)
+})
+
 test("an engine that no longer has it: the page stops saying on, and an open question goes away", async ({ page }) => {
   const engine = await open(page, { state: "on" })
   await press(main(page))

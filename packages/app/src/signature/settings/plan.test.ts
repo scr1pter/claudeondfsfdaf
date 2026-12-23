@@ -72,6 +72,15 @@ test("a failed read keeps the pages, a lapsed plan does not", async () => {
   expect(facts.plan.roadmap).toBe(false)
 })
 
+test("an expired sign-in hides the plan pages", async () => {
+  const { platform, answers } = desktop()
+  const facts = plan(platform)
+  await settle()
+  answers.plan = async () => ({ signedIn: false, error: "Your sign-in expired" })
+  await facts.refresh()
+  expect(facts.plan.roadmap).toBe(false)
+})
+
 test("someone else never sees the pages of the person before, even while their plan cannot be read", async () => {
   const { platform, answers, signIn } = desktop()
   const facts = plan(platform)

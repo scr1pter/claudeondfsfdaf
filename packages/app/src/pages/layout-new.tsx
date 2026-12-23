@@ -1071,13 +1071,15 @@ export default function NewLayout(props: ParentProps) {
   // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
   const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
   const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
-  // An agent workspace is not a return target, so a place remembers it here.
-  const [lastWorkspaceID, setLastWorkspaceID] = createSignal<string>()
-  createEffect(() => {
-    if (!onPlace()) setLastWorkspaceID(parallelWorkspaceIDFromPath(location.pathname))
-  })
-  const coveredWorkspace = () =>
-    onPlace() ? parallelRecords().find((record) => record.id === lastWorkspaceID()) : undefined
+  // An agent workspace is not a return target, so a place remembers it here, with its task: the list of workspaces can
+  // still be loading, fail or lose it while the place is open, and nothing may fall back to another folder then.
+  const [lastWorkspace, setLastWorkspace] = createSignal<TaskScope & { id: string; isolatedPath?: string }>()
+  const coveredWorkspace = () => {
+    const last = onPlace() ? lastWorkspace() : undefined
+    if (!last) return undefined
+    const record = parallelRecords().find((record) => record.id === last.id)
+    return record ? { ...last, isolatedPath: record.isolatedPath } : last
+  }
   const activeDraftID = () =>
     new URLSearchParams(location.search).get("draftId") ??
     (onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : null) ??
@@ -1142,7 +1144,7 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const resolveTaskWorkspace = async () => {
-    const requestedSessionID = activeTaskSessionID() || coveredSessionID() || ""
+    const requestedSessionID = activeTaskSessionID() || coveredWorkspace()?.taskId || coveredSessionID() || ""
     const lineage = requestedSessionID
       ? await serverSync()
           .session.lineage.resolve(requestedSessionID)
@@ -1151,6 +1153,7 @@ export default function NewLayout(props: ParentProps) {
     const parentSessionId = lineage?.root.id ?? serverSync().session.get(requestedSessionID)?.id
     const candidates = [
       routeContextProjectPath(),
+      coveredWorkspace()?.projectPath,
       lineage?.root.directory,
       lineage?.session.directory,
       routeProjectPath(),
@@ -1210,14 +1213,28 @@ export default function NewLayout(props: ParentProps) {
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
   const cloudRoute = () => location.pathname === "/cloud"
   const activeTaskScope = (): TaskScope => {
-    const routedWorkspace =
-      coveredWorkspace() ??
-      parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))
+    const covered = coveredWorkspace()
+    if (covered) return { projectPath: covered.projectPath, taskId: covered.taskId }
+    const routedWorkspace = parallelRecords().find(
+      (record) => record.id === parallelWorkspaceIDFromPath(location.pathname),
+    )
     return {
       projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
       taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
+  createEffect(() => {
+    if (onPlace()) return
+    const id = parallelWorkspaceIDFromPath(location.pathname)
+    if (!id) return void setLastWorkspace(undefined)
+    const record = parallelRecords().find((record) => record.id === id)
+    const seen = untrack(lastWorkspace)
+    setLastWorkspace({
+      ...activeTaskScope(),
+      id,
+      isolatedPath: record?.isolatedPath ?? (seen?.id === id ? seen.isolatedPath : undefined),
+    })
+  })
   const activeWorkspaceScope = () => ({
     sourcePath: activeTaskScope().projectPath,
     parentSessionId: activeTaskScope().taskId,
@@ -1247,12 +1264,16 @@ export default function NewLayout(props: ParentProps) {
   )
   // The folder the open session or draft runs in. For an agent or parallel workspace it is not the source repository,
   // and the engine trusts it separately, so Settings, Repository trust checks it as well.
-  const activeSessionDirectory = () =>
-    coveredWorkspace()?.isolatedPath ||
-    routeSessionDirectory() ||
-    activeDraftDirectory() ||
-    parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.isolatedPath ||
-    undefined
+  const activeSessionDirectory = () => {
+    const covered = coveredWorkspace()
+    if (covered) return covered.isolatedPath
+    return (
+      routeSessionDirectory() ||
+      activeDraftDirectory() ||
+      parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.isolatedPath ||
+      undefined
+    )
+  }
   useAskNotificationAlerts({
     directory: activeSessionDirectory,
     sessionID: currentSessionID,
@@ -1352,7 +1373,8 @@ export default function NewLayout(props: ParentProps) {
 
   const selectedSwarmRun = createMemo(() => swarmRuns().find((run) => run.id === swarmSelectedID()))
 
-  const mainTaskSessionID = () => routeContextSessionID() || currentSessionID() || coveredSessionID()
+  const mainTaskSessionID = () =>
+    routeContextSessionID() || currentSessionID() || coveredWorkspace()?.taskId || coveredSessionID()
   const activeAgentWorkspace = createMemo(() => {
     const routedWorkspace = routedParallelWorkspace()
     if (routedWorkspace) return routedWorkspace
@@ -2035,9 +2057,12 @@ export default function NewLayout(props: ParentProps) {
   })
   onCleanup(() => workspaceOutcomes.dispose())
 
+  // Whether the workspaces of the current task have been asked for and answered, or failed.
+  const [workspacesRead, setWorkspacesRead] = createSignal(false)
   const loadParallelWorkspaces = async (scope = activeWorkspaceScope()) => {
     const api = parallelApi()
     if (!api) {
+      setWorkspacesRead(true)
       setParallelError(PARALLEL_CONNECTION_MESSAGE)
       return
     }
@@ -2052,6 +2077,7 @@ export default function NewLayout(props: ParentProps) {
     const current = activeWorkspaceScope()
     if (current.sourcePath !== scope.sourcePath || current.parentSessionId !== scope.parentSessionId) return
     setParallelRecords(allRecords)
+    setWorkspacesRead(true)
     for (const record of allRecords) server.projects.close(record.isolatedPath)
     if (isInternalProjectPath(lastProjectPath()) && scope.sourcePath) rememberProjectPath(scope.sourcePath)
     reconcileAgentTabOrder(allRecords)
@@ -2067,6 +2093,7 @@ export default function NewLayout(props: ParentProps) {
     const key = taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     if (key === loadedEngineeringScope) return
     loadedEngineeringScope = key
+    setWorkspacesRead(false)
     setParallelRecords([])
     setParallelSelectedID(undefined)
     setSwarmRuns([])
@@ -2083,10 +2110,10 @@ export default function NewLayout(props: ParentProps) {
     const targetIsTask = /\/session\/[^/?#]+/.test(target)
     if (
       !parallelWorkspaceComposerAvailable({
-        projectPath: activeProjectPath(),
+        projectPath: coveredWorkspace()?.projectPath || activeProjectPath(),
         taskOpen: taskRoute(),
         draftOpen: taskDraftRoute() || (onPlace() && Boolean(activeDraftID())),
-        returnTaskOpen: targetIsTask,
+        returnTaskOpen: targetIsTask || Boolean(coveredWorkspace()?.taskId),
       })
     ) {
       showToast({
@@ -4389,7 +4416,15 @@ export default function NewLayout(props: ParentProps) {
     review: reviewCallbacks,
     repository: () => activeWorkspaceScope().sourcePath || undefined,
     lastRepository: () => server.projects.last(),
-    sessionDirectory: () => activeSessionDirectory() || coveredDirectory() || undefined,
+    sessionDirectory: () => {
+      if (coveredWorkspace()) return coveredWorkspace()?.isolatedPath
+      return activeSessionDirectory() || coveredDirectory() || undefined
+    },
+    sessionDirectoryState: () => {
+      const covered = coveredWorkspace()
+      if (!covered || covered.isolatedPath) return "known"
+      return workspacesRead() ? "failed" : "loading"
+    },
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
       home: () => {

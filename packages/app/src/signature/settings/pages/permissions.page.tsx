@@ -16,7 +16,8 @@ function PermissionsPage() {
   const global = useGlobal()
   const server = useServer()
   const language = useLanguage()
-  const folder = createMemo(useSettingsFolder())
+  const settings = useSettingsFolder()
+  const folder = createMemo(settings.folder)
   const sdk = createMemo(() => (server.current ? global.ensureServerCtx(server.current).sdk : undefined))
   const client = createMemo(() => {
     const directory = folder()
@@ -29,7 +30,14 @@ function PermissionsPage() {
       keyed
       fallback={
         <SettingsPage title={language.t("settings.permissions.title")}>
-          <p data-vxs-permissions="line">{language.t("settings.permissions.noFolder")}</p>
+          <Switch fallback={<p data-vxs-permissions="line">{language.t("settings.permissions.noFolder")}</p>}>
+            <Match when={settings.state() === "loading"}>
+              <Loading />
+            </Match>
+            <Match when={settings.state() === "failed"}>
+              <LoadFailed />
+            </Match>
+          </Switch>
         </SettingsPage>
       }
     >

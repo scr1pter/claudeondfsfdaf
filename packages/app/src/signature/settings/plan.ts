@@ -27,7 +27,8 @@ export function createSettingsPlan(platform: Pick<Platform, "vectorAccount" | "r
     const local = await platform.remote?.status().catch(() => undefined)
     const status = signedIn ? await account?.codium?.().catch(() => undefined) : undefined
     if (!newest()) return
-    if (signedIn && (!status || status.error)) {
+    // An expired sign-in answers with an error too, but it does say something: no plan.
+    if (signedIn && (!status || (status.signedIn && status.error))) {
       if (platform.remote && remoteTab(undefined, local)) setPlan("remote", true)
       return
     }

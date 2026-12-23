@@ -54,6 +54,11 @@ function ZdrPage() {
   )
 }
 
+// A change on its way, and what went wrong with it, by the engine it was sent to. Kept outside the page, which can be left
+// and opened again before the engine answers: nothing is sent twice, and a late refusal is still said.
+const [sending, setSending] = createSignal<readonly VectorClient[]>([])
+const [problem, setProblem] = createSignal<{ client: VectorClient; text: string }>()
+
 function Zdr() {
   const ctx = useFrameContext()
   const reader = useZdrStatus()
@@ -62,8 +67,10 @@ function Zdr() {
   // that engine's, so nothing of it shows.
   const supported = () => serverSync().capabilities().zeroDataRetention
   const current = () => (supported() ? reader.status() : undefined)
-  const [pending, setPending] = createSignal(false)
-  const [error, setError] = createSignal("")
+  const pending = () => sending().some((client) => client === reader.client())
+  const setPending = (client: VectorClient, on: boolean) =>
+    setSending((list) => (on ? [...list, client] : list.filter((other) => other !== client)))
+  const error = () => (problem()?.client === reader.client() ? (problem()?.text ?? "") : "")
   const [column, setColumn] = createSignal<HTMLElement>()
   const name = (id: string) => brandProviderName(id, serverSync().data.provider.all.get(id)?.name)
   const rows = createMemo(() => {
@@ -71,6 +78,7 @@ function Zdr() {
     return status ? providerRows(status, name) : []
   })
   const mounted = { now: true }
+  const changed = ctx.t("vxs.settings.zdr.changed")
 
   // A question is about the server it was asked on: when the page or that server goes away, so does the question.
   const closeDialogs = () => {
@@ -80,6 +88,7 @@ function Zdr() {
   createEffect(on([reader.client, supported], closeDialogs, { defer: true }))
   onCleanup(() => {
     mounted.now = false
+    setProblem(undefined)
     closeDialogs()
   })
 
@@ -91,16 +100,14 @@ function Zdr() {
   ) => {
     const client = reader.client()
     if (!client || !supported() || pending()) return
-    setPending(true)
-    setError("")
+    setPending(client, true)
+    setProblem(undefined)
     const outcome = await zdrChange(() => run(client))
-    setPending(false)
+    setPending(client, false)
+    if (!("status" in outcome)) setProblem({ client, text: "error" in outcome ? outcome.error : changed })
     if (!mounted.now || reader.client() !== client) return
     if ("status" in outcome) reader.set(outcome.status)
-    if (!("status" in outcome)) {
-      setError("error" in outcome ? outcome.error : ctx.t("vxs.settings.zdr.changed"))
-      reader.refresh()
-    }
+    if (!("status" in outcome)) reader.refresh()
     restore(column()?.closest('[data-vxs-settings="content"]'))
   }
   const ask = async (copy: Parameters<typeof askZdr>[1], from: Element | null | undefined) => {
@@ -128,7 +135,7 @@ function Zdr() {
   const agreement = (row: ProviderRow) => {
     const client = reader.client()
     if (!client || pending()) return
-    setError("")
+    setProblem(undefined)
     ctx.overlays.open("zdr-agreement", {
       providerID: row.id,
       name: row.name,
@@ -138,11 +145,10 @@ function Zdr() {
         if (mounted.now && reader.client() === client) reader.set(status)
       },
       // Closing the dialog does not take back what was sent: until the answer the page waits, and says what went wrong.
-      onPending: setPending,
+      onPending: (on: boolean) => setPending(client, on),
       onLateError: (text: string) => {
-        if (!mounted.now || reader.client() !== client) return
-        setError(text)
-        reader.refresh()
+        setProblem({ client, text })
+        if (mounted.now && reader.client() === client) reader.refresh()
       },
     })
   }

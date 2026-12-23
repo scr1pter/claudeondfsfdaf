@@ -12,10 +12,19 @@ export function useSettingsRepository() {
   return () => bridge.repository() ?? bridge.lastRepository()
 }
 
-/** The folder that task runs in, which may be an agent's own workspace; else the repository (Permissions). */
+/**
+ * The folder that task runs in, which may be an agent's own workspace; else the repository (Permissions). While the
+ * folder of such a workspace is not known there is none, and `state` says why: never another folder in its place.
+ */
 export function useSettingsFolder() {
   const bridge = useFrameContext().bridge
-  return () => bridge.sessionDirectory() ?? bridge.repository() ?? bridge.lastRepository()
+  return {
+    folder: () => {
+      if (bridge.sessionDirectoryState() !== "known") return undefined
+      return bridge.sessionDirectory() ?? bridge.repository() ?? bridge.lastRepository()
+    },
+    state: bridge.sessionDirectoryState,
+  }
 }
 
 type UseCount = () => Accessor<number | undefined>
