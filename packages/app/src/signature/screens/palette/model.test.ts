@@ -12,6 +12,7 @@ import {
   findCommands,
   findSessions,
   findSettings,
+  keepRows,
   titleParts,
   type SessionRow,
 } from "./model"
@@ -134,4 +135,12 @@ test("the match is marked where it stands", () => {
     { text: "s", match: false },
   ])
   expect(titleParts("Default models", "")).toEqual([{ text: "Default models", match: false }])
+})
+
+test("a row that says the same stays the same object", () => {
+  const before = [fileRow("a.ts"), fileRow("b.ts")]
+  const next = keepRows(before, [fileRow("b.ts"), { ...fileRow("a.ts"), title: "other" }, fileRow("c.ts")])
+  expect(next[0]).toBe(before[1]!)
+  expect(next[1]).not.toBe(before[0]!)
+  expect(next.map((row) => row.title)).toEqual(["b.ts", "other", "c.ts"])
 })

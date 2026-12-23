@@ -1,6 +1,6 @@
 // The search palette's data: the "/" menu's commands, the open session's files, the sessions of every repository (the
 // tree's, plus the older and the archived ones the server keeps), artifacts and Settings.
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { useCommand } from "@/context/command"
 import { useGlobal } from "@/context/global"
 import { useLayout } from "@/context/layout"
@@ -18,7 +18,7 @@ import { settingsPages } from "../../registry/load.glob"
 import { useSettingsAvailable } from "../../settings/nav"
 import { settingsRows } from "../../settings/search-index"
 import { rowState } from "../../sidebar/tree/model"
-import { useTree } from "../../sidebar/tree/use-tree"
+import type { useTree } from "../../sidebar/tree/use-tree"
 import {
   commandRows,
   fileRow,
@@ -26,6 +26,7 @@ import {
   findCommands,
   findSessions,
   findSettings,
+  keepRows,
   MOST_ROWS,
   RECENT_FILES,
   type PaletteRow,
@@ -35,17 +36,24 @@ import { sessionFiles } from "./session-files"
 
 /** Sessions read per repository, the newest first; archived ones are among them. */
 const MOST_SESSIONS = 500
+/** A repository that has not answered by then counts as one that cannot be read. */
+const PATIENCE = 20_000
 
 export type Scope = "all" | "files"
-export type PaletteGroup = { id: string; label: VxsKey; rows: PaletteRow[] }
+export type PaletteGroup = { id: string; label: VxsKey; rows: () => PaletteRow[] }
 
-export function usePalette(input: { query: () => string; scope: () => Scope }) {
+export function usePalette(input: {
+  query: () => string
+  scope: () => Scope
+  /** Something has been typed since it opened. */
+  typed: () => boolean
+  tree: () => ReturnType<typeof useTree> | undefined
+}) {
   const ctx = useFrameContext()
   const command = useCommand()
   const global = useGlobal()
   const layout = useLayout()
   const server = useServer()
-  const tree = useTree()
   const available = useSettingsAvailable()
   const text = () => input.query().trim()
 
@@ -88,36 +96,45 @@ export function usePalette(input: { query: () => string; scope: () => Scope }) {
       .slice(0, MOST_ROWS)
   })
 
-  // Read once, when something is typed first. A repository that cannot be read leaves the others standing.
-  const [stored] = createResource(
-    () => (text() !== "" && input.scope() === "all") || undefined,
-    async () => {
-      const connection = server.current
-      if (!connection) return { sessions: [], failed: false }
-      const client = global.ensureServerCtx(connection).sdk.client
-      const lists = await Promise.all(
-        layout.projects.list().flatMap((project) =>
-          [project.worktree, ...(project.sandboxes ?? [])].map((directory) =>
-            client.session.list({ directory, roots: true, limit: MOST_SESSIONS }, { throwOnError: false }).then(
+  // Read once, from the first word on. A repository that cannot be read, or takes too long, leaves the others standing.
+  // A signal and not a resource: a pending resource would hold back every effect here, the file search included.
+  const [stored, setStored] = createSignal<Awaited<ReturnType<typeof readSessions>>>()
+  const readSessions = async () => {
+    const connection = server.current
+    if (!connection) return { sessions: [], failed: false }
+    const client = global.ensureServerCtx(connection).sdk.client
+    const lists = await Promise.all(
+      layout.projects.list().flatMap((project) =>
+        [...new Set([project.worktree, ...(project.sandboxes ?? [])])].map((directory) =>
+          client.session
+            .list(
+              { directory, roots: true, limit: MOST_SESSIONS },
+              { throwOnError: false, signal: AbortSignal.timeout(PATIENCE) },
+            )
+            .then(
               (result) => ({ project, sessions: result.data }),
               () => ({ project, sessions: undefined }),
             ),
-          ),
         ),
-      )
-      return {
-        failed: lists.some((list) => !list.sessions),
-        sessions: lists.flatMap((list) =>
-          (list.sessions ?? [])
-            .filter((session) => session?.id && !session.parentID && !isInternalSession(session))
-            .map((session) => ({ session, project: list.project.name || getFilename(list.project.worktree) })),
-        ),
-      }
-    },
+      ),
+    )
+    return {
+      failed: lists.some((list) => !list.sessions),
+      sessions: lists.flatMap((list) =>
+        (list.sessions ?? [])
+          .filter((session) => session?.id && !session.parentID && !isInternalSession(session))
+          .map((session) => ({ session, project: list.project.name || getFilename(list.project.worktree) })),
+      ),
+    }
+  }
+  createEffect(
+    on(input.typed, (typed) => {
+      if (typed) void readSessions().then(setStored)
+    }),
   )
 
   const sessions = createMemo((): SessionRow[] => {
-    const known = tree.hosts().flatMap((host) =>
+    const known = (input.tree()?.hosts() ?? []).flatMap((host) =>
       host.groups.flatMap((group) =>
         group.sessions
           .filter((session) => !session.parentID)
@@ -135,7 +152,7 @@ export function usePalette(input: { query: () => string; scope: () => Scope }) {
           ),
       ),
     )
-    const older = (stored.latest?.sessions ?? []).map(
+    const older = (stored()?.sessions ?? []).map(
       (item): SessionRow => ({
         kind: "session",
         id: `session:${item.session.id}`,
@@ -151,29 +168,27 @@ export function usePalette(input: { query: () => string; scope: () => Scope }) {
     return [...new Map([...older, ...known].map((row) => [row.id, row])).values()]
   })
 
-  const groups = createMemo((): PaletteGroup[] => {
-    const all = input.scope() === "all"
-    return [
-      {
-        id: "commands",
-        label: "vxs.palette.group.commands" as const,
-        rows: all ? findCommands(commands(), text(), ctx.t("vxs.commands.group.computer")) : [],
-      },
-      { id: "files", label: "vxs.palette.group.files" as const, rows: paths().map(fileRow) },
-      {
-        id: "sessions",
-        label: "vxs.palette.group.sessions" as const,
-        rows: all ? findSessions(sessions(), text()) : [],
-      },
-      {
-        id: "artifacts",
-        label: "vxs.palette.group.artifacts" as const,
-        rows: all ? findArtifacts(artifacts(), text()) : [],
-      },
-      {
-        id: "settings",
-        label: "vxs.palette.group.settings" as const,
-        rows: all
+  // Each group's rows on their own, and a row that did not change stays the same object, so a session that moves on
+  // while the pointer is down does not take the row away.
+  const all = () => input.scope() === "all"
+  const list: PaletteGroup[] = [
+    {
+      id: "commands",
+      label: "vxs.palette.group.commands",
+      rows: () => (all() ? findCommands(commands(), text(), ctx.t("vxs.commands.group.computer")) : []),
+    },
+    { id: "files", label: "vxs.palette.group.files", rows: () => paths().map(fileRow) },
+    { id: "sessions", label: "vxs.palette.group.sessions", rows: () => (all() ? findSessions(sessions(), text()) : []) },
+    {
+      id: "artifacts",
+      label: "vxs.palette.group.artifacts",
+      rows: () => (all() ? findArtifacts(artifacts(), text()) : []),
+    },
+    {
+      id: "settings",
+      label: "vxs.palette.group.settings",
+      rows: () =>
+        all()
           ? findSettings(
               // Until its page is built a row opens today's dialog, which has the same pages.
               settingsRows(settingsPages.list(), { shown: available, unbuilt: true }),
@@ -182,17 +197,21 @@ export function usePalette(input: { query: () => string; scope: () => Scope }) {
               ctx.t,
             )
           : [],
-      },
-    ].filter((group) => group.rows.length > 0)
-  })
+    },
+  ]
+  const kept = list.map((group) => ({
+    ...group,
+    rows: createMemo((before: PaletteRow[]) => keepRows(before, group.rows()), []),
+  }))
+  const groups = createMemo(() => kept.filter((group) => group.rows().length > 0))
 
   return {
     groups,
-    now: tree.now,
+    now: () => input.tree()?.now() ?? Date.now(),
     /** Still asking, so "No results found" would be too early. */
     waiting: () =>
-      (text() !== "" && input.scope() === "all" && (stored.loading || artifactsLoading())) ||
+      (text() !== "" && input.scope() === "all" && (!stored() || artifactsLoading())) ||
       (sessionFiles() !== undefined && (text() !== "" || input.scope() === "files") && found()?.query !== text()),
-    failed: () => text() !== "" && input.scope() === "all" && stored.latest?.failed === true,
+    failed: () => text() !== "" && input.scope() === "all" && stored()?.failed === true,
   }
 }

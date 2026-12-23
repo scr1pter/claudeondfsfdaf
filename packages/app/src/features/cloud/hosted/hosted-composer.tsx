@@ -494,6 +494,8 @@ type Mode = "now" | "morning"
 export function DialogRunOnCloudComputer(props: {
   computer: HostedComputer
   prompt: string
+  /** Asked at Start: true, once the person has been told, when nothing may be sent. */
+  shut?: () => boolean
   /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
   onStarted?: (cut: boolean) => void
 }) {
@@ -534,6 +536,7 @@ export function DialogRunOnCloudComputer(props: {
     setProblem(undefined)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
+    if (props.shut?.()) return
     setBusy(true)
     try {
       if (mode() === "now") {

@@ -137,14 +137,34 @@ test("a slow answer to an older question never replaces the newer one", async ({
   await open(page, { delay: { m: 900 } })
   await page.keyboard.press("Meta+k")
   await expect(field(page)).toBeFocused()
-  const late = page.waitForResponse((response) => response.url().includes("/find/file") && response.url().includes("query=m&"))
-    .catch(() => undefined)
-  await page.keyboard.type("m", { delay: 0 })
-  await page.waitForTimeout(150)
+  const late = page.waitForResponse((response) => /\/find\/file\?.*query=m(&|$)/.test(response.url()))
+  await page.keyboard.type("m")
+  await page.waitForRequest((request) => /\/find\/file\?.*query=m(&|$)/.test(request.url()))
   await page.keyboard.type("odels")
-  await expect(group(page, "Files").getByRole("option")).toHaveCount(1)
-  await Promise.race([late, page.waitForTimeout(1_500)])
-  await expect(group(page, "Files").getByRole("option")).toHaveCount(1)
+  // The second one only the newer answer has.
+  const files = group(page, "Files").getByRole("option")
+  await expect(files).toContainText(["models.tsx", "modal-stack.ts"])
+  await late
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  await expect(files).toContainText(["models.tsx", "modal-stack.ts"])
+})
+
+test("files do not wait for the sessions, and it says that it is still searching", async ({ page }) => {
+  await open(page, { slowList: 5_000 })
+  await search(page, "models")
+  await expect(group(page, "Files").getByRole("option")).toHaveCount(2, { timeout: 3_000 })
+  await field(page).fill("zzzz")
+  await expect(palette(page).getByRole("status")).toHaveText("Searching…")
+  await expect(palette(page).getByRole("status")).toHaveText("No results found")
+})
+
+test("a command that moves no focus gives it back to the message box", async ({ page }) => {
+  await open(page)
+  await editor(page).click()
+  await search(page, "toggle sidebar")
+  await page.keyboard.press("Enter")
+  await expect(palette(page)).toHaveCount(0)
+  await expect(editor(page)).toBeFocused()
 })
 
 test("a session opens, an archived one says so, and a repository that cannot be read is told", async ({ page }) => {

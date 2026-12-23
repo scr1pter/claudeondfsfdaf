@@ -12,7 +12,7 @@ import { useArtifacts } from "../artifacts/use-artifacts"
 export function ArtifactFeed() {
   const layout = useLayout()
   // By directory: the project objects are made anew whenever one of them changes.
-  const directories = createMemo(() => layout.projects.list().map((item) => item.worktree), undefined, {
+  const directories = createMemo(() => [...new Set(layout.projects.list().flatMap((item) => [item.worktree, ...(item.sandboxes ?? [])]))], undefined, {
     equals: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]),
   })
   return (

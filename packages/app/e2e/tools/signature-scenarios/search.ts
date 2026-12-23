@@ -16,11 +16,16 @@ export const FILES = [
   "packages/ui/src/components/icon.tsx",
 ]
 
+/** The engine's search is loose: it also answers paths that only resemble what was typed. */
+const FUZZY: Record<string, string[]> = { models: ["packages/core/src/modal-stack.ts"] }
+
 type Options = ScenarioOptions & Parameters<typeof commandsScenario>[0] & {
   /** The server answers no list of sessions for the second repository. */
   brokenList?: boolean
   /** Milliseconds the file search takes for a query. */
   delay?: Record<string, number>
+  /** Milliseconds every list of sessions takes. */
+  slowList?: number
 }
 
 const json = (route: Route, body: unknown, status = 200) =>
@@ -78,11 +83,12 @@ export default function scenario(options: Options = {}): Scenario {
         const query = new URL(route.request().url()).searchParams.get("query") ?? ""
         const wait = options.delay?.[query]
         if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
-        return json(route, FILES.filter((path) => path.toLowerCase().includes(query.toLowerCase())))
+        return json(route, FILES.filter((path) => path.toLowerCase().includes(query.toLowerCase())).concat(FUZZY[query] ?? []))
       })
       const rows = [...listed, ...extra] as { directory?: string; parentID?: string }[]
-      await page.route(/\/session(?:\?|$)/, (route) => {
+      await page.route(/\/session(?:\?|$)/, async (route) => {
         if (!data(route)) return route.fallback()
+        if (options.slowList) await new Promise((resolve) => setTimeout(resolve, options.slowList))
         const directory = new URL(route.request().url()).searchParams.get("directory")
         if (options.brokenList && directory === second.directory) return json(route, { message: "no" }, 500)
         return json(

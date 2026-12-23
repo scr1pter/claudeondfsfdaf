@@ -6,6 +6,7 @@ export const palette = {
   "vxs.palette.placeholder": "Search files, commands, and sessions",
   "vxs.palette.placeholder.files": "Search files",
   "vxs.palette.results": "Results",
+  "vxs.palette.waiting": "Searching…",
   "vxs.palette.none": "No results found",
   "vxs.palette.group.commands": "Commands",
   "vxs.palette.group.files": "Files",

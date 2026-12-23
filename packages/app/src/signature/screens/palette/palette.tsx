@@ -3,7 +3,7 @@
 import { Dialog } from "@kobalte/core/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsKbd } from "@vectordevai/ui/signature/recipes/kbd"
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js"
 import { useCommand } from "@/context/command"
 import { composerActions } from "../../commands/composer-actions"
 import type { IconName } from "../../commands/slash-catalogue"
@@ -12,6 +12,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { CloudGlyph } from "../../sidebar/glyphs"
 import { StateGlyph } from "../../sidebar/tree/glyphs"
 import { rowAge } from "../../sidebar/tree/model"
+import { useTree } from "../../sidebar/tree/use-tree"
 import { ArtifactFeed } from "./artifact-feed"
 import { titleParts, type PaletteRow } from "./model"
 import { sessionFiles } from "./session-files"
@@ -47,18 +48,24 @@ const Drawing = (props: { name: keyof typeof DRAWINGS; size: number }) => (
 
 const optionID = (row: PaletteRow) => `vxs-palette-${row.id}`
 
+function Source(props: { onTree(tree: ReturnType<typeof useTree>): void }) {
+  props.onTree(useTree())
+  return null
+}
+
 export function Palette(props: { close(): void }) {
   const ctx = useFrameContext()
   const command = useCommand()
   const [query, setQuery] = createSignal("")
   const [scope, setScope] = createSignal<Scope>("all")
-  const palette = usePalette({ query, scope })
-  const rows = createMemo(() => palette.groups().flatMap((group) => group.rows))
+  // From the first word on, so clearing the field does not ask again.
+  const typed = createMemo((before: boolean) => before || (query().trim() !== "" && scope() === "all"), false)
+  const [tree, setTree] = createSignal<ReturnType<typeof useTree>>()
+  const palette = usePalette({ query, scope, typed, tree })
+  const rows = createMemo(() => palette.groups().flatMap((group) => group.rows()))
   const [picked, setPicked] = createSignal<string>()
   // Files and sessions arrive after the commands: the row the person moved to stays selected.
   const active = createMemo(() => rows().find((row) => row.id === picked()) ?? rows()[0])
-  // From the first word on, so clearing the field does not ask again.
-  const typed = createMemo((before: boolean) => before || (query().trim() !== "" && scope() === "all"), false)
   const [end, setEnd] = createSignal(true)
   const before = document.activeElement
   const state = { chosen: false, preview: undefined as (() => void) | void }
@@ -122,6 +129,8 @@ export function Palette(props: { close(): void }) {
   const onKeyDown = (event: KeyboardEvent) => {
     // An input method's own Enter and arrows choose its words.
     if (event.isComposing) return
+    // The chip's button takes its own Enter.
+    if (event.key === "Enter" && event.target !== input) return
     const mod = (event.metaKey || event.ctrlKey) && !event.altKey
     const key = event.key.toLowerCase()
     const act = () => {
@@ -151,7 +160,7 @@ export function Palette(props: { close(): void }) {
   )
   const placeholder = () => ctx.t(scope() === "files" ? "vxs.palette.placeholder.files" : "vxs.palette.placeholder")
   const spoken = () => {
-    if (palette.waiting()) return ""
+    if (palette.waiting()) return rows().length ? "" : ctx.t("vxs.palette.waiting")
     if (!rows().length) return ctx.t("vxs.palette.none")
     if (!query().trim()) return ""
     return ctx.t(rows().length === 1 ? "vxs.palette.countOne" : "vxs.palette.count", { count: rows().length })
@@ -159,6 +168,15 @@ export function Palette(props: { close(): void }) {
 
   return (
     <Dialog open onOpenChange={(next) => !next && props.close()}>
+      {/* Behind boundaries of their own: what they still wait for would hold the palette's own effects back. */}
+      <Suspense>
+        <Source onTree={setTree} />
+      </Suspense>
+      <Show when={typed()}>
+        <Suspense>
+          <ArtifactFeed />
+        </Suspense>
+      </Show>
       <Dialog.Portal>
         <Dialog.Overlay data-vxs="scrim" />
         <div data-vxs="dialog-frame" data-vxs-palette="frame">
@@ -169,12 +187,16 @@ export function Palette(props: { close(): void }) {
               event.preventDefault()
               input?.focus({ preventScroll: true })
             }}
-            // Kobalte gives the focus back to a trigger only. A row that ran something has put it where it belongs.
+            // Kobalte gives the focus back to a trigger only. A row that ran something may have put it elsewhere.
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              if (!state.chosen && before instanceof HTMLElement && before.isConnected)
+              const moved = document.activeElement !== document.body || document.querySelector('[role="dialog"]')
+              if ((!state.chosen || !moved) && before instanceof HTMLElement && before.isConnected)
                 before.focus({ preventScroll: true })
             }}
+            // Not delegated: a delegated listener runs beside the app's own on the document, which would open again what
+            // this has just closed.
+            on:keydown={onKeyDown}
           >
             <div data-slot="field">
               <Show when={scope() === "files"}>
@@ -212,9 +234,6 @@ export function Palette(props: { close(): void }) {
                   setQuery(event.currentTarget.value)
                   list?.scrollTo({ top: 0 })
                 }}
-                // On the field itself: a delegated listener runs beside the app's own on the document, which would open
-                // again what this has just closed.
-                on:keydown={onKeyDown}
               />
             </div>
             <div
@@ -228,19 +247,19 @@ export function Palette(props: { close(): void }) {
               // A press on a row leaves the focus in the field.
               onMouseDown={(event) => event.preventDefault()}
             >
-              <Show when={!rows().length && !palette.waiting()}>
-                <div data-slot="none">{ctx.t("vxs.palette.none")}</div>
+              <Show when={!rows().length}>
+                <div data-slot="none">{ctx.t(palette.waiting() ? "vxs.palette.waiting" : "vxs.palette.none")}</div>
               </Show>
               <For each={palette.groups()}>
                 {(group) => {
                   // The commands line up behind their glyphs as soon as one of them has one.
-                  const glyphs = group.rows.some((row) => row.kind === "command" && row.glyph)
+                  const glyphs = () => group.rows().some((row) => row.kind === "command" && row.glyph)
                   return (
                     <div role="group" aria-labelledby={`vxs-palette-${group.id}`}>
                       <div id={`vxs-palette-${group.id}`} data-slot="heading">
                         {ctx.t(group.label)}
                       </div>
-                      <For each={group.rows}>
+                      <For each={group.rows()}>
                         {(row) => (
                           <button
                             type="button"
@@ -257,7 +276,7 @@ export function Palette(props: { close(): void }) {
                               <Match when={row.kind === "command" && row}>
                                 {(item) => (
                                   <>
-                                    <Show when={glyphs}>
+                                    <Show when={glyphs()}>
                                       <span data-slot="glyph" aria-hidden="true">
                                         <Show when={item().glyph}>{(name) => <VxsIcon name={name()} size={14} />}</Show>
                                       </span>
@@ -347,9 +366,6 @@ export function Palette(props: { close(): void }) {
                   )
                 }}
               </For>
-              <Show when={typed()}>
-                <ArtifactFeed />
-              </Show>
               <Show when={palette.failed()}>
                 <div data-slot="none">{ctx.t("vxs.palette.sessionsFailed")}</div>
               </Show>

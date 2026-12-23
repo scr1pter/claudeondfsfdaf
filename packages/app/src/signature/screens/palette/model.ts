@@ -209,3 +209,13 @@ export function titleParts(title: string, query: string): { text: string; match:
     { text: title.slice(at + text.length), match: false },
   ].filter((part) => part.text)
 }
+
+/** The next rows, with each one that says the same as before kept as the same object. */
+export function keepRows(before: readonly PaletteRow[], next: readonly PaletteRow[]): PaletteRow[] {
+  const known = new Map(before.map((row) => [row.id, row]))
+  return next.map((row) => {
+    const old = known.get(row.id)
+    const same = old && Object.entries(row).every(([key, value]) => Reflect.get(old, key) === value)
+    return same ? old : row
+  })
+}

@@ -1352,24 +1352,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   /**
-   * Opens the box that starts a cloud job, unless zero data retention keeps the words here: the box takes words of its
-   * own, so it is asked before it opens. The engine keeps the agent off the cloud computer by the same rule
-   * (ZdrState.webOff). `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
+   * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
+   * same rule (ZdrState.webOff). A conversation that began under it stays shut until its status is read.
+   */
+  const cloudShut = () => {
+    const retention = zdr.status()
+    if (!(retention?.enabled || zdrSticky()) || retention?.web) return false
+    showToast({
+      title: language.t("vxs.commands.cloud.zdr"),
+      variant: "error",
+      actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
+    })
+    return true
+  }
+
+  /**
+   * Opens the box that starts a cloud job. It takes words of its own, so zero data retention is asked before it opens,
+   * and again at Start. `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
    */
   const showCloud = (text: string, started?: (cut: boolean) => void) => {
-    const retention = zdr.status()
-    if (retention && (retention.enabled || zdrSticky()) && !retention.web)
-      return void showToast({
-        title: language.t("vxs.commands.cloud.zdr"),
-        variant: "error",
-        actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
-      })
-    const held = zdrHeld()
-    if (held) return void showZdrRefusal(held, zdrSend())
+    if (cloudShut()) return
     dialog.show(() => (
       <DialogRunOnCloudComputer
         computer={cloudComputer}
         prompt={text}
+        shut={cloudShut}
         onStarted={(cut) => {
           if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
           started?.(cut)
@@ -1381,6 +1388,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    if (cloudShut()) return
+    const held = zdrHeld()
+    if (held) return void showZdrRefusal(held, zdrSend())
     showCloud(text, started)
   }
 
