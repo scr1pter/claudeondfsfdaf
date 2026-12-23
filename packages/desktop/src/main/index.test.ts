@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
-import { forwardInitializationFailure, sidecarHealthy } from "./initialization"
+import { registerComputerOverlay } from "./computer-overlay-registry"
+import { forwardInitializationFailure, reportEngineExit, sidecarHealthy } from "./initialization"
 
 describe("desktop initialization", () => {
   const failure = new Error("sidecar startup failed")
@@ -69,5 +70,36 @@ describe("desktop initialization", () => {
       ),
     ).toBe(true)
     expect(failures).toHaveLength(1)
+  })
+
+  test("an engine that stops after it was healthy tells only Vector's own windows; an expected exit tells none", () => {
+    const TRUSTED = "vector://renderer/index.html"
+    const window = (url: string) => {
+      const sent: unknown[][] = []
+      return {
+        sent,
+        isDestroyed: () => false,
+        webContents: { isDestroyed: () => false, getURL: () => url, send: (...args: unknown[]) => sent.push(args) },
+      }
+    }
+    const main = window(TRUSTED)
+    const overlay = window(TRUSTED)
+    registerComputerOverlay(overlay)
+    const other = window("https://example.invalid/")
+    const windows = () => [main, overlay, other]
+    const trusted = (url?: string) => url === TRUSTED
+    const exit = (engine: { healthy: boolean; stopping: boolean; stoppedOnPurpose: boolean }) =>
+      reportEngineExit(engine, windows, trusted)
+
+    // Quitting or restarting, a restart the renderer asked for, and a start that never got healthy say nothing.
+    expect(exit({ healthy: true, stopping: true, stoppedOnPurpose: false })).toBe(false)
+    expect(exit({ healthy: true, stopping: false, stoppedOnPurpose: true })).toBe(false)
+    expect(exit({ healthy: false, stopping: false, stoppedOnPurpose: false })).toBe(false)
+    expect(main.sent).toEqual([])
+
+    expect(exit({ healthy: true, stopping: false, stoppedOnPurpose: false })).toBe(true)
+    expect(main.sent).toEqual([["engine-exited", undefined]])
+    expect(overlay.sent).toEqual([])
+    expect(other.sent).toEqual([])
   })
 })

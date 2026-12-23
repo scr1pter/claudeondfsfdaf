@@ -45,6 +45,8 @@ const unavailable = Symbol("WorkspaceTrust.unavailable")
 type StoredTrust = {
   path: string
   fingerprint: string
+  /** The workspace this approval was copied from (inherit), whose revoke withdraws it too. */
+  from?: string
 }
 
 type Store = {
@@ -195,6 +197,14 @@ export async function status(stateDirectory: string, current: Snapshot): Promise
   }
 }
 
+/**
+ * Whether an approval is stored for the snapshot's workspace, of these files or of others. A workspace with none had
+ * its approval withdrawn, or never had one.
+ */
+export async function hasApproval(stateDirectory: string, current: Snapshot) {
+  return (await readStore(stateDirectory)).workspaces[key(current.workspace)]?.path === current.workspace
+}
+
 export async function approve(stateDirectory: string, current: Snapshot) {
   if (current[unavailable] !== undefined)
     throw new Error(`Workspace trust snapshot unavailable: ${current[unavailable]}`)
@@ -223,7 +233,11 @@ export async function inherit(stateDirectory: string, parent: Snapshot, child: S
       const approved = store.workspaces[key(parent.workspace)]
       // Approval and revocation use this same lock: a stale in-memory trusted flag grants nothing here.
       if (approved?.path !== parent.workspace || approved.fingerprint !== parent.fingerprint) return false
-      store.workspaces[key(child.workspace)] = { path: child.workspace, fingerprint: child.fingerprint }
+      store.workspaces[key(child.workspace)] = {
+        path: child.workspace,
+        fingerprint: child.fingerprint,
+        from: parent.workspace,
+      }
       await writeStore(stateDirectory, store)
       return true
     },
@@ -231,16 +245,29 @@ export async function inherit(stateDirectory: string, parent: Snapshot, child: S
   )
 }
 
+/**
+ * Withdraws the workspace's approval and every approval copied from it, such as an isolated task checkout's, however
+ * deep. Whether there was any to withdraw.
+ */
 export async function forget(stateDirectory: string, workspace: string) {
   const canonical = await canonicalize(workspace)
-  await Flock.withLock(
+  return Flock.withLock(
     path.join(stateDirectory, filename),
     async () => {
       const store = await readStore(stateDirectory)
-      if (!Object.hasOwn(store.workspaces, key(canonical))) return
-      delete store.workspaces[key(canonical)]
+      const withdrawn = new Set([canonical])
+      // A Set visits what is added while it is iterated, so copies of copies are found too.
+      for (const source of withdrawn)
+        for (const entry of Object.values(store.workspaces))
+          if (entry?.from === source && typeof entry.path === "string") withdrawn.add(entry.path)
+      const keys = Object.keys(store.workspaces).filter(
+        (id) => id === key(canonical) || withdrawn.has(store.workspaces[id]?.path ?? ""),
+      )
+      if (keys.length === 0) return false
+      for (const id of keys) delete store.workspaces[id]
       // Stored fingerprints are unvalidated data, never paths to remove from the materialized cache.
       await writeStore(stateDirectory, store)
+      return true
     },
     { dir: path.join(stateDirectory, "locks") },
   )

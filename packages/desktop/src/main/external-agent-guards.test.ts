@@ -72,6 +72,7 @@ describe("Claude Code runs with every sign-in method it has", () => {
     }
     const cli = await recordingCli("claude-own", "claude", CLAUDE_VARIABLES, [CLAUDE_RESULT])
     const run = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "claude-code",
       cwd: root,
       prompt: "fixture only",
@@ -96,6 +97,7 @@ describe("Claude Code runs with every sign-in method it has", () => {
   test("with none of them set, the CLI gets none: Vector never supplies a key, a token or a server", async () => {
     const cli = await recordingCli("claude-none", "claude", CLAUDE_VARIABLES, [CLAUDE_RESULT])
     await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "claude-code",
       cwd: root,
       prompt: "fixture only",
@@ -111,6 +113,7 @@ describe("Codex runs as itself, on its own home and sign-in", () => {
   test("Vector sets no CODEX_HOME and no originator, and keeps the user's own home as it is", async () => {
     const cli = await recordingCli("codex-none", "codex", CODEX_VARIABLES, CODEX_EVENTS)
     const run = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "fixture only",
@@ -129,6 +132,7 @@ describe("Codex runs as itself, on its own home and sign-in", () => {
     const own = await recordingCli("codex-own", "codex", CODEX_VARIABLES, CODEX_EVENTS)
     const home = join(root, "users-own-codex-home")
     await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "fixture only",

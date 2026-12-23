@@ -98,6 +98,8 @@ function ProjectTrustCard(props: {
   const path = () => props.entry.status?.workspace ?? props.entry.path
   const name = () => getFilename(path()) || "This repository"
   const summary = () => projectTrustSummary(props.entry.status, name())
+  // Only the owner may withdraw trust, as only the owner may give it.
+  const revocable = () => props.entry.status?.trusted === true && props.entry.status.approvable
 
   const approve = async () => {
     if (busy()) return
@@ -106,6 +108,15 @@ function ProjectTrustCard(props: {
     const status = await trust.approve(props.entry.client, props.entry.scope)
     setBusy(false)
     if (!status?.trusted) setError(projectTrustRefusal(status, name()))
+  }
+
+  const revoke = async () => {
+    if (busy()) return
+    setBusy(true)
+    setError("")
+    const status = await trust.revoke(props.entry.client, props.entry.scope)
+    setBusy(false)
+    if (!status || status.trusted) setError(`Vector could not stop trusting ${name()}. Try again in a moment.`)
   }
 
   return (
@@ -127,12 +138,25 @@ function ProjectTrustCard(props: {
           <p class="settings-v2-card-description">{summary().description}</p>
         </div>
       </div>
-      <Show when={summary().canTrust}>
+      <Show when={summary().canTrust || revocable()}>
         <div class="settings-v2-card-body">
           <div class="settings-v2-action-grid">
-            <button type="button" class="settings-v2-action" disabled={busy()} onClick={() => void approve()}>
-              {busy() ? "Trusting…" : "Trust this repository"}
-            </button>
+            <Show when={summary().canTrust}>
+              <button type="button" class="settings-v2-action" disabled={busy()} onClick={() => void approve()}>
+                {busy() ? "Trusting…" : "Trust this repository"}
+              </button>
+            </Show>
+            <Show when={revocable()}>
+              <button
+                type="button"
+                class="settings-v2-action"
+                data-variant="secondary"
+                disabled={busy()}
+                onClick={() => void revoke()}
+              >
+                {busy() ? "Stopping…" : "Stop trusting"}
+              </button>
+            </Show>
           </div>
           <Show when={error()}>
             <p class="settings-v2-error" role="alert">
