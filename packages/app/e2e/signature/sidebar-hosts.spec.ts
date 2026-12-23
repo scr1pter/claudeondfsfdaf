@@ -21,8 +21,17 @@ const session = {
   time: { created: Date.now() - 540_000, updated: Date.now() - 540_000 },
 }
 
-/** `box` answers with one repository and one session; `spare` never answers. */
-async function open(page: Page, servers: string[]) {
+/** Sessions from weeks ago, more than the first read brings. */
+const old = Array.from({ length: 70 }, (_, index) => ({
+  ...session,
+  id: `ses_old_${String(index).padStart(2, "0")}`,
+  slug: `ses_old_${index}`,
+  title: `Old build ${index}`,
+  time: { created: Date.now() - (40 + index) * 86_400_000, updated: Date.now() - (40 + index) * 86_400_000 },
+}))
+
+/** `box` answers with one repository and its sessions; `spare` never answers. */
+async function open(page: Page, servers: string[], sessions = [session]) {
   const setup = scenario()
   const read: string[] = []
   await page.setViewportSize({ width: 1360, height: 860 })
@@ -34,7 +43,8 @@ async function open(page: Page, servers: string[]) {
       route.fulfill({ json: body, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } })
     read.push(url.pathname + url.search)
     if (url.pathname === "/global/health") return json({ healthy: true, version: "2.0.0" })
-    if (url.pathname === "/session") return json([session])
+    if (url.pathname === "/session")
+      return json(sessions.slice(0, Number(url.searchParams.get("limit") ?? sessions.length)))
     if (url.pathname === `/session/${session.id}`) return json(session)
     if (url.pathname.endsWith("/event"))
       return route.fulfill({
@@ -105,4 +115,33 @@ test("three servers bring the Hosts menu, and it says which one is offline", asy
   await expect(menu.getByRole("menuitem", { name: "Pair a phone" })).toBeVisible()
   await menu.getByRole("menuitemradio", { name: /build-box\.test/ }).click()
   await expect(host(page, "build-box.test").getByText(session.title)).toBeVisible()
+})
+
+test("older sessions of another server are read when Show more is pressed, not before", async ({ page }) => {
+  const read = await open(page, [box], [session, ...old])
+  const group = host(page, "build-box.test")
+  const more = group.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(more).toBeVisible()
+  await expect(group.getByText("Old build 69")).toHaveCount(0)
+  const whole = () => read.filter((url) => url.startsWith("/session?") && !url.includes("limit="))
+  expect(whole()).toHaveLength(0)
+  await more.click()
+  await expect(group.getByText("Old build 69")).toBeVisible()
+  expect(whole()).toHaveLength(1)
+  await expect(more).toHaveCount(0)
+})
+
+test("Add server and Pair a phone open where servers and phones are set up", async ({ page }) => {
+  await open(page, [box, spare])
+  const trigger = page.locator('[data-component="vxs-tree-host"][aria-haspopup]').first()
+  await trigger.click()
+  await page.getByRole("menuitem", { name: "Add server" }).click()
+  await expect(page.locator('[data-vxs-settings="root"], [role="dialog"]').getByText("build-box.test").first()).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"], [role="dialog"]')).toHaveCount(0)
+  await trigger.focus()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Pair a phone" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("heading", { name: /Settings|Remote|General/ }).first()).toBeVisible()
 })

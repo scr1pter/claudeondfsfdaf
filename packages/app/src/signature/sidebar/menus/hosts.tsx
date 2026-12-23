@@ -100,7 +100,11 @@ export function HostsMenu(props: {
             {ctx.t("vxs.tree.hosts.all")}
           </VxsMenuRadioItem>
         </VxsMenuRadioGroup>
-        <VxsMenuItem inset aria-haspopup="dialog" onSelect={() => openDoor("settings", { rest: "remote" }, ctx.bridge.open.settings)}>
+        <VxsMenuItem
+          inset
+          aria-haspopup="dialog"
+          onSelect={() => openDoor("settings", { rest: "remote" }, ctx.bridge.open.settings)}
+        >
           {ctx.t("vxs.tree.hosts.pair")}
         </VxsMenuItem>
         <VxsMenuItem
