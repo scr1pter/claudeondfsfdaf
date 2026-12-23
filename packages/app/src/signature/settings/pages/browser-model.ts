@@ -138,12 +138,13 @@ export function sites(rules: BrowserRules): Site[] {
       // A rule the engine adds for an address the agent chose after reading the web is not a site anyone decided on.
       .filter((key) => key !== "*" && !grouped.has(key) && !key.startsWith(PermissionPolicy.AFTER_WEB))
       .map((key) => {
-        const keys = together(named, key)
+        // A rule's second place in the list says nothing of its own.
+        const keys = together(named, key).filter((item) => !item.startsWith("*") || !named.has(item.slice(1)))
         const opens = agreed(external, keys)
         const acts = agreed(interact, keys)
         const url = URL.canParse(key) ? new URL(key) : undefined
         const access: SiteAccess | undefined =
-          opens === "deny"
+          opens === "deny" && acts === "deny"
             ? "blocked"
             : opens !== "allow"
               ? undefined
@@ -185,14 +186,7 @@ export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess |
   const host = SiteRules.namedHost(key)?.host
   const patch = (permission: Permission, value: Action): Record<string, Action> => ({
     ...(rules[permission] === undefined ? { "*": action(rules, permission, "*") } : {}),
-    ...Object.fromEntries(
-      SiteRules.change(
-        SiteRules.read([rules], permission),
-        host,
-        keys.map((item) => [item, value]),
-        (rule) => (host && SiteRules.within(host, rule.pattern) ? [[rule.pattern, rule.action]] : []),
-      ),
-    ),
+    ...Object.fromEntries(SiteRules.choose(SiteRules.read([rules], permission), host, keys, value)),
   })
   return {
     browser_external: patch("browser_external", SITE[access][0]),

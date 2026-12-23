@@ -10,7 +10,9 @@ export function match(input: string, pattern: string) {
   let escaped = pattern
     .replaceAll("\\", "/")
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*")
+    // A row of "*" means no more than one, and as many expressions in a row would take ages to say no. In a group, so
+    // that " **" is not taken for the " *" below.
+    .replace(/\*+/g, (row) => (row.length > 1 ? "(.*)" : ".*"))
     .replace(/\?/g, ".")
 
   if (escaped.endsWith(" .*")) escaped = escaped.slice(0, -3) + "( .*)?"

@@ -5,7 +5,9 @@ export function match(str: string, pattern: string) {
   if (pattern) pattern = pattern.replaceAll("\\", "/")
   let escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, "\\$&") // escape special regex chars
-    .replace(/\*/g, ".*") // * becomes .*
+    // * becomes .*, and a row of them one: as many in a row would take ages to say no. In a group, so that " **" is not
+    // taken for the " *" below.
+    .replace(/\*+/g, (row) => (row.length > 1 ? "(.*)" : ".*"))
     .replace(/\?/g, ".") // ? becomes .
 
   // If pattern ends with " *" (space + wildcard), make the trailing part optional

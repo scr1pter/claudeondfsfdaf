@@ -1,7 +1,7 @@
 export * as BrowserSites from "./browser-sites"
 
 import { SiteRules } from "@vectordevai/core/permission/site-rules"
-import { mapValues, omit } from "remeda"
+import { mapValues, omit, omitBy } from "remeda"
 
 type Rules = { readonly permission?: unknown }
 
@@ -10,7 +10,17 @@ type Rules = { readonly permission?: unknown }
 
 const without = <Value extends Rules>(value: Value): Value =>
   value.permission && typeof value.permission === "object"
-    ? { ...value, permission: omit(value.permission as Record<string, unknown>, SiteRules.PERMISSIONS) }
+    ? {
+        ...value,
+        // A rule for more than the browser, such as "browser_*", can name a site too.
+        permission: mapValues(
+          omit(value.permission as Record<string, unknown>, SiteRules.PERMISSIONS),
+          (rules, permission) =>
+            rules && typeof rules === "object"
+              ? omitBy(rules as Record<string, unknown>, (_, pattern) => SiteRules.names(permission, pattern))
+              : rules,
+        ),
+      }
     : value
 
 export function hideFromGuest<

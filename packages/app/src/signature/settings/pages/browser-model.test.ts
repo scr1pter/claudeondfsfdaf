@@ -110,7 +110,7 @@ describe("browser permission rules", () => {
     const site = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
     const rules = {
       browser_external: { "*": "ask", "https://b.a.example": "deny", ...site, "*https://b.a.example": "deny" },
-      browser_interact: { "*": "ask", ...site },
+      browser_interact: { "*": "ask", "https://b.a.example": "deny", ...site, "*https://b.a.example": "deny" },
     }
     expect(sites(rules)).toMatchObject([{ key: "https://b.a.example", host: "b.a.example", access: "blocked" }])
     expect(sitePatch(rules, "https://b.a.example", "use")).toEqual({
@@ -164,6 +164,34 @@ describe("browser permission rules", () => {
       ["b.a.example", true, undefined],
       ["a.example", false, "use"],
     ])
+  })
+
+  test("a row with a port holds each choice under an imported site, and the list stays short", () => {
+    const site = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
+    const own = { "*": "allow", "https://a.example:8443": "ask", ...site }
+    const start = { browser_external: own, browser_interact: own }
+    const choices = ["blocked", "use", "blocked", "read", "blocked", "use", "read", "blocked", "use"] as const
+    const wanted = { use: ["allow", "allow"], read: ["allow", "deny"], blocked: ["deny", "deny"] }
+    const end = choices.reduce((rules, access) => {
+      const next = saved(rules, sitePatch(rules, "https://a.example:8443", access))
+      expect(says(next, "https://a.example:8443")).toEqual(wanted[access])
+      expect(says(next, "https://a.example")).toEqual(["ask", "ask"])
+      expect(sites(next).map((row) => [row.host, row.access])).toEqual([
+        ["a.example:8443", access],
+        ["a.example", undefined],
+      ])
+      return next
+    }, start as Rules)
+    expect(Object.keys(end.browser_external).length).toBeLessThanOrEqual(Object.keys(own).length + 1)
+  })
+
+  test("a row says Blocked only where acting is refused as well", () => {
+    const row = (acts: string) =>
+      sites({
+        browser_external: { "*": "ask", "https://a.example": "deny" },
+        browser_interact: { "*": "ask", "https://a.example": acts },
+      })[0]?.access
+    expect([row("deny"), row("allow"), row("ask")]).toEqual(["blocked", undefined, undefined])
   })
 
   test("a rule for many sites is read as the engine reads it", () => {

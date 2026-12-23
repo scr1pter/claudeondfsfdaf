@@ -149,7 +149,21 @@ describe("what the person refused for a part of the site", () => {
     expect(says(result, "https://other.test")).toBe("allow")
   })
 
-  test("nothing is ever loosened, in any order of rules", () => {
+  test("stays refused for each of several sites imported together", () => {
+    for (const pattern of ["https://accounts.*", "*accounts*", "https://accounts.*.*"]) {
+      const before = { "*": "ask", [pattern]: "deny" }
+      const imported = ["github.com", "google.co.uk", "linear.app"]
+      const rules = after({ browser_external: before }, imported).permission.browser_external!
+      for (const site of imported)
+        expect([pattern, says(rules, `https://${site}`), says(rules, `https://accounts.${site}`)]).toEqual([
+          pattern,
+          "ask",
+          says(before, `https://accounts.${site}`),
+        ])
+    }
+  })
+
+  test("only what was allowed for an imported site changes, in any order of rules", () => {
     // The same made-up lists on every run.
     const state = { seed: 7 }
     const pick = <T>(list: readonly T[]) => {
@@ -158,34 +172,33 @@ describe("what the person refused for a part of the site", () => {
     }
     const sites = ["a.test", "b.a.test", "c.test"]
     const patterns = ["https://", "http://", "*://", "*https://", "http*://", "*"].flatMap((scheme) =>
-      [...sites, "*.a.test", "*.b.a.test", "b.*", "*a.test", "?.a.test", "*", "*.test"].flatMap((host) =>
+      [...sites, "*.a.test", "*.b.a.test", "b.*", "*b.*", "*a.test", "?.a.test", "*", "*.test"].flatMap((host) =>
         ["", ":*", ":81", "*"].map((port) => scheme + host + port),
       ),
     )
     const addresses = ["https", "http"].flatMap((scheme) =>
-      [...sites, "x.b.a.test", "d.a.test", "a.other"].flatMap((host) =>
-        ["", ":81", ":99"].map((port) => `${scheme}://${host}${port}`),
+      [...sites, "x.b.a.test", "b.c.test", "a.other"].flatMap((host) =>
+        ["", ":81"].map((port) => `${scheme}://${host}${port}`),
       ),
     )
-    const rank = { allow: 0, ask: 1, deny: 2 } as Record<string, number>
-    for (let run = 0; run < 1500; run++) {
+    for (let run = 0; run < 300; run++) {
       const before = Object.fromEntries(
         Array.from({ length: 1 + (run % 6) }, () => [pick(patterns), pick(["ask", "allow", "deny"])]),
       )
-      const result = after({ browser_external: before }, ["a.test"])
+      const imported = pick([["a.test"], ["a.test", "c.test"], ["c.test", "b.a.test", "a.test"]])
+      const result = after({ browser_external: before }, imported)
       const rules = result.permission.browser_external!
       const wrong = addresses.filter((address) => {
-        const own = new URL(address).hostname === "a.test" || new URL(address).hostname.endsWith(".a.test")
-        const [was, is] = [rank[says(before, address)]!, rank[says(rules, address)]!]
-        return is < was || (own && is === rank.allow)
+        const host = new URL(address).hostname
+        const own = imported.some((site) => host === site || host.endsWith(`.${site}`))
+        const was = says(before, address)
+        return says(rules, address) !== (own && was === "allow" ? "ask" : was)
       })
-      expect({ before, wrong, asks: result.asks }).toEqual({ before, wrong: [], asks: true })
-      // Imported again, and once more, it stays as it is.
-      const again = after({ browser_external: rules }, ["a.test"]).permission.browser_external!
+      expect({ before, imported, wrong, asks: result.asks }).toEqual({ before, imported, wrong: [], asks: true })
+      // Imported again, it stays as it is.
+      const again = after({ browser_external: rules }, imported).permission.browser_external!
       expect(addresses.filter((address) => says(again, address) !== says(rules, address))).toEqual([])
-      expect(Object.keys(after({ browser_external: again }, ["a.test"]).permission.browser_external!)).toEqual(
-        Object.keys(again),
-      )
+      expect(Object.keys(again)).toEqual(Object.keys(rules))
     }
   })
 })

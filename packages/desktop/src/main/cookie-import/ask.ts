@@ -6,14 +6,8 @@ import type { ServerReadyData } from "../../preload/types"
 // to "ask", whatever New sites says, and the engine takes back what was answered for it earlier (Permission.settle).
 // Nothing is ever loosened: a site the person blocked stays blocked.
 
-const PERMISSIONS = ["browser_external", "browser_interact"] as const
+const PERMISSIONS = SiteRules.PERMISSIONS
 type Rules = Record<string, unknown>
-
-/** What each address of a site falls under. Those of one scheme each say what a rule such as "https://*" refuses. */
-const parts = (site: string) => [
-  ...["https", "http"].flatMap((scheme) => [`${scheme}://${site}:*`, `${scheme}://*.${site}:*`]),
-  ...siteAddresses(site),
-]
 
 /**
  * The change that makes these sites ask. A list of its own starts with what other sites get today. It names every rule,
@@ -23,29 +17,13 @@ export function askPatch(permissions: Rules, sites: readonly string[]) {
   return Object.fromEntries(
     PERMISSIONS.map((permission) => {
       const rules = SiteRules.read([permissions], permission)
-      const answer = (pattern: string): SiteRules.Choice => [
-        pattern,
-        rules.decided(pattern) === "deny" ? "deny" : "ask",
-      ]
       return [
         permission,
         Object.fromEntries([
           ...(rules.own.size === 0 ? [["*", rules.decided("*") ?? "ask"]] : []),
-          ...sites.flatMap((site) =>
-            SiteRules.change(
-              rules,
-              site,
-              [
-                // What the person allowed for one address of the site asks from now on too.
-                ...rules
-                  .reaching(site)
-                  .filter((rule) => rule.action === "allow" && SiteRules.within(site, rule.pattern))
-                  .map((rule) => answer(rule.pattern)),
-                ...siteAddresses(site).map(answer),
-              ],
-              // What they refused for a part of it stays refused.
-              (rule) => SiteRules.forSite(site, parts(site), rule),
-            ),
+          ...SiteRules.ask(
+            rules,
+            sites.map((site) => ({ site, parts: siteAddresses(site) })),
           ),
         ]),
       ]
