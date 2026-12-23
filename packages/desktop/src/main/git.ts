@@ -50,10 +50,10 @@ export function gitCommand(
   env: NodeJS.ProcessEnv = untrustedChildEnvironment(),
   file?: string,
 ) {
-  const guarded = GitGuard.start(args, cwd, env)
-  if (guarded.refused !== undefined) return { refused: guarded.refused }
   // An agent that may write here may leave a program for a git that Vector starts in another project later.
   if (file === undefined) OpenFolders.add(cwd)
+  const guarded = GitGuard.start(args, cwd, env)
+  if (guarded.refused !== undefined) return { refused: guarded.refused }
   return {
     refused: undefined,
     file: file ?? UntrustedGit.outside(cwd, env),
