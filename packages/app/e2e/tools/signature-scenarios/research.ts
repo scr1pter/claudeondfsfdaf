@@ -15,8 +15,16 @@ export type ResearchOptions = ScenarioOptions & {
   browsers?: boolean
   /** Someone the repository does not belong to. */
   guest?: boolean
-  /** The run was stopped as a whole. */
+  /** The turn was stopped. The store goes on calling the run `running`, as the engine's does. */
   stopped?: boolean
+  /** The turn broke before a report. The store goes on calling the run `running` here too. */
+  broken?: boolean
+  /** What works after the turn above: a fourth researcher, or the judge that reads a finished report. */
+  after?: "researcher" | "judge"
+  /** `research_report` was called with no run to save it to. */
+  unsaved?: boolean
+  /** Holds events the test sends while the page is open; each is taken once. */
+  feed?: unknown[]
   /** The report is kept in the brain. Default true. */
   kept?: boolean
   /** The plan as the engine proposes it, over the board's. */
@@ -119,7 +127,7 @@ const data = (route: Route) =>
 
 export function withResearch(inner: Scenario, options: ResearchOptions = {}): Scenario {
   const phase = options.phase ?? "running"
-  const working = phase === "running" && !options.stopped
+  const working = phase === "running" && !options.stopped && !options.broken
   const plan = { ...PLAN, ...options.plan }
   const model = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
   const row = (id: string, title: string, rest: Record<string, unknown> = {}) => ({
@@ -137,7 +145,12 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
     time: { created: minutes(7), updated: minutes(phase === "report" ? 0 : phase === "plan" ? 1 : 6) },
     ...rest,
   })
-  const children = phase === "plan" ? [] : SUBS.map((title, index) => row(researcherID(index + 1), title, { parentID: RESEARCH_ID }))
+  const children =
+    phase === "plan"
+      ? []
+      : [...SUBS, ...(options.after === "researcher" ? ["What about refunds?"] : [])].map((title, index) =>
+          row(researcherID(index + 1), title, { parentID: RESEARCH_ID }),
+        )
   const sessions = [...inner.mock.sessions, row(RESEARCH_ID, RESEARCH_TITLE), ...children]
 
   const info = (sessionID: string, id: string, role: "user" | "assistant", rest: Record<string, unknown> = {}) => ({
@@ -197,6 +210,11 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
       time: { start: at("11:14"), ...(ended ? { end: at("11:22") } : {}) },
     })
   const finished = phase === "report"
+  const ended = options.stopped
+    ? { error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
+    : options.broken
+      ? { error: { name: "APIError", data: { message: "The provider answered 500", isRetryable: false } } }
+      : {}
   const transcript = [
     {
       info: info(RESEARCH_ID, "msg_3000_user", "user"),
@@ -205,11 +223,11 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
       ],
     },
     {
-      info: info(RESEARCH_ID, ANSWER, "assistant", options.stopped ? { error: { name: "MessageAbortedError", data: { message: "Aborted" } } } : {}),
+      info: info(RESEARCH_ID, ANSWER, "assistant", ended),
       parts: [
         text(RESEARCH_ID, ANSWER, "prt_faq_1text", "I’ll research what people ask first, then draft the FAQ from the report. Here’s the plan. Change anything before I start."),
         planPart,
-        ...(phase === "plan" ? [] : SUBS.map((sub, index) => task(`prt_faq_3task${index}`, "researcher", researcherID(index + 1), sub, finished || !!options.stopped))),
+        ...(phase === "plan" ? [] : SUBS.map((sub, index) => task(`prt_faq_3task${index}`, "researcher", researcherID(index + 1), sub, finished || !working))),
         ...(finished && options.judge !== false ? [task("prt_faq_4judge", "research-judge", "ses_judge", "Check the notes", true)] : []),
         ...(finished
           ? [
@@ -228,12 +246,42 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
               text(RESEARCH_ID, ANSWER, "prt_faq_6text", "The report is in Artifacts and kept in your brain. Next I can draft the FAQ page from it."),
             ]
           : []),
+        ...(options.unsaved
+          ? [lead("prt_faq_7unsaved", "research_report", { status: "completed", title: "Not saved", metadata: {} })]
+          : []),
       ],
     },
+    ...(options.after
+      ? [
+          {
+            info: info(RESEARCH_ID, "msg_4000_user", "user", { time: { created: at("11:30") } }),
+            parts: [text(RESEARCH_ID, "msg_4000_user", "prt_faq_8user", "Go on")],
+          },
+          {
+            info: info(RESEARCH_ID, "msg_4001_assistant", "assistant", {
+              parentID: "msg_4000_user",
+              time: { created: NOW - 60_000 },
+            }),
+            parts: [
+              {
+                ...task(
+                  "prt_faq_9after",
+                  options.after === "judge" ? "research-judge" : "researcher",
+                  options.after === "judge" ? "ses_judge" : researcherID(4),
+                  options.after === "judge" ? "Check the notes" : "What about refunds?",
+                  false,
+                ),
+                messageID: "msg_4001_assistant",
+              },
+            ],
+          },
+        ]
+      : []),
   ]
   // What each researcher has read: five, four and three of the twelve, and the two pages still open.
   const reads = [[0, 2, 4, 5, 6], [1, 3, 8, 9], [7, 0, 2]]
   const child = (number: number) => {
+    if (number > SUBS.length) return []
     const id = researcherID(number)
     const message = `msg_r${number}_assistant`
     const late = number === 1 ? 11 : number === 2 ? 10 : undefined
@@ -279,7 +327,7 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
     plan,
     depth: "deep",
     scope: "web+brain",
-    status: options.stopped ? "stopped" : finished ? "done" : "running",
+    status: finished ? "done" : "running",
     ...(finished ? { report_document_id: "dk3m9q2xa" } : {}),
     pages: 12,
     searches: finished ? 11 : 9,
@@ -320,8 +368,9 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
       sessions,
       sessionStatus: {
         ...status,
-        ...(working || (phase === "plan" && options.answer !== "cancel") ? { [RESEARCH_ID]: { type: "busy" } } : {}),
+        ...(working || options.after || (phase === "plan" && options.answer !== "cancel") ? { [RESEARCH_ID]: { type: "busy" } } : {}),
         ...(working ? Object.fromEntries(children.map((item) => [item.id, { type: "busy" }])) : {}),
+        ...(options.after === "researcher" ? { [researcherID(4)]: { type: "busy" } } : {}),
       },
       pageMessages: (id, limit, before) => {
         if (id === RESEARCH_ID) return { items: transcript }
@@ -339,8 +388,10 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
               },
             ]
           : [],
+      ...(options.feed ? { eventRetry: 200 } : {}),
       events: () => [
         ...(inner.mock.events?.() ?? []),
+        ...(options.feed?.splice(0) ?? []),
         ...children.map((item) => ({
           directory: site.directory,
           payload: { type: "session.created", properties: { info: item } },

@@ -133,7 +133,7 @@ function Article(props: ResearchReportArticleProps) {
             <ol>
               <For each={run.detail()?.sources}>
                 {(source) => (
-                  <li value={sourceNumber(source.id)}>
+                  <li value={sourceNumber(source.id)} data-source={source.id} tabindex="-1">
                     <span data-slot="source">{source.title || source.url}</span> · {source.site}
                     {source.status === "read" ? "" : ` · ${statusLabel(source)}`}
                   </li>

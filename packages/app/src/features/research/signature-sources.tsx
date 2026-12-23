@@ -1,13 +1,22 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { For, Show, createComputed, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js"
+import { For, Show, Suspense, createComputed, createEffect, createMemo, createSignal, createUniqueId, on, type JSX } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
 import { GUEST, VIEW_ONLY, chipText, type BrowserChip } from "./research-model"
 import { useLanes, useRunGroups } from "./research-rows"
-import { reportHead, runMeta, runTitle, searchTitles, sourceRows, type SourceRow } from "./research-view"
+import {
+  reportHead,
+  runMeta,
+  runStatus,
+  runTitle,
+  searchTitles,
+  sourceRows,
+  type Lane,
+  type SourceRow,
+} from "./research-view"
 import { ResearchReportArticle } from "./report-article"
 import { Note, Orbit, Stopped } from "./signature-parts"
 import { ResearchSourceViewer } from "./source-viewer"
@@ -33,14 +42,19 @@ export function SignatureSources(props: ResearchSourcesProps) {
   const groups = useRunGroups(lead)
   const group = createMemo(() => groups().find((item) => item.runID === research.runID()))
   const lanes = useLanes(group)
-  // The turn was stopped: the store may still say the run works.
-  const status = () => {
-    const saved = run()?.status
-    if (saved === "running" && group()?.aborted && !sync().data.session_working(lead())) return "stopped"
-    return saved
-  }
-  const working = () => status() === "running"
+  // A lead the build agent started works in a session of its own, which nothing else has loaded.
+  createEffect(() => {
+    if (lead() !== props.sessionID) void sync().session.sync(lead())
+  })
   const live = () => lanes().filter((lane) => lane.state === "reading" || lane.state === "searching" || lane.state === "queued")
+  const status = () =>
+    runStatus({
+      saved: run()?.status,
+      group: group(),
+      working: sync().data.session_working(lead()),
+      live: live().length,
+    })
+  const working = () => status() === "running"
   // Reconciled by source, so a row keeps its place and the keyboard while the run saves more of them.
   const [list, setList] = createStore<{ rows: SourceRow[] }>({ rows: [] })
   createComputed(() =>
@@ -102,7 +116,8 @@ export function SignatureSources(props: ResearchSourcesProps) {
   }
   createEffect(() => {
     const source = wanted()
-    if (!source || !rows().some((row) => row.id === source)) return
+    // Another run can have a source of the same number: wait until the one asked for is here.
+    if (!source || run()?.id !== research.runID() || !rows().some((row) => row.id === source)) return
     setWanted(undefined)
     requestAnimationFrame(() => {
       const row = root?.querySelector<HTMLElement>(`[data-source="${CSS.escape(source)}"]`)
@@ -110,6 +125,10 @@ export function SignatureSources(props: ResearchSourcesProps) {
       row?.querySelector("button")?.focus({ preventScroll: true })
     })
   })
+
+  // What had the keyboard is gone once a view changes, so the next thing to use takes it.
+  const focus = (selector: string) =>
+    requestAnimationFrame(() => root?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }))
 
   const searches = () => {
     const count = run()?.searches ?? 0
@@ -162,6 +181,7 @@ export function SignatureSources(props: ResearchSourcesProps) {
                           lead={lead()}
                           status={status()}
                           others={live().length}
+                          lanes={lanes()}
                         />
                         <Show when={status() === "done"}>
                           <div data-slot="run">
@@ -182,7 +202,7 @@ export function SignatureSources(props: ResearchSourcesProps) {
                           <span data-slot="meta">{searches()}</span>
                         </div>
                         <Show when={rows().length > 0} fallback={<Message>{language.t("vxs.research.pane.empty")}</Message>}>
-                          <div data-slot="list" role="list" aria-labelledby={heading}>
+                          <div data-slot="list" role="list" tabindex="-1" aria-labelledby={heading}>
                             <For each={rows()}>
                               {(row) => (
                                 <Source
@@ -191,7 +211,10 @@ export function SignatureSources(props: ResearchSourcesProps) {
                                   url={detail()?.sources.find((source) => source.id === row.id)?.url}
                                   onToggle={() => setOpened((id) => (id === row.id ? undefined : row.id))}
                                   onOpenInBrowser={props.onOpenInBrowser}
-                                  onText={() => setViewing({ source: row.id, note: row.notes[0]?.id })}
+                                  onText={() => {
+                                    setViewing({ source: row.id, note: row.notes[0]?.id })
+                                    focus('[data-slot="scroll"][data-text]')
+                                  }}
                                 />
                               )}
                             </For>
@@ -201,15 +224,17 @@ export function SignatureSources(props: ResearchSourcesProps) {
                     }
                   >
                     {(current) => (
-                      <div data-slot="scroll">
-                        <ResearchSourceViewer
-                          runID={runID()}
-                          source={current().source}
-                          notes={(detail()?.notes ?? []).filter((note) => note.source === current().source.id)}
-                          focus={current().note}
-                          onBack={() => reveal(current().source.id)}
-                          onOpenInBrowser={props.onOpenInBrowser}
-                        />
+                      <div data-slot="scroll" data-text tabindex="-1" role="region" aria-label={current().source.title}>
+                        <Suspense fallback={<Message>{language.t("vxs.research.pane.loading")}</Message>}>
+                          <ResearchSourceViewer
+                            runID={runID()}
+                            source={current().source}
+                            notes={(detail()?.notes ?? []).filter((note) => note.source === current().source.id)}
+                            focus={current().note}
+                            onBack={() => reveal(current().source.id)}
+                            onOpenInBrowser={props.onOpenInBrowser}
+                          />
+                        </Suspense>
                       </div>
                     )}
                   </Show>
@@ -217,7 +242,11 @@ export function SignatureSources(props: ResearchSourcesProps) {
               >
                 <div data-slot="toolbar">
                   <h2>{reportHead(detail()?.report ?? "").title || language.t("vxs.research.report.title")}</h2>
-                  <VxsButton size={24} kind="ghost" onClick={() => setReading(false)}>
+                  <VxsButton size={24} kind="ghost" onClick={() => {
+                      setReading(false)
+                      focus('[data-slot="list"]')
+                    }}
+                  >
                     {language.t("vxs.research.pane.back")}
                   </VxsButton>
                 </div>
@@ -255,6 +284,7 @@ function Browsers(props: {
   status: string | undefined
   /** Researchers still at work. */
   others: number
+  lanes: readonly Lane[]
 }) {
   const language = useLanguage()
   const browsers = useResearchBrowsers(
@@ -286,6 +316,9 @@ function Browsers(props: {
     const item = current()
     browsers.select(item && !isStopped(item) ? item.chip.id : undefined)
   })
+  // The desktop numbers browsers as they open and the chat numbers researchers as they start: the chat's name wins, so
+  // Stop is never for someone else.
+  const name = (chip: BrowserChip) => props.lanes.find((lane) => lane.session === chip.sessionID)?.name ?? chip.label
   const own = () => current()?.chip.sessionID === props.lead
   const stop = async () => {
     const item = current()
@@ -296,7 +329,7 @@ function Browsers(props: {
     mark(true)
     if (await browsers.stop(item.chip)) return
     mark(false)
-    showToast({ title: language.t("vxs.research.pane.stop.failed", { name: item.chip.label }), variant: "error" })
+    showToast({ title: language.t("vxs.research.pane.stop.failed", { name: name(item.chip) }), variant: "error" })
   }
 
   return (
@@ -315,7 +348,7 @@ function Browsers(props: {
                   : own()
                     ? "vxs.research.pane.browsing.tip"
                     : "vxs.research.pane.stop.tip",
-                { name: item().chip.label },
+                { name: name(item().chip) },
               )}
               onClick={() => void stop()}
             >
@@ -342,7 +375,7 @@ function Browsers(props: {
                     data-slot="chip"
                     data-stopped={isStopped(entry) ? "" : undefined}
                     aria-pressed={entry.chip.id === item().chip.id}
-                    title={isStopped(entry) ? chipText({ ...entry.chip, state: "stopped" }) : chipText(entry.chip)}
+                    title={isStopped(entry) ? chipText({ ...entry.chip, label: name(entry.chip), state: "stopped" }) : chipText({ ...entry.chip, label: name(entry.chip) })}
                     onClick={() => setPicked(entry.chip.id)}
                   >
                     <span data-slot="glyph" aria-hidden="true">
@@ -351,7 +384,7 @@ function Browsers(props: {
                       </Show>
                     </span>
                     <span data-slot="chip-text">
-                      {[entry.chip.label, isStopped(entry) ? "stopped" : entry.chip.host || entry.chip.state]
+                      {[name(entry.chip), isStopped(entry) ? "stopped" : entry.chip.host || entry.chip.state]
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
@@ -367,7 +400,7 @@ function Browsers(props: {
                     <span data-slot="halted-title">
                       {halted()
                         ? language.t("vxs.research.pane.halted")
-                        : language.t("vxs.research.pane.stopped", { name: item().chip.label })}
+                        : language.t("vxs.research.pane.stopped", { name: name(item().chip) })}
                     </span>
                     <span data-slot="halted-text">
                       {language.t(
@@ -400,7 +433,7 @@ function Browsers(props: {
                       draggable={false}
                       alt={language.t(
                         item().chip.host ? "vxs.research.pane.picture.host" : "vxs.research.pane.picture",
-                        { name: item().chip.label, host: item().chip.host },
+                        { name: name(item().chip), host: item().chip.host },
                       )}
                     />
                   )}

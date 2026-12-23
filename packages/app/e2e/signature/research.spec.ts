@@ -39,6 +39,7 @@ async function open(page: Page, options: ResearchOptions, size = { width: 1520, 
   return sent
 }
 
+const setupDirectory = scenario({}).directory
 const plan = (page: Page) => page.getByRole("region", { name: "Research plan" })
 const sources = (page: Page) => page.locator('[data-vxs-research="sources"]')
 const card = (page: Page) => page.locator('[data-vxs-research="report-card"]')
@@ -133,6 +134,9 @@ test.describe("the plan", () => {
     await expect(plan(page)).toBeVisible()
     await page.locator('[data-action="prompt-submit"]').click()
     await expect.poll(() => sent).toEqual(reply("Cancel"))
+    // An abort would come right behind the reply.
+    await page.waitForTimeout(500)
+    expect(sent).toEqual(reply("Cancel"))
   })
 
   test("a closed plan says nothing was searched", async ({ page }) => {
@@ -190,8 +194,62 @@ test.describe("the run", () => {
     await open(page, { phase: "running", stopped: true })
     await expect(page.locator('[data-vxs-research="row"]').last()).toContainText("Stopped with the run")
     await openSources(page)
-    await expect(sources(page).getByText("9 searches so far")).toHaveCount(0)
+    await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible()
+    await expect(sources(page).getByText("9 searches", { exact: true })).toBeVisible()
     await expect(sources(page).getByRole("button", { name: "Stop researcher" })).toHaveCount(0)
+  })
+
+  test("going on after Stop shows the new researcher at work and leaves the stopped ones stopped", async ({ page }) => {
+    await open(page, { phase: "running", stopped: true, after: "researcher" })
+    const rows = page.locator('[data-vxs-research="row"]')
+    await expect(rows.filter({ hasText: "Researcher 4" })).toContainText("Searching · What about refunds?")
+    await expect(rows.filter({ hasText: "Researcher 1" })).toContainText("Stopped with the run")
+    await expect(rows.filter({ hasText: "Judge" })).toContainText("Checks the notes when the researchers finish")
+    await openSources(page)
+    await expect(sources(page).getByRole("heading", { name: "Research run · 1 researcher" })).toBeVisible()
+  })
+
+  test("a run that broke says so and does not look alive", async ({ page }) => {
+    await open(page, { phase: "running", broken: true })
+    await expect(page.locator('[data-vxs-research="row"]').last()).toContainText("Research stopped")
+    await openSources(page)
+    await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible()
+    await expect(sources(page).getByText("so far", { exact: false })).toHaveCount(0)
+  })
+
+  test("a report that was not saved leaves the researchers in the chat", async ({ page }) => {
+    await open(page, { phase: "running", unsaved: true })
+    await expect(page.locator('[data-vxs-research="row"]').filter({ hasText: /^Researcher/ })).toHaveCount(3)
+    await expect(page.getByRole("button", { name: /researchers read/ })).toHaveCount(0)
+  })
+
+  test("one researcher's next page leaves the other rows as they are", async ({ page }) => {
+    const feed: unknown[] = []
+    await open(page, { phase: "running", feed })
+    const rows = page.locator('[data-vxs-research="row"]').filter({ hasText: /^Researcher/ })
+    await expect(rows.nth(2)).toContainText("Searching")
+    await rows.evaluateAll((list) => list.forEach((row) => row.setAttribute("data-kept", "")))
+    feed.push({
+      directory: setupDirectory,
+      payload: {
+        type: "message.part.updated",
+        properties: {
+          sessionID: researcherID(3),
+          time: 1,
+          part: {
+            id: "prt_r3_4read",
+            sessionID: researcherID(3),
+            messageID: "msg_r3_assistant",
+            type: "tool",
+            callID: "call_live",
+            tool: "research_read",
+            state: { status: "running", input: { url: "https://arxiv.org/a" }, metadata: {}, time: { start: 1 } },
+          },
+        },
+      },
+    })
+    await expect(rows.nth(2)).toContainText("Reading arxiv.org")
+    await expect(page.locator("[data-kept]")).toHaveCount(3)
   })
 
   test("someone the repository does not belong to sees no sources", async ({ page }) => {
@@ -239,6 +297,33 @@ test.describe("the report", () => {
     await expect(page.locator('[data-vxs-research="rows"] [data-slot="lanes"] > *')).toHaveCount(3)
   })
 
+  test("work after a report has rows of its own", async ({ page }) => {
+    await open(page, { phase: "report", after: "researcher" })
+    await expect(page.getByRole("button", { name: /3 researchers read 12 sources/ })).toBeVisible()
+    await expect(page.locator('[data-vxs-research="row"]').filter({ hasText: "Researcher 4" })).toContainText(
+      "Searching · What about refunds?",
+    )
+  })
+
+  test("a judge that reads the finished report has a row while it works", async ({ page }) => {
+    await open(page, { phase: "report", judge: false, after: "judge" })
+    await expect(page.locator('[data-vxs-research="row"]').filter({ hasText: "Judge" })).toContainText(
+      "Checking the notes",
+    )
+  })
+
+  test("Back to sources and saved text hand the keyboard on", async ({ page }) => {
+    await open(page, { phase: "report" })
+    await card(page).getByRole("button", { name: "Open the report" }).click()
+    await sources(page).getByRole("button", { name: "Back to sources" }).click()
+    await expect(sources(page).locator('[data-slot="list"]')).toBeFocused()
+    await sources(page).getByRole("button", { name: /^Codium plans/ }).click()
+    await sources(page).getByRole("button", { name: "Show saved text" }).click()
+    await expect(sources(page).getByRole("region", { name: "Codium plans" })).toBeFocused()
+    await sources(page).getByRole("button", { name: "Back to sources" }).click()
+    await expect(sources(page).getByRole("button", { name: /^Codium plans/ })).toBeFocused()
+  })
+
   test("Forget asks first, and Keep it sends nothing", async ({ page }) => {
     const sent = await open(page, { phase: "report" })
     await card(page).getByRole("button", { name: "Forget" }).click()
@@ -247,15 +332,31 @@ test.describe("the report", () => {
     await page.keyboard.press("Enter")
     await expect(card(page).getByText("Forget the report, its sources and notes?")).toHaveCount(0)
     expect(sent).toEqual([])
+    await expect(card(page).getByRole("button", { name: "Forget" })).toBeFocused()
+    await page.route(new RegExp(`/memory/research/${RUN_ID}(?:\\?|$)`), (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            status: 400,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify({ name: "BadRequest", data: { code: "not-found", message: "No such run" } }),
+          })
+        : route.fallback(),
+    )
     await card(page).getByRole("button", { name: "Forget" }).click()
     await card(page).getByRole("button", { name: "Forget" }).click()
     await expect.poll(() => sent.map((item) => item.path)).toEqual([`DELETE /memory/research/${RUN_ID}`])
+    await expect(page.getByText("You forgot this research. Its report, sources and notes are gone.")).toBeVisible()
+    await expect(page.locator('[data-slot="gone"]')).toBeFocused()
   })
 
   test("with no room beside the chat the report opens inside its card", async ({ page }) => {
     await open(page, { phase: "report" }, { width: 700, height: 900 })
     await card(page).getByRole("button", { name: "Open the report" }).click()
     await expect(card(page).getByRole("article")).toBeVisible()
+    // No pane fits here, so a citation goes to its line in the report's own list.
+    await card(page).getByRole("button", { name: "Citation 11: Plan limits, explained" }).click()
+    await expect(card(page).locator('li[data-source="S11"]')).toBeFocused()
     await card(page).getByRole("button", { name: "Close the report" }).click()
     await expect(card(page).getByRole("article")).toHaveCount(0)
   })

@@ -9,10 +9,9 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useLanguage } from "@/context/language"
-import { openSources } from "./report-card"
 import type { ReportFormat } from "./report-download"
 import { HELD } from "./research-model"
 import { readCount, reportHead, uncited } from "./research-view"
@@ -34,6 +33,14 @@ export function SignatureReportCard(
   const wide = createMediaQuery("(min-width: 768px)")
   const [asking, setAsking] = createSignal(false)
   const [expanded, setExpanded] = createSignal(false)
+  let article: HTMLDivElement | undefined
+  let forget: HTMLButtonElement | undefined
+  let gone: HTMLDivElement | undefined
+  // The card leaves with the button that was pressed, so the line in its place takes the keyboard.
+  const [leaving, setLeaving] = createSignal(false)
+  createEffect(() => {
+    if (leaving() && report.forgotten()) queueMicrotask(() => gone?.focus())
+  })
   const run = () => report.data()?.run
   const head = createMemo(() => reportHead(report.data()?.report ?? ""))
   // The call's own answer, which is written to be read alone; an older call without one falls back to the report's.
@@ -55,7 +62,9 @@ export function SignatureReportCard(
           when={report.forgotten()}
           fallback={<Show when={props.plain}>{(plain) => <Dynamic component={plain()} {...props} />}</Show>}
         >
-          <Note>{language.t("vxs.research.report.forgotten")}</Note>
+          <div ref={gone} data-slot="gone" tabindex="-1">
+            <Note>{language.t("vxs.research.report.forgotten")}</Note>
+          </div>
         </Show>
       }
     >
@@ -79,11 +88,16 @@ export function SignatureReportCard(
             <p data-slot="quiet">{report.data()?.guest ? language.t("vxs.research.report.guest") : HELD}</p>
           </Show>
           <Show when={expanded() && !wide()}>
-            <div data-slot="expanded">
+            <div data-slot="expanded" ref={article}>
               <ResearchReportArticle
                 sessionID={run().session_id}
                 runID={run().id}
-                onCite={(cited) => openSources({ sessionID: run().session_id, runID: run().id, ...cited })}
+                // No pane fits beside the chat here, so a citation goes to its line in the report's own list.
+                onCite={(cited) => {
+                  const line = article?.querySelector<HTMLElement>(`[data-source="${CSS.escape(cited.source)}"]`)
+                  line?.focus({ preventScroll: true })
+                  line?.scrollIntoView({ block: "nearest" })
+                }}
               />
             </div>
           </Show>
@@ -128,6 +142,7 @@ export function SignatureReportCard(
               when={asking()}
               fallback={
                 <VxsButton
+                  ref={(element: HTMLButtonElement) => (forget = element)}
                   size={24}
                   kind="danger"
                   title={language.t("vxs.research.report.forget.tip")}
@@ -145,7 +160,10 @@ export function SignatureReportCard(
                 size={24}
                 kind="ghost"
                 ref={(element: HTMLElement) => queueMicrotask(() => element.focus())}
-                onClick={() => setAsking(false)}
+                onClick={() => {
+                  setAsking(false)
+                  queueMicrotask(() => forget?.focus())
+                }}
               >
                 {language.t("vxs.research.report.forget.keep")}
               </VxsButton>
@@ -155,6 +173,7 @@ export function SignatureReportCard(
                 disabled={report.busy()}
                 onClick={() => {
                   setAsking(false)
+                  setLeaving(true)
                   void report.forget()
                 }}
               >

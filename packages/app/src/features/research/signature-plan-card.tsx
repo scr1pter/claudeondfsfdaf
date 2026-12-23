@@ -32,6 +32,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
   const sync = useSync()
   const language = useLanguage()
   const replyID = createUniqueId()
+  let sites: HTMLDivElement | undefined
   const [draft, setDraft] = createStore<Draft>(draftOf(props.data.plan))
   const [adding, setAdding] = createSignal("")
   const [replying, setReplying] = createSignal(false)
@@ -134,7 +135,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
             <span data-slot="label" aria-hidden="true">
               {language.t("vxs.research.plan.sites")}
             </span>
-            <div data-slot="sites">
+            <div data-slot="sites" ref={sites}>
               <For each={draft.prefer_domains}>
                 {(item) => (
                   <span data-slot="site">
@@ -144,7 +145,10 @@ export function SignaturePlanCard(props: PlanCardProps) {
                       aria-label={language.t("vxs.research.plan.sites.remove", { site: item })}
                       title={language.t("vxs.research.plan.sites.remove.tip")}
                       disabled={answer.isPending}
-                      onClick={() => setDraft("prefer_domains", (list) => list.filter((entry) => entry !== item))}
+                      onClick={() => {
+                        setDraft("prefer_domains", (list) => list.filter((entry) => entry !== item))
+                        sites?.querySelector("input")?.focus()
+                      }}
                     >
                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
                         <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />

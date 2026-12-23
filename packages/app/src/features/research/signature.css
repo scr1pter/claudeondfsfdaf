@@ -948,3 +948,14 @@ html[data-shell="signature"] [data-vxs-research="article"] ol {
 html[data-shell="signature"] [data-vxs-research="article"] [data-slot="source"] {
   color: var(--vxs-text);
 }
+
+/* Places that take the keyboard only because what had it is gone. */
+html[data-shell="signature"] [data-vxs-research] :is([data-slot="list"], [data-text], li[data-source]):focus,
+html[data-shell="signature"] [data-slot="gone"]:focus {
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-research="article"] li[data-source]:focus {
+  border-radius: 4px;
+  background: var(--vxs-row-selected);
+}

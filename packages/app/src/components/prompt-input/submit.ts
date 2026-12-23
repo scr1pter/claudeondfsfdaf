@@ -858,7 +858,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
-    if (scope !== "all" && input.plan?.waiting() && (await input.plan.close())) return
+    if (scope !== "all" && input.plan?.waiting()) {
+      // The turn goes on to its end by itself, so what waits in the queue is held first, as after any other Stop.
+      input.onAbort?.()
+      if (await input.plan.close()) return
+    }
     const target = stopTarget(sessionID)
 
     serverSync().session.set("todo", sessionID, [])

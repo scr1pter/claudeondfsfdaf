@@ -26,6 +26,8 @@ export type LaneSession = {
   readonly working: boolean
   /** Its last turn was aborted. */
   readonly aborted: boolean
+  /** Its last turn came to its end. */
+  readonly finished: boolean
 }
 
 export type Lane = {
@@ -33,7 +35,7 @@ export type Lane = {
   readonly session?: string
   /** "Researcher 1" */
   readonly name: string
-  readonly state: "queued" | "reading" | "searching" | "done" | "stopped" | "failed"
+  readonly state: "queued" | "reading" | "searching" | "done" | "stopped" | "halted" | "failed"
   readonly host?: string
   readonly subquestion: string
   readonly sources: number
@@ -82,58 +84,102 @@ function taskStatus(part: ToolPart, metadata: Record<string, unknown>): Research
   return "done"
 }
 
+/** How a turn ended early: someone stopped it, or it broke. */
+export type Ending = "stopped" | "failed"
+
+export type RunTask = ResearchTask & {
+  readonly partID: string
+  /** A report was written after it, so the summary line speaks for it. */
+  readonly covered: boolean
+  /** The turn it was started in ended early. */
+  readonly halted: boolean
+}
+
 /** One research run as a session's own messages tell it: its approved plan, the subagents after it and its report. */
 export type RunGroup = {
   readonly runID: string
   /** The `research_plan` part that started it. */
   readonly planID: string
   readonly plan: Research.Plan | undefined
-  readonly tasks: readonly (ResearchTask & { readonly partID: string })[]
-  /** The report was written and not refused. */
+  readonly tasks: readonly RunTask[]
+  /** A report was saved. */
   readonly reported: boolean
-  /** The turn was aborted before a report. */
-  readonly aborted: boolean
+  /** The last turn that worked on it ended early, and nothing has gone on since. */
+  readonly ending?: Ending
   readonly start?: number
   readonly end?: number
 }
 
-/** The research runs of a session, oldest first. A task before any plan belongs to none. */
+/**
+ * The research runs of a session, oldest first. A task before any plan belongs to none. A turn is several messages
+ * (one for each step), and how it ended is on one of them, so it is looked up for all of them.
+ */
 export function runGroups(
-  messages: readonly { readonly parts: readonly Part[]; readonly aborted: boolean }[],
+  messages: readonly { readonly parts: readonly Part[]; readonly turn?: string; readonly ending?: Ending }[],
   planOf: (metadata: Record<string, unknown>) => Research.Plan | undefined,
 ): RunGroup[] {
+  const endings = new Map(
+    messages.flatMap((message) => (message.turn && message.ending ? [[message.turn, message.ending] as const] : [])),
+  )
   return messages.reduce<RunGroup[]>((groups, message) => {
-    const own = message.parts.reduce((all, part) => {
+    const ending = message.ending ?? endings.get(message.turn ?? "")
+    return message.parts.reduce((all, part) => {
       if (part.type !== "tool") return all
       const metadata = "metadata" in part.state ? (part.state.metadata ?? {}) : {}
       const runID = text(metadata.runID)
-      const last = all.at(-1)
       if (part.tool === "research_plan" && part.state.status === "completed" && runID && metadata.approved === true) {
-        // A plan call that only moves its parts along names the run it is already in.
-        if (all.some((group) => group.runID === runID)) return all
-        const start = part.state.time.end
+        const known = all.find((group) => group.runID === runID)
+        // A call that only moves its parts along changes nothing. The same question planned again goes on in its run.
+        if (known && metadata.answer === "status") return all
+        const plan = planOf(metadata)
+        if (known) return [...all.filter((group) => group !== known), { ...known, plan: plan ?? known.plan, ending }]
         return [
           ...all,
-          { runID, planID: part.id, plan: planOf(metadata), tasks: [], reported: false, aborted: false, start },
+          { runID, planID: part.id, plan, tasks: [], reported: false, ending, start: part.state.time.end },
         ]
       }
+      const last = all.at(-1)
       if (!last) return all
-      const replace = (change: Partial<RunGroup>) => [...all.slice(0, -1), { ...last, ...change }]
+      const replace = (change: Partial<RunGroup>) => [...all.slice(0, -1), { ...last, ending, ...change }]
       const tasks = researchTasks(part, last.plan?.subquestions)
       if (tasks.length > 0)
-        return replace({ tasks: [...last.tasks, ...tasks.map((task) => ({ ...task, partID: part.id }))] })
-      if (part.tool !== "research_report" || part.state.status !== "completed" || metadata.refused) return all
-      return replace({ reported: true, end: part.state.time.end })
+        return replace({
+          tasks: [
+            ...last.tasks,
+            ...tasks.map((task) => ({ ...task, partID: part.id, covered: false, halted: ending !== undefined })),
+          ],
+        })
+      if (runID !== last.runID) return all
+      // A report that was refused or had no run to go to is a finished call too, but has no version.
+      if (part.tool !== "research_report" || part.state.status !== "completed" || typeof metadata.version !== "number")
+        return replace({})
+      return replace({
+        tasks: last.tasks.map((task) => ({ ...task, covered: true })),
+        reported: true,
+        end: part.state.time.end,
+      })
     }, groups)
-    const last = own.at(-1)
-    if (!last || last.reported || !message.aborted) return own
-    return [...own.slice(0, -1), { ...last, aborted: true }]
   }, [])
+}
+
+/** Where a run stands. The store keeps a run as `running` when its turn was stopped, broke or ended with no report. */
+export function runStatus(input: {
+  readonly saved: Research.RunStatus | undefined
+  readonly group: RunGroup | undefined
+  /** The lead's session works. */
+  readonly working: boolean
+  /** Researchers at work. */
+  readonly live: number
+}): Research.RunStatus | undefined {
+  if (input.live > 0 && (input.saved === "running" || input.saved === "done")) return "running"
+  if (input.saved !== "running" || input.working || !input.group) return input.saved
+  if (input.group.reported) return "done"
+  return input.group.ending ?? "failed"
 }
 
 /** One lane for each researcher, numbered in the order they were started. */
 export function researcherLanes(
-  tasks: readonly ResearchTask[],
+  tasks: readonly (ResearchTask & { readonly halted?: boolean })[],
   sessionOf: (session: string) => LaneSession | undefined,
 ): Lane[] {
   return tasks
@@ -154,10 +200,17 @@ export function researcherLanes(
     })
 }
 
-function laneState(task: ResearchTask, own: LaneSession | undefined): Lane["state"] {
-  if (own?.aborted && !own.working) return "stopped"
-  if (task.status === "queued" || task.status === "stopped" || task.status === "failed") return task.status
-  if (task.status === "done" && !own?.working) return "done"
+function laneState(
+  task: ResearchTask & { readonly halted?: boolean },
+  own: LaneSession | undefined,
+): Lane["state"] {
+  // Its own session knows best: a task started in a turn that was stopped can be taken up again.
+  if (own?.working) return readingHost(own.parts) ? "reading" : "searching"
+  if (task.halted && (own?.aborted || task.status !== "done")) return "halted"
+  if (own?.aborted) return "stopped"
+  if (task.status !== "running") return task.status
+  // A background task's call is long over, and says nothing of the end of its work.
+  if (own?.finished) return "done"
   return readingHost(own?.parts ?? []) ? "reading" : "searching"
 }
 

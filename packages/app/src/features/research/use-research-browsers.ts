@@ -2,6 +2,10 @@ import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { useSDK } from "@/context/sdk"
 import { runChips, type BrowserChip } from "./research-model"
 
+// Researchers stopped from this window, so their rows can say who did it. Any other stop has no name on it.
+const [ended, setEnded] = createSignal<ReadonlySet<string>>(new Set())
+export const stoppedHere = (sessionID: string | undefined) => !!sessionID && ended().has(sessionID)
+
 /**
  * The research browsers of these runs, on the desktop: which there are, the one being watched, its picture about twice
  * a second while the window can be seen, and Stop. Stop closes that browser; a researcher's also ends that researcher.
@@ -57,7 +61,7 @@ export function useResearchBrowsers(
     ),
   )
 
-  /** True once the browser is closed or its researcher has ended. */
+  /** True once the lead's browser is closed, or the researcher has ended. */
   const stop = async (chip: BrowserChip) => {
     const api = watch()
     if (!api) return false
@@ -65,13 +69,14 @@ export function useResearchBrowsers(
     select(undefined)
     // A researcher is its own session: Stop ends it. The lead keeps researching without a browser.
     if (chip.sessionID === lead()) return closed
-    const ended = await sdk()
+    const aborted = await sdk()
       .client.session.abort({ sessionID: chip.sessionID })
       .then(
         (result) => !result.error,
         () => false,
       )
-    return closed || ended
+    if (aborted) setEnded((list) => new Set([...list, chip.sessionID]))
+    return aborted
   }
 
   return { chips: shown, selected, select: (id: string | undefined) => void select(id), picture, stop }

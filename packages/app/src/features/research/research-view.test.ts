@@ -10,6 +10,7 @@ import {
   researcherLanes,
   runGroups,
   runMeta,
+  runStatus,
   runTitle,
   searchTitles,
   sourceRows,
@@ -39,6 +40,7 @@ const child = (parts: ToolPart[], over: Partial<LaneSession> = {}): LaneSession 
   parts,
   working: true,
   aborted: false,
+  finished: false,
   ...over,
 })
 const read = (id: string, source: string, url = "https://www.github.com/a") =>
@@ -149,41 +151,91 @@ describe("the runs of a session", () => {
   const plan = (id: string, runID: string, over: Record<string, unknown> = {}) =>
     part(id, "research_plan", {
       status: "completed",
-      metadata: { runID, approved: true, plan: { subquestions: ["Question a?"] }, ...over },
+      metadata: { runID, approved: true, answer: "start", plan: { subquestions: ["Question a?"] }, ...over },
     })
-  const report = (id: string, runID: string, over: Record<string, unknown> = {}) =>
-    part(id, "research_report", { status: "completed", metadata: { runID, ...over } })
+  const report = (id: string, metadata: Record<string, unknown>) =>
+    part(id, "research_report", { status: "completed", metadata })
   const planOf = (metadata: Record<string, unknown>) => metadata.plan as Research.Plan
-  const groups = (parts: ToolPart[], aborted = false) => runGroups([{ parts, aborted }], planOf)
+  const groups = (parts: ToolPart[]) => runGroups([{ parts }], planOf)
 
-  test("a task belongs to the plan before it, and a judge after the report still does", () => {
-    const judge = part("j", "task", { status: "running", input: { subagent_type: "research-judge" } })
+  test("a task belongs to the plan before it, and only work before a report is summed up by it", () => {
     const found = groups([
       researcher("early", {}),
       plan("p1", "run_1"),
       researcher("a", {}),
       plan("p1b", "run_1", { answer: "status" }),
-      report("r1", "run_1"),
-      judge,
+      report("r1", { runID: "run_1", version: 1 }),
+      researcher("c", {}),
       plan("p2", "run_2"),
       researcher("b", {}),
     ])
-    expect(found.map((group) => [group.runID, group.reported, group.tasks.map((task) => task.partID)])).toEqual([
-      ["run_1", true, ["a", "j"]],
-      ["run_2", false, ["b"]],
+    expect(
+      found.map((group) => [group.runID, group.reported, group.tasks.map((task) => [task.partID, task.covered])]),
+    ).toEqual([
+      ["run_1", true, [["a", true], ["c", false]]],
+      ["run_2", false, [["b", false]]],
     ])
     expect(found[0]?.tasks[0]?.subquestion).toBe("Question a?")
   })
 
-  test("a refused report is not a report, and Stop marks only a run without one", () => {
-    const refused = [plan("p", "run_1"), report("r", "run_1", { refused: true })]
-    expect(groups(refused, true).map((group) => [group.reported, group.aborted])).toEqual([[false, true]])
-    const done = [plan("p", "run_1"), report("r", "run_1")]
-    expect(groups(done, true).map((group) => [group.reported, group.aborted])).toEqual([[true, false]])
+  test("the same question planned again goes on in its run with the new plan", () => {
+    const again = plan("p2", "run_1", { plan: { subquestions: ["Question b?"] } })
+    const found = groups([plan("p1", "run_1"), researcher("a", {}), again, researcher("b", {})])
+    expect(found.map((group) => [group.runID, group.planID])).toEqual([["run_1", "p1"]])
+    expect(found[0]?.tasks.map((task) => task.subquestion)).toEqual(["Question a?", "Question b?"])
+  })
+
+  test("a report that was refused or not saved is no report", () => {
+    expect(groups([plan("p", "run_1"), report("r", { runID: "run_1", refused: true })])[0]?.reported).toBe(false)
+    expect(groups([plan("p", "run_1"), report("r", {})])[0]?.reported).toBe(false)
+    expect(groups([plan("p", "run_1"), report("r", { runID: "run_1", version: 1 })])[0]?.reported).toBe(true)
+  })
+
+  test("a stopped turn halts what every step of it started, and going on leaves new work alone", () => {
+    const stopped = [
+      { parts: [plan("p", "run_1"), researcher("a", {})], turn: "u1" },
+      { parts: [researcher("b", {})], turn: "u1", ending: "stopped" as const },
+    ]
+    const [before] = runGroups(stopped, planOf)
+    expect([before?.ending, before?.tasks.map((task) => task.halted)]).toEqual(["stopped", [true, true]])
+    const [after] = runGroups([...stopped, { parts: [researcher("c", {})], turn: "u2" }], planOf)
+    expect([after?.ending, after?.tasks.map((task) => task.halted)]).toEqual([undefined, [true, true, false]])
   })
 
   test("a plan that was not approved starts no run", () => {
     expect(groups([plan("p", "run_1", { approved: false, answer: "cancel" })])).toEqual([])
+  })
+
+  test("the store's running run is only running while something works", () => {
+    const [group] = groups([plan("p", "run_1")])
+    const at = (over: Partial<Parameters<typeof runStatus>[0]>) =>
+      runStatus({ saved: "running", group, working: false, live: 0, ...over })
+    expect(at({ working: true })).toBe("running")
+    expect(at({})).toBe("failed")
+    expect(at({ group: { ...group!, ending: "stopped" } })).toBe("stopped")
+    expect(at({ group: { ...group!, reported: true } })).toBe("done")
+    expect(at({ saved: "done", live: 1 })).toBe("running")
+    expect(at({ saved: "done" })).toBe("done")
+    expect(at({ group: undefined })).toBe("running")
+  })
+})
+
+describe("a researcher whose turn is over", () => {
+  const state = (task: Record<string, unknown>, own: Partial<LaneSession>) =>
+    researcherLanes(
+      researchTasks(researcher("a", { sessionId: "ses_a" })).map((item) => ({ ...item, ...task })),
+      () => child([], { working: false, ...own }),
+    )[0]?.state
+
+  test("is halted with its run unless it was done or works again", () => {
+    expect(state({ halted: true }, { aborted: true })).toBe("halted")
+    expect(state({ halted: true, status: "done" }, { finished: true })).toBe("done")
+    expect(state({ halted: true }, { aborted: true, working: true })).toBe("searching")
+  })
+
+  test("is done when its background session came to its end", () => {
+    expect(state({}, { finished: true })).toBe("done")
+    expect(state({}, { aborted: true })).toBe("stopped")
   })
 })
 

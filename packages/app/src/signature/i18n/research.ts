@@ -94,6 +94,7 @@ export const research = {
   "vxs.research.row.done": "Done",
   "vxs.research.row.failed": "Did not finish",
   "vxs.research.row.stopped": "Stopped by you",
+  "vxs.research.row.stopped.other": "Stopped",
   "vxs.research.row.stoppedWithRun": "Stopped with the run",
   "vxs.research.row.judge": "Judge",
   "vxs.research.row.judge.waiting": "Checks the notes when the researchers finish",
