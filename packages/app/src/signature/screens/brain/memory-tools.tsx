@@ -294,8 +294,7 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
         <input
           ref={picker}
           type="file"
-          data-brain="hidden"
-          tabIndex={-1}
+          hidden
           accept=".md,.markdown,.json,.txt,text/markdown,application/json,text/plain"
           aria-label={t("vxs.brain.transfer.import.file")}
           onChange={(event) => {

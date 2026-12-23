@@ -167,8 +167,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
           ref={(element) => (picker.add = element)}
           type="file"
           multiple
-          data-brain="hidden"
-          tabIndex={-1}
+          hidden
           accept={DOCUMENT_ACCEPT}
           aria-label={t("vxs.brain.documents.add")}
           onChange={(event) => {
@@ -180,8 +179,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
         <input
           ref={(element) => (picker.replace = element)}
           type="file"
-          data-brain="hidden"
-          tabIndex={-1}
+          hidden
           aria-label={t("vxs.brain.documents.replace.file")}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0]

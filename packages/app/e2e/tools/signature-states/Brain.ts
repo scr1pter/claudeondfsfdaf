@@ -42,4 +42,43 @@ const states: BoardStates = {
   },
 }
 
+/** What the button check finds in the app and not on the board, on purpose (signature-controls.ts). */
+export const controls = [
+  {
+    problem: "extra",
+    role: "button",
+    name: "docs/vector/release/README.md",
+    state: "tab=documents",
+    reason: "the board draws this name as plain text; the app can open every document it read",
+  },
+  {
+    problem: "extra",
+    role: "button",
+    name: "What people ask about Codium",
+    state: "tab=documents",
+    reason: "today's page opens the report of a research run; the run's name does it here",
+  },
+  {
+    problem: "extra",
+    role: "button",
+    name: "source at revision d8c86521",
+    state: "tab=documents",
+    reason: "today's page links the model's source; the board draws the words only",
+  },
+  {
+    problem: "extra",
+    role: "button",
+    name: "More actions for Codium tiers v3.pdf",
+    state: "tab=documents",
+    reason: "pause, read again, replace and forget from today's page; shown on hover and focus",
+  },
+  {
+    problem: "extra",
+    role: "button",
+    name: "More actions for docs/vector/release/README.md",
+    state: "tab=documents",
+    reason: "pause, read again, replace and forget from today's page; shown on hover and focus",
+  },
+] as const
+
 export default states
