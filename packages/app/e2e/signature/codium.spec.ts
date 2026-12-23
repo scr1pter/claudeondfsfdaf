@@ -1,0 +1,400 @@
+// The Codium board's other views (U32): Done by Morning's form and jobs, the 80% alert and the used-up card. Fakes
+// only (e2e/tools/signature-scenarios/codium.ts): no job is queued, no pull request opens and nothing is bought.
+// Run: bunx playwright test e2e/signature/codium.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { installScenario, NOW } from "../tools/signature-scenarios/base"
+import scenario, {
+  JOBS,
+  NEW_JOB,
+  QUEUED_JOB,
+  REPORTED_JOB,
+  USED_UP,
+  type CodiumOptions,
+  type CodiumWindow,
+} from "../tools/signature-scenarios/codium"
+import { SIDEBAR_KEY } from "../tools/signature-states/types"
+import { seedSignature } from "./flag"
+
+test.use({ timezoneId: "UTC", locale: "en-US" })
+
+type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number; settings?: Record<string, unknown> }
+
+async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
+  const setup = scenario(options)
+  await page.setViewportSize({ width: seed.width ?? 1520, height: seed.height ?? 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await page.clock.setFixedTime(new Date(NOW))
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: seed.on ?? true,
+    settings: seed.settings,
+    storage: {
+      ...setup.storage,
+      ...(seed.sidebar ? { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: seed.sidebar }) } : {}),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const form = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="morning"])')
+const jobs = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="jobs"])')
+const card = (page: Page, title: string) => jobs(page).locator('[data-slot="job"]').filter({ hasText: title })
+const limit = (page: Page) => page.getByRole("region", { name: "Codium used up" })
+const toast = (page: Page) => page.locator('[data-vxs="toast-region"]')
+const link = (page: Page) => page.getByRole("button", { name: "Done by Morning: jobs and reports" })
+const composer = (page: Page) => page.locator('[data-component="prompt-input"]')
+const calls = (page: Page, kind: string) =>
+  page.evaluate((kind) => (window as unknown as CodiumWindow).__cloud.calls.filter((call) => call.kind === kind), kind)
+const codium = (page: Page) =>
+  page.evaluate(() => {
+    const { opened, notices } = (window as unknown as CodiumWindow).__codium
+    return { opened, notices }
+  })
+const inside = (dialog: Locator) => dialog.evaluate((el) => el.contains(document.activeElement))
+
+async function openForm(page: Page) {
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
+  await page.getByRole("tab", { name: "Done by Morning" }).click()
+  await expect(form(page)).toBeVisible()
+}
+
+test("the form opens in place of today's tab, with the message so far, and queues one job", async ({ page }) => {
+  await open(page)
+  await composer(page).fill("Upgrade the site’s framework")
+  await openForm(page)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  const what = form(page).getByLabel("What should Vector do?")
+  await expect(what).toBeFocused()
+  await expect(what).toHaveValue("Upgrade the site’s framework")
+  const queue = form(page).getByRole("button", { name: "Queue it" })
+  await expect(form(page).getByRole("status")).toHaveText(
+    "The computer’s time for this job uses at most 2–5% of your month. Its Codium requests count too.",
+  )
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("The site builds\nEvery page test passes")
+  await form(page).getByRole("button", { name: "Large (counts double)" }).click()
+  await expect(form(page).getByRole("status")).toContainText("at most 5–10%")
+  await form(page).getByRole("button", { name: "Longest job: 1 hour" }).click()
+  await page.getByRole("menuitemradio", { name: "2 hours" }).click()
+  await expect(form(page).getByRole("button", { name: "Longest job: 2 hours" })).toBeVisible()
+  await expect(form(page).getByRole("status")).toContainText("at most 10–20%")
+  await form(page).getByLabel("Aims to deliver by").fill("06:00")
+  // A held key presses once.
+  await queue.focus()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(form(page)).toHaveCount(0)
+  await expect(toast(page)).toContainText("6:00 AM")
+  const sent = await calls(page, "queue")
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatchObject({
+    prompt: "Upgrade the site’s framework",
+    criteria: ["The site builds", "Every page test passes"],
+    size: "large",
+    jobMinutes: 120,
+    deliverBy: Date.parse("2026-12-10T06:00:00.000Z"),
+  })
+  // The keyboard goes back to the page, and the job is in the list with its report connected here.
+  await expect(composer(page)).toBeFocused()
+  await link(page).click()
+  await expect(jobs(page).locator('[data-slot="job"]')).toHaveCount(3)
+  await expect(
+    card(page, "Upgrade the site’s framework")
+      .first()
+      .getByRole("button", { name: /Return report/ }),
+  ).toHaveCount(0)
+  expect(await page.evaluate((id) => (window as unknown as CodiumWindow).__codium.jobs[0]!.id === id, NEW_JOB)).toBe(
+    true,
+  )
+})
+
+test("a job the form or the service refuses says why and keeps every word", async ({ page }) => {
+  await open(page, { refuse: { queue: { status: 409, message: "The queue is full tonight. Try again tomorrow." } } })
+  await openForm(page)
+  const queue = form(page).getByRole("button", { name: "Queue it" })
+  await expect(queue).toBeDisabled()
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  await queue.click()
+  await expect(form(page).getByRole("alert")).toContainText("Write one to ten")
+  expect(await calls(page, "queue")).toHaveLength(0)
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("It builds")
+  await queue.click()
+  await expect(form(page).getByRole("alert")).toHaveText("The queue is full tonight. Try again tomorrow.")
+  await expect(queue).toBeFocused()
+  await expect(form(page).getByLabel("What should Vector do?")).toHaveValue("Fix the site")
+  expect(await calls(page, "queue")).toHaveLength(1)
+})
+
+test("a job that would take more than the month cannot be queued", async ({ page }) => {
+  await open(page, { share: "more than your month" })
+  await openForm(page)
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  await expect(form(page).getByRole("status")).toContainText("more than")
+  await expect(form(page).getByRole("button", { name: "Queue it" })).toBeDisabled()
+})
+
+test("the form by keyboard: Tab stays inside, Escape closes the menu and then the form", async ({ page }) => {
+  await open(page)
+  await openForm(page)
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  const seen = new Set<string>()
+  for (let step = 0; step < 16; step++) {
+    await page.keyboard.press("Tab")
+    expect(await inside(form(page))).toBe(true)
+    seen.add(await page.evaluate(() => document.activeElement!.textContent || document.activeElement!.id))
+  }
+  for (const name of ["Queued jobs and reports", "Cancel", "Queue it"]) expect([...seen]).toContain(name)
+  const longest = form(page).getByRole("button", { name: /^Longest job/ })
+  await longest.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitemradio", { name: "1 hour" })).toHaveAttribute("aria-checked", "true")
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menuitemradio")).toHaveCount(0)
+  await expect(longest).toBeFocused()
+  await longest.press("Enter")
+  await expect(page.getByRole("menuitemradio", { name: "15 minutes" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(form(page).getByRole("button", { name: "Longest job: 30 minutes" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(form(page)).toHaveCount(0)
+  await expect(composer(page)).toBeFocused()
+  expect(await calls(page, "queue")).toHaveLength(0)
+})
+
+test("the form's link shows the jobs, and closing them gives the keyboard back to the page", async ({ page }) => {
+  await open(page)
+  await openForm(page)
+  await form(page).getByRole("button", { name: "Queued jobs and reports" }).click()
+  await expect(jobs(page)).toBeVisible()
+  await expect(form(page)).toHaveCount(0)
+  await jobs(page).getByRole("button", { name: "Close" }).click()
+  await expect(jobs(page)).toHaveCount(0)
+  await expect(composer(page)).toBeFocused()
+})
+
+test("the jobs: what each is doing, what the report found, and the way back to the link", async ({ page }) => {
+  await open(page)
+  await link(page).focus()
+  await page.keyboard.press("Enter")
+  const queued = card(page, "Upgrade the site’s framework on vectordev.ai")
+  await expect(queued.locator('[data-slot="line"]')).toHaveText("Queued · aims to deliver by 6:00")
+  const report = card(page, "Update the docs site’s dependencies")
+  await expect(report.locator('[data-slot="line"]')).toHaveText("Report ready · today 5:52")
+  await expect(report.locator('[data-slot="line"]')).toHaveAttribute("title", "aims to deliver by 6:00")
+  await expect(report).toContainText("Vector reports 2 of 3 criteria met.")
+  await expect(report.getByRole("list", { name: "Success criteria" }).getByRole("listitem")).toHaveText([
+    "Met: The site builds",
+    "Met: Every page test passes",
+    "Not met: The home page looks the same",
+  ])
+  for (let step = 0; step < 8; step++) {
+    await page.keyboard.press("Tab")
+    expect(await inside(jobs(page))).toBe(true)
+  }
+  await page.keyboard.press("Escape")
+  await expect(jobs(page)).toHaveCount(0)
+  await expect(link(page)).toBeFocused()
+})
+
+test("cancel, once, and the keyboard stays in the list", async ({ page }) => {
+  await open(page)
+  await link(page).click()
+  const queued = card(page, "Upgrade the site’s framework on vectordev.ai")
+  await queued.getByRole("button", { name: "Cancel" }).focus()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(queued.locator('[data-slot="line"]')).toContainText("Cancelled")
+  await expect(queued.getByRole("button", { name: "Cancel" })).toHaveCount(0)
+  expect((await calls(page, "cancel-job")).map((call) => call.id)).toEqual([QUEUED_JOB])
+  await expect.poll(() => inside(jobs(page))).toBe(true)
+  await page.keyboard.press("Escape")
+  await expect(link(page)).toBeFocused()
+})
+
+test("a report returns to this conversation, and its pull request opens on approval", async ({ page }) => {
+  await open(page)
+  await link(page).click()
+  const report = card(page, "Update the docs site’s dependencies")
+  await report.getByRole("button", { name: "Return report here" }).focus()
+  await page.keyboard.press("Enter")
+  const returned = report.getByRole("button", { name: "Report connected here" })
+  await expect(returned).toHaveAttribute("aria-disabled", "true")
+  await expect(returned).toBeFocused()
+  await report.getByRole("button", { name: "Approve: open the pull request" }).click()
+  await expect(report.getByRole("button", { name: "Open the pull request", exact: true })).toBeFocused()
+  expect((await calls(page, "approve-job")).map((call) => call.id)).toEqual([REPORTED_JOB])
+  expect((await codium(page)).opened.map((item) => item.url)).toEqual([
+    "https://github.com/vector-samples/docs-site/pull/12",
+  ])
+})
+
+test("the recording's minutes open one at a time", async ({ page }) => {
+  await open(page)
+  await link(page).click()
+  const report = card(page, "Update the docs site’s dependencies")
+  const recording = report.getByRole("button", { name: "Recording" })
+  await expect(recording).toHaveAttribute("aria-expanded", "false")
+  await recording.click()
+  await expect(recording).toHaveAttribute("aria-expanded", "true")
+  await expect(report.getByRole("button", { name: /^Minute/ })).toHaveText([
+    "Minute 1",
+    "Minute 2",
+    "Minute 3",
+    "Minute 4",
+  ])
+  await report.getByRole("button", { name: "Minute 2" }).click()
+  expect((await codium(page)).opened).toMatchObject([
+    { kind: "recording", url: expect.stringContaining("/recordings/2") },
+  ])
+  await recording.click()
+  await expect(report.getByRole("button", { name: /^Minute/ })).toHaveCount(0)
+})
+
+test("a refusal shows on the job it is about, and an empty or paused queue says so", async ({ page }) => {
+  await open(page, {
+    refuse: { "approve-job": { status: 409, message: "Vector is busy with this job. Try again shortly." } },
+  })
+  await link(page).click()
+  await card(page, "Update the docs site’s dependencies")
+    .getByRole("button", { name: /^Approve/ })
+    .click()
+  await expect(card(page, "Update the docs site’s dependencies").getByRole("alert")).toHaveText(
+    "Vector is busy with this job. Try again shortly.",
+  )
+  await expect(card(page, "Upgrade the site’s framework on vectordev.ai").getByRole("alert")).toHaveCount(0)
+  expect((await codium(page)).opened).toEqual([])
+})
+
+test("no jobs yet", async ({ page }) => {
+  await open(page, { jobs: [] })
+  await link(page).click()
+  await expect(jobs(page).getByRole("status")).toHaveText("No jobs yet.")
+})
+
+test("a waiting job that is not connected can still be, and a report past its recording has none", async ({ page }) => {
+  const [queued, reported] = JOBS
+  await open(page, { connected: [], jobs: [queued!, { ...reported!, recording: { segments: 4, until: NOW - 1000 } }] })
+  await link(page).click()
+  await card(page, "Upgrade the site’s framework").getByRole("button", { name: "Return report here" }).click()
+  await expect(card(page, "Upgrade the site’s framework").getByRole("button", { name: /report/i })).toHaveCount(0)
+  await expect(card(page, "Update the docs").getByRole("button", { name: "Recording" })).toHaveCount(0)
+})
+
+test("the 80% alert says it once in the app beside the computer's notification", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0.2 } }, { settings: { codium: { alert80: true } } })
+  await page.locator('[data-action="prompt-codium-ring"]').click()
+  await expect(toast(page)).toContainText("You’ve used 80% of this month’s Codium usage")
+  await expect(toast(page)).toContainText("Check your plan in Settings › Usage.")
+  expect((await codium(page)).notices.map((item) => item.title)).toEqual(["Vector Codium usage"])
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  // The message box under the toasts stays usable while one shows.
+  await composer(page).click()
+  await expect(composer(page)).toBeFocused()
+  await toast(page).getByRole("button", { name: "Dismiss" }).click()
+  await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
+  await page.locator('[data-action="prompt-codium-ring"]').click()
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(page.locator('[data-component="vector-codium"] dl')).toBeVisible()
+  await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
+})
+
+test("no alert before 80%, nor with its switch off", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0.21 } }, { settings: { codium: { alert80: true } } })
+  await page.locator('[data-action="prompt-codium-ring"]').click()
+  await expect(page.locator('[data-component="vector-codium"] dl')).toBeVisible()
+  await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
+  expect((await codium(page)).notices).toEqual([])
+})
+
+test("a used-up month: the plan, the day it renews, and another model", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  await expect(limit(page)).toContainText("You’ve used this month’s Codium")
+  await expect(limit(page)).toContainText(
+    "Codium Max renews Dec 1. Change plan to keep going now, or pick a model on your own key or a free model.",
+  )
+  await limit(page).getByRole("button", { name: "Choose another model" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(
+    page.locator('[data-vxs-chips="model"], [data-component="model-picker"], [role="menu"], [role="listbox"]').first(),
+  ).toBeVisible()
+  await page.keyboard.press("Escape")
+})
+
+test("Change plan opens Settings, Account, with the monthly plans open", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  const change = limit(page).getByRole("button", { name: "Change plan" })
+  await expect(change).toHaveAttribute("title", "Opens Settings › Account with Monthly plans open")
+  await change.focus()
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/\/place\/settings\/account$/)
+  await expect(page.getByRole("group", { name: "Monthly plans" })).toBeVisible()
+})
+
+test("the card goes once the month renews, and never shows without a plan", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  await expect(limit(page)).toBeVisible()
+  // The cards share one answer for a minute.
+  await page.clock.setFixedTime(new Date(NOW + 61_000))
+  await page.evaluate(() => (window as unknown as CodiumWindow).__codium.account({ left: 1 }))
+  await expect(limit(page)).toHaveCount(0)
+  await expect(page.locator("[data-codium-error]")).toBeVisible()
+})
+
+test("without a plan the turn keeps today's card", async ({ page }) => {
+  await open(page, { chat: true, plan: null, refused: USED_UP })
+  await expect(page.locator("[data-codium-error]")).toBeVisible()
+  await expect(limit(page)).toHaveCount(0)
+})
+
+for (const sidebar of [228, 383, 460]) {
+  test(`everything fits beside a ${sidebar} px sidebar in a small window`, async ({ page }) => {
+    await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP }, { sidebar, width: 1000, height: 640 })
+    await expect(limit(page)).toBeVisible()
+    expect(await limit(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const box = (await limit(page).boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(sidebar)
+    expect(box.x + box.width).toBeLessThanOrEqual(1000)
+  })
+
+  test(`the form and the jobs fit a small window beside a ${sidebar} px sidebar`, async ({ page }) => {
+    await open(page, {}, { sidebar, width: 1000, height: 560 })
+    await openForm(page)
+    const fits = async (dialog: Locator) => {
+      const box = (await dialog.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(1000)
+      expect(box.y + box.height).toBeLessThanOrEqual(560)
+      expect(await dialog.locator('[data-vxs="dialog-body"]').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+        true,
+      )
+    }
+    await fits(form(page))
+    // The foot stays in sight, and what is above it scrolls.
+    await expect(form(page).getByRole("button", { name: "Queue it" })).toBeInViewport({ ratio: 1 })
+    await form(page).getByRole("button", { name: "Queued jobs and reports" }).click()
+    await expect(jobs(page).locator('[data-slot="job"]')).toHaveCount(2)
+    await fits(jobs(page))
+  })
+}
+
+test("with the redesign off nothing here changes", async ({ page }) => {
+  await open(page, { plan: { left: 0.2 } }, { on: false, settings: { codium: { alert80: true } } })
+  await page.getByText("Done by Morning: jobs and reports").click()
+  await expect(page.locator('[data-component="hosted-jobs"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.locator('[data-action="prompt-hosted"]').click()
+  await page.getByRole("tab", { name: "Done by Morning" }).click()
+  await expect(page.locator('[data-component="hosted-start"]').getByRole("button", { name: "Queue it" })).toBeVisible()
+  await expect(page.locator("[data-vxs-codium]")).toHaveCount(0)
+})

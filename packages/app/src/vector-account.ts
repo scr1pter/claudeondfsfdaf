@@ -118,8 +118,8 @@ export function onCodiumTurnEnd(listener: () => void) {
   }
 }
 
-// The one read codiumSubscribed shares: of the account signed in as `email` (none while signed out), started at `at`.
-const subscription: { email?: string; at: number; read?: Promise<boolean> } = { at: 0 }
+// The one read codiumStatus shares: of the account signed in as `email` (none while signed out), started at `at`.
+const subscription: { email?: string; at: number; read?: Promise<ModelPlanStatus.Status | undefined> } = { at: 0 }
 
 /** Calls `listener` whenever a billing window may have changed the account's Codium plan; returns the unsubscribe. */
 export function onCodiumChange(listener: () => void) {
@@ -149,38 +149,43 @@ export function newestRead() {
   }
 }
 
-/** How long one answer to whether the account has a Codium plan serves every card that asks. */
+/** How long one answer about the account's Codium plan serves every card that asks. */
 export const SUBSCRIBED_FOR_MS = 60_000
 
 /**
- * Whether the signed-in account has a Codium plan, for a failed turn's card telling Change plan from See plans. Every
- * card shares one read of the desktop's status, so a session with many failed turns, or timeline rows mounting again
- * as they scroll, asks vectordev.ai at most once a minute. The read belongs to the account signed in when it started
- * (the desktop's bridge is one object for the app's whole life), so signing out, or in as someone else, reads again;
- * so does codiumChanged() (a billing window, a purchase's later reads, Refresh). False without the desktop's reader
- * and when the read fails, and a failed read is never shared: the next card asks again.
+ * The signed-in account's Codium plan and usage, for a failed turn's card. Every card shares one read of the desktop's
+ * status, so a session with many failed turns, or timeline rows mounting again as they scroll, asks vectordev.ai at
+ * most once a minute. The read belongs to the account signed in when it started (the desktop's bridge is one object
+ * for the app's whole life), so signing out, or in as someone else, reads again; so does codiumChanged() (a billing
+ * window, a purchase's later reads, Refresh). Undefined without the desktop's reader and when the read fails, and a
+ * failed read is never shared: the next card asks again.
  */
-export async function codiumSubscribed(
+export async function codiumStatus(
   account: Pick<VectorAccountPlatform, "codium" | "status"> | undefined,
   now = Date.now(),
 ) {
-  if (!account?.codium) return false
+  if (!account?.codium) return undefined
   const email = await account.status().then(
     (status) => (status.authenticated ? status.email : undefined),
     () => undefined,
   )
   if (subscription.read && subscription.email === email && now - subscription.at < SUBSCRIBED_FOR_MS)
     return subscription.read
-  const read: Promise<boolean> = account
+  const read: Promise<ModelPlanStatus.Status | undefined> = account
     .codium()
     .catch(() => undefined)
     .then((status) => {
-      if (status && !status.error) return Boolean(status.plan)
+      if (status && !status.error) return status
       if (subscription.read === read) subscription.read = undefined
-      return false
+      return undefined
     })
   Object.assign(subscription, { email, at: now, read })
   return read
+}
+
+/** Whether the signed-in account has a Codium plan, which tells Change plan from See plans (see codiumStatus). */
+export async function codiumSubscribed(account: Parameters<typeof codiumStatus>[0], now?: number) {
+  return Boolean((await codiumStatus(account, now))?.plan)
 }
 
 /**

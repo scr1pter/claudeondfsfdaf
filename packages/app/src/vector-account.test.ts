@@ -5,6 +5,7 @@ import {
   SUBSCRIBED_FOR_MS,
   accountChip,
   codiumChanged,
+  codiumStatus,
   codiumTurnEnded,
   onCodiumTurnEnd,
   codiumSubscribed,
@@ -238,6 +239,16 @@ test("the shared answer belongs to the account signed in: signing out, or in as 
   desktop.email = "ana@example.test"
   expect(await codiumSubscribed(desktop, now + 4)).toBe(true)
   expect(desktop.reads).toEqual(["vector-50", "none", "none", "vector-50"])
+})
+
+test("the used-up card and the plan question share that read, and the card gets the whole status", async () => {
+  codiumChanged()
+  const pro = bridge({ "ana@example.test": "vector-50" })
+  const now = 4_000_000
+  expect(await codiumStatus(pro, now)).toMatchObject({ plan: { id: "vector-50", name: "Pro" }, empty: false })
+  expect(await codiumSubscribed(pro, now + 1)).toBe(true)
+  expect(pro.reads).toEqual(["vector-50"])
+  expect(await codiumStatus(undefined)).toBeUndefined()
 })
 
 test("a failed read answers no plan for the cards waiting on it, and the next card asks again", async () => {
