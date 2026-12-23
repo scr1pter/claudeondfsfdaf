@@ -8,7 +8,7 @@
 //              Without it only the default state is checked; `--state all` runs every state of the gate.
 //   --region   only the controls of this rectangle of the window. What they open is followed wherever it is drawn.
 //   --out      where report.json goes (default $TMPDIR/vector-controls/<Board>); never inside the repository
-//   --name     only the controls whose name contains this text (to look at one again); the lists are not compared then
+//   --name     only the controls whose name contains this text (to look at one again; repeatable); the lists are not compared then
 //   --list     only list and compare, use nothing
 //   --depth    how many menus deep to follow what a control opens (default 1; 0 follows nothing)
 //   --jobs     how many pages at once (default one and a half per processor core, 8 at the most)
@@ -859,7 +859,7 @@ export function pageProbe() {
 
 // Comparing the two lists.
 
-const SHORTCUT = /\s*(?:(?:⌘|⌥|⇧|⌃|↵|⏎|esc\b|ctrl\b|shift\b|alt\b|cmd\b|meta\b)[\s+]*)+(?:[a-z0-9]|f\d+|enter|tab|space|[[\],./\\;'`=-]|[←→↑↓])?$/i
+const SHORTCUT = /\s*(?:[⌘⌥⇧⌃]\s*)+(?:[a-z0-9]|f\d+|enter|tab|space|esc|[^\sa-z0-9])?$|\s+(?:(?:ctrl|shift|alt|cmd|meta)\+)+\S{1,6}$/i
 /** A name without the keys some rows print at their end (`New session ⌘N`), quotes made alike. */
 export const plainName = (name: string) => name.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(SHORTCUT, "").trim() || name
 
@@ -1130,7 +1130,9 @@ async function record(page: Page, index: number, act: () => Promise<void>, patie
     const text = requestText(request.method(), request.url())
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       state.left = true
-      return push("route", `loads ${text}`)
+      // The same page again: a reload button, or the dev server after a file changed. Nobody can tell which.
+      const again = request.url().split("#")[0] === page.url().split("#")[0]
+      return push(again ? "refetch" : "route", again ? "loads the whole page again" : `loads ${text}`)
     }
     if (type === "ping" || LOG_PATHS.test(new URL(request.url()).pathname) || LOG_PATHS.test(new URL(request.url()).host)) return push("log", `sends ${text}`)
     if (!["fetch", "xhr", "eventsource"].includes(type)) return
@@ -1387,7 +1389,8 @@ export type CheckInput = {
   wanted?: WantedControl[]
   jobs?: number
   depth?: number
-  name?: string
+  /** Only the controls whose name contains one of these; the lists are not compared then. */
+  names?: string[]
   listOnly?: boolean
   progress?: (text: string) => void
 }
@@ -1411,13 +1414,13 @@ export async function checkControls(input: CheckInput): Promise<Report> {
     }
     return pairing
   }
-  const pairing = board && !input.name ? compare(board.controls, app.controls, "") : undefined
+  const pairing = board && !input.names?.length ? compare(board.controls, app.controls, "") : undefined
   for (const area of app.areas) notes.push(`${area} listens for clicks but holds other controls or fills the window: not used by itself.`)
   if (app.covered || board?.covered) notes.push("A menu or dialog is open in this state: what the rest of the window shows only under the pointer is not listed.")
   if (app.frames) problems.push({ problem: "unsure", control: blank("frame", `${app.frames} embedded page${app.frames > 1 ? "s" : ""}`), why: "the check does not look into embedded pages" })
 
   const results: Result[] = []
-  const chosen = input.name ? app.controls.filter((control) => control.name.toLowerCase().includes(input.name!.toLowerCase())) : app.controls
+  const chosen = input.names?.length ? app.controls.filter((control) => input.names!.some((name) => control.name.toLowerCase().includes(name.toLowerCase()))) : app.controls
   if (!input.listOnly) {
     const noise = await quietRun(input.app)
     const closing = new Map<string, Promise<Effect[]>>()
@@ -1464,7 +1467,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
         const pair = pairing?.pairs.find((one) => one.app.path === item.control.path && one.app.name === item.control.name)
         const drawn = pair && depth === 0 && input.board ? await opens(input.board, board!.controls.find((control) => control === pair.board)!) : undefined
         if (drawn?.length) compare(drawn, fresh, ` (in what ${opener} opens)`)
-        else if (input.board && !input.name) notes.push(`${opener} brings up ${fresh.length} controls that this board state does not draw: used, not compared.`)
+        else if (input.board && !input.names?.length) notes.push(`${opener} brings up ${fresh.length} controls that this board state does not draw: used, not compared.`)
       }
       wave = next
     }
@@ -1473,7 +1476,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   const matched = new Set(pairing?.pairs.map((pair) => pair.app))
   const idle = new Set(results.filter((item) => item.how === "mouse" && item.verdict !== "works" && item.control.vague && !matched.has(item.control)).map((item) => item.control))
   for (const control of idle) notes.push(`${label(control)} listens for clicks, but does not look like a control and a click on it changes nothing: look at it once.`)
-  for (const control of chosen) if (control.vague && !matched.has(control) && !idle.has(control) && !input.listOnly && board && !input.name) problems.push({ problem: "extra", control, why: "in the app, not on the board, and it has no role" })
+  for (const control of chosen) if (control.vague && !matched.has(control) && !idle.has(control) && !input.listOnly && board && !input.names?.length) problems.push({ problem: "extra", control, why: "in the app, not on the board, and it has no role" })
   const byControl = new Map<Listed, Result[]>()
   for (const result of results.filter((item) => !idle.has(item.control))) byControl.set(result.control, [...(byControl.get(result.control) ?? []), result])
   for (const [control, list] of byControl)
@@ -1493,7 +1496,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
     problem.wanted = match.reason
     used.add(match)
   }
-  for (const item of wanted) if (!used.has(item) && !item.state && !input.name && !input.listOnly) notes.push(`The wanted difference "${item.problem} ${item.name}" was not met here.`)
+  for (const item of wanted) if (!used.has(item) && !item.state && !input.names?.length && !input.listOnly) notes.push(`The wanted difference "${item.problem} ${item.name}" was not met here.`)
   return {
     id: input.id,
     board: board?.controls.length,
@@ -1640,7 +1643,7 @@ async function main(argv: string[]) {
   const options = {
     jobs: Number(values("--jobs")[0] ?? Math.max(1, Math.min(8, Math.ceil(availableParallelism() * 1.5)))),
     depth: Number(values("--depth")[0] ?? 1),
-    name: values("--name")[0],
+    names: values("--name"),
     listOnly: argv.includes("--list"),
     progress: (text: string) => console.error(text),
   }
