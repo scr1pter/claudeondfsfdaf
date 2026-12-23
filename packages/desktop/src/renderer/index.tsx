@@ -25,6 +25,7 @@ import { render } from "solid-js/web"
 import pkg from "../../package.json"
 import { t } from "./i18n"
 import { initializationData, initializationReady } from "./initialization"
+import { createStoreSync, readSurface, surfaceStorage } from "./surface"
 import { subscribeUpdater } from "./updater-state"
 import { resetZoom, setPinchZoomEnabled, webviewZoom, zoomIn, zoomOut } from "./webview-zoom"
 import { availableStartupServer, readyWslConnections } from "./wsl/connections"
@@ -94,6 +95,11 @@ const updater = subscribeUpdater(window.api.updater.subscribe)
 
 const deepLinkEvent = "vector:deep-link"
 
+// The browser in its own window, or the chat over the page: the same app with everything else left out.
+const surface = readSurface(location.search)
+const syncStore = createStoreSync(!!surface)
+if (surface) document.documentElement.dataset.vxsSurface = surface.kind
+
 type DesktopWindowState = {
   id?: string
 }
@@ -133,6 +139,10 @@ function setLastActiveUrl(windowID: string, value: string) {
 
 function DesktopMemoryRouter(props: BaseRouterProps & { windowID: string }) {
   const history = createMemoryHistory()
+  if (surface) {
+    history.set({ value: surface.route, replace: true, scroll: false })
+    return <MemoryRouter {...props} history={history} />
+  }
   const initialUrl = getLastActiveUrl(props.windowID)
   if (initialUrl !== "/") history.set({ value: initialUrl, replace: true, scroll: false })
   onCleanup(history.listen((value) => setLastActiveUrl(props.windowID, value)))
@@ -186,7 +196,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     return (name = "default.dat") => {
       const cached = cache.get(name)
       if (cached) return cached
-      const api = createStorage(name)
+      const api = surface ? surfaceStorage(name, createStorage(name)) : createStorage(name)
       cache.set(name, api)
       return api
     }
@@ -204,6 +214,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
       : undefined,
     version: pkg.version,
     windowID: windowState.id,
+    surface: surface?.kind,
+    syncStore,
 
     async openDirectoryPickerDialog(opts) {
       return window.api.openDirectoryPicker({
@@ -290,6 +302,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     deepLinksHandled: (urls) => window.api.deepLinksHandled(urls),
 
     notify: async (title, description, href, options) => {
+      // The main window says it once.
+      if (surface) return
       const focused = await window.api.getWindowFocused().catch(() => document.hasFocus())
       if (focused && !options?.force) return
 
@@ -399,7 +413,7 @@ let menuTrigger = null as null | ((id: string) => void)
 window.api.onMenuCommand((id) => {
   menuTrigger?.(id)
 })
-listenForDeepLinks()
+if (!surface) listenForDeepLinks()
 
 function LoadingSplash() {
   return (
@@ -520,6 +534,8 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
 
 render(() => {
   const [windowState] = createResource(async () => {
+    // A second copy is no main window, and the chat card would be told the id of the window it floats in.
+    if (surface) return { id: `surface-${surface.kind}` }
     const api = window.api as typeof window.api & {
       getWindowID?: () => Promise<string>
     }
