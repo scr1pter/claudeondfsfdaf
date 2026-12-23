@@ -835,15 +835,35 @@ export function MessageTimeline(props: {
     navigate(`/${params.dir}/session`)
   }
 
-  const deleteSession = async (sessionID: string, acknowledgePublicShares = false) => {
-    const session = sync().session.get(sessionID)
-    if (!session) return false
-
+  // The session beside this one in the list, to open once this one leaves it.
+  const neighbour = (sessionID: string) => {
     const sessions = (sync().data.session ?? []).filter(
       (s) => !s.parentID && !s.time?.archived && !isInternalSession(s),
     )
     const index = sessions.findIndex((s) => s.id === sessionID)
-    const nextSession = index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
+    return index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
+  }
+
+  const archiveSession = async (sessionID: string) => {
+    // Read first: the engine's event can take the session off the list before its answer comes.
+    const nextSession = neighbour(sessionID)
+    const archived = await sync()
+      .session.archive(sessionID)
+      .then(() => true)
+      .catch((err) => {
+        showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
+        return false
+      })
+    if (!archived) return
+    navigateAfterSessionRemoval(sessionID, undefined, nextSession?.id)
+    notifySessionTabsRemoved({ directory: sdk().directory, sessionIDs: [sessionID] })
+  }
+
+  const deleteSession = async (sessionID: string, acknowledgePublicShares = false) => {
+    const session = sync().session.get(sessionID)
+    if (!session) return false
+
+    const nextSession = neighbour(sessionID)
 
     sync().session.markDeleted(sessionID)
     const result = await sdk()
@@ -1727,6 +1747,9 @@ export function MessageTimeline(props: {
                                 >
                                   <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                 </DropdownMenu.Item>
+                                <DropdownMenu.Item onSelect={() => void archiveSession(id)}>
+                                  <DropdownMenu.ItemLabel>{language.t("common.archive")}</DropdownMenu.ItemLabel>
+                                </DropdownMenu.Item>
                                 <DropdownMenu.Item
                                   onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}
                                 >
@@ -1759,6 +1782,9 @@ export function MessageTimeline(props: {
                               <MenuV2.Item onSelect={() => void shareSession(id)}>Share publicly…</MenuV2.Item>
                               <MenuV2.Item onSelect={() => dialog.show(() => <DialogRenameSession sessionID={id} />)}>
                                 {language.t("common.rename")}
+                              </MenuV2.Item>
+                              <MenuV2.Item onSelect={() => void archiveSession(id)}>
+                                {language.t("common.archive")}
                               </MenuV2.Item>
                               <MenuV2.Item onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}>
                                 {language.t("common.delete")}...

@@ -162,7 +162,8 @@ export function applyDirectoryEvent(input: {
         break
       }
       if (info.time.archived) {
-        if (input.store.session[result.index]!.time.archived === info.time.archived) break
+        // Off the list already when this app archived it: its own request can answer before the event comes.
+        if (result.found && input.store.session[result.index]!.time.archived === info.time.archived) break
         if (result.found) {
           input.setStore(
             "session",

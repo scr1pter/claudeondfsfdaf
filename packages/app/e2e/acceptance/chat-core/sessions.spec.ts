@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 import {
   composer,
+  engineRequests,
   expect,
   harness,
   lastUserText,
@@ -195,7 +196,7 @@ test("/new in a session's composer opens a fresh session, and both sessions keep
 
 test("an archived session leaves Home's recent work but stays in the engine", async ({ page, model }) => {
   const id = await startSession(page, model, "Plan the docs cleanup")
-  // The app offers no Archive action (see the next test), so the archive goes through the engine's own route.
+  // Archived from elsewhere, through the engine's own route; the next test archives from the session menu.
   const response = await fetch(`${harness().engine}/session/${id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
@@ -209,15 +210,21 @@ test("an archived session leaves Home's recent work but stays in the engine", as
   await expect(homeRows(page).filter({ hasText: "Plan the docs cleanup" })).toHaveCount(0)
 })
 
-test("the session menu offers Archive", async ({ page, model }) => {
-  // bug: the app has no way to archive a session. The session menu in the transcript header offers Share publicly,
-  // Rename and Delete only; the "Archive session" string (command.session.archive in i18n/en.ts) is never registered
-  // as a command, the legacy sidebar's archiveSession (pages/layout.tsx) is passed to SessionItem but never called, and
-  // pages/home-session-archive.ts archiveHomeSession has no caller. Repro: open a session, click More options in its
-  // header: no Archive item, and the command palette has no Archive command either.
-  test.fail(true, "bug: no Archive action anywhere in the app")
-  await startSession(page, model, "List the scripts in package.json")
+test("the session menu offers Archive, which takes the session off Home and keeps it in the engine", async ({
+  page,
+  model,
+}) => {
+  const id = await startSession(page, model, "List the scripts in package.json")
   await timelineHeader(page).getByRole("button", { name: "More options" }).click()
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible()
   await expect(page.getByRole("menuitem", { name: /Archive/ })).toBeVisible({ timeout: 5_000 })
+  await page.getByRole("menuitem", { name: /Archive/ }).click()
+
+  // The page leaves it for another session, or a new one when it was the only one.
+  await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
+  expect((await sessionInfo(id)).time.archived).toEqual(expect.any(Number))
+  const requests = engineRequests(page)
+  await openHome(page)
+  await requests.settled()
+  await expect(homeRows(page).filter({ hasText: "List the scripts in package.json" })).toHaveCount(0)
 })
