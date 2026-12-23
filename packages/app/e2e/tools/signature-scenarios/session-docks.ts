@@ -3,7 +3,7 @@
 // step limit. The todo list and the tool ask have no board, so their data follows the sample. It wraps the sidebar
 // scenario; the other files stay as they are.
 
-import { base64Encode } from "@vectordevai/core/util/encode"
+import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { minutes, NOW, projects, WARN_ID, type Scenario } from "./base"
 import sidebarScenario from "./sidebar"
 
@@ -31,12 +31,17 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   budget?: boolean
   /** The agent's todo list, the first `done` of its five finished. */
   todos?: { done: number }
+  /** Three finished bug fixes with one model: what the model suggestion over the box rests on. */
+  tried?: boolean
 }
 
 type Message = { info: { id: string; role?: string } & Record<string, unknown>; parts: unknown[] }
 
 const directory = projects[0]!.directory
 const MODEL = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
+
+/** A model of a provider the person connected themselves: the app never suggests a Codium one. */
+export const TRIED = { providerID: "openrouter", modelID: "glm-5-air", name: "GLM 5 Air" }
 
 export const QUESTION_ID = "que_warn"
 export const questions = [
@@ -79,7 +84,16 @@ const text = (messageID: string, value: string) => ({
 })
 
 const prompt = (id: string, created: number, value: string): Message => ({
-  info: { id, sessionID: WARN_ID, role: "user", time: { created }, summary: { diffs: [] }, agent: "build", model: MODEL },
+  info: {
+    id,
+    sessionID: WARN_ID,
+    role: "user",
+    time: { created },
+    summary: { diffs: [] },
+    agent: "build",
+    // On the board the run that stopped was an Extra one.
+    model: { ...MODEL, variant: "high" },
+  },
   parts: [text(id, value)],
 })
 
@@ -116,11 +130,38 @@ export default function scenario(options: Options = {}): Scenario {
     row.id === WARN_ID && options.revert ? { ...row, revert: { messageID: "msg_1020_user" } } : row,
   )
   const asks = inner.mock.permissions
+  const provider = inner.mock.provider as { all: unknown[]; connected: string[] }
   return {
     ...inner,
     mock: {
       ...inner.mock,
       sessions,
+      ...(options.tried
+        ? {
+            provider: {
+              ...provider,
+              all: [
+                ...provider.all,
+                {
+                  id: TRIED.providerID,
+                  name: "OpenRouter",
+                  source: "api",
+                  models: {
+                    [TRIED.modelID]: {
+                      id: TRIED.modelID,
+                      name: TRIED.name,
+                      providerID: TRIED.providerID,
+                      limit: { context: 200_000 },
+                      cost: { input: 1, output: 2 },
+                      variants: { low: {}, medium: {}, high: {} },
+                    },
+                  },
+                },
+              ],
+              connected: [...provider.connected, TRIED.providerID],
+            },
+          }
+        : {}),
       ...(options.question ? { questions: [{ id: QUESTION_ID, sessionID: WARN_ID, questions }] } : {}),
       permissions: [
         ...(typeof asks === "function" ? asks() : (asks ?? [])),
@@ -187,6 +228,31 @@ export default function scenario(options: Options = {}): Scenario {
             body: JSON.stringify(asked ? sessions.filter((row) => row.directory === asked) : sessions),
           })
         })
+      if (options.tried)
+        await page.addInitScript(
+          (input) => localStorage.setItem(input.key, input.value),
+          {
+            // features/economics/economics-repository.ts
+            key: `vector.model-economics.v1.dat:outcomes:${checksum(directory)}`,
+            value: JSON.stringify(
+              [1, 2, 3].map((index) => ({
+                id: `out_${index}`,
+                projectId: directory,
+                provider: TRIED.providerID,
+                model: TRIED.modelID,
+                variant: { kind: "named", name: "medium" },
+                category: "bug-fix",
+                createdAt: minutes(index * 60),
+                hadChecks: true,
+                checksPassed: true,
+                execution: "completed",
+                changedFiles: 2,
+                costUsd: 0.04,
+                costPriced: true,
+              })),
+            ),
+          },
+        )
       if (!options.queue) return
       // The queue is kept per server address (features/followup/followup-store.ts), which only the page knows.
       const server = `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`

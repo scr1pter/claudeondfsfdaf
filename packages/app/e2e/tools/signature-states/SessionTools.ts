@@ -19,21 +19,38 @@ const sample = JSON.stringify({
 // U34C. The composer and what stands above it are the gate's part of these two views: the transcript over them is the
 // session page's (U13). `docks` is y 425 to 900 of the window, `docks2` y 590 to 900 (--region).
 const QUESTION = '[data-vxs-composer="question"]'
+// A suggestion needs text in the box, and the board's box is empty: the text is masked.
+const EDITOR = '[data-component="prompt-input"]'
+const TYPED = { x: 636, y: 810, width: 560, height: 34, note: "what was typed: the board shows the suggestion over an empty box" }
+const SEND = { x: 1272, y: 812, width: 30, height: 30, note: "the send button: with text in the box it sends" }
 const docks: StatePatch = {
   scenario: "session-docks",
   scenarioOptions: { header: true, composer: true, status: "busy", question: true, queue: "waiting" },
   actions: [
     { do: "wait", selector: QUESTION },
+    { do: "type", selector: EDITOR, text: "Run typecheck in parallel; run the app tests; run the packaging dry-run" },
+    { do: "wait", selector: '[data-vxs-composer="suggestion"]' },
     { do: "click", selector: `${QUESTION} [role="radio"]` },
     // The board has no pointer over the dock and no focus ring in it.
     { do: "click", selector: `${QUESTION} [data-slot="title"]` },
     { do: "hover", selector: "[data-vxs-header]" },
   ],
+  masks: [TYPED, SEND],
 }
 const docks2: StatePatch = {
   scenario: "session-docks",
-  scenarioOptions: { header: true, budget: true, revert: true, interrupted: true },
-  actions: [{ do: "wait", selector: '[data-component="session-interrupted-dock"]' }],
+  scenarioOptions: { header: true, budget: true, revert: true, interrupted: true, tried: true },
+  actions: [
+    { do: "wait", selector: '[data-component="session-interrupted-dock"]' },
+    { do: "type", selector: EDITOR, text: "Fix the crash on start" },
+    { do: "wait", selector: '[data-vxs-composer="suggestion"]' },
+    { do: "click", selector: "[data-vxs-header]" },
+  ],
+  masks: [
+    TYPED,
+    SEND,
+    { x: 754, y: 772, width: 230, height: 16, note: "the model: the board names a Codium one, which the app never suggests" },
+  ],
 }
 
 const states: BoardStates = {

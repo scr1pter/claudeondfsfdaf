@@ -72,7 +72,8 @@ html[data-shell="signature"] :is([data-vxs-composer="question"], [data-vxs-compo
     outline: 2px solid var(--vxs-focus) !important;
     outline-offset: -2px !important;
   }
-  html[data-shell="signature"] [data-vxs-composer="ask"] :is([data-component="button"], pre):focus-visible {
+  html[data-shell="signature"] [data-vxs-composer="ask"] :is([data-component="button"], pre):focus-visible,
+  html[data-shell="signature"] [data-vxs-composer="suggestion"] > button:focus-visible {
     outline: 2px solid var(--vxs-focus) !important;
     outline-offset: 2px !important;
   }
@@ -202,6 +203,7 @@ html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question
 }
 
 html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"] {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -223,6 +225,9 @@ html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"][d
   background: var(--vxs-accent-strong);
 }
 html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="dot"] {
+  position: absolute;
+  top: 2.5px;
+  left: 2.5px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -238,6 +243,7 @@ html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question
   min-width: 0;
 }
 html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="option-label"] {
+  min-height: 19px;
   overflow-wrap: anywhere;
 }
 html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="code"] {
@@ -267,7 +273,7 @@ html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question
   max-height: 136px;
   box-sizing: border-box;
   margin: 0;
-  padding: 5px 10px;
+  padding: 5px 11px;
   border: 0;
   border-radius: 7px;
   background: var(--vxs-row-hover);
@@ -644,4 +650,67 @@ html[data-shell="signature"] [data-vxs-composer="interrupted"] > svg {
 html[data-shell="signature"] [data-vxs-composer="interrupted"] [data-slot="text"] {
   flex: 1 1 0;
   min-width: 0;
+}
+
+/* ---- The suggestions over the box ---- */
+
+html[data-shell="signature"] [data-vxs-composer="suggestion"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 14px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > svg {
+  flex: none;
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="choice"] {
+  color: var(--vxs-text);
+}
+/* 20 px to look at, 24 px to hit. */
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > button {
+  position: relative;
+  flex: none;
+  height: 20px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font: 600 11px/14px var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > button::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-use"] {
+  background: var(--vxs-accent-strong);
+  color: #ffffff;
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-use"]:hover {
+  filter: brightness(1.1);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-dismiss"] {
+  padding: 0 8px;
+  font-weight: 500;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-dismiss"]:hover {
+  color: var(--vxs-text);
 }
