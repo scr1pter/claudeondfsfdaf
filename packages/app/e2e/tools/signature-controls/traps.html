@@ -25,13 +25,15 @@
 </p>
 <form><button>Reloads dead</button></form>
 <details><summary>Empty dead</summary></details>
-<details><summary>Filled alive</summary>Words</details>
+<details><summary>Full alive</summary>Words</details>
 <div class="row">Row <button class="act">In row dead</button><button class="act" id="act">In row alive</button></div>
 <div id="log">Log</div>
 <p>
   <button class="opener" data-menu="one">Menu one</button>
   <button class="opener" data-menu="two">Menu two</button>
 </p>
+<input id="lead" aria-label="Find a row" aria-controls="rows" />
+<div id="rows"><button id="r0" tabindex="-1">Led alive</button><button id="r1" tabindex="-1">Led dead</button></div>
 <div id="out"></div>
 <script>
   const at = (id) => document.getElementById(id)
@@ -49,6 +51,15 @@
   at("hash").onclick = () => history.pushState(null, "", "#nothing")
   at("expand").onclick = () => at("expand").setAttribute("aria-expanded", String(at("expand").getAttribute("aria-expanded") !== "true"))
   at("act").onclick = () => show("done")
+  // The field keeps the focus and points at one row after another.
+  let row = -1
+  const pick = (index) => index === 0 && show("picked")
+  at("r0").onclick = () => pick(0)
+  at("lead").oninput = () => show("typed")
+  at("lead").onkeydown = (event) => {
+    if (event.key === "ArrowDown") at("lead").setAttribute("aria-activedescendant", `r${(row = Math.min(row + 1, 1))}`)
+    if (event.key === "Enter") pick(row)
+  }
   for (const opener of document.querySelectorAll(".opener"))
     opener.onclick = () => {
       const menu = document.createElement("div")

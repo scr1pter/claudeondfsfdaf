@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { prepareBoard } from "../e2e/tools/board-shot"
+import { joinProblems, splitBoards } from "../e2e/tools/signature-controls-all"
 import {
   exitCode,
   judge,
@@ -247,5 +248,39 @@ describe("names and roles in the page", () => {
     await new Promise((done) => setTimeout(done, 20))
     expect(window.__controls!.nameOf(document.querySelector('[role="dialog"]')!)).toBe("Choose a repository")
     expect(window.__controls!.nameOf(document.querySelector("input")!)).toBe("Search repositories")
+  })
+})
+
+describe("all boards", () => {
+  test("every board goes to exactly one machine, and the work is even", () => {
+    const boards = [15, 11, 11, 11, 10, 9, 6, 5, 4, 4, 3, 1, 1, 1].map((states, index) => ({
+      name: `B${index}`,
+      states,
+    }))
+    const parts = splitBoards(boards, 4)
+    expect(parts.flat().toSorted()).toEqual(boards.map((board) => board.name).toSorted())
+    const loads = parts.map((part) =>
+      part.reduce((sum, name) => sum + 4 + boards.find((board) => board.name === name)!.states, 0),
+    )
+    expect(Math.max(...loads) - Math.min(...loads)).toBeLessThan(6)
+    expect(splitBoards(boards, 30).flat()).toHaveLength(boards.length)
+  })
+
+  test("the same fault in several states of a board is one line, on another board another one", () => {
+    const report = (id: string): Report => ({
+      id,
+      app: 1,
+      same: 1,
+      disabled: 0,
+      results: [],
+      notes: [],
+      better: [],
+      problems: [{ problem: "dead", control: save, why: "nothing changed" }],
+    })
+    expect(
+      joinProblems([report("More:default"), report("More:menu=help"), report("Chat:default")]).map(
+        (item) => item.states,
+      ),
+    ).toEqual([["More:default", "More:menu=help"], ["Chat:default"]])
   })
 })
