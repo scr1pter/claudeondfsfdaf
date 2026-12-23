@@ -138,6 +138,32 @@ describe("A17 admission adapter", () => {
     })
   })
 
+  test("one request larger than the day names the plan only when the month as sold is too small as well", async () => {
+    const fixture = data()
+    // A fifth of the month as sold is in force; a normal Plus day is a quarter of the whole.
+    const funding = { ...fixture.input.funding, soldMicro: 5_000_000 }
+    const answer = (requiredMicro: number, sold = funding) =>
+      admitModelPlan({ ...fixture.input, funding: sold, requiredMicro }, responses("daily").fetcher, fixture.now).catch(
+        (error: unknown) => error,
+      )
+    expect(await answer(250_000)).toMatchObject({
+      statusCode: 429,
+      message: "Your Codium daily limit has been reached. Try again tomorrow.",
+    })
+    for (const micro of [250_001, 1_250_000])
+      expect(await answer(micro)).toMatchObject({
+        statusCode: 429,
+        code: "MODEL_PLAN_DAILY_LIMIT",
+        message:
+          "A new Codium plan can start with lower limits, and one request to this model does not fit yours yet. Choose another model for now.",
+        retryAfterSeconds: undefined,
+      })
+    const upgrade = { statusCode: 403, code: "MODEL_PLAN_UPGRADE_REQUIRED" }
+    expect(await answer(1_250_001)).toMatchObject(upgrade)
+    // Without a lower limit the month in force is the month as sold.
+    expect(await answer(250_001, { ...funding, soldMicro: 1_000_000 })).toMatchObject(upgrade)
+  })
+
   test.each([NaN, Infinity, -1, 0, 0.5, Number.MAX_SAFE_INTEGER + 1])(
     "rejects invalid required amount %s before storage",
     async (requiredMicro) => {
@@ -536,9 +562,18 @@ describe.skipIf(!valkeyURL)("A17 actual admission/settlement Lua on Valkey", () 
           requiredMicro,
           run: { id: "safe-run", deadline: f.now + 1000, ceilingShare: 1 },
         })
-      // More than the whole day (50,000) in one request: no later day fits it either, so the plan is named.
-      await expect(brain(60_000)).rejects.toMatchObject({ statusCode: 403, code: "MODEL_PLAN_UPGRADE_REQUIRED" })
-      await expect(brain(50_001)).rejects.toMatchObject({ statusCode: 403, code: "MODEL_PLAN_UPGRADE_REQUIRED" })
+      // More than the plan's normal day (a quarter: 250,000) in one request: no later day fits it, so the plan is named.
+      await expect(brain(250_001)).rejects.toMatchObject({ statusCode: 403, code: "MODEL_PLAN_UPGRADE_REQUIRED" })
+      // Between the lower day in force (50,000) and the normal one, the plan has room: only the limits are named, and
+      // no retry-after says that tomorrow has it too.
+      for (const micro of [250_000, 50_001]) {
+        const refused = await brain(micro).then(
+          () => undefined,
+          (error: unknown) => error,
+        )
+        expect(refused).toMatchObject({ statusCode: 429, code: "MODEL_PLAN_DAILY_LIMIT", retryAfterSeconds: undefined })
+        expect(String(refused)).toContain("can start with lower limits")
+      }
       // Exactly a day's worth fits an untouched day, and here only what is already used stands in its way.
       const used = await f.admit({ requiredMicro: 1 })
       await expect(brain(50_000)).rejects.toMatchObject({ statusCode: 429, code: "MODEL_PLAN_DAILY_LIMIT" })

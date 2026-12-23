@@ -7493,3 +7493,8 @@ and the red-before/green-after regressions are in `v2-p0/codium-run-headroom.md`
   and chat answers 403 `MODEL_PLAN_UPGRADE_REQUIRED` instead of a daily limit that tomorrow would repeat.
 - **The app's routing reads Codium's roles.** Complex work goes to the plan's ceiling model; Kimi's name was what marked
   a strong model before. "gemini" no longer counts as "mini" there.
+- **Temporary limits do not name the plan.** While a new Max or Ultra plan has its starting limits (`POOL_RAMP`), or test
+  mode caps the key, a request that would fit the plan's normal day gets 429 `MODEL_PLAN_DAILY_LIMIT` with its own
+  sentence and no retry-after; the 403 above is only for one that does not fit the normal day either. `/models` measures
+  the same day from the account's key, so such a model is manual-only until the limit ends. This adds one store read to
+  `/models`, which §4.12 had limited to the snapshot and the switches.

@@ -300,6 +300,19 @@ describe("A27 qualified public catalog", () => {
     expect(invalid.plans.map((plan) => plan.multiple)).toEqual([1, 5.5, 12, 25])
   })
 
+  test("a model whose one request is more than a plan's day promises that plan no tasks", async () => {
+    const argon = CODIUM_TIER_MODELS.find((entry) => entry.id === "google/gemini-4-argon")!
+    const result = await publicCodiumTiers(codiumFakes().fetcher, { models: [argon], qualify: () => true })
+    // Every plan includes Gemini, but no request to it fits a Plus day at the fixture's allowance.
+    expect(result.models[0]!.plans).toEqual(["vector-10", "vector-50", "vector-100", "vector-200"])
+    expect(result.plans.map((plan) => plan.tasks[0] === null)).toEqual([true, false, false, false])
+    // With an allowance whose day has room, Plus has its range as the others do.
+    for (const price of FIXTURE_PRICES)
+      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) * 3)
+    const roomy = await publicCodiumTiers(codiumFakes().fetcher, { models: [argon], qualify: () => true })
+    expect(roomy.plans.every((plan) => plan.tasks[0] !== null)).toBe(true)
+  })
+
   test("a later catalog-store failure also clears otherwise readable perks", async () => {
     process.env.CODIUM_LISTED_PERKS = "remote"
     const fakes = codiumFakes()

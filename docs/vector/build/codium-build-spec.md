@@ -408,7 +408,7 @@ One helper, `codiumKey(...parts)` in `api/_lib/codium-keys.ts`, prefixes every C
 ### 4.7 Pool, holds and admission
 
 - `expectedLimit = creditsMicro + carryMicro − Σ applied debits`. Displays use `total = credits + carry`, `spent = key.usage + debits`.
-- **ADMIT** (one Lua script, one round trip, `api/_lib/model-plan-admit.ts`): purge expired members; check, in order, the account in-flight set (`MODEL_PLAN_CONCURRENCY`), the global set whose last `MODEL_PLAN_PRIORITY_RESERVE` is kept for rank ≥3 (`MODEL_PLAN_BUSY`), monthly `available − held ≥ required` (`MODEL_PLAN_EXHAUSTED`), daily `day.total + heldToday + required ≤ dailyShare × total` (`MODEL_PLAN_DAILY_LIMIT`), purpose `brain` share (`MODEL_PLAN_BRAIN_SHARE`), and run `run + runHeld + required ≤ ceiling` (`MODEL_PLAN_RUN_LIMIT`). Then it adds every member with one deadline (admission + 660 s), extending each set's TTL to the larger of current and new.
+- **ADMIT** (one Lua script, one round trip, `api/_lib/model-plan-admit.ts`): purge expired members; check, in order, the account in-flight set (`MODEL_PLAN_CONCURRENCY`), the global set whose last `MODEL_PLAN_PRIORITY_RESERVE` is kept for rank ≥3 (`MODEL_PLAN_BUSY`), monthly `available − held ≥ required` (`MODEL_PLAN_EXHAUSTED`), daily `day.total + heldToday + required ≤ dailyShare × total` (`MODEL_PLAN_DAILY_LIMIT`; when `required` alone is more than `dailyShare × total`, see the two rows of §4.10), purpose `brain` share (`MODEL_PLAN_BRAIN_SHARE`), and run `run + runHeld + required ≤ ceiling` (`MODEL_PLAN_RUN_LIMIT`). Then it adds every member with one deadline (admission + 660 s), extending each set's TTL to the larger of current and new.
 - **SETTLE:** replace the hold with the settled charge for 30 s, `HINCRBY day total` (and `brain`), `INCRBY run`. A stream that breaks off adds the hold amount to the day and run buckets (errs toward refusing).
 - **holdPool(account, usd, ttlMs, purpose)** for hosted and any non-model charge: same set; `settle(chargedUsd, ref)` writes the debit, PATCHes the limit under the lease, then marks it applied; the hold stays until applied.
 
@@ -453,7 +453,7 @@ Body `{error:{code, message, ...}}`. "Kind" is the client mapping in `packages/c
 | 401 | `MODEL_PLAN_RUN_EXPIRED` | run: commit and open a draft PR |
 | 402 | `MODEL_PLAN_REQUIRED`, `MODEL_PLAN_PAYMENT_REQUIRED {reason, action?}`, `MODEL_PLAN_EXHAUSTED` | credits: "See plans" without a plan, "Change plan" or "Update card" by reason; never retried |
 | 402 | `MODEL_PLAN_CAPACITY` | capacity |
-| 403 | `MODEL_PLAN_UPGRADE_REQUIRED {plan, planName, previewUntil?}` | upgrade: Change plan; never retried. An account without a plan gets 402 REQUIRED first |
+| 403 | `MODEL_PLAN_UPGRADE_REQUIRED {plan?, planName?, previewUntil?}` | upgrade: Change plan; never retried. An account without a plan gets 402 REQUIRED first. The daily check answers it too, without `plan` and `planName`, when one request needs more than the plan's normal day (its full month as sold, at its normal daily share) |
 | 403 | `CODIUM_PERK_REQUIRED {perk, plan}`, `MODEL_PLAN_BLOCKED` | upgrade / contact |
 | 409 | `MODEL_PLAN_EXISTS` (checkout with a subscription), `MODEL_PLAN_CHANGE_UNAVAILABLE` (old portal `flow:"change"`, or an upgrade refused) | opens the plan picker or vectordev.ai/account |
 | 409 | `HOSTED_SESSION_PAUSED` | wait while the user has control |
@@ -461,7 +461,7 @@ Body `{error:{code, message, ...}}`. "Kind" is the client mapping in `packages/c
 | 426 | `CODIUM_UPDATE_REQUIRED` | unavailable: "Update Vector to keep using Vector Codium." |
 | 429 | `RATE_LIMITED`, `MODEL_PLAN_BUSY` | retry |
 | 429 | `MODEL_PLAN_CONCURRENCY` (retry-after-ms 1500–4000 + jitter) | wait: retried up to 15 min without counting attempts |
-| 429 | `MODEL_PLAN_DAILY_LIMIT` (retry-after to 00:00 UTC) | daily: not retried |
+| 429 | `MODEL_PLAN_DAILY_LIMIT` (retry-after to 00:00 UTC; none when one request is more than the day of a plan's temporary starting limits, because the next midnight does not end those) | daily: not retried |
 | 429 | `MODEL_PLAN_RUN_LIMIT {limit: "ceiling" \| "hours" \| "at-once"}`, `MODEL_PLAN_BRAIN_SHARE` | run / skip quietly: not retried, not a credit code |
 | 503 | `MODEL_PLAN_RENEWING` (retry-after 30) | retried like busy |
 | 503 | `MODEL_PLAN_MODEL_UNAVAILABLE` | "temporarily unavailable; pick another model" |
@@ -497,7 +497,7 @@ Paused shape: `{active:true, access:false, plan:{…state:"paused"}, empty:false
 
 **The list of entries is superseded by `codium-tiers-v3-changes.md` §9 (23 Dec); these are the 30 Oct ones.** Catalog entries (holds in brackets): DeepSeek V4.1 Flash 1017 (default); Haiku 5.5; Luna 256K [0.040]; Sol High 128K/8,192 [0.442]; Kimi; Argon; Kimi Long and Argon Long (tierContext 256K/512K/768K) [0.594 / 1.106 / 1.618]; DeepSeek Long (Max 512K, Ultra 768K) [0.173 / 0.250]; Sonnet 5.5 200K/16,384 [0.730]; Sol Deep xhigh 128K/16,384 [0.532]; Kimi Fast `moonshotai/highspeed` $4/$20 [0.676]; Argon Fast `google-vertex/global/priority` $3.60/$18 [0.608]; Opus 5.5 200K/32,768 [1.821]; Sol Deepest max 256K/32,768 [1.064]. Terra, Astra and Astra Long are not catalog entries (owner, 30 Oct; `codium-tiers-v3-changes.md` §8), and the Sol entries stay staged until their OpenRouter ZDR endpoint is accepted. Long entries and fast lanes are `manualOnly`: never an Auto role, helper, default judge, swarm or routing target. Velocity has no catalog entry until it launches.
 
-`GET /api/model-plans/models` reads only the snapshot and the runtime model switches: no Stripe, no OpenRouter. New clients get `{enabled, plan, limits:{inFlight}, models:[{id, name, contextLength, maxOutputTokens, lab, weight, role?, manualOnly?, locked?:{plan, name, previewUntil?}, preview?:{until}, auto?}], judges?, review}` with the synthetic `vector/codium-auto` entry after DeepSeek. Old clients get only unlocked models in the four-field shape (Plus's set without a plan) and no Auto. Below `MODEL_PLANS_MIN_CLIENT`: `{enabled:false, models:[]}`.
+`GET /api/model-plans/models` reads only the snapshot, the account record (for the size of its day, which decides which models are `manualOnly`) and the runtime model switches: no Stripe, no OpenRouter. New clients get `{enabled, plan, limits:{inFlight}, models:[{id, name, contextLength, maxOutputTokens, lab, weight, role?, manualOnly?, locked?:{plan, name, previewUntil?}, preview?:{until}, auto?}], judges?, review}` with the synthetic `vector/codium-auto` entry after DeepSeek. Old clients get only unlocked models in the four-field shape (Plus's set without a plan) and no Auto. Below `MODEL_PLANS_MIN_CLIENT`: `{enabled:false, models:[]}`.
 
 ### 4.13 Estimate API
 

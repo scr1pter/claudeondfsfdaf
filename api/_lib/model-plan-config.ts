@@ -74,17 +74,30 @@ export function modelPlanAttempts(plan?: CodiumPlan.PlanId) {
   return plan === undefined || CodiumPlan.rank(plan) >= 3 ? 2 : 1
 }
 
+/** A month's pool in whole micro-dollars, and the share of it one UTC day may use (null: no daily limit). */
+export type PlanDay = { totalMicro: number; dailyShare: number | null }
+
+/** The most one UTC day may use, as ADMIT computes it: the whole pool without a daily limit. */
+export function planDayMicro(day: PlanDay) {
+  return Math.floor(day.totalMicro * (day.dailyShare ?? 1))
+}
+
 /**
- * Whether one request to `model` sets aside more than `plan` allows in a whole day, so that none can ever start there.
- * The plan's own allowance decides, without an account's carry. False while the allowance is not configured or the
- * model has no captured price: neither can be served.
+ * Whether one request to `model` sets aside more than a whole day allows on `plan`, so that none can start there while
+ * that day holds. `day` is an account's own, as admission counts it: what its subscription was sold, or less while
+ * temporary limits last. Without one it is the plan's normal day at today's allowance. False while that allowance is
+ * not configured or the model has no captured price: neither can be served.
  */
-export function exceedsPlanDay(model: ModelPlanModel, plan: CodiumPlan.PlanId) {
-  const share = ENTITLEMENTS[plan].dailyShare
-  const credits = modelPlans().find((item) => item.id === plan)?.credits ?? 0
+export function exceedsPlanDay(model: ModelPlanModel, plan: CodiumPlan.PlanId, day = normalPlanDay(plan)) {
   const attemptMicro = capturedReservationMicro(model)
-  if (share === null || credits <= 0 || attemptMicro === undefined) return false
-  return attemptMicro * modelPlanAttempts(plan) > Math.floor(Math.round(credits * 1_000_000) * share)
+  if (day.totalMicro <= 0 || attemptMicro === undefined) return false
+  return attemptMicro * modelPlanAttempts(plan) > planDayMicro(day)
+}
+
+/** A plan's normal day at its configured allowance, without the limits a new subscription starts with. */
+export function normalPlanDay(plan: CodiumPlan.PlanId): PlanDay {
+  const credits = modelPlans().find((item) => item.id === plan)?.credits ?? 0
+  return { totalMicro: Math.round(credits * 1_000_000), dailyShare: ENTITLEMENTS[plan].dailyShare }
 }
 
 /** The reservation in dollars, for status's read-only "empty" figure. */

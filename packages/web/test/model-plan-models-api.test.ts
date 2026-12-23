@@ -1,8 +1,11 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mintCliToken } from "../../../api/_lib/cli-token"
+import { codiumKey } from "../../../api/_lib/codium-keys"
+import { drainOutbox } from "../../../api/_lib/codium-provision"
 import { buildSnapshot } from "../../../api/_lib/codium-snapshot"
+import { readModelPlanAccount, reconcileModelPlanAccount } from "../../../api/_lib/model-plan-account"
 import type { ModelPlanCatalogOptions } from "../../../api/_lib/model-plan-catalog-policy"
 import { configuredPlanModels, type ModelPlanModel } from "../../../api/_lib/model-plan-config"
 import { CODIUM_AUTO_ID, handleModelPlanModels } from "../../../api/_lib/model-plan-models"
@@ -10,6 +13,7 @@ import { CodiumAuto } from "@vectordevai/core/codium-auto"
 import { ModelPlans } from "@vectordevai/core/model-plans"
 import type { CodiumPlan } from "../../../packages/schema/src/codium-plan"
 import type { PlanState } from "../../../packages/schema/src/codium-entitlements"
+import { codiumFakes, codiumTestEnvironment, FIXTURE_CREDITS, loadStripeFixture } from "./fixture/codium-fakes"
 
 // The catalog Vector polls about once a minute (§4.12). It reads only the store: the snapshot, the `codium` switch and
 // `models-off`, never Stripe or OpenRouter, even when the snapshot is missing. External services are local fakes; the
@@ -53,6 +57,8 @@ const STAGED_SOL = [SOL, "openai/gpt-6.1-sol:deep", "openai/gpt-6.1-sol:deepest"
 type Seed = {
   plan?: CodiumPlan.PlanId
   state?: PlanState
+  /** The pool ramp's end, for a snapshot whose key cannot be read. */
+  poolUntil?: number
   switchOff?: boolean
   modelsOff?: string[]
   revoked?: boolean
@@ -83,6 +89,7 @@ function service(seed: Seed = {}, options: ModelPlanCatalogOptions = {}) {
         periodStart: now - 3_600_000,
         periodEnd: now + 29 * 86_400_000,
         cancelAtPeriodEnd: false,
+        ...(seed.poolUntil === undefined ? {} : { poolUntil: seed.poolUntil }),
         source: "webhook",
       },
       undefined,
@@ -315,6 +322,180 @@ test("a model whose one request is more than the plan's day is chosen by name on
     service({ plan }, { qualify: everything })
     expect(find((await models()).body, ARGON)?.manualOnly).toBeUndefined()
   }
+})
+
+const DEEP = "openai/gpt-6.1-sol:deep"
+const DEEPEST = "openai/gpt-6.1-sol:deepest"
+// Only Gemini has a captured price among the advanced models, so it stands in for the strongest one on every plan. The
+// reply decides the size of a request: 2.10 for the window, and 10 for each million tokens of reply.
+const strongest = (maxOutputTokens: number) =>
+  [ARGON, DEEP, DEEPEST].map((id) => ({
+    ...configuredPlanModels().find((model) => model.id === ARGON)!,
+    id,
+    minPlan: id === DEEPEST ? ("vector-200" as const) : id === DEEP ? ("vector-100" as const) : ("vector-10" as const),
+    ...(id === ARGON ? {} : { upstream: ARGON }),
+    contextLength: Math.max(262_144, maxOutputTokens),
+    maxOutputTokens,
+  }))
+const large = (maxOutputTokens: number) => ({
+  models: [...configuredPlanModels().filter((model) => model.id !== ARGON), ...strongest(maxOutputTokens)],
+  qualify: everything,
+})
+
+test("without the account's key to read, the snapshot's own ramp counts, and passes with its date", async () => {
+  // One request sets aside 12.20, over a day of the first 72 hours (30% of 96, then 40%: 11.52) and not of the rest.
+  const options = large(400_000)
+  service({ plan: "vector-100", poolUntil: Date.now() + 60_000 }, options)
+  expect(find((await models()).body, DEEP)).toMatchObject({ manualOnly: true })
+  service({ plan: "vector-100", poolUntil: Date.now() - 60_000 }, options)
+  expect(find((await models()).body, DEEP)).toMatchObject({ role: "ceiling" })
+})
+
+// The listing against accounts that reconcile made from Stripe's own records, with the fakes of fixture/codium-fakes.ts.
+describe("the day an account has now", () => {
+  let restore = () => {}
+  beforeEach(() => {
+    restore = codiumTestEnvironment({
+      VECTOR_CLI_TOKEN_SECRET: environment.VECTOR_CLI_TOKEN_SECRET,
+      STRIPE_MODEL_PLAN_WEBHOOK_SECRET: environment.STRIPE_MODEL_PLAN_WEBHOOK_SECRET,
+      STRIPE_MODEL_PLAN_PORTAL_CONFIG_ID: environment.STRIPE_MODEL_PLAN_PORTAL_CONFIG_ID,
+    })
+  })
+  afterEach(() => {
+    restore()
+    setSystemTime()
+  })
+
+  /** An account whose current month on `price` was paid with this 3-D Secure outcome, and sold with these credits. */
+  async function paid(price: 10 | 100 | 200, secure: string, credits: string = FIXTURE_CREDITS[price]) {
+    const fixture = loadStripeFixture("active-paid")
+    const month = (start: number, end: number, name: string) => {
+      const [subscription, invoice, charge] = [
+        structuredClone(fixture.objects.subscriptions![0]!),
+        structuredClone(fixture.objects.invoices![0]!),
+        structuredClone(fixture.objects.charges![0]!),
+      ]
+      const line = {
+        id: `price_codium${price}`,
+        active: true,
+        currency: "usd",
+        unit_amount: price * 100,
+        recurring: { interval: "month", interval_count: 1 },
+      }
+      Object.assign(subscription, {
+        current_period_start: start,
+        current_period_end: end,
+        latest_invoice: `in_${name}`,
+        metadata: {
+          vector_account_id: fixture.accountId,
+          vector_plan: `vector-${price}`,
+          vector_model_credits_usd: credits,
+        },
+        items: { data: [{ id: "si_active", price: line, quantity: 1 }] },
+      })
+      Object.assign(invoice, {
+        id: `in_${name}`,
+        charge: `ch_${name}`,
+        amount_paid: price * 100,
+        amount_due: price * 100,
+        lines: { data: [{ price: line, proration: false, period: { start, end } }] },
+        status_transitions: { paid_at: start },
+      })
+      Object.assign(charge, {
+        id: `ch_${name}`,
+        invoice: `in_${name}`,
+        amount: price * 100,
+        payment_method_details: { card: { fingerprint: "card_fixture", three_d_secure: { result: secure } } },
+      })
+      fakes.stripe.load({ subscriptions: [subscription], invoices: [invoice], charges: [charge] })
+    }
+    const fakes = codiumFakes({ now: fixture.now * 1000 })
+    fakes.stripe.load(fixture.objects)
+    const start = fixture.now - 60
+    const end = start + 30 * 86_400
+    const id = fixture.accountId
+    const at = (now: number) => {
+      fakes.clock.now = now
+      setSystemTime(new Date(now))
+    }
+    at(fixture.now * 1000)
+    month(start, end, "active")
+    fakes.store.set(codiumKey("account", id), JSON.stringify(fixture.account))
+    await reconcileModelPlanAccount(id, fakes.fetcher, fakes.clock.now)
+    current.fetcher = fakes.fetcher
+    return {
+      id,
+      fakes,
+      at,
+      end,
+      renew: async () => {
+        month(end, end + 30 * 86_400, "renewed")
+        at(end * 1000 + 60_000)
+        await reconcileModelPlanAccount(id, fakes.fetcher, fakes.clock.now)
+      },
+      list: async () => {
+        const before = fakes.stripe.calls.length + fakes.openRouter.calls.length
+        const token = mintCliToken({ id, email: user.email }, Date.now(), "desktop").token
+        const { status, body } = await models(token)
+        expect(status).toBe(200)
+        // The month's size is read from the store only.
+        expect(fakes.stripe.calls.length + fakes.openRouter.calls.length).toBe(before)
+        return body
+      },
+    }
+  }
+
+  test("Max without 3-D Secure: the strongest model is chosen by name only until the pool ramp ends", async () => {
+    // One request sets aside 6.82: more than a day of the first 72 hours (30% of 48, then 40%: 5.76), and well within the
+    // normal 19.20.
+    current.options = large(131_072)
+    const max = await paid(100, "attempt_acknowledged")
+    const ramped = await max.list()
+    expect(find(ramped, DEEP)).toMatchObject({ manualOnly: true })
+    expect(find(ramped, DEEP)?.locked).toBeUndefined()
+    expect(ramped.models.filter((model: Entry) => model.role === "ceiling")).toEqual([])
+    expect(find(ramped, "vector/codium-auto")?.auto?.ceiling).toBe(DEEPSEEK)
+    expect(ramped.review.confirm).toBeUndefined()
+    // It ends by itself: the job queued for that moment raises the key, with nothing for the person to do.
+    max.at((await readModelPlanAccount(max.id, max.fakes.fetcher))!.poolRamp!.until)
+    await drainOutbox({ now: max.fakes.clock.now, fetcher: max.fakes.fetcher })
+    const full = await max.list()
+    expect(find(full, DEEP)).toMatchObject({ role: "ceiling" })
+    expect(find(full, DEEP)?.manualOnly).toBeUndefined()
+    expect(find(full, "vector/codium-auto")?.auto?.ceiling).toBe(DEEP)
+    expect(full.review.confirm).toBe(DEEP)
+    // A payment that was authenticated never had those limits.
+    expect(find(await (await paid(100, "authenticated")).list(), DEEP)).toMatchObject({ role: "ceiling" })
+  })
+
+  test("Ultra's first period: a request over the lower daily share stays out until the next period", async () => {
+    // Smaller allowances than the fixtures': 37.50 on Ultra. One request sets aside 9.44, over a day of the first 72
+    // hours (4.50) and under one of the rest of that period (15); 17.30 is over both. A normal Ultra has no daily limit.
+    for (const price of [10, 50, 100, 200] as const)
+      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) * 0.375)
+    const wide = large(655_360)
+    const ultra = await paid(200, "attempt_acknowledged", "37.5")
+    const ceiling = async (options: ModelPlanCatalogOptions) => {
+      current.options = options
+      return find(await ultra.list(), DEEPEST)
+    }
+    expect(await ceiling(large(262_144))).toMatchObject({ manualOnly: true })
+    ultra.at((await readModelPlanAccount(ultra.id, ultra.fakes.fetcher))!.poolRamp!.until)
+    await drainOutbox({ now: ultra.fakes.clock.now, fetcher: ultra.fakes.fetcher })
+    expect(await ceiling(large(262_144))).toMatchObject({ role: "ceiling" })
+    expect(await ceiling(wide)).toMatchObject({ manualOnly: true })
+    expect((await ceiling(wide))?.role).toBeUndefined()
+    await ultra.renew()
+    expect(await ceiling(wide)).toMatchObject({ role: "ceiling" })
+    expect((await ceiling(wide))?.manualOnly).toBeUndefined()
+  })
+
+  test("the credits a subscription was sold decide, not today's allowance", async () => {
+    // Gemini's one request sets aside 2.18. Today's Plus has 4, or 1 a day; this one was sold with 10, or 2.50 a day.
+    current.options = { qualify: everything }
+    expect(find(await (await paid(10, "authenticated", "10")).list(), ARGON)?.manualOnly).toBeUndefined()
+    expect(find(await (await paid(10, "authenticated")).list(), ARGON)).toMatchObject({ manualOnly: true })
+  })
 })
 
 test("a preview opens a model to Ultra only, and says so on every other plan", async () => {

@@ -229,6 +229,25 @@ describe("Codium pricing", () => {
     ).toBe(true)
   })
 
+  test("a plan with no task estimate for a model it includes shows a dash that does not say Not included", () => {
+    const row = (config: ModelPlanConfig) => {
+      const html = render(config)
+      const tasks = html.slice(html.indexOf("<div>Typical tasks a month</div>"), html.indexOf("<div>Limits</div>"))
+      return [...tasks.matchAll(/<tr[\s\S]*?<\/tr>/g)]
+        .map((match) => text(match[0]))
+        .find((line) => line.includes("Basic"))
+    }
+    const tasks = (first: null | readonly [number, number]) => ({
+      ...full,
+      plans: full.plans.map((plan, index) => (index ? plan : { ...plan, tasks: [first, plan.tasks![1]!] })),
+    })
+    expect(row(tasks([10, 100]))).not.toContain("—")
+    expect(row(tasks(null))).toContain("— No estimate")
+    expect(row(tasks(null))).not.toContain("Not included")
+    // The model itself stays in the plan's list.
+    expect(codiumPricing(tasks(null)).monthly[0]!.models.map((model) => model.id)).toContain("lab/basic")
+  })
+
   test("old top-up links and old pack configurations still show only monthly plans", () => {
     const legacy = { ...full, topups: [{ id: "old-pack", name: "Old pack", price: 20, available: true }] }
     const html = render(legacy)

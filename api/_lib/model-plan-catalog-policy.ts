@@ -3,9 +3,11 @@ import { CODIUM_MODELS, CODIUM_TIER_MODELS } from "./codium-catalog.js"
 import {
   configuredPlanModels,
   effectiveModel,
+  exceedsPlanDay,
   modelAccess,
   type modelPlanReservation,
   type ModelPlanModel,
+  type PlanDay,
 } from "./model-plan-config.js"
 import type { requireModelPlanCaller } from "./model-plan-caller.js"
 import { CAPTURED_RESERVATIONS, RESERVATION_CAPTURE, ROUTE_ACCEPTANCES } from "./codium-reservations.js"
@@ -39,19 +41,23 @@ export async function servedPlanModels(options: ModelPlanCatalogOptions, fetcher
 /**
  * How a served model appears on `plan`: whether the plan may use it, the plan its lock names (Ultra while a preview
  * runs, as chat's 403 says), the routing variant that plan would get (a locked model at its lock plan), and whether that
- * variant is itself qualified, which chat checks again before reserving anything.
+ * variant is itself qualified, which chat checks again before reserving anything. `manualOnly` says that Vector never
+ * picks it there by itself: the catalog says so, or its one request is more than the day (`day` for an account, else the
+ * plan's normal one) and would be refused every time.
  */
 export function planView(
   model: ModelPlanModel,
   plan: CodiumPlan.PlanId,
   qualify: (model: ModelPlanModel) => boolean = verifiedGatewayModel,
   now = Date.now(),
+  day?: PlanDay,
 ) {
   const access = modelAccess(model, plan, now)
   const preview = model.previewUntil !== undefined && now < model.previewUntil ? model.previewUntil : undefined
   const lock: CodiumPlan.PlanId = preview !== undefined ? "vector-200" : (model.minPlan ?? "vector-10")
   const effective = effectiveModel(model, access ? plan : lock)
-  return { access, lock, preview, effective, served: qualify(effective) }
+  const manualOnly = model.manualOnly === true || (access && exceedsPlanDay(effective, plan, day))
+  return { access, lock, preview, effective, manualOnly, served: qualify(effective) }
 }
 
 /** Apply approved access tiers to the verified active catalog without activating the staged routes or larger windows. */

@@ -1709,8 +1709,11 @@ describe("A17 admission and chat", () => {
     ...extra,
   })
   // The account is paid and reconciled (its snapshot and key exist), and nothing it took to get there is counted.
-  async function subscribed(price: 10 | 50 | 100 | 200 = 10) {
-    state.subscriptions = [subscription(undefined, undefined, price)]
+  async function subscribed(price: 10 | 50 | 100 | 200 = 10, secure = "authenticated", credits?: string) {
+    const current = subscription(undefined, undefined, price)
+    current.latest_invoice.charge.payment_method_details.card.three_d_secure.result = secure
+    if (credits) Object.assign(current.metadata, { vector_plan: `vector-${price}`, vector_model_credits_usd: credits })
+    state.subscriptions = [current]
     await redis(["SET", accountKey, JSON.stringify({ customer: "cus_fixture" })])
     await reconcileModelPlanAccount(user.id, fetcher)
     calls.length = 0
@@ -2179,6 +2182,48 @@ describe("A17 admission and chat", () => {
     )
     privateFree(payload)
     expect(chats()).toHaveLength(0)
+  })
+
+  // Max, 60 of allowance: 24 a day normally, 7.20 while 30% of it is there. Ultra, 125: no daily limit normally, 15 a day
+  // in a first period that was not authenticated. Plus, 5: 1.25 a day, 0.125 under the test cap. Max and Ultra reserve two
+  // attempts.
+  test.each([
+    ["a new Max plan paid without 3-D Secure", 100, "attempt_acknowledged", "200", 610],
+    ["Ultra's first period without 3-D Secure", 200, "attempt_acknowledged", "200", 1220],
+    ["the test-mode cap", 10, "authenticated", "0.5", 24],
+  ] as const)("%s names its starting limits, never the plan or tomorrow", async (_name, price, secure, cap, input) => {
+    process.env.CODIUM_TEST_CREDIT_CAP_USD = cap
+    await subscribed(price, secure)
+    state.gatewayModels = [priced("fixture/large", input)]
+    const body = { model: "fixture/large", messages: [{ role: "user", content: "fixture" }] }
+    const refused = await chat(body)
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get("retry-after")).toBeNull()
+    const text = await refused.text()
+    const message =
+      "A new Codium plan can start with lower limits, and one request to this model does not fit yours yet. Choose another model for now."
+    expect(JSON.parse(text)).toEqual({ error: { code: "MODEL_PLAN_DAILY_LIMIT", message } })
+    privateFree(JSON.parse(text))
+    // The clients show the sentence as it is, with no step after it, and do not send the request again.
+    expect(ModelPlans.gatewayFailure(429, text)).toMatchObject({ kind: "daily", message, retry: false })
+    expect(chats()).toHaveLength(0)
+    // The plan itself has room: the same request on the same plan runs once the limits are the normal ones.
+    process.env.CODIUM_TEST_CREDIT_CAP_USD = "200"
+    await redis(["FLUSHDB"])
+    keys.clear()
+    await subscribed(price)
+    expect((await chat(body)).status).toBe(200)
+  })
+
+  test("the day is measured on the month a subscription was sold, not on today's allowance", async () => {
+    // Plus was sold with 8, so 2 a day; the plan's allowance is 5 today, or 1.25 a day.
+    await subscribed(10, "authenticated", "8")
+    state.gatewayModels = [priced("fixture/within", 220), priced("fixture/beyond", 260)]
+    const ask = (id: string) => chat({ model: id, messages: [{ role: "user", content: "fixture" }] })
+    const refused = await ask("fixture/beyond")
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ error: { code: "MODEL_PLAN_UPGRADE_REQUIRED" } })
+    expect((await ask("fixture/within")).status).toBe(200)
   })
 
   test("status's today counts what ADMIT counts: a live pool hold that leaves no room is reached, one micro less is not", async () => {
