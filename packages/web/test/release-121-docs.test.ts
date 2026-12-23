@@ -39,7 +39,7 @@ test("each change waiting for that release starts with its label", () => {
 
 test("the pages keep what holds up to the version the download page offers", () => {
   expect(local).toContain(
-    "Up to desktop 1.99.112, only Web access None puts the agent's shell commands in Vector's sandbox",
+    "Up to desktop 1.99.112, Vector Local puts the agent's shell commands in Vector's sandbox only with Web access None",
   )
   expect(local).toContain("MCP servers and language servers run outside it, and Windows has no such block.")
   expect(local).toContain("Up to desktop 1.99.112, Vector does not read this setting.")
