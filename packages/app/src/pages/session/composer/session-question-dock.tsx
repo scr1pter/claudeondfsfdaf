@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, onCleanup, onMount, type Component } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useMutation } from "@tanstack/solid-query"
 import { Button } from "@vectordevai/ui/button"
@@ -67,6 +67,8 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
   const serverSDK = useServerSDK()
   const language = useLanguage()
   const signature = useSignature()
+  // The question a screen reader hears, when the focus stays where it was.
+  const [heard, setHeard] = createSignal("")
   const cacheKey = ScopedKey.from(serverSDK().scope, props.request.id)
 
   const questions = createMemo(() => props.request.questions)
@@ -164,7 +166,8 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
   }
 
   // A question that arrives takes the place of the message box, and its focus. In the Signature shell it never takes the
-  // focus from a control outside it that the person is using (the Tasks button after Escape, a menu, the terminal).
+  // focus from a control outside it that the person is using (the Tasks button after Escape, a menu, the terminal); a
+  // screen reader hears the question instead. The transcript itself is no such control: only reading happens there.
   const focus = (i: number, arriving = false) => {
     const next = clamp(i)
     setStore("focus", next)
@@ -173,8 +176,12 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     focusFrame = requestAnimationFrame(() => {
       focusFrame = undefined
       const active = document.activeElement
-      const used = active !== document.body && !active?.closest('[data-component="session-prompt-dock"]')
-      if (arriving && active && used) return
+      const free =
+        !active ||
+        active === document.body ||
+        active.closest('[data-component="session-prompt-dock"]') ||
+        active.matches("[data-vector-session-conversation] .scroll-view__viewport")
+      if (arriving && !free) return setHeard(question()?.question ?? "")
       const el = next === options().length ? customRef : optsRef[next]
       el?.focus()
     })
@@ -465,6 +472,11 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
         onKeyDown={nav}
         header={
           <>
+            <Show when={signature()}>
+              <span class="sr-only" role="status">
+                {heard()}
+              </span>
+            </Show>
             <div data-slot="question-header-title">{summary()}</div>
             <div data-slot="question-header-actions">
               <Show when={total() > 1}>

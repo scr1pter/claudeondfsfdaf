@@ -2,7 +2,7 @@
 // expanded keep one element; Hands, a cloud computer and a subagent's question are acted on from their cards; Escape
 // closes and hands focus back. With the flag off, today's pane shows untouched.
 // Run: bunx playwright test e2e/signature/tasks.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
 import { calls } from "../utils/fake-computer"
@@ -108,24 +108,82 @@ test("flag on: Escape closes the pane and gives focus back to its button", async
   await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
 })
 
-for (const used of [true, false])
-  test(`flag on: a question that arrives late ${used ? "leaves the focus on the control in use" : "takes the focus nothing else has"}`, async ({
+// Who has the focus when a question arrives, and whether the question takes it.
+const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<Locator> }[] = [
+  {
+    from: "the Tasks button after Escape",
+    takes: false,
+    focus: async (page) => {
+      await page.locator("#vector-bg-tasks").getByRole("button", { name: "Close background tasks" }).focus()
+      await page.keyboard.press("Escape")
+      return page.locator('[data-vxs-tool="tasks"]')
+    },
+  },
+  {
+    from: "the Tasks pane",
+    takes: false,
+    focus: async (page) => {
+      const button = page.locator("#vector-bg-tasks").getByRole("button", { name: "Expand panel" })
+      await button.focus()
+      return button
+    },
+  },
+  {
+    from: "a sidebar row",
+    takes: false,
+    focus: async (page) => {
+      const row = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Search" })
+      await row.focus()
+      return row
+    },
+  },
+  {
+    from: "an open menu",
+    takes: false,
+    focus: async (page) => {
+      await page.getByRole("button", { name: "More options" }).focus()
+      await page.keyboard.press("Enter")
+      return page.getByRole("menuitem").first()
+    },
+  },
+  {
+    from: "the message box",
+    takes: true,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
+      await page.keyboard.type("Half a sen")
+      return box
+    },
+  },
+  {
+    from: "the transcript",
+    takes: true,
+    focus: async (page) => {
+      const transcript = page.locator("[data-vector-session-conversation] .scroll-view__viewport").first()
+      await transcript.focus()
+      return transcript
+    },
+  },
+]
+
+for (const { from, takes, focus } of arrivals)
+  test(`flag on: a question that arrives ${takes ? "takes the focus from" : "is announced and leaves the focus on"} ${from}`, async ({
     page,
   }) => {
     const late = Promise.withResolvers<void>()
-    const pane = await open(page, { questions: late.promise })
-    const launcher = page.locator('[data-vxs-tool="tasks"]')
-    await pane.getByRole("button", { name: "Close background tasks" }).focus()
-    await page.keyboard.press("Escape")
-    await expect(launcher).toBeFocused()
-    if (!used) await launcher.evaluate((node) => (node as HTMLElement).blur())
+    await open(page, { questions: late.promise })
+    const place = await focus(page)
+    await expect(place).toBeFocused()
     late.resolve()
     const option = page.locator('[data-slot="question-option"]').first()
     await expect(option).toBeVisible()
-    if (!used) return expect(option).toBeFocused()
-    // Two frames: the card's own focus would have come by then.
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-    await expect(launcher).toBeFocused()
+    if (takes) return expect(option).toBeFocused()
+    // It is said once the card has looked at the focus, so nothing takes it later.
+    await expect(page.locator('[data-component="session-prompt-dock"] [role="status"].sr-only')).toContainText(
+      "Should the list include",
+    )
+    await expect(place).toBeFocused()
   })
 
 test("flag on: a plain question is answered on the card", async ({ page }) => {

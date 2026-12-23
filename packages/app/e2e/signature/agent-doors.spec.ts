@@ -43,7 +43,9 @@ async function open(
       const refresh = api.refresh
       const changed = (record: { id: string }) => ({
         ...record,
-        ...(options.workspaces === "merged" ? { mergeState: "merged", status: "complete" } : {}),
+        ...(options.workspaces === "merged" || (window as unknown as { merged?: boolean }).merged
+          ? { mergeState: "merged", status: "complete" }
+          : {}),
         ...(record.id === "ws_swarm2" && options.agent ? { agentSessionId: options.agentID } : {}),
         ...(record.id === "ws_swarm2" && options.external ? { runtime: options.runtime } : {}),
       })
@@ -224,5 +226,26 @@ test("a merged agent's session opens to be read, without Review & merge", async 
   await page.getByRole("button", { name: "More options" }).click()
   await expect(page.getByRole("menuitem", { name: "Share publicly…" })).toBeVisible()
   await expect(page.getByRole("menuitem", { name: "Review & merge…" })).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(AGENT_ID))
+})
+
+test("merging an open agent leads back to its task; opened again later it can be read", async ({ page }) => {
+  await open(page, { agent: true })
+  await page.getByRole("button", { name: "More options" }).click()
+  await expect(page.getByRole("menuitem", { name: "Review & merge…" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  const own = page.url()
+  // Merged meanwhile, as the next poll finds it.
+  await page.evaluate(() => void ((window as unknown as { merged?: boolean }).merged = true))
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  // The same window, as from a row in the sidebar.
+  await page.evaluate((href) => {
+    history.pushState(null, "", href)
+    dispatchEvent(new PopStateEvent("popstate"))
+  }, own)
+  await expect(page).toHaveURL(new RegExp(AGENT_ID))
+  const lists = () => page.evaluate(() => (window as unknown as { listed?: number }).listed ?? 0)
+  const before = await lists()
+  await expect.poll(lists).toBeGreaterThan(before)
   await expect(page).toHaveURL(new RegExp(AGENT_ID))
 })

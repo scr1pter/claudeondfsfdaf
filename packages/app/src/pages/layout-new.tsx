@@ -1413,13 +1413,17 @@ export default function NewLayout(props: ParentProps) {
   let openAgentWorkspace = ""
   createEffect(() => {
     const record = activeAgentWorkspace()
-    if (!record) return
+    if (!record) {
+      openAgentWorkspace = ""
+      return
+    }
     if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) {
       openAgentWorkspace = record.id
       return
     }
     // Opened from the sidebar or Search after its work was merged, its conversation is there to read.
     if (routeAgentScope() && openAgentWorkspace !== record.id) return
+    openAgentWorkspace = ""
     // Over a place the sheet closes and the place stays.
     if (onPlace()) return surfaces.review.hide()
     void openMainAgent()
