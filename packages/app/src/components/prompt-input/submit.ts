@@ -44,6 +44,9 @@ import { NO_VISION } from "@/features/local/local-model"
 import { cachedSpendPolicy, promptRunBudget } from "@/features/economics/spend-limits-api"
 import { AGENT as RESEARCH, requireResearch, sizeOf, type Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
+import type { SessionPlan } from "@vectordevai/schema/session-plan"
+import { useSignature } from "@/signature/flag"
+import { planTarget, providePlanComposer, withPlan, type PlanMessage } from "./plan-send"
 import { requireLocalEngine } from "@/features/local/engine-compatibility"
 import { BrainSchema } from "@vectordevai/core/brain/schema"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -124,6 +127,8 @@ export type FollowupDraft = {
   pasted?: [number, number][]
   // Shell-mode input queued while Vector worked: it runs as a shell command when sent, never as a prompt.
   shell?: true
+  // What this message does to the session's plan (the Signature shell's Plan pane).
+  plan?: SessionPlan.Op
   // Set when the draft is queued, always mid-session: it goes out without the desktop's repository file map, even when
   // the page that sends it has not loaded the session's replies (5.I.1).
   replied?: true
@@ -175,6 +180,8 @@ type FollowupSendInput = {
 
 const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 
+const runsPlan = (op: SessionPlan.Op | undefined) => op?.op === "approve" || op?.op === "continue"
+
 /** A slash command the engine knows, as sendFollowupDraft and the composer send it: `/name` followed by its arguments. */
 export function isCommand(text: string, commands: readonly { name: string }[]) {
   const head = text.split(" ")[0]
@@ -207,6 +214,8 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
   const images = draftImages(input.draft.prompt)
   const messages = input.sync.data.message?.[input.draft.sessionID] ?? []
   const difficulty =
+    // "Approve and run" and "Continue the plan" start real work, however short they are.
+    (runsPlan(input.draft.plan) ? ("standard" as const) : undefined) ??
     // A cached composer hint can predate computer-aware sizing. The structured draft is authoritative at dispatch.
     (ComputerSendGate.marked(input.draft.prompt) ? undefined : input.draft.difficulty) ??
     classifyTaskDifficulty(text, {
@@ -315,6 +324,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
         model: `${input.draft.model.providerID}/${input.draft.model.modelID}`,
         variant: input.draft.variant,
         executionMode: input.draft.executionMode,
+        ...(input.draft.plan?.op === "request" ? { plan: true } : {}),
         ...(budget ? { budget } : {}),
         ...(judge ? { judge } : {}),
         ...(secondOpinion ? { secondOpinion } : {}),
@@ -336,18 +346,21 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   const messageID = input.messageID ?? Identifier.ascending("message")
   const baseParts = withPasted(
-    withResearchOptions(
-      buildRequestParts({
-        prompt: input.draft.prompt,
-        context: input.draft.context,
-        images,
-        text,
-        sessionID: input.draft.sessionID,
-        messageID,
-        sessionDirectory: input.draft.sessionDirectory,
-        syntheticSlots: SYNTHETIC_SLOTS,
-      }),
-      agent === RESEARCH ? input.draft.research : undefined,
+    withPlan(
+      withResearchOptions(
+        buildRequestParts({
+          prompt: input.draft.prompt,
+          context: input.draft.context,
+          images,
+          text,
+          sessionID: input.draft.sessionID,
+          messageID,
+          sessionDirectory: input.draft.sessionDirectory,
+          syntheticSlots: SYNTHETIC_SLOTS,
+        }),
+        agent === RESEARCH ? input.draft.research : undefined,
+      ),
+      input.draft.plan,
     ),
     input.draft.pasted,
   )
@@ -783,6 +796,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
   const planMode = usePlanMode()
+  const signature = useSignature()
   const platform = usePlatform()
   const pendingKey = (sessionID: string) => ScopedKey.from(sdk().scope, sessionID)
   // The newest computer-marked submit's check, which runs before anything is cleared. Another Enter on the same draft
@@ -904,6 +918,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         commentID: item.commentID,
         commentOrigin: item.commentOrigin,
         preview: item.preview,
+        plan: item.plan,
       })
     }
   }
@@ -936,10 +951,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   /** `alternate`: Alt+Enter, which flips Steer and Queue for this one message. */
   const handleSubmit = async (event: Event, options?: { alternate?: boolean }) => {
+    await submit(event, options)
+  }
+
+  /** `prepared`: the Plan pane's own message, sent in place of what the editor holds. Resolves true once it is sent. */
+  const submit = async (event: Event, options?: { alternate?: boolean; prepared?: PlanMessage }) => {
     event.preventDefault()
     const alternate = options?.alternate === true
+    const prepared = options?.prepared
 
-    const target = prompt.capture()
+    const target = prepared ? planTarget(prepared) : prompt.capture()
     const submission = createPromptSubmissionState({
       target,
       prompt: target.current(),
@@ -948,10 +969,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const currentPrompt = submission.prompt
     const context = submission.context
     const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
-    const images = input.imageAttachments().slice()
+    const images = prepared ? [] : input.imageAttachments().slice()
     const isPlanMode = planMode.enabled()
-    const mode = isPlanMode ? "normal" : input.mode()
-    const requestedExecutionMode = input.executionMode?.() ?? "normal"
+    const mode = isPlanMode || prepared ? "normal" : input.mode()
+    const chosenExecutionMode = input.executionMode?.() ?? "normal"
+    // An approved plan is built, whichever lane the composer's next message would take.
+    const requestedExecutionMode = prepared && chosenExecutionMode !== "fast" ? "normal" : chosenExecutionMode
     const executionMode = requestedExecutionMode === "fast" ? "fast" : "normal"
 
     if (text.trim().length === 0 && images.length === 0 && input.commentCount() === 0) {
@@ -1068,7 +1091,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // after a plan from Plan mode carries the plan out.
     const messages = params.id ? (sync().data.message?.[params.id] ?? []) : []
     const difficulty =
-      mode === "normal" && !text.trim().startsWith("/")
+      mode === "normal" && !prepared && !text.trim().startsWith("/")
         ? classifyTaskDifficulty(text, {
             open: workOpen(messages, (id) => sync().data.part?.[id]),
             plan: planPending(messages),
@@ -1170,8 +1193,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     )
       return
 
-    input.addToHistory(currentPrompt, mode)
-    input.resetHistoryNavigation()
+    if (!prepared) {
+      input.addToHistory(currentPrompt, mode)
+      input.resetHistoryNavigation()
+    }
 
     const projectDirectory = destination.directory
 
@@ -1286,6 +1311,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
     }
     const pasted = takePastes(target, text)
+    const plan =
+      prepared?.op ?? (signature() && isPlanMode && agent === "plan" ? { op: "request" as const } : undefined)
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
@@ -1303,10 +1330,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(requestedExecutionMode === "quick" && agent === "quick" ? { size: "chat" as const } : {}),
       ...(researchSize ? { size: researchSize } : {}),
       ...(researchScope ? { research: { scope: researchScope } } : {}),
+      ...(plan ? { plan } : {}),
     }
 
     const clearInput = () => {
       submission.clear()
+      if (prepared) return
       input.setMode("normal")
       input.setPopover(null)
     }
@@ -1316,6 +1345,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!restored) return false
       restored.target.set(restored.prompt, input.promptLength(restored.prompt))
       restorePastes(restored.target, text)
+      if (prepared) return true
       if (!submission.current(prompt.capture())) return true
       input.setMode(mode)
       input.setPopover(null)
@@ -1341,7 +1371,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
       clearContext(submission.target())
       clearInput()
-      return
+      return true
     }
     // A failed steer leaves the run it was joining as it was: still busy, never shown as idle.
     const steering = busy && !isNewSession
@@ -1397,6 +1427,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             model: `${model.providerID}/${model.modelID}`,
             variant,
             executionMode,
+            ...(plan ? { plan: true } : {}),
             ...(judge ? { judge } : {}),
             ...(secondOpinion ? { secondOpinion } : {}),
             ...(codeReview ? { codeReview } : {}),
@@ -1491,7 +1522,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
-    void sendFollowupDraft({
+    const sending = sendFollowupDraft({
       client,
       sync: sync(),
       serverSync: serverSync(),
@@ -1504,7 +1535,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       (sent) => {
         // A steer joins the run at its next step boundary, which a foreground subagent holds until it finishes its own
         // step (5.I.1).
-        if (!sent || !hold) return
+        if (!sent || !hold) return sent
         const promote = hold.promote
         showToast({
           title: language.t("prompt.toast.steerWaits.title"),
@@ -1512,6 +1543,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             ? { actions: [{ label: language.t("prompt.toast.steerWaits.background"), onClick: () => void promote() }] }
             : {}),
         })
+        return sent
       },
       (err) => {
         pending.delete(pendingKey(session.id))
@@ -1527,9 +1559,23 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           })
         removeOptimisticMessage()
         if (restoreInput()) restoreCommentItems(submission.target(), commentItems)
+        return false
       },
     )
+    // The composer is ready for the next message at once; only the Plan pane waits for this one to go out.
+    return { sending }
   }
+
+  const outcome = async (event: Event, options?: { prepared?: PlanMessage }) => {
+    const result = await submit(event, options)
+    return typeof result === "object" ? result.sending : result === true
+  }
+  providePlanComposer({
+    sessionID: () => params.id,
+    send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
+    submit: () => outcome(new Event("submit", { cancelable: true })),
+    focus: () => input.editor()?.focus({ preventScroll: true }),
+  })
 
   return {
     abort,
