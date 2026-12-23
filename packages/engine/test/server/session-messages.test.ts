@@ -145,6 +145,11 @@ function request(path: string) {
 }
 
 /** The answer's status and what it says. */
+const remove = Effect.fnUntraced(function* (path: string) {
+  const response = yield* requestInDirectory(path, (yield* TestInstance).directory, { method: "DELETE" })
+  return { status: response.status, text: yield* response.text }
+})
+
 const post = Effect.fnUntraced(function* (path: string, body: unknown) {
   const test = yield* TestInstance
   const response = yield* requestInDirectory(path, test.directory, {
@@ -405,6 +410,12 @@ describe("session messages endpoint", () => {
             status: 400,
             text: expect.stringContaining("Undo does not cover"),
           })
+        const shown = yield* json<SessionV1.WithParts[]>(yield* request(`${url}/message`))
+        for (const path of [`message/${ids.answer}`, `message/${ids.answer}/part/${shown[1]?.parts[0]?.id}`])
+          expect(yield* remove(`${url}/${path}`)).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("cannot be deleted from a chat"),
+          })
 
         expect(yield* sessions.messages({ sessionID: session.id })).toEqual([])
         expect((yield* sessions.get(session.id)).revert).toBeUndefined()
@@ -434,6 +445,7 @@ describe("session messages endpoint", () => {
         expect((yield* post(`${url}/fork`, { messageID: last })).status).toBe(400)
         expect((yield* post(`${url}/revert`, { messageID: first })).status).toBe(400)
         expect((yield* post(`${url}/revert`, { messageID: last })).status).toBe(200)
+        expect((yield* remove(`${url}/message/${first}`)).status).toBe(200)
       }),
     ),
     { git: true },

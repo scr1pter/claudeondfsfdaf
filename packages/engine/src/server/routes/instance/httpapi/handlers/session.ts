@@ -79,6 +79,8 @@ const V2_FORK =
   "This part of the chat holds a launched agent's or an automation's work, which cannot be copied to a new chat. Start a new chat instead."
 const V2_UNDO =
   "Undo does not cover a launched agent's or an automation's work, so nothing was changed. Discard the agent's changes, or undo them with Git."
+const V2_DELETE =
+  "A launched agent's or an automation's work cannot be deleted from a chat, so nothing was changed. Delete the whole chat instead."
 
 const tryParseJson = (text: string) =>
   Effect.try({
@@ -741,10 +743,18 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return true
     })
 
+    const requireDeletable = Effect.fn("SessionHttpApi.requireDeletable")(function* (input: {
+      sessionID: SessionID
+      messageID: MessageID
+    }) {
+      const kept = yield* V2Transcript.ids(yield* requireSession(input.sessionID))
+      if (kept.includes(input.messageID)) return yield* new InvalidRequestError({ message: V2_DELETE })
+    })
+
     const deleteMessage = Effect.fn("SessionHttpApi.deleteMessage")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      yield* requireDeletable(ctx.params)
       yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
       yield* session.removeMessage(ctx.params)
       return true
@@ -753,7 +763,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const deletePart = Effect.fn("SessionHttpApi.deletePart")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID; partID: PartID }
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      yield* requireDeletable(ctx.params)
       // A run writes its parts whole again as it goes, so one removed meanwhile would come back or lose its result.
       yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
       yield* session.removePart(ctx.params)
