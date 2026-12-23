@@ -10,9 +10,9 @@ import { getSessionContext } from "./session-context-metrics"
 import { contextRevision, describedMessages, measuredContext } from "./session-context-model"
 
 /**
- * The open session's context, from the engine's own measurement. The gauge and the Context tab both read it here, so
- * they always show the same numbers. Until it answers, and on an engine without the route, `reading` is worked out
- * from the messages as before.
+ * The open session's context, from the engine's own measurement. The ring, the context pop-up and the Context tab all
+ * read it here, so they always show the same numbers. Until it answers, and on an engine without the route, `reading`
+ * is worked out from the messages as before.
  */
 export function useSessionContext() {
   const sync = useSync()

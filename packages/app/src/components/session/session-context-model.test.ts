@@ -3,12 +3,14 @@ import type { AssistantMessage, Message, SessionContext } from "@vectordevai/sdk
 import { getSessionContext } from "./session-context-metrics"
 import {
   compactChoices,
+  contextAgo,
+  contextBar,
   contextFormat,
+  contextLists,
   contextRevision,
   contextRows,
   contextWhole,
   describedMessages,
-  largeServers,
   measuredContext,
 } from "./session-context-model"
 
@@ -58,12 +60,51 @@ const assistant = (id: string, input: number, over: Partial<AssistantMessage> = 
 })
 
 describe("contextRows", () => {
-  test("keeps the bar's order, leaves empty parts out and counts the latest reply with the replies", () => {
+  test("the largest part comes first, empty parts are left out and the latest reply counts with the replies", () => {
     const rows = contextRows(info())
-    expect(rows.map((row) => row.key)).toEqual(["system", "tools", "mcp", "prompts", "replies"])
+    expect(rows.map((row) => row.key)).toEqual(["replies", "mcp", "tools", "system", "prompts"])
     expect(rows.find((row) => row.key === "replies")?.tokens).toBe(16_500)
     expect(rows.reduce((sum, row) => sum + row.tokens, 0)).toBe(40_000)
     expect(rows.find((row) => row.key === "mcp")?.items.map((item) => item.name)).toEqual(["github", "docs"])
+    expect(rows.find((row) => row.key === "mcp")?.tools).toBe(41)
+  })
+})
+
+describe("contextBar", () => {
+  test("follows the list, in its colours, with neighbours of one colour as one segment", () => {
+    const rows = contextRows(
+      info({
+        groups: [
+          { key: "tools", tokens: 9_000 },
+          { key: "system", tokens: 3_000 },
+          { key: "rules", tokens: 2_000 },
+          { key: "prompts", tokens: 500 },
+          { key: "notes", tokens: 100 },
+        ],
+      }),
+    )
+    expect(contextBar(rows)).toEqual([
+      { colour: "tools", tokens: 9_000 },
+      { colour: "other", tokens: 5_000 },
+      { colour: "prompts", tokens: 500 },
+      { colour: "other", tokens: 100 },
+    ])
+  })
+})
+
+describe("contextLists", () => {
+  test("offers only the parts that have names to list", () => {
+    const rows = contextRows(
+      info({
+        groups: [
+          { key: "skills", tokens: 900, items: [{ name: "release", tokens: 700 }] },
+          { key: "memory", tokens: 200 },
+          { key: "rules", tokens: 100, items: [] },
+          { key: "mcp", tokens: 50, tools: 1, items: [{ name: "docs", tokens: 50, tools: 1 }] },
+        ],
+      }),
+    )
+    expect(contextLists(rows).map((row) => row.key)).toEqual(["mcp", "skills"])
   })
 })
 
@@ -75,23 +116,12 @@ describe("contextWhole", () => {
   })
 })
 
-describe("largeServers", () => {
-  test("names a server that takes a tenth of the room before auto-compact", () => {
-    expect(largeServers(info()).map((server) => server.name)).toEqual(["github"])
-    expect(largeServers(info({ window: 1_000_000, compact: { auto: true, at: 200_000, reserved: 800_000 } }))).toEqual(
-      [],
-    )
-    expect(largeServers(info({ groups: [{ key: "system", tokens: 40_000 }] }))).toEqual([])
-    expect(largeServers(info({ state: "empty", tokens: 0, window: undefined, groups: [] }))).toEqual([])
-  })
-})
-
 describe("measuredContext", () => {
   const providers = [
     { id: "acme", name: "Acme", models: { one: { name: "One", limit: { context: 200_000 } } } },
   ] as unknown as Parameters<typeof getSessionContext>[1]
 
-  test("shows the engine's tokens and window, with the percentage rounded the way the gauge does", () => {
+  test("shows the engine's tokens and window, with the percentage rounded the way the ring does", () => {
     const reading = getSessionContext([assistant("msg_1", 90_000)], providers)
     expect(measuredContext(reading, undefined)).toBe(reading)
     expect(measuredContext(reading, info({ tokens: 40_499 }))).toMatchObject({
@@ -161,13 +191,28 @@ describe("compactChoices", () => {
 
 describe("contextFormat", () => {
   const format = contextFormat("en-US")
-  test("a small share never reads as nothing", () => {
+  test("a share has one decimal, and a small one never reads as nothing", () => {
     expect(format.share(0, 100)).toBe("0%")
     expect(format.share(5, 100_000)).toBe("<0.1%")
     expect(format.share(1_240, 100_000)).toBe("1.2%")
-    expect(format.share(34_700, 100_000)).toBe("35%")
+    expect(format.share(34_700, 100_000)).toBe("34.7%")
     expect(format.share(9_960, 100_000)).toBe("10%")
     expect(format.share(5, 0)).toBe("0%")
-    expect(format.short(34_700)).toBe("34.7K")
+    expect(format.tokens(34_700)).toBe("34.7K")
+    expect(format.percent(58)).toBe("58%")
+  })
+})
+
+describe("contextAgo", () => {
+  test("counts whole minutes, hours and days, and says nothing for less than a minute", () => {
+    const now = 1_700_000_000_000
+    const minute = 60_000
+    expect(contextAgo("en-US", now - 30_000, now)).toBeUndefined()
+    // A clock that runs behind the engine's.
+    expect(contextAgo("en-US", now + 5 * minute, now)).toBeUndefined()
+    expect(contextAgo("en-US", now - minute, now)).toBe("1 minute ago")
+    expect(contextAgo("en-US", now - 28.9 * minute, now)).toBe("28 minutes ago")
+    expect(contextAgo("en-US", now - 90 * minute, now)).toBe("1 hour ago")
+    expect(contextAgo("en-US", now - 50 * 60 * minute, now)).toBe("2 days ago")
   })
 })

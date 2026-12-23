@@ -1,7 +1,7 @@
 import type { Message, SessionContext } from "@vectordevai/sdk/v2/client"
 import type { getSessionContext } from "./session-context-metrics"
 
-/** What the engine measured of the session's context (GET /session/:id/context), arranged for the Context tab. */
+/** What the engine measured of the session's context (GET /session/:id/context), arranged for the context pop-up. */
 
 type Reading = NonNullable<ReturnType<typeof getSessionContext>>
 type EngineKey = SessionContext["groups"][number]["key"]
@@ -14,20 +14,42 @@ export type ContextRow = {
   items: NonNullable<SessionContext["groups"][number]["items"]>
 }
 
-/** Sent with every request, whatever was said. The bar keeps this order; the list puts the largest first. */
-export const SENT: readonly ContextKey[] = ["system", "rules", "memory", "skills", "tools", "mcp", "unmeasured"]
-/** The conversation itself. */
-export const SPOKEN: readonly ContextKey[] = ["summary", "prompts", "replies", "results", "files", "notes"]
+/** The kinds that usually take the most, each in a colour of its own. The rest share one grey. */
+const COLOURED: readonly ContextKey[] = ["prompts", "replies", "results", "tools", "mcp"]
+/** The kinds whose names can be listed, in the order the pop-up offers them. */
+const LISTED: readonly ContextKey[] = ["mcp", "rules", "skills", "memory"]
 
-/** The groups that hold anything, in the bar's order. */
+/** The parts that hold anything, the largest first. */
 export function contextRows(info: SessionContext): ContextRow[] {
-  return [...SENT, ...SPOKEN].flatMap((key) => {
-    const own = info.groups.filter((group) => group.key === key || (key === "replies" && group.key === "reply"))
-    const tokens = own.reduce((sum, group) => sum + group.tokens, 0)
-    if (tokens === 0) return []
-    const tools = own.reduce((sum, group) => sum + (group.tools ?? 0), 0)
-    return [{ key, tokens, ...(tools > 0 ? { tools } : {}), items: own.flatMap((group) => group.items ?? []) }]
-  })
+  return [...new Set(info.groups.map((group) => (group.key === "reply" ? "replies" : group.key)))]
+    .flatMap((key) => {
+      const own = info.groups.filter((group) => group.key === key || (key === "replies" && group.key === "reply"))
+      const tokens = own.reduce((sum, group) => sum + group.tokens, 0)
+      if (tokens === 0) return []
+      const tools = own.reduce((sum, group) => sum + (group.tools ?? 0), 0)
+      return [{ key, tokens, ...(tools > 0 ? { tools } : {}), items: own.flatMap((group) => group.items ?? []) }]
+    })
+    .toSorted((a, b) => b.tokens - a.tokens)
+}
+
+/** The colour of a part, in the bar and beside its name. */
+export function contextColour(key: ContextKey) {
+  return COLOURED.includes(key) ? key : "other"
+}
+
+/** The bar's segments, in the list's order. Neighbours of one colour are one segment. */
+export function contextBar(rows: readonly ContextRow[]) {
+  return rows.reduce<{ colour: string; tokens: number }[]>((bar, row) => {
+    const colour = contextColour(row.key)
+    const last = bar.at(-1)
+    if (last?.colour !== colour) return [...bar, { colour, tokens: row.tokens }]
+    return [...bar.slice(0, -1), { colour, tokens: last.tokens + row.tokens }]
+  }, [])
+}
+
+/** The parts that open to a list of names. */
+export function contextLists(rows: readonly ContextRow[]) {
+  return LISTED.flatMap((key) => rows.filter((row) => row.key === key && row.items.length > 0))
 }
 
 /** What every size is a share of: the model's window, or what is in use when the window is not known. */
@@ -35,18 +57,7 @@ export function contextWhole(info: SessionContext) {
   return Math.max(info.window ?? 0, info.tokens)
 }
 
-// A server that takes this much of the room there is before auto-compact is worth a sentence of its own.
-const LARGE_SHARE = 0.1
-
-export function largeServers(info: SessionContext) {
-  const room = info.compact.at || info.window || info.tokens
-  if (room <= 0) return []
-  return (info.groups.find((group) => group.key === "mcp")?.items ?? []).filter(
-    (server) => server.tokens / room >= LARGE_SHARE,
-  )
-}
-
-/** The gauge's reading with the engine's numbers in place of the ones worked out from the messages. */
+/** The ring's reading with the engine's numbers in place of the ones worked out from the messages. */
 export function measuredContext(reading: Reading | undefined, info: SessionContext | undefined): Reading | undefined {
   if (!reading || !info) return reading
   const limit = info.window ?? reading.limit
@@ -96,21 +107,28 @@ export function compactChoices(info: SessionContext): (number | undefined)[] {
   return [undefined, ...sizes, ...(window > DEFAULT_LIMIT || set === 0 ? [0] : [])]
 }
 
+/** How long ago, in words, or undefined for less than a minute. */
+export function contextAgo(locale: string, time: number, now: number) {
+  const minutes = Math.floor((now - time) / 60_000)
+  if (minutes < 1) return undefined
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: "always" })
+  if (minutes < 60) return format.format(-minutes, "minute")
+  if (minutes < 24 * 60) return format.format(-Math.floor(minutes / 60), "hour")
+  return format.format(-Math.floor(minutes / (24 * 60)), "day")
+}
+
 export function contextFormat(locale: string) {
-  const whole = new Intl.NumberFormat(locale)
   const short = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 })
   const fine = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 })
-  const coarse = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 })
+  const whole = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 })
   return {
-    tokens: (value: number) => whole.format(value),
-    short: (value: number) => short.format(value),
-    /** One decimal below ten percent, so a small part does not read as nothing. */
+    tokens: (value: number) => short.format(value),
     share: (value: number, of: number) => {
-      if (of <= 0 || value <= 0) return coarse.format(0)
+      if (of <= 0 || value <= 0) return fine.format(0)
       const share = value / of
-      if (share < 0.001) return `<${fine.format(0.001)}`
-      return (share < 0.0995 ? fine : coarse).format(share)
+      // A small part does not read as nothing.
+      return share < 0.001 ? `<${fine.format(0.001)}` : fine.format(share)
     },
-    percent: (value: number) => coarse.format(value / 100),
+    percent: (value: number) => whole.format(value / 100),
   }
 }
