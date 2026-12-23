@@ -88,7 +88,13 @@ function Review(props: {
 }) {
   const ctx = useFrameContext()
   const t = ctx.t
-  const ids = { compare: createUniqueId(), summary: createUniqueId(), checks: createUniqueId(), log: createUniqueId(), selective: createUniqueId() }
+  const ids = {
+    compare: createUniqueId(),
+    summary: createUniqueId(),
+    checks: createUniqueId(),
+    log: createUniqueId(),
+    selective: createUniqueId(),
+  }
   const id = createMemo(() => props.record.id)
   const diff = createMemo(() => props.record.diff)
   const stats = createMemo(() => diffStats(diff()))
@@ -159,7 +165,10 @@ function Review(props: {
 
   // The main working tree's own diff, read when a view first needs it, again for another agent and on Refresh main.
   const [mode, setMode] = createSignal<Mode>("agent")
-  const [main, setMain] = createSignal<{ state: "loading" | "failed" | "ready"; diff: string }>({ state: "loading", diff: "" })
+  const [main, setMain] = createSignal<{ state: "loading" | "failed" | "ready"; diff: string }>({
+    state: "loading",
+    diff: "",
+  })
   let asked = 0
   const readMain = async () => {
     const turn = ++asked
@@ -171,13 +180,17 @@ function Review(props: {
     if (turn === asked) setMain(next)
   }
   createEffect(
-    on(id, () => {
-      asked++
-      batch(() => {
-        setMode("agent")
-        setMain({ state: "loading", diff: "" })
-      })
-    }, { defer: true }),
+    on(
+      id,
+      () => {
+        asked++
+        batch(() => {
+          setMode("agent")
+          setMain({ state: "loading", diff: "" })
+        })
+      },
+      { defer: true },
+    ),
   )
   const show = (next: Mode) => {
     const before = mode()
@@ -540,8 +553,7 @@ function Compare(props: { id: string; current: Agent; pick: (id: string) => void
               const stats = createMemo(() => diffStats(record().diff))
               const checks = () =>
                 record().validationPassed === undefined ? "none" : record().validationPassed ? "passed" : "failed"
-              const risk = () =>
-                ctx.t("vxs.review.riskOf", { level: ctx.t(`vxs.review.risk.${record().riskLevel}`) })
+              const risk = () => ctx.t("vxs.review.riskOf", { level: ctx.t(`vxs.review.risk.${record().riskLevel}`) })
               const runtime = () => agentRuntimeLabel(record().runtime)
               return (
                 <button
@@ -645,7 +657,11 @@ function FollowUp(props: {
       />
       <div>
         <span>{props.copy.followUpHelp}</span>
-        <VxsButton type="submit" aria-label={props.copy.sendFollowUpAriaLabel} aria-disabled={held() || !draft().trim() || undefined}>
+        <VxsButton
+          type="submit"
+          aria-label={props.copy.sendFollowUpAriaLabel}
+          aria-disabled={held() || !draft().trim() || undefined}
+        >
           {ctx.t("vxs.review.send")}
         </VxsButton>
       </div>

@@ -22,7 +22,9 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
   const subject = createMemo<{ name: string; diff: string; open: boolean } | undefined>((last) => {
     if (run) {
       const found = ctx.bridge.swarmRuns().find((item) => item.id === run)
-      return found ? { name: found.name, diff: found.diff, open: found.status === "needs review" } : last && { ...last, open: false }
+      return found
+        ? { name: found.name, diff: found.diff, open: found.status === "needs review" }
+        : last && { ...last, open: false }
     }
     const found = reviewRecord(ctx.bridge, id)
     return found
@@ -56,10 +58,7 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
         <ReviewClose label={ctx.t("vxs.review.closeSelective")} />
       </header>
       <div class="vxs-rv-dialog-body">
-        <Show
-          when={approvals.files().length}
-          fallback={<Nothing card>{ctx.t("vxs.review.noDiff")}</Nothing>}
-        >
+        <Show when={approvals.files().length} fallback={<Nothing card>{ctx.t("vxs.review.noDiff")}</Nothing>}>
           <SelectiveDiff
             files={approvals.files()}
             approved={approvals.approved()}

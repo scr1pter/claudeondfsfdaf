@@ -114,7 +114,15 @@ html[data-shell="signature"] [data-vxs-review] :is(button, a, [tabindex="0"]):fo
 /* Rows and panes that touch an edge which clips draw the ring inside themselves. */
 html[data-shell="signature"]
   [data-vxs-review]
-  :is(.vxs-rv-file, .vxs-rv-result, .vxs-rv-approve, .vxs-rv-changes, .vxs-rv-column, .vxs-rv-log, .vxs-rv-activity > button):focus-visible {
+  :is(
+    .vxs-rv-file,
+    .vxs-rv-result,
+    .vxs-rv-approve,
+    .vxs-rv-changes,
+    .vxs-rv-column,
+    .vxs-rv-log,
+    .vxs-rv-activity > button
+  ):focus-visible {
   outline-offset: -2px;
 }
 
@@ -123,7 +131,9 @@ html[data-shell="signature"] [data-vxs-review] [data-component="vxs-button"][ari
   pointer-events: none;
 }
 
-html[data-shell="signature"] [data-vxs-review] [data-component="vxs-button"][data-kind="primary"][aria-disabled="true"] {
+html[data-shell="signature"]
+  [data-vxs-review]
+  [data-component="vxs-button"][data-kind="primary"][aria-disabled="true"] {
   opacity: 0.35;
 }
 

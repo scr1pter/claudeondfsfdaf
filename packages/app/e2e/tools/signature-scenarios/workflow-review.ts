@@ -21,10 +21,22 @@ const swarmFiles: File[] = [
     rows: [
       ["ctx", "export function Menu(props: MenuProps) {"],
       ["ctx", "  const items = () => props.items.filter((i) => !i.hidden)"],
-      ["chg", "  const [active, setActive] = createSignal(0)", "  const [active, setActive] = createSignal(firstEnabled(items()))"],
+      [
+        "chg",
+        "  const [active, setActive] = createSignal(0)",
+        "  const [active, setActive] = createSignal(firstEnabled(items()))",
+      ],
       ["ctx", "  const onKeyDown = (event: KeyboardEvent) => {"],
-      ["chg", '    if (event.key === "ArrowDown") setActive((i) => i + 1)', '    if (event.key === "ArrowDown") setActive((i) => nextEnabled(items(), i, 1))'],
-      ["chg", '    if (event.key === "ArrowUp") setActive((i) => i - 1)', '    if (event.key === "ArrowUp") setActive((i) => nextEnabled(items(), i, -1))'],
+      [
+        "chg",
+        '    if (event.key === "ArrowDown") setActive((i) => i + 1)',
+        '    if (event.key === "ArrowDown") setActive((i) => nextEnabled(items(), i, 1))',
+      ],
+      [
+        "chg",
+        '    if (event.key === "ArrowUp") setActive((i) => i - 1)',
+        '    if (event.key === "ArrowUp") setActive((i) => nextEnabled(items(), i, -1))',
+      ],
       ["add", '    if (event.key === "Home") setActive(firstEnabled(items()))'],
       ["add", '    if (event.key === "End") setActive(lastEnabled(items()))'],
       ["ctx", "  }"],
@@ -51,7 +63,11 @@ const swarmFiles: File[] = [
     removed: 2,
     rows: [
       ["ctx", '  test("arrow keys skip disabled items", () => {'],
-      ["chg", '    const menu = renderMenu(["Copy", "Paste"])', '    const menu = renderMenu(["Copy", "Paste", "Delete"], { disabled: ["Delete"] })'],
+      [
+        "chg",
+        '    const menu = renderMenu(["Copy", "Paste"])',
+        '    const menu = renderMenu(["Copy", "Paste", "Delete"], { disabled: ["Delete"] })',
+      ],
       ["chg", '    menu.press("ArrowDown")', '    menu.press("End")'],
       ["ctx", '    expect(menu.active()).toBe("Paste")'],
       ["ctx", "  })"],
@@ -71,7 +87,11 @@ const recheckFiles: File[] = [
     removed: 6,
     rows: [
       ["ctx", "function MenuItem(props: MenuItemProps) {"],
-      ["chg", '  return <button class="menu-item" onClick={props.onSelect}>', '  return <button class="menu-item" tabIndex={props.active ? 0 : -1}'],
+      [
+        "chg",
+        '  return <button class="menu-item" onClick={props.onSelect}>',
+        '  return <button class="menu-item" tabIndex={props.active ? 0 : -1}',
+      ],
       ["add", "    onClick={props.onSelect} onFocus={props.onFocus}>"],
       ["ctx", "    {props.label}"],
       ["ctx", "  </button>"],
@@ -286,7 +306,8 @@ function installDesk(input: {
   }
   const copy = <T>(value: T): T => structuredClone(value)
   const enter = async (name: string, ...rest: unknown[]) => {
-    if (name !== "refresh") desk.calls.push([name, ...rest.map((item) => (typeof item === "string" ? item : JSON.stringify(item)))].join(" "))
+    if (name !== "refresh")
+      desk.calls.push([name, ...rest.map((item) => (typeof item === "string" ? item : JSON.stringify(item)))].join(" "))
     if (desk.hold[name]) await new Promise<void>((resolve) => (waiting[name] ??= []).push(resolve))
     const words = desk.fail[name]
     delete desk.fail[name]
@@ -373,12 +394,17 @@ function openWhenReady(open: { workspace?: string; run?: string }) {
         .map((entry) => entry.name)
         .findLast((name) => new URL(name).pathname === path) ?? path
     )
-  const look = async () => {
-    if (!document.querySelector("[data-vxs-sidebar]") || document.querySelector("#vector-launch")) return setTimeout(look, 50)
+  const ready = async () => {
+    if (!document.querySelector("[data-vxs-sidebar]") || document.querySelector("#vector-launch")) return false
     const bridge = (await load("/src/signature/frame/shell-bridge.tsx")).useShellBridge()
-    if (!(open.run ? bridge.swarmRuns() : bridge.parallelRecords()).length) return setTimeout(look, 50)
+    if (!(open.run ? bridge.swarmRuns() : bridge.parallelRecords()).length) return false
     const overlays = await load("/src/signature/frame/overlays.tsx")
     overlays.openSignatureOverlay("selective-review", open)
+    return true
+  }
+  // The bridge refuses until the app has set it up: that is one more "not yet".
+  const look = async () => {
+    if (!(await ready().catch(() => false))) setTimeout(look, 50)
   }
   // The top page only: Vector's own frames load no app.
   if (window === window.top) setTimeout(look, 50)
@@ -391,12 +417,13 @@ export default function scenario(options: WorkflowReviewOptions = {}): Scenario 
     setup: async (page, baseURL) => {
       await base.setup?.(page, baseURL)
       await page.addInitScript(installDesk, {
-        agents: [{ ...agents[0], ...options.agent }, { ...agents[1], ...options.second }],
+        agents: [
+          { ...agents[0], ...options.agent },
+          { ...agents[1], ...options.second },
+        ],
         runs: [run],
         main: options.main ?? "",
-        hunks: Object.fromEntries(
-          parseReviewDiff(swarmDiffs.join("\n")).map((file) => [file.path, file.hunks[0]!.id]),
-        ),
+        hunks: Object.fromEntries(parseReviewDiff(swarmDiffs.join("\n")).map((file) => [file.path, file.hunks[0]!.id])),
       })
       if (options.open) await page.addInitScript(openWhenReady, options.open)
     },

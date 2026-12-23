@@ -37,7 +37,11 @@ const review: StatePatch = {
 const merge: StatePatch = {
   scenario: "workflow-review",
   scenarioOptions: { open: { workspace: SWARM_AGENT } },
-  actions: [{ do: "wait", selector: '[data-vxs-review="dialog"] .vxs-rv-file' }, ...approve, { do: "click", selector: ".vxs-rv-dialog-name" }],
+  actions: [
+    { do: "wait", selector: '[data-vxs-review="dialog"] .vxs-rv-file' },
+    ...approve,
+    { do: "click", selector: ".vxs-rv-dialog-name" },
+  ],
 }
 
 const states: BoardStates = {

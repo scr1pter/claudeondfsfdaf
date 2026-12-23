@@ -91,13 +91,31 @@ function perform(
 
 /** Each takes the diff that was on screen when the person confirmed. All return true when it worked. */
 export const mergeAll = (bridge: Bridge, id: string, diff: string) =>
-  perform(bridge, id, "merge", (current) => current === diff, () => bridge.workspaces.merge(id))
+  perform(
+    bridge,
+    id,
+    "merge",
+    (current) => current === diff,
+    () => bridge.workspaces.merge(id),
+  )
 
 export const openPullRequest = (bridge: Bridge, id: string, diff: string) =>
-  perform(bridge, id, "pullRequest", (current) => current === diff, () => bridge.workspaces.pullRequest(id))
+  perform(
+    bridge,
+    id,
+    "pullRequest",
+    (current) => current === diff,
+    () => bridge.workspaces.pullRequest(id),
+  )
 
 export const discardAll = (bridge: Bridge, id: string, diff: string) =>
-  perform(bridge, id, "discard", (current) => current === diff, () => bridge.workspaces.discard(id))
+  perform(
+    bridge,
+    id,
+    "discard",
+    (current) => current === diff,
+    () => bridge.workspaces.discard(id),
+  )
 
 /** `keys` name the approved parts by their content (model.ts); every one must still be there. */
 export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelection, keys: string[]) =>

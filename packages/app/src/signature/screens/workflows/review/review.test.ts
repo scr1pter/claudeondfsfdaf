@@ -24,9 +24,24 @@ import {
 } from "./model"
 
 const hunk = (path: string, line: string) =>
-  [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, "@@ -1,2 +1,2 @@", " same", "-old", `+${line}`].join("\n")
+  [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    "@@ -1,2 +1,2 @@",
+    " same",
+    "-old",
+    `+${line}`,
+  ].join("\n")
 const fresh = (path: string, line: string) =>
-  [`diff --git a/${path} b/${path}`, "new file mode 100644", "--- /dev/null", `+++ b/${path}`, "@@ -0,0 +1,1 @@", `+${line}`].join("\n")
+  [
+    `diff --git a/${path} b/${path}`,
+    "new file mode 100644",
+    "--- /dev/null",
+    `+++ b/${path}`,
+    "@@ -0,0 +1,1 @@",
+    `+${line}`,
+  ].join("\n")
 const DIFF = [hunk("src/a.ts", "one"), fresh("src/new.ts", "two")].join("\n")
 
 let next = 0
@@ -104,7 +119,13 @@ const merged = { status: "merged", mergeState: "merged" } as const
 describe("what is on screen", () => {
   test("a changed file is approved by hunk, a new one whole, and the counts are today's", () => {
     const [changed, added] = reviewFiles(DIFF)
-    expect([changed!.dir, changed!.name, changed!.whole, changed!.added, changed!.removed]).toEqual(["src/", "a.ts", false, 1, 1])
+    expect([changed!.dir, changed!.name, changed!.whole, changed!.added, changed!.removed]).toEqual([
+      "src/",
+      "a.ts",
+      false,
+      1,
+      1,
+    ])
     expect([added!.name, added!.whole, added!.parts[0]!.key]).toEqual(["new.ts", true, undefined])
     expect(diffStats(DIFF)).toEqual({ added: 2, removed: 1 })
     const approved = new Set([changed!.keys[0]!])

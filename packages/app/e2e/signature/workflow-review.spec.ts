@@ -35,7 +35,10 @@ async function fromDrawer(page: Page) {
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
   await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
   await page.locator("button", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
-  await page.getByRole("button", { name: /^Review (&|and) merge/ }).first().click()
+  await page
+    .getByRole("button", { name: /^Review (&|and) merge/ })
+    .first()
+    .click()
   const sheet = page.getByRole("dialog", { name: FIRST })
   await expect(sheet).toBeFocused()
   return sheet
@@ -177,7 +180,10 @@ test("Open PR and Discard ask once more; one question replaces the other", async
   await expect(button(sheet, "Discard")).toBeVisible()
   await page.waitForTimeout(500)
   await button(sheet, "Confirm GitHub PR").click()
-  await expect(sheet.getByRole("link", { name: "View PR", exact: true })).toHaveAttribute("href", "https://example.com/pull/2191")
+  await expect(sheet.getByRole("link", { name: "View PR", exact: true })).toHaveAttribute(
+    "href",
+    "https://example.com/pull/2191",
+  )
   await expect(button(sheet, "Open PR")).toHaveCount(0)
   await expect(sheet.getByRole("link", { name: "View preview" })).toHaveAttribute("href", "http://localhost:5174/")
   await focusInside(sheet)
@@ -306,7 +312,18 @@ test("checks that failed and an error of the agent are said in words", async ({ 
         passed: false,
         hadChecks: true,
         failureSummary: "",
-        checks: [{ id: "t", label: "Typecheck", command: "pnpm", args: [], reason: "", status: "failed", durationMs: 1, output: "" }],
+        checks: [
+          {
+            id: "t",
+            label: "Typecheck",
+            command: "pnpm",
+            args: [],
+            reason: "",
+            status: "failed",
+            durationMs: 1,
+            output: "",
+          },
+        ],
       },
     },
   })
@@ -377,7 +394,10 @@ test("switch off: today's review sheet opens, not this one", async ({ page }) =>
   await open(page, {}, { on: false })
   await page.locator("[data-vector-nav-coordinated-runs]").click()
   await page.locator("button:not([title])", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
-  await page.getByRole("button", { name: /^Review (&|and) merge/ }).first().click()
+  await page
+    .getByRole("button", { name: /^Review (&|and) merge/ })
+    .first()
+    .click()
   const merge = page.locator("[data-vector-merge-action]")
   await expect(merge).toBeVisible()
   // Its own green, from vector-premium.css.

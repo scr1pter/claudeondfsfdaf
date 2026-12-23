@@ -7,7 +7,11 @@ import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
 import type { MergeSelection } from "@/signature/frame/shell-bridge"
 import { parseReviewDiff, reviewRows, type ReviewDiffFile, type ReviewDiffRow } from "@/utils/unified-diff"
 
-export type ReviewPart = { header: string; rows: ReviewDiffRow[]; /** Set when this part is approved on its own. */ key?: string }
+export type ReviewPart = {
+  header: string
+  rows: ReviewDiffRow[]
+  /** Set when this part is approved on its own. */ key?: string
+}
 
 export type ReviewFile = {
   path: string
@@ -125,9 +129,7 @@ export const elapsedSeconds = (record: Pick<ParallelWorkspaceRecord, "createdAt"
 
 /** Codium by name only, never a price. */
 export const costLabel = (record: ParallelWorkspaceRecord) =>
-  Billing.isCodium(record.provider)
-    ? Billing.LABEL
-    : (agentCostLabel({ ...record, running: isWorking(record) }) ?? "")
+  Billing.isCodium(record.provider) ? Billing.LABEL : (agentCostLabel({ ...record, running: isWorking(record) }) ?? "")
 
 /** A link the sheet may open: the web only. */
 export const webLink = (url: string | undefined) => (url && /^https?:\/\//i.test(url) ? url : undefined)
