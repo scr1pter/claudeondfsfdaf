@@ -13,6 +13,8 @@ import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
+import { V2Transcript } from "@/session/v2-transcript"
+import { NotFoundError } from "@/storage/storage"
 import { SessionPrompt } from "@/session/prompt"
 import { Image } from "@/image/image"
 import { SessionRevert } from "@/session/revert"
@@ -196,14 +198,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           catch: () => new HttpApiError.BadRequest({}),
         })
       }
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       if (ctx.query.limit === undefined || ctx.query.limit === 0) {
-        return yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+        const classic = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+        return yield* V2Transcript.all(info, classic)
       }
 
       const page = yield* SessionError.mapStorageNotFound(
-        MessageV2.page({
-          sessionID: ctx.params.sessionID,
+        V2Transcript.page({
+          session: info,
           limit: ctx.query.limit,
           before: ctx.query.before,
         }),
@@ -228,9 +231,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const message = Effect.fn("SessionHttpApi.message")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       return yield* SessionError.mapStorageNotFound(
-        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }),
+        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }).pipe(
+          Effect.catchIf(NotFoundError.isInstance, (error) =>
+            V2Transcript.get(info, ctx.params.messageID).pipe(
+              Effect.flatMap((found) => (found ? Effect.succeed(found) : Effect.fail(error))),
+            ),
+          ),
+        ),
       )
     })
 

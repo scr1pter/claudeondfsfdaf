@@ -307,6 +307,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector 已在你的瀏覽器中開啟登入頁面。核准後，瀏覽器會前往一個無法載入的頁面，因為 Vector 的引擎在另一台電腦上執行。請從網址列複製該頁面的完整網址並貼到這裡。",
   "mcp.signIn.field": "未能載入的頁面網址",
+  "mcp.signIn.noBrowser": "Vector 無法開啟瀏覽器。請在這台電腦上開啟此連結以登入：{{url}}",
+  "mcp.signIn.open": "開啟登入頁面",
   "mcp.signIn.openAgain": "重新開啟登入頁面",
   "mcp.signIn.finish": "完成登入",
   "mcp.signIn.problem.invalid": "這不是網址。請貼上瀏覽器網址列中的完整網址。",

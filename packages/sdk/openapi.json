@@ -6872,6 +6872,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -6910,7 +6919,7 @@
             }
           }
         },
-        "description": "Get a list of all available commands in the Vector system.",
+        "description": "Get a list of all available commands in the Vector system. With a session ID, the owner also gets the prompts of the MCP servers added for that session alone.",
         "summary": "List commands",
         "x-codeSamples": [
           {
@@ -9083,7 +9092,7 @@
             }
           }
         },
-        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system.",
+        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.",
         "summary": "Add MCP server",
         "requestBody": {
           "content": {
@@ -9109,6 +9118,10 @@
                     "additionalProperties": {
                       "type": "string"
                     }
+                  },
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^ses"
                   }
                 },
                 "required": ["name", "config"],
@@ -9700,6 +9713,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -9753,7 +9775,7 @@
             }
           }
         },
-        "description": "Disconnect and remove a dynamically added Model Context Protocol (MCP) server.",
+        "description": "Disconnect and remove a dynamically added Model Context Protocol (MCP) server. A server added for one session takes that session's ID.",
         "summary": "Remove MCP server",
         "x-codeSamples": [
           {

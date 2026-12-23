@@ -3203,6 +3203,7 @@ export default function NewLayout(props: ParentProps) {
     client: (directory) => serverSDK().createClient({ directory }),
     working: (sessionID) => serverSync().session.data.session_working(sessionID),
     cached: (sessionID) => serverSync().session.get(sessionID),
+    deleted: (sessionID) => serverSync().session.deleted(sessionID),
     save: recordSessionOutcome,
     activated: () => {
       setOnboardingFlag("providerVerified")

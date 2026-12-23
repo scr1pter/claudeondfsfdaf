@@ -507,11 +507,26 @@ const COOKIE_BANNER = /cookie|onetrust|cookiebot|didomi|usercentrics|\bcc-(?:all
 // break sent as a key is Enter too: Electron sends "\r" as the Return key.
 const ACTIVATING_KEYS = new Set(["enter", "return", "numpadenter", "space", "spacebar", " ", "\r", "\n", "\r\n"])
 
+// Characters that show as nothing or as a blank, or that reorder what follows them: controls, bidirectional marks,
+// fillers and every space.
+const UNSEEN = /[\p{C}\p{Default_Ignorable_Code_Point}\s\u2800]+/gu
+// Quotation marks and what looks like one (primes, accents, ornaments), but an apostrophe inside a word is none.
+const QUOTES =
+  /(?!(?<=\p{L})['\u2019]\p{L})[\p{Quotation_Mark}`\u00b4\u02ba\u02dd\u02ee\u05f4\u2032-\u2037\u2057\u275b-\u2760\u{1f676}-\u{1f678}]/gu
+
+// Words a page wrote, or the model from it, as an ask quotes them: they cannot end the quote around them, hide or
+// reorder what the ask says after them, or push it far away.
+function quotable(text = "") {
+  const shown = text.replace(UNSEEN, " ").replace(QUOTES, "").replace(/ +/g, " ").trim()
+  return Array.from(shown).slice(0, 80).join("").trimEnd()
+}
+
 export function describeSensitiveBrowserAction(
   params: Pick<Params, "action" | "key" | "selector" | "text" | "ref" | "values">,
   report: BrowserReport | undefined,
 ) {
   const dashboard = cloudDashboard(report?.finalUrl)
+  const site = (report && URL.canParse(report.finalUrl) && new URL(report.finalUrl).host) || "an external page"
   if (params.action === "press" && params.key) {
     const key = params.key.replace(/\r\n|\r|\n/g, "Enter").trim() || "Space"
     // The key comes last: `Control+Enter`, or `Control++` for the plus key itself.
@@ -523,7 +538,7 @@ export function describeSensitiveBrowserAction(
           .at(-1) ?? "",
       )
     ) {
-      return `Press ${key} on an external page, which may submit the active form or press the focused button`
+      return `Press ${key} on ${site}, which may submit the active form or press the focused button`
     }
     if (dashboard)
       return `Press ${key} on the ${dashboard} dashboard, where a key can confirm a release or settings action`
@@ -532,10 +547,10 @@ export function describeSensitiveBrowserAction(
   // Typing a line break presses Enter (sendInputEvent), which submits a form like a press does. A tab presses Tab, which
   // moves focus to the next control, where a space after it presses a button.
   if (params.action === "type" && /[\r\n]/.test(params.text ?? "")) {
-    return "Type text with a line break on an external page, which presses Enter and may submit the active form"
+    return `Type text with a line break on ${site}, which presses Enter and may submit the active form`
   }
   if (params.action === "type" && params.text?.includes("\t")) {
-    return "Type text with a tab on an external page, which moves to the next control, where the text after it may press a button"
+    return `Type text with a tab on ${site}, which moves to the next control, where the text after it may press a button`
   }
   // One target per call, as the action itself picks it: a ref wins over a selector, and "" is neither.
   const ref = params.ref || undefined
@@ -546,8 +561,8 @@ export function describeSensitiveBrowserAction(
   const resolved = report?.target?.found ? report.target.label : undefined
   // A choice in a dashboard's select can pick the branch, region or plan a release or setting goes to.
   if (params.action === "select_option" && dashboard) {
-    const choice = params.values?.length ? params.values.join(", ") : "an option"
-    return `Select ${choice}${resolved ? ` in ${resolved.slice(0, 80)}` : ""} on the ${dashboard} dashboard, where a choice can change the ${dashboard} project`
+    const list = quotable(resolved)
+    return `Select ${quotable(params.values?.join(", ")) || "an option"}${list ? ` in ${list}` : ""} on the ${dashboard} dashboard, where a choice can change the ${dashboard} project`
   }
   if (params.action !== "click" || !chosen) return
   const target = selector
@@ -555,8 +570,8 @@ export function describeSensitiveBrowserAction(
     : undefined
   const label = [target?.text, target?.role, target?.type, resolved, selector].filter(Boolean).join(" ")
   // The ask names what the click presses: a selector can also match part of another element's selector in the summary.
-  const name = resolved?.slice(0, 80) || target?.text?.trim() || chosen
-  if (SENSITIVE_ACTION.test(label)) return `Click ${name} on an external page`
+  const name = quotable(resolved) || quotable(target?.text) || quotable(chosen)
+  if (SENSITIVE_ACTION.test(label)) return `Click “${name}” on ${site}`
   // Each place one of the element's names begins, or its text, or the text after an icon or mark it starts with, read on
   // to the end, as the desktop reports them: a title, an image's alt or an icon's ligature ahead of the visible Comment
   // or Post starts the label, not the command. The desktop never splits ordinary text, so a count or a heading in a span
@@ -573,11 +588,11 @@ export function describeSensitiveBrowserAction(
   const banner =
     report?.target?.cookieBanner === true || COOKIE_BANNER.test([resolved, own?.text, own?.selector].join(" "))
   if (names.some((item) => SENSITIVE_COMMAND.test(item) || (!banner && CONSENT.test(item))))
-    return `Click ${name} on an external page`
+    return `Click “${name}” on ${site}`
   // On the Vercel and Supabase dashboards almost any button can change the
   // account the vector_cloud prompts protect, so every click there asks.
   if (dashboard) {
-    return `Click ${name} on the ${dashboard} dashboard, where a click can deploy, promote, roll back or change the ${dashboard} project`
+    return `Click “${name}” on the ${dashboard} dashboard, where a click can deploy, promote, roll back or change the ${dashboard} project`
   }
 }
 

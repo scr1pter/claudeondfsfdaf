@@ -524,14 +524,16 @@ export const {
           break
         }
 
-        // A server's connection closed, it stopped answering, or its tools changed. The MCP dialog shows this status
-        // and its toggle picks connect or disconnect from it, so it is read again rather than kept from bootstrap.
+        // A server was added, connected, disabled or removed, its connection closed, it stopped answering, or its tools
+        // changed. The MCP dialog shows this status and its toggle picks connect or disconnect from it, so it is read
+        // again rather than kept from bootstrap, and so are the commands, which the servers' prompts are part of.
         case "mcp.tools.changed": {
           const workspace = project.workspace.current()
           void sdk.client.mcp.status({ workspace }).then((x) => setStore("mcp", reconcile(x.data ?? {})))
           void sdk.client.experimental.resource
             .list({ workspace })
             .then((x) => setStore("mcp_resource", reconcile(x.data ?? {})))
+          void sdk.client.command.list({ workspace }).then((x) => setStore("command", reconcile(x.data ?? [])))
           break
         }
 

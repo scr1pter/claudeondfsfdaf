@@ -6,6 +6,7 @@ import {
   chooseOptions,
   clickElement,
   clickPoint,
+  drawn,
   fieldValue,
   focusField,
   focusedCredential,
@@ -93,6 +94,8 @@ export type BrowserTab = {
   navigations: number
   /** Whether the debugger holds every file chooser its page opens (interceptFileChoosers); it is not driven otherwise. */
   chooser: boolean
+  /** Whether the page is told it is shown and focused while no Preview shows it (ensureDrawn). */
+  emulated: boolean
   /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
   issues: IssueLog
 }
@@ -132,7 +135,8 @@ export type BrowserContext = {
 // the user always watches the same live page the agent is acting on and can
 // take over with normal mouse/keyboard input at any time. A page no Preview
 // shows (Preview closed, or another of a context's tabs) waits in one hidden
-// park window at a real size, so it lays out, paints and can be captured.
+// park window at a real size, so it lays out as it would on screen; a command
+// that needs it drawn has the browser draw it there (ensureDrawn).
 let attaching: Promise<void> | undefined
 const contexts = new Map<string, BrowserContext>()
 const contextStorage = new AsyncLocalStorage<BrowserContext>()
@@ -178,6 +182,8 @@ const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible"])
 const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload"])
 // Commands that start no browser for a context that has none.
 const PASSIVE_COMMANDS = new Set(["detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
+// Commands that send the page real input, scroll it or take its picture, which work only on a page the browser draws.
+const DRAWN_COMMANDS = new Set(["click", "clickRef", "hover", "type", "typeRef", "press", "scroll", "takeScreenshot"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
 const NO_PAGE_COMMANDS = new Set([...PASSIVE_COMMANDS, "openTab", "switchTab", "closeTab", "readLogs"])
 // Commands after which Vector waits for the page to settle (settled in the report), unless the caller says not to.
@@ -869,8 +875,33 @@ function place(context: BrowserContext) {
     }
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
+    // In the Preview the page is on screen, and hears the truth about its focus again.
+    if (shown && tab.emulated) void emulateShown(tab, false)
   })
   releasePark()
+}
+
+// Tells a page it is shown and focused, whatever the window that holds it (DevTools focus emulation, as research
+// browsers use), which has the browser draw it.
+async function emulateShown(tab: BrowserTab, enabled: boolean) {
+  tab.emulated = enabled
+  await tab.view.webContents.debugger
+    .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
+    .catch(() => undefined)
+}
+
+/**
+ * Has the browser draw the active page before a command that needs it drawn. A window that never showed, as the park
+ * window, need not be drawn (on Linux it is not), nor are the pages in it, so a page there is told it is shown. Input or
+ * a capture that would still not reach the page is refused, so no command reports what did not happen.
+ */
+async function ensureDrawn() {
+  const tab = activeTab(currentContext())
+  if (!tab || !tab.view.webContents.getURL()) return
+  if ((await runPageScript<boolean>(drawn, DRAWN_WAIT_MS)) !== false) return
+  if (tab.chooser) await emulateShown(tab, true)
+  if (tab.chooser && (await runPageScript<boolean>(drawn, DRAWN_WAIT_MS)) !== false) return
+  throw new Error(UNDRAWN)
 }
 
 function viewport(context: BrowserContext) {
@@ -941,6 +972,7 @@ function createTab(context: BrowserContext) {
     dialogs: [],
     navigations: 0,
     chooser: false,
+    emulated: false,
     issues: issueLog(),
   }
   context.nextTab += 1
@@ -973,6 +1005,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
   contents.once("destroyed", () => void release())
   tools.on("detach", () => {
     tab.chooser = false
+    tab.emulated = false
   })
   tools.on("message", (_event, method, params) => {
     // With the Page domain on, a dialog can wait for the debugger to answer it: answered as disableDialogs answers it
@@ -1170,6 +1203,9 @@ export async function closeTab(tabId: string | undefined) {
 const CHOOSER_COMMANDS = new Set(["click", "clickRef", "type", "typeRef", "press", "selectOption"])
 const CHOOSER_UNHELD =
   "Vector did not act on this page: it cannot keep the page from opening a file picker here, because the browser's debugger did not attach. Close any developer tools open on it, or open the page again."
+const DRAWN_WAIT_MS = 1_000
+export const UNDRAWN =
+  "Vector did not act on this page: the browser is not drawing it, so a click, a key, a scroll or a screenshot would not reach it. Open the page again, or use handoff so the user can open it in Preview."
 const CHOOSER_DROPPED =
   "The page tried to open a file picker. Vector never opens one in a page; hand that step to the user."
 
@@ -1887,6 +1923,8 @@ async function runBrowserAgentInContext(
       return stoppedReport()
     }
     if (!NO_PAGE_COMMANDS.has(command)) ensureBrowserView()
+    // Before the page is held to what the asks judged, as it takes the page a few frames.
+    if (DRAWN_COMMANDS.has(command)) await ensureDrawn()
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)

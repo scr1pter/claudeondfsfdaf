@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/solid-query"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { toaster } from "@vectordevai/ui/toast"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection, useServer } from "@/context/server"
@@ -63,6 +64,23 @@ export function useMcpToggle() {
   const platform = usePlatform()
   const dialog = useDialog()
 
+  // The engine opens the sign-in page itself. Where it cannot open a browser, its link is shown until the sign-in ends.
+  const toggleHere = async (name: string) => {
+    const shown: number[] = []
+    await sync()
+      .mcp.toggle(name, (url) =>
+        shown.push(
+          showToast({
+            title: language.t("mcp.signIn.title", { name }),
+            description: language.t("mcp.signIn.noBrowser", { url }),
+            persistent: true,
+            actions: [{ label: language.t("mcp.signIn.open"), onClick: () => platform.openLink(url) }],
+          }),
+        ),
+      )
+      .finally(() => shown.forEach((id) => toaster.dismiss(id)))
+  }
+
   return useMutation(() => ({
     mutationFn: async (name: string) => {
       // A WSL engine runs on this computer too: it opens the sign-in page in this computer's browser, and the browser
@@ -72,7 +90,7 @@ export function useMcpToggle() {
         server.current?.type === "sidecar" ||
         ServerConnection.local(server.current)
       )
-        return sync().mcp.toggle(name)
+        return toggleHere(name)
       // An engine on another computer would open the sign-in page there and wait for the browser to come back to that
       // computer, so the page opens here and the person pastes back the address it ends on.
       const { askMcpSignIn } = await import("@/components/dialog-mcp-sign-in")

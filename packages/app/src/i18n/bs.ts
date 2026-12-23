@@ -311,6 +311,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector je otvorio stranicu za prijavu u vašem pregledniku. Nakon što odobrite, preglednik ide na stranicu koja se ne učitava, jer Vectorov motor radi na drugom računaru. Kopirajte punu adresu te stranice iz adresne trake i zalijepite je ovdje.",
   "mcp.signIn.field": "Adresa stranice koja se nije učitala",
+  "mcp.signIn.noBrowser":
+    "Vector nije mogao otvoriti preglednik. Otvorite ovaj link na ovom računaru da se prijavite: {{url}}",
+  "mcp.signIn.open": "Otvori stranicu za prijavu",
   "mcp.signIn.openAgain": "Ponovo otvori stranicu za prijavu",
   "mcp.signIn.finish": "Završi prijavu",
   "mcp.signIn.problem.invalid": "Ovo nije web adresa. Zalijepite punu adresu iz adresne trake preglednika.",

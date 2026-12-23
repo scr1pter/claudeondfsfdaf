@@ -392,6 +392,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector opened the sign-in page in your browser. After you approve, the browser goes to a page that does not load, because Vector's engine runs on another computer. Copy that page's full address from the address bar and paste it here.",
   "mcp.signIn.field": "Address of the page that did not load",
+  "mcp.signIn.noBrowser": "Vector could not open a browser. Open this link on this computer to sign in: {{url}}",
+  "mcp.signIn.open": "Open the sign-in page",
   "mcp.signIn.openAgain": "Open the sign-in page again",
   "mcp.signIn.finish": "Finish sign-in",
   "mcp.signIn.problem.invalid": "This is not a web address. Paste the full address from the browser's address bar.",

@@ -605,6 +605,18 @@ export async function pressHeld(win: Window, ref: string, before: ClickPoint, po
   return press?.up === true && before.ok && now.ok && now.hit && now.x === before.x && now.y === before.y
 }
 
+/**
+ * Whether the browser draws the page now: it is not hidden, and two frames come within `ms`. Chromium drops the clicks
+ * and keys sent to a page it does not draw, never finishes a smooth scroll there and has no picture of it to give.
+ */
+export function drawn(win: Window, ms: number) {
+  return new Promise<boolean>((resolve) => {
+    if (win.document.visibilityState === "hidden") return resolve(false)
+    win.setTimeout(() => resolve(false), ms)
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve(true)))
+  })
+}
+
 /** Clicks a ref with the DOM's own click, when trusted input at its centre would land on something else. */
 export function clickElement(win: Window, ref: string) {
   const element = (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(ref)

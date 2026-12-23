@@ -146,6 +146,34 @@ describe("server session", () => {
     expect(store.get("root")?.subagentCost).toBe(0.25)
   })
 
+  test("events for a session being deleted do not read it again", async () => {
+    const ctx = setup({ root: session("root"), child: session("child", "root") })
+    const announce = (sessionID: string) => {
+      ctx.store.apply({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+      ctx.store.apply({ type: "session.idle", properties: { sessionID } })
+      ctx.store.apply({ type: "session.next.step.ended", properties: { sessionID } })
+    }
+
+    // Deleted from here: marked before the engine is asked, so its last events are already ignored.
+    ctx.store.markDeleted("root")
+    announce("root")
+    // Deleted elsewhere: the engine says so.
+    ctx.store.apply({ type: "session.deleted", properties: { info: session("child", "root") } })
+    announce("child")
+    await Promise.resolve()
+    expect(ctx.get).toEqual([])
+    expect(ctx.store.deleted("root")).toBe(true)
+    expect(ctx.store.deleted("child")).toBe(true)
+
+    // A refused delete, and a session made again under its ID, are read like any other.
+    ctx.store.markDeleted("root", false)
+    announce("root")
+    ctx.store.apply({ type: "session.created", properties: { info: session("child", "root") } })
+    await Promise.resolve()
+    expect(ctx.get).toEqual([{ sessionID: "root" }])
+    expect(ctx.store.deleted("child")).toBe(false)
+  })
+
   test("resolves lineage by session ID without directory", async () => {
     const ctx = setup({ child: session("child", "root"), root: session("root") })
 
@@ -154,6 +182,31 @@ describe("server session", () => {
     expect(result.root.id).toBe("root")
     expect(ctx.get).toEqual([{ sessionID: "child" }, { sessionID: "root" }])
     expect(ctx.store.lineage.peek("child")).toEqual(result)
+  })
+
+  // The V2 engine runs the agents the desktop launches, and sends no message.updated for them.
+  test("reads an open conversation again as the V2 engine records its steps", async () => {
+    const prompt = { info: userMessage("msg_1"), parts: [textPart("msg_1")] }
+    const answer = { info: userMessage("msg_2"), parts: [textPart("msg_2", { text: "Done" })] }
+    const pending = deferredResponse()
+    const client = messageClient(response([prompt]), pending.promise, response([prompt, answer]))
+    const store = createServerSession(client)
+    const step = { type: "session.next.step.ended", properties: { sessionID: "child" } }
+    store.apply(step)
+    await store.sync("child")
+    expect(client.requests).toHaveLength(1)
+
+    store.apply({ type: "session.next.prompted", properties: { sessionID: "child" } })
+    store.apply({ type: "session.next.tool.called", properties: { sessionID: "child" } })
+    await client.requested(2)
+    // Steps recorded while that read is under way are in the next one, however many they are.
+    store.apply(step)
+    store.apply(step)
+    pending.resolve(response([prompt]))
+    await client.requested(3)
+    await store.sync("child")
+    expect(client.requests).toHaveLength(3)
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2"])
   })
 
   test("ancillary spend re-reads only that session's metadata", async () => {
