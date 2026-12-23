@@ -35,6 +35,8 @@ export const settingsAccount = {
   "vxs.settings.account.ends": "Ends",
   "vxs.settings.account.member": "Founding member",
   "vxs.settings.account.member.number": "#{{number}}",
+  "vxs.settings.account.member.listing":
+    "Choose whether you appear on the founders page from your account on vectordev.ai.",
   "vxs.settings.account.scheduled": "Switches to {{name}} on {{date}}.",
   "vxs.settings.account.keep": "Keep my plan",
   "vxs.settings.account.updateCard": "Update card",
@@ -44,9 +46,9 @@ export const settingsAccount = {
   "vxs.settings.account.seePlans": "See plans",
   "vxs.settings.account.cancel": "Cancel plan",
   "vxs.settings.account.cancel.title":
-    "Cancel on vectordev.ai. Your plan keeps working until the end of this billing period.",
+    "Cancel your plan. It keeps working until the end of this billing period.",
   "vxs.settings.account.manage": "Manage billing and invoices",
-  "vxs.settings.account.manage.title": "Manage your subscription, card and invoices on vectordev.ai",
+  "vxs.settings.account.manage.title": "Manage your subscription, card and invoices",
   "vxs.settings.account.refresh": "Refresh",
   "vxs.settings.account.refresh.title": "Read your plan again",
 

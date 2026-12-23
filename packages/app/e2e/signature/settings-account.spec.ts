@@ -15,10 +15,13 @@ async function open(page: Page, input: AccountOptions & { sidebar?: number } = {
   const setup = scenario({ ...input, settings: "account" })
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // The boards' sample without its account, so the heading and the sidebar say what the stand-in bridge says.
+  const key = "vector.signature.sample.v1"
+  const sample = JSON.parse(settingsSample("general").storage![key]!) as Record<string, unknown>
   await seedSignature(page, {
     storage: {
       ...setup.storage,
-      ...settingsSample("general").storage,
+      [key]: JSON.stringify({ ...sample, account: undefined }),
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
     },
   })
@@ -38,6 +41,7 @@ const billed = async (page: Page) => (await calls(page)).filter((call) => call[0
 test("plan buttons ask today's billing window for today's requests", async ({ page }) => {
   await open(page)
   await expect(view(page).getByRole("meter")).toHaveAttribute("aria-valuenow", "64")
+  await expect(view(page).getByRole("heading", { name: "You · Codium Max" })).toBeVisible()
   await button(page, "Upgrade, Ultra").click()
   await button(page, "Switch at renewal, Plus").click()
   await button(page, "Cancel plan").click()
@@ -73,6 +77,46 @@ test("a scheduled change offers Keep my plan, and a paused plan its card or its 
   await open(page, { codium: "confirm-payment" })
   await button(page, "Confirm payment").click()
   expect(await billed(page)).toEqual([{ kind: "portal" }])
+})
+
+test("without a plan each offer subscribes, and an ending plan cannot be cancelled again", async ({ page }) => {
+  await open(page, { codium: "none" })
+  await expect(view(page).getByRole("heading", { name: "You · Free" })).toBeVisible()
+  await expect(button(page, "Cancel plan")).toHaveCount(0)
+  await button(page, "Subscribe, Pro").click()
+  expect(await billed(page)).toEqual([{ kind: "checkout", plan: "vector-50" }])
+
+  await open(page, { codium: "ending" })
+  await expect(view(page).getByText("Ends", { exact: true })).toBeVisible()
+  await expect(button(page, "Cancel plan")).toHaveCount(0)
+  await expect(view(page).getByRole("button", { name: /^(Upgrade|Switch at renewal), / })).toHaveCount(0)
+
+  await open(page, { codium: "founding" })
+  await expect(view(page).getByText("Founding", { exact: true })).toBeVisible()
+  await expect(view(page).getByText("#214", { exact: true })).toBeVisible()
+})
+
+test("an open billing window holds the other buttons, and a failed request says why", async ({ page }) => {
+  await open(page, { billing: "open" })
+  await button(page, "Upgrade, Ultra").click()
+  await expect(view(page).getByRole("status").filter({ hasText: "Finish in the Stripe window" })).toBeVisible()
+  for (const name of ["Upgrade, Ultra", "Switch at renewal, Plus", "Cancel plan", "Manage billing and invoices"])
+    await expect(button(page, name)).toBeDisabled()
+
+  await open(page, { billing: "failed" })
+  await button(page, "Manage billing and invoices").click()
+  await expect(view(page).getByRole("alert")).toHaveText("The card was declined.")
+})
+
+test("a confirmation given earlier still needs the email typed before anything is deleted", async ({ page }) => {
+  await open(page, { email: EMAIL })
+  await page.evaluate(() => (window as unknown as { accountBridge: { confirm: () => void } }).accountBridge.confirm())
+  await expect(button(page, "Delete my account")).toBeDisabled()
+  await view(page).getByRole("textbox", { name: `Type ${EMAIL} to confirm` }).fill("someone@example.com")
+  await expect(button(page, "Delete my account")).toBeDisabled()
+  await view(page).getByRole("textbox").fill(EMAIL)
+  await expect(button(page, "Delete my account")).toBeEnabled()
+  expect(await calls(page)).toEqual([])
 })
 
 test("while Codium is not on sale nothing can be bought", async ({ page }) => {
@@ -115,10 +159,17 @@ test("Keep my account, or pressing Delete account… again, drops a deletion", a
   await button(page, "Delete account…").click()
   await button(page, "Keep my account").click()
   await expect(group).toHaveCount(0)
+  await expect(button(page, "Delete account…")).toBeFocused()
+  // While the browser sign-in is pending, too.
+  await button(page, "Delete account…").click()
+  await group.getByRole("textbox").fill(EMAIL)
+  await button(page, "Confirm with your Vector sign-in").click()
+  await button(page, "Keep my account").click()
+  await expect(group).toHaveCount(0)
   await button(page, "Delete account…").click()
   await button(page, "Delete account…").click()
   await expect(group).toHaveCount(0)
-  expect(await calls(page)).toEqual([["cancelDeletion"], ["cancelDeletion"]])
+  expect(await calls(page)).toEqual([["cancelDeletion"], ["confirmDeletion"], ["cancelDeletion"], ["cancelDeletion"]])
 })
 
 test("signed out offers Sign in to Vector, which can be cancelled, and nothing to delete", async ({ page }) => {

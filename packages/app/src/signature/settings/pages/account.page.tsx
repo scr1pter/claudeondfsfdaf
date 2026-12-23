@@ -16,7 +16,7 @@ import { accountChip, codiumChanged, newestRead, onCodiumChange, type VectorAcco
 import { useFrameContext } from "../../frame/frame-context"
 import { placeHref } from "../../registry/places"
 import { defineSettingsPage } from "../../registry/settings-pages"
-import { useAccountRow } from "../../sidebar/footer/account"
+import { signatureSample } from "../../data/sample"
 import { SettingsPage, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
 import "./account.page.css"
@@ -58,12 +58,20 @@ function Plans(props: { id: string; status?: ModelPlanStatus.Status; billing: Co
   const platform = usePlatform()
   // Undefined while loading; null when vectordev.ai could not be read.
   const [offers, setOffers] = createSignal<ModelPlanStatus.Offers | null>()
-  onMount(() => {
+  const listed = newestRead()
+  const readOffers = () => {
     const read = platform.vectorAccount?.offers
     if (!read) return setOffers(null)
+    const newest = listed()
     void read()
-      .then((value) => setOffers(value ?? null))
-      .catch(() => setOffers(null))
+      .catch(() => undefined)
+      .then((value) => {
+        if (newest()) setOffers(value ?? null)
+      })
+  }
+  onMount(() => {
+    onCleanup(onCodiumChange(readOffers))
+    readOffers()
   })
   // The plan can change while the list is open, after an upgrade for one.
   const action = (offer: ModelPlanStatus.Offer) =>
@@ -150,8 +158,6 @@ function Plans(props: { id: string; status?: ModelPlanStatus.Status; billing: Co
 function AccountPage() {
   const ctx = useFrameContext()
   const platform = usePlatform()
-  // Who the sidebar's account row names, so the two never disagree about the plan.
-  const row = useAccountRow()
   const [account, setAccount] = createSignal<VectorAccountStatus>({ authenticated: false, pending: false })
   // Until the desktop answers, the page offers neither Sign in nor Sign out.
   const [loaded, setLoaded] = createSignal(false)
@@ -180,13 +186,15 @@ function AccountPage() {
   })
   const planName = (name: string) =>
     name === CodiumPlan.FREE ? name : ctx.t("vxs.sidebar.account.plan", { plan: name })
-  const rowPlan = createMemo(() => {
-    const current = row()
-    return current.kind === "account" ? current.plan : undefined
-  })
-  const founding = createMemo(() => {
-    const current = row()
-    return current.kind === "account" && current.founding
+  // The plan and the Founding pill beside the name, by the sidebar's own rule and from the read the tiles show. In a
+  // development build the boards' sample account stands for both, as it does in the sidebar.
+  const heading = createMemo(() => {
+    const sample = signatureSample().account
+    const live = accountChip(account(), codium())
+    return {
+      plan: sample ? sample.plan : live.plan,
+      founding: sample ? sample.founding === true : live.founding !== undefined,
+    }
   })
   const step = createMemo(() => deletionStep(deleting(), account().deletion))
   const typedMatches = createMemo(() => sameEmail(typed(), account().email))
@@ -195,7 +203,14 @@ function AccountPage() {
     return current ? reportCheckNote(current.checked) : undefined
   })
   const sellsPlans = createMemo(() => summary().kind === "plan" || summary().kind === "coming-soon")
-  const listOpen = createMemo(() => plansOpen() && sellsPlans() && Boolean(platform.vectorAccount?.offers))
+  // A later read of the plan that fails leaves an open list where it was, saying why it offers nothing.
+  const listOpen = createMemo<boolean>(
+    (open) =>
+      plansOpen() &&
+      Boolean(platform.vectorAccount?.offers) &&
+      (sellsPlans() || (open && summary().kind === "error")),
+    false,
+  )
 
   // Reads overlap after a purchase or an account change; an older answer never replaces a newer one.
   const codiumRead = newestRead()
@@ -273,7 +288,9 @@ function AccountPage() {
       .then(setAccount)
       .catch(() => setDeletion({ error: ctx.t("vxs.settings.account.delete.error.start") }))
   }
+  let opener: HTMLButtonElement | undefined
   const keepAccount = () => {
+    opener?.focus()
     setDeleting(false)
     setTyped("")
     setDeletion({})
@@ -372,7 +389,7 @@ function AccountPage() {
               <div data-part="line">
                 <h2 title={identity().title}>
                   <span data-part="name">{identity().title}</span>
-                  <Show when={rowPlan()}>
+                  <Show when={heading().plan}>
                     {(name) => (
                       <>
                         <span data-part="dot-sep"> · </span>
@@ -381,7 +398,7 @@ function AccountPage() {
                     )}
                   </Show>
                 </h2>
-                <Show when={founding()}>
+                <Show when={heading().founding}>
                   <span data-part="founding">{ctx.t("vxs.settings.account.founding")}</span>
                 </Show>
               </div>
@@ -495,7 +512,10 @@ function AccountPage() {
                         </Show>
                         <Show when={current().founding}>
                           {(member) => (
-                            <div data-component="settings-account-founding">
+                            <div
+                              data-component="settings-account-founding"
+                              title={ctx.t("vxs.settings.account.member.listing")}
+                            >
                               <dt>{ctx.t("vxs.settings.account.member")}</dt>
                               <dd>{ctx.t("vxs.settings.account.member.number", { number: member().number })}</dd>
                               <p>{FOUNDING_LOCK}</p>
@@ -689,7 +709,12 @@ function AccountPage() {
                       fallback={<span aria-hidden="true" />}
                     >
                       {(commit) => (
-                        <span data-part="commit" title={ctx.t("vxs.settings.account.reports.commit", { commit: commit() })}>
+                        <span
+                          data-part="commit"
+                          role="img"
+                          aria-label={ctx.t("vxs.settings.account.reports.commit", { commit: commit() })}
+                          title={ctx.t("vxs.settings.account.reports.commit", { commit: commit() })}
+                        >
                           {commit()}
                         </span>
                       )}
@@ -715,6 +740,7 @@ function AccountPage() {
           >
             <div data-part="delete" data-component="settings-account-delete">
               <VxsButton
+                ref={(element: HTMLButtonElement) => (opener = element)}
                 kind="ghost"
                 data-tone="danger"
                 aria-expanded={step() !== "closed"}

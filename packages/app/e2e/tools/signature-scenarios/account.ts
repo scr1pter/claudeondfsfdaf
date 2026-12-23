@@ -14,7 +14,9 @@ export type AccountOptions = {
   /** The account's email. The boards name none. */
   email?: string
   /** The Codium status. */
-  codium?: "plan" | "soon" | "downgrade" | "update-card" | "confirm-payment" | "founding" | "low" | "error"
+  codium?: "plan" | "none" | "ending" | "soon" | "downgrade" | "update-card" | "confirm-payment" | "founding"
+  /** How a billing request ends: on the website (default), failed, or with the window still open. */
+  billing?: "website" | "failed" | "open"
   /** Also the bug reports this computer sent. */
   reports?: boolean
 }
@@ -27,12 +29,12 @@ function codiumStatus(kind: NonNullable<AccountOptions["codium"]>) {
   const base = { signedIn: true, enabled: true, access: true, purchased: { bought: false }, empty: false, low: false }
   const plan = { id: "vector-100", name: "Max", left: 0.64, renewsAt, cancelAtPeriodEnd: false, state: "active" }
   if (kind === "soon") return { ...base, enabled: false, access: false }
-  if (kind === "error") return { ...base, error: "Vector could not load your Codium usage. Try again shortly." }
+  if (kind === "none") return { ...base, access: false }
+  if (kind === "ending") return { ...base, plan: { ...plan, cancelAtPeriodEnd: true } }
   if (kind === "downgrade") return { ...base, plan: { ...plan, scheduled: { id: "vector-50", name: "Pro", at: renewsAt } } }
   if (kind === "update-card" || kind === "confirm-payment")
     return { ...base, access: false, plan: { ...plan, state: "paused", action: kind } }
   if (kind === "founding") return { ...base, plan, founding: { number: 214 } }
-  if (kind === "low") return { ...base, low: true, plan: { ...plan, left: 0.06 } }
   return { ...base, plan }
 }
 
@@ -89,6 +91,8 @@ export default function scenario(options: Options = {}): Scenario {
             offers: async () => input.offers,
             billing: async (request: unknown) => {
               call("billing", request)
+              if (input.billing === "open") return new Promise(() => {})
+              if (input.billing === "failed") return { outcome: "failed", message: "The card was declined." }
               return { outcome: "website" }
             },
             confirmDeletion: step("confirmDeletion", () => ({ ...state.account, deletion: "confirming" })),
@@ -121,6 +125,7 @@ export default function scenario(options: Options = {}): Scenario {
         {
           who,
           email: options.email,
+          billing: options.billing ?? "website",
           status: codiumStatus(kind),
           offers: {
             enabled: kind !== "soon",
