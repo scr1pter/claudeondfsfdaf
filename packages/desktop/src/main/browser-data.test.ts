@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, mock, test } from "bun:test"
 
 // Clearing what Vector's browser keeps, against a stand-in for Electron's session.
 type Cookie = { name: string; domain: string; path: string; secure: boolean }
-const state = { cookies: [] as Cookie[], cleared: [] as (string | undefined)[], partitions: new Set<string>() }
+const state = { cookies: [] as Cookie[], cleared: [] as (string | undefined)[], partitions: new Set<string>(), logins: 1 }
 const stored = new Map<string, unknown>()
 const profile = {
   cookies: {
@@ -21,6 +21,7 @@ const profile = {
     if (!options) state.cookies = []
   },
   clearCache: async () => {},
+  clearAuthCache: async () => void (state.logins = 0),
 }
 type Page = { session: unknown; url: string; reloads: number; go(url: string): void }
 const pages: Page[] = []
@@ -62,6 +63,7 @@ beforeEach(() => {
   stored.clear()
   pages.length = 0
   state.cleared = []
+  state.logins = 1
   state.cookies = [cookie(".google.com"), cookie("www.google.com", "a"), cookie("notgoogle.com"), cookie("localhost")]
 })
 
@@ -102,6 +104,7 @@ test("refuses a site it did not list, and an empty name is not every site", asyn
 
 test("clears everything only when no site is named, in Vector's own profile only", async () => {
   expect((await data.clearBrowserData()).sites).toEqual([])
+  expect(state.logins).toBe(0)
   expect([...state.partitions]).toEqual(["persist:vector-browser"])
 })
 

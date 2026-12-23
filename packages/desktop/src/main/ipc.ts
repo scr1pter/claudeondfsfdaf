@@ -33,7 +33,7 @@ import type { SidecarListener } from "./server"
 import { vaultBackup, vaultStarting } from "./vault-runtime"
 import { createDesktopOps } from "./ops"
 import { createHostedClient } from "./hosted-client"
-import { openLiveViewWindow } from "./hosted-window"
+import { hostedPanes, openLiveViewWindow } from "./hosted-window"
 import { resolveGithubAccess } from "./github-access"
 import { askHelpAssistant, type HelpInput } from "./help-assistant"
 import { clearLocalMemory, readLocalMemory, writeLocalMemory } from "./local-memory"
@@ -240,6 +240,7 @@ import {
   saveServerCredential,
   type ServerCredential,
 } from "./server-credentials"
+import { captureArtifact } from "./artifact-capture"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -544,7 +545,7 @@ export function registerIpcHandlers(deps: Deps) {
   handle("ops-image", (_event, input: unknown) => desktopOps.image(input))
   handle("ops-merge", (_event, input: unknown) => desktopOps.merge(input))
   // The cloud computer (WP A56). The account token stays in the main process; the renderer gets vectordev.ai's answers,
-  // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's window.
+  // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's page.
   const hosted = createHostedClient({
     token: () => vectorAccount.token(),
     openLiveView: (target) => openLiveViewWindow(target, BrowserWindow.getFocusedWindow()),
@@ -554,6 +555,16 @@ export function registerIpcHandlers(deps: Deps) {
   handle("hosted-live-view", (_event, input: unknown) => hosted.liveView(input))
   handle("hosted-files", (_event, input: unknown) => hosted.files(input))
   handle("hosted-open", (_event, input: unknown) => hosted.open(input))
+  // The same live view beside the chat (hosted-pane.ts), as `hosted-pane-changed` events to the window that asked.
+  const hostedPane = hostedPanes()
+  handle("hosted-pane-open", (event, input: unknown) =>
+    hostedPane.open(BrowserWindow.fromWebContents(event.sender), input, (open) => hosted.paneView(input, open)),
+  )
+  on("hosted-pane-place", (event, input: unknown) =>
+    hostedPane.place(BrowserWindow.fromWebContents(event.sender), input),
+  )
+  on("hosted-pane-focus", (event, id: unknown) => hostedPane.focus(BrowserWindow.fromWebContents(event.sender), id))
+  on("hosted-pane-close", (event, id: unknown) => hostedPane.close(BrowserWindow.fromWebContents(event.sender), id))
   handle("help-assistant-ask", (_event, input: HelpInput) => askHelpAssistant(input))
   handle("agent-teams-list", (_event, scope?: { sourcePath?: string; parentSessionId?: string }) =>
     listAgentTeams(scope),
@@ -1219,6 +1230,8 @@ export function registerIpcHandlers(deps: Deps) {
       relaunch: deps.relaunch,
     })
   })
+  // The Artifacts pane's picture of an HTML file: its text goes in, checked there, and only a PNG comes back.
+  handle("artifact-capture", (_event, input: unknown) => captureArtifact(input))
 }
 
 function requireRendererStore(name: unknown) {

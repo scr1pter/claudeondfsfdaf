@@ -71,6 +71,7 @@ export async function clearBrowserData(site?: string) {
   if (site === undefined) {
     await target.clearStorageData()
     await target.clearCache()
+    await target.clearAuthCache()
     getStore().delete(ORIGINS_KEY)
     reloadPages(target, () => true)
     return browserSites()

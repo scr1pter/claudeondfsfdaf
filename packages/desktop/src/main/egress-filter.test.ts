@@ -33,6 +33,8 @@ describe("decideChromium", () => {
     ["research-browser", "http://127.0.0.1:4096/", OFF, "allow", "local-off", "research-browser"],
     // Vector's own windows: their files, this computer, Vector servers on your network and the model servers.
     ["app", "oc://renderer/index.html", NONE, "allow", "loopback", "unlabelled"],
+    ["other", "vector-artifact://artifact/", NONE, "allow", "loopback", "unlabelled"],
+    ["research-browser", "vector-artifact://artifact/", ASK, "block", "unlabelled", "research-browser"],
     ["app", "file:///Applications/Vector.app/icon.png", NONE, "allow", "loopback", "unlabelled"],
     ["app", "data:image/png;base64,AAAA", NONE, "allow", "loopback", "unlabelled"],
     ["app", "blob:oc://renderer/1f0e", NONE, "allow", "loopback", "unlabelled"],

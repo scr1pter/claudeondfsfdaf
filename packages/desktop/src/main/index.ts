@@ -70,6 +70,7 @@ import { forgetSignIns, watchOrigins } from "./browser-data"
 import { getBrowserWatchers } from "./browser-window"
 import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
+import { loggedAddress } from "./security-redaction"
 import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
 import { registerManagedVectorAccount, vectorAccount } from "./vector-account-runtime"
 import { backgroundModeStatus, requestQuit } from "./background-mode"
@@ -398,7 +399,7 @@ const main = Effect.gen(function* () {
   })
 
   app.on("render-process-gone", (_event, webContents, details) => {
-    writeLog("window", "app render process gone", { url: webContents.getURL(), details }, "error")
+    writeLog("window", "app render process gone", { url: loggedAddress(webContents.getURL()), details }, "error")
   })
 
   setRelaunchHandler(() => {

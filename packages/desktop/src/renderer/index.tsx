@@ -353,6 +353,11 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
 
     setUsageSharing: (enabled) => window.api.setUsageSharing(enabled),
 
+    browserProfile: {
+      remembers: () => window.api.browserData.sites().then((kept) => kept.remember),
+      setRemember: (remember) => window.api.browserData.remember(remember).then(() => {}),
+      clear: () => window.api.browserData.clear().then(() => {}),
+    },
     getBackgroundMode: () => window.api.getBackgroundMode(),
 
     setBackgroundMode: (mode) => window.api.setBackgroundMode(mode),
@@ -394,6 +399,7 @@ function desktopComputer(api: ElectronAPI["computer"]): NonNullable<Platform["co
     recheck: () => api.recheck(),
     inputSetup: (action) =>
       api.inputSetup ? api.inputSetup(action) : Promise.reject(new Error("Input setup is unavailable.")),
+    onSetupRequest: (cb) => api.onSetupRequest?.(cb) ?? (() => {}),
     openPane: (id) => api.openPane(id),
     reset: (id) => api.reset(id),
     apps: (query) => api.apps(query),

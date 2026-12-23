@@ -208,15 +208,4 @@ export function normalizeBrowserUrl(value: string) {
   return `http://${trimmed}`
 }
 
-export function isLocalBrowserUrl(value: string) {
-  try {
-    const url = new URL(value)
-    if (url.protocol !== "http:" && url.protocol !== "https:") return false
-    const host = url.hostname.toLowerCase()
-    return (
-      host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost")
-    )
-  } catch {
-    return false
-  }
-}
+export { isLocalBrowserUrl } from "@vectordevai/schema/local-url"

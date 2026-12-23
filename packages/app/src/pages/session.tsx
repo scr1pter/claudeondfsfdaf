@@ -46,6 +46,7 @@ import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
 import { TasksPane } from "@/signature/screens/tasks"
+import { GitOffer } from "@/signature/panels/git-offer"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -1187,7 +1188,12 @@ export default function Page() {
 
   const isEditableTarget = (target: EventTarget | null | undefined) => {
     if (!(target instanceof HTMLElement)) return false
-    return /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) || target.isContentEditable
+    // The code editor types through an edit context: its field is a plain element with this role.
+    return (
+      /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) ||
+      target.isContentEditable ||
+      target.closest('[role="textbox"]') !== null
+    )
   }
 
   const deepActiveElement = () => {
@@ -1409,6 +1415,7 @@ export default function Page() {
       return language.t("session.review.loadingChanges")
     }
     if (store.changes === "turn" && nogit()) {
+      if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
     return <SessionReviewEmptyChangesV2 />
@@ -1885,7 +1892,11 @@ export default function Page() {
     // A queued computer mention refused at dispatch stays queued; [Set up] opens onboarding without touching it.
     if (err instanceof ComputerSendGate.Refusal) {
       const computer = platform.computer
-      showComputerRefusal(err, language.t, computer ? () => void openComputerSetup(dialog, computer) : undefined)
+      showComputerRefusal(
+        err,
+        language.t,
+        computer ? (target) => void openComputerSetup(dialog, computer, { target }) : undefined,
+      )
       return
     }
     showToast({

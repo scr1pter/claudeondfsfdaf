@@ -15,6 +15,7 @@ import { useLanguage } from "@/context/language"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
 import { PaneBadge, PaneGlyph, PanelsMenuContent, usePanelsMenu, useSidePanelState } from "../header/panels-button"
+import { changesReader } from "../panels/changes-reader"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import { LEGACY_PANEL_IDS, panelCommand, type PanelDefinition } from "../registry/panels"
@@ -70,6 +71,8 @@ function Chip(props: {
   title: string
   closeLabel: string
   file?: boolean
+  /** The chip of what is on screen beside the selected pane: the Changes reader's file. */
+  current?: boolean
   onPick(): void
   onClose(): void
   children: JSX.Element
@@ -80,6 +83,7 @@ function Chip(props: {
         type="button"
         role="tab"
         aria-selected={props.selected}
+        aria-current={props.current ? "page" : undefined}
         tabIndex={props.selected ? 0 : -1}
         title={props.title}
         data-slot="tab"
@@ -187,7 +191,8 @@ export function SignaturePanelStrip(props: {
       ? ctx.t(panel.label)
       : `${ctx.t(panel.label)}  ${formatKeybind(panel.shortcut, language.t)}`
 
-  // Arrow keys walk the tabs and pick as they go, as a tab list does.
+  // Arrow keys walk the tabs and pick as they go, as a tab list does. Walking onto Changes is not a click on it.
+  let roving = false
   const rove = (event: KeyboardEvent & { currentTarget: HTMLDivElement }) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
     if (!(event.target instanceof HTMLElement) || event.target.getAttribute("role") !== "tab") return
@@ -202,7 +207,9 @@ export function SignaturePanelStrip(props: {
     if (!next) return
     event.preventDefault()
     next.focus()
+    roving = true
     next.click()
+    roving = false
   }
 
   return (
@@ -221,7 +228,11 @@ export function SignaturePanelStrip(props: {
               selected={props.active === panel.id}
               title={title(panel)}
               closeLabel={closeLabel(panel)}
-              onPick={() => props.onPick(panel.id)}
+              onPick={() => {
+                // A click on Changes while its reader is open goes back to the list.
+                if (panel.id === "review" && props.active === panel.id && !roving) changesReader()?.close()
+                props.onPick(panel.id)
+              }}
               onClose={() => props.onClose(panel.id)}
             >
               <span data-slot="glyph" data-pane={panel.id}>
@@ -234,6 +245,27 @@ export function SignaturePanelStrip(props: {
             </Chip>
           )}
         </For>
+        <Show when={props.panes.includes("review") && changesReader()} keyed>
+          {(reader) => (
+            <span data-vxs-part="panel-file">
+              <Chip
+                file
+                kind={kind()}
+                selected={false}
+                current
+                title={reader.file}
+                closeLabel={language.t("vxs.panels.closeTab", { label: getFilename(reader.file) })}
+                onPick={() => props.onPick("review")}
+                onClose={reader.close}
+              >
+                <span data-slot="glyph">
+                  <FileGlyph />
+                </span>
+                <span data-slot="name">{getFilename(reader.file)}</span>
+              </Chip>
+            </span>
+          )}
+        </Show>
         <SortableProvider ids={props.files}>
           <For each={props.files}>
             {(tab) => (

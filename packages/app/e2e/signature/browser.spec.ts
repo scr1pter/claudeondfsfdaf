@@ -601,9 +601,9 @@ test("flag off: today's preview panel is the one that opens", async ({ page }) =
 const LINK = "https://docs.example.test/page"
 
 /** Opens a session with links going to Vector's browser, and puts one into its first reply. */
-async function withLink(page: Page, input: BrowserOptions & { pane?: string } = {}) {
-  await page.addInitScript(() => {
-    localStorage.setItem("vector.shell.open-links.v1", "vector")
+async function withLink(page: Page, input: BrowserOptions & { pane?: string } = {}, target = "vector") {
+  await page.addInitScript((target) => {
+    localStorage.setItem("vector.shell.open-links.v1", target)
     const opened: string[] = []
     Object.assign(window, {
       __opened: opened,
@@ -612,7 +612,7 @@ async function withLink(page: Page, input: BrowserOptions & { pane?: string } = 
         return null
       },
     })
-  })
+  }, target)
   const result = await open(page, input)
   await page.getByText("I’ll open the Codium page at 768 px").evaluate((reply, href) => {
     const link = document.createElement("a")
@@ -825,4 +825,11 @@ test("a link clicked in the chat card's own copy opens once in the page under it
   expect(answers).toEqual(["one", "one"])
   await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: LINK, allowExternal: true }])
   expect(posts(/\/abort$/)).toHaveLength(1)
+})
+
+test("under the default setting, Ctrl sends one link to Vector's browser", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle" }, "system")
+  await link.click({ modifiers: ["Control"] })
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: LINK, allowExternal: true }])
+  expect(await elsewhere(page)).toEqual([])
 })
