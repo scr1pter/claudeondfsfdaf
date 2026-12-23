@@ -17,6 +17,7 @@ async function open(
     settings?: "github" | "playbooks"
     step?: GithubStep
     working?: boolean
+    old?: boolean
     width?: number
     sidebar?: number
     /** The folder of the repository picked last, when it is not the open session's. */
@@ -27,7 +28,12 @@ async function open(
     on?: boolean
   } = {},
 ) {
-  const setup = scenario({ settings: input.settings ?? "github", github: input.step, working: input.working })
+  const setup = scenario({
+    settings: input.settings ?? "github",
+    github: input.step,
+    working: input.working,
+    old: input.old,
+  })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   if (input.route === "agent") {
     const list = setup.mock.sessions as Record<string, unknown>[]
@@ -336,3 +342,26 @@ for (const sidebar of [228, 460]) {
     }
   })
 }
+
+for (const step of ["stale", "taken"] as const) {
+  test(`${step}: bindings, Unbind, runs and schedules stay`, async ({ page }) => {
+    await open(page, { step })
+    await expect(button(page, "Unbind")).toBeVisible()
+    await expect(root(page).getByText("Fix the lint error · PR #2188")).toBeVisible()
+    await expect(root(page).getByText("nightly-deps")).toBeVisible()
+  })
+}
+
+test("Connected tools opens under its row instead of leaving for a new session", async ({ page }) => {
+  await open(page, { settings: "playbooks" })
+  await button(page, "Open").click()
+  // Today's list with its review settings, until Connected tools has its place (link-row.tsx).
+  await expect(root(page).getByLabel("Review rounds")).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/settings\/playbooks$/)
+})
+
+test("an older engine is said to have no workflow settings", async ({ page }) => {
+  await open(page, { settings: "playbooks", old: true })
+  await expect(root(page).getByText("This server's version has no workflow settings.")).toBeVisible()
+  await expect(root(page).getByText("Loading…", { exact: true })).toHaveCount(0)
+})

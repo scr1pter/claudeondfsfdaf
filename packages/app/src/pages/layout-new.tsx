@@ -3897,7 +3897,7 @@ export default function NewLayout(props: ParentProps) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       // Chat search only exists on task routes; elsewhere pages own mod+f. So does
       // a find scope (the Changes reader), whose diff has its own find bar, and an open file.
-      if (!taskRoute() || findCovered() || fileFindShown()) return
+      if (!taskRoute() || findCovered(event) || fileFindShown()) return
       if (
         [document.activeElement, event.target].some(
           (node) => node instanceof Element && node.closest("[data-find-scope]"),

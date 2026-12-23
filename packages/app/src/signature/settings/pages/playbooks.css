@@ -153,30 +153,6 @@ html[data-shell="signature"] [data-vxs-playbooks] [data-part="error"] {
   color: var(--vxs-diff-del);
 }
 
-html[data-shell="signature"] [data-vxs-playbooks] [data-part="tools"] {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  box-sizing: border-box;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--vxs-hairline);
-}
-
-html[data-shell="signature"] [data-vxs-playbooks] [data-part="tools"] [data-part="glyph"] {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  color: var(--vxs-icon);
-}
-
-html[data-shell="signature"] [data-vxs-playbooks] [data-part="tools"] [data-part="words"] {
-  flex: 1;
-  min-width: 0;
-}
-
 @container vxs-settings-page (max-width: 439px) {
   html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] {
     grid-template-columns: minmax(0, 1fr);
@@ -191,14 +167,4 @@ html[data-shell="signature"] [data-vxs-playbooks] [data-part="tools"] [data-part
 
 html[data-shell="signature"] [data-vxs-playbooks] [data-component="vxs-button"][data-kind="ghost"][data-size="24"] {
   padding: 0 8px;
-}
-
-/* The board draws this footer's line as an inset shadow, so it adds no height. */
-html[data-shell="signature"] .vxs-stop-work [data-vxs="dialog-footer"] {
-  border-top: 0;
-  box-shadow: inset 0 1px 0 var(--vxs-hairline);
-}
-
-html[data-shell="signature"] .vxs-stop-work [data-vxs="dialog-header"] [data-part="description"] {
-  margin-top: 4px;
 }

@@ -26,7 +26,7 @@ export type ScheduledTask = {
   cloud?: boolean
 }
 
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 // "08:00" -> {hours: 8, minutes: 0}. Invalid input yields undefined so callers
 // render "Invalid schedule" instead of silently running at midnight.
@@ -256,6 +256,35 @@ export function buildAutomationTargets(drafts: readonly AutomationTargetDraft[])
     )
 }
 
+// What still keeps the form from being created, in the order it is asked for.
+export type AutomationGap = "prompt" | "targets" | "time" | "moment" | "past"
+
+export function automationGap(draft: AutomationDraft, now: Date): AutomationGap | undefined {
+  if (!draft.prompt.trim()) return "prompt"
+  if (buildAutomationTargets(draft.targets).length === 0) return "targets"
+  return scheduleGap(draft, now)
+}
+
+// The same for the schedule alone.
+export function scheduleGap(
+  draft: Pick<AutomationDraft, "kind" | "at" | "time" | "weekday">,
+  now: Date,
+): Extract<AutomationGap, "time" | "moment" | "past"> | undefined {
+  const recurrence = buildRecurrence(draft)
+  if (!recurrence) return draft.kind === "once" ? "moment" : "time"
+  // A one-shot already in the past has no next run, so the scheduler would
+  // store a record that can never fire. Refuse it at the form.
+  return nextRun(recurrence, now) ? undefined : "past"
+}
+
+const GAP_ERROR: Record<AutomationGap, string> = {
+  prompt: "Write the task this automation should run.",
+  targets: "Choose at least one repository to run in.",
+  time: "Pick a valid time.",
+  moment: "Pick a date and time.",
+  past: "That time has already passed. Pick a moment in the future.",
+}
+
 // The input the form currently describes, or the reason it cannot be created.
 // The reason is returned rather than a bare undefined so the panel can say why
 // the button is disabled instead of leaving the reader to guess which of four
@@ -264,22 +293,13 @@ export function buildAutomationInput(
   draft: AutomationDraft,
   now: Date,
 ): { ok: true; input: AutomationInput } | { ok: false; error: string } {
+  const gap = automationGap(draft, now)
+  const recurrence = buildRecurrence(draft)
+  const runAt = recurrence && nextRun(recurrence, now)
+  if (gap || !recurrence || !runAt) return { ok: false, error: GAP_ERROR[gap ?? "past"] }
+
   const prompt = draft.prompt.trim()
-  if (!prompt) return { ok: false, error: "Write the task this automation should run." }
-
   const targets = buildAutomationTargets(draft.targets)
-  if (targets.length === 0) return { ok: false, error: "Choose at least one repository to run in." }
-
-  const recurrence = buildRecurrence({ kind: draft.kind, at: draft.at, time: draft.time, weekday: draft.weekday })
-  if (!recurrence) {
-    return { ok: false, error: draft.kind === "once" ? "Pick a date and time." : "Pick a valid time." }
-  }
-
-  // A one-shot already in the past has no next run, so the scheduler would
-  // store a record that can never fire. Refuse it at the form.
-  const runAt = nextRun(recurrence, now)
-  if (!runAt) return { ok: false, error: "That time has already passed. Pick a moment in the future." }
-
   return {
     ok: true,
     input: {
@@ -325,21 +345,39 @@ export function describeAutomationTargets(
   return `${targets.length} repositories · ${continuing} existing, ${targets.length - continuing} new`
 }
 
+// Where a record stands: paused, at work, waiting for `at`, or finished for good.
+export type AutomationState = { kind: "paused" | "running" | "done" } | { kind: "waiting"; at: Date }
+
 // `runAt` is the scheduler's own pending slot, so it is trusted over recomputing
 // the recurrence here: a run pulled forward by hand, or advanced past a window
 // missed while the app was closed, sits somewhere the rule alone cannot predict.
+export function automationState(
+  record: Pick<AutomationRecord, "runAt" | "paused" | "status" | "recurrence">,
+  now: Date,
+): AutomationState {
+  if (record.paused) return { kind: "paused" }
+  if (record.status === "running") return { kind: "running" }
+  const at = automationNextRun(record, now)
+  return at ? { kind: "waiting", at } : { kind: "done" }
+}
+
+function automationNextRun(record: Pick<AutomationRecord, "runAt" | "status" | "recurrence">, now: Date) {
+  if (record.status === "scheduled") {
+    const at = new Date(record.runAt)
+    return Number.isNaN(at.getTime()) ? undefined : at
+  }
+  if (!record.recurrence || record.recurrence.kind === "once") return undefined
+  return nextRun(record.recurrence, now)
+}
+
 export function describeAutomationNextRun(
   record: Pick<AutomationRecord, "runAt" | "paused" | "status" | "recurrence">,
   now: Date,
 ): string {
-  if (record.paused) return "Paused"
-  if (record.status === "running") return "Running now"
-  const at = new Date(record.runAt)
-  if (record.status === "scheduled") return describeNextRun(Number.isNaN(at.getTime()) ? undefined : at, now)
-  if (record.recurrence && record.recurrence.kind !== "once") {
-    return describeNextRun(nextRun(record.recurrence, now), now)
-  }
-  return "No further runs"
+  const state = automationState(record, now)
+  if (state.kind === "paused") return "Paused"
+  if (state.kind === "running") return "Running now"
+  return describeNextRun(state.kind === "waiting" ? state.at : undefined, now)
 }
 
 // Says out loud that a burst of occurrences was collapsed into one run. The
