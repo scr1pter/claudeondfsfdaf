@@ -21,7 +21,7 @@ const ids = () => visibleSettingsPages(pages, ctx).map((page) => page.id)
 test("a page that depends on the account or the engine waits for the answer, and goes when it ends", () => {
   expect(ids()).toEqual(["trust"])
   createRoot((dispose) => {
-    provideSettingsFacts((page) => page !== "remote")
+    provideSettingsFacts({ available: (page) => page !== "remote" })
     expect(ids()).toEqual(["trust", "zdr"])
     dispose()
   })

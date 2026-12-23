@@ -20,11 +20,16 @@ function ZdrAgreement(
     host?: string
     client: VectorClient
     onDone?: (status: ZdrStatus) => void
+    /** Told while the agreement is on its way, also when the dialog was closed meanwhile. */
+    onPending?: (pending: boolean) => void
+    /** What went wrong after the dialog was closed. */
+    onLateError?: (text: string) => void
   }>,
 ) {
   const ctx = useFrameContext()
   const restore = rememberFocus()
   const id = createUniqueId()
+  const changed = ctx.t("vxs.settings.zdr.agreement.changed")
   const form = agreementForm(props.providerID, props.name, props.host)
   const [operator, setOperator] = createSignal(form.operator)
   const [project, setProject] = createSignal("")
@@ -47,15 +52,18 @@ function ZdrAgreement(
     )
     if ("problem" in read) return setError(read.problem)
     // Read now: the dialog may be closed before the engine answers.
-    const done = props.onDone
+    const { onDone, onPending, onLateError } = props
+    const failed = (text: string) => (open.now ? setError(text) : onLateError?.(text))
     setPending(true)
+    onPending?.(true)
     const outcome = await zdrChange(() =>
       props.client.zdr.attestations.add({ attestations: [read.entry], confirm: true }, { throwOnError: false }),
     )
     setPending(false)
-    if ("error" in outcome) return setError(outcome.error)
-    if ("confirm" in outcome) return setError(ctx.t("vxs.settings.zdr.agreement.changed"))
-    done?.(outcome.status)
+    onPending?.(false)
+    if ("error" in outcome) return failed(outcome.error)
+    if ("confirm" in outcome) return failed(changed)
+    onDone?.(outcome.status)
     if (open.now) props.close()
   }
 

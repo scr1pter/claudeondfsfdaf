@@ -58,12 +58,16 @@ function Zdr() {
   const ctx = useFrameContext()
   const reader = useZdrStatus()
   const serverSync = useServerSync()
+  // The reader keeps its last answer when a reconnect reaches an engine without zero data retention. That answer is not
+  // that engine's, so nothing of it shows.
+  const supported = () => serverSync().capabilities().zeroDataRetention
+  const current = () => (supported() ? reader.status() : undefined)
   const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal("")
   const [column, setColumn] = createSignal<HTMLElement>()
   const name = (id: string) => brandProviderName(id, serverSync().data.provider.all.get(id)?.name)
   const rows = createMemo(() => {
-    const status = reader.status()
+    const status = current()
     return status ? providerRows(status, name) : []
   })
   const mounted = { now: true }
@@ -73,7 +77,7 @@ function Zdr() {
     ctx.overlays.close("zdr-confirm")
     ctx.overlays.close("zdr-agreement")
   }
-  createEffect(on(reader.client, closeDialogs, { defer: true }))
+  createEffect(on([reader.client, supported], closeDialogs, { defer: true }))
   onCleanup(() => {
     mounted.now = false
     closeDialogs()
@@ -86,7 +90,7 @@ function Zdr() {
     restore = rememberFocus(),
   ) => {
     const client = reader.client()
-    if (!client || pending()) return
+    if (!client || !supported() || pending()) return
     setPending(true)
     setError("")
     const outcome = await zdrChange(() => run(client))
@@ -101,7 +105,7 @@ function Zdr() {
   }
   const ask = async (copy: Parameters<typeof askZdr>[1], from: Element | null | undefined) => {
     const client = reader.client()
-    return (await askZdr(ctx, copy, from)) && mounted.now && reader.client() === client
+    return (await askZdr(ctx, copy, from)) && mounted.now && supported() && reader.client() === client
   }
 
   // A click changes a switch before it has the focus, so the focus goes back to the switch itself.
@@ -123,7 +127,8 @@ function Zdr() {
   }
   const agreement = (row: ProviderRow) => {
     const client = reader.client()
-    if (!client) return
+    if (!client || pending()) return
+    setError("")
     ctx.overlays.open("zdr-agreement", {
       providerID: row.id,
       name: row.name,
@@ -132,19 +137,26 @@ function Zdr() {
       onDone: (status: Parameters<typeof reader.set>[0]) => {
         if (mounted.now && reader.client() === client) reader.set(status)
       },
+      // Closing the dialog does not take back what was sent: until the answer the page waits, and says what went wrong.
+      onPending: setPending,
+      onLateError: (text: string) => {
+        if (!mounted.now || reader.client() !== client) return
+        setError(text)
+        reader.refresh()
+      },
     })
   }
 
   return (
     <div ref={setColumn} data-vxs-zdr="page">
       <Show
-        when={reader.status()}
+        when={current()}
         fallback={
           <Show
-            when={reader.guest()}
+            when={supported() && reader.guest()}
             fallback={
               <Show
-                when={reader.failure()}
+                when={supported() && reader.failure()}
                 fallback={
                   <Line>
                     {ctx.t(
@@ -277,7 +289,7 @@ function Zdr() {
                     {(id) => (
                       <Provider
                         row={rows().find((row) => row.id === id)}
-                        disabled={(reader.status()?.locked ?? true) || pending()}
+                        disabled={(current()?.locked ?? true) || pending()}
                         onAdd={agreement}
                         onRemove={(attestation) =>
                           void send((client) =>

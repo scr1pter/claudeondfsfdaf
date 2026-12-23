@@ -2,11 +2,15 @@
 // server, like settings.spec.ts: F9 opens the page.
 // Run: bunx playwright test e2e/signature/settings-permissions.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario, projects } from "../tools/signature-scenarios/base"
+import { installScenario, projects, WARN_ID } from "../tools/signature-scenarios/base"
 import scenario, { permissionsServer, type PermissionsServer } from "../tools/signature-scenarios/settings-permissions"
 import { seedSignature } from "./flag"
 
-async function open(page: Page, server: PermissionsServer, input: { folder?: boolean; width?: number } = {}) {
+async function open(
+  page: Page,
+  server: PermissionsServer,
+  input: { folder?: boolean; width?: number; route?: string; ready?: Locator } = {},
+) {
   const setup = scenario({ server, folder: input.folder })
   await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -16,9 +20,10 @@ async function open(page: Page, server: PermissionsServer, input: { folder?: boo
       "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 300 }),
     },
   })
-  await page.goto(input.folder === false ? setup.paths.home : setup.paths.session)
+  await page.goto(input.route ?? (input.folder === false ? setup.paths.home : setup.paths.session))
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.locator("[data-vxs-sidebar]").waitFor()
+  await input.ready?.waitFor()
   await page.keyboard.press("F9")
   await expect(content(page).getByRole("heading", { level: 1 })).toHaveText("Permissions")
 }
@@ -143,6 +148,59 @@ test("with no repository the page asks for one", async ({ page }) => {
   await expect(content(page)).toContainText("Open a repository to see its permissions.")
   await expect(content(page).getByRole("region")).toHaveCount(0)
   expect(server.listed).toEqual([])
+})
+
+test("opened from an agent's own workspace, it is about that workspace's folder", async ({ page }) => {
+  const server = permissionsServer()
+  const repository = projects[0]!.directory
+  const folder = `${repository}/isolated`
+  await page.addInitScript(
+    (workspace) => {
+      const api = {
+        list: async () => [structuredClone(workspace)],
+        refresh: async () => structuredClone(workspace),
+        stop: async () => structuredClone(workspace),
+      }
+      Object.defineProperty(window, "api", { configurable: true, value: { parallelWorkspaces: api } })
+    },
+    {
+      id: "workspace-one",
+      name: "Fix the search types",
+      taskPrompt: "Fix the search types",
+      runtime: "claude-code",
+      provider: "External agent",
+      model: "Runtime default",
+      sourcePath: repository,
+      parentSessionId: WARN_ID,
+      isolatedPath: folder,
+      isolation: "git-worktree",
+      gitBranch: "vector-parallel/one",
+      status: "needs review",
+      progress: 100,
+      lastAction: "",
+      createdAt: "2026-10-23T10:00:00.000Z",
+      lastActivityAt: "2026-10-23T10:01:00.000Z",
+      changedFilesCount: 0,
+      riskLevel: "low",
+      estimatedCost: "",
+      mergeState: "none",
+      logs: [],
+      terminalOutput: [],
+      browserResults: [],
+      changedFiles: [],
+      diff: "",
+      turns: [],
+    },
+  )
+  await open(page, server, {
+    route: `/parallel-workspaces/workspace-one?${new URLSearchParams({ project: repository, parentSession: WARN_ID })}`,
+    ready: page.locator('[data-workspace-id="workspace-one"]'),
+  })
+  await expect(content(page).locator('[data-vxs-permissions="folder"]')).toHaveText(folder)
+  await removes(page).first().click()
+  await expect(rows(page)).toHaveCount(2)
+  expect(new Set(server.listed)).toEqual(new Set([folder]))
+  expect(server.forgotten.map((sent) => sent.directory)).toEqual([folder])
 })
 
 test("answers that cannot be read say so, and the tools still show", async ({ page }) => {

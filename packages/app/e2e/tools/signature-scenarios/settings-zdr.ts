@@ -87,6 +87,8 @@ export type ZdrEngine = {
   /** Every request that would change something, in order. */
   sent: ZdrRequest[]
   reads: number
+  /** False once the app reconnects to an engine without zero data retention. */
+  supported: boolean
   /** Answers the next change instead of the engine. */
   reply?: () => Reply | Promise<Reply>
 }
@@ -153,12 +155,27 @@ export default function scenario(options: Options = {}): Scenario & { engine: Zd
   const zdr = options.zdr ?? {}
   const board = options.board ?? "general"
   const inner = settingsScenario({ ...options, settings: options.settings ?? "zdr", board })
-  const engine: ZdrEngine = { status: decide(zdrStates[zdr.state ?? "off"]), read: zdr.read, sent: [], reads: 0 }
+  const engine: ZdrEngine = {
+    status: decide(zdrStates[zdr.state ?? "off"]),
+    read: zdr.read,
+    supported: !zdr.unsupported,
+    sent: [],
+    reads: 0,
+  }
   return {
     ...inner,
     engine,
-    mock: { ...inner.mock, capabilities: { zeroDataRetention: !zdr.unsupported } },
-    storage: { ...inner.storage, ...sample(board, !zdr.unsupported) },
+    mock: {
+      ...inner.mock,
+      capabilities: () => ({ zeroDataRetention: engine.supported }),
+      // The app reads what an engine can do again after this event.
+      events: () =>
+        engine.supported || zdr.unsupported
+          ? (inner.mock.events?.() ?? [])
+          : [{ directory: "global", payload: { type: "global.disposed", properties: {} } }],
+      eventRetry: 200,
+    },
+    storage: { ...inner.storage, ...sample(board) },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
       await routes(page, engine)
@@ -166,12 +183,12 @@ export default function scenario(options: Options = {}): Scenario & { engine: Zd
   }
 }
 
-/** The board's sample hides this page, which no board draws. */
-function sample(board: "general" | "branches" | "more", shown: boolean) {
+/** The boards' sample hides this page, which no board draws. Here the engine's capability decides, as in the app. */
+function sample(board: "general" | "branches" | "more") {
   return Object.fromEntries(
     Object.entries(settingsSample(board).storage ?? {}).map(([key, value]) => {
       const data = JSON.parse(value)
-      data.settings.pages.zdr = shown
+      delete data.settings.pages.zdr
       return [key, JSON.stringify(data)]
     }),
   )

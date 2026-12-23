@@ -33,12 +33,12 @@ function PermissionsPage() {
         </SettingsPage>
       }
     >
-      {(client) => <FolderPermissions client={client} />}
+      {(client) => <FolderPermissions client={client} folder={folder()!} />}
     </Show>
   )
 }
 
-function FolderPermissions(props: { client: VectorClient }) {
+function FolderPermissions(props: { client: VectorClient; folder: string }) {
   const language = useLanguage()
   const [agents] = createResource(() =>
     props.client.app.agents({}, { throwOnError: true }).then((result) => result.data),
@@ -82,7 +82,13 @@ function FolderPermissions(props: { client: VectorClient }) {
   return (
     <SettingsPage
       title={language.t("settings.permissions.title")}
-      subtitle={agent() ? language.t("settings.permissions.page.description", { agent: agent()!.name }) : undefined}
+      subtitle={
+        <>
+          {agent() ? language.t("settings.permissions.page.description", { agent: agent()!.name }) : undefined}
+          {/* An agent's own workspace has its own answers, so the page says whose these are. */}
+          <span data-vxs-permissions="folder">{props.folder}</span>
+        </>
+      }
     >
       <SettingsSection
         title="vxs.settings.permissions.approved"

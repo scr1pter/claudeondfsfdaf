@@ -1071,6 +1071,13 @@ export default function NewLayout(props: ParentProps) {
   // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
   const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
   const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
+  // An agent workspace is not a return target, so a place remembers it here.
+  const [lastWorkspaceID, setLastWorkspaceID] = createSignal<string>()
+  createEffect(() => {
+    if (!onPlace()) setLastWorkspaceID(parallelWorkspaceIDFromPath(location.pathname))
+  })
+  const coveredWorkspace = () =>
+    onPlace() ? parallelRecords().find((record) => record.id === lastWorkspaceID()) : undefined
   const activeDraftID = () =>
     new URLSearchParams(location.search).get("draftId") ??
     (onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : null) ??
@@ -1201,9 +1208,9 @@ export default function NewLayout(props: ParentProps) {
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
   const cloudRoute = () => location.pathname === "/cloud"
   const activeTaskScope = (): TaskScope => {
-    const routedWorkspace = parallelRecords().find(
-      (record) => record.id === parallelWorkspaceIDFromPath(location.pathname),
-    )
+    const routedWorkspace =
+      coveredWorkspace() ??
+      parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))
     return {
       projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
       taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
@@ -1239,6 +1246,7 @@ export default function NewLayout(props: ParentProps) {
   // The folder the open session or draft runs in. For an agent or parallel workspace it is not the source repository,
   // and the engine trusts it separately, so Settings, Repository trust checks it as well.
   const activeSessionDirectory = () =>
+    coveredWorkspace()?.isolatedPath ||
     routeSessionDirectory() ||
     activeDraftDirectory() ||
     parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.isolatedPath ||

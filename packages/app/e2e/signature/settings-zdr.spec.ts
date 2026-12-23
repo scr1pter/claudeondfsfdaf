@@ -40,6 +40,7 @@ const content = (page: Page) => page.locator('[data-vxs-settings="content"]')
 const main = (page: Page) => content(page).getByRole("switch", { name: SWITCH, exact: true })
 const web = (page: Page) => content(page).getByRole("switch", { name: WEB, exact: true })
 const row = (page: Page, provider: string) => page.locator(`[data-vxs-setting="zdr.provider.${provider}"]`)
+const navRow = (page: Page) => page.locator('[data-settings-page="zdr"]')
 const dialog = (page: Page, name?: string) => page.getByRole("dialog", name ? { name } : undefined)
 const box = (target: Locator) => target.evaluate((node) => node.getBoundingClientRect().toJSON() as DOMRect)
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThan(0.6)
@@ -56,6 +57,7 @@ const settle = (page: Page) => page.waitForTimeout(300)
 
 test("the page follows the recipes, in order", async ({ page }) => {
   await open(page, { state: "held" })
+  await expect(navRow(page)).toHaveAttribute("aria-current", "page")
   await expect(main(page)).toBeChecked()
   const column = await box(page.locator('[data-vxs-settings="page"] > [data-part="column"]'))
   near(column.width, 720)
@@ -101,7 +103,7 @@ test("an engine without it says so, by its address, and is never asked", async (
   const engine = await open(page, { unsupported: true })
   await expect(content(page).getByRole("status")).toHaveText("This engine does not support zero data retention.")
   await expect(content(page).getByRole("switch")).toHaveCount(0)
-  await expect(page.locator('[data-settings-page="zdr"]')).toHaveCount(0)
+  await expect(navRow(page)).toHaveCount(0)
   expect(engine.reads).toBe(0)
   await shot(page, "unsupported")
 })
@@ -370,6 +372,40 @@ test("add agreement: a refusal stays in the dialog, and Escape closes only the d
   await expect(opener).toBeFocused()
   await expect(row(page, "azure").locator("[data-tag]")).toHaveText("Needs your agreement")
   expect(engine.sent).toHaveLength(1)
+})
+
+test("add agreement: closed too early, it is not sent twice and a refusal is still said", async ({ page }) => {
+  const engine = await open(page, { state: "on" })
+  const opener = row(page, "openai").getByRole("button", { name: "Add agreement" })
+  await opener.click()
+  const gate = Promise.withResolvers<void>()
+  engine.reply = async () => {
+    await gate.promise
+    return { status: 400, body: { name: "ZdrError", data: { message: "This agreement could not be read." } } }
+  }
+  await dialog(page).getByRole("button", { name: "I've checked this — add" }).click()
+  await expect.poll(() => engine.sent.length).toBe(1)
+  await page.keyboard.press("Escape")
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(opener).toBeDisabled()
+  gate.resolve()
+  await expect(content(page).getByRole("alert")).toHaveText("This agreement could not be read.")
+  await expect(opener).toBeEnabled()
+  expect(engine.sent).toHaveLength(1)
+})
+
+test("an engine that no longer has it: the page stops saying on, and an open question goes away", async ({ page }) => {
+  const engine = await open(page, { state: "on" })
+  await press(main(page))
+  await expect(dialog(page)).toBeVisible()
+  engine.supported = false
+  await expect(content(page).getByRole("status")).toHaveText("This engine does not support zero data retention.", {
+    timeout: 20_000,
+  })
+  await expect(content(page).getByRole("switch")).toHaveCount(0)
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(navRow(page)).toHaveCount(0)
+  expect(engine.sent).toEqual([])
 })
 
 test("add agreement: a server on your network is named by its host, with nothing filled in", async ({ page }) => {

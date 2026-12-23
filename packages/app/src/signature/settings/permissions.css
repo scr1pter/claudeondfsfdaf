@@ -10,12 +10,20 @@ html[data-shell="signature"] [data-vxs-permissions="line"][data-tone="error"] {
   color: var(--vxs-diff-del);
 }
 
+html[data-shell="signature"] [data-vxs-permissions="folder"] {
+  display: block;
+  margin-top: 4px;
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+
 html[data-shell="signature"] [data-vxs-permissions="pattern"] {
   font: 400 11px/14px var(--vxs-font-mono);
   color: var(--vxs-text-3);
 }
 
 /* A pattern can be one long path or command. */
+html[data-shell="signature"] [data-vxs-permissions="folder"],
 html[data-shell="signature"] [data-vxs-permissions="pattern"],
 html[data-shell="signature"] [data-vxs-permissions="exceptions"] {
   overflow-wrap: anywhere;

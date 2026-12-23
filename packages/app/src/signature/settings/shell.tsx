@@ -3,13 +3,14 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
 import { useIsRouting, useLocation } from "@solidjs/router"
-import { createEffect, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useFrameContext } from "../frame/frame-context"
 import { settingsPages } from "../registry/load.glob"
 import { parsePlacePath, placeHref } from "../registry/places"
 import { visibleSettingsPages } from "../registry/settings-pages"
 import { canBack, historyBack } from "../sidebar/top/history"
+import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
 import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue, settingsRow } from "./search-index"
@@ -41,12 +42,13 @@ export function SettingsShell(props: { rest: string }) {
   const target = () => parseSettingsRest(props.rest)
   // An address with a page that does not exist, that this build does not have yet or that this person does not have,
   // opens General. Zero data retention opens anyway: the page says itself why the engine does not have it.
-  const page = () => {
+  // A memo: a fact that arrives later must not start the page that is already open again.
+  const page = createMemo(() => {
     const id = target().page
     const def = settingsPages.get(id)
     if (def) return id === "zdr" || visibleSettingsPages([def], ctx).length ? id : "general"
     return import.meta.env.DEV && settingsCatalogue.some((entry) => entry.id === id) ? id : "general"
-  }
+  })
   const definition = () => settingsPages.get(page())
   const row = () => {
     const id = settingsRow(page())
@@ -90,6 +92,7 @@ export function SettingsShell(props: { rest: string }) {
   )
 
   onMount(() => {
+    refreshSettingsFacts()
     // Opened with nothing focused (a shortcut, a link): the page takes the focus, so Tab goes on from here.
     if (document.activeElement === document.body) content()?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
