@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import os from "os"
 import { OpenAITransport } from "../../src/plugin/openai/transport"
+import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
 import { CHATGPT_SIGN_IN_UNAVAILABLE, applyRemoteProviderPolicy } from "@vectordevai/core/provider-policy"
 import {
   CodexAuthPlugin,
@@ -215,6 +216,9 @@ describe("plugin.codex", () => {
 
     expect(disabledOptions.fetch).toBeFunction()
     expect(enabledOptions.fetch).toBeFunction()
+    // Zero data retention decides the HTTP transport's calls as the SDK's own; the WebSocket stays a forwarding fetch.
+    expect(ZdrOrigins.isAuthOnly(disabledOptions.fetch)).toBe(true)
+    expect(ZdrOrigins.isAuthOnly(enabledOptions.fetch)).toBe(false)
     await enabled.dispose?.()
   })
 

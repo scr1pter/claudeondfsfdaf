@@ -788,8 +788,12 @@ export const SOURCES: readonly Source[] = [
     why: "Shell commands, stdio MCP servers and language servers make their own connections",
     local: "not-covered",
     where: ["engine"],
-    callSites: ["packages/engine/src/tool/shell.ts"],
-    note: "With Web access None the shell sandbox blocks the agent's shell commands on macOS and Linux. Stdio MCP servers and language servers run outside the sandbox, and Windows has no such block",
+    callSites: [
+      "packages/engine/src/tool/shell.ts",
+      "packages/engine/src/mcp/index.ts",
+      "packages/engine/src/lsp/launch.ts",
+    ],
+    note: "With Web access None the agent's shell commands, stdio MCP servers and language servers run in the shell sandbox on macOS and Linux, and on Windows Vector does not run them. A server that was already running when Web access became None keeps its connections until it restarts",
   },
 ]
 

@@ -124,7 +124,7 @@ function withLocal<A, E, R>(
         rmSync(file, { force: true })
         restore?.()
         apply()
-        rmSync(Config.localConfirmedFile(), { force: true })
+        Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
       }),
   )
 }
@@ -1495,7 +1495,7 @@ describe("the agent's own actions under Vector Local", () => {
     })
   afterEach(() => {
     off()
-    rmSync(Config.localConfirmedFile(), { force: true })
+    Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   })
 
   shell.live("a shell command that may reach the network asks first, and a local one does not", () =>
@@ -1898,7 +1898,7 @@ describe("the agent's own actions under Vector Local", () => {
 describe("Vector's own installs under Vector Local", () => {
   afterEach(() => {
     off()
-    rmSync(Config.localConfirmedFile(), { force: true })
+    Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   })
 
   test("a language server installer starts only when Vector Local lets it reach its registry, Web access None first", async () => {
@@ -1947,7 +1947,7 @@ describe("Vector's own installs under Vector Local", () => {
 describe("Vector's own services under Vector Local", () => {
   afterEach(() => {
     off()
-    rmSync(Config.localConfirmedFile(), { force: true })
+    Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   })
 
   test("are skipped without an attempt, and work as before with it off", async () => {
@@ -1983,7 +1983,7 @@ describe("Vector's own git and the V2 runner under Vector Local", () => {
   const git = testEffect(LayerNode.compile(LayerNode.group([Git.node, CrossSpawnSpawner.node])))
   afterEach(() => {
     off()
-    rmSync(Config.localConfirmedFile(), { force: true })
+    Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   })
 
   git.live("decides a git fetch to github.com before git starts, and blocks it with Web access None", () =>
