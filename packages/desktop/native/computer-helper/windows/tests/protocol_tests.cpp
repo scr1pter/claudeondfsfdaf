@@ -147,6 +147,8 @@ int run_protocol_tests() {
     fields.Insert(L"event", JsonValue::CreateStringValue(L"forged")); const auto event = event_document(L"stop", fields);
     require_protocol(!event.HasKey(L"id") && event.GetNamedString(L"event") == L"stop", "protocol.event-fixed-envelope");
     std::wstring message(1999, L'a'); message.push_back(static_cast<wchar_t>(0xd83e)); message.push_back(static_cast<wchar_t>(0xddea));
+    require_protocol(!response_failure(7, L"failed", L"x").HasKey(L"reason") && response_failure(7, L"failed", L"x", L"input_release_unproven").GetNamedString(L"reason") == L"input_release_unproven",
+      "protocol.failure-reason-is-optional");
     require_protocol(response_failure(0, L"failed", message).GetNamedString(L"error").size() == 1999U, "protocol.failure-utf16-cap");
   });
   test([] {

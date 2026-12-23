@@ -314,7 +314,10 @@ size_t run_server_tests() {
   test([] {
     Fixture fixture; fixture.begin();
     fixture.dispatcher->register_handler(L"synthetic.write", 1000, true, true, [](const auto&, const auto&, auto done) { done(Failure{L"failed", L"Synthetic failure after an attempted mutation."}); });
+    fixture.dispatcher->register_handler(L"synthetic.read", 1000, false, false, [](const auto&, const auto&, auto done) { done(Failure{L"no_ui_tree", L"Synthetic refusal.", L"app_not_responding"}); });
+    fixture.receive(9, L"synthetic.read"); fixture.drain(); require(fixture.reply(9).GetNamedString(L"reason") == L"app_not_responding", "server.native-failure-reason-reaches-the-reply");
     const auto before = fixture.releases; fixture.receive(2, L"synthetic.write"); fixture.drain();
+    require(!fixture.reply(2).HasKey(L"reason"), "server.no-reason-is-invented");
     require(fixture.code(2, L"failed") && fixture.releases > before && std::find(fixture.cleanup.begin(), fixture.cleanup.end(), L"error") != fixture.cleanup.end(), "server.failed-mutation-releases-before-next-operation");
   });
   test([] {
@@ -371,6 +374,7 @@ size_t run_server_tests() {
     fixture.receive(2, L"input.releaseAll"); fixture.cleaners(); fixture.cleanup_completions[1](false, 1); fixture.drain();
     fixture.receive(3, L"synthetic.write"); fixture.drain();
     require(fixture.code(2, L"failed") && !fixture.reply(2).HasKey(L"released") && fixture.code(3, L"unavailable") && writes == 0, "server.failed-cleanup-does-not-claim-release-or-admit-writes");
+    require(fixture.reply(2).GetNamedString(L"reason") == L"input_release_unproven" && fixture.reply(3).GetNamedString(L"reason") == L"input_release_unproven", "server.unproven-cleanup-says-why-input-is-refused");
     fixture.cleanup_completions[1](true, 100); fixture.receive(4, L"synthetic.write"); fixture.drain();
     require(fixture.code(4, L"unavailable"), "server.failed-ticket-late-success-cannot-clear-debt");
     fixture.receive(5, L"input.releaseAll"); fixture.cleaners(); fixture.cleanup_completions[2](true, 1); fixture.drain();

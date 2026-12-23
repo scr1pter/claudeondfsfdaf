@@ -306,7 +306,7 @@ JsonObject response_success(uint64_t id, const JsonObject& fields) {
   result.Insert(L"ok", JsonValue::CreateBooleanValue(true));
   return result;
 }
-JsonObject response_failure(uint64_t id, std::wstring_view code, std::wstring_view message) {
+JsonObject response_failure(uint64_t id, std::wstring_view code, std::wstring_view message, std::wstring_view reason) {
   if (id > kMaximumSafeInteger) id = 0;
   auto bounded = message.substr(0, std::min<size_t>(2000U, message.size()));
   if (!bounded.empty() && high(static_cast<uint32_t>(bounded.back()))) bounded.remove_suffix(1);
@@ -315,6 +315,7 @@ JsonObject response_failure(uint64_t id, std::wstring_view code, std::wstring_vi
   result.Insert(L"ok", JsonValue::CreateBooleanValue(false));
   result.Insert(L"code", JsonValue::CreateStringValue(winrt::hstring(code)));
   result.Insert(L"error", JsonValue::CreateStringValue(winrt::hstring(bounded)));
+  if (!reason.empty()) result.Insert(L"reason", JsonValue::CreateStringValue(winrt::hstring(reason)));
   return result;
 }
 JsonObject event_document(std::wstring_view name, const JsonObject& fields) {

@@ -46,6 +46,11 @@ class FakeGuardian final : public InputGuardian {
   bool& inside; uint64_t& now; InputGuardianLedger ledger;
   bool running = true, armed = false, ready_result = true, reserve_result = true, auto_up = true, wrong_up_tag = false, process_exited=false, drain_under_authority=false, closed=false;
   unsigned ready_calls = 0, reserve_calls = 0, drain_calls = 0, close_calls = 0;
+  // A late receipt answers one wait with no and is in the ledger by the next one. A withheld DOWN reaches the
+  // ledger only once its ticket is retired, like a hook callback that runs after the wait has ended.
+  unsigned late_downs = 0, late_ups = 0;
+  bool withhold_down = false, lose_down = false;
+  std::optional<InputGuardianEvent> withheld;
   std::vector<InputRelease> ups;
   std::vector<InputGuardianTicket> reservations;
   std::vector<std::pair<InputGuardianTicket,bool>> retirements;
@@ -67,9 +72,12 @@ class FakeGuardian final : public InputGuardian {
     check(!inside, "input.guardian-observation-wait-is-outside-authority");
     if (on_observed) on_observed(down);
     if (!running) return false;
+    if (auto& late = down ? late_downs : late_ups; late) { --late; return false; }
     if (!down && auto_up) release(true); return ledger.observed(ticket, down);
   }
-  void retire(const InputGuardianTicket& ticket, bool not_posted = false) noexcept override { retirements.emplace_back(ticket,not_posted); ledger.retire(ticket, not_posted); }
+  void retire(const InputGuardianTicket& ticket, bool not_posted = false) noexcept override { retirements.emplace_back(ticket,not_posted); ledger.retire(ticket, not_posted);
+    if (withheld && withheld->release == ticket.release) { ledger.observe(*withheld); withheld.reset(); }
+  }
   uint32_t drain(uint32_t = 300) noexcept override {
     drain_under_authority = drain_under_authority || inside;
     ++drain_calls; if (!running || !auto_up) return 0; return release(false);
@@ -85,6 +93,8 @@ class FakeGuardian final : public InputGuardian {
   void event(const InputPostedEvent& event) {
     const bool down = event.kind == InputEventKind::key_down || event.kind == InputEventKind::button_down || event.kind == InputEventKind::unicode_down;
     const bool up = event.kind == InputEventKind::key_up || event.kind == InputEventKind::button_up || event.kind == InputEventKind::unicode_up;
+    if (down && lose_down) return;
+    if (down && withhold_down) { withheld = InputGuardianEvent{event.release, event.tag, true, true, now}; return; }
     if (down || up) ledger.observe({event.release, event.tag, true, down, now});
   }
   void close() noexcept override {
@@ -324,6 +334,7 @@ void failure(const Dispatcher::Result& result, std::wstring_view code) {
   if (!refused) throw std::runtime_error("input.expected-" + failure_code(code) + (std::holds_alternative<Reply>(result) ? ".got-success" : ".got-unknown"));
   if (refused->code != code) throw std::runtime_error("input.expected-" + failure_code(code) + ".got-" + failure_code(refused->code));
 }
+std::wstring reason(const Dispatcher::Result& result) { return std::get<Failure>(result).reason; }
 JsonArray combo(std::initializer_list<const wchar_t*> names) {
   JsonArray value; for (const auto name : names) value.Append(JsonValue::CreateStringValue(name)); return value;
 }
@@ -964,6 +975,54 @@ size_t run_input_tests() {
         "input.arbitrary-or-typed-after-down-exception-remains-uncertain-with-owned-cleanup");
       failure(fixture.take(L"input.key"), L"unavailable");
     }
+  });
+  test([] {
+    for (const auto op : {L"input.click", L"input.key", L"input.type"}) for (const int late : {0, 1, 2}) {
+      if (late == 2 && std::wstring_view(op) == L"input.type") continue; // Its DOWN and UP are one native batch.
+      Fixture fixture; if (late == 0) fixture.guardian->late_downs = 1; if (late == 1) fixture.guardian->late_ups = 1; if (late == 2) fixture.guardian->withhold_down = true;
+      failure(fixture.take(op), L"failed"); const auto posted = fixture.events.size(), batches = fixture.batches.size();
+      failure(fixture.take(op), L"unavailable"); check(reason(*fixture.result).empty(), "input.late-receipt-still-refuses-until-cleanup-ends");
+      fixture.guardian->withhold_down = false; fixture.pump();
+      check(fixture.events.size() == posted && fixture.batches.size() == batches && !fixture.guardian->ledger.pending() && fixture.parent_ups == 0,
+        "input.late-receipt-releases-what-was-held-and-never-repeats-the-post");
+      success(fixture.take(op));
+    }
+  });
+  test([] {
+    Fixture fixture; fixture.guardian->lose_down = true; failure(fixture.take(L"input.click"), L"failed"); fixture.pump();
+    check(downs(fixture) == 1 && fixture.guardian->ups.empty() && fixture.guardian->close_calls == 1, "input.missing-receipt-cannot-prove-a-button-up");
+    for (const auto op : {L"input.click", L"input.key"}) {
+      failure(fixture.take(op), L"unavailable"); check(reason(*fixture.result) == L"input_release_unproven", "input.missing-receipt-names-the-unproven-release");
+    }
+    check(downs(fixture) == 1, "input.missing-receipt-is-never-posted-again");
+  });
+  test([] {
+    for (const int change : {0, 1, 2}) {
+      Fixture fixture; fixture.guardian->late_downs = 1; failure(fixture.take(L"input.key"), L"failed");
+      if (change == 0) fixture.guardian->auto_up = false;
+      if (change == 1) fixture.guardian->wrong_up_tag = true;
+      if (change == 2) fixture.guardian->armed = false;
+      fixture.pump(); fixture.guardian->auto_up = true; fixture.guardian->wrong_up_tag = false; fixture.guardian->armed = true;
+      failure(fixture.take(L"input.key"), L"unavailable"); check(reason(*fixture.result) == L"input_release_unproven" && downs(fixture) == 1,
+        "input.late-receipt-needs-a-live-guardian-and-its-own-matching-up");
+    }
+  });
+  test([] {
+    Fixture fixture; fixture.guardian->late_downs = 1; bool complete = false; uint32_t released = 0;
+    fixture.guardian->on_observed = [&](bool down) {
+      if (!down) return; fixture.guardian->on_observed = {};
+      fixture.service->release_all_async([&](bool value, uint32_t count) { complete = value; released = count; }); fixture.pump();
+    };
+    fixture.send(L"input.click"); fixture.pump(); // Stop already answered the caller, so this handler stays silent.
+    check(!fixture.result && complete && released == 1 && fixture.guardian->ups.size() == 1 && !fixture.guardian->ledger.pending(), "input.stop-inside-the-receipt-wait-owns-the-only-release");
+    success(fixture.take(L"input.click"));
+  });
+  test([] {
+    Fixture fixture; fixture.guardian->ready_result = false; failure(fixture.take(L"input.click"), L"unavailable");
+    check(reason(*fixture.result) == L"input_release_unproven" && fixture.events.empty(), "input.lost-guardian-names-the-unproven-release");
+    Fixture partial; partial.batch_result = InputPostResult::uncertain; partial.reflect_uncertain = true;
+    failure(partial.take(L"input.type"), L"failed"); partial.pump(); failure(partial.take(L"input.key"), L"unavailable");
+    check(reason(*partial.result) == L"input_release_unproven", "input.uncertain-native-outcome-never-clears-and-says-so");
   });
   return groups;
 }

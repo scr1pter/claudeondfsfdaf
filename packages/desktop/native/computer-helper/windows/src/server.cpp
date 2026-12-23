@@ -18,6 +18,7 @@ namespace {
 using JsonValueType = winrt::Windows::Data::Json::JsonValueType;
 constexpr uint64_t safe_max = 9'007'199'254'740'991;
 constexpr size_t frame_limit = 16'777'216;
+constexpr std::wstring_view release_unproven = L"input_release_unproven";
 using Task = std::function<void()>;
 
 uint64_t monotonic_ms() {
@@ -207,7 +208,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   struct Active { Request request; Registration registration; Authority authority; uint64_t token; uint64_t deadline_at; Cancel timer; };
   struct Warmup { uint64_t ticket, request_id, generation, deadline_at; std::optional<ServerSession> session; uint32_t attempts = 0; Cancel timer; };
   enum class WarmupStatus { ready, waiting, expired };
-  struct Terminal { Request request; std::wstring code, message; uint64_t deadline_at; };
+  struct Terminal { Request request; std::wstring code, message; uint64_t deadline_at; std::wstring reason = {}; };
   struct Cleanup {
     Authority authority; std::optional<Request> request; JsonObject event;
     std::vector<Terminal> terminals; size_t bytes = 0; bool report_count = false; uint64_t deadline_at = 0; Cancel timer;
@@ -305,7 +306,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   void stopped() { if (!notified_stop) { notified_stop = true; options.stopped(); } }
   void changed_session() { options.session_changed(clone_session(session)); }
   void cleanup(std::wstring_view reason) { options.cleanup(reason); }
-  void fail(const Request& request, std::wstring_view code, std::wstring_view message) { emit(response_failure(request.id, std::wstring(code), std::wstring(message))); }
+  void fail(const Request& request, std::wstring_view code, std::wstring_view message, std::wstring_view reason = {}) { emit(response_failure(request.id, code, message, reason)); }
   uint64_t cleanup_deadline() const {
     const auto now = options.now(); return std::numeric_limits<uint64_t>::max() - now < 750 ? std::numeric_limits<uint64_t>::max() : now + 750;
   }
@@ -343,12 +344,12 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     // result means all its outstanding owned-input debt has actual matching UP receipts.
     release_failed = !complete;
     for (const auto& terminal : cleanup.terminals) {
-      if (complete) fail(terminal.request, terminal.code, terminal.message);
-      else fail(terminal.request, L"failed", L"Owned input cleanup was not confirmed.");
+      if (complete) fail(terminal.request, terminal.code, terminal.message, terminal.reason);
+      else fail(terminal.request, L"failed", L"Owned input cleanup was not confirmed.", release_unproven);
       if (ended) return;
     }
     if (cleanup.request) {
-      if (!complete) fail(*cleanup.request, L"failed", L"Owned input cleanup was not confirmed.");
+      if (!complete) fail(*cleanup.request, L"failed", L"Owned input cleanup was not confirmed.", release_unproven);
       else {
         JsonObject fields; if (cleanup.report_count) fields.Insert(L"released", JsonValue::CreateNumberValue(count));
         emit(response_success(cleanup.request->id, fields), {}, cleanup.authority);
@@ -370,7 +371,7 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     if (!prepared) {
       release_failed = false;
       auto terminals = std::move(pending_terminals); pending_terminals.clear();
-      for (const auto& terminal : terminals) { fail(terminal.request, terminal.code, terminal.message); if (ended) return; }
+      for (const auto& terminal : terminals) { fail(terminal.request, terminal.code, terminal.message, terminal.reason); if (ended) return; }
       if (request) { JsonObject fields; if (report_count) fields.Insert(L"released", JsonValue::CreateNumberValue(count)); emit(response_success(request->id, fields)); }
       if (event.Size()) emit(event, {}, Authority{generation, session, true, false});
       return;
@@ -599,7 +600,9 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     if (!options.responsible || (registration.requires_session && !session) || !available || queued.generation != generation ||
         (registration.mutating && (halted || physical_pause || !releases.empty() || release_failed || (session && session->paused) || !session || !foreground_ready()))) {
       const auto code = !options.responsible ? L"responsible_missing" : registration.mutating && halted ? L"stopped" : queued.generation != generation ? L"changed" : !available ? L"unavailable" : registration.mutating && session && (physical_pause || session->paused || !foreground_ready()) ? L"paused" : L"unavailable";
-      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, code, L"The native operation is not currently available."); pump(); return;
+      // Only an earlier cleanup without proof is left to refuse this input: every other cause has its own answer.
+      const bool unproven = registration.mutating && release_failed && releases.empty() && session && code == std::wstring_view(L"unavailable") && available;
+      pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, code, L"The native operation is not currently available.", unproven ? release_unproven : std::wstring_view{}); pump(); return;
     }
     if (registration.mutating && session->revision && (text(field(queued.request.args, L"sessionId"), 256) != session->id || safe_integer(field(queued.request.args, L"phaseRevision")) != session->revision)) {
       pending_bytes -= std::min(pending_bytes, queued.request.encoded_bytes); fail(queued.request, L"changed", L"The computer session phase changed."); pump(); return;
@@ -654,9 +657,9 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
     if (active->timer) active->timer(); active.reset(); pending_bytes -= std::min(pending_bytes, request.encoded_bytes);
     if (const auto failure = std::get_if<Failure>(&result)) {
       cleanup(L"error");
-      if (authority.mutating && (options.prepare_release_all || options.release_all_async)) pending_terminals.push_back({request, failure->code, failure->message, cleanup_deadline()});
+      if (authority.mutating && (options.prepare_release_all || options.release_all_async)) pending_terminals.push_back({request, failure->code, failure->message, cleanup_deadline(), failure->reason});
       if (authority.mutating) release_input();
-      if (!authority.mutating || (!options.prepare_release_all && !options.release_all_async)) fail(request, failure->code, failure->message);
+      if (!authority.mutating || (!options.prepare_release_all && !options.release_all_async)) fail(request, failure->code, failure->message, failure->reason);
     }
     else { auto reply = std::get<Reply>(std::move(result)); emit(response_success(request.id, reply.fields), std::move(reply.image), authority); }
     pump();
