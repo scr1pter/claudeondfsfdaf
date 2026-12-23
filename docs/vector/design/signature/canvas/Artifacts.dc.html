@@ -85,7 +85,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </div>
 
 
-<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 264px; width: 264px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
+<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 383px; width: 383px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
 
 <div style="flex: none; height: 44px; display: flex; align-items: center; padding: 0 8px 0 78px">
 <button aria-label="Hide sidebar" title="Hide sidebar  ⌘B" class="vx-h" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: {{t.icon}}; flex: none"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"></rect><path d="M9 4.5v15"></path></svg></button>
@@ -496,8 +496,8 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <div style="flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 2px">
 <button class="vx-h vxs-model" title="Model · Codium Auto" aria-label="Model: Codium Auto" style="height: 24px; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; color: {{t.text2}}">
 <span class="vxs-mg" aria-hidden="true" style="display: grid; place-items: center; flex: none; color: {{t.icon}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="7" rx="2"></rect><rect x="4" y="13" width="16" height="7" rx="2"></rect><path d="M8 7.5h.01M8 16.5h.01M12 7.5h4M12 16.5h4"></path></svg></span>
-<span style="min-width: 72px; max-width: {{c.modelMax}}; overflow: hidden; white-space: nowrap; -webkit-mask-image: {{c.modelMask}}; mask-image: {{c.modelMask}}">Codium Auto</span>
-<span aria-hidden="true" style="display: grid; place-items: center; flex: none; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span>
+<sc-if value="{{c.modelName}}" hint-placeholder-val="{{ true }}"><span style="min-width: 72px; max-width: {{c.modelMax}}; overflow: hidden; white-space: nowrap; -webkit-mask-image: {{c.modelMask}}; mask-image: {{c.modelMask}}">Codium Auto</span>
+<span aria-hidden="true" style="display: grid; place-items: center; flex: none; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span></sc-if>
 </button>
 <button class="vx-h {{c.chevCc}}" aria-label="Mode: {{c.mode}}" title="Mode · {{c.mode}}" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">
 <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{c.modeDot}}; flex: none"></span>{{c.mode}}
@@ -506,7 +506,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <button class="vx-h {{c.chevCc}}" aria-label="Effort: Balanced" title="Effort · Balanced" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; color: {{t.text2}}">Balanced
 <span class="vxs-cv" aria-hidden="true" style="display: grid; place-items: center; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span>
 </button>
-<button class="vx-h {{c.chevCc}}" aria-label="Speed: Normal" title="Speed · Normal" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">
+<button class="vx-h {{c.chevCc}}" aria-label="Speed: Normal" title="Speed · Normal" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 {{c.speedPad}}; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">
 <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{t.dotNeutral}}; flex: none"></span><sc-if value="{{c.speedText}}" hint-placeholder-val="{{ true }}"><span>Normal</span></sc-if>
 <span class="vxs-cv" aria-hidden="true" style="display: grid; place-items: center; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span>
 </button>
@@ -1125,7 +1125,7 @@ class Component extends DCLogic {
       o[p.g] = true;
       return o;
     });
-    const lay = { chatFlex: panelOpen ? '0 0 600px' : '1 1 auto', chatW: panelOpen ? '600px' : 'auto' };
+    const lay = { chatFlex: panelOpen ? '0 0 481px' : '1 1 auto', chatW: panelOpen ? '481px' : 'auto' };
 
     const tb = {
       tasks: mkTool(false, close),
@@ -1236,7 +1236,7 @@ class Component extends DCLogic {
       mode: 'Manual', modeDot: t.dotNeutral,
       modelMax: compact ? '72px' : 'none',
       modelMask: compact ? 'linear-gradient(90deg, #000 calc(100% - 16px), transparent)' : 'none',
-      chevCc: '', speedText: true, ringPct: !compact,
+      modelName: !compact, chevCc: compact ? 'vxs-cc' : '', speedText: !compact, speedPad: compact ? '9px' : '6px', ringPct: !compact,
       sendDisabled: !hasDraft,
       sendBg: hasDraft ? t.accentStrong : 'rgba(255,255,255,0.06)',
       sendFg: hasDraft ? '#FFFFFF' : t.textDisabled,

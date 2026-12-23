@@ -85,7 +85,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </div>
 
 
-<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 264px; width: 264px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
+<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 383px; width: 383px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
 
 <div style="flex: none; height: 44px; display: flex; align-items: center; padding: 0 8px 0 78px">
 <button aria-label="Hide sidebar" title="Hide sidebar  ⌘B" class="vx-h" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: {{t.icon}}; flex: none"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"></rect><path d="M9 4.5v15"></path></svg></button>
@@ -541,7 +541,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <sc-if value="{{tour.on}}" hint-placeholder-val="{{ false }}"><div aria-hidden="true" style="position: absolute; z-index: 70; inset: 0"></div>
 <sc-if value="{{tour.welcome}}" hint-placeholder-val="{{ false }}"><div aria-hidden="true" style="position: absolute; z-index: 71; inset: 0; background: rgba(10,9,13,0.55)"></div></sc-if>
 <sc-if value="{{tour.stop}}" hint-placeholder-val="{{ false }}"><div aria-hidden="true" class="vxs-move" style="position: absolute; z-index: 71; left: {{tour.hx}}; top: {{tour.hy}}; width: {{tour.hw}}; height: {{tour.hh}}; box-sizing: border-box; border-radius: {{tour.hr}}; border: 1.5px solid rgba(182,159,247,0.80); box-shadow: 0 0 0 2400px rgba(10,9,13,0.55); pointer-events: none"></div></sc-if>
-<sc-if value="{{tour.welcome}}" hint-placeholder-val="{{ false }}"><div role="dialog" aria-modal="true" aria-label="Tour, welcome" onKeyDown="{{tour.onKey}}" class="vx-pop" style="position: absolute; z-index: 72; left: 712px; top: 356px; width: 360px; box-sizing: border-box; padding: 20px 20px 16px; border-radius: 12px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}">
+<sc-if value="{{tour.welcome}}" hint-placeholder-val="{{ false }}"><div role="dialog" aria-modal="true" aria-label="Tour, welcome" onKeyDown="{{tour.onKey}}" class="vx-pop" style="position: absolute; z-index: 72; left: 771.5px; top: 356px; width: 360px; box-sizing: border-box; padding: 20px 20px 16px; border-radius: 12px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}">
 <span aria-hidden="true" style="width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: rgba(255,255,255,0.06); color: {{t.text2}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5.5l7 13 7-13"></path><path d="M9 5.5h6"></path></svg></span>
 <h2 style="margin: 12px 0 0; font-size: 16px; line-height: 24px; font-weight: 600; color: {{t.text}}">A quick tour of Vector</h2>
 <p style="margin: 4px 0 0; font-size: 13px; line-height: 20px; color: {{t.text2}}">Four places you’ll use most. It takes 30 seconds.</p>
@@ -880,13 +880,13 @@ class Component extends DCLogic {
     // Tour
     const STOPS = {
       '1': { title: 'Ask for anything', body: 'Type what you want and press Enter. By default, Vector asks before changing files.',
-             hole: [526, 796, 732, 94, 18], card: ['752px', 'auto', 'auto', '116px'], arrow: ['135px', 'auto', '-6px', '0 1px 1px 0'] },
+             hole: [585.5, 796, 732, 94, 18], card: ['811.5px', 'auto', 'auto', '116px'], arrow: ['135px', 'auto', '-6px', '0 1px 1px 0'] },
       '2': { title: 'Your work lives here', body: 'Sessions sit under their projects. Live shows what’s running and what needs you.',
-             hole: [2, 232, 260, 624, 14], card: ['274px', '469px', 'auto', 'auto'], arrow: ['-6px', '69px', 'auto', '0 0 1px 1px'] },
+             hole: [2, 232, 379, 624, 14], card: ['393px', '469px', 'auto', 'auto'], arrow: ['-6px', '69px', 'auto', '0 0 1px 1px'] },
       '3': { title: 'See what Vector did', body: 'Changes lists edited files. The panel button opens the plan, browser and more.',
              hole: [1201, 4, 313, 36, 10], card: ['auto', '52px', '6px', 'auto'], arrow: ['118px', '-6px', 'auto', '1px 0 0 1px'] },
       '4': { title: 'Find anything', body: 'Press ⌘K to search sessions, files and settings. Type / in the chat for commands.',
-             hole: [2, 72, 260, 40, 11], card: ['274px', '18px', 'auto', 'auto'], arrow: ['-6px', '69px', 'auto', '0 0 1px 1px'] }
+             hole: [2, 72, 379, 40, 11], card: ['393px', '18px', 'auto', 'auto'], arrow: ['-6px', '69px', 'auto', '0 0 1px 1px'] }
     };
     const isStop = !!STOPS[step];
     const X = STOPS[step] || STOPS['1'];

@@ -84,7 +84,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.2)"></span>
 </div>
 
-<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 264px; width: 264px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
+<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 383px; width: 383px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
 
 <div style="flex: none; height: 44px; display: flex; align-items: center; padding: 0 8px 0 78px">
 <button aria-label="Hide sidebar" title="Hide sidebar  ⌘B" class="vx-h" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: {{t.icon}}; flex: none"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"></rect><path d="M9 4.5v15"></path></svg></button>
@@ -127,7 +127,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </button>
 
 <sc-if value="{{more.open}}" hint-placeholder-val="{{ false }}">
-<div role="menu" aria-label="More" class="vx-pop" style="position: absolute; z-index: 40; top: 154px; left: 252px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
+<div role="menu" aria-label="More" class="vx-pop" style="position: absolute; z-index: 40; top: 154px; left: 371px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
 <sc-for list="{{more.rows}}" as="m" hint-placeholder-count="7">
 <sc-if value="{{m.sep}}" hint-placeholder-val="{{ false }}"><div role="separator" style="height: 1px; margin: 4px 6px; background: {{t.hairline}}"></div></sc-if>
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{more.close}}" title="{{m.tip}}" style="display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">
@@ -1003,7 +1003,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <button class="vx-h {{c.chevCc}}" aria-label="Effort: {{c.effort}}" title="Effort · {{c.effort}}" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; color: {{t.text2}}">{{c.effort}}
 <span class="vxs-cv" aria-hidden="true" style="display: grid; place-items: center; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span>
 </button>
-<button class="vx-h {{c.chevCc}}" aria-label="Speed: Normal" title="Speed · Normal" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">
+<button class="vx-h {{c.chevCc}}" aria-label="Speed: Normal" title="Speed · Normal" style="height: 24px; flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 0 {{c.speedPad}}; box-sizing: border-box; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text2}}">
 <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{t.dotNeutral}}; flex: none"></span><sc-if value="{{c.speedText}}" hint-placeholder-val="{{ true }}"><span>Normal</span></sc-if>
 <span class="vxs-cv" aria-hidden="true" style="display: grid; place-items: center; margin-left: -1px; color: {{t.text3}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.67 8.33L10 11.67L13.33 8.33"></path></svg></span>
 </button>
@@ -2120,10 +2120,10 @@ class Component extends DCLogic {
     const c = {
       show: !isChild,
       stop: working || needs, send: !(working || needs),
-      modelName: !isEd,
+      modelName: !narrow,
       modelMax: narrow ? '72px' : 'none',
       modelMask: narrow ? 'linear-gradient(90deg, #000 calc(100% - 16px), transparent)' : 'none',
-      chevCc: isEd ? 'vxs-cc' : '', speedText: !isEd, ringPct: !narrow,
+      chevCc: narrow ? 'vxs-cc' : '', speedText: !narrow, speedPad: narrow ? '9px' : '6px', ringPct: !narrow,
       effort: isDocks2 ? (u.effort || 'Extra') : 'Balanced',
       sendDisabled: !hasDraft,
       sendBg: hasDraft ? t.accentStrong : 'rgba(255,255,255,0.06)',
@@ -2544,8 +2544,8 @@ class Component extends DCLogic {
     const lay = {
       chatAria: isEd ? 'Vector Agent' : (isNf ? 'Session' : 'Conversation'),
       chatDisp: isEd && !agentOpen ? 'none' : 'flex',
-      chatFlex: isEd ? '0 0 360px' : (isCtx ? '0 0 600px' : '1 1 auto'),
-      chatW: isEd ? '360px' : (isCtx ? '600px' : 'auto'),
+      chatFlex: isEd ? '0 0 360px' : (isCtx ? '0 0 481px' : '1 1 auto'),
+      chatW: isEd ? '360px' : (isCtx ? '481px' : 'auto'),
       chatEdge: isEd ? 'inset 1px 0 0 ' + t.edge : 'none',
       trPad: isEd ? '16px' : '32px',
       compPad: isEd ? '0 12px 12px' : '0 32px 16px'

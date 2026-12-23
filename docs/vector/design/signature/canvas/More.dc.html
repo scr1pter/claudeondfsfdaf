@@ -84,7 +84,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.2)"></span>
 </div>
 
-<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 264px; width: 264px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
+<nav aria-label="Vector sidebar" style="position: relative; z-index: 3; flex: 0 0 383px; width: 383px; height: 900px; display: flex; flex-direction: column; background: {{t.sbBg}}; backdrop-filter: {{t.blur}}; -webkit-backdrop-filter: {{t.blur}}; box-shadow: inset -1px 0 0 {{t.edge}}; color: {{t.textRow}}">
 
 <div style="flex: none; height: 44px; display: flex; align-items: center; padding: 0 8px 0 78px">
 <button aria-label="Hide sidebar" title="Hide sidebar  ⌘B" class="vx-h" style="width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: {{t.icon}}; flex: none"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"></rect><path d="M9 4.5v15"></path></svg></button>
@@ -127,7 +127,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </button>
 
 <sc-if value="{{more.open}}" hint-placeholder-val="{{ true }}">
-<div role="menu" aria-label="More" class="vx-pop" style="position: absolute; z-index: 40; top: 154px; left: 252px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}">
+<div role="menu" aria-label="More" class="vx-pop" style="position: absolute; z-index: 40; top: 154px; left: 371px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}">
 <sc-for list="{{more.rows}}" as="r" hint-placeholder-count="7">
 <sc-if value="{{r.sep}}" hint-placeholder-val="{{ false }}"><div role="separator" style="height: 1px; margin: 4px 6px; background: {{t.hairline}}"></div></sc-if>
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{r.pick}}" aria-current="{{r.current}}" title="{{r.tip}}" style="display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: 6px; background: {{r.bg}}; box-shadow: {{r.shadow}}; font-size: 13px; line-height: 18px; text-align: left; color: {{r.color}}">
@@ -377,7 +377,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </div>
 </sc-if>
 <sc-if value="{{pop.hostadd}}" hint-placeholder-val="{{ false }}">
-<div role="menu" aria-label="{{pop.addMenuLabel}}" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.host}}; left: 252px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
+<div role="menu" aria-label="{{pop.addMenuLabel}}" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.host}}; left: 371px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{pop.close}}" style="display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}"><span style="flex: 1; min-width: 0">{{pop.addTitle}}</span><span style="flex: none; height: 18px; display: inline-flex; align-items: center; padding: 0 5px; box-sizing: border-box; border-radius: 4px; border: 1px solid {{t.hairlineStrong}}; font-size: 11px; line-height: 14px; color: {{t.text2}}">⌘N</span></button>
 <button role="menuitem" aria-haspopup="dialog" class="vx-h vxs-mi" onClick="{{pop.close}}" title="The folder picker is drawn on the First run board" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">Open a folder…</button>
 <button role="menuitem" aria-haspopup="dialog" class="vx-h vxs-mi" onClick="{{pop.close}}" title="Open from GitHub is drawn on the First run board" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">Clone from GitHub…</button>
@@ -410,7 +410,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </sc-if>
 
 <sc-if value="{{pop.view}}" hint-placeholder-val="{{ false }}">
-<div role="menu" aria-label="View options" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.view}}; left: 252px; width: 248px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
+<div role="menu" aria-label="View options" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.view}}; left: 371px; width: 248px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
 <sc-for list="{{vw.rows}}" as="v" hint-placeholder-count="4">
 <button role="menuitem" aria-haspopup="menu" aria-expanded="{{v.expanded}}" class="vx-h vxs-mi" onClick="{{v.pick}}" style="display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: 6px; background: {{v.bg}}; font-size: 13px; line-height: 18px; text-align: left; color: {{v.color}}"><span style="flex: 1; min-width: 0; white-space: nowrap">{{v.label}}</span><span style="flex: none; font-size: 12px; line-height: 16px; color: {{t.text2}}; white-space: nowrap">{{v.value}}</span><span aria-hidden="true" style="display: grid; place-items: center; flex: none; color: {{t.text2}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6l6 6-6 6"></path></svg></span></button>
 </sc-for>
@@ -445,7 +445,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </sc-if>
 
 <sc-if value="{{pop.project}}" hint-placeholder-val="{{ false }}">
-<div role="menu" aria-label="{{pmenu.label}}" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.proj}}; left: 252px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
+<div role="menu" aria-label="{{pmenu.label}}" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.proj}}; left: 371px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{pop.close}}" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">New session</button>
 <button role="menuitem" aria-haspopup="dialog" class="vx-h vxs-mi" onClick="{{pmenu.edit}}" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">Edit repository…</button>
 <sc-if value="{{pmenu.trust}}" hint-placeholder-val="{{ true }}"><button role="menuitem" aria-haspopup="dialog" class="vx-h vxs-mi" onClick="{{pmenu.trustClick}}" title="Shown only while Vector ignores this repository’s own settings. The trust dialog is drawn on the First run board" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">Trust this repository…</button></sc-if>
@@ -456,7 +456,7 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 </sc-if>
 
 <sc-if value="{{pop.row}}" hint-placeholder-val="{{ false }}">
-<div role="menu" aria-label="{{rmenu.label}}" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.row}}; left: 252px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
+<div role="menu" aria-label="{{rmenu.label}}" class="vx-pop" style="position: absolute; z-index: 40; top: {{pos.row}}; left: 371px; width: 240px; box-sizing: border-box; padding: 4px; border-radius: 10px; background: {{t.menu}}; border: 1px solid {{t.raisedBorder}}; box-shadow: {{t.menuShadow}}; color: {{t.textRow}}; text-align: left">
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{pop.close}}" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">Open in new window</button>
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{pop.close}}" title="Edits the title in place" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">Rename</button>
 <button role="menuitem" class="vx-h vxs-mi" onClick="{{rmenu.pin}}" style="display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font-size: 13px; line-height: 18px; text-align: left; color: {{t.textRow}}">{{rmenu.pinLabel}}</button>
