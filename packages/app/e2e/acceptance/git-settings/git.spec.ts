@@ -194,9 +194,8 @@ test("a folder without git offers Create Git repository, which makes it a git re
   expect(git(project, "rev-parse", "--is-inside-work-tree")).toBe("true")
   expect((await engineJSON<{ vcs?: string }>("/project/current", project)).vcs).toBe("git")
 
-  // After a reload the panel offers git's views, and the new file shows as an uncommitted change.
+  // After a reload the panel, still open, offers git's views, and the new file shows as an uncommitted change.
   await page.reload()
-  await page.getByRole("button", { name: "Toggle review" }).click()
   await review(page).locator('[data-slot="session-review-v2-summary-label"]').getByRole("button").click()
   await expect(page.getByRole("option", { name: "Git changes" })).toBeVisible()
   await page.getByRole("option", { name: "Git changes" }).click()
