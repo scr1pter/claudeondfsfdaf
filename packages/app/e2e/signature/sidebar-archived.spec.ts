@@ -300,11 +300,9 @@ test("an open archived session that updates does not inflate Show N more", async
 
 test("the open archived session's menu in the header offers Unarchive", async ({ page }) => {
   const server = archiveServer()
-  // Archived before the window opened: the event itself would empty its transcript.
-  server.state.quiet = true
-  server.archive(WARN_ID)
-  server.state.quiet = false
   await open(page, server)
+  // Another window archives it while it is open here.
+  server.archive(WARN_ID)
   await expect.poll(() => archivedNames(page)).toEqual([`${WARN}, Archived`, ...SHOWN])
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()
   await page.getByRole("menuitem", { name: "Unarchive session" }).click()

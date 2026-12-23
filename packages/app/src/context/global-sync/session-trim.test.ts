@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { PermissionRequest, Session } from "@vectordevai/sdk/v2/client"
+import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
 import { trimSessions } from "./session-trim"
 
 const session = (input: { id: string; parentID?: string; created: number; updated?: number; archived?: number }) =>
@@ -54,6 +54,23 @@ describe("trimSessions", () => {
       "child-kept-by-root",
       "root-1",
       "root-2",
+    ])
+  })
+
+  test("keeps a helper with an open question and the helpers above it when their root is archived", () => {
+    const now = 1_000_000_000
+    const old = now - 20_000_000
+    const list = [
+      session({ id: "root", created: old, archived: now - 10 }),
+      session({ id: "helper", parentID: "root", created: old }),
+      session({ id: "helper-asks", parentID: "helper", created: old }),
+      session({ id: "helper-idle", parentID: "root", created: old }),
+    ]
+    const question = { "helper-asks": [{ id: "question-1" } as QuestionRequest], "helper-idle": [] }
+
+    expect(trimSessions(list, { limit: 2, permission: {}, question, now }).map((x) => x.id)).toEqual([
+      "helper",
+      "helper-asks",
     ])
   })
 })

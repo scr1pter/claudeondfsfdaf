@@ -1,4 +1,4 @@
-import type { PermissionRequest, Session } from "@vectordevai/sdk/v2/client"
+import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
 import { cmp } from "./utils"
 import { SESSION_RECENT_LIMIT, SESSION_RECENT_WINDOW } from "./types"
 
@@ -32,7 +32,12 @@ export function takeRecentSessions(sessions: Session[], limit: number, cutoff: n
 
 export function trimSessions(
   input: Session[],
-  options: { limit: number; permission: Record<string, PermissionRequest[]>; now?: number },
+  options: {
+    limit: number
+    permission: Record<string, PermissionRequest[]>
+    question?: Record<string, QuestionRequest[]>
+    now?: number
+  },
 ) {
   const limit = Math.max(0, options.limit)
   const cutoff = (options.now ?? Date.now()) - SESSION_RECENT_WINDOW
@@ -47,10 +52,20 @@ export function trimSessions(
   const recent = takeRecentSessions(roots.slice(limit), SESSION_RECENT_LIMIT, cutoff)
   const keepRoots = [...base, ...recent]
   const keepRootIds = new Set(keepRoots.map((s) => s.id))
+  // The chat finds a helper's request by walking down the list, so the helpers above one that waits stay with it.
+  const parents = new Map(children.map((s) => [s.id, s.parentID]))
+  const waiting = new Set<string>()
+  const keepWithParents = (id: string | undefined): void => {
+    if (!id || waiting.has(id) || !parents.has(id)) return
+    waiting.add(id)
+    keepWithParents(parents.get(id))
+  }
+  children
+    .filter((s) => !!options.permission[s.id]?.length || !!options.question?.[s.id]?.length)
+    .forEach((s) => keepWithParents(s.id))
   const keepChildren = children.filter((s) => {
     if (s.parentID && keepRootIds.has(s.parentID)) return true
-    const perms = options.permission[s.id] ?? []
-    if (perms.length > 0) return true
+    if (waiting.has(s.id)) return true
     return sessionUpdatedAt(s) > cutoff
   })
   return [...keepRoots, ...keepChildren].sort((a, b) => cmp(a.id, b.id))

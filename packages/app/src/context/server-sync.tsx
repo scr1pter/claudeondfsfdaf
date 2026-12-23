@@ -282,6 +282,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       const next = trimSessions(store.session, {
         limit: retainedLimit,
         permission: session.data.permission,
+        question: session.data.question,
       })
       if (next.length !== store.session.length) {
         setStore("session", reconcile(next, { key: "id" }))
@@ -310,6 +311,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
               const next = trimSessions([...nonArchived, ...childSessions], {
                 limit,
                 permission: session.data.permission,
+                question: session.data.question,
               })
               batch(() => {
                 next.forEach(session.remember)
@@ -440,6 +442,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       retainedLimit: sessionMeta.get(key)?.limit,
       sessionContent: false,
       permission: session.data.permission,
+      question: session.data.question,
       vcsCache: children.vcsCache.get(key),
       loadLsp: () => {
         void queryClient.fetchQuery(queryOptionsApi.lsp(key))

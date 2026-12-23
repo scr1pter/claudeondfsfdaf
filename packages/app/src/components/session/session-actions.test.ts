@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test"
-import { sessionActivity, sessionAfterRemoval, sessionTreeIDs, transcriptView } from "./session-actions-model"
+import type { QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
+import { sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
+import {
+  archivedTreeIDs,
+  sessionActivity,
+  sessionAfterRemoval,
+  sessionTreeIDs,
+  transcriptView,
+} from "./session-actions-model"
 
 describe("session actions", () => {
   test("a session leaves the list with every session under it", () => {
@@ -12,6 +20,35 @@ describe("session actions", () => {
     ]
     expect([...sessionTreeIDs(sessions, "root")].sort()).toEqual(["child", "grandchild", "root"])
     expect([...sessionTreeIDs(sessions, "grandchild")]).toEqual(["grandchild"])
+  })
+
+  test("archiving drops the session and its helpers, but not one that works or waits, nor those above it", () => {
+    const sessions = [
+      { id: "root" },
+      { id: "idle", parentID: "root" },
+      { id: "between", parentID: "root" },
+      { id: "busy", parentID: "between" },
+      { id: "busy-idle", parentID: "busy" },
+      { id: "other" },
+      { id: "other-busy", parentID: "other" },
+    ]
+    const dropped = (...busy: string[]) =>
+      [...archivedTreeIDs(sessions, "root", (id) => busy.includes(id))].sort()
+    expect(dropped()).toEqual(["between", "busy", "busy-idle", "idle", "root"])
+    expect(dropped("busy", "other-busy")).toEqual(["busy-idle", "idle", "root"])
+    // The session itself always leaves, also while it works.
+    expect(dropped("root")).toEqual(["between", "busy", "busy-idle", "idle", "root"])
+  })
+
+  test("a helper's open question is found again after Archive and Unarchive", () => {
+    const root = { id: "root" } as Session
+    const list = [root, { id: "helper", parentID: "root" }, { id: "asks", parentID: "helper" }] as Session[]
+    const questions = { asks: [{ id: "question" } as QuestionRequest] }
+    const dropped = archivedTreeIDs(list, "root", (id) => id in questions)
+    const archived = list.filter((item) => !dropped.has(item.id))
+    expect(archived.some((item) => item.id === "root")).toBe(false)
+    // Unarchive puts back the session alone.
+    expect(sessionQuestionRequest([root, ...archived], questions, "root")?.id).toBe("question")
   })
 
   test("the next session shows after a removal, else the one before", () => {
