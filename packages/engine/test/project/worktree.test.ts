@@ -301,6 +301,32 @@ describe("Worktree", () => {
   describe("reset", () => {
     afterEach(() => void Egress.configure(LocalPolicy.OFF))
 
+    // The connection inventory (compliance/egress-inventory.test.ts) takes a file that names Vector Local's policy for one
+    // that decides what it connects to. This is that the fetch here is decided.
+    wintest(
+      "reset() fetches nothing from a server Vector Local refuses",
+      () =>
+        Effect.gen(function* () {
+          const root = (yield* TestInstance).directory
+          yield* Effect.promise(async () => {
+            await $`git remote add origin https://git.invalid/o/n.git`.cwd(root).quiet()
+            await $`git update-ref refs/remotes/origin/main HEAD`.cwd(root).quiet()
+            await $`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main`.cwd(root).quiet()
+          })
+          yield* withCreatedWorktree({ name: "fetch" }, ({ info }) =>
+            Effect.gen(function* () {
+              const svc = yield* Worktree.Service
+              Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+              const refused = yield* svc.reset({ directory: info.directory }).pipe(Effect.flip)
+              expect(refused.message).toContain("Vector Local")
+              expect(refused.message).toContain("git.invalid")
+              expect(refused.message).not.toContain("unable to access")
+            }),
+          )
+        }),
+      { git: true },
+    )
+
     // The project holds the submodule `lib`, which holds the submodule `deep`, and one worktree has both checked out.
     const withSubmodules = <A, E, R>(
       use: (input: { root: string; lib: string; worktree: string }) => Effect.Effect<A, E, R>,
@@ -413,6 +439,61 @@ describe("Worktree", () => {
             yield* Effect.promise(() => fs.writeFile(path.join(nested, "f"), "1111\n"))
             yield* svc.reset({ directory: worktree })
             expect(yield* ran).toBe(true)
+          }),
+        ),
+      { git: true },
+    )
+
+    // As git-crypt sets a repository up: the filter is named by a committed file and defined in this clone alone.
+    wintest(
+      "reset() under Vector Local leaves a submodule alone whose files need a filter of its own",
+      () =>
+        withSubmodules(({ root, lib, worktree }) =>
+          Effect.gen(function* () {
+            const nested = path.join(worktree, "lib")
+            const secret = Effect.promise(() => fs.readFile(path.join(nested, "secret"), "utf8"))
+            const filter = (scope: string[]) =>
+              Effect.promise(async () => {
+                await $`git config ${scope} filter.crypt.clean "tr a-z b-za"`.cwd(nested).quiet()
+                await $`git config ${scope} filter.crypt.smudge "tr b-za a-z"`.cwd(nested).quiet()
+                await $`git config ${scope} filter.crypt.required true`.cwd(nested).quiet()
+              })
+            yield* Effect.promise(async () => {
+              const id = ["-c", "user.name=T", "-c", "user.email=t"]
+              const crypt = ["-c", "filter.crypt.clean=tr a-z b-za"]
+              await fs.writeFile(path.join(lib, ".gitattributes"), "secret filter=crypt\n")
+              await fs.writeFile(path.join(lib, "secret"), "abc\n")
+              await $`git ${crypt} add -A && git ${id} ${crypt} commit -qm secret`.cwd(lib).quiet()
+              await $`git -c protocol.file.allow=always pull -q`.cwd(path.join(root, "lib")).quiet()
+              await $`git add lib && git ${id} commit -qm secret`.cwd(root).quiet()
+              await $`git -c protocol.file.allow=always fetch -q`.cwd(nested).quiet()
+            })
+            yield* filter([])
+            const svc = yield* Worktree.Service
+            yield* svc.reset({ directory: worktree })
+            expect(yield* secret).toBe("abc\n")
+
+            yield* Effect.promise(() => fs.writeFile(path.join(nested, "secret"), "changed\n"))
+            Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+            const refused = yield* svc.reset({ directory: worktree }).pipe(Effect.flip)
+            expect(refused.message).toContain(`Vector did not reset the submodule ${nested}.`)
+            expect(refused.message).toContain("the filter crypt, which only that submodule's own settings define")
+            expect(yield* secret).toBe("changed\n")
+
+            // One the person's own config defines is no command's, so git runs it there as well.
+            const config = path.join(yield* tmpdirScoped(), "gitconfig")
+            const before = process.env.GIT_CONFIG_GLOBAL
+            yield* Effect.acquireRelease(
+              Effect.sync(() => void (process.env.GIT_CONFIG_GLOBAL = config)),
+              () =>
+                Effect.sync(() => {
+                  if (before !== undefined) process.env.GIT_CONFIG_GLOBAL = before
+                  if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
+                }),
+            )
+            yield* filter(["--file", config])
+            expect(yield* svc.reset({ directory: worktree })).toBe(true)
+            expect(yield* secret).toBe("abc\n")
           }),
         ),
       { git: true },

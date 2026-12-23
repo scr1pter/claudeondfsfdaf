@@ -18,7 +18,7 @@ import { gitEnvironment, refusal } from "@vectordevai/core/git"
 import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { WorkTree } from "@vectordevai/core/util/work-tree"
-import { Effect, Fiber, Layer, Path, Schema, Scope, Context, Option } from "effect"
+import { Effect, Fiber, Layer, Path, Schema, Scope, Context, Option, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { AppProcess } from "@vectordevai/core/process"
@@ -277,7 +277,7 @@ const layer: Layer.Layer<
         Effect.succeed({
           code: 1,
           text: "",
-          stderr: e instanceof Error ? e.message : String(e),
+          stderr: GitGuard.reason(e) ?? (e instanceof Error ? e.message : String(e)),
         } satisfies GitResult),
       ),
     )
@@ -1268,6 +1268,40 @@ const layer: Layer.Layer<
       )
     })
 
+    // The filter the files of a submodule's `commit` name that no config but its own defines, such as git-crypt's. `env`
+    // is the one git works in without that config. The attributes are the committed ones, read through an index of their
+    // own: what a command wrote beside them counts for nothing.
+    const ownFilter = Effect.fnUntraced(function* (input: {
+      top: string
+      gitFolder: string
+      commit: string
+      env: Record<string, string>
+    }) {
+      const at = { cwd: input.top, env: input.env }
+      const fields = (result: Git.Result) => result.text().split("\0").filter(Boolean)
+      const defined = (scope: string[]) =>
+        gitSvc
+          .run(["config", ...scope, "-z", "--name-only", "--get-regexp", "^filter\\."], at)
+          .pipe(Effect.map((result) => fields(result).map((key) => key.slice("filter.".length, key.lastIndexOf(".")))))
+      const shared = WorkTree.sharedFolder(input.gitFolder) ?? input.gitFolder
+      const own = yield* defined(["--file", pathSvc.join(shared, "config"), "--includes"])
+      if (own.length === 0) return undefined
+      const known = yield* defined([])
+      const index = {
+        ...at,
+        env: { ...input.env, GIT_INDEX_FILE: pathSvc.join(input.env.GIT_COMMON_DIR!, "committed") },
+      }
+      // Without the commit the checkout fails, and says so.
+      if ((yield* gitSvc.run(["read-tree", input.commit], index)).exitCode !== 0) return undefined
+      const files = yield* gitSvc.run(["ls-files", "-z"], index)
+      const named = yield* gitSvc.run(["check-attr", "--cached", "-z", "--stdin", "filter"], {
+        ...index,
+        stdin: Stream.make(files.stdout),
+      })
+      const used = new Set(fields(named).filter((_, field) => field % 3 === 2))
+      return own.find((name) => used.has(name) && !known.includes(name))
+    })
+
     const resetCheckedOut: (
       top: string,
       owner: string | undefined,
@@ -1290,6 +1324,11 @@ const layer: Layer.Layer<
           })
         yield* Git.withoutSettings({ top: nested, gitFolder }, (env) =>
           Effect.gen(function* () {
+            const filter = yield* ownFilter({ top: nested, gitFolder, commit, env })
+            if (filter)
+              return yield* new ResetFailedError({
+                message: `Vector did not reset the submodule ${nested}. Its files go through the filter ${filter}, which only that submodule's own settings define, and while Vector Local is on Vector runs no Git with those: it would write the files as Git stores them. Run git submodule update --init --recursive --force in ${top} from your own terminal, or turn Vector Local off and reset again.`,
+              })
             for (const args of [
               ["checkout", "--force", "--detach", commit],
               ["clean", "-ffdx"],
