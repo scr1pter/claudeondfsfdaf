@@ -110,6 +110,14 @@ const local = (enabled: boolean) => ({
   })),
 })
 
+/** The engine's answer for a repository that has learned skills and remembers nothing else. */
+const NO_MEMORY = {
+  entries: [],
+  stats: { active: 0, review: 0, archived: 0, rules: 0, learned: 0, digestTokens: 0, learning: true },
+  files: { memory: "", rules: "", repository: [] },
+  held: false,
+}
+
 export default function scenario(options: Options = {}): Scenario {
   const inner = sidebar(options)
   const open = projects[0]!
@@ -179,6 +187,8 @@ export default function scenario(options: Options = {}): Scenario {
         const directory = new URL(route.request().url()).searchParams.get("directory")
         return json(route, { skills: directory === open.directory ? [0, 1, 2, 3].map(skill) : [] })
       })
+      // Settings › Memory, which opens from the learned skills: nothing but them.
+      await page.route(/\/memory(?:\?|$)/, (route) => (data(route) ? json(route, NO_MEMORY) : route.fallback()))
       // Settings › Vector Local, which opens from here, counts what this session sent: nothing.
       await page.route(/\/local\/egress\/summary(?:\?|$)/, (route) =>
         data(route) ? json(route, SENT) : route.fallback(),
