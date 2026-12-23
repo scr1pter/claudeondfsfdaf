@@ -34,8 +34,8 @@ import { useLanguage } from "@/context/language"
 /** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
 const WAIT_MS = 700
 
-/** Two presses this close, in pixels, are on one spot. */
-const SPOT = 8
+/** Two presses this close, in pixels, are on one spot. A finger's two taps are further apart than a mouse's clicks. */
+const SPOT = { mouse: 8, finger: 40 }
 
 /** The buttons that answer an ask. "Deny" for an ask to use the computer works at once, as it has all along. */
 const ANSWERS = {
@@ -59,6 +59,7 @@ export function SignatureAsk(props: {
   page?: number
   children: JSX.Element
 }) {
+  const language = useLanguage()
   const [armed, setArmed] = createSignal(false)
   let root!: HTMLDivElement
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -67,7 +68,8 @@ export function SignatureAsk(props: {
   // The press under way began before the ask could be answered.
   let early = false
   let held = false
-  let answer: HTMLButtonElement | undefined
+  // What the answer under way came from.
+  let answer: HTMLElement | undefined
   let place: number[] | undefined
   // The last press on something else: a menu over the ask that closes with it leaves an answer on that spot.
   let other: { x: number; y: number; time: number } | undefined
@@ -102,6 +104,7 @@ export function SignatureAsk(props: {
     const mod = event.ctrlKey || event.metaKey
     // Escape dismisses a question and the shortcut sends it, wherever the focus is in the dock.
     if (!keys() && (event.key === "Escape" || (mod && event.key === "Enter"))) return stop(event)
+    if (mod && event.key === "Enter" && event.target instanceof HTMLElement) answer = event.target
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
@@ -121,7 +124,8 @@ export function SignatureAsk(props: {
     const twice =
       !!other &&
       performance.now() - other.time < WAIT_MS &&
-      Math.hypot(event.clientX - other.x, event.clientY - other.y) < SPOT
+      Math.hypot(event.clientX - other.x, event.clientY - other.y) <
+        (event.pointerType === "mouse" ? SPOT.mouse : SPOT.finger)
     early = !armed() || twice
   }
   const onClick = (event: MouseEvent) => {
@@ -146,8 +150,9 @@ export function SignatureAsk(props: {
     },
     { capture: true },
   )
-  // Let go somewhere else, an early press is over: no click comes of it.
+  // Let go somewhere else, an early press is over: no click comes of it. A finger that slides away is a cancel.
   makeEventListener(window, "pointerup", (event) => !answers(event) && (early = false), { capture: true })
+  makeEventListener(window, "pointercancel", () => (early = false), { capture: true })
   onMount(() => {
     // Before anything inside hears of it, Solid's own handlers included.
     root.addEventListener("keydown", onKey, true)
@@ -162,10 +167,10 @@ export function SignatureAsk(props: {
     // Whatever moves the ask, one of the boxes it stands in changes its size.
     const size = new ResizeObserver(settle)
     for (let box = root.parentElement; box; box = box.parentElement) size.observe(box)
-    // An answer that could not be sent turns the buttons on again: the one that was pressed takes its focus back. One
-    // that was sent does so too, until the ask goes, so the wait keeps a second one from following it.
+    // An answer that could not be sent turns the buttons on again: what it came from takes its focus back. One that was
+    // sent does so too, until the ask goes, so the wait keeps a second one from following it.
     const failed = new MutationObserver(() => {
-      if (!answer?.isConnected || answer.disabled) return
+      if (!answer?.isConnected || answer.matches(":disabled")) return
       wait()
       if (held && document.activeElement === document.body) answer.focus()
       answer = undefined
@@ -187,14 +192,19 @@ export function SignatureAsk(props: {
   return (
     <div ref={root} data-vxs-ask={props.kind} data-armed={armed() ? "" : undefined}>
       {props.children}
+      {/* The focus may stay where it is, so a screen reader is told that something waits. */}
+      <span role="alert" data-slot="said">
+        {language.t(props.kind === "question" ? "vxs.composer.question.title" : "notification.permission.title")}
+      </span>
     </div>
   )
 }
 
 /**
- * Whether an ask that comes up may take the focus to its first button. Not from someone with a draft in a field,
+ * Whether an ask that comes up may take the focus to `button`, its first one. Not from someone with a draft in a field,
  * inside a dialog or a menu, or answering another ask, and not while that button is out of sight, as it is beside the
- * Codespace: there an Enter would answer what nobody sees.
+ * Codespace: there an Enter would answer what nobody sees. A button that answers does not take it from an empty message
+ * box either, where the next message may be about to start.
  */
 export function focusFree(button: Element | null | undefined) {
   const rect = button?.getBoundingClientRect()
@@ -203,11 +213,16 @@ export function focusFree(button: Element | null | undefined) {
   // While the app starts, its splash screen lies over everything.
   if (!button?.contains(top) && !top?.closest("#vector-launch")) return false
   const active = document.activeElement
-  if (active?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]')) return false
+  if (active?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]'))
+    return false
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return false
   if (!(active instanceof HTMLElement) || !active.isContentEditable) return true
+  if (button?.matches(ANSWERS.permission)) return false
   // Attached files are a draft too.
-  return !active.textContent?.trim() && !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]')
+  return (
+    !active.textContent?.trim() &&
+    !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]')
+  )
 }
 
 /** The round or square mark in front of an answer. */
@@ -393,13 +408,7 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
           </div>
         </Show>
         <div data-slot="question-footer">
-          <VxsButton
-            kind="ghost"
-            size={24}
-            disabled={dock.sending()}
-            onClick={dock.reject}
-            aria-keyshortcuts="Escape"
-          >
+          <VxsButton kind="ghost" size={24} disabled={dock.sending()} onClick={dock.reject} aria-keyshortcuts="Escape">
             {language.t("ui.common.dismiss")}
           </VxsButton>
           <span data-slot="room" />
@@ -533,9 +542,12 @@ export function SignatureRevertDock(props: ComponentProps<typeof SessionRevertDo
     >
       <button type="button" data-slot="toggle" aria-expanded={open()} title={tip()} onClick={() => setOpen(!open())}>
         <span data-slot="count">
-          {language.t(props.items.length === 1 ? "session.revertDock.summary.one" : "session.revertDock.summary.other", {
-            count: props.items.length,
-          })}
+          {language.t(
+            props.items.length === 1 ? "session.revertDock.summary.one" : "session.revertDock.summary.other",
+            {
+              count: props.items.length,
+            },
+          )}
         </span>
         <span data-slot="preview">{open() ? "" : props.items[0]?.text}</span>
         <span data-slot="chevron" data-turned={open() ? undefined : ""}>

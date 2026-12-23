@@ -565,6 +565,7 @@ html[data-shell="signature"] [data-vxs-composer="todo"] li > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+html[data-shell="signature"] [data-vxs-ask] > [data-slot="said"],
 html[data-shell="signature"] [data-vxs-composer="todo"] li [data-slot="state"] {
   position: absolute;
   width: 1px;

@@ -43,7 +43,7 @@ export function SignatureCommandDock(props: {
   const language = useLanguage()
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
   let root: HTMLElement | undefined
-  // The dock's first button takes the focus when the dock appears, so the keyboard can answer at once (FRAME 7.1.2).
+  // The dock's first button takes the focus when the dock appears (FRAME 7.1.2), unless the message box has it.
   // SignatureAsk, around it, gives the focus back to the message box.
   onMount(() => {
     const first = root?.querySelector("button")
