@@ -155,6 +155,168 @@ test.describe("the board and the list", () => {
   })
 })
 
+type Fake = {
+  records: { id: string; revision: number; status: string; lastActivityAt: string; createdAt: string }[]
+  calls: { method: string; id: string }[]
+  refuse: string
+}
+const removed = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { agentDashboard: Fake }).agentDashboard.calls
+      .filter((call) => call.method === "remove")
+      .map((call) => call.id),
+  )
+const actions = (page: Page, id: string) => dashboard(page).locator(`[data-agent-menu="${id}"]`)
+const question = (page: Page) => page.getByRole("alertdialog")
+
+test.describe("the menu of an agent", () => {
+  test("offers what today's row offers, and nothing where there is nothing to do", async ({ page }) => {
+    await open(page)
+    const rows = async (id: string) => {
+      await card(page, id).hover()
+      await actions(page, id).click()
+      const list = await page.getByRole("menuitem").allInnerTexts()
+      await page.keyboard.press("Escape")
+      await expect(page.getByRole("menuitem")).toHaveCount(0)
+      return list
+    }
+    // Changes that wait for a review: no Remove.
+    expect(await rows("pw_warn")).toEqual(["Review & merge"])
+    // Failed with nothing changed: nothing to review.
+    expect(await rows("pw_packaging")).toEqual(["Remove…"])
+    expect(await rows("pw_hands_review")).toEqual(["Review & merge", "Remove…"])
+    // An agent at work, an installed agent with changes to look at on its own page, and the cloud computer's.
+    expect(await rows("pw_swarm2")).toEqual(["Review & merge"])
+    await expect(actions(page, "pw_recheck")).toHaveCount(1)
+    await expect(actions(page, "pw_installer")).toHaveCount(0)
+    await expect(dashboard(page).locator('[data-agent-menu^="cloud:"]')).toHaveCount(0)
+    await expect(dashboard(page)).toBeVisible()
+  })
+
+  for (const layout of ["Board", "List"])
+    test(`Remove asks twice and deletes the one it asked about, from the ${layout}`, async ({ page }) => {
+      await open(page)
+      await dashboard(page).getByRole("button", { name: layout, exact: true }).click()
+      await card(page, "pw_packaging").hover()
+      await actions(page, "pw_packaging").click()
+      await page.getByRole("menuitem", { name: "Remove…" }).click()
+      await expect(question(page)).toContainText("Remove “Give the packaging dry-run a Windows-sized limit”?")
+      await expect(question(page).getByRole("button", { name: "Cancel" })).toBeFocused()
+      expect(await removed(page)).toEqual([])
+
+      // Other agents move to other places on the board while the question stands.
+      const before = await shown(page)
+      await page.evaluate(() => {
+        const fake = (window as unknown as { agentDashboard: Fake }).agentDashboard
+        fake.records = fake.records.map((item) => ({
+          ...item,
+          revision: item.revision + 1,
+          status: item.id === "pw_packaging" ? "stopped" : item.id === "pw_hands_review" ? "failed" : item.status,
+        }))
+      })
+      await expect.poll(() => shown(page)).not.toEqual(before)
+      await expect(question(page)).toContainText("Remove “Give the packaging dry-run a Windows-sized limit”?")
+      await question(page).getByRole("button", { name: "Remove", exact: true }).click()
+      await expect(question(page)).toHaveCount(0)
+      await expect(card(page, "pw_packaging")).toHaveCount(0)
+      expect(await removed(page)).toEqual(["pw_packaging"])
+      await expect(card(page, "pw_hands_review")).toHaveCount(1)
+      await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
+      await expect(dashboard(page)).toBeFocused()
+    })
+
+  test("Cancel and Escape keep the agent, and the focus goes back to its menu button", async ({ page }) => {
+    await open(page)
+    for (const leave of ["Enter", "Escape"]) {
+      await card(page, "pw_packaging").hover()
+      await actions(page, "pw_packaging").click()
+      await page.getByRole("menuitem", { name: "Remove…" }).click()
+      await expect(question(page).getByRole("button", { name: "Cancel" })).toBeFocused()
+      await page.keyboard.press(leave)
+      await expect(question(page)).toHaveCount(0)
+      await expect(actions(page, "pw_packaging")).toBeFocused()
+      await expect(dashboard(page)).toBeVisible()
+    }
+    expect(await removed(page)).toEqual([])
+  })
+
+  test("a refused removal keeps the card and says why", async ({ page }) => {
+    await open(page)
+    await page.evaluate(() => {
+      ;(window as unknown as { agentDashboard: Fake }).agentDashboard.refuse =
+        "Stop this workspace before removing it from the list."
+    })
+    await card(page, "pw_packaging").hover()
+    await actions(page, "pw_packaging").click()
+    await page.getByRole("menuitem", { name: "Remove…" }).click()
+    await question(page).getByRole("button", { name: "Remove", exact: true }).click()
+    await expect(page.getByText("Cannot remove workspace")).toBeVisible()
+    await expect(page.getByText("Stop this workspace before removing it from the list.")).toBeVisible()
+    await page.waitForTimeout(2_000)
+    await expect(card(page, "pw_packaging")).toBeVisible()
+    expect(await removed(page)).toEqual(["pw_packaging"])
+  })
+
+  test("an agent that starts to work while the question stands can't be removed any more", async ({ page }) => {
+    await open(page)
+    await card(page, "pw_packaging").hover()
+    await actions(page, "pw_packaging").click()
+    await page.getByRole("menuitem", { name: "Remove…" }).click()
+    await page.evaluate(() => {
+      const fake = (window as unknown as { agentDashboard: Fake }).agentDashboard
+      fake.records = fake.records.map((item) =>
+        item.id === "pw_packaging" ? { ...item, revision: item.revision + 1, status: "editing" } : item,
+      )
+    })
+    await expect(question(page)).toContainText("It can’t be removed now")
+    await expect(question(page).getByRole("button", { name: "Remove", exact: true })).toBeDisabled()
+    expect(await removed(page)).toEqual([])
+  })
+
+  test("Review & merge opens the review of that agent over the dashboard, and closing it leads back", async ({
+    page,
+  }) => {
+    await open(page)
+    const sheet = page.getByRole("heading", { name: "Review Warn on review model evidence" })
+    const shut = page.getByRole("button", { name: "Close review" })
+    for (const leave of ["button", "Escape"]) {
+      await card(page, "pw_warn").hover()
+      await actions(page, "pw_warn").click()
+      await page.getByRole("menuitem", { name: "Review & merge" }).click()
+      await expect(sheet).toBeVisible()
+      await expect(shut).toBeFocused()
+      // Above the dashboard: what is under the pointer at its button is the sheet.
+      await shut.click({ trial: true })
+      await expect(dashboard(page)).toBeVisible()
+      if (leave === "button") await shut.click()
+      if (leave === "Escape") await page.keyboard.press("Escape")
+      await expect(sheet).toHaveCount(0)
+      await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
+      await expect(actions(page, "pw_warn")).toBeFocused()
+    }
+  })
+
+  test("works by key: Tab from the card, open, move and pick", async ({ page }) => {
+    await open(page)
+    await card(page, "pw_hands_review").focus()
+    await page.keyboard.press("Tab")
+    await expect(actions(page, "pw_hands_review")).toBeFocused()
+    await expect(actions(page, "pw_hands_review")).toHaveCSS("opacity", "1")
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("menuitem", { name: "Review & merge" })).toBeFocused()
+    await page.keyboard.press("ArrowDown")
+    await expect(page.getByRole("menuitem", { name: "Remove…" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(question(page).getByRole("button", { name: "Cancel" })).toBeFocused()
+    expect(await removed(page)).toEqual([])
+    await page.keyboard.press("Tab")
+    await expect(question(page).getByRole("button", { name: "Remove", exact: true })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(card(page, "pw_hands_review")).toHaveCount(0)
+    expect(await removed(page)).toEqual(["pw_hands_review"])
+  })
+})
+
 test.describe("search and filters", () => {
   test("search narrows the agents, the summary and the messages, and Clear brings them back", async ({ page }) => {
     await open(page)

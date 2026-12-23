@@ -257,17 +257,30 @@ export default function scenario(options: AgentDashboardOptions = {}): Scenario 
         })
       await page.addInitScript(
         ({ records, groups, directory, parent }) => {
+          // A test reads the calls, changes the records and has the next removal refused through this.
+          const fake = { records, calls: [] as { method: string; id: string }[], refuse: "" }
+          Object.assign(window, { agentDashboard: fake })
           Object.defineProperty(window, "api", {
             configurable: true,
             value: {
               parallelWorkspaces: {
                 // The desktop lists the workspaces of the task that is asked about, and no other's.
                 list: async (scope?: { sourcePath?: string; parentSessionId?: string }) =>
-                  scope?.sourcePath === directory && scope.parentSessionId === parent ? records : [],
+                  scope?.sourcePath === directory && scope.parentSessionId === parent
+                    ? structuredClone(fake.records)
+                    : [],
+                // As the desktop: a refusal throws, and what is removed is gone from the next list.
+                remove: async (id: string) => {
+                  fake.calls.push({ method: "remove", id })
+                  if (fake.refuse) throw new Error(fake.refuse)
+                  fake.records = fake.records.filter((item) => item.id !== id)
+                  return fake.records
+                },
                 refresh: async (id: string) => {
-                  const found = records.find((item) => item.id === id)
+                  fake.calls.push({ method: "refresh", id })
+                  const found = fake.records.find((item) => item.id === id)
                   if (!found) throw new Error("Parallel workspace was not found.")
-                  return found
+                  return structuredClone(found)
                 },
               },
               agentTeams: {
