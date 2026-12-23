@@ -139,6 +139,8 @@ export const sessionDialogs = {
   "vxs.dialogs.watch.openTitle": "Open {{title}}",
   "vxs.dialogs.watch.steps": "Steps of this run",
   "vxs.dialogs.watch.now": "now",
+  "vxs.dialogs.watch.inApp": " in {{app}}",
+  "vxs.dialogs.watch.times": "{{step}} {{count}} times",
   "vxs.dialogs.watch.live": "Live",
   "vxs.dialogs.watch.you": "You",
   "vxs.dialogs.watch.takeOverTitle": "Pause {{name}} and use the computer yourself",

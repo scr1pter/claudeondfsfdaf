@@ -48,7 +48,10 @@ export function SessionDialog(
     setTimeout(() => {
       if (document.activeElement && document.activeElement !== document.body) return
       const target =
-        before instanceof HTMLElement && before !== document.body && before.isConnected && !before.closest('[role="menu"]')
+        before instanceof HTMLElement &&
+        before !== document.body &&
+        before.isConnected &&
+        !before.closest('[role="menu"]')
           ? before
           : document.querySelector<HTMLElement>(OPENER)
       target?.focus({ preventScroll: true })
@@ -120,7 +123,12 @@ export function LabelledField(
 }
 
 export function Check(
-  props: ParentProps<{ checked: boolean; disabled?: boolean; note?: JSX.Element; onChange: (checked: boolean) => void }>,
+  props: ParentProps<{
+    checked: boolean
+    disabled?: boolean
+    note?: JSX.Element
+    onChange: (checked: boolean) => void
+  }>,
 ) {
   return (
     <label data-part="check" data-disabled={props.disabled ? "" : undefined}>

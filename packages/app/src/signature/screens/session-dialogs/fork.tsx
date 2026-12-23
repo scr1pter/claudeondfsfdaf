@@ -35,7 +35,9 @@ export function ForkDialog() {
     )
     setBusy(false)
   }
-  onMount(() => queueMicrotask(() => list?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" })))
+  onMount(() =>
+    queueMicrotask(() => list?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" })),
+  )
 
   return (
     <SessionDialog
@@ -69,10 +71,7 @@ export function ForkDialog() {
         data-part="fork-list"
         onKeyDown={(event) => moveRadio(event, list)}
       >
-        <For
-          each={shown()}
-          fallback={<div data-part="fork-empty">{language.t("vxs.dialogs.fork.empty")}</div>}
-        >
+        <For each={shown()} fallback={<div data-part="fork-empty">{language.t("vxs.dialogs.fork.empty")}</div>}>
           {(message, index) => (
             <button
               type="button"

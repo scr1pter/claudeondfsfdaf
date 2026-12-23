@@ -132,8 +132,22 @@ const HANDS_START = NOW - 108_000
 /** The run's calls, with where each clicked in the 94 x 58 picture. */
 const CALLS = [
   { after: 2, action: "open_app", focus: false, intent: "Brought its window to the front" },
-  { after: 9, action: "click", target: "Settings", focus: false, point: { x: 12, y: 48 }, intent: "Gear at the bottom of the sidebar" },
-  { after: 15, action: "click", target: "Default models", focus: false, point: { x: 14, y: 20 }, intent: "Settings navigation" },
+  {
+    after: 9,
+    action: "click",
+    target: "Settings",
+    focus: false,
+    point: { x: 12, y: 48 },
+    intent: "Gear at the bottom of the sidebar",
+  },
+  {
+    after: 15,
+    action: "click",
+    target: "Default models",
+    focus: false,
+    point: { x: 14, y: 20 },
+    intent: "Settings navigation",
+  },
   { after: 41, action: "key", focus: true, intent: "Focus moved down the model rows" },
 ] as const
 
@@ -141,7 +155,12 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
   const userID = "msg_2000_user"
   const replyID = "msg_2001_assistant"
   const model = { providerID: "vector-plan", modelID: "vector/codium-auto" }
-  const part = (id: string, rest: Record<string, unknown>) => ({ id: `prt_h_${id}`, sessionID, messageID: replyID, ...rest })
+  const part = (id: string, rest: Record<string, unknown>) => ({
+    id: `prt_h_${id}`,
+    sessionID,
+    messageID: replyID,
+    ...rest,
+  })
   const file = (id: string, focus: boolean) => ({
     id: `prt_h_${id}_image`,
     sessionID,
@@ -154,7 +173,9 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
   return [
     {
       info: { id: userID, sessionID, role: "user", time: { created: HANDS_START - 1_000 }, agent: "build", model },
-      parts: [{ id: "prt_h_user", sessionID, messageID: userID, type: "text", text: "Recheck keyboard focus in Settings." }],
+      parts: [
+        { id: "prt_h_user", sessionID, messageID: userID, type: "text", text: "Recheck keyboard focus in Settings." },
+      ],
     },
     {
       info: {
@@ -178,7 +199,10 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
             tool: "computer",
             state: {
               status: "completed",
-              input: { action: call.action },
+              input:
+                call.action === "key"
+                  ? { actions: Array.from({ length: 4 }, () => ({ action: "key", keys: "Tab" })) }
+                  : { action: call.action },
               output: "",
               title: "Computer",
               metadata: {
@@ -187,7 +211,7 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
                 intent: call.intent,
                 ...("target" in call ? { target: { name: call.target } } : {}),
                 ...("point" in call ? { point: call.point, frame: { width: 94, height: 58 } } : {}),
-                ...(call.action === "key" ? { keys: "Tab" } : {}),
+                ...(call.action === "key" ? { executed: 4 } : {}),
               },
               time: { start: HANDS_START + call.after * 1000, end: HANDS_START + call.after * 1000 + 500 },
               attachments: [file(`call${index}`, call.focus)],
@@ -242,7 +266,11 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({
     status,
     contentType: "application/json",
-    headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" },
+    headers: {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "*",
+      "access-control-allow-methods": "*",
+    },
     body: JSON.stringify(body),
   })
 const data = (route: Route) => ["fetch", "xhr"].includes(route.request().resourceType())
@@ -257,7 +285,11 @@ async function github(page: Page, options: Github) {
         __sessionDialogs?: { pushed: unknown[]; opened: unknown[] }
       }
       const seen = (target.__sessionDialogs ??= { pushed: [], opened: [] })
-      const auth = { configured: input.state !== "cli", authenticated: input.state === "repos" || input.state === "empty", login: "you" }
+      const auth = {
+        configured: input.state !== "cli",
+        authenticated: input.state === "repos" || input.state === "empty",
+        login: "you",
+      }
       const push = async (value: { repo?: { owner: string; name: string }; createNew?: { name: string } }) => {
         seen.pushed.push(value)
         if (input.fails) return { ok: false, error: input.fails, log: "$ git push\nremote: denied" }
@@ -277,7 +309,11 @@ async function github(page: Page, options: Github) {
           repos: { list: async () => input.repos, create: async () => input.repos[0] },
           auth: {
             status: async () => ({ ...auth }),
-            start: async () => ({ userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresIn: 900 }),
+            start: async () => ({
+              userCode: "WDJB-MJHT",
+              verificationUri: "https://github.com/login/device",
+              expiresIn: 900,
+            }),
             openVerification: async () => void seen.opened.push("github.com/login/device"),
             complete: () =>
               new Promise((done) => {
@@ -311,7 +347,14 @@ export default function scenario(options: Options = {}): Scenario {
       ]
     : []
   let share = options.shared
-    ? { id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3", url: SHARE_URL, expiresAt: NOW + 7 * 86_400_000, updatedAt: NOW, revision: 1, updates: false }
+    ? {
+        id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3",
+        url: SHARE_URL,
+        expiresAt: NOW + 7 * 86_400_000,
+        updatedAt: NOW,
+        revision: 1,
+        updates: false,
+      }
     : undefined
   return {
     ...inner,
@@ -359,7 +402,10 @@ export default function scenario(options: Options = {}): Scenario {
         )
       await page.route(/\/lsp(?:\?|$)/, (route) =>
         reads(route)
-          ? json(route, ["typescript", "json"].map((id) => ({ id, name: id, root: open.directory, status: "connected" })))
+          ? json(
+              route,
+              ["typescript", "json"].map((id) => ({ id, name: id, root: open.directory, status: "connected" })),
+            )
           : route.fallback(),
       )
       await page.route(new RegExp(`/session/${WARN_ID}/share/preview(?:\\?|$)`), (route) =>

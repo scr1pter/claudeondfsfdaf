@@ -8,7 +8,11 @@ import { seedSignature } from "./flag"
 
 type Seen = { pushed: Record<string, unknown>[]; opened: string[] }
 
-async function open(page: Page, options: Parameters<typeof scenario>[0] = {}, input: { on?: boolean; width?: number } = {}) {
+async function open(
+  page: Page,
+  options: Parameters<typeof scenario>[0] = {},
+  input: { on?: boolean; width?: number } = {},
+) {
   const setup = scenario(options)
   await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -96,7 +100,9 @@ test("share: nothing is public before the reader has reviewed it, and removing t
 test("fork: the newest message is chosen, the search narrows the list and Enter forks", async ({ page }) => {
   await open(page)
   const requests = sent(page, ["POST"], /\/fork$/)
-  await page.route(/\/session\/[^/]+\/fork(?:\?|$)/, (route) => route.fulfill({ status: 500, json: { message: "Not now" } }))
+  await page.route(/\/session\/[^/]+\/fork(?:\?|$)/, (route) =>
+    route.fulfill({ status: 500, json: { message: "Not now" } }),
+  )
   await pick(page, "Fork…")
   const fork = dialog(page, "fork")
   const rows = fork.getByRole("radio")
@@ -134,7 +140,10 @@ test("push: a message that repeats what Vector knows waits for the person's word
   const push = dialog(page, "push")
   const go = push.getByRole("button", { name: "Commit & push" })
   await expect(go).toBeDisabled()
-  await push.getByRole("radio", { name: /you\/vector$|you\/vector / }).first().click()
+  await push
+    .getByRole("radio", { name: /you\/vector$|you\/vector / })
+    .first()
+    .click()
   const message = push.getByRole("textbox", { name: "Commit message" })
   await message.fill(`Warn on stale review evidence\n\n${KNOWN}`)
   await go.click()
@@ -230,7 +239,9 @@ test("watch: the run's steps, its picture over the window, and the controls", as
   await page.getByRole("button", { name: "Watch" }).last().click()
   const watch = dialog(page, "watch")
   await expect(watch.getByRole("article", { name: "Vector Hands, Working" })).toBeVisible()
-  await expect(watch.getByText("The agent: Checking that focus moves through every row in Default models.")).toBeVisible()
+  await expect(
+    watch.getByText("The agent: Checking that focus moves through every row in Default models."),
+  ).toBeVisible()
   await expect(watch.getByRole("listitem")).toHaveCount(5)
   await expect(watch.getByRole("listitem").nth(1)).toContainText("Clicked “Settings” in Vector Dev")
   await expect(watch.getByRole("listitem").nth(1)).toContainText("0:09")
@@ -255,7 +266,9 @@ test("watch: the run's steps, its picture over the window, and the controls", as
 })
 
 test("status: the tabs take the arrow keys, and the switches do what they say", async ({ page }) => {
-  await open(page, { mcp: { filesystem: { status: "connected" }, docs: { status: "needs_auth" }, old: { status: "disabled" } } })
+  await open(page, {
+    mcp: { filesystem: { status: "connected" }, docs: { status: "needs_auth" }, old: { status: "disabled" } },
+  })
   const requests = sent(page, ["POST"], /\/mcp\//)
   await page.route(/\/mcp\/[^/]+\/(?:connect|disconnect|auth\/authenticate)(?:\?|$)/, (route) =>
     route.request().method() === "POST" ? route.fulfill({ json: true }) : route.fallback(),

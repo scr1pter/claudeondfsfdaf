@@ -138,7 +138,11 @@ function StatusBody(props: { failures: PluginFailure[]; onDone: () => void }) {
             <For each={sync().data.lsp ?? []}>
               {(item) => (
                 <div data-part="row" data-size="lsp">
-                  <span data-part="dot" data-tone={item.status === "connected" ? "ready" : "failed"} aria-hidden="true" />
+                  <span
+                    data-part="dot"
+                    data-tone={item.status === "connected" ? "ready" : "failed"}
+                    aria-hidden="true"
+                  />
                   <span data-part="row-name">{item.name || item.id}</span>
                   <span data-part="row-word">
                     {language.t(
@@ -203,10 +207,7 @@ function Mcp() {
   // focus on its switch.
   const names = createMemo(() => Object.keys(sync().data.mcp ?? {}))
   return (
-    <For
-      each={names()}
-      fallback={<div data-part="foot">{language.t("dialog.mcp.empty")}</div>}
-    >
+    <For each={names()} fallback={<div data-part="foot">{language.t("dialog.mcp.empty")}</div>}>
       {(name) => {
         const status = () => sync().data.mcp?.[name]
         const look = () => MCP[status()?.status ?? "disabled"]

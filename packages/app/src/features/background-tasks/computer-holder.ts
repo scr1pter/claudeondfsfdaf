@@ -13,6 +13,18 @@ import { useComputerState } from "@/features/computer/use-computer-state"
 import { showToast } from "@/utils/toast"
 import { latestShot, type HolderCard } from "./computer-card-model"
 
+/** The time, each second while `running`. */
+export function createClock(running: () => boolean) {
+  const [now, setNow] = createSignal(Date.now())
+  createEffect(() => {
+    if (!running()) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    onCleanup(() => clearInterval(timer))
+  })
+  return now
+}
+
 export function createHolder(props: { card: HolderCard; run?: () => Part[] | undefined }) {
   const language = useLanguage()
   const sdk = useSDK()
@@ -21,13 +33,7 @@ export function createHolder(props: { card: HolderCard; run?: () => Part[] | und
   const desktop = computerState?.desktop
   const t = (key: Parameters<typeof language.t>[0], params?: Record<string, string | number>) =>
     language.t(key, { name: Hands.NAME, ...params })
-  const [now, setNow] = createSignal(Date.now())
-  createEffect(() => {
-    if (!props.card.stop) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => clearInterval(timer))
-  })
+  const now = createClock(() => !!props.card.stop)
   const shot = createMemo(() => latestShot(props.run?.()))
   // Only an app ask whose request this conversation still has pending is answered on the card.
   const appRequest = createMemo(() => {

@@ -32,7 +32,8 @@ export function ShareDialog(props: { sessionID: string }) {
   const expiry = createUniqueId()
   const link = createUniqueId()
   const screenshots = () => language.t("computer.share.includeScreenshots", { name: Hands.NAME })
-  const days = (count: number) => language.t(count === 1 ? "vxs.dialogs.share.days.one" : "vxs.dialogs.share.days.other", { count })
+  const days = (count: number) =>
+    language.t(count === 1 ? "vxs.dialogs.share.days.one" : "vxs.dialogs.share.days.other", { count })
   const count = () => share.state.preview?.messages.length ?? 0
   const until = (at: number) =>
     language.t("vxs.dialogs.share.until", {
@@ -89,9 +90,12 @@ export function ShareDialog(props: { sessionID: string }) {
             <div>
               <div data-part="label-row">
                 <label for={included} data-part="label">
-                  {language.t(count() === 1 ? "vxs.dialogs.share.review.count.one" : "vxs.dialogs.share.review.count.other", {
-                    count: count(),
-                  })}
+                  {language.t(
+                    count() === 1 ? "vxs.dialogs.share.review.count.one" : "vxs.dialogs.share.review.count.other",
+                    {
+                      count: count(),
+                    },
+                  )}
                 </label>
                 <VxsButton
                   kind="ghost"
@@ -153,9 +157,7 @@ export function ShareDialog(props: { sessionID: string }) {
               </Check>
               <Check
                 checked={share.state.acknowledged}
-                disabled={
-                  share.state.busy || share.state.loading || !share.state.previewHash || share.state.tooLarge
-                }
+                disabled={share.state.busy || share.state.loading || !share.state.previewHash || share.state.tooLarge}
                 onChange={(value) => share.setState("acknowledged", value)}
               >
                 {language.t("vxs.dialogs.share.review.agree")}

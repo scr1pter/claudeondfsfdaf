@@ -125,7 +125,9 @@ export function PushResultCard(props: { result: PushResult | undefined }) {
           <div data-part="push-result-line">
             <VxsIcon name={result().ok ? "check-ring" : "x-ring"} size={14} />
             <span role={result().ok ? "status" : "alert"}>
-              {result().ok ? language.t("vxs.dialogs.push.done") : result().error || language.t("vxs.dialogs.push.failed")}
+              {result().ok
+                ? language.t("vxs.dialogs.push.done")
+                : result().error || language.t("vxs.dialogs.push.failed")}
             </span>
           </div>
           <Show when={result().log}>
@@ -174,7 +176,12 @@ export function CommitMessageField(props: CommitMessage & { disabled: boolean })
 
 /** Name, private or public, and a description for a repository Vector creates. */
 export function NewRepositoryFields(
-  props: NewRepository & { host: PushHost; disabled: boolean; note?: JSX.Element; nameRef?: (el: HTMLInputElement) => void },
+  props: NewRepository & {
+    host: PushHost
+    disabled: boolean
+    note?: JSX.Element
+    nameRef?: (el: HTMLInputElement) => void
+  },
 ) {
   const language = useLanguage()
   const id = createUniqueId()
@@ -201,7 +208,6 @@ export function NewRepositoryFields(
         </span>
         <VxsSwitch
           aria-labelledby={`${id}-private`}
-          ariaLabel={language.t(pushKey(props.host, "private"))}
           checked={props.isPrivate()}
           disabled={props.disabled}
           onChange={props.setPrivate}
@@ -264,7 +270,9 @@ export function PushForm(props: { source: PushSource }) {
           <span data-part="dot" data-tone="ready" aria-hidden="true" />
           <span data-part="account-name">
             {language.t("vxs.dialogs.push.connectedAs")}{" "}
-            <strong>{source.account().login ? `@${source.account().login}` : source.host === "github" ? "GitHub" : "GitLab"}</strong>
+            <strong>
+              {source.account().login ? `@${source.account().login}` : source.host === "github" ? "GitHub" : "GitLab"}
+            </strong>
           </span>
           <VxsButton
             kind="ghost"
