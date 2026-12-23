@@ -91,7 +91,8 @@ function createServerSdkContextBase(
     const now = listed()
     return now?.http.url === server.http.url ? now : server
   }
-  const login = () => present().http
+  // A client that outlives its server's entry sends no password: that one may have been changed or deleted since.
+  const login = () => (listed() ? present().http : { url: server.http.url })
   const abort = new AbortController()
 
   const eventFetch = (() => {
@@ -261,8 +262,11 @@ function createServerSdkContextBase(
     clearHeartbeat()
   }
 
-  // The stream was opened, or refused, with the old ones.
-  createEffect(on([() => login().username, () => login().password], () => attempt?.abort(), { defer: true }))
+  // The stream was opened, or refused, with the old user name and password.
+  // Memos, so a change to another server in the list leaves this one's stream open.
+  const username = createMemo(() => login().username)
+  const password = createMemo(() => login().password)
+  createEffect(on([username, password], () => attempt?.abort(), { defer: true }))
 
   onMount(() => {
     makeEventListener(window, "pagehide", stop)
