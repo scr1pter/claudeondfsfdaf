@@ -388,6 +388,29 @@ test("Escape while the sidebar is dragged ends the drag and leaves the editor op
   expect((await edge.boundingBox())!.x).toBe(before!.x)
 })
 
+test("Escape in the Tasks pane closes that pane, not Changes beside it", async ({ page }) => {
+  await open(page, { busy: false })
+  const panel = page.locator("#review-panel")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  const tasks = page.locator("#vector-bg-tasks")
+  await expect(tasks).toBeVisible()
+  await tasks.getByRole("button").first().focus()
+  await page.keyboard.press("Escape")
+  await expect(tasks).toBeHidden()
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+})
+
+test("the Panels menu counts the changed files while the panel is closed", async ({ page }) => {
+  await open(page, { busy: false })
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await expect(page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Changes" })).toContainText(
+    /Changes\s*\d+/,
+  )
+})
+
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {
   await openEditor(page)
   const explorer = editor(page).getByRole("complementary", { name: "Code editor sidebar" })

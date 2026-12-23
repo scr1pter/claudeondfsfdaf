@@ -4847,7 +4847,14 @@ export function SessionSidePanel(props: {
     if (tab === "review") setKeptReview(sessionKey(), false)
     tabs().close(tab)
   }
-  createEffect(() => setPanelFacts({ review: props.canReview(), research: hasResearch() }))
+  createEffect(() =>
+    setPanelFacts({
+      review: props.canReview(),
+      research: hasResearch(),
+      changes: props.hasReview() ? props.reviewCount() : undefined,
+    }),
+  )
+  onCleanup(() => setPanelFacts("changes", undefined))
 
   // The content of today's panes, drawn once here and handed out two ways: inside today's tab contents, and as the
   // slots the pane files in signature/panels render under the flag.
@@ -5016,7 +5023,6 @@ export function SessionSidePanel(props: {
                         panes={stripPanes()}
                         files={stripFiles()}
                         active={activeTab()}
-                        count={props.hasReview() ? props.reviewCount() : undefined}
                         session={session}
                         filePath={file.pathFromTab}
                         onPick={handleTabChange}
