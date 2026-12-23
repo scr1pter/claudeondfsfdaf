@@ -1,0 +1,179 @@
+/* The Changes pane under the Signature shell (U18): the few places today's list differs from the Changes board.
+ * The list and reader themselves are today's (session-ui/v2); only the board's differences are set here. */
+
+/* The board writes a folder without its last slash. */
+html[data-shell="signature"] [data-slot="session-review-v2-directory-slash"] {
+  display: none;
+}
+
+/* A new file has nothing removed to count. */
+html[data-shell="signature"]
+  :is([data-slot="session-review-v2-file-row"], [data-slot="session-review-v2-next"])[data-status="added"]
+  [data-slot="session-review-v2-del"] {
+  display: none;
+}
+
+html[data-shell="signature"]
+  [data-slot="session-review-v2-diff-scroll"]
+  [data-slot="session-review-v2-next"] {
+  gap: 10px;
+}
+
+/* The list keeps a little room under its last row, clear of the footer. */
+html[data-shell="signature"] [data-slot="session-review-v2-list"] [data-slot="session-review-v2-files"] {
+  padding-bottom: 12px;
+}
+
+/* The shell's own type, as the rest of the new window sets it and as the board is drawn. Today's panel asks for a
+ * scaled Inter off a Mac, which puts a line's text a pixel away from the board's. */
+html[data-shell="signature"] [data-component="session-review-v2"] {
+  --vcx-font: var(--vxs-font-ui);
+  --vcx-mono: var(--vxs-font-mono);
+}
+
+/* The board leaves text rendering to the browser; asked for geometric precision, a 13px line sits a pixel high. */
+html[data-shell="signature"] [data-component="session-review-v2"],
+html[data-shell="signature"] [data-component="session-review-v2"] * {
+  text-rendering: auto;
+}
+
+/* The board's mode control is a 24px button in the summary row; today's list tucks it into a 16px line. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary"]
+  > :first-child:has(.session-review-v2-mode) {
+  display: flex;
+  height: 24px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary-label"]
+  [data-component="select-v2"][data-appearance="inline"].session-review-v2-mode:not([data-disabled]) {
+  margin: 0;
+  padding: 0 4px 0 6px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary-label"]
+  > [data-component="select-v2-root"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: -6px;
+}
+
+/* The mode button lights up under the pointer and while its menu is open. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary-label"]
+  [data-component="select-v2"][data-appearance="inline"].session-review-v2-mode:not([data-disabled]):is(
+    :hover,
+    [data-expanded]
+  ) {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--vcx-text);
+}
+
+/* The board's line under a snippet is 15px tall. */
+html[data-shell="signature"] [data-slot="session-review-v2-list"] [data-slot="session-review-v2-snippet"] .is-more {
+  line-height: 15px;
+}
+
+/* The reader's fold bars (slotted into the diff): both arrows sit in the number column, the count beside it. */
+html[data-shell="signature"] [data-slot="session-review-v2-fold"] {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #8a84c9;
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-fold-icon"] {
+  display: grid;
+  place-items: center;
+  width: 53px;
+  height: 28px;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-fold-text"] {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  z-index: 1;
+  padding-left: 12px;
+  color: #878590;
+  font: 11px/28px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-fold"]:hover,
+html[data-shell="signature"] [data-slot="session-review-v2-fold"]:hover [data-slot="session-review-v2-fold-text"] {
+  color: #b69ff7;
+}
+
+/* The comment card spans the whole diff, on the board's margins and line heights. */
+html[data-shell="signature"] [data-component="session-review-v2"] .vector-review-diff [data-annotation-slot] {
+  padding: 0;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"]
+  [data-slot="line-comment-v2-column"] {
+  gap: 4px;
+}
+
+/* The board's first row is as tall as the menu button beside it. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"][data-variant="display"]
+  [data-slot="line-comment-v2-text"] {
+  min-height: 20px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"]
+  [data-slot="line-comment-v2-meta"] {
+  line-height: 14px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-component="line-comment-v2"]
+  :is([data-slot="line-comment-v2-text"], [data-slot="line-comment-v2-meta"]) {
+  font-weight: 400;
+  letter-spacing: normal;
+  font-variation-settings: normal;
+  font-variant-numeric: normal;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-diff-scroll"] [data-slot="session-review-v2-next-label"] {
+  line-height: 15px;
+}
+
+html[data-shell="signature"] [data-slot="session-review-v2-diff-scroll"] [data-slot="session-review-v2-next"] > svg {
+  color: #878590;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  .vector-review-diff
+  [data-slot="line-comment-v2-overflow"] {
+  color: #a8a6ad;
+}
+
+/* The mode menu at the board's width. It is drawn on the body, so it is named by the open control. */
+html[data-shell="signature"]:has(.session-review-v2-mode[data-expanded]) [data-slot="select-v2-content"] {
+  box-sizing: border-box;
+  width: 220px;
+}

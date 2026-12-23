@@ -230,7 +230,7 @@ describe("views", () => {
           tainted({ phase, ask: ask(kind, { detail: secret, directory: `/${secret}` }) }),
         ),
       ),
-    ].map(ComputerOverlayPage.bannerView)
+    ].map((item) => ComputerOverlayPage.bannerView(item))
     for (const view of views) expect(JSON.stringify(view ?? null)).not.toContain(secret)
     expect(ComputerOverlayPage.bannerView(tainted({}))!.waiting).toBe("+2 waiting")
   })
@@ -359,6 +359,93 @@ describe("views", () => {
   })
 })
 
+describe("the Signature skin", () => {
+  const SKINNED = [
+    ...EDGES.map((edge) => [`glow ${edge}`, ComputerOverlayPage.glowStripPage(edge, "signature")] as const),
+    ["banner", ComputerOverlayPage.bannerPage("signature")] as const,
+    ["cursor", ComputerOverlayPage.cursorPage("signature")] as const,
+  ]
+
+  test("without a skin, or with classic, every page is byte for byte what it was", () => {
+    const hash = (html: string) => new Bun.CryptoHasher("sha256").update(html).digest("hex").slice(0, 16)
+    expect(PAGES.map(([name, html]) => [name, hash(html)])).toEqual([
+      ["glow top", "1f79bf470a6be2da"],
+      ["glow right", "a995313116c29d98"],
+      ["glow bottom", "3f22677ea57c5b66"],
+      ["glow left", "e40c4423862e9f13"],
+      ["banner", "d4dfa6ff7bfee77e"],
+      ["cursor", "21eec27cc4a5d368"],
+    ])
+    expect(ComputerOverlayPage.bannerPage("classic")).toBe(ComputerOverlayPage.bannerPage())
+    expect(ComputerOverlayPage.cursorPage("classic")).toBe(ComputerOverlayPage.cursorPage())
+    for (const edge of EDGES)
+      expect(ComputerOverlayPage.glowStripPage(edge, "classic")).toBe(ComputerOverlayPage.glowStripPage(edge))
+    for (const phase of PHASES)
+      expect(ComputerOverlayPage.bannerView(state({ phase, pause: "input" }), "classic")).toEqual(
+        ComputerOverlayPage.bannerView(state({ phase, pause: "input" })),
+      )
+  })
+
+  test("the skinned pages keep the content policy, load nothing and animate only opacity", () => {
+    for (const [name, html] of SKINNED) {
+      const doc = parse(html)
+      expect(doc.head.children[1]?.getAttribute("content"), name).toBe(ComputerOverlayPage.CSP)
+      expect(html.replaceAll('http-equiv="Content-Security-Policy"', ""), name).not.toMatch(/http/i)
+      expect(html, name).not.toMatch(/\/\/|url\(|@import|@font-face|\ssrc\s*=|\shref\s*=|xlink/i)
+      expect(doc.querySelectorAll("script"), name).toHaveLength(1)
+      expect(scriptOf(html), name).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/)
+      for (const frame of keyframes(styleOf(html)))
+        expect(new Set(frame.properties), `${name} ${frame.name}`).toEqual(new Set(["opacity"]))
+      expect(styleOf(html), name).toContain("@media (prefers-reduced-motion: reduce)")
+      expect(styleOf(html), name).toContain("[data-reduce-motion]")
+    }
+    expect(parse(ComputerOverlayPage.bannerPage("signature")).querySelector(".title")!.textContent).toBe(Hands.BANNER)
+  })
+
+  test("a pause the person made says what to do next, and a wait takes two lines; nothing else in the view differs", () => {
+    for (const phase of PHASES)
+      for (const pause of [undefined, "input", "button", "away", "pointer", "secure_input", "locked"] as const)
+        for (const open of [undefined, ask("app"), ask("pointer")]) {
+          const item = state({ phase, pause, ask: open })
+          const view = ComputerOverlayPage.bannerView(item, "signature")
+          const classic = ComputerOverlayPage.bannerView(item)
+          const asked = open && ["asking", "handoff", "paused"].includes(phase)
+          if (phase === "paused" && (pause === "input" || pause === "button") && !asked) {
+            expect(view).toEqual({ ...classic!, hint: "Resume when you’re done" })
+            expect(view!.buttons.map((button) => button.label)).toEqual(["Resume", "Stop"])
+            continue
+          }
+          expect(view, `${phase} ${pause}`).toEqual(phase === "waiting" ? { ...classic!, tone: "ask" } : classic)
+        }
+  })
+})
+
+test("the Signature banner narrows only where its words fit", () => {
+  const width = (patch: Partial<Computer.ComputerState>, skin?: Computer.Appearance) =>
+    ComputerOverlayPage.bannerWidth(state(patch), skin)
+  expect(width({}, "signature")).toBe(560)
+  expect(width({ phase: "paused", pause: "button" }, "signature")).toBe(560)
+  expect(width({ phase: "asking", ask: ask("sensitive") }, "signature")).toBe(640)
+  expect(width({ mode: "background" }, "signature")).toBe(640)
+  expect(width({ phase: "waiting" }, "signature")).toBe(640)
+  expect(width({ queue: [{ sessionID: "ses_other" }] as never }, "signature")).toBe(640)
+  expect(width({ phase: "paused", pause: "away" }, "signature")).toBe(640)
+  for (const phase of PHASES) expect(width({ phase })).toBe(640)
+})
+
+test("the Signature banner is as tall as its question needs; every other banner is one row", () => {
+  const height = (title: string, width: number, skin?: Computer.Appearance) =>
+    ComputerOverlayPage.bannerHeight(state({ phase: "asking", ask: { ...ask("sensitive"), title } }), width, skin)
+  const long = "Vector Hands wants to click “Send message to everyone in the company” in Notes"
+  expect(height("Keep going?", 640, "signature")).toBe(40)
+  expect(height(long, 640, "signature")).toBeGreaterThan(40)
+  expect(height(long, 441, "signature")).toBeGreaterThan(height(long, 640, "signature"))
+  expect(height("W".repeat(256), 368, "signature")).toBeLessThan(800)
+  expect(height(long, 441)).toBe(40)
+  for (const phase of PHASES.filter((phase) => !["asking", "handoff", "waiting"].includes(phase)))
+    expect(ComputerOverlayPage.bannerHeight(state({ phase }), 441, "signature"), phase).toBe(40)
+})
+
 describe("page script", () => {
   type Act = { action: string; requestID?: string }
   let acts: Act[]
@@ -411,6 +498,26 @@ describe("page script", () => {
   const click = (node: HTMLElement, detail = 1) =>
     node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }))
   const banner = (patch: Partial<Computer.ComputerState>) => ComputerOverlayPage.bannerView(state(patch))!
+
+  test("the Signature banner shows the hint, clears it again and still reports every press", async () => {
+    load(ComputerOverlayPage.bannerPage("signature"))
+    const hint = document.querySelector<HTMLElement>(".hint")!
+    // Stop is there before any message arrives.
+    expect(labels()).toEqual(["Stop"])
+    expect(hint.hidden).toBe(true)
+    send(ComputerOverlayPage.bannerView(state({ phase: "paused", pause: "button" }), "signature"))
+    expect([hint.hidden, hint.textContent]).toEqual([false, "Resume when you’re done"])
+    expect(document.querySelector(".line")!.textContent).toBe("Paused — you have control")
+    click(button("Resume"))
+    await flush()
+    expect(acts).toEqual([{ action: "resume" }])
+    send(ComputerOverlayPage.bannerView(state({}), "signature"))
+    expect([hint.hidden, hint.textContent]).toEqual([true, ""])
+    click(button("Take over"))
+    click(button("Stop"))
+    await flush()
+    expect(acts.map((act) => act.action)).toEqual(["resume", "takeover", "stop"])
+  })
 
   test("a glow's visible layout can stay 24px high and update independently of its native viewport", () => {
     load(ComputerOverlayPage.glowStripPage("bottom"))

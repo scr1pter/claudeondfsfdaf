@@ -113,6 +113,31 @@ test("the form opens in place of today's tab, with the message so far, and queue
   )
 })
 
+test("a job from /cloud empties the message box once it is queued, not when the form is closed", async ({ page }) => {
+  await open(page)
+  const typed = "/cloud Upgrade the site’s framework"
+  const fromTheBox = async () => {
+    await page.keyboard.press("Enter")
+    await page.getByRole("tab", { name: "Done by Morning" }).click()
+    await expect(form(page).getByLabel("What should Vector do?")).toHaveValue("Upgrade the site’s framework")
+  }
+  await composer(page).click()
+  await page.keyboard.type(typed)
+  await fromTheBox()
+  await page.keyboard.press("Escape")
+  await expect(form(page)).toHaveCount(0)
+  await expect(composer(page)).toBeFocused()
+  await expect(composer(page)).toHaveText(typed)
+  await fromTheBox()
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("The site builds")
+  await form(page).getByRole("button", { name: "Queue it" }).click()
+  await expect(form(page)).toHaveCount(0)
+  await expect(composer(page)).toHaveText("")
+  expect(await calls(page, "queue")).toHaveLength(1)
+})
+
 test("a job the form or the service refuses says why and keeps every word", async ({ page }) => {
   await open(page, { refuse: { queue: { status: 409, message: "The queue is full tonight. Try again tomorrow." } } })
   await openForm(page)

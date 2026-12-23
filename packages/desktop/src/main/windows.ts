@@ -11,7 +11,8 @@ import type { TitlebarTheme } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { loggedAddress } from "./security-redaction"
 import { getStore, removeStoreFile } from "./store"
-import { PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { readAlongside, reopenedBounds, type AlongsideStore } from "./alongside"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
@@ -38,6 +39,8 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
     },
   },
+  // The hidden window that draws an HTML file (artifact-capture.ts), which handles it on its own session only.
+  { scheme: "vector-artifact", privileges: { standard: true, corsEnabled: true } },
 ])
 
 let backgroundColor: string | undefined
@@ -134,6 +137,13 @@ export function getPinchZoomEnabled() {
   return getStore().get(PINCH_ZOOM_ENABLED_KEY) === true
 }
 
+/** The size a main window had before it was set beside another app; see alongside.ts. */
+export const alongsideStore: AlongsideStore = {
+  read: (id) => readAlongside(getStore().get(`${ALONGSIDE_KEY}.${id}`)),
+  write: (id, value) =>
+    value ? getStore().set(`${ALONGSIDE_KEY}.${id}`, value) : getStore().delete(`${ALONGSIDE_KEY}.${id}`),
+}
+
 export function getWindowID(win: BrowserWindow) {
   return windowIDs.get(win)
 }
@@ -192,12 +202,18 @@ export function createMainWindow(id: string = randomUUID()) {
     defaultHeight: 800,
   })
 
+  const before = reopenedBounds(
+    id,
+    { x: state.x, y: state.y, width: state.width, height: state.height },
+    alongsideStore,
+  )
+  const bounds = before ?? state
   const mode = tone()
   const win = new BrowserWindow({
-    x: state.x,
-    y: state.y,
-    width: state.width,
-    height: state.height,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     show: false,
     autoHideMenuBar: true,
     title: "Vector",
@@ -240,6 +256,12 @@ export function createMainWindow(id: string = randomUUID()) {
   })
 
   state.manage(win)
+  // The saved state still holds the docked size until the next close, which a crash would skip. It takes sizes from a
+  // normal window only: one that opened maximized or full screen keeps the record for the next launch.
+  if (before && win.isNormal() && !win.isFullScreen()) {
+    state.saveState(win)
+    alongsideStore.write(id, undefined)
+  }
   registerWindow(win, id)
   wireZoom(win)
 

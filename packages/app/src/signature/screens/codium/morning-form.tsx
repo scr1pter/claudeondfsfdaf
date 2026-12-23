@@ -36,6 +36,7 @@ export default function MorningForm(props: {
   prompt?: string
   size?: HostedSize
   minutes?: number
+  onStarted?: (cut: boolean) => void
   close: () => void
 }) {
   const language = useLanguage()
@@ -60,6 +61,7 @@ export default function MorningForm(props: {
             description: options.description,
             dismiss: language.t("vxs.codium.dismiss"),
           }),
+    onStarted: (cut) => props.onStarted?.(cut),
     close: () => life.shown && props.close(),
   })
   const status = () => props.computer.status()

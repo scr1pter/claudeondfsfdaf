@@ -5,6 +5,7 @@
 import { useLocation } from "@solidjs/router"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { createEffect, Show, untrack } from "solid-js"
+import { useTabs } from "@/context/tabs"
 import { BackGlyph, ForwardGlyph, HideSidebarGlyph } from "../sidebar/glyphs"
 import { shortcut } from "../sidebar/keys"
 import { canBack, canForward, followHistory, historyBack, historyForward } from "../sidebar/top/history"
@@ -13,10 +14,12 @@ import { useFrameContext } from "./frame-context"
 export function HiddenSidebarChrome() {
   const ctx = useFrameContext()
   const location = useLocation()
+  const tabs = useTabs()
 
   createEffect(() => {
     const current = `${location.pathname}${location.search}${location.hash}`
-    untrack(() => followHistory(current))
+    const drafts = tabs.drafts()
+    untrack(() => followHistory(current, drafts))
   })
 
   return (

@@ -613,6 +613,8 @@ export function useHostedStart(
     toast?: typeof showToast
     /** How a delivery time reads in that toast. */
     time?: (at: number) => string
+    /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
+    onStarted?: (cut: boolean) => void
     close: () => void
   },
 ) {
@@ -699,6 +701,7 @@ export function useHostedStart(
           }
         } else toast({ variant: "error", title: "Job queued; check Jobs", description: "Vector could not read its job ID. Open Cloud computer → Jobs to reconnect its report." })
       }
+      input.onStarted?.(input.prompt.length > (mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt))
       await computer.refresh()
       input.close()
     } finally {
@@ -728,16 +731,32 @@ export function useHostedStart(
 }
 
 /** The start dialog: the job, its size and length, the pre-start ceiling, then Start (or queue it for the morning). */
-export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prompt: string }) {
+export function DialogRunOnCloudComputer(props: {
+  computer: HostedComputer
+  prompt: string
+  /** See `useHostedStart`. */
+  onStarted?: (cut: boolean) => void
+}) {
   const dialog = useDialog()
   const status = () => props.computer.status()
-  const job = useHostedStart(props.computer, { prompt: props.prompt, mode: "now", close: () => dialog.close() })
+  const job = useHostedStart(props.computer, {
+    prompt: props.prompt,
+    mode: "now",
+    onStarted: (cut) => props.onStarted?.(cut),
+    close: () => dialog.close(),
+  })
   // Done by Morning has a form of its own in the Signature shell, which takes over what was typed here.
   const morning = () => {
     if (hasDoor("morning")) dialog.close()
     openDoor(
       "morning",
-      { computer: props.computer, prompt: job.prompt(), size: job.size(), minutes: job.minutes() },
+      {
+        computer: props.computer,
+        prompt: job.prompt(),
+        size: job.size(),
+        minutes: job.minutes(),
+        onStarted: props.onStarted,
+      },
       () => job.setMode("morning"),
     )
   }
