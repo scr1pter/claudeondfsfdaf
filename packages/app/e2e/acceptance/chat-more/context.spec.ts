@@ -199,7 +199,41 @@ test("shows what fills the context, and turns off the server that takes most of 
   await expect.poll(async () => (await context(id)).tokens).toBe(40_008)
   await ring(page).click()
   await expect(popup(page)).toContainText("40K / 100K")
+  await expect(popup(page)).toContainText("40% used")
   await sidePanelClosed(page)
+})
+
+test("a failed request and a reload do not hide what is in use", async ({ page, model }) => {
+  const project = await newProject("context-failed")
+  await openProject(page, project)
+  await enterSession(page)
+  await model.text("The build has two steps.")
+  await sendPrompt(page, "Describe the build")
+  await waitForReply(page, "The build has two steps.")
+  const id = await openSessionID(page)
+  await model.error(400, { error: { message: "Scripted refusal" } })
+  await sendPrompt(page, `Now the tests. ${"Look at each of them in turn, and say what it proves. ".repeat(60)}`)
+  await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
+  await waitForIdle(page)
+
+  // A session opens on its newest messages, and here they fill the window: the answer the numbers come from is not on
+  // the page, so they are the engine's alone.
+  await page.reload()
+  await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
+  await waitForIdle(page)
+  await expect(transcript(page).getByText("The build has two steps.")).toHaveCount(0)
+  expect(await context(id)).toMatchObject({ state: "measured", tokens: 40_008, window: 100_000 })
+  await ring(page).hover()
+  const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+  await expect(tooltip).toContainText("40%")
+  await expect(tooltip).toContainText("40,008")
+  await ring(page).click()
+  await expect(popup(page)).toContainText("40% used")
+  await expect(popup(page)).toContainText("40K / 100K")
+  await popup(page).getByRole("button", { name: "Session details" }).click()
+  const ledger = page.locator("section").filter({ has: page.getByRole("heading", { name: "Live task ledger" }) })
+  await expect(ledger).toContainText("40%")
+  await expect(ledger).not.toContainText("No model selected")
 })
 
 test("the ring and /context open and close it, and it never opens the side panel", async ({ page, model }) => {
@@ -385,6 +419,8 @@ test("where auto-compact runs can be changed and put back to the default", async
   await choice.click()
   await page.getByRole("option", { name: "Within 64K", exact: true }).click()
   await expect(choice).toHaveText("Within 64K (54K)")
+  // Vector reloaded to save it. The choice stayed where it was, with the focus.
+  await expect(choice).toBeFocused()
   await expect(popup(page)).toContainText("14K until auto-compact")
   expect((await engine<{ compaction?: unknown }>("/global/config")).body.compaction).toMatchObject({
     max_context: 64_000,
