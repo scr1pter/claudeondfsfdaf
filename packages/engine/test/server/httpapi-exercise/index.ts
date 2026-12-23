@@ -815,6 +815,10 @@ const scenarios: Scenario[] = [
     .at((ctx) => ({ path: route("/pty/{ptyID}", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .json(404, object, "status"),
   http.protected
+    .get("/pty/{ptyID}/failure", "pty.failure")
+    .at((ctx) => ({ path: route("/pty/{ptyID}/failure", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
+    .status(404),
+  http.protected
     .get("/pty/{ptyID}/connect", "pty.connect")
     .at((ctx) => ({ path: route("/pty/{ptyID}/connect", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .status(404, undefined, "none"),
@@ -2164,6 +2168,13 @@ const scenarios: Scenario[] = [
     .delete("/api/pty/{ptyID}", "v2.pty.remove")
     .mutating()
     .at((ctx) => ({ path: route("/api/pty/{ptyID}", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
+    .json(404, object, "status"),
+  http.protected
+    .get("/api/pty/{ptyID}/failure", "v2.pty.failure")
+    .at((ctx) => ({
+      path: route("/api/pty/{ptyID}/failure", { ptyID: "pty_httpapi_missing" }),
+      headers: ctx.headers(),
+    }))
     .json(404, object, "status"),
   http.protected
     .post("/api/pty/{ptyID}/connect-token", "v2.pty.connectToken")
