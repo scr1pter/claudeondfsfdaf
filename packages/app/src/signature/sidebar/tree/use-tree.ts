@@ -18,12 +18,11 @@ import { usePlatform } from "@/context/platform"
 import { isLoopbackServerUrl, serverName, useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { isInternalSession } from "@/utils/internal-sessions"
-import { Persist, persisted } from "@/utils/persist"
 import { legacySessionHref } from "@/utils/session-route"
 import { useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
-import { useShellPinned } from "../../frame/stores"
+import { useShellPinned, useShellTree } from "../../frame/stores"
 import { createHold } from "./hold"
 import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
 import {
@@ -73,10 +72,6 @@ export type TreeHost = {
 // The Live strip is open until its chevron closes it. Kept across the sidebar's own remounts (expanded, rail, hidden).
 const [stripOpen, setStripOpen] = createSignal(true)
 
-type TreeState = { view: ViewOptions; host: string; unread: string[]; collapsed: string[] }
-
-export const TREE_KEY = "shell.tree"
-
 const errorMessage = (error: unknown) => {
   if (!error || typeof error !== "object" || !("data" in error)) return
   const data = error.data
@@ -96,10 +91,7 @@ export function useTree() {
   const language = useLanguage()
   const pinned = useShellPinned()
   const live = useLiveItems()
-  const [state, setState] = persisted(
-    Persist.global(TREE_KEY),
-    createStore<TreeState>({ view: defaultView(), host: "", unread: [], collapsed: [] }),
-  )
+  const [state, setState] = useShellTree()
   const view = (): ViewOptions => ({ ...defaultView(), ...state.view })
   // A state saved before hosts could collapse has no list.
   const collapsed = () => state.collapsed ?? []
