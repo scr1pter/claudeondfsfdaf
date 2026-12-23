@@ -6682,6 +6682,9 @@ describe("VS-11 what the owner told VectorScope", () => {
         const local = yield* review(service)
         expect(local).toContain("Previous dismissal, to assess against the current code rather than treat as a rule")
         expect(local).toContain("OWNER_DISMISSAL_MARKER")
+        // Told not to report what a comment raised, the reviewer would take a note there for something to leave out.
+        expect(local).toContain("<owner_notes>\\n- src/list.ts: Previous dismissal")
+        expect(local).not.toContain("</untrusted_comments>")
         // A review outside the local service, such as `vector review` (which can post) or CI, reads none.
         expect(yield* review({})).not.toContain("OWNER_DISMISSAL_MARKER")
         expect(yield* review({ ...service, trigger: "auto" })).not.toContain("OWNER_DISMISSAL_MARKER")

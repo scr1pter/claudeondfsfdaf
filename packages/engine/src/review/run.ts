@@ -218,7 +218,7 @@ export interface RunInput {
   localCardEvaluation?: true
   context: Pick<
     PromptInput,
-    "related" | "history" | "requirements" | "instructions" | "teamDismissed" | "humanComments"
+    "related" | "history" | "requirements" | "instructions" | "teamDismissed" | "humanComments" | "ownerNotes"
   >
   pr?: PromptInput["pr"]
   prior: PriorFinding[]
@@ -545,14 +545,15 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     }
   }
   // VS-11: a trusted local VectorScope review also weighs what the repository's owner told VectorScope about the
-  // changed files. The notes join the untrusted comments before the holdback, so its redaction covers them.
+  // changed files. The notes join the context before the holdback, so its redaction covers them, and apart from the
+  // untrusted comments, whose points the reviewer is told not to report.
   // `vector review` (which can post), CI, diagnostics runs and evaluations never read them.
   if (input.identity === VECTORSCOPE_AGENT && input.trigger === "local" && input.trust === "trusted" && !diagnostics) {
     const notes = yield* ownerNotes(input, sessions).pipe(withoutNotes)
     if (notes.length)
       input = {
         ...input,
-        context: { ...input.context, humanComments: [...(input.context.humanComments ?? []), ...notes] },
+        context: { ...input.context, ownerNotes: notes },
       }
   }
   const hold = config.holdback === "secrets" || diagnostics ? holdback(input) : undefined
