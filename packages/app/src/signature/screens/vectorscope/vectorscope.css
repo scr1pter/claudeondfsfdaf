@@ -70,10 +70,18 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-b
   color: var(--vxs-text-3);
   white-space: nowrap;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-busy"] > span:last-child {
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-busy"] > span:last-of-type {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-heard"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-orbit"] {
   flex: none;
@@ -135,6 +143,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-a
   background: transparent;
   color: var(--vxs-text-3);
 }
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-account"][data-beside] button {
+  margin: 0 -2px;
+}
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-account"] button:hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
@@ -174,6 +185,12 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-s
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-dot"] {
   color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-model"] {
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-row"] [data-vxs-part="vs-quiet"][data-strip-change]:first-of-type {
+  margin: 0 -4px 0 0;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-strong"],
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-posts"] {
@@ -501,14 +518,14 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-a
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-overview-row"]:hover,
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-changes-row"]:hover:enabled,
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-row"]:hover:enabled,
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-row"]:hover:not([aria-disabled]),
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-automatic-row"]:hover:enabled {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-overview-row"]:active,
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-changes-row"]:active:enabled,
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-row"]:active:enabled,
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-row"]:active:not([aria-disabled]),
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-automatic-row"]:active:enabled {
   background: var(--vxs-row-pressed);
 }
@@ -610,7 +627,7 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
   align-items: start;
   padding: 7px 10px;
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-row"]:disabled,
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull-row"][aria-disabled],
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-automatic-row"]:disabled {
   opacity: 0.5;
 }
@@ -788,6 +805,62 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-s
   border-radius: 7px;
 }
 
+/* Beside one review (Vectorscope-Review) the checks keep to the column's foot. */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] {
+  flex-direction: column;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-label"] {
+  height: auto;
+  align-items: center;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-changes-row"] [data-vxs-part="vs-row-glyph"],
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-automatic-glyph"] {
+  align-self: center;
+  margin-top: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-pull-meta"] {
+  font-variant-numeric: tabular-nums;
+  gap: 4px 6px;
+  letter-spacing: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-draft"] {
+  padding: 0 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-pull-right"] {
+  gap: 2px;
+  padding-top: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list"][data-beside] [data-vxs-part="vs-counts"] {
+  display: inline;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] {
+  flex: none;
+  max-height: 42%;
+  box-sizing: border-box;
+  padding: 0 9px 10px 8px;
+  overflow-y: auto;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] > [data-vxs-part="vs-separator"] {
+  margin: 0 2px 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check"] > [data-vxs-part="vs-dot"] {
+  margin: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check"][data-failed] {
+  padding-right: 4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check-log"] {
+  padding: 2px 4px 4px 10px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check-step"] {
+  min-height: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-list-foot"] [data-vxs-part="vs-check-log"] pre {
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ---- Page ---- */
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"] {
   flex: 999 1 560px;
@@ -795,6 +868,10 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
   height: 100%;
   box-sizing: border-box;
   overflow-y: auto;
+}
+/* It takes the focus only when a control that had it goes away. */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"]:focus {
+  outline: none;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"][data-page="overview"] {
   padding: 24px clamp(16px, 2.6vw, 32px) 48px;
@@ -1545,10 +1622,74 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-a
   color: var(--vxs-text-2);
 }
 
-@media (max-width: 720px) {
-  html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"] [data-part="subtitle"],
+/* ---- A narrow window ----
+   What counts is the room beside the sidebar, not the window's width. Close stays in reach at every width. */
+html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"] {
+  container: vxs-vs-head / inline-size;
+}
+html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"] [data-part="right"] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip"] {
+  container: vxs-vs-strip / inline-size;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"] {
+  container: vxs-vs-pane / inline-size;
+}
+@container vxs-vs-head (max-width: 680px) {
+  html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"] [data-part="subtitle"] {
+    display: none;
+  }
+}
+@container vxs-vs-head (max-width: 560px) {
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-account"] > span:nth-child(2) {
+    display: none;
+  }
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-new"][data-component] {
+    width: 24px;
+    font-size: 0;
+    gap: 0;
+    padding: 0;
+  }
+}
+@container vxs-vs-head (max-width: 460px) {
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-busy"] > span:last-of-type {
+    display: none;
+  }
+}
+@container vxs-vs-head (max-width: 240px) {
+  html[data-shell="signature"] [data-vxs-vectorscope] [data-vxs="route-header"] [data-part="title"],
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-new"][data-component],
   html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-account"] {
     display: none;
+  }
+}
+@container vxs-vs-strip (max-width: 900px) {
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-row"] {
+    height: auto;
+    min-height: 28px;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding-block: 5px;
+    white-space: normal;
+  }
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-row"] > [data-vxs-part="vs-gap"] {
+    display: none;
+  }
+}
+@container vxs-vs-pane (max-width: 700px) {
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    padding-block: 8px;
+  }
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] > :nth-child(n + 3) {
+    grid-column: 2;
+    justify-self: start;
+  }
+  html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] > [data-vxs-part="vs-pull-action"] {
+    grid-column: 3;
+    grid-row: 1;
   }
 }
 

@@ -11,5 +11,6 @@
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
 @import "./screens/vectorscope/vectorscope.css";
+@import "./screens/vectorscope/review/review.css";
 @import "./settings/settings.css";
 @import "./screens/browser/browser.css";

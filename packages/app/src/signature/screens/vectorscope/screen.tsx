@@ -17,6 +17,7 @@ import { Cross, Lens, Orbit, Plus, SignOut } from "./icons"
 import { VectorscopeList } from "./list"
 import { VectorscopeOverview } from "./overview"
 import { at } from "./parts"
+import { ChangesPage, PullRequestPage } from "./review/pane"
 import { useVectorscope, type VectorscopeState } from "./state"
 import { VectorscopeStrip } from "./strip"
 
@@ -58,12 +59,11 @@ function Screen(props: { state: VectorscopeState }) {
       : language.t("vxs.vectorscope.subtitle", { name: name(), count })
   }
   const localReviews = () => state.page() === "detail" && model.panel.view === "local-reviews"
-  // What the header reports is what nothing else on screen does: a card or a view shows its own review's progress.
+  // What the header reports is what nothing else on screen does: a card or a view shows its own review's progress. A
+  // review that waits for an answer says so here as well.
   const busy = () => {
-    const run = model.reviewRun()
-    if (!run || model.estimate()) return model.busy()
-    const onPage = run.subject === "changes" ? state.page() === "overview" : state.page() === "detail"
-    return onPage ? undefined : model.busy()
+    const loading = state.page() === "detail" && !model.selected() && !model.panel.view
+    return (state.inView() && !model.estimate()) || loading ? undefined : model.busy()
   }
   const connect = () => {
     setSignIn({ open: true, started: true })
@@ -80,6 +80,36 @@ function Screen(props: { state: VectorscopeState }) {
       },
       { defer: true },
     ),
+  )
+  // A button that is pressed can go with what it was on (a review starts, a page opens). The keyboard then goes on from
+  // the page, and what a review came to is said once.
+  createEffect(
+    on(
+      () => [state.page(), model.selected()?.number, model.panel.view, model.reviewRun(), model.createOpen()] as const,
+      () =>
+        requestAnimationFrame(() => {
+          if (pane?.isConnected && document.activeElement === document.body) pane.focus({ preventScroll: true })
+        }),
+      { defer: true },
+    ),
+  )
+  const [heard, setHeard] = createSignal("")
+  createEffect(
+    on(model.reviewRun, (run, last) => {
+      if (run) return void setHeard("")
+      if (!last) return
+      const outcome = model.review()
+      queueMicrotask(() => {
+        const found = model.review() ?? outcome
+        if (!found) return setHeard(language.t(model.reviewFailed() ? "vxs.vectorscope.heard.failed" : "vxs.vectorscope.heard.stopped"))
+        const count = model.groups().reduce((sum, group) => sum + group.findings.length, 0)
+        setHeard(
+          count === 1
+            ? language.t("vxs.vectorscope.heard.done.one")
+            : language.t("vxs.vectorscope.heard.done", { count }),
+        )
+      })
+    }),
   )
   // In a narrow window the page is under the list, so a row that was chosen there brings the page into view.
   const reveal = (event: MouseEvent) => {
@@ -142,6 +172,11 @@ function Screen(props: { state: VectorscopeState }) {
                 <Orbit />
               </span>
               <span>{text()}</span>
+              <Show when={model.reviewRun() && !state.inView()}>
+                <button type="button" data-vxs-part="vs-quiet" onClick={state.showRunning}>
+                  {language.t("vxs.vectorscope.busy.show")}
+                </button>
+              </Show>
             </span>
           )}
         </Show>
@@ -175,7 +210,11 @@ function Screen(props: { state: VectorscopeState }) {
         </Show>
       </VxsRouteHeader>
 
-      <VectorscopeStrip state={state} />
+      <span data-vxs-part="vs-heard" role="status">
+        {heard()}
+      </span>
+
+      <VectorscopeStrip state={state} onChangeModel={() => ctx.bridge.open.settings("models")} />
 
       <Show when={model.error()}>
         <div role="alert" data-vxs-part="vs-error">
@@ -199,6 +238,7 @@ function Screen(props: { state: VectorscopeState }) {
           data-vxs-part="vs-pane"
           data-page={state.page()}
           role="region"
+          tabindex="-1"
           aria-label={language.t(state.page() === "overview" ? "vxs.vectorscope.overview" : "vxs.vectorscope")}
           onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 2)}
         >
@@ -216,6 +256,8 @@ function Screen(props: { state: VectorscopeState }) {
                   ...signIn(),
                   start: () => setSignIn({ open: true, started: true }),
                   dismiss: () => setSignIn({ open: false, started: false }),
+                  // Signing out later must not start another sign-in by itself.
+                  done: () => setSignIn({ open: true, started: false }),
                 }}
                 onChangeModel={() => ctx.bridge.open.settings("models")}
               />
@@ -223,7 +265,21 @@ function Screen(props: { state: VectorscopeState }) {
           >
             <Switch
               fallback={
-                <Show when={model.selected()}>{(pr) => <views.PullRequestView pr={pr()} />}</Show>
+                <Show
+                  when={model.selected()}
+                  fallback={
+                    <Show when={state.opening()}>
+                      <p role="status" data-vxs-part="vs-loading">
+                        <span data-vxs-part="vs-orbit" aria-hidden="true">
+                          <Orbit />
+                        </span>
+                        {model.busy() ?? language.t("vxs.vectorscope.pull.loading")}
+                      </p>
+                    </Show>
+                  }
+                >
+                  {(pr) => <PullRequestPage state={state} pr={pr()} />}
+                </Show>
               }
             >
               <Match when={state.page() === "automatic"}>
@@ -231,7 +287,7 @@ function Screen(props: { state: VectorscopeState }) {
               </Match>
               <Match when={model.panel.view === "local-reviews"}>{state.props.localReview?.()}</Match>
               <Match when={model.panel.view === "changes"}>
-                <views.ChangesView />
+                <ChangesPage state={state} />
               </Match>
             </Switch>
           </Show>
@@ -248,6 +304,7 @@ function Account(props: { state: VectorscopeState }) {
   return (
     <div
       data-vxs-part="vs-account"
+      data-beside={props.state.page() === "detail" ? "" : undefined}
       title={
         login()
           ? language.t("vxs.vectorscope.account.tip", { login: at(login()!) })

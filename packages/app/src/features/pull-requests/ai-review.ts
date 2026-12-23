@@ -628,6 +628,35 @@ function fallbackReviewModel(catalog: readonly ReviewModel[]) {
   )
 }
 
+/**
+ * The models a review on `chosen` runs on: review.json's cheaper triageModel runs the review and security passes, and
+ * the double-check stays on the review model. WP A35: on Vector Codium without a triageModel the review runs the plan's
+ * review pair, a same-lab pair runs one pass, and the panel adds a judge from a third lab (review.json's judgeModel, or
+ * the plan's panel judge). `named` is the triageModel review.json sets, when it is connected.
+ */
+export function reviewersOf(
+  chosen: ReviewModel,
+  config: Pick<ReviewConfig, "triageModel" | "judgeModel" | "panel">,
+  catalog: readonly ReviewModel[],
+) {
+  const named = config.triageModel ? pickReviewModel([config.triageModel], catalog) : undefined
+  const panelJudge = config.panel && config.judgeModel ? pickReviewModel([config.judgeModel], catalog) : undefined
+  const pair = chosen.providerID === ModelPlanStatus.PROVIDER_ID && !named
+  const role = (name: string) =>
+    catalog.find((item) => item.providerID === ModelPlanStatus.PROVIDER_ID && item.review?.includes(name))
+  return {
+    named,
+    ...reviewModels({
+      model: chosen,
+      ...(named ? { triage: named } : {}),
+      ...(panelJudge ? { judge: panelJudge } : {}),
+      panel: config.panel,
+      ...(pair ? { codium: { triage: role("triage"), confirm: role("confirm"), panelJudge: role("panelJudge") } } : {}),
+      auto: chosen.providerID === ModelPlanStatus.PROVIDER_ID && chosen.modelID === ModelPlanStatus.AUTO_ID,
+    }),
+  }
+}
+
 // The first candidate that is a connected, supported provider model.
 export function pickReviewModel(candidates: readonly (string | undefined)[], catalog: readonly ReviewModel[]) {
   for (const name of candidates) {
@@ -1083,8 +1112,6 @@ export async function runReview(input: ReviewRunInput, client: ReviewClient): Pr
   const configured = pickReviewModel([config.model], catalog)
   const agentModel = configured ? undefined : pickReviewModel(input.preferredModels ?? [], catalog)
   const chosen = configured ?? agentModel ?? fallbackReviewModel(catalog)
-  // review.json's cheaper model runs the review and security passes; the double-check stays on the review model.
-  const named = config.triageModel ? pickReviewModel([config.triageModel], catalog) : undefined
   if (!chosen)
     throw new Error(
       withSurfaceNotes(
@@ -1094,20 +1121,8 @@ export async function runReview(input: ReviewRunInput, client: ReviewClient): Pr
         config,
       ),
     )
-  // WP A35: on Vector Codium without a triageModel the review runs the plan's review pair, a same-lab pair runs one
-  // pass, and the panel adds a judge from a third lab (review.json's judgeModel, or the plan's panel judge).
-  const panelJudge = config.panel && config.judgeModel ? pickReviewModel([config.judgeModel], catalog) : undefined
-  const pair = chosen.providerID === ModelPlanStatus.PROVIDER_ID && !named
-  const role = (name: string) =>
-    catalog.find((item) => item.providerID === ModelPlanStatus.PROVIDER_ID && item.review?.includes(name))
-  const picked = reviewModels({
-    model: chosen,
-    ...(named ? { triage: named } : {}),
-    ...(panelJudge ? { judge: panelJudge } : {}),
-    panel: config.panel,
-    ...(pair ? { codium: { triage: role("triage"), confirm: role("confirm"), panelJudge: role("panelJudge") } } : {}),
-    auto: chosen.providerID === ModelPlanStatus.PROVIDER_ID && chosen.modelID === ModelPlanStatus.AUTO_ID,
-  })
+  const picked = reviewersOf(chosen, config, catalog)
+  const named = picked.named
   const model = picked.model
   const triage = picked.triage
   const judge = picked.judge
@@ -2734,7 +2749,8 @@ export function verificationChip(verification: NonNullable<ReviewOutcomeLite["ve
 
 // What each pass of a finished review spent, one line each. Dollars show only when the review as a whole has a price;
 // otherwise subscription passes show tokens, while Codium passes show only their plan label.
-export function passLines(outcome: Pick<ReviewOutcomeLite, "passes" | "cost">) {
+// `name` words a pass's model; without it a line holds the provider and the model's id.
+export function passLines(outcome: Pick<ReviewOutcomeLite, "passes" | "cost">, name?: (model: string) => string) {
   return (outcome.passes ?? []).map((pass) => {
     const codium =
       pass.costKind === "codium" ||
@@ -2745,9 +2761,11 @@ export function passLines(outcome: Pick<ReviewOutcomeLite, "passes" | "cost">) {
       : outcome.cost?.kind === "priced"
     return [
       PASS_LABEL[pass.name],
-      pass.model.startsWith(`${Billing.CODIUM_PROVIDER_ID}/`)
-        ? `Vector Codium · ${pass.model.slice(Billing.CODIUM_PROVIDER_ID.length + 1)}`
-        : pass.model,
+      name
+        ? name(pass.model)
+        : pass.model.startsWith(`${Billing.CODIUM_PROVIDER_ID}/`)
+          ? `Vector Codium · ${pass.model.slice(Billing.CODIUM_PROVIDER_ID.length + 1)}`
+          : pass.model,
       ...(pass.costUsd !== undefined && !codium && (priced || (pass.costKind === "unknown" && pass.costUsd > 0))
         ? [`${formatUsd(pass.costUsd)}${pass.costKind === "unknown" ? " + unpriced" : ""}`]
         : []),

@@ -34,8 +34,8 @@ export const Rows = () => (
   </Line>
 )
 
-export const Pull = () => (
-  <Line size={16} box={16} stroke={1.25}>
+export const Pull = (props: { size?: number }) => (
+  <Line size={props.size ?? 16} box={16} stroke={1.25}>
     <circle cx="4.2" cy="3.6" r="1.5" />
     <circle cx="4.2" cy="12.4" r="1.5" />
     <circle cx="11.8" cy="12.4" r="1.5" />
@@ -108,8 +108,8 @@ export const Refresh = () => (
   </Line>
 )
 
-export const Rules = () => (
-  <Line size={12} box={16} stroke={1.25}>
+export const Rules = (props: { size?: number }) => (
+  <Line size={props.size ?? 12} box={16} stroke={1.25}>
     <path d="M4.5 2.5h7a1 1 0 0 1 1 1v10l-4.5-2.5-4.5 2.5v-10a1 1 0 0 1 1-1zM6 6h4M6 8.5h2.5" />
   </Line>
 )
@@ -132,8 +132,8 @@ export const ChevronDown = () => (
   </Line>
 )
 
-export const Check = (props: { size: number }) => (
-  <Line size={props.size}>
+export const Check = (props: { size: number; stroke?: number }) => (
+  <Line size={props.size} stroke={props.stroke}>
     <path d="M5.5 12.5l4 4 9-9" />
   </Line>
 )
@@ -148,8 +148,8 @@ export const Orbit = () => (
   </svg>
 )
 
-export const Diamond = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+export const Diamond = (props: { size?: number }) => (
+  <svg width={props.size ?? 12} height={props.size ?? 12} viewBox="0 0 12 12" aria-hidden="true">
     <rect x="2" y="2" width="8" height="8" rx="1.5" transform="rotate(45 6 6)" fill="currentColor" />
   </svg>
 )
@@ -161,8 +161,8 @@ export const CrossRing = () => (
   </svg>
 )
 
-export const CheckRing = () => (
-  <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+export const CheckRing = (props: { size?: number }) => (
+  <svg width={props.size ?? 10} height={props.size ?? 10} viewBox="0 0 12 12" aria-hidden="true">
     <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5" />
     <path
       d="M3.9 6.1l1.4 1.4 2.8-2.9"
@@ -179,4 +179,44 @@ export const DashRing = () => (
   <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
     <circle cx="6" cy="6" r="4.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-dasharray="2 2" />
   </svg>
+)
+
+export const CheckMark = () => (
+  <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden="true">
+    <path
+      d="M2.6 6.3l2.2 2.2 4.6-4.8"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </svg>
+)
+
+export const Wand = () => (
+  <Line size={14} box={16} stroke={1.25}>
+    <path d="m2.5 13.5 7.5-7.5M11.5 2v2M13.75 4.5h-2M13 3l-1 1M9 3.5l.75 1M12.75 7.25l-1-.75" />
+  </Line>
+)
+
+export const Comment = () => (
+  <Line size={14} box={20} stroke={1.4}>
+    <path d="M16.25 3.75H3.75V16.25L6.875 14.4643H16.25V3.75Z" />
+  </Line>
+)
+
+export const Workspace = () => (
+  <Line size={14}>
+    <path d="M12 5.5v13M5.5 12h13" />
+  </Line>
+)
+
+export const Merge = () => (
+  <Line size={14} box={16} stroke={1.25}>
+    <circle cx="4.5" cy="3.5" r="1.5" />
+    <circle cx="4.5" cy="12.5" r="1.5" />
+    <circle cx="11.5" cy="9" r="1.5" />
+    <path d="M4.5 5v6M4.5 5c0 2.5 2 4 5.5 4" />
+  </Line>
 )

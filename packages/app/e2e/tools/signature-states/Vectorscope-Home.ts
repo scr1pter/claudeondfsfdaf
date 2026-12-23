@@ -81,3 +81,26 @@ const states: BoardStates = {
 }
 
 export default states
+
+/** Where the button check (signature-controls.ts) finds the app apart from the board on purpose. */
+export const controls = [
+  { problem: "extra", role: "link", name: "CI · build", reason: "Opens the run on GitHub, as it does today." },
+  { problem: "extra", role: "link", name: "CI · test", reason: "Opens the run on GitHub, as it does today." },
+  {
+    problem: "different",
+    name: "Not reviewed",
+    reason: "A run that sent nothing and names no pull request or changes has nothing to open, so it is a plain row.",
+  },
+  ...["running", "estimate"].map((state) => ({
+    problem: "different",
+    name: "Sign out of GitHub",
+    state: `state=${state}`,
+    reason: "Signing out ends the review that is under way, so today's app turns it off too.",
+  })),
+  ...["#2184", "#2179", "Your changes"].map((name) => ({
+    problem: "different",
+    name,
+    state: "state=running",
+    reason: "One review at a time: the model opens nothing else until it ends. The control says so.",
+  })),
+]

@@ -24,8 +24,11 @@ export function VectorscopeList(props: {
   const overview = () => state().page() === "overview" && state().row() === "overview"
   const changes = () => state().row() === "changes" && (state().page() === "overview" || model().panel.view === "changes")
 
+  // The two boards draw this column a little differently: beside one review the checks keep to its foot.
+  const beside = () => state().page() === "detail"
+
   return (
-    <div data-vxs-part="vs-list">
+    <div data-vxs-part="vs-list" data-beside={beside() ? "" : undefined}>
       <div
         data-vxs-part="vs-list-scroll"
         data-scrolled={scrolled() ? "" : undefined}
@@ -117,8 +120,10 @@ export function VectorscopeList(props: {
             <AutomaticRow {...props} />
           </Show>
 
-          <div role="separator" data-vxs-part="vs-separator" />
-          <Checks state={state()} />
+          <Show when={!beside()}>
+            <div role="separator" data-vxs-part="vs-separator" />
+            <Checks state={state()} />
+          </Show>
         </Show>
 
         <Show when={model().status() && !signedIn()}>
@@ -131,6 +136,12 @@ export function VectorscopeList(props: {
           </div>
         </Show>
       </div>
+      <Show when={signedIn() && beside()}>
+        <div data-vxs-part="vs-list-foot">
+          <div role="separator" data-vxs-part="vs-separator" />
+          <Checks state={state()} />
+        </div>
+      </Show>
     </div>
   )
 }
@@ -180,6 +191,9 @@ function PullRow(props: { state: VectorscopeState; pr: PullRequest }) {
   const language = useLanguage()
   const waiting = useWaiting(() => props.state)
   const wait = () => waiting(props.pr.number)
+  const current = () => props.state.page() === "detail" && props.state.model.selected()?.number === props.pr.number
+  // While its own review runs, the open one has nowhere to go either.
+  const still = () => Boolean(wait() || (current() && props.state.model.reviewRun() && !props.state.model.estimate()))
   return (
     <button
       type="button"
@@ -187,12 +201,12 @@ function PullRow(props: { state: VectorscopeState; pr: PullRequest }) {
       data-component="vxs-vectorscope-row"
       data-focus-ring="inset"
       data-draft={props.pr.isDraft ? "" : undefined}
-      aria-current={
-        props.state.page() === "detail" && props.state.model.selected()?.number === props.pr.number ? "true" : undefined
-      }
-      disabled={Boolean(wait())}
+      aria-current={current() ? "true" : undefined}
+      aria-disabled={still() ? "true" : undefined}
       title={wait()}
-      onClick={() => void props.state.openPullRequest(props.pr.number)}
+      onClick={() => {
+        if (!still()) void props.state.openPullRequest(props.pr.number)
+      }}
     >
       <span data-vxs-part="vs-pull-glyph" aria-hidden="true">
         <Pull />
@@ -200,13 +214,23 @@ function PullRow(props: { state: VectorscopeState; pr: PullRequest }) {
       <span data-vxs-part="vs-pull-lines">
         <span data-vxs-part="vs-pull-title">{props.pr.title}</span>
         <span data-vxs-part="vs-pull-meta">
-          <span>#{props.pr.number}</span>
-          <Show when={props.pr.isDraft}>
-            <span data-vxs-part="vs-draft">{language.t("vxs.vectorscope.pulls.draft")}</span>
+          <Show
+            when={props.state.page() === "detail"}
+            fallback={
+              <>
+                <span>#{props.pr.number}</span>
+                <Draft pr={props.pr} />
+                <span>
+                  · {authorOf(props.pr)} · {since(props.pr.updatedAt)}
+                </span>
+              </>
+            }
+          >
+            <span>
+              #{props.pr.number} · {authorOf(props.pr)} · {since(props.pr.updatedAt)}
+            </span>
+            <Draft pr={props.pr} />
           </Show>
-          <span>
-            · {authorOf(props.pr)} · {since(props.pr.updatedAt)}
-          </span>
         </span>
       </span>
       <span data-vxs-part="vs-pull-right">
@@ -216,6 +240,15 @@ function PullRow(props: { state: VectorscopeState; pr: PullRequest }) {
         <Decision decision={props.pr.reviewDecision} />
       </span>
     </button>
+  )
+}
+
+function Draft(props: { pr: PullRequest }) {
+  const language = useLanguage()
+  return (
+    <Show when={props.pr.isDraft}>
+      <span data-vxs-part="vs-draft">{language.t("vxs.vectorscope.pulls.draft")}</span>
+    </Show>
   )
 }
 
@@ -305,7 +338,9 @@ function CheckRow(props: { state: VectorscopeState; run: CiRun }) {
             </a>
           )}
         </Show>
-        <span data-vxs-part="vs-check-words">{words()}</span>
+        <Show when={!failed() || props.state.page() !== "detail"}>
+          <span data-vxs-part="vs-check-words">{words()}</span>
+        </Show>
         <Show when={failed()}>
           <button
             type="button"

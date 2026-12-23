@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { githubApi, GithubDeviceSignIn } from "@/components/github-connect"
 import { OffInLocal } from "@/features/local/off-in-local"
@@ -78,7 +78,7 @@ export type PullRequest = {
   reviewDecision?: string
 }
 
-type PullRequestDetail = PullRequest & {
+export type PullRequestDetail = PullRequest & {
   body: string
   files: { path: string; additions: number; deletions: number }[]
   comments: { author: string; body: string; createdAt: string }[]
@@ -127,13 +127,13 @@ function api(): PullRequestsApi | undefined {
   return (globalThis.window as unknown as { api?: { pullRequests?: PullRequestsApi } } | undefined)?.api?.pullRequests
 }
 
-function rulesApi(): RepoRulesApi | undefined {
+export function rulesApi(): RepoRulesApi | undefined {
   return (globalThis.window as unknown as { api?: { repoRules?: RepoRulesApi } } | undefined)?.api?.repoRules
 }
 
-const DISMISS_REASONS = ["Not a bug", "Intended behaviour", "Fixed elsewhere"]
-const REMEMBER = REMEMBER_COPY.action
-const REMEMBERED = REMEMBER_COPY.saved
+export const DISMISS_REASONS = ["Not a bug", "Intended behaviour", "Fixed elsewhere"]
+export const REMEMBER = REMEMBER_COPY.action
+export const REMEMBERED = REMEMBER_COPY.saved
 
 export type CiRun = {
   id: number
@@ -183,7 +183,7 @@ const DECISION: Record<string, { text: string; tone: string }> = {
   REVIEW_REQUIRED: { text: "Review required", tone: "var(--vx-amber)" },
 }
 
-const MERGE_STRATEGIES = [
+export const MERGE_STRATEGIES = [
   { value: "squash", label: "Squash" },
   { value: "merge", label: "Merge commit" },
   { value: "rebase", label: "Rebase" },
@@ -203,8 +203,8 @@ const DANGER = `${BUTTON} border border-[color:color-mix(in_srgb,var(--vx-red)_4
 const FIELD =
   "rounded-[6px] border border-[color:var(--vx-line-strong)] bg-[color:var(--vx-canvas)] px-3 py-2 text-[color:var(--vx-text)] outline-none transition placeholder:text-[color:var(--vx-text-muted)] focus:border-[color:var(--vx-purple)]"
 // The panel shows this many of a pull request's files and latest comments; GitHub has the rest.
-const FILES_SHOWN = 12
-const COMMENTS_SHOWN = 5
+export const FILES_SHOWN = 12
+export const COMMENTS_SHOWN = 5
 const SECTION_TITLE = "text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--vx-text-muted)]"
 
 const ICONS = {
@@ -961,12 +961,19 @@ export function createPullRequests(props: PullRequestsProps) {
     if (!props.localReview && panel.view === "local-reviews") setPanel({ view: undefined })
   })
 
-  // Puts a review that was kept back on screen, for the pull request or the changes that are open.
-  const showReview = (outcome: ReviewOutcomeLite) => {
+  // Puts a review that was kept back on screen, for the pull request or the changes that are open, with what was done
+  // to its findings before it was left.
+  const showReview = (outcome: ReviewOutcomeLite, done: Partial<ReviewDone> = {}) => {
     if (reviewRun()) return
     if (outcome.pr !== (panel.view === "changes" ? undefined : selected()?.number)) return
-    resetReview()
-    setReview(outcome)
+    batch(() => {
+      resetReview()
+      setReview(outcome)
+      setDismissed(done.dismissed ?? {})
+      setApplied(done.applied ?? {})
+      setPosted(done.posted ?? false)
+      setPostedNote(done.postedNote)
+    })
   }
 
   const openGithubAgents = () => {
@@ -1457,6 +1464,14 @@ export function createPullRequests(props: PullRequestsProps) {
     createPr,
     mergePr,
   }
+}
+
+/** What a person did with a review on screen: the findings they dismissed, the fixes they applied, and posting it. */
+export type ReviewDone = {
+  dismissed: Record<string, string>
+  applied: Record<string, "applying" | "applied" | "changed" | "failed">
+  posted: boolean
+  postedNote?: string
 }
 
 export type PullRequestsModel = ReturnType<typeof createPullRequests>

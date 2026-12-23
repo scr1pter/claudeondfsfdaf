@@ -3,10 +3,16 @@
 // model in the repository's .vector/review.json, then the person's own choices, then a free or connected model. Pure.
 import { Billing } from "@vectordevai/schema/billing"
 import type { ReviewConfig } from "@vectordevai/core/review/types"
-import { modelName, pickReviewModel, reviewModelNotes, type ReviewModel } from "@/features/pull-requests/ai-review"
+import {
+  modelName,
+  pickReviewModel,
+  reviewersOf,
+  reviewModelNotes,
+  type ReviewModel,
+} from "@/features/pull-requests/ai-review"
 import { hostOf } from "@/features/local/local-model"
 import type { VxsKey } from "../../i18n"
-import type { SendsTo } from "./runs"
+import { sameSends, type SendsTo } from "./runs"
 
 type NamedProvider = { id: string; name: string; models: Readonly<Record<string, { name?: string } | undefined>> }
 type Hosted = { providerID: string; modelID: string; origin: string; local: boolean }
@@ -16,8 +22,9 @@ export type ModelChoice = {
   model?: string
   name?: string
   why?: VxsKey
-  sends?: SendsTo
-  cost?: { key: VxsKey } | { text: string }
+  /** Everywhere the diff goes: a first pass or a judge may run on another model than the review. */
+  sends: SendsTo[]
+  cost: ({ key: VxsKey } | { text: string })[]
   /** Vector Local is on and none of the models it allows can review. */
   off: boolean
   triage?: string
@@ -41,7 +48,7 @@ export function chooseReviewModel(input: {
 }): ModelChoice {
   const configured = input.config?.model
   const model = pickReviewModel([configured, input.chosen], input.catalog)
-  const triage = input.config?.triageModel && pickReviewModel([input.config.triageModel], input.catalog)
+  const triage = input.config?.triageModel ? pickReviewModel([input.config.triageModel], input.catalog) : undefined
   const named = {
     ...(triage ? { triage: displayName(modelName(triage), input.providers) } : {}),
     ...(configured ? { configured } : {}),
@@ -56,21 +63,29 @@ export function chooseReviewModel(input: {
         ? {
             name: displayName(wanted, input.providers),
             why: whyModel(wanted, input),
-            ...(Billing.isCodium(splitModel(wanted)[0]) ? { cost: { text: Billing.LABEL } } : {}),
           }
         : {}),
+      sends: [],
+      cost: wanted && Billing.isCodium(splitModel(wanted)[0]) ? [{ text: Billing.LABEL }] : [],
       off: input.localOn,
       notes: [],
     }
   }
   const name = modelName(model)
+  const picked = reviewersOf(model, input.config ?? { panel: false }, input.catalog)
+  const targets = [picked.triage, picked.model, picked.judge].flatMap((item) =>
+    item ? [{ model: item, sends: sendsTo(modelName(item), input) }] : [],
+  )
+  const costs = targets.map((item) => costOf(item.model, item.sends))
   return {
     ...named,
     model: name,
     name: displayName(name, input.providers),
     why: whyModel(name, input, model),
-    sends: sendsTo(name, input),
-    cost: costOf(model, sendsTo(name, input)),
+    sends: targets
+      .map((item) => item.sends)
+      .filter((item, index, all) => all.findIndex((other) => sameSends(item, other)) === index),
+    cost: costs.filter((item, index) => costs.findIndex((other) => JSON.stringify(other) === JSON.stringify(item)) === index),
     off: false,
     notes: input.config
       ? reviewModelNotes(model, input.config).map((note) => readable(note, input.providers))
@@ -90,7 +105,7 @@ function whyModel(
   return "vxs.vectorscope.model.why.first"
 }
 
-function costOf(model: ReviewModel, sends: SendsTo): ModelChoice["cost"] {
+function costOf(model: ReviewModel, sends: SendsTo): ModelChoice["cost"][number] {
   if (model.costKind === "codium") return { text: Billing.LABEL }
   if (sends.to === "this-computer" || sends.to === "your-network") return { key: "vxs.vectorscope.model.cost.local" }
   if (model.costKind === "free") return { key: "vxs.vectorscope.model.cost.free" }

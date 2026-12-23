@@ -47,6 +47,12 @@ export function useSendsWords() {
   }
 }
 
+/** Every place the diff goes, for a sentence. */
+export function useTargetWords() {
+  const words = useSendsWords()
+  return (sends: readonly SendsTo[]) => sends.map(words).join(" + ")
+}
+
 /** Where the diff goes: Vector's or a provider's cloud, a model server on the network, or this computer. */
 export function SendsChip(props: { sends: SendsTo }) {
   const language = useLanguage()

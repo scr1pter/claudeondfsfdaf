@@ -9,6 +9,7 @@ import type { VectorscopeRun } from "../../../src/signature/screens/vectorscope/
 import baseScenario, { minutes, projects, type Scenario, type ScenarioOptions } from "./base"
 import { withSidebar } from "./sidebar"
 import { SIM_ID } from "./simulator"
+import { CHANGED, HEAD, PULL_DETAIL, PULL_DIFF, REVIEWED } from "./vectorscope-review"
 
 export type VectorscopeOptions = ScenarioOptions & {
   /** Uncommitted files: the board's three, or 64 for a review that asks before it starts. */
@@ -27,9 +28,17 @@ export type VectorscopeOptions = ScenarioOptions & {
   reports?: Report[]
   /** Each reviewer waits for this before it answers. */
   until?: () => Promise<void>
+  /** Pull request #2184 and its two runs as Vectorscope-Review shows them (vectorscope-review.ts). */
+  review?: boolean
+  /** The double-check never answers, so a review stays at it. */
+  holdCheck?: boolean
 }
 
-export type Report = { summary: string; findings: { title: string; severity: "blocking" | "concern" | "nit"; line: number }[] }
+export type Report = {
+  summary: string
+  /** `path`: another file than the first uncommitted one. */
+  findings: { title: string; severity: "blocking" | "concern" | "nit"; line: number; path?: string }[]
+}
 
 const open = projects[0]!
 const MODEL = "vector-plan/vector/codium-auto"
@@ -210,6 +219,8 @@ async function answerReviews(page: Page, options: VectorscopeOptions) {
       const stopped = new Promise<"stopped">((resolve) => stops.set(id!, () => resolve("stopped")))
       if ((await Promise.race([options.until(), stopped])) === "stopped") return json(route, message(undefined))
     }
+    // Never answered: the review stays at the double-check.
+    if (candidates.length && options.holdCheck) return
     const report = candidates.length ? undefined : reports[Math.min(asked.reports++, reports.length - 1)]!
     const answer = message(
       report
@@ -218,7 +229,7 @@ async function answerReviews(page: Page, options: VectorscopeOptions) {
             risk: "low",
             files: FILES.map((file) => ({ path: file.file, note: "Read." })),
             findings: report.findings.map((finding) => ({
-              ...finding, path: FILES[0]!.file, category: "bug", body: `${finding.title}, in this change.`, confidence: 0.95,
+              path: FILES[0]!.file, ...finding, category: "bug", body: `${finding.title}, in this change.`, confidence: 0.95,
             })),
           }
         : { results: candidates.map((id) => ({ id, verdict: "confirmed", reason: "Checked." })) },
@@ -259,10 +270,12 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
           ? "# Rules\n\n- Say what a warning means.\n- Keep the panel layout.\n- Test each reviewer's report.\n"
           : options.evidence && path.endsWith("review.json")
             ? JSON.stringify({ modelEvidence: "warn" })
-            : "",
+            : options.review && CHANGED.files.some((file) => path.endsWith(file))
+              ? CHANGED.text
+              : "",
       }),
     },
-    storage: { ...inner.storage, ...(options.noRuns ? {} : { [RUNS_KEY]: JSON.stringify({ list: RUNS }) }) },
+    storage: { ...inner.storage, ...(options.noRuns ? {} : { [RUNS_KEY]: JSON.stringify({ list: options.review ? RUNS.map((run) => ({ ...run, ...REVIEWED[run.id] })) : RUNS }) }) },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
       await page.route(/\/vcs(?:\?|$)/, (route) => {
@@ -321,7 +334,7 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
                   called("view", { cwd, number }, {
                     ...seed.pulls.find((pr) => pr.number === number)!,
                     body: "Vectorscope reads each finding's model evidence, and warns when it is missing.",
-                    headRefOid: "a1c4e02d9b7f4c1e8a6b5d3c2f1e0a9b8c7d6e5f",
+                    headRefOid: seed.head,
                     baseRefOid: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
                     isCrossRepository: false,
                     files: [],
@@ -329,10 +342,23 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
                     comments: [],
                     reviews: [],
                     statusCheckRollup: [],
+                    ...(number === 2184 ? seed.detail : {}),
                   }),
-                diff: () => called("diff", undefined, ""),
+                diff: () => called("diff", undefined, seed.diff),
+                review: (input: { comments?: unknown[] }) =>
+                  called("review", input, { posted: true, inline: seed.inline ?? input.comments?.length ?? 0 }),
+                merge: (input: unknown) => called("merge", input, { merged: true }),
                 create: (input: unknown) => called("create", input, { url: "https://github.com/you/vector/pull/2190" }),
               },
+              ...(seed.detail
+                ? {
+                    parallelWorkspaces: { list: () => Promise.resolve([]) },
+                    repoRules: {
+                      save: (input: unknown) => called("rules.save", input, { id: "rule-1" }),
+                      remove: (id: string) => called("rules.remove", id, undefined),
+                    },
+                  }
+                : {}),
               ci: {
                 runs: () => called("ci.runs", undefined, { ok: true, runs: seed.checks }),
                 repair: (_: string, id: number) =>
@@ -401,6 +427,9 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
         {
           signedIn: options.signedIn !== false,
           pulls: PULLS,
+          head: HEAD,
+          diff: options.review ? PULL_DIFF : "",
+          ...(options.review ? { detail: PULL_DETAIL, inline: 4 } : {}),
           checks: [run(901, "build", "success"), run(902, "test", "failure")],
         },
       )

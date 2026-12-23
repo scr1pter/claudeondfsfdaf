@@ -14,7 +14,7 @@ import { automaticReviews, secretsUrl } from "./automatic"
 import { CreatePullRequest } from "./create"
 import { ChevronRight, Diamond, External, FileIcon, Lens, ModelServer, Orbit, Pull, Refresh, Rules } from "./icons"
 import { AutomaticWords, ChangesSummary, useWaiting } from "./list"
-import { authorOf, createClock, Decision, Diff, SendsChip, useSendsWords, VerdictChip } from "./parts"
+import { authorOf, createClock, Decision, Diff, SendsChip, useTargetWords, VerdictChip } from "./parts"
 import { RUNS_KEPT, runAge, runDuration, runMoment, type VectorscopeRun } from "./runs"
 import type { VectorscopeState } from "./state"
 
@@ -25,7 +25,7 @@ type OverviewProps = {
   name: string
   branch?: string
   defaultBranch?: string
-  signIn: { open: boolean; started: boolean; start: () => void; dismiss: () => void }
+  signIn: { open: boolean; started: boolean; start: () => void; dismiss: () => void; done: () => void }
   onChangeModel: () => void
 }
 
@@ -94,7 +94,7 @@ export function VectorscopeOverview(props: OverviewProps) {
 
 function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: boolean }) {
   const language = useLanguage()
-  const words = useSendsWords()
+  const words = useTargetWords()
   const state = () => props.state
   const model = () => props.state.model
   const run = () => model().reviewRun()
@@ -120,11 +120,13 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
   const note = () => {
     if (choice().off) return language.t("vxs.vectorscope.changes.note.local")
     const sends = choice().sends
-    if (!sends) return language.t("vxs.vectorscope.changes.note.noModel")
+    if (!sends.length) return language.t("vxs.vectorscope.changes.note.noModel")
     if (props.signedOut) return language.t("vxs.vectorscope.changes.note.signedOut")
     return language.t("vxs.vectorscope.changes.note.signedIn", { target: words(sends) })
   }
-  const spend = () => model().liveSpend() ?? (choice().sends?.to === "codium" ? { tokens: 0, codium: true } : undefined)
+  const spend = () =>
+    model().liveSpend() ??
+    (choice().sends.some((sends) => sends.to === "codium") ? { tokens: 0, codium: true as const } : undefined)
   const progress = () => {
     const label = model().checkout()?.label ?? language.t("vxs.vectorscope.changes.progress")
     const used = spend()
@@ -148,21 +150,24 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
         </span>
         <h2>{language.t("vxs.vectorscope.changes")}</h2>
         <span data-vxs-part="vs-gap" />
-        <VxsButton
-          kind="ghost"
-          size={24}
-          data-vxs-part="vs-again"
-          title={language.t("vxs.vectorscope.changes.check.tip")}
-          onClick={() => {
-            setTurns((count) => count + 1)
-            void model().loadChanges()
-          }}
-        >
-          <span aria-hidden="true" data-turn={turns() ? (turns() % 2 ? "a" : "b") : undefined}>
-            <Refresh />
-          </span>
-          {language.t("vxs.vectorscope.changes.check")}
-        </VxsButton>
+        {/* The runner on this computer reads the changes itself when it starts. */}
+        <Show when={!state().localRunner()}>
+          <VxsButton
+            kind="ghost"
+            size={24}
+            data-vxs-part="vs-again"
+            title={language.t("vxs.vectorscope.changes.check.tip")}
+            onClick={() => {
+              setTurns((count) => count + 1)
+              void model().loadChanges()
+            }}
+          >
+            <span aria-hidden="true" data-turn={turns() ? (turns() % 2 ? "a" : "b") : undefined}>
+              <Refresh />
+            </span>
+            {language.t("vxs.vectorscope.changes.check")}
+          </VxsButton>
+        </Show>
       </div>
       <div data-vxs-part="vs-changes-line" title={model().changesSummary()}>
         <ChangesSummary state={state()} />
@@ -208,14 +213,12 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
           <div data-vxs-part="vs-last">
             <VerdictChip verdict={item().verdict} />
             <span>
-              {language.t("vxs.vectorscope.changes.last", {
-                ago: runAge(item().at, props.now),
-                model: item().model ?? "",
-              })}
+              {language.t(
+                item().sends.length ? "vxs.vectorscope.changes.last" : "vxs.vectorscope.changes.last.none",
+                { ago: runAge(item().at, props.now), model: item().model ?? "" },
+              )}
             </span>
-            <For each={item().sends} fallback={<span>{language.t("vxs.vectorscope.sends.nothing")}</span>}>
-              {(sends) => <SendsChip sends={sends} />}
-            </For>
+            <For each={item().sends}>{(sends) => <SendsChip sends={sends} />}</For>
           </div>
         )}
       </Show>
@@ -310,11 +313,7 @@ function ModelCard(props: { state: VectorscopeState; name: string; onChange: () 
       { name: props.name, model },
     )
   }
-  const cost = () => {
-    const value = choice().cost
-    if (!value) return none()
-    return "text" in value ? value.text : language.t(value.key)
-  }
+  const cost = () => choice().cost.map((value) => ("text" in value ? value.text : language.t(value.key))).join(" + ")
   const Row = (row: { label: VxsKey; children: JSX.Element }) => (
     <div>
       <dt>{language.t(row.label)}</dt>
@@ -346,10 +345,10 @@ function ModelCard(props: { state: VectorscopeState; name: string; onChange: () 
         <Show when={choice().why}>
           {(why) => <Row label="vxs.vectorscope.model.why">{language.t(why())}</Row>}
         </Show>
-        <Show when={choice().sends || choice().off}>
+        <Show when={choice().sends.length || choice().off}>
           <Row label="vxs.vectorscope.model.sends">
-            <Show
-              when={choice().sends}
+            <For
+              each={choice().sends}
               fallback={
                 <>
                   <span data-vxs-part="vs-ring" aria-hidden="true" />
@@ -357,11 +356,11 @@ function ModelCard(props: { state: VectorscopeState; name: string; onChange: () 
                 </>
               }
             >
-              {(sends) => <SendsChip sends={sends()} />}
-            </Show>
+              {(sends) => <SendsChip sends={sends} />}
+            </For>
           </Row>
         </Show>
-        <Show when={choice().cost}>
+        <Show when={choice().cost.length}>
           <Row label="vxs.vectorscope.model.cost">{cost()}</Row>
         </Show>
         <Row label="vxs.vectorscope.model.triage">{choice().triage ?? none()}</Row>
@@ -447,7 +446,10 @@ function SignIn(props: { state: VectorscopeState; signIn: OverviewProps["signIn"
             intro={language.t("vxs.vectorscope.signIn.intro")}
             autoStart
             closeLabel={language.t("vxs.vectorscope.signIn.notNow")}
-            onConnected={() => void model().refresh(props.state.repository())}
+            onConnected={() => {
+              props.signIn.done()
+              void model().refresh(props.state.repository())
+            }}
             onClose={props.signIn.dismiss}
           />
         </div>

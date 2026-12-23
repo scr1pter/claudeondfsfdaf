@@ -1,7 +1,7 @@
 // The line under the header: where a review's diff goes, and that nothing is posted before the person chooses to. With
 // Vector Local on it says so instead, with today's own row for GitHub: why it is off, and how to allow it.
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createMemo, createSignal, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { DialogAllowSource } from "@/features/local/allow-dialog"
 import { OFF_STATE, offInLocal } from "@/features/local/local-model"
@@ -10,7 +10,7 @@ import { Shield } from "./icons"
 import { SendsChip } from "./parts"
 import type { VectorscopeState } from "./state"
 
-export function VectorscopeStrip(props: { state: VectorscopeState }) {
+export function VectorscopeStrip(props: { state: VectorscopeState; onChangeModel: () => void }) {
   const language = useLanguage()
   const choice = () => props.state.choice()
   const signedOut = () => {
@@ -35,13 +35,12 @@ export function VectorscopeStrip(props: { state: VectorscopeState }) {
             </>
           }
         >
-          <Show when={choice().sends} fallback={<span>{language.t("vxs.vectorscope.strip.none")}</span>}>
-            {(sends) => (
-              <>
-                <span>{language.t("vxs.vectorscope.strip.sends")}</span>
-                <SendsChip sends={sends()} />
-              </>
-            )}
+          <Show
+            when={choice().sends.length}
+            fallback={<span>{language.t("vxs.vectorscope.strip.none")}</span>}
+          >
+            <span>{language.t("vxs.vectorscope.strip.sends")}</span>
+            <For each={choice().sends}>{(sends) => <SendsChip sends={sends} />}</For>
           </Show>
           <span data-vxs-part="vs-strip-dot" aria-hidden="true">
             ·
@@ -49,6 +48,25 @@ export function VectorscopeStrip(props: { state: VectorscopeState }) {
           <span data-vxs-part="vs-strip-posts">
             {language.t(signedOut() ? "vxs.vectorscope.strip.postsNothing" : "vxs.vectorscope.strip.posts")}
           </span>
+        </Show>
+        {/* The Overview has a card for this; the page of one review has not. */}
+        <Show when={props.state.page() === "detail" && props.state.model.panel.view !== "local-reviews"}>
+          <span data-vxs-part="vs-gap" />
+          <Show when={choice().name}>
+            {(model) => (
+              <span data-vxs-part="vs-strip-model">{language.t("vxs.vectorscope.strip.model", { model: model() })}</span>
+            )}
+          </Show>
+          <button
+            type="button"
+            data-vxs-part="vs-quiet"
+            data-strip-change=""
+            aria-label={language.t("vxs.vectorscope.model.change.aria")}
+            title={language.t("vxs.vectorscope.model.change.tip")}
+            onClick={props.onChangeModel}
+          >
+            {language.t("vxs.vectorscope.model.change")}
+          </button>
         </Show>
       </div>
       <Show when={props.state.localOn()}>

@@ -2,7 +2,7 @@
 // closing it keeps the text.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
-import { createUniqueId, For, onMount, Show } from "solid-js"
+import { createEffect, createUniqueId, For, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { BranchOption } from "@/components/session/branch-picker-rows"
 import { useLanguage } from "@/context/language"
@@ -96,11 +96,11 @@ export function CreatePullRequest(props: { state: VectorscopeState; defaultBranc
           type="submit"
           data-vxs-part="vs-submit"
           aria-disabled={ready() ? undefined : "true"}
-          title={language.t(
+          title={
             model().createTitle().trim()
-              ? "vxs.vectorscope.create.submit.tip"
-              : "vxs.vectorscope.create.submit.noTitle",
-          )}
+              ? (model().busy() ?? language.t("vxs.vectorscope.create.submit.tip"))
+              : language.t("vxs.vectorscope.create.submit.noTitle")
+          }
         >
           {language.t("vxs.vectorscope.create.submit")}
         </VxsButton>
@@ -110,7 +110,7 @@ export function CreatePullRequest(props: { state: VectorscopeState; defaultBranc
 }
 
 // The branch the pull request merges into: one of this checkout's, or any name typed in, since the branch it merges
-// into may exist on GitHub alone. Left alone, GitHub's default branch is used.
+// into may exist on GitHub alone. What it shows is what is sent.
 function BaseBranch(props: { state: VectorscopeState; defaultBranch?: string }) {
   const language = useLanguage()
   const serverSDK = useServerSDK()
@@ -125,8 +125,12 @@ function BaseBranch(props: { state: VectorscopeState; defaultBranch?: string }) 
   let input: HTMLInputElement | undefined
   let list: HTMLDivElement | undefined
   let request = 0
-  const shown = () =>
-    model().createBase().trim() || props.defaultBranch || language.t("vxs.vectorscope.create.base.default")
+  // The branch on the button is the one that is sent. The engine may have guessed the default branch's name, and
+  // GitHub's own can be another one.
+  createEffect(() => {
+    if (props.defaultBranch && !model().createBase()) model().setCreateBase(props.defaultBranch)
+  })
+  const shown = () => model().createBase().trim() || language.t("vxs.vectorscope.create.base.default")
   const typed = () => store.search.trim()
   const rows = () => {
     const names = branchRows(store.branches, store.search).branches.map((branch) => branch.name)
@@ -158,7 +162,7 @@ function BaseBranch(props: { state: VectorscopeState; defaultBranch?: string }) 
     if (open) load()
   }
   const choose = (name: string) => {
-    model().setCreateBase(name === props.defaultBranch ? "" : name)
+    model().setCreateBase(name)
     setOpen(false)
   }
   const move = (delta: number) => {

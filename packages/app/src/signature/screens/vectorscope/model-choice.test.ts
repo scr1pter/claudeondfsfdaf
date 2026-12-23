@@ -34,11 +34,27 @@ describe("the model of the next review", () => {
     expect(choice).toMatchObject({
       name: "coder-large",
       why: "vxs.vectorscope.model.why.repository",
-      sends: { to: "your-network", server: "gpu-box" },
-      cost: { key: "vxs.vectorscope.model.cost.local" },
+      sends: [{ to: "your-network", server: "gpu-box" }],
+      cost: [{ key: "vxs.vectorscope.model.cost.local" }],
       configured: "ollama/coder",
       off: false,
     })
+  })
+
+  test("a cheaper first pass or a judge on another model is named too: the diff goes there as well", () => {
+    const own = config({ model: "ollama/coder" })
+    expect(choose({ config: { ...own, triageModel: "acme/fast" } })).toMatchObject({
+      name: "coder-large",
+      sends: [
+        { to: "provider", name: "Acme" },
+        { to: "your-network", server: "gpu-box" },
+      ],
+      triage: "Fast",
+    })
+    // One place, one line, however many of its models take part.
+    expect(choose({ config: { ...own, triageModel: "ollama/coder" } }).sends).toHaveLength(1)
+    // review.json names a model that is not connected: the whole review runs on the review model.
+    expect(choose({ config: { ...own, triageModel: "acme/gone" } }).sends).toHaveLength(1)
   })
 
   test("then the role, the agent's model and a default", () => {
@@ -54,14 +70,19 @@ describe("the model of the next review", () => {
   })
 
   test("with nothing connected there is no model, and nothing is off", () => {
-    expect(choose({ catalog: [], role: codium })).toEqual({ off: false, notes: [] })
+    expect(choose({ catalog: [], role: codium })).toEqual({
+      sends: [],
+      cost: [],
+      off: false,
+      notes: [],
+    })
   })
 
   test("Vector Local on and only cloud models: names the one that was picked and what it would cost", () => {
     expect(choose({ catalog: [], role: codium, localOn: true })).toMatchObject({
       name: "Codium Auto",
       why: "vxs.vectorscope.model.why.role",
-      cost: { text: "Codium" },
+      cost: [{ text: "Codium" }],
       off: true,
     })
     expect(choose({ catalog: [], role: codium, localOn: true }).model).toBeUndefined()

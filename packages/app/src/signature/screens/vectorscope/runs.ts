@@ -8,6 +8,7 @@ import { formatDuration, formatUsd } from "@vectordevai/core/review/format"
 import { reviewVerdict } from "@vectordevai/core/review/verdict"
 import { Billing } from "@vectordevai/schema/billing"
 import { countBySeverity, findingGroups, type ReviewOutcomeLite } from "@/features/pull-requests/ai-review"
+import type { CodeLines } from "./review/compare"
 
 /** How many runs a repository keeps. */
 export const RUNS_KEPT = 20
@@ -46,7 +47,55 @@ export type VectorscopeRun = {
   origin?: { code?: string; text: string }
   /** The review itself, without the files it read. */
   outcome?: ReviewOutcomeLite
+  /** The run it went on from: the review whose findings it took over where a file had not changed. */
+  after?: string
+  /** Finding id → the code around it, as this review read it. */
+  code?: Record<string, CodeLines>
+  /** What the person did with it: the findings they dismissed, with the reason, and that they posted it. */
+  done?: { dismissed: Record<string, string>; posted?: { note?: string } }
 }
+
+/** What the store holds, without what this version cannot draw: one bad line must not take the screen down. */
+export function readRuns(value: unknown): { list: VectorscopeRun[] } {
+  const list = isRecord(value) && Array.isArray(value.list) ? value.list : []
+  return {
+    list: list.filter(isRun).map((run) => {
+      if (isOutcome(run.outcome)) return run
+      return { ...run, outcome: undefined }
+    }),
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+const VERDICTS: Record<Verdict, true> = {
+  clean: true,
+  findings: true,
+  blocking: true,
+  incomplete: true,
+  "not-reviewed": true,
+}
+
+const isRun = (value: unknown): value is VectorscopeRun =>
+  isRecord(value) &&
+  typeof value.id === "string" &&
+  typeof value.at === "number" &&
+  typeof value.verdict === "string" &&
+  value.verdict in VERDICTS &&
+  Array.isArray(value.sends) &&
+  value.sends.every((item) => isRecord(item) && typeof item.to === "string") &&
+  (value.pr === undefined || (isRecord(value.pr) && typeof value.pr.number === "number")) &&
+  (value.changes === undefined || isRecord(value.changes)) &&
+  Boolean(value.pr || value.changes || value.title)
+
+const isOutcome = (value: unknown): value is ReviewOutcomeLite =>
+  isRecord(value) &&
+  isRecord(value.report) &&
+  isRecord(value.checkout) &&
+  isRecord(value.anchored) &&
+  isRecord(value.selection) &&
+  Array.isArray(value.selection.inline)
 
 /** Newest first, and never more than a repository keeps. */
 export const addRun = (runs: readonly VectorscopeRun[], run: VectorscopeRun) => [run, ...runs].slice(0, RUNS_KEPT)
@@ -67,6 +116,10 @@ export function finishedRun(input: {
   sends: (model: string) => SendsTo
   /** The model picked before it started, for a review that reports none. */
   model?: string
+  /** The run it went on from. */
+  after?: string
+  /** The findings that stay dismissed from the review before it: they are not open. */
+  dismissed?: Readonly<Record<string, string>>
 }): VectorscopeRun {
   const outcome = input.outcome
   const verdict = verdictOf(outcome)
@@ -93,7 +146,7 @@ export function finishedRun(input: {
       ? {
           delta: {
             fixed: [...before].filter((id) => !now.has(id)).length,
-            open: [...now].filter((id) => before.has(id)).length,
+            open: [...now].filter((id) => before.has(id) && !input.dismissed?.[id]).length,
             added: [...now].filter((id) => !before.has(id)).length,
           },
         }
@@ -101,6 +154,7 @@ export function finishedRun(input: {
     ...(verdict === "incomplete" || verdict === "not-reviewed"
       ? { note: plain(outcome.banners[0] ?? outcome.notes[0] ?? "") || undefined }
       : {}),
+    ...(input.after ? { after: input.after } : {}),
     // The files as they read at that commit are large, and only the review while it ran needed them.
     outcome: { ...outcome, checkout: { ...outcome.checkout, headFiles: [] } },
   }

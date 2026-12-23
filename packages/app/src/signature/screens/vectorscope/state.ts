@@ -2,15 +2,19 @@
 // review keeps running while the person works somewhere else in the window and its result is there when they return.
 // Everything about pull requests and reviews is today's model (features/pull-requests); this adds what the Overview
 // needs around it: which page shows, the recent runs, the review model card and the changed files.
-import { batch, createEffect, createMemo, createResource, createSignal, on, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { unwrap } from "solid-js/store"
 import { mergeReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/config"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { getFilename } from "@vectordevai/core/util/path"
 import { useModels } from "@/context/models"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useLocalStatus } from "@/features/local/use-local"
 import {
+  keptDismissals,
   reviewCatalog,
+  reviewSpendText,
   workingTreeFiles,
   workingTreeTotals,
   type ReviewOutcomeLite,
@@ -21,19 +25,31 @@ import { pullRequestErrorMessage } from "@/features/pull-requests/pull-request-a
 import {
   countOpenPullRequests,
   createPullRequests,
+  REMEMBER,
+  REMEMBERED,
   type PullRequestsProps,
+  type ReviewDone,
 } from "@/features/pull-requests/pull-requests"
 import { useProviders } from "@/hooks/use-providers"
+import { showToast } from "@/utils/toast"
 import type { LiveSource } from "../../data/live-items"
+import type { VxsKey } from "../../i18n"
 import type { FrameContext } from "../../registry/context"
 import { parsePlacePath, placeHref } from "../../registry/places"
-import { historyBack, canBack } from "../../sidebar/top/history"
+import { historyBack, historyForward, canBack } from "../../sidebar/top/history"
 import { chooseReviewModel, countRules, displayName, sendsTo } from "./model-choice"
+import { codeAround, compareRun, findingsOf, type CodeLines, type Reviewed } from "./review/compare"
 import { failedRun, finishedRun, type VectorscopeRun } from "./runs"
 import { createRunsStore } from "./runs-store"
 
 export const PLACE = "vectorscope"
 const RULES_PATH = ".vector/RULES.md"
+
+/** Waits for something the next turns bring, and goes on without it after two seconds. */
+async function until(done: () => boolean) {
+  const end = Date.now() + 2_000
+  while (!done() && Date.now() < end) await new Promise((next) => setTimeout(next, 16))
+}
 
 export type VectorscopeState = ReturnType<typeof createVectorscope>
 
@@ -84,7 +100,9 @@ export function createVectorscope(ctx: FrameContext) {
     get projectPath() {
       return repository()
     },
-    onClose: () => leave(),
+    // The model closes the panel once it has handed a finding on. Here the new task, or the launcher, takes the window
+    // over by itself, and a step back at the same time could undo it.
+    onClose: () => {},
     onReview: (request) => record(request),
     get onChanges() {
       return review().onChanges ? readChanges : undefined
@@ -103,10 +121,25 @@ export function createVectorscope(ctx: FrameContext) {
       return review().onApplyFix
     },
     get onAskAgent() {
-      return review().onAskAgent
+      const ask = review().onAskAgent
+      return ask && ((text: string) => void handOver(() => ask(text)))
     },
   }
   const model = createPullRequests(props)
+
+  // A finding goes to the task the person has open. This screen covers it, so it comes back first, and its message box
+  // takes the finding once it is there. With no task under the screen, or one of another repository, a new one starts.
+  async function handOver(give: () => void) {
+    if (!canBack()) return give()
+    const directory = repository()
+    historyBack(ctx.trigger)
+    await until(() => !onScreen() && document.querySelector('[data-component="prompt-input"]') !== null)
+    if (ctx.bridge.repository() !== directory) {
+      historyForward(ctx.trigger)
+      await until(onScreen)
+    }
+    give()
+  }
 
   const client = (directory: string) => serverSDK().createClient({ directory, throwOnError: true })
 
@@ -147,73 +180,125 @@ export function createVectorscope(ctx: FrameContext) {
     const scope = serverSDK().scope
     const picked = choice().model
     const began = Date.now()
+    const sends = choice().sends
     const names = (name: string) => displayName(name, lookup().providers)
+    const after = request.previous ? shownId() : undefined
+    const away = () => ctx.bridge.repository() !== directory
     let sent = false
-    const outcome = await review()
-      .onReview({
+    // The bridge reviews in the repository that is open now. A pull request's diff is read first, and the person may
+    // have opened another repository since: its rules, model and files are not this review's.
+    const start = async () => {
+      if (away()) throw new Error(ctx.t("vxs.vectorscope.review.away"))
+      return review().onReview({
         ...request,
         onProgress: (progress) => {
           if (progress.type === "session") sent = true
           request.onProgress?.(progress)
         },
       })
-      .catch((cause: unknown) => {
-        if (directory && !request.signal?.aborted)
-          runs.add(
-            scope,
-            directory,
-            failedRun({
-              subject:
-                "pr" in request
-                  ? { pr: { number: request.pr.number, head: request.pr.headRefOid } }
-                  : { changes: { files: files()?.length ?? 0 } },
-              at: Date.now(),
-              durationMs: Date.now() - began,
-              ...(picked ? { model: names(picked) } : {}),
-              sends: picked && sent ? [sendsTo(picked, lookup())] : [],
-              reason: pullRequestErrorMessage(cause),
-            }),
-          )
-        throw cause
-      })
-    if (outcome && directory)
-      runs.add(
-        scope,
-        directory,
-        finishedRun({
-          outcome,
-          previous: request.previous,
-          at: Date.now(),
-          names,
-          sends: (name) => sendsTo(name, lookup()),
-          model: picked,
-        }),
-      )
+    }
+    const outcome = await start().catch((cause: unknown) => {
+      if (request.signal?.aborted) throw cause
+      const reason = pullRequestErrorMessage(cause)
+      if (directory)
+        runs.add(
+          scope,
+          directory,
+          failedRun({
+            subject:
+              "pr" in request
+                ? { pr: { number: request.pr.number, head: request.pr.headRefOid } }
+                : { changes: { files: files()?.length ?? 0 } },
+            at: Date.now(),
+            durationMs: Date.now() - began,
+            ...(picked ? { model: names(picked) } : {}),
+            sends: sent ? sends : [],
+            reason,
+          }),
+        )
+      if (away()) tell("vxs.vectorscope.away.failed", directory, request, reason)
+      throw cause
+    })
+    if (!outcome || !directory) return outcome
+    const last = runs.list(scope, directory).find((item) => item.id === after)
+    const run = finishedRun({
+      outcome,
+      previous: request.previous,
+      at: Date.now(),
+      names,
+      sends: (name) => sendsTo(name, lookup()),
+      model: picked,
+      after,
+      dismissed: keptDismissals(last?.done?.dismissed ?? {}, outcome, request.previous),
+    })
+    const lite = run.outcome!
+    if (!runs.add(scope, directory, run)) unsaved.set(run.id, lite)
+    setShownId(run.id)
+    void readCode(directory, outcome, last?.code).then((code) => runs.change(scope, directory, run.id, { code }))
+    // The screen follows the person to the repository they opened meanwhile, so this says where the review went.
+    if (away()) tell("vxs.vectorscope.away.done", directory, request, ctx.t("vxs.vectorscope.away.where"))
     return outcome
   }
 
-  // The settings and rules files that decide the next review, read again whenever the changes are.
-  const [settings] = createResource(
-    () => {
-      const directory = onScreen() ? repository() : undefined
-      return directory ? { directory, checks: checks() } : undefined
-    },
-    async (source) => {
-      const read = (path: string) =>
-        client(source.directory)
-          .file.read({ directory: source.directory, path })
-          .then(
-            (file) => (file.data?.type === "text" && file.data.content.trim() ? file.data.content : undefined),
-            () => undefined,
-          )
-      const [json, rules] = await Promise.all([read(REVIEW_CONFIG_PATH), read(RULES_PATH)])
-      return { directory: source.directory, json, rules: countRules(rules) }
-    },
-  )
-  const readSettings = () => {
-    const value = settings.latest
-    return value && value.directory === repository() ? value : undefined
+  const tell = (title: VxsKey, directory: string | undefined, request: ReviewRequest, text: string) =>
+    showToast({
+      title: ctx.t(title, {
+        subject: "pr" in request ? `PR #${request.pr.number}` : ctx.t("vxs.vectorscope.changes"),
+        name: directory ? getFilename(directory) : "",
+      }),
+      description: text,
+    })
+
+  // The code around each finding, read while the files are still what was reviewed. A finding that was carried over
+  // keeps the lines from the review that read it.
+  async function readCode(directory: string, outcome: ReviewOutcomeLite, before: Record<string, CodeLines> = {}) {
+    const found = findingsOf(outcome).filter((finding) => outcome.anchored[finding.id])
+    const rebuilt = outcome.checkout.mode === "rebuilt"
+    const files = new Map(
+      await Promise.all(
+        [...new Set(found.map((finding) => finding.path))].map(
+          async (path) =>
+            [
+              path,
+              rebuilt
+                ? outcome.checkout.headFiles.find((file) => file.path === path && file.exact)?.text
+                : await readFile(directory, path),
+            ] as const,
+        ),
+      ),
+    )
+    return Object.fromEntries(
+      found.flatMap((finding) => {
+        const file = files.get(finding.path)
+        const code =
+          (file === undefined ? undefined : codeAround(file, finding.line, outcome.anchored[finding.id]!)) ??
+          before[finding.id]
+        return code ? [[finding.id, code] as const] : []
+      }),
+    )
   }
+
+  const readFile = (directory: string, path: string) =>
+    client(directory)
+      .file.read({ directory, path })
+      .then(
+        (file) => (file.data?.type === "text" ? file.data.content : undefined),
+        () => undefined,
+      )
+
+  // The settings and rules files that decide the next review, read again whenever the changes are.
+  // A signal and not a resource: the screen opens in a transition, which would wait for a resource's first read.
+  const [settings, setSettings] = createSignal<{ directory: string; json?: string; rules?: number }>()
+  createEffect(
+    on([() => (onScreen() ? repository() : undefined), checks], ([directory, count]) => {
+      if (!directory) return
+      const read = (path: string) => readFile(directory, path).then((text) => (text?.trim() ? text : undefined))
+      void Promise.all([read(REVIEW_CONFIG_PATH), read(RULES_PATH)]).then(([json, rules]) => {
+        if (checks() === count) setSettings({ directory, json, rules: countRules(rules) })
+      })
+    }),
+  )
+  const readSettings = () => (settings()?.directory === repository() ? settings() : undefined)
 
   const localOn = () => local.status()?.policy.enabled === true
   const choice = createMemo(() => {
@@ -244,15 +329,143 @@ export function createVectorscope(ctx: FrameContext) {
     return directory ? runs.list(serverSDK().scope, directory) : []
   }
 
+  // The run on screen, among the finished reviews of what the page is about. The model holds one review; the runs before
+  // it are kept, and one too long to keep stays for as long as the window does.
+  const [shownId, setShownId] = createSignal<string>()
+  const unsaved = new Map<string, ReviewOutcomeLite>()
+  // The plain object behind the store's proxy: posting hands parts of it to the desktop, which copies what it gets.
+  const outcomeOf = (run: VectorscopeRun) => (run.outcome ? unwrap(run.outcome) : unsaved.get(run.id))
+  const subject = () => (model.panel.view === "changes" ? ("changes" as const) : model.selected()?.number)
+  /** Oldest first, as "Run 2 of 2" counts them. */
+  const subjectRuns = createMemo(() => {
+    const about = subject()
+    if (about === undefined) return []
+    return history()
+      .filter((run) => (about === "changes" ? run.changes : run.pr?.number === about) && outcomeOf(run))
+      .toReversed()
+  })
+  const latestRun = () => subjectRuns().at(-1)
+  const shownRun = createMemo(() =>
+    model.review() ? subjectRuns().find((run) => run.id === shownId()) : undefined,
+  )
+  /** An older run than the newest one: read, and nothing more. */
+  const earlier = () => shownRun() !== undefined && shownRun() !== latestRun()
+  const comparison = createMemo(() => {
+    const run = shownRun()
+    if (!run) return undefined
+    const reviewed = (id: string): Reviewed | undefined => {
+      const found = subjectRuns().find((item) => item.id === id)
+      const outcome = found && outcomeOf(found)
+      return outcome && { id, ...(found.after ? { after: found.after } : {}), outcome }
+    }
+    return compareRun(reviewed(run.id)!, reviewed, earlier() ? undefined : model.selected()?.headRefOid || undefined)
+  })
+
+  // What the person does with a run is kept with it, so it is as they left it when they come back. A rule that was
+  // saved can be taken back only by the window that saved it.
+  const fixes = new Map<string, ReviewDone["applied"]>()
+  const rules = new Set<string>()
+  createEffect(
+    on(
+      [model.dismissed, model.posted, model.postedNote, model.applied],
+      ([dismissed, posted, note, applied]) => {
+        const run = shownRun()
+        const directory = repository()
+        if (!run || !directory || model.reviewRun()) return
+        fixes.set(run.id, applied)
+        Object.keys(dismissed)
+          .filter((id) => dismissed[id] === REMEMBER)
+          .forEach((id) => rules.add(id))
+        const done = { dismissed, ...(posted ? { posted: { ...(note ? { note } : {}) } } : {}) }
+        if (JSON.stringify(done) !== JSON.stringify(run.done ?? { dismissed: {} }))
+          runs.change(serverSDK().scope, directory, run.id, { done })
+      },
+      { defer: true },
+    ),
+  )
+  const canRestore = (id: string) => model.dismissed()[id] !== REMEMBERED || rules.has(id)
+
+  const showRun = (run: VectorscopeRun) => {
+    const outcome = outcomeOf(run)
+    if (!outcome || model.reviewRun()) return
+    batch(() => {
+      setNotice(undefined)
+      setShownId(run.id)
+      model.showReview(outcome, {
+        // One whose rule was still being saved when the window closed is dismissed, and the rule may not be there.
+        dismissed: Object.fromEntries(
+          Object.entries(run.done?.dismissed ?? {}).map(([id, reason]) => [id, reason === REMEMBER ? "Dismissed" : reason]),
+        ),
+        applied: fixes.get(run.id) ?? {},
+        posted: run.done?.posted !== undefined,
+        postedNote: run.done?.posted?.note,
+      })
+    })
+  }
+
+  // A review that was stopped or failed leaves nothing to show, so the run before it comes back, with a line that says
+  // what happened. Only on the page itself: the Overview's card says it in its own words.
+  const [notice, setNotice] = createSignal<string>()
+  createEffect(
+    on(model.reviewRun, (run, last) => {
+      if (run) return void setNotice(undefined)
+      if (!last) return
+      queueMicrotask(() => {
+        const back = latestRun()
+        if (model.reviewRun() || model.review() || page() !== "detail" || !back) return
+        const spend = model.liveSpend()
+        const failed = model.reviewFailed()
+        showRun(back)
+        if (!failed && !spend) return
+        setNotice(
+          [
+            ctx.t(failed ? "vxs.vectorscope.review.failed" : "vxs.vectorscope.review.stopped"),
+            ...(spend ? [reviewSpendText(spend)] : []),
+            ctx.t("vxs.vectorscope.review.before"),
+          ].join(" · "),
+        )
+      })
+    }),
+  )
+
+  /** A run that left no review to show: why, over the newest one that did, if there is any. */
+  const showInstead = (run: VectorscopeRun) => {
+    const latest = latestRun()
+    if (latest) showRun(latest)
+    setNotice(
+      [
+        run.verdict === "not-reviewed"
+          ? ctx.t("vxs.vectorscope.review.opened.failed", { reason: run.note ?? "" })
+          : ctx.t("vxs.vectorscope.review.opened.unkept"),
+        ...(latest ? [ctx.t("vxs.vectorscope.review.opened.latest")] : []),
+      ].join(" "),
+    )
+  }
+
+  /** Goes on from the newest run, so only what changed since is read again. `fresh` reads everything. */
+  const reviewAgain = async (fresh = false) => {
+    const latest = latestRun()
+    if (latest && earlier()) showRun(latest)
+    await (subject() === "changes" ? model.reviewChanges(fresh) : model.runReview(fresh))
+  }
+
   // The sidebar's count. While the screen is closed the open repository is asked once, quietly; the list the screen
   // loads replaces it.
   const [counts, setCounts] = createSignal<Record<string, number>>({})
   const asked = new Set<string>()
-  createEffect(() => {
-    const directory = repository()
-    if (directory && model.status()?.authenticated && !model.busy())
-      setCounts((all) => ({ ...all, [directory]: model.list().length }))
-  })
+  // Only a list that was read counts: the model also empties it when the screen closes, when the read fails and when
+  // another repository opens.
+  createEffect(
+    on(
+      model.list,
+      (list) => {
+        const directory = repository()
+        if (directory && model.busy() === "Loading pull requests…" && !model.error())
+          setCounts((all) => ({ ...all, [directory]: list.length }))
+      },
+      { defer: true },
+    ),
+  )
   createEffect(() => {
     const directory = ctx.bridge.repository()
     if (!directory || onScreen() || asked.has(directory)) return
@@ -266,10 +479,19 @@ export function createVectorscope(ctx: FrameContext) {
     return directory === undefined ? undefined : counts()[directory]
   }
 
+  /** Whether the page on screen is where the running review shows itself, with its question or its progress. */
+  const inView = () => {
+    const run = model.reviewRun()
+    if (!run || !onScreen()) return false
+    if (run.subject === "changes") return page() === "overview" || (page() === "detail" && model.panel.view === "changes")
+    return page() === "detail" && !model.panel.view
+  }
+  const showRunning = () => (model.reviewRun()?.subject === "changes" ? overview() : setPage("detail"))
+
   const live = (): LiveSource[] => {
     const run = model.reviewRun()
-    // On this screen the question is already in view; anywhere else it is what needs the person.
-    if (!run || (model.estimate() && onScreen())) return []
+    // Where the question is in view nothing more needs to ask for it; anywhere else it is what needs the person.
+    if (!run || (model.estimate() && inView())) return []
     return [
       {
         key: "vectorscope-review",
@@ -292,27 +514,35 @@ export function createVectorscope(ctx: FrameContext) {
   const settle = async () => {
     if (!model.estimate()) return !model.reviewRun()
     model.stopReview()
-    await Promise.resolve()
-    for (let turn = 0; turn < 50 && model.reviewRun(); turn++) await new Promise((done) => setTimeout(done))
+    await until(() => !model.reviewRun())
     return !model.reviewRun()
   }
 
-  const overview = () => batch(() => (setPage("overview"), setRow("overview")))
+  const overview = () => batch(() => (setPage("overview"), setRow("overview"), setNotice(undefined)))
 
   // While a pull request is on its way the detail has nothing to show yet, whatever else ends in the meantime.
   const [opening, setOpening] = createSignal(0)
-  const load = async (number: number) => {
+  let loads = 0
+  const load = async (number: number, run?: VectorscopeRun) => {
+    const turn = ++loads
     batch(() => {
       setOpening((count) => count + 1)
       setPage("detail")
+      setNotice(undefined)
     })
     await model.openPr(number)
+    // A pull request that was reviewed before opens with its newest run, or with the one that was chosen last.
+    if (turn === loads && model.selected()?.number === number && !model.review()) {
+      const shown = run ?? latestRun()
+      if (shown && outcomeOf(shown)) showRun(shown)
+      if (shown && !outcomeOf(shown)) showInstead(shown)
+    }
     setOpening((count) => count - 1)
   }
 
   /** Opens a pull request. One that is open already comes back as it was left; chosen again there, it is read again. */
   const openPullRequest = async (number: number) => {
-    if (running() === number && !model.estimate()) return setPage("detail")
+    if (running() === number) return setPage("detail")
     if (model.selected()?.number === number && !model.panel.view && page() !== "detail") return setPage("detail")
     if (await settle()) await load(number)
   }
@@ -340,17 +570,18 @@ export function createVectorscope(ctx: FrameContext) {
     const began = repository()
     await model.reviewChanges()
     const done = model.review() && model.review()!.pr === undefined && model.panel.view === "changes"
-    if (done && onScreen() && repository() === began && page() === "overview" && !model.createOpen()) setPage("detail")
+    if (done && onScreen() && repository() === began && page() === "overview" && !model.createOpen())
+      batch(() => (setPage("detail"), setRow("changes")))
   }
 
   const openRun = async (run: VectorscopeRun) => {
     if (!(await settle())) return
-    if (run.pr) await load(run.pr.number)
-    if (run.changes) {
-      model.openChanges()
-      batch(() => (setPage("detail"), setRow("changes")))
-    }
-    if (run.outcome) model.showReview(run.outcome)
+    if (run.pr) return load(run.pr.number, run)
+    if (!run.changes) return
+    model.openChanges()
+    batch(() => (setPage("detail"), setRow("changes")))
+    if (outcomeOf(run)) return showRun(run)
+    showInstead(run)
   }
 
   /** A page of its own over the model's, so a running review, or one that waits for an answer, stays as it is. */
@@ -379,6 +610,27 @@ export function createVectorscope(ctx: FrameContext) {
     ctx.navigate("/")
   }
 
+  // A merge that was asked for is asked for again when its page comes back, and a menu closes with its page.
+  createEffect(
+    on(
+      page,
+      () => {
+        model.setConfirmingMerge(false)
+        model.setMenuFor(undefined)
+      },
+      { defer: true },
+    ),
+  )
+  // Signed out, a pull request and its automatic reviews are out of reach.
+  createEffect(
+    on(
+      () => model.status()?.authenticated,
+      (signedIn, before) => {
+        if (before && !signedIn && page() !== "overview" && !model.panel.view) overview()
+      },
+      { defer: true },
+    ),
+  )
   // Another repository starts at its own Overview, and a detail whose subject is gone (a merged pull request) goes back.
   createEffect(on(repository, overview, { defer: true }))
   createEffect(
@@ -411,6 +663,19 @@ export function createVectorscope(ctx: FrameContext) {
     openChanges,
     reviewChanges,
     openRun,
+    subjectRuns,
+    shownRun,
+    earlier,
+    comparison,
+    notice,
+    inView,
+    showRunning,
+    opening: () => opening() > 0,
+    modelName: (name: string) => displayName(name, lookup().providers),
+    showRun,
+    showLatest: () => latestRun() && showRun(latestRun()!),
+    reviewAgain,
+    canRestore,
     openAutomatic,
     openLocalReviews,
     toggleCreate,
