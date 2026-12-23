@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 import { Result, Schema } from "effect"
-import { ModelCatalog } from "../src/model-catalog"
+import { ModelCatalog } from "@vectordevai/schema/model-catalog"
 
+// These hold the hand-written readers in packages/schema/src/model-catalog.ts equal to the Schema beside them. They are
+// here because CI runs core's tests; packages/schema has no test script.
 const catalog = await Bun.file(new URL("../../engine/test/tool/fixtures/models-api.json", import.meta.url)).json()
 
 const decode = Schema.decodeUnknownResult(ModelCatalog.Catalog, { onExcessProperty: "preserve" })
