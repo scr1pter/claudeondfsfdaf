@@ -5,6 +5,7 @@ import { constants as fsConstants, existsSync } from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { ShipDesk } from "@vectordevai/schema/ship-desk"
@@ -279,8 +280,9 @@ export function nodeRunner(input: { chrome: string; sandbox: boolean; profile: s
       return new Promise((resolve) => {
         // Never a git a command left in a PATH folder of the checkout, as for the engine's own.
         const program = UntrustedGit.outside(cwd)
-        if (program === undefined) return resolve({ code: -1, stdout: "" })
-        const child = spawn(program, args, { cwd, stdio: ["ignore", "pipe", "ignore"] })
+        const guarded = GitGuard.start(args, cwd, process.env)
+        if (program === undefined || guarded.refused !== undefined) return resolve({ code: -1, stdout: "" })
+        const child = spawn(program, guarded.args, { cwd, env: guarded.env, stdio: ["ignore", "pipe", "ignore"] })
         const chunks: Buffer[] = []
         child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
         child.once("error", () => resolve({ code: -1, stdout: "" }))

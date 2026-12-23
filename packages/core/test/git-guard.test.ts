@@ -12,6 +12,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { AppProcess } from "@vectordevai/core/process"
 import { AbsolutePath, RelativePath } from "@vectordevai/core/schema"
+import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { tmpdir } from "./fixture/tmpdir"
 
 const local = (enabled: boolean) =>
@@ -239,6 +240,27 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
     expect((await git(main, "init", path.join(tmp.path, "fresh"))).code).toBe(0)
     expect((await git(main, "clone", bare, path.join(tmp.path, "copy"))).code).toBe(0)
     expect(await top(path.join(tmp.path, "copy"))).toBe(path.join(tmp.path, "copy"))
+  })
+
+  test("the brain's reads are kept out as well", async () => {
+    await using tmp = await tmpdir()
+    const outer = path.join(tmp.path, "outer")
+    const inner = path.join(outer, "inner")
+    const marker = path.join(tmp.path, "planted-ran")
+    await repository(outer)
+    await repository(inner)
+    await $`git add inner && git commit -qm inner`.cwd(outer).quiet()
+    await plant(path.join(inner, ".git"), marker)
+    await fs.writeFile(path.join(inner, "f"), "1111\n")
+    await UntrustedGit.run(outer, ["status", "--porcelain"])
+    expect(existsSync(marker)).toBe(true)
+    await fs.rm(marker)
+    local(true)
+    expect(await UntrustedGit.run(outer, ["status", "--porcelain"])).toBe("")
+    expect((await UntrustedGit.run(outer, ["ls-files"])).split("\n")).toEqual(["f", "inner", ""])
+    expect(existsSync(marker)).toBe(false)
+    await fs.writeFile(path.join(outer, ".git", "commondir"), path.join(inner, ".git") + "\n")
+    expect(await UntrustedGit.run(outer, ["ls-files"])).toBe("")
   })
 
   test("refuses to run git in each submodule where one is a repository of its own", async () => {
