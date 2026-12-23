@@ -46,7 +46,7 @@ Two facts shape this plan:
 | `/computer` · hands | Let Vector use apps on your computer | "Off — set it up" until ready | New: `insertHands` | Prompt, after a Hands pill | Web, Linux, old OS, no helper in the build | Let Vector use your computer |
 | `/cloud` · monitor | Run a job on your cloud computer (drawn words wait for U43C) | | New: `DialogRunOnCloudComputer` | Fills the job box | `shown()` is false | Run on your cloud computer |
 | `/browser` · window | Open Vector’s controlled browser beside the current task | ⌥⌘2 | `vector.preview.open` | Opens, then prompt | No session | Toggle Browser |
-| `/simulator` · device-phone | Run your iOS app in a simulator beside the chat | ⌥⌘5 | `panels.open.simulator` (exists once the pane does) | Opens, then prompt | Pane not merged, or `canOpen` false | Toggle iOS Simulator |
+| `/simulator` · device-phone | Run your iOS app in a simulator beside the chat | ⌥⌘5 | `panels.open.simulator` (exists once the pane does) | Opens, then prompt | After the release. Pane not merged, or `canOpen` false | Toggle iOS Simulator |
 | **Plan and review** | | | | | | |
 | `/plan` · checklist | Vector writes a plan for you to approve first | | New: `access.set("plan")` | Prompt, in Plan mode | Never; the pane follows with U44 | Plan first |
 | `/vectorscope` · vectorscope | Review uncommitted changes with Vectorscope | Custom | Engine | Arguments | Engine does not list it | Review with Vectorscope |

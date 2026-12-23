@@ -1,5 +1,7 @@
 # iOS Simulator pane (U46)
 
+**After the release.** The owner moved the iOS Simulator to after Jan 1 on 2026-12-23. Do not build it before then. Unfinished work is on the branch `redesign-u46a`.
+
 Board `canvas/Simulator.dc.html` (pane 531-836, data 838-1253). Spec `specs/4-places.md` 1.4, 3, 6.4. `app/`, `desktop/`, `engine/`, `session-ui/`, `schema/`, `core/` mean `packages/<name>/`. A path that is not on `redesign` yet is NEW.
 
 **Read first:** the planning Mac has no Xcode, `simctl` or `xcodebuild`, so nothing here was run. Claims marked (P) must be proved by U46B.1 on a macOS CI runner.
