@@ -23,7 +23,7 @@ import { testEffect } from "./lib/effect"
 import { toolDefinitions } from "./lib/tool"
 import { FSUtil } from "../src/fs-util"
 import { Credential } from "../src/credential"
-import { Integration } from "@vectordevai/schema/integration"
+import { Integration } from "../src/integration"
 import { Database } from "../src/database/database"
 import { EventV2 } from "../src/event"
 import { Global } from "../src/global"
@@ -90,6 +90,52 @@ describe("LocationServiceMap", () => {
           yield* locations.invalidate(ref)
           yield* unsubscribe
           expect(announced).toEqual([])
+        }),
+      ),
+    ),
+  )
+
+  it.live("opens a location without rebuilding the others' models, which follow a sign-in made in any of them", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
+      (dirs) => Effect.promise(() => Promise.all(dirs.map((dir) => dir[Symbol.asyncDispose]())).then(() => undefined)),
+    ).pipe(
+      Effect.flatMap(([first, second]) =>
+        Effect.gen(function* () {
+          const events = yield* EventV2.Service
+          const open = (directory: string) =>
+            PluginInternal.Service.use((plugins) => plugins.ready).pipe(
+              Effect.provide(
+                LocationServiceMap.Service.get(Location.Ref.make({ directory: AbsolutePath.make(directory) })),
+              ),
+            )
+          yield* open(first.path)
+          // The first one's own set-up settles.
+          yield* Effect.sleep("300 millis")
+
+          const rebuilt: string[] = []
+          const unsubscribe = yield* events.listen((event) =>
+            Effect.sync(() => {
+              if (event.type === Catalog.Event.Updated.type) rebuilt.push(event.location?.directory ?? "unknown")
+            }),
+          )
+          yield* open(second.path)
+          yield* Effect.sleep("300 millis")
+          expect(rebuilt).toContain(second.path)
+          expect(rebuilt).not.toContain(first.path)
+          expect(rebuilt).not.toContain("unknown")
+
+          // A key belongs to every open folder.
+          yield* Integration.Service.use((integration) =>
+            integration.connection.key({ integrationID: Integration.ID.make("openrouter"), key: "test-key" }),
+          ).pipe(
+            Effect.provide(
+              LocationServiceMap.Service.get(Location.Ref.make({ directory: AbsolutePath.make(second.path) })),
+            ),
+          )
+          yield* Effect.sleep("300 millis")
+          yield* unsubscribe
+          expect(rebuilt).toContain(first.path)
         }),
       ),
     ),
