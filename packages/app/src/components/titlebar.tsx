@@ -15,6 +15,7 @@ import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
 import { useSignature } from "@/signature/flag"
+import { parsePlacePath } from "@/signature/registry/places"
 import { applyPath, backPath, followPath, forwardPath } from "./titlebar-history"
 import { desktopWindowCommands } from "./titlebar-window-commands"
 import { makeEventListener } from "@solid-primitives/event-listener"
@@ -242,9 +243,18 @@ export function Titlebar() {
             const tabsStoreActions = tabs
             const listedServer = (route: { server?: string }) =>
               global.servers.list().find((item) => ServerConnection.key(item) === (route.server ?? server.key))
+            const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
+            // A place (Settings, Artifacts) covers the work the person came from and does not leave it: the session, or
+            // the draft and the session it becomes meanwhile.
+            const work = createMemo<LayoutRoute | undefined>((covered) => {
+              if (!onPlace() || !covered) return layout.route()
+              const sent = covered.type === "draft" && !tabs.drafts()?.includes(covered.draftID)
+              const became = sent ? tabs.promotedTo(covered.draftID) : undefined
+              return became ? { type: "session", server: became.server, sessionId: became.sessionId } : covered
+            })
             const [session] = createResource(
               () => {
-                const route = layout.route()
+                const route = work() ?? layout.route()
                 if (route.type !== "session") return undefined
                 const conn = listedServer(route)
                 // A missing source keeps the last session, which the tab effect below would re-add under a server
@@ -310,14 +320,14 @@ export function Titlebar() {
             })
 
             const openNewTab = () => {
-              const route = layout.route()
+              const route = work() ?? layout.route()
               const activeSession = session()
               if (route.type === "session" && activeSession) {
                 tabs.newDraft({ server: route.server ?? server.key, directory: activeSession.directory }, "")
                 return
               }
 
-              const activeTab = currentTab()
+              const activeTab = matchRoute(route)
               if (activeTab?.type === "draft") {
                 tabs.newDraft({ server: activeTab.server, directory: activeTab.directory }, "")
                 return
@@ -333,7 +343,11 @@ export function Titlebar() {
                 const project = global.ensureServerCtx(conn).projects.list()[0]
                 return project ? [{ server: ServerConnection.key(conn), project }] : []
               })[0]
-              if (!fallback) return
+              if (!fallback) {
+                // No repository anywhere: the first run asks for one.
+                if (signature()) navigate("/")
+                return
+              }
 
               tabs.newDraft({ server: fallback.server, directory: fallback.project.worktree }, "")
             }
