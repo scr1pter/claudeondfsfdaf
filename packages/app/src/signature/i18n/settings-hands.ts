@@ -11,7 +11,7 @@ export const settingsHands = {
   "vxs.settings.hands.remove": "Remove {{app}}",
   "vxs.settings.hands.company": "Your company’s rules",
   "vxs.settings.hands.blocked": "Blocked apps",
-  "vxs.settings.hands.blocked.text": "{{name}} never uses an app on these lists, and it never types passwords.",
+  "vxs.settings.hands.blocked.text": "{{name}} never uses a blocked app, and it never types passwords.",
   "vxs.settings.hands.allowed": "Allowed",
   "vxs.settings.hands.allow": "Allow {{app}}",
   "vxs.settings.hands.block": "Block {{app}}",

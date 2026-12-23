@@ -1,4 +1,6 @@
 import type { LocalCheckResult, LocalModelCheck, LocalServer, LocalStatus } from "@vectordevai/sdk/v2/client"
+import { LocalIdentity } from "@vectordevai/core/local-mode/identity"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { createMemo, createResource, createSignal, onCleanup } from "solid-js"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
@@ -99,19 +101,27 @@ export function useLocalServers(props: {
       )
   }
 
+  /** Answers whether the server is on the list now. */
   const add = async (url: string) => {
     const client = props.reader.client()
-    if (!client || !url.trim()) return
+    if (!client || !url.trim()) return false
     setBusy(true)
     const outcome = await local.addServer(client, url.trim())
     setBusy(false)
-    if (outcome.type === "cancelled") return props.onNotice("Nothing changed.")
-    if (outcome.type === "failed") return props.onError(outcome.message)
+    if (outcome.type === "cancelled") {
+      props.onNotice("Nothing changed.")
+      return false
+    }
+    if (outcome.type === "failed") {
+      props.onError(outcome.message)
+      return false
+    }
     props.reader.set(outcome.added.status)
     setTyped("")
     props.onNotice(
       `${outcome.added.server.name} at ${outcome.added.server.origin} is on your list, added as ${outcome.added.provider} with ${outcome.added.models.length} ${outcome.added.models.length === 1 ? "model" : "models"}.`,
     )
+    return true
   }
 
   const remove = async (origin: string) => {
@@ -145,17 +155,52 @@ export function useLocalServers(props: {
   }
 }
 
-/** What one server on the list answers now. It reads which server it is and its models, and never calls a model. */
-export function useLocalReach(reader: LocalStatusReader, origin: string) {
-  const [answer] = createResource(
-    () => reader.client() ?? false,
-    (client) =>
-      client.local
-        .probe({ url: origin }, { throwOnError: false })
-        .then((result) => ({ server: result.data?.server ?? undefined, message: result.data?.message }))
-        .catch(() => ({ server: undefined, message: undefined })),
+/**
+ * What one server on the list answers now: which server it is and its models, never a model call. It is asked only while
+ * Vector Local is on, or once `ask` is called. An entry that stands for many servers is never asked, and neither is a
+ * server on the internet while Web access is None.
+ */
+export function useLocalReach(props: { status: LocalStatus; reader: LocalStatusReader; origin: string }) {
+  const [pressed, setPressed] = createSignal(false)
+  const policy = () => props.status.policy
+  const pin = () => policy().pins?.[LocalPolicy.origin(props.origin) ?? props.origin]
+  const many = () => LocalPolicy.matchesMany(props.origin)
+  const kept = () =>
+    policy().enabled &&
+    policy().web === "none" &&
+    LocalPolicy.hostClass(URL.canParse(props.origin) ? new URL(props.origin).hostname : props.origin) === "internet"
+  // Compared by value: a change elsewhere on the page does not ask every server again, another engine or pin does.
+  const question = createMemo(
+    () => {
+      const client = props.reader.client()
+      if (!client || many() || kept() || !(policy().enabled || pressed())) return undefined
+      return { client, pin: JSON.stringify(pin()) }
+    },
+    undefined,
+    { equals: (a, b) => a?.client === b?.client && a?.pin === b?.pin },
   )
-  return () => answer.latest
+  const [answer] = createResource(question, (input) =>
+    input.client.local
+      .probe({ url: props.origin }, { throwOnError: false })
+      .then((result) => ({ server: result.data?.server ?? undefined, message: result.data?.message }))
+      .catch(() => ({ server: undefined, message: undefined })),
+  )
+  const reach = () => {
+    if (many()) return { type: "many" as const }
+    if (kept()) return { type: "kept" as const }
+    if (!question()) return { type: "unasked" as const }
+    const latest = answer.loading ? undefined : answer.latest
+    if (!latest) return { type: "asking" as const }
+    if (!latest.server) return { type: "none" as const, message: latest.message }
+    const before = pin()
+    const changes = before ? LocalIdentity.changes(before, latest.server.pin) : []
+    // Its https key could not be read, which is no proof that it changed, or that it did not.
+    if (before?.spki && !latest.server.pin.spki && changes.every((change) => change === "spki"))
+      return { type: "unchecked" as const, server: latest.server }
+    if (changes.length > 0) return { type: "changed" as const, server: latest.server, changes }
+    return { type: "same" as const, server: latest.server, pinned: before !== undefined }
+  }
+  return { reach, ask: () => setPressed(true) }
 }
 
 /** Each role's model, the check of it, and dictation's model on this computer. */

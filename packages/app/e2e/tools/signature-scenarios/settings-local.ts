@@ -27,6 +27,12 @@ type LocalOptions = {
   guest?: boolean
   /** Servers that do not answer. */
   down?: string[]
+  /** Servers that answer with another version than the one pinned. */
+  changed?: string[]
+  /** Servers the engine refuses to put on the list. */
+  refused?: string[]
+  /** The network log cannot be read. A spec may set it while the page is open. */
+  unread?: boolean
 }
 type Options = Parameters<typeof settingsScenario>[0] & { local?: LocalOptions; asked?: LocalRequest[] }
 
@@ -280,7 +286,11 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
   })
   await answer("/local/probe", (route) => {
     const at = String(record(route, "probe").url).replace(/\/v1$/, "")
-    const found = options.down?.includes(at) ? undefined : servers.find((item) => item.origin === at)
+    const known = options.down?.includes(at) ? undefined : servers.find((item) => item.origin === at)
+    const found =
+      known && options.changed?.includes(at)
+        ? { ...known, version: "9.9.9", pin: { ...known.pin, version: "9.9.9" } }
+        : known
     return found ? { server: found } : { server: null, message: `No model server Vector knows answered at ${at}.` }
   })
   await answer("/local/detect", () => servers)
@@ -296,6 +306,11 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
   await answer("/local/servers", (route) => {
     const sent = record(route, "servers")
     const at = LocalPolicy.origin(String(sent.url)) ?? ""
+    if (options.refused?.includes(at))
+      return Response.json(
+        { name: "LocalError", data: { code: "not-found", message: `Nothing answered at ${at}.` } },
+        { status: 400 },
+      )
     const listed = state.policy.endpoints.some((item) => item.origin === at)
     if (state.policy.enabled && !listed && sent.confirm !== true) return loosens([`lists ${at} as a model server`])
     const found = servers.find((item) => item.origin === at) ?? server(at, "1.0.0", [{ id: "coder-new", tools: true }])
@@ -323,7 +338,11 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
   await answer("/local/egress/summary", () => summary)
   await answer("/local/egress/export", () => "time,what\n")
   await answer("/local/egress", (route) => {
-    if (route.request().method() !== "DELETE") return state.events
+    if (route.request().method() !== "DELETE") {
+      asked.push({ route: "log", body: {} })
+      if (!options.unread) return state.events
+      return Response.json({ name: "UnknownError", data: { message: "The log file is damaged." } }, { status: 500 })
+    }
     asked.push({ route: "clear", body: {} })
     state.events = []
     return true

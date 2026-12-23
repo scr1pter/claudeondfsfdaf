@@ -2,7 +2,7 @@
 // from features/local/local-model.ts, for both looks; only what the board words anew is here.
 export const settingsLocal = {
   "vxs.settings.local.switch.text":
-    "With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one.",
+    "With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one. Web pages and searches you approve still reach those sites unless you set Web access to None. Programs the agent runs, such as git, npm, MCP servers and language servers, make their own connections; with Web access None the shell sandbox blocks them on macOS and Linux, and on Windows Vector does not run them.",
   "vxs.settings.local.setup.open": "Set up Vector Local…",
   "vxs.settings.local.covers": "What Vector Local covers",
   "vxs.settings.local.covers.not": "What Vector Local does not cover",
@@ -30,7 +30,14 @@ export const settingsLocal = {
   "vxs.settings.local.servers.company": "Listed by your company",
   "vxs.settings.local.servers.asking": "Asking it for its models…",
   "vxs.settings.local.servers.reachable": "{{models}} · Reachable",
-  "vxs.settings.local.servers.unreachable": "Not reachable",
+  "vxs.settings.local.servers.unknown": "No answer Vector recognises",
+  "vxs.settings.local.servers.changed": "Answers as a different server",
+  "vxs.settings.local.servers.unchecked": "Answers, but Vector could not check its https key",
+  "vxs.settings.local.servers.unasked": "Not asked yet",
+  "vxs.settings.local.servers.kept": "Not asked: Web access is None",
+  "vxs.settings.local.servers.many": "Servers that match it are on your list",
+  "vxs.settings.local.servers.check": "Check",
+  "vxs.settings.local.servers.check.name": "Check {{server}}",
   "vxs.settings.local.servers.models": "{{count}} models",
   "vxs.settings.local.servers.model": "1 model",
   "vxs.settings.local.servers.domains": "Your company lets you add servers on your network or matching {{domains}}.",
@@ -125,10 +132,11 @@ export const settingsLocal = {
   "vxs.settings.local.log.loading": "Reading the network log…",
   "vxs.settings.local.log.none": "No request matches these filters.",
   "vxs.settings.local.log.empty": "Nothing yet. The log records requests while Vector Local is on.",
+  "vxs.settings.local.log.failed": "Vector could not read the network log. {{reason}}",
   "vxs.settings.local.log.details": "Sent {{sent}} · Received {{received}} · {{reason}}",
   "vxs.settings.local.log.erase": "Erase the network log?",
   "vxs.settings.local.log.erase.text":
-    "This erases the requests in memory, the counters and the log files on this computer. Vector Local and zero data retention keep one log, so it erases both. It cannot be undone.",
+    "This erases the requests in memory, the counters and the log files on this computer. It cannot be undone.",
   "vxs.settings.local.log.erase.action": "Erase",
 
   "vxs.settings.local.setup": "Set up Vector Local",
@@ -142,6 +150,8 @@ export const settingsLocal = {
   "vxs.settings.local.setup.read": "Read server",
   "vxs.settings.local.setup.reading": "Reading…",
   "vxs.settings.local.setup.use": "Use {{server}}",
+  "vxs.settings.local.setup.adds.one": "Next adds the chosen server to your list.",
+  "vxs.settings.local.setup.adds": "Next adds the {{count}} chosen servers to your list.",
   "vxs.settings.local.setup.none": "No model server answered {{place}}.",
   "vxs.settings.local.setup.none.install": "Install a model server: {{servers}}. Ollama is the quickest to start.",
   "vxs.settings.local.setup.none.download":
@@ -164,6 +174,7 @@ export const settingsLocal = {
   "vxs.settings.local.setup.on-server": "{{model}} on {{server}}",
   "vxs.settings.local.setup.on-computer": "{{model}} on this computer",
   "vxs.settings.local.setup.saved": "Roles saved. Vector Local stays off.",
+  "vxs.settings.local.setup.saved.on": "Roles saved. Vector Local is still on.",
   "vxs.settings.local.setup.back": "Back",
   "vxs.settings.local.setup.next": "Next",
   "vxs.settings.local.setup.adding": "Adding…",

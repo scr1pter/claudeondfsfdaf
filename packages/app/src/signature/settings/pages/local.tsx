@@ -34,6 +34,8 @@ import {
 import { useServerSync } from "@/context/server-sync"
 import {
   AGENT,
+  COVERS_TITLE,
+  DEFINITION,
   FORWARDING,
   GUEST,
   LOCKED,
@@ -42,13 +44,16 @@ import {
   OFF_STATE,
   RESTART,
   ROLES,
+  SHARED_MACHINE,
   SUBTITLE,
+  identityChanged,
   notCovered,
   offInLocal,
   pillText,
   popoverLines,
   retention,
   roleLocked,
+  serverLabels,
   sourceName,
 } from "@/features/local/local-model"
 import { readErrorText, retryText, type ReadFailure, type RetryState } from "@/features/local/read-retry"
@@ -72,6 +77,18 @@ import "./local.css"
 const MAIN_ROLES = ["agent", "subagent", "review"]
 /** The section whose change the last notice or error is about: it shows there, where the person pressed. */
 type Place = "switch" | "web" | "servers" | "allowed"
+/** What a listed server's row says when it did not answer as the server that was added. */
+const REACH = {
+  many: "vxs.settings.local.servers.many",
+  kept: "vxs.settings.local.servers.kept",
+  unasked: "vxs.settings.local.servers.unasked",
+  asking: "vxs.settings.local.servers.asking",
+  none: "vxs.settings.local.servers.unknown",
+  changed: "vxs.settings.local.servers.changed",
+  unchecked: "vxs.settings.local.servers.unchecked",
+} as const
+/** A company's wildcard as its policy has it: a URL parser writes the star of a host as %2A. */
+const asWritten = (text: string) => text.replaceAll("%2A", "*")
 type Page = ReturnType<typeof useLocalSettings>
 type Roles = ReturnType<typeof useLocalRoles>
 
@@ -177,7 +194,9 @@ export default function LocalPage() {
                     )}
                   </SettingsRow>
                   <Show when={webNoteLocked(status())}>{(note) => <SettingsNote>{note()}</SettingsNote>}</Show>
-                  <Show when={webNote(status().policy)}>{(note) => <SettingsNote>{note()}</SettingsNote>}</Show>
+                  <Show when={webNote(status().policy)}>
+                    {(note) => <SettingsNote>{asWritten(note())}</SettingsNote>}
+                  </Show>
                   <Feedback at="web" />
                 </SettingsSection>
 
@@ -314,7 +333,16 @@ export default function LocalPage() {
                           reader={reader}
                           confirm={loosening.confirm}
                           onDone={(next) => {
-                            tell("switch", ctx.t(next ? "vxs.settings.local.on" : "vxs.settings.local.setup.saved"))
+                            tell(
+                              "switch",
+                              ctx.t(
+                                next
+                                  ? "vxs.settings.local.on"
+                                  : status().policy.enabled
+                                    ? "vxs.settings.local.setup.saved.on"
+                                    : "vxs.settings.local.setup.saved",
+                              ),
+                            )
                             reader.refresh()
                           }}
                           onClose={close}
@@ -430,6 +458,8 @@ function SwitchSection(props: {
       </SettingsRow>
       <Show when={covers()}>
         <div data-part="covers" id={id}>
+          <h3>{COVERS_TITLE}</h3>
+          <p>{curly(DEFINITION)}</p>
           <h3>{ctx.t("vxs.settings.local.covers.not")}</h3>
           <ul>
             <For each={NOT_COVERED}>
@@ -486,8 +516,7 @@ function ServersSection(props: Parameters<typeof useLocalServers>[0] & { childre
   // An address is the row's key, so a change elsewhere on the page does not ask every server again.
   const origins = createMemo(() => serverRows(props.status).map((row) => row.origin))
   const add = async (url: string) => {
-    await servers.add(url)
-    if (!servers.typed().trim()) setAdding(false)
+    if (await servers.add(url)) setAdding(false)
   }
   const find = () => {
     const computer = props.reader.remote()
@@ -574,9 +603,9 @@ function ServersSection(props: Parameters<typeof useLocalServers>[0] & { childre
                   description={
                     <>
                       {words.models(server.models)}
-                      <Show when={server.forwards}>
-                        <span data-part="extra">{curly(FORWARDING)}</span>
-                      </Show>
+                      <For each={serverLabels(server).slice(1)}>
+                        {(label) => <span data-part="extra">{curly(label)}</span>}
+                      </For>
                     </>
                   }
                 >
@@ -626,19 +655,44 @@ function ServerRow(props: {
 }) {
   const ctx = useFrameContext()
   const words = useServerWords()
-  const reach = useLocalReach(props.reader, props.origin)
+  const server = useLocalReach(props)
+  const reach = createMemo(server.reach)
   const row = createMemo(() => serverRows(props.status).find((item) => item.origin === props.origin))
   const place = () => row()?.labels[0]?.text ?? ""
   const computer = () => place() === ctx.t("vxs.settings.local.servers.computer")
-  const name = () => words.name(props.origin, computer() ? "this-computer" : "your-network")
+  const name = () => {
+    if (reach().type === "many") return props.origin
+    return words.name(props.origin, computer() ? "this-computer" : "your-network")
+  }
   const text = () => {
-    const answer = reach()
-    if (!answer) return ctx.t("vxs.settings.local.servers.asking")
-    const models = answer.server?.models
-    if (!models) return ctx.t("vxs.settings.local.servers.unreachable")
+    const now = reach()
+    if (now.type !== "same") return ctx.t(REACH[now.type])
     return ctx.t("vxs.settings.local.servers.reachable", {
-      models: models.length === 1 ? models[0]!.id : words.models(models),
+      models: now.server.models.length === 1 ? now.server.models[0]!.id : words.models(now.server.models),
     })
+  }
+  const tone = () => {
+    const type = reach().type
+    if (type === "same") return "ready"
+    if (type === "unchecked") return "needs"
+    return type === "none" || type === "changed" ? "failed" : "none"
+  }
+  // What a person has to know before prompts go there is text, not a tooltip.
+  const warnings = () => {
+    const now = reach()
+    const answered = "server" in now ? now.server : undefined
+    return [
+      now.type === "changed" ? identityChanged(name(), now.changes) : undefined,
+      ...(row()?.labels ?? [])
+        .map((label) => label.text)
+        .filter((label) => label === NOT_ENCRYPTED || label === SHARED_MACHINE),
+      answered?.forwards ? FORWARDING : undefined,
+      now.type !== "many" && row() && !props.status.policy.pins?.[props.origin] ? row()!.identity : undefined,
+    ].filter((warning) => warning !== undefined)
+  }
+  const message = () => {
+    const now = reach()
+    return now.type === "none" ? now.message : undefined
   }
   return (
     <SettingsCardRow
@@ -646,10 +700,15 @@ function ServerRow(props: {
       glyph={<ServerGlyph />}
       title={
         <span data-part="line">
-          <span data-part="name" title={row() && `${row()!.from} · ${row()!.identity}`}>
+          <span
+            data-part="name"
+            title={row() && (reach().type === "many" ? row()!.from : `${row()!.from} · ${row()!.identity}`)}
+          >
             {name()}
           </span>
-          <span data-part="url">{props.origin}</span>
+          <Show when={reach().type !== "many"}>
+            <span data-part="url">{props.origin}</span>
+          </Show>
           <span
             data-part="tag"
             title={
@@ -665,20 +724,26 @@ function ServerRow(props: {
       }
       description={
         <>
-          <span data-part="reach" title={reach()?.message}>
-            <span
-              data-part="dot"
-              data-tone={reach() ? (reach()?.server ? "ready" : "failed") : "none"}
-              aria-hidden="true"
-            />
+          <span data-part="reach" title={message()}>
+            <Show when={reach().type !== "many"}>
+              <span data-part="dot" data-tone={tone()} aria-hidden="true" />
+            </Show>
             {text()}
           </span>
-          <Show when={reach()?.server?.forwards}>
-            <span data-part="extra">{curly(FORWARDING)}</span>
-          </Show>
+          <For each={warnings()}>{(warning) => <span data-part="extra">{curly(warning)}</span>}</For>
         </>
       }
     >
+      <Show when={reach().type === "unasked"}>
+        <VxsButton
+          kind="ghost"
+          size={24}
+          aria-label={ctx.t("vxs.settings.local.servers.check.name", { server: name() })}
+          onClick={server.ask}
+        >
+          {ctx.t("vxs.settings.local.servers.check")}
+        </VxsButton>
+      </Show>
       <Show when={row()?.removable} fallback={<span data-part="aside">{row()?.from}</span>}>
         <VxsButton
           kind="ghost"

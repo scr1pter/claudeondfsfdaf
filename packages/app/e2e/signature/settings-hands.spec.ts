@@ -136,6 +136,10 @@ test("always-allowed apps are removed one by one and all at once", async ({ page
 
 test("built-in blocks are fixed, defaults can be allowed, and an app is blocked and unblocked", async ({ page }) => {
   await open(page)
+  // Apps you allowed are on the lists too, so the sentence is about blocked ones only.
+  await expect(
+    root(page).getByText("Vector Hands never uses a blocked app, and it never types passwords."),
+  ).toBeVisible()
   await expect(root(page).getByRole("list", { name: "Built-in blocks" }).getByRole("button")).toHaveCount(0)
   await root(page)
     .getByRole("button", { name: /^Allow / })
