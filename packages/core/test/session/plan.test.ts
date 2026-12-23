@@ -72,7 +72,10 @@ describe("Plan.fold states", () => {
   })
 
   test("running, then stopped at the step it reached", () => {
-    const run = [...approved, calls("m4", steps("v1", "a", "running"), steps("v1", "a", "done"), steps("v1", "b", "running", 1))]
+    const run = [
+      ...approved,
+      calls("m4", steps("v1", "a", "running"), steps("v1", "a", "done"), steps("v1", "b", "running", 1)),
+    ]
     expect(fold(run, true)).toMatchObject({
       state: "running",
       current: "b",
@@ -99,7 +102,11 @@ describe("Plan.fold states", () => {
 
   test("continue keeps the approval and the finished steps", () => {
     const messages = [...approved, calls("m4", steps("v1", "a", "done")), says("m5", { op: "continue", step: "b" })]
-    expect(fold(messages, true)).toMatchObject({ state: "running", status: { a: "done" }, approved: { messageID: "m3" } })
+    expect(fold(messages, true)).toMatchObject({
+      state: "running",
+      status: { a: "done" },
+      approved: { messageID: "m3" },
+    })
   })
 
   test("discard empties the pane", () => {
@@ -121,7 +128,10 @@ describe("Plan.fold approval", () => {
   })
 
   test("a step without an approval moves nothing", () => {
-    expect(fold([...ready, calls("m3", steps("v1", "a", "running"))], true)).toMatchObject({ state: "ready", status: {} })
+    expect(fold([...ready, calls("m3", steps("v1", "a", "running"))], true)).toMatchObject({
+      state: "ready",
+      status: {},
+    })
     expect(fold([...ready, says("m3"), calls("m4", steps("v1", "a", "running"))], true).state).toBe("ready")
   })
 
@@ -167,7 +177,10 @@ describe("Plan.fold steps and files", () => {
       { tool: "edit", input: { filePath: "/repo/src/a.ts" } },
       { tool: "write", input: { filePath: "/repo/src/a.ts" } },
       { tool: "edit", input: { filePath: "/repo/src/failed.ts" }, status: "error" },
-      { tool: "apply_patch", metadata: { files: [{ filePath: "/repo/b.ts" }, { filePath: "/repo/c.ts", movePath: "/repo/d.ts" }] } },
+      {
+        tool: "apply_patch",
+        metadata: { files: [{ filePath: "/repo/b.ts" }, { filePath: "/repo/c.ts", movePath: "/repo/d.ts" }] },
+      },
       { tool: "bash", input: { command: "touch e.ts" } },
     )
     const view = fold([...ready, before, approve("m3"), after], true, { root: "/repo" })
@@ -209,7 +222,10 @@ describe("Plan.fold edits, undo and bad data", () => {
   })
 
   test("skips what it cannot read", () => {
-    const long = plan("v2", Array.from({ length: SessionPlan.LIMITS.steps + 1 }, (_, index) => step(`s${index}`)))
+    const long = plan(
+      "v2",
+      Array.from({ length: SessionPlan.LIMITS.steps + 1 }, (_, index) => step(`s${index}`)),
+    )
     const twice = plan("v3", [step("a"), step("a")])
     const messages = [
       ...ready,
@@ -249,6 +265,25 @@ describe("Plan.summary", () => {
   test("every summary passes its own schema", () => {
     for (const view of [fold([request], true), fold(ready), fold(approved)])
       expect(SessionPlan.decodeSummary(Plan.summary(view))._tag).toBe("Some")
+  })
+})
+
+describe("Plan.planning", () => {
+  const by = (agent: string, message: Message) => ({ ...message, info: { ...message.info, agent } })
+  const asked = by("plan", request)
+  const note = (id: string) => {
+    const said = says(id)
+    return by("build", { ...said, parts: said.parts.map((part) => ({ ...part, synthetic: true })) })
+  }
+
+  test("follows what the person wrote last, once they asked for a plan", () => {
+    expect(Plan.planning([])).toBe(false)
+    expect(Plan.planning([by("plan", says("m1"))])).toBe(false)
+    expect(Plan.planning([asked])).toBe(true)
+    expect(Plan.planning([asked, note("m2"), note("m3")])).toBe(true)
+    expect(Plan.planning([asked, by("quick", says("m2"))])).toBe(true)
+    expect(Plan.planning([asked, by("build", says("m2"))])).toBe(false)
+    expect(Plan.planning([asked, by("build", says("m2")), by("plan", says("m3"))])).toBe(true)
   })
 })
 

@@ -105,6 +105,20 @@ export function spoken(parts: readonly Part[]) {
   return !parts.every((part) => part.type === "compaction" || (part.type === "text" && part.synthetic))
 }
 
+/**
+ * Whether the person is planning, by these messages: they asked for a plan here, and what they wrote last went to the
+ * plan agent. Vector's own notes do not count, nor does a quick reply ("thanks"), which stays with the work before it.
+ */
+export function planning(messages: readonly (Message & { readonly info: { readonly agent?: string } })[]) {
+  const wrote = messages.findLast(
+    (message) => message.info.role === "user" && message.info.agent !== "quick" && spoken(message.parts),
+  )
+  return (
+    wrote?.info.agent === "plan" &&
+    messages.some((message) => message.info.role === "user" && opOf(message.parts) !== undefined)
+  )
+}
+
 /** Whether every step of an approved plan is done or skipped. */
 export function finished(plan: SessionPlan.Plan, status: View["status"]) {
   return plan.steps.every((step) => status[step.id] === "done" || status[step.id] === "skipped")
