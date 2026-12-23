@@ -11,6 +11,7 @@ const session = {
   setPermissionCheckHandler: (fn: typeof handlers.check) => (handlers.check = fn),
   webRequest: { onHeadersReceived() {} },
 }
+const schemes: { scheme: string; privileges: object }[] = []
 const windows: FakeWindow[] = []
 class FakeWindow {
   static getAllWindows = () => windows.filter((win) => !win.destroyed)
@@ -57,7 +58,10 @@ mock.module("electron", () => ({
   net: {},
   nativeImage: {},
   nativeTheme: { shouldUseDarkColors: false },
-  protocol: { registerSchemesAsPrivileged() {}, isProtocolHandled: () => true },
+  protocol: {
+    registerSchemesAsPrivileged: (list: typeof schemes) => schemes.push(...list),
+    isProtocolHandled: () => true,
+  },
 }))
 mock.module("electron-window-state", () => ({ default: () => ({ x: 0, y: 0, width: 1, height: 1, manage() {} }) }))
 mock.module("./logging", () => ({ exportDebugLogs() {}, write() {} }))
@@ -113,4 +117,11 @@ test("a webContents that is not a main window gets no renderer permission", asyn
   expect(await microphone(main)).toBe(true)
   expect(await microphone(other)).toBe(false)
   expect(allowed(other, "notifications")).toBe(false)
+})
+
+test("registers the app's scheme, and the artifact picture's own without a secure context", () => {
+  expect(schemes).toEqual([
+    { scheme: "oc", privileges: { secure: true, standard: true, supportFetchAPI: true } },
+    { scheme: "vector-artifact", privileges: { standard: true, corsEnabled: true } },
+  ])
 })
