@@ -75,6 +75,46 @@ test("flag on: ⌘B toggles expanded and hidden, and the choice persists", async
   await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
 })
 
+test("flag on: a closed dialog gives the keyboard back to what opened it, or to the message box", async ({ page }) => {
+  await open(page, { on: true })
+  // The folder dialog's search: the engine answers a list, here an empty one.
+  await page.route(/\/find\/file(?:\?|$)/, (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: [] }),
+  )
+  const composer = page.locator('[data-component="prompt-input"]')
+  await composer.click()
+  await page.keyboard.type("/share")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(composer).toBeFocused()
+
+  // What opened this one is gone before it closes.
+  const opener = page.locator('[aria-label^="New session on "]').first()
+  await opener.focus()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Open a folder…" }).press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await opener.evaluate((element) => element.remove())
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(composer).toBeFocused()
+})
+
+test("flag on: a closed dialog gives the keyboard back on a place too", async ({ page }) => {
+  await open(page, { on: true })
+  await page.goto("/place/settings/providers")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const more = page.getByRole("button", { name: "Show more providers" })
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(more).toBeFocused()
+})
+
 test("flag off: the old frame is unchanged", async ({ page }) => {
   await open(page, { on: false })
   await expect(page.locator("[data-vector-shell]")).toHaveCount(1)
