@@ -142,6 +142,12 @@ final class EventTapMonitor {
         self.backend = backend ?? .system; self.ownPID = ownPID; self.tag = tag
     }
 
+    /// What this helper is built to do, never whether the tap works now: desktop main keeps its first hello, which
+    /// can come before Accessibility is granted. The live `input_detection` event stays the proof before each step.
+    func features() -> [String: Bool] {
+        ["userInput.detect": true, "stop.esc": true, "stop.chord": true]
+    }
+
     func start() {
         lock.lock()
         guard !closed, !started else { lock.unlock(); return }

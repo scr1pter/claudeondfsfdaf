@@ -15,13 +15,14 @@ import { useLayout, type LocalProject } from "@/context/layout"
 import { useNotification } from "@/context/notification"
 import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
-import { isLoopbackServerUrl, serverName, useServer } from "@/context/server"
+import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { useLiveItems } from "../../data/live-items"
+import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { useShellPinned, useShellTree } from "../../frame/stores"
 import { createHold } from "./hold"
@@ -107,6 +108,10 @@ export function useTree(options: { archived?: boolean } = {}) {
   const live = useLiveItems()
   const [state, setState] = useShellTree()
   const view = (): ViewOptions => ({ ...defaultView(), ...state.view })
+  // The marks of the server whose rows these are. useNotification() follows the server in the address, which may be
+  // another one, or one outside the server list.
+  const marks = () =>
+    notification.ensureServerState(server.current ? ServerConnection.key(server.current) : server.key).session
   // A state saved before hosts could collapse has no list.
   const collapsed = () => state.collapsed ?? []
 
@@ -130,7 +135,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     const sync = serverSync()
     const ask = sync.session.data.permission[session.id]?.find((item) => !permission.autoResponds(item, directory))
     const question = sync.session.data.question[session.id]?.[0]
-    const unseen = notification.session.unseen(session.id)
+    const unseen = marks().unseen(session.id)
     const failure = unseen.find((item) => item.type === "error")
     return {
       id: session.id,
@@ -155,6 +160,7 @@ export function useTree(options: { archived?: boolean } = {}) {
         : undefined,
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
+      mark: liveMark(session.id),
       href: legacySessionHref(session.directory, session.id),
       directory: session.directory,
     }
@@ -608,16 +614,16 @@ export function useTree(options: { archived?: boolean } = {}) {
     isPinned: (id: string) => pinnedIDs().includes(id),
     /** Takes the pin away under every name the server has, so the row leaves Pinned whichever route pinned it. */
     unpin: (id: string) => pinServers().forEach((name) => pinned.unpin(name, id)),
-    isUnread: (id: string) => notification.session.unseenCount(id) > 0 || state.unread.includes(id),
+    isUnread: (id: string) => marks().unseenCount(id) > 0 || state.unread.includes(id),
     markUnread: (id: string) => setState("unread", (list) => (list.includes(id) ? list : [...list, id])),
     markRead: (id: string) => {
-      if (notification.session.unseenCount(id) > 0) notification.session.markViewed(id)
+      if (marks().unseenCount(id) > 0) marks().markViewed(id)
       setState("unread", (list) => list.filter((item) => item !== id))
     },
     markAllRead: () => {
       everySession()
-        .filter((item) => notification.session.unseenCount(item.id) > 0)
-        .forEach((item) => notification.session.markViewed(item.id))
+        .filter((item) => marks().unseenCount(item.id) > 0)
+        .forEach((item) => marks().markViewed(item.id))
       setState("unread", [])
     },
   }

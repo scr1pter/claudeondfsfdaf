@@ -43,6 +43,7 @@ import { ComputerScale } from "@/computer/scale"
 import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
+import { Hands } from "@vectordevai/schema/hands"
 import { assertExternalDirectoryEffect, readPatterns } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
@@ -150,6 +151,37 @@ globalThis.AI_SDK_LOG_WARNINGS = false
 const decodeMessageInfo = Schema.decodeUnknownExit(SessionV1.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(SessionV1.Part)
 const isComputerMention = Schema.is(Computer.MentionMarker)
+
+// Sent only with a message that carries the Hands marker while the tool is offered. Without it a model reads the
+// general preference for other tools and may answer with a shell command. It grants nothing.
+const COMPUTER_REQUESTED = `<computer_policy>
+The user asked for this to be done on their computer with ${Hands.NAME}: do it with the computer tool, even where another tool could. Start by looking at the screen. This is not permission: every app, risky action and question asks as before, and a denial stands.
+</computer_policy>`
+
+// Added to the request beside the message that carries the Hands marker, never stored: it stays where it is on later
+// turns, so the history already sent does not change, and a request without the tool (a fork's) never carries it.
+function askedForComputer(message: SessionV1.WithParts): SessionV1.WithParts {
+  if (
+    message.info.role !== "user" ||
+    !message.parts.some((part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]))
+  )
+    return message
+  return {
+    ...message,
+    parts: [
+      ...message.parts,
+      {
+        // Derived from the message's own id, so the same history is the same bytes each time.
+        id: PartID.make(`prt_computer_${message.info.id}`),
+        messageID: message.info.id,
+        sessionID: message.info.sessionID,
+        type: "text",
+        synthetic: true,
+        text: COMPUTER_REQUESTED,
+      },
+    ],
+  }
+}
 const MAX_MCP_RESOURCE_BLOB_BYTES = 10 * 1024 * 1024
 // Sessions whose instruction files are kept between requests; an evicted session reads its files again.
 const MAX_INSTRUCTION_SNAPSHOTS = 256
@@ -158,6 +190,10 @@ const VECTORSCOPE = "vectorscope."
 // VS-34 (holdback "secrets"): a review session whose stored rules are holdback's, read as session/tools.ts reads them.
 const holdsReviewBack = (session: { readonly internal?: string; readonly permission?: readonly PermissionV1.Rule[] }) =>
   session.internal?.startsWith(VECTORSCOPE) === true && holdsBack(session.permission)
+
+const CHECK_IN_BROWSER =
+  "The user turned on checking changes in the browser. After you edit files that a web page is built from, and before you say the work is done, open the page on the repository's local development server with the browser tool, read the page and its console for errors, and fix what your change caused. If you cannot start or reach a server, or may not open the site, say that the change was not checked in the browser."
+
 // Agents whose output leaves the machine or reaches the web: research workers and the research judge.
 const OUTWARD_AGENTS = new Set(["researcher", "research-judge"])
 
@@ -3470,7 +3506,9 @@ const layer = Layer.effect(
             LLMRequestPrep.resolveTools({ tools, agent: stepAgent, permission: rules, user: lastUser }),
           )
           const history = ComputerScreens.replay(
-            stepAgent.name === "quick" ? msgs.filter((message) => message.info.id >= opened) : msgs,
+            (stepAgent.name === "quick" ? msgs.filter((message) => message.info.id >= opened) : msgs).map((message) =>
+              offered.includes("computer") ? askedForComputer(message) : message,
+            ),
             model,
             { helper: session.parentID !== undefined || session.internal !== undefined },
           )
@@ -3551,13 +3589,24 @@ const layer = Layer.effect(
               : []),
             ...sessionSystem(env.session, instructions, mcpInstructions, skills, lastUser.executionMode),
           ]
-          const format = lastUser.format ?? { type: "text" as const }
+          // Settings › Browser › Checks. Off, nothing is added. The browser tool keeps its own permissions, so
+          // "Vector can use the browser" (which takes the tool away) and the site list still hold.
           if (
-            !offered.includes("computer") &&
-            lastUserMsg?.parts.some(
-              (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),
-            )
-          ) {
+            !session.parentID &&
+            !session.internal &&
+            stepAgent.name !== "quick" &&
+            // Only an agent that can change a page has anything to check: not planning, and not research.
+            stepAgent.name !== "plan" &&
+            offered.includes("browser") &&
+            ["edit", "write", "apply_patch"].some((tool) => offered.includes(tool)) &&
+            (yield* config.get()).experimental?.browser_check
+          )
+            system.push(CHECK_IN_BROWSER)
+          const format = lastUser.format ?? { type: "text" as const }
+          const computerRequested = lastUserMsg?.parts.some(
+            (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),
+          )
+          if (computerRequested && !offered.includes("computer")) {
             const reason = computerReason ?? (yield* computer.unavailable()) ?? "disabled"
             system.push(`Explain in one sentence: ${ComputerAvailability.message(reason)}`)
           }
@@ -3640,9 +3689,7 @@ const layer = Layer.effect(
             permission: warm?.permission ?? rules,
             sessionID,
             parentSessionID: session.parentID,
-            computerRequested: lastUserMsg?.parts.some(
-              (part) => part.type === "text" && isComputerMention(part.metadata?.[Computer.MENTION_KEY]),
-            ),
+            computerRequested,
             stableSystem: warm ? warm.stableSystem : env.stable,
             system: warm?.system ?? system,
             messages: [

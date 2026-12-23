@@ -1,16 +1,8 @@
 // A host's "+" (FRAME 3.7, 3.10; More 326-332): New session on the host, Open a folder, Clone from GitHub. Opening a
-// folder and cloning run the way Home's do (components/directory-picker.tsx, components/dialog-clone-github.tsx).
-import {
-  VxsMenu,
-  VxsMenuContent,
-  VxsMenuItem,
-  VxsMenuTrigger,
-} from "@vectordevai/ui/signature/recipes/menu"
+// folder is the bridge's (NewLayout); cloning runs the way Home's does (components/dialog-clone-github.tsx).
+import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { useCloneFromGithub } from "@/components/dialog-clone-github"
-import { useDirectoryPicker } from "@/components/directory-picker"
-import { useGlobal } from "@/context/global"
-import { ServerConnection, useServer } from "@/context/server"
-import { useTabs } from "@/context/tabs"
+import { useServer } from "@/context/server"
 import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
 import { shortcut } from "../keys"
@@ -18,10 +10,7 @@ import { PlusGlyph } from "../tree/glyphs"
 
 export function HostAddMenu(props: { host: string; anchor: () => HTMLElement | undefined }) {
   const ctx = useFrameContext()
-  const global = useGlobal()
   const server = useServer()
-  const tabs = useTabs()
-  const pickDirectory = useDirectoryPicker()
   const clone = useCloneFromGithub()
   const label = () => ctx.t("vxs.tree.host.add", { host: props.host })
 
@@ -44,26 +33,7 @@ export function HostAddMenu(props: { host: string; anchor: () => HTMLElement | u
         <VxsMenuItem shortcut={shortcut(ctx, "⌘N", "Ctrl+N")} onSelect={() => ctx.bridge.open.newSession()}>
           {label()}
         </VxsMenuItem>
-        <VxsMenuItem
-          aria-haspopup="dialog"
-          onSelect={() => {
-            const conn = server.current
-            if (!conn) return
-            pickDirectory({
-              server: conn,
-              title: ctx.t("vxs.tree.add.open"),
-              multiple: true,
-              onSelect: (result) => {
-                const directories = [result].flat().filter((item): item is string => typeof item === "string")
-                if (!directories[0]) return
-                const projects = global.ensureServerCtx(conn).projects
-                directories.forEach((directory) => projects.open(directory))
-                projects.touch(directories[0])
-                tabs.newDraft({ server: ServerConnection.key(conn), directory: directories[0] })
-              },
-            })
-          }}
-        >
+        <VxsMenuItem aria-haspopup="dialog" onSelect={() => ctx.bridge.open.folder()}>
           {ctx.t("vxs.tree.add.open")}
         </VxsMenuItem>
         <VxsMenuItem

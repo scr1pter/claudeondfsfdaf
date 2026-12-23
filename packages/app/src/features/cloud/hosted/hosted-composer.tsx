@@ -4,6 +4,9 @@ import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { usePlatform, type HostedPlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
+import { useSignature } from "@/signature/flag"
 import { onCodiumChange } from "@/vector-account"
 import { showToast } from "@/utils/toast"
 import {
@@ -53,7 +56,10 @@ import {
   type HostedSession,
   type HostedStatus,
 } from "./hosted-model"
+import { linkHostedRun, loadHostedLinks, runFor } from "./hosted-link"
+import { settled, type HostedFailure } from "./hosted-pane-model"
 import { cleanCriteria, cleanTitle, LIMITS, type HostedRequest, type HostedSize } from "./hosted-requests"
+import { SignatureHostedBar } from "./signature-hosted-bar"
 import "./hosted.css"
 
 // The cloud computer in the desktop's composer (WP A56): the "Run on my cloud computer" button and its dialog with the
@@ -70,6 +76,7 @@ import "./hosted.css"
 type Answer = Awaited<ReturnType<HostedPlatform["request"]>>
 type Result = { ok: true } | { ok: false; status?: number; code?: string; message: string }
 const UNREACHABLE: Answer = { ok: false, message: "Vector could not reach the cloud computer. Try again shortly." }
+const UNREADABLE = { ok: false, message: "Vector could not read the cloud computer's answer. Try again shortly." } as const
 // One reader for every composer in this window (the status route allows 600 reads an hour per account): every 15
 // seconds while a session is live, every 60 seconds otherwise, every 10 minutes while the only reason to read is an
 // ended plan's kept disks (H1c), and not while the window is hidden.
@@ -83,19 +90,30 @@ const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 
 const [sharedStatus, setSharedStatus] = createSignal<HostedStatus>()
+// Why the last status read failed, until one succeeds. The bar keeps the status it has; the pane says it.
+const [sharedFailure, setSharedFailure] = createSignal<HostedFailure>()
+// This app can show the computer's screen beside the chat (the desktop's `hosted.pane`).
+const [panes, setPanes] = createSignal(false)
 const readers = new Map<() => Promise<Answer>, "computer" | "kept">()
 // The kept disks' offer hidden with "Not now", until the deletion date it was hidden for changes or the app restarts.
 const [keptHidden, setKeptHidden] = createSignal<number>()
 let polling: ReturnType<typeof setTimeout> | undefined
 let reading: Promise<void> | undefined
+// Counts the sessions an action's own answer put in the shared status: a read that began before says what was.
+let answered = 0
 
 /** Reads the status once with any composer's reader; concurrent asks share one request. */
 function readShared() {
   const read = readers.keys().next().value
   if (!read) return Promise.resolve()
+  const began = answered
   reading ??= read()
     .then((answer) => {
-      if (answer.ok) setSharedStatus(decodeHostedStatus(answer.body))
+      if (began !== answered) return
+      if (!answer.ok) return void setSharedFailure(answer)
+      const status = decodeHostedStatus(answer.body)
+      setSharedStatus(status)
+      setSharedFailure(status ? undefined : UNREADABLE)
     })
     .finally(() => (reading = undefined))
   return reading
@@ -116,10 +134,33 @@ function schedule() {
   )
 }
 
+/** Puts the session an action answered with in the shared status, ahead of the next read. */
+function putSession(session: HostedSession) {
+  answered++
+  setSharedStatus((now) => {
+    if (!now) return now
+    if (!now.sessions.some((item) => item.id === session.id)) return { ...now, sessions: [session, ...now.sessions] }
+    return { ...now, sessions: now.sessions.map((item) => (item.id === session.id ? session : item)) }
+  })
+}
+
+/**
+ * The chat's newest linked run while it is live and this app can show its screen beside the chat. None while signed out
+ * or with Vector Local on: the pane is closed to it then.
+ */
+export function hostedRunFor(server: string | undefined, session: string | undefined) {
+  const run = panes() && !settled(sharedFailure()) ? runFor(server, session) : undefined
+  return run ? sharedStatus()?.sessions.find((item) => item.id === run && isLive(item)) : undefined
+}
+
 /** The cloud computer for one composer: whether it shows, the window's shared status, and requests. */
 export function useHostedComputer(sessionID: () => string | undefined) {
   const platform = usePlatform()
   const sdk = useSDK()
+  const serverSDK = useServerSDK()
+  const signature = useSignature()
+  if (platform.hosted) loadHostedLinks()
+  if (platform.hosted?.pane) setPanes(true)
   const [plan, { refetch: refetchPlan }] = createResource(
     () => Boolean(platform.hosted && platform.vectorAccount?.codium),
     () => platform.vectorAccount?.codium?.().catch(() => undefined),
@@ -140,6 +181,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     readers.delete(reader)
     if (readers.size === 0) {
       setSharedStatus(undefined)
+      setSharedFailure(undefined)
       schedule()
     }
   }
@@ -155,6 +197,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   onCleanup(leave)
 
   const status = () => (visible() ? sharedStatus() : undefined)
+  const server = () => ServerConnection.key(serverSDK().server)
   // Called after an action: a read already in flight may have begun before the action and answer the status from
   // before it, so it is waited for and the status read again.
   const refresh = async () => {
@@ -191,11 +234,24 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   return {
     platform,
     shown,
+    /** The plan was read, so `shown` is an answer and not only "not yet". */
+    settled: () => plan.state === "ready" || plan.state === "errored",
     candidate,
     overnight,
     status,
+    /** Why the status could not be read, while that lasts. */
+    failure: () => (visible() ? sharedFailure() : undefined),
     live,
     kept,
+    /** This chat's newest run started here, live or not. */
+    run: () => runFor(server(), sessionID()),
+    /** Remembers which chat started a run (the service does not know the chat). */
+    link: (run: HostedSession, session: string | undefined) => {
+      if (!session) return
+      linkHostedRun({ run: run.id, server: server(), session, startedAt: Date.now() })
+      // The pane can open at once, before the next status read names the run.
+      if (signature()) putSession(run)
+    },
     refresh,
     request,
     sessionID,
@@ -209,74 +265,122 @@ export type HostedComputer = ReturnType<typeof useHostedComputer>
 
 // ── The bar above the composer ─────────────────────────────────────────────────────────────────────────────────────
 
+type Shown = (session: HostedSession, mode: "view" | "control") => Promise<Result>
+export type HostedNotice = {
+  id: string
+  about: "watch" | "takeover" | "release" | "stop" | "files" | "download"
+  text: string
+  detail?: string
+  error?: boolean
+}
+
 /**
- * One purple-edged line per live session: who has the computer, why it needs the person, and what they can do; and,
- * while an ended plan's disks are kept (H1c), a quiet line offering their files.
+ * What the person can do with a run, and what came of it, for today's bar, the Signature bar and the pane beside the
+ * chat. `show` is where the screen opens: the live view's own window unless the caller has a place for it.
  */
-export function HostedBar(props: { computer: HostedComputer }) {
-  const dialog = useDialog()
+export function useHostedActions(computer: HostedComputer, show?: Shown) {
   const [busy, setBusy] = createSignal<string>()
   const [confirming, setConfirming] = createSignal<string>()
-  const [notice, setNotice] = createSignal<{ id: string; text: string; error?: boolean }>()
-  const hosted = () => props.computer.platform.hosted
+  const [notice, setNotice] = createSignal<HostedNotice>()
+  const hosted = () => computer.platform.hosted
+  const open: Shown = (session, mode) => (show ? show(session, mode) : hosted()!.liveView({ id: session.id, mode }))
 
-  const act = async (key: string, label: string, run: () => Promise<Result>) => {
+  const act = async (about: HostedNotice["about"], key: string, label: string, run: () => Promise<Result>) => {
     if (busy()) return
     setBusy(key)
     setNotice(undefined)
     try {
       const answer: Result = await run().catch(() => UNREACHABLE)
-      if (!answer.ok) setNotice({ id: key, text: hostedErrorText(answer), error: true })
-      else if (label) setNotice({ id: key, text: label })
-      await props.computer.refresh()
+      if (!answer.ok) setNotice({ id: key, about, text: hostedErrorText(answer), error: true })
+      else if (label) setNotice({ id: key, about, text: label })
+      await computer.refresh()
     } finally {
       setBusy(undefined)
       setConfirming(undefined)
     }
   }
 
-  const watch = (session: HostedSession, mode: "view" | "control") =>
-    act(session.id, "", () => hosted()!.liveView({ id: session.id, mode }))
-  const takeover = (session: HostedSession) =>
-    act(session.id, "You have control. Vector waits until you give it back.", async () => {
-      const answer = await props.computer.request({ kind: "takeover", id: session.id })
-      if (!answer.ok) return answer
-      // Control links are issued only during a take-over, so the window opens once the server agreed.
-      return hosted()!.liveView({ id: session.id, mode: "control" })
-    })
-  const release = (session: HostedSession) =>
-    act(session.id, "Vector has the computer again.", () => props.computer.request({ kind: "release", id: session.id }))
-  const stop = (session: HostedSession) =>
-    act(session.id, "Vector is saving the computer's disk and stopping it.", () =>
-      props.computer.request({ kind: "stop", id: session.id }),
-    )
-  // The link's own end: 24 hours at most, and never past the disks' deletion date (H1a).
-  const files = (id: string, key = id) =>
-    act(key, "", async () => {
-      const answer = await hosted()!.files({ id })
-      if (answer.ok)
-        setNotice({
-          id: key,
-          text:
-            answer.ready === false
-              ? "The computer is packing the files. Ask again in a minute."
-              : ["The download opened in your browser.", linkLine(answer.expiresAt, when)].filter(Boolean).join(" "),
-        })
-      return answer.ok ? ({ ok: true } as const) : answer
-    })
-  // A download-only start (H1c), sent only once the person confirmed it; a refusal shows vectordev.ai's own words.
-  const startDownload = (computer: number) =>
-    act(KEPT, DOWNLOAD_STARTED, async () => {
-      const answer = await props.computer.request({ kind: "download-start", computer })
-      if (!answer.ok) return answer
-      return decodeSessionAnswer(answer.body)
-        ? ({ ok: true } as const)
-        : { ok: false, message: "Vector could not read the cloud computer's answer. Try again shortly." }
-    })
-  const kept = () => {
-    const view = props.computer.kept()
-    return view && keptHidden() !== view.until ? view : undefined
+  return {
+    busy,
+    confirming,
+    setConfirming,
+    notice,
+    watch: (session: HostedSession, mode: "view" | "control") =>
+      act("watch", session.id, "", () => open(session, mode)),
+    takeover: (session: HostedSession) =>
+      act("takeover", session.id, "You have control. Vector waits until you give it back.", async () => {
+        const answer = await computer.request({ kind: "takeover", id: session.id })
+        if (!answer.ok) return answer
+        // The pane shows what the status allows, and a link works once: it must not ask for a watching one first.
+        const taken = show && decodeSessionAnswer(answer.body)
+        if (taken) putSession(taken)
+        // Control links are issued only during a take-over, so the window opens once the server agreed.
+        return open(session, "control")
+      }),
+    release: (session: HostedSession) =>
+      act("release", session.id, "Vector has the computer again.", () =>
+        computer.request({ kind: "release", id: session.id }),
+      ),
+    stop: (session: HostedSession) =>
+      act("stop", session.id, "Vector is saving the computer's disk and stopping it.", () =>
+        computer.request({ kind: "stop", id: session.id }),
+      ),
+    // The link's own end: 24 hours at most, and never past the disks' deletion date (H1a).
+    files: (id: string, key = id) =>
+      act("files", key, "", async () => {
+        const answer = await hosted()!.files({ id })
+        if (!answer.ok) return answer
+        setNotice(
+          answer.ready === false
+            ? { id: key, about: "files", text: "The computer is packing the files. Ask again in a minute." }
+            : {
+                id: key,
+                about: "files",
+                text: "The download opened in your browser.",
+                detail: linkLine(answer.expiresAt, when),
+              },
+        )
+        return { ok: true }
+      }),
+    // A download-only start (H1c), sent only once the person confirmed it; a refusal shows vectordev.ai's own words.
+    startDownload: (computerNumber: number) =>
+      act("download", KEPT, DOWNLOAD_STARTED, async () => {
+        const answer = await computer.request({ kind: "download-start", computer: computerNumber })
+        if (!answer.ok) return answer
+        return decodeSessionAnswer(answer.body) ? { ok: true } : UNREADABLE
+      }),
   }
+}
+
+export type HostedActions = ReturnType<typeof useHostedActions>
+
+export const noticeText = (notice: HostedNotice) => [notice.text, notice.detail].filter(Boolean).join(" ")
+
+/** The kept disks' offer (H1c) for the bar, until "Not now" hides it. */
+export const keptOffer = (computer: HostedComputer) => {
+  const view = computer.kept()
+  return view && keptHidden() !== view.until ? view : undefined
+}
+export const hideKeptOffer = (until: number) => setKeptHidden(until)
+
+/**
+ * One purple-edged line per live session: who has the computer, why it needs the person, and what they can do; and,
+ * while an ended plan's disks are kept (H1c), a quiet line offering their files.
+ */
+export function HostedBar(props: { computer: HostedComputer }) {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<ClassicHostedBar computer={props.computer} />}>
+      <SignatureHostedBar computer={props.computer} />
+    </Show>
+  )
+}
+
+function ClassicHostedBar(props: { computer: HostedComputer }) {
+  const dialog = useDialog()
+  const { busy, confirming, setConfirming, notice, watch, takeover, release, stop, files, startDownload } =
+    useHostedActions(props.computer)
+  const kept = () => keptOffer(props.computer)
 
   return (
     <Show when={props.computer.live().length > 0 || kept()}>
@@ -301,7 +405,7 @@ export function HostedBar(props: { computer: HostedComputer }) {
                   <Show when={notice()?.id === session.id ? notice() : undefined}>
                     {(shown) => (
                       <span classList={{ "hosted-bar-meta": !shown().error, "hosted-bar-error": Boolean(shown().error) }}>
-                        {shown().text}
+                        {noticeText(shown())}
                       </span>
                     )}
                   </Show>
@@ -378,7 +482,7 @@ export function HostedBar(props: { computer: HostedComputer }) {
                       <span
                         classList={{ "hosted-bar-meta": !shown().error, "hosted-bar-error": Boolean(shown().error) }}
                       >
-                        {shown().text}
+                        {noticeText(shown())}
                       </span>
                     )}
                   </Show>
@@ -429,7 +533,7 @@ export function HostedBar(props: { computer: HostedComputer }) {
                   <Show
                     when={confirmingStart()}
                     fallback={
-                      <ButtonV2 variant="ghost" onClick={() => setKeptHidden(view().until)}>
+                      <ButtonV2 variant="ghost" onClick={() => hideKeptOffer(view().until)}>
                         Not now
                       </ButtonV2>
                     }
@@ -462,8 +566,7 @@ export function HostedBar(props: { computer: HostedComputer }) {
 // ── "Run on my cloud computer" ─────────────────────────────────────────────────────────────────────────────────────
 
 /** The composer's button: shown only when the cloud computer is listed and in the plan. */
-export function HostedRunButton(props: { computer: HostedComputer; prompt: () => string; class?: string }) {
-  const dialog = useDialog()
+export function HostedRunButton(props: { computer: HostedComputer; onRun(): void; class?: string }) {
   return (
     <Show when={props.computer.shown()}>
       <button
@@ -472,9 +575,7 @@ export function HostedRunButton(props: { computer: HostedComputer; prompt: () =>
         class={`hosted-run-button ${props.class ?? ""}`}
         title={COMPOSER_ACTION}
         aria-label={COMPOSER_ACTION}
-        onClick={() =>
-          dialog.show(() => <DialogRunOnCloudComputer computer={props.computer} prompt={props.prompt()} />)
-        }
+        onClick={() => props.onRun()}
       >
         <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
           <path
@@ -494,7 +595,14 @@ export function HostedRunButton(props: { computer: HostedComputer; prompt: () =>
 type Mode = "now" | "morning"
 
 /** The start dialog: the job, its size and length, the pre-start ceiling, then Start (or queue it for the morning). */
-export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prompt: string }) {
+export function DialogRunOnCloudComputer(props: {
+  computer: HostedComputer
+  prompt: string
+  /** Asked at Start: true, once the person has been told, when nothing may be sent. */
+  shut?: () => boolean
+  /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
+  onStarted?: (cut: boolean) => void
+}) {
   const dialog = useDialog()
   const status = () => props.computer.status()
   const plan = () => status()?.plan
@@ -532,7 +640,9 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
     setProblem(undefined)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
+    if (props.shut?.()) return
     setBusy(true)
+    const chat = props.computer.sessionID()
     try {
       if (mode() === "now") {
         const answer = await props.computer.request({
@@ -543,7 +653,9 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
           ...(title() ? { title: title() } : {}),
         })
         if (!answer.ok) return setProblem(hostedErrorText(answer))
-        if (!decodeSessionAnswer(answer.body)) return setProblem("Vector could not read the cloud computer's answer.")
+        const run = decodeSessionAnswer(answer.body)
+        if (!run) return setProblem("Vector could not read the cloud computer's answer.")
+        props.computer.link(run, chat)
         showToast({ title: "Vector is starting its cloud computer", description: "Watch it or take over from the bar above the composer." })
       } else {
         const list = cleanCriteria(criteria())
@@ -574,6 +686,7 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
           }
         } else showToast({ variant: "error", title: "Job queued; check Jobs", description: "Vector could not read its job ID. Open Cloud computer → Jobs to reconnect its report." })
       }
+      props.onStarted?.(props.prompt.length > (mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt))
       await props.computer.refresh()
       dialog.close()
     } finally {

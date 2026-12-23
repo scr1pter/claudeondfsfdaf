@@ -3,8 +3,8 @@
 // The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
 import { For, Match, Show, Switch } from "solid-js"
 import { sidebarFacts } from "../data/sidebar-facts"
+import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
-import { places } from "../registry/load.glob"
 import { accountWords, useAccountRow } from "./footer/account"
 import { DiamondGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "./glyphs"
 import { shortcut } from "./keys"
@@ -15,8 +15,7 @@ import { useTree } from "./tree/use-tree"
 export function SidebarRail() {
   const ctx = useFrameContext()
   const tree = useTree({ archived: false })
-  const account = useAccountRow()
-  const openPlace = (id: string, fallback: () => void) => (places.get(id) ? ctx.openPlace(id) : fallback())
+  const account = useAccountRow().row
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {
     const row = account()
@@ -57,12 +56,12 @@ export function SidebarRail() {
           data-rail="search"
           aria-label={ctx.t("vxs.sidebar.verb.search")}
           title={`${ctx.t("vxs.sidebar.verb.search")}  ${shortcut(ctx, "⌘K", "Ctrl+K")}`}
-          onClick={() => openPlace("search", ctx.bridge.open.find)}
+          onClick={() => openDoor("search", {}, ctx.bridge.open.find)}
         >
           <SearchGlyph />
         </button>
         <Show when={tree.live.show()}>
-          <RailLive tree={tree} onReview={() => openPlace("vectorscope", ctx.bridge.open.vectorscope)} />
+          <RailLive tree={tree} onReview={() => ctx.bridge.open.vectorscope()} />
         </Show>
         <button
           type="button"
@@ -73,7 +72,7 @@ export function SidebarRail() {
             pulls() ? ctx.t("vxs.tree.rail.vectorscope", { count: pulls() }) : ctx.t("vxs.sidebar.verb.vectorscope")
           }
           title={ctx.t("vxs.sidebar.verb.vectorscope")}
-          onClick={() => openPlace("vectorscope", ctx.bridge.open.vectorscope)}
+          onClick={() => ctx.bridge.open.vectorscope()}
         >
           <VectorscopeGlyph />
         </button>

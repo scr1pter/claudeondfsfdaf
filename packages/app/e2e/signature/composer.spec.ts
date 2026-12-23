@@ -13,6 +13,7 @@ import { expect, test, type Page } from "@playwright/test"
 import composer from "../tools/signature-scenarios/composer"
 import scenario from "../tools/signature-scenarios/header"
 import { installScenario, NOW, type Scenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
+import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: ScenarioOptions = {}, setup: Scenario = scenario(options)) {
@@ -198,7 +199,7 @@ test("flag on: the / list opens above the stack, follows the arrow keys and Esca
   await expect(rows.first()).toHaveAttribute("aria-selected", "true")
   // The editor keeps the focus the whole time.
   await expect(editor).toBeFocused()
-  // As wide as the column and 8 px above everything in it, the work line included.
+  // As wide as the column and above everything in it, the work line included: 7 px, as the Commands board draws it.
   const place = await list.evaluate((el) => {
     const column = el.closest('[data-component="session-composer-region"]')!.getBoundingClientRect()
     const work = document.querySelector('[data-vxs-composer="work"]')!.getBoundingClientRect()
@@ -210,7 +211,7 @@ test("flag on: the / list opens above the stack, follows the arrow keys and Esca
       row: el.querySelector('[role="option"]')!.getBoundingClientRect().height,
     }
   })
-  expect(place).toEqual({ left: 0, width: 0, gap: 8, row: 28 })
+  expect(place).toEqual({ left: 0, width: 0, gap: 7, row: 28 })
   await page.keyboard.press("Escape")
   await expect(list).toHaveCount(0)
   await expect(editor).toHaveAttribute("aria-expanded", "false")
@@ -298,6 +299,17 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   answered = true
   await expect(dock).toHaveCount(0)
   await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
+})
+
+test("flag on: a message sent from the code editor while an ask is open waits in the same queue", async ({ page }) => {
+  await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
+  const codespace = await openEditor(page)
+  const editor = codespace.locator('[data-component="prompt-input"]')
+  await editor.fill("While you wait, check the labels too")
+  await editor.press("Enter")
+  await expect(editor).toHaveText("")
+  // The editor covers the page; the queue is under it, in the chat.
+  await expect(page.locator('[data-slot="text"]', { hasText: "While you wait, check the labels too" })).toBeAttached()
 })
 
 test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {

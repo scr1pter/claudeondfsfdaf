@@ -91,8 +91,6 @@ export const tree = {
   "vxs.tree.row.unpin": "Unpin",
   "vxs.tree.row.markUnread": "Mark as unread",
   "vxs.tree.row.markRead": "Mark as read",
-  "vxs.tree.row.move": "Move to Cloud computer…",
-  "vxs.tree.row.moveTitle": "Hands the session to your cloud computer",
   "vxs.tree.row.copy": "Copy session link",
   "vxs.tree.row.archiveItem": "Archive",
   "vxs.tree.row.unarchiveItem": "Unarchive session",

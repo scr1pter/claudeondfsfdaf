@@ -5,6 +5,8 @@ import { registerConnectFindingsCard } from "@/features/connect/findings-card"
 import { registerLearnedChip } from "@/features/memory/learned-chip"
 import { registerWorkflowChip } from "@/features/memory/workflow-chip"
 import { registerResearchReportCard } from "@/features/research/report-card"
+import { registerArtifactRows } from "@/signature/screens/artifacts/from-chat"
+import { registerBrowserRow } from "@/signature/screens/browser/transcript-row"
 
 // The session timeline draws a research report as the app's report card, with its chips and actions.
 registerResearchReportCard()
@@ -13,3 +15,7 @@ registerLearnedChip()
 // Under a reply a learned workflow default shaped, what it changed and why.
 registerWorkflowChip()
 registerConnectFindingsCard()
+// A browser call as what Vector did and where, in the new design only.
+registerBrowserRow()
+// With the Signature shell on, "Open in Artifacts" on the rows that made one. After the others, so it wraps their rows.
+registerArtifactRows()

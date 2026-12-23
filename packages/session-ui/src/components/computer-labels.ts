@@ -187,6 +187,48 @@ export function computerRunTitle(parts: readonly ToolPart[], translate: Translat
     .join(" · ")
 }
 
+/**
+ * The run in one line, for the Signature row: what it is doing (the desktop's word while it holds the run, otherwise
+ * the last step's own label) and, at the right, the actions known to have run. A run that ended also says how long it
+ * took, and one the user stopped says only that.
+ */
+export function computerRunLine(
+  parts: readonly ToolPart[],
+  input: { active: boolean; live?: { text?: string; held: boolean }; t: Translate },
+): { state: "running" | "held" | "stopped" | "done"; text: string; total: string } {
+  const run = computerRun(parts)
+  const state = parts.at(-1)?.state
+  const last = state && computerSteps(state, input.t).at(-1)
+  const status = last && computerStepStatus(last.state, input.t)
+  const text = input.live?.text ?? [last?.label, status].filter(Boolean).join(" · ")
+  const actions = named(input.t)(
+    run.actions === 1 ? "ui.tool.computer.actions.one" : "ui.tool.computer.actions.other",
+    { count: run.actions },
+  )
+  const ms = run.ms === undefined ? "" : duration(run.ms, input.t)
+  if (input.live) return { state: input.live.held ? "held" : "running", text, total: actions }
+  if (last?.state === "stopped") return { state: "stopped", text, total: ms || actions }
+  if (input.active) return { state: "running", text, total: actions }
+  return { state: "done", text, total: [actions, ms].filter(Boolean).join(" · ") }
+}
+
+/** Whether a step of the run was refused because the model cannot see pictures. */
+export function computerNeedsVision(parts: readonly ToolPart[]) {
+  return parts.some((part) => part.state.status !== "pending" && record(part.state.metadata)?.needs === "vision")
+}
+
+/** The run's last two pictures with the number and label of the call each belongs to. */
+export function computerThumbs(parts: readonly ToolPart[], t: Translate) {
+  return parts
+    .flatMap((part, index) => {
+      const shot = computerShot(part)
+      return shot
+        ? [{ part, step: index + 1, label: computerSteps(part.state, t)[0]?.label ?? "", image: shot.image }]
+        : []
+    })
+    .slice(-2)
+}
+
 /** A completed call's screenshot: its latest image attachment, or `removed` when pruning deleted it (E13). */
 export function computerShot(part: ToolPart): { removed: boolean; image?: FilePart } | undefined {
   if (part.state.status !== "completed") return

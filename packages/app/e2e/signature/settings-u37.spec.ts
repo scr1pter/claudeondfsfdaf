@@ -1,0 +1,374 @@
+// Settings › General, Providers, Appearance and Browser (U37): every control by mouse and by keyboard, the setting it
+// writes, and that it is still there after a reload. The engine is a fake; no key is typed and no provider is called.
+// Needs a development server (the board's sample data).
+// Run: bunx playwright test e2e/signature/settings-u37.spec.ts
+import { expect, test, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario from "../tools/signature-scenarios/settings-general"
+import { settingsSample } from "../tools/signature-scenarios/settings"
+import { signatureStorage } from "./flag"
+
+type Json = Record<string, unknown>
+
+/** As the engine saves it: a list merges key by key, anything else is replaced. */
+function merge(target: Json, patch: Json): Json {
+  return Object.fromEntries(
+    Object.entries({ ...target, ...patch }).map(([key, value]) => {
+      const before = target[key]
+      if (!(key in patch) || typeof value !== "object" || !value || Array.isArray(value)) return [key, value]
+      if (typeof before !== "object" || !before) return [key, value]
+      return [key, merge(before as Json, value as Json)]
+    }),
+  )
+}
+
+/** The desktop's own rows (usage counts, the browser's profile), which a browser build draws from the sample only. */
+function withUsageSharing(storage: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(storage).map(([key, value]) => {
+      const sample = JSON.parse(value) as { settings: object }
+      return [
+        key,
+        JSON.stringify({ ...sample, settings: { ...sample.settings, usageSharing: true, desktopBrowser: true } }),
+      ]
+    }),
+  )
+}
+
+async function open(page: Page, settings: string) {
+  const engine = {
+    config: {
+      permission: {
+        browser_external: { "*": "ask", "https://vectordev.ai": "allow", "http://localhost": "allow" },
+        browser_interact: { "*": "ask", "https://vectordev.ai": "allow", "http://localhost": "allow" },
+      },
+    } as Json,
+    patches: [] as Json[],
+    removed: [] as string[],
+  }
+  const setup = scenario({ settings, board: "general" })
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "*",
+    "access-control-allow-headers": "*",
+  }
+  await page.route(/\/global\/config(?:\?|$)/, (route) => {
+    const request = route.request()
+    if (request.method() === "PATCH") {
+      engine.patches.push(request.postDataJSON())
+      engine.config = merge(engine.config, request.postDataJSON())
+    }
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(engine.config) })
+  })
+  await page.route(/\/pty\/shells(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      headers,
+      contentType: "application/json",
+      body: JSON.stringify([{ path: "/bin/zsh", name: "zsh", acceptable: true }]),
+    }),
+  )
+  await page.route(/\/auth\/[^/?]+(?:\?|$)/, (route) => {
+    if (route.request().method() === "DELETE") engine.removed.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: "true" })
+  })
+  // Seeded once: a reload keeps what the page saved.
+  await page.addInitScript(
+    (entries) => {
+      for (const [key, value] of Object.entries(entries))
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, value)
+    },
+    signatureStorage({ storage: { ...setup.storage, ...withUsageSharing(settingsSample("general").storage ?? {}) } }),
+  )
+  const show = async () => {
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page.locator("[data-vxs-sidebar]").waitFor()
+    await page.keyboard.press("F9")
+    await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  }
+  await page.goto(setup.paths.session)
+  await show()
+  return {
+    engine,
+    reload: async () => {
+      await page.goto(setup.paths.session)
+      await show()
+    },
+  }
+}
+
+const toggle = (page: Page, name: string) => page.getByRole("switch", { name })
+const select = (page: Page, name: string) => page.getByRole("button", { name })
+
+/** Picks the next option of a row's menu with the keyboard. */
+async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
+  await select(page, name).focus()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect(select(page, name)).toContainText(shown)
+}
+
+async function mousePick(page: Page, name: string, option: string) {
+  await select(page, name).click()
+  await page.getByRole("menuitemradio", { name: option, exact: true }).click()
+  await expect(select(page, name)).toContainText(option)
+}
+
+test("General: every control changes its setting and survives a reload", async ({ page }) => {
+  const app = await open(page, "general")
+  await mousePick(page, "Follow-up behavior", "Queue")
+  await mousePick(page, "Stop button", "Stop the main turn and its helpers")
+  await mousePick(page, "Terminal Shell", "zsh")
+  await expect.poll(() => app.engine.patches.at(-1)).toEqual({ shell: "zsh" })
+  for (const name of ["Share crash diagnostics", "Automatic model routing", "LLM-as-a-judge"]) {
+    await expect(toggle(page, name)).not.toBeChecked()
+    await toggle(page, name).locator("xpath=..").click()
+    await expect(toggle(page, name)).toBeChecked()
+  }
+  await mousePick(page, "Tasks the judge checks", "Every task that changes files")
+  await expect(toggle(page, "Share usage counts")).toBeChecked()
+  await toggle(page, "Share usage counts").focus()
+  await page.keyboard.press("Space")
+  await expect(toggle(page, "Share usage counts")).not.toBeChecked()
+
+  await app.reload()
+  await expect(select(page, "Follow-up behavior")).toContainText("Queue")
+  await expect(select(page, "Stop button")).toContainText("Stop the main turn and its helpers")
+  await expect(select(page, "Terminal Shell")).toContainText("zsh")
+  await expect(select(page, "Tasks the judge checks")).toContainText("Every task that changes files")
+  for (const name of ["Share crash diagnostics", "Automatic model routing", "LLM-as-a-judge"])
+    await expect(toggle(page, name)).toBeChecked()
+
+  await keyboardPick(page, "Follow-up behavior", /^Steer/, "Steer")
+  await keyboardPick(page, "Stop button", "Stop the main turn")
+  await keyboardPick(page, "Tasks the judge checks", "Large tasks")
+  await keyboardPick(page, "Terminal Shell", "Auto (Default)")
+  for (const name of ["Share crash diagnostics", "Automatic model routing", "LLM-as-a-judge"]) {
+    await toggle(page, name).focus()
+    await page.keyboard.press("Space")
+    await expect(toggle(page, name)).not.toBeChecked()
+  }
+})
+
+test("General: Restore default settings works by keyboard and by mouse", async ({ page }) => {
+  const app = await open(page, "general")
+  const restore = page.getByRole("button", { name: "Restore default settings" })
+  await mousePick(page, "Follow-up behavior", "Queue")
+  const confirm = page.getByRole("group", { name: "Confirm restore" })
+  await restore.press("Enter")
+  await confirm.getByRole("button", { name: "Cancel" }).press("Enter")
+  await expect(confirm).toHaveCount(0)
+  await expect(select(page, "Follow-up behavior")).toContainText("Queue")
+  await restore.press("Enter")
+  await confirm.getByRole("button", { name: "Restore", exact: true }).press("Enter")
+  await expect(select(page, "Follow-up behavior")).toContainText("Steer")
+  await mousePick(page, "Follow-up behavior", "Queue")
+  await restore.click()
+  await confirm.getByRole("button", { name: "Restore", exact: true }).click()
+  await expect(select(page, "Follow-up behavior")).toContainText("Steer")
+  await app.reload()
+  await expect(select(page, "Follow-up behavior")).toContainText("Steer")
+})
+
+test("Providers: disconnect removes the saved key, and every Connect opens today's dialog", async ({ page }) => {
+  const app = await open(page, "providers")
+  const dialog = page.getByRole("dialog")
+  const custom = page.locator('[data-component="custom-provider-section"]').getByRole("button", { name: "Connect" })
+  const popular = page.locator('[data-section="vxs.settings.providers.popular"]').getByRole("button")
+  await expect(popular).toHaveCount(4)
+  for (const button of [popular.first(), popular.last(), custom]) {
+    await button.click()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  }
+  const disconnect = page.getByRole("button", { name: "Disconnect" })
+  await expect(disconnect).toHaveCount(1)
+  await disconnect.click()
+  await expect.poll(() => app.engine.removed.length).toBe(1)
+  await disconnect.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.engine.removed.length).toBe(2)
+  expect(app.engine.removed.every((path) => path.endsWith("/auth/your-api-key"))).toBe(true)
+  // The fake engine still lists it (as one set up on the computer would be): the row says so.
+  await expect(page.getByText("Removed your saved", { exact: false })).toBeVisible()
+})
+
+test("Appearance: every row changes the window and survive a reload", async ({ page }) => {
+  const app = await open(page, "appearance")
+  const root = page.locator("html")
+  const frame = (name: string) => page.getByRole("button", { name, exact: true })
+  await frame("Inset card").click()
+  await expect(root).toHaveAttribute("data-vxs-window", "inset")
+  await toggle(page, "Translucent sidebar").locator("xpath=..").click()
+  await expect(root).toHaveAttribute("data-vxs-glass", "off")
+
+  await app.reload()
+  await expect(root).toHaveAttribute("data-vxs-window", "inset")
+  await expect(root).toHaveAttribute("data-vxs-glass", "off")
+  await expect(frame("Inset card")).toHaveAttribute("aria-pressed", "true")
+
+  await frame("Inset card").focus()
+  await page.keyboard.press("ArrowLeft")
+  await page.keyboard.press("Enter")
+  await expect(frame("Flush")).toHaveAttribute("aria-pressed", "true")
+  await expect(root).not.toHaveAttribute("data-vxs-window", "inset")
+  await toggle(page, "Translucent sidebar").focus()
+  await page.keyboard.press("Space")
+  await expect(root).not.toHaveAttribute("data-vxs-glass", "off")
+
+  const density = (name: string) => page.getByRole("button", { name, exact: true })
+  await density("Compact").click()
+  await expect(density("Compact")).toHaveAttribute("aria-pressed", "true")
+  await mousePick(page, "When the sidebar is hidden", "Show a slim rail")
+  await app.reload()
+  await expect(density("Compact")).toHaveAttribute("aria-pressed", "true")
+  await expect(select(page, "When the sidebar is hidden")).toContainText("Show a slim rail")
+  await density("Comfortable").focus()
+  await page.keyboard.press("Enter")
+  await expect(density("Comfortable")).toHaveAttribute("aria-pressed", "true")
+  await keyboardPick(page, "When the sidebar is hidden", "Hide completely")
+
+  const tabs = toggle(page, "Show open sessions as tabs")
+  const strip = page.getByRole("navigation", { name: "Open sessions" })
+  await expect(strip).toHaveCount(0)
+  await tabs.press("Space")
+  await expect(strip.getByRole("button", { name: /^Close / })).not.toHaveCount(0)
+  await app.reload()
+  await expect(tabs).toBeChecked()
+  await expect(strip).toBeVisible()
+  await tabs.locator("xpath=..").click()
+  await expect(strip).toHaveCount(0)
+})
+
+test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {
+  const app = await open(page, "browser")
+  const rules = () => app.engine.config.permission as Record<string, Record<string, string> | string>
+  const use = toggle(page, "Vector can use the browser")
+  await use.locator("xpath=..").click()
+  await expect.poll(() => rules().browser).toBe("deny")
+  await expect(select(page, "New sites")).toBeDisabled()
+  await use.focus()
+  await page.keyboard.press("Space")
+  await expect.poll(() => rules().browser).toBe("allow")
+
+  await mousePick(page, "New sites", "Block")
+  await expect.poll(() => rules().browser_external).toMatchObject({ "*": "deny" })
+  await mousePick(page, "Access for vectordev.ai", "Read only")
+  await expect
+    .poll(() => rules().browser_interact)
+    .toMatchObject({ "https://vectordev.ai": "deny", "http://localhost": "allow" })
+  await expect(select(page, "Access for localhost")).toBeDisabled()
+
+  await app.reload()
+  await expect(select(page, "New sites")).toContainText("Block")
+  await expect(select(page, "Access for vectordev.ai")).toContainText("Read only")
+  await keyboardPick(page, "New sites", "Allow")
+  await keyboardPick(page, "Access for vectordev.ai", "Blocked")
+
+  // Remove means "ask again", so it is off while new sites are not asked about.
+  await expect(page.getByRole("button", { name: "Remove vectordev.ai" })).toBeDisabled()
+  await keyboardPick(page, "New sites", /^Ask/, "Ask")
+  await page.getByRole("button", { name: "Remove vectordev.ai" }).click()
+  await expect(select(page, "Access for vectordev.ai")).toHaveCount(0)
+  await page.getByRole("button", { name: "Remove localhost" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("No sites yet.")).toBeVisible()
+  await app.reload()
+  await expect(page.getByText("No sites yet.")).toBeVisible()
+})
+
+/** Clicks a link put into a stand-in transcript, with a stand-in for the desktop's browser, and says where it went. */
+function clickTranscriptLink(page: Page, modifier: boolean, kind = "external-link") {
+  return page.evaluate(
+    ({ ctrlKey, kind }) => {
+      const seen: string[] = []
+      Object.assign(window, {
+        api: { runBrowserAgent: async (input: { command: string; url: string }) => void seen.push(input.url) },
+      })
+      window.open = () => {
+        seen.push("default browser")
+        return null
+      }
+      const turn = document.body.appendChild(document.createElement("div"))
+      turn.dataset.component = "session-turn"
+      const link = turn.appendChild(document.createElement("a"))
+      link.href = "https://docs.example.com/page"
+      link.className = kind
+      // Stops the test browser from leaving the page when nothing else takes the click.
+      link.addEventListener("click", (event) => event.preventDefault())
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey }))
+      turn.remove()
+      return seen
+    },
+    { ctrlKey: modifier, kind },
+  )
+}
+
+test("Browser: the profile rows ask before clearing, and links open where chosen", async ({ page }) => {
+  const app = await open(page, "browser")
+  const remember = toggle(page, "Remember sign-ins between sessions")
+  await expect(remember).toBeChecked()
+  await remember.focus()
+  await page.keyboard.press("Space")
+  await expect(remember).not.toBeChecked()
+  await expect(page.getByText("What is saved now is cleared the next time Vector starts.")).toBeVisible()
+  await remember.locator("xpath=..").click()
+  await expect(remember).toBeChecked()
+
+  const clear = page.getByRole("button", { name: "Clear browsing data…" })
+  const confirm = page.getByRole("group", { name: "Confirm clear browsing data" })
+  await clear.click()
+  await confirm.getByRole("button", { name: "Cancel" }).click()
+  await expect(confirm).toHaveCount(0)
+  await clear.focus()
+  await page.keyboard.press("Enter")
+  await confirm.getByRole("button", { name: "Clear" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(confirm).toHaveCount(0)
+
+  await expect(select(page, "Open external links in")).toContainText("Your default browser")
+  // Left alone, a plain click on a message's link is not taken over; a tool output's link, which nothing else would
+  // open in the desktop app, goes to the default browser.
+  expect(await clickTranscriptLink(page, false)).toEqual([])
+  expect(await clickTranscriptLink(page, false, "web-results-link")).toEqual(["default browser"])
+  // Ctrl picks Vector for one click, so the click is taken. Settings covers the session here and there is no side panel
+  // to show the page in, so it opens elsewhere and never behind the user's back (browser.spec.ts has it with a panel).
+  expect(await clickTranscriptLink(page, true)).toEqual(["default browser"])
+  await mousePick(page, "Open external links in", "Vector")
+  await app.reload()
+  await expect(select(page, "Open external links in")).toContainText("Vector")
+  // Now a plain click is taken too, which was left alone above.
+  expect(await clickTranscriptLink(page, false)).toEqual(["default browser"])
+  await keyboardPick(page, "Open external links in", "Your default browser")
+
+  const check = toggle(page, "Check changes in the browser after each edit")
+  await expect(check).not.toBeChecked()
+  await check.press("Space")
+  await expect.poll(() => app.engine.patches.at(-1)).toEqual({ experimental: { browser_check: true } })
+  await app.reload()
+  await expect(check).toBeChecked()
+  await check.locator("xpath=..").click()
+  await expect.poll(() => app.engine.patches.at(-1)).toEqual({ experimental: { browser_check: false } })
+})
+
+test("Browser: the repository's dev server is listed, and only one Vector started offers Stop", async ({ page }) => {
+  await open(page, "browser")
+  const servers = page.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("localhost:4321 · pnpm dev")
+  await expect(servers).toContainText("Running")
+  // The sample stands in for a server Vector started; after Stop the row is no longer Vector's to stop.
+  const stop = servers.getByRole("button", { name: "Stop vectordev.ai web" })
+  await stop.focus()
+  await page.keyboard.press("Enter")
+  await expect(stop).toHaveCount(0)
+})

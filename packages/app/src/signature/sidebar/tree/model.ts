@@ -2,6 +2,7 @@
 // around them: a row's status, its meta and second line, which rows a project lists and how many it folds away, the
 // project counts, a collapsed host's counts, the pinned list, the child connectors, the other groupings and the rail's
 // attention tiles. What the Live strip draws of these rows is in live.ts.
+import type { LiveMark } from "../../data/live-marks"
 import type { LiveItem } from "../../data/live-order"
 import { parsePinKey } from "../../frame/pinned-store"
 
@@ -24,6 +25,8 @@ export type TreeSession = {
   asks?: string
   /** An error not seen yet; its message is the row's second line. */
   failed?: string
+  /** What another part of the app says about it (data/live-marks.ts). */
+  mark?: LiveMark
   /** Waits for its turn or its scheduled time. */
   queued?: boolean
   unread?: boolean
@@ -51,7 +54,7 @@ export type TreeRow = {
   href?: string
   directory?: string
   /** On an item's own row in the Live strip: its kind glyph and time or, on a row that needs you, Review. */
-  live?: Pick<LiveItem, "kind" | "review">
+  live?: { kind?: LiveItem["kind"] | LiveMark["kind"]; review: boolean }
 }
 
 export type ViewOptions = {
@@ -128,9 +131,9 @@ export type RowInput = {
   second?: ReadonlySet<string>
 }
 
-/** A row's second line: what the session waits for, or what failed. */
+/** A row's second line: what the session waits for, what failed, or else what its mark says. */
 export function secondLine(session: TreeSession, state = rowState(session)) {
-  return state === "needs" ? session.asks : state === "failed" ? session.failed : undefined
+  return (state === "needs" ? session.asks : state === "failed" ? session.failed : undefined) ?? session.mark?.line2
 }
 
 export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state = rowState(session)): TreeRow {
