@@ -247,19 +247,30 @@ export async function inherit(stateDirectory: string, parent: Snapshot, child: S
 
 /**
  * Withdraws the workspace's approval and every approval copied from it, such as an isolated task checkout's, however
- * deep. Whether there was any to withdraw.
+ * deep. Whether there was any to withdraw. An older Vector stored a copy without its source: `copiedFrom` answers for
+ * those with the workspace the checkout at a path was made from, or undefined where the owner approved it there.
  */
-export async function forget(stateDirectory: string, workspace: string) {
+export async function forget(
+  stateDirectory: string,
+  workspace: string,
+  copiedFrom: (checkout: string) => Promise<string | undefined> = async () => undefined,
+) {
   const canonical = await canonicalize(workspace)
   return Flock.withLock(
     path.join(stateDirectory, filename),
     async () => {
       const store = await readStore(stateDirectory)
       const withdrawn = new Set([canonical])
+      const copies = await Promise.all(
+        Object.values(store.workspaces)
+          .filter((entry) => typeof entry?.path === "string")
+          .map(async (entry) => {
+            const from = entry.from ?? (await copiedFrom(entry.path))
+            return { path: entry.path, from: from === undefined ? undefined : await canonicalize(from) }
+          }),
+      )
       // A Set visits what is added while it is iterated, so copies of copies are found too.
-      for (const source of withdrawn)
-        for (const entry of Object.values(store.workspaces))
-          if (entry?.from === source && typeof entry.path === "string") withdrawn.add(entry.path)
+      for (const source of withdrawn) for (const entry of copies) if (entry.from === source) withdrawn.add(entry.path)
       const keys = Object.keys(store.workspaces).filter(
         (id) => id === key(canonical) || withdrawn.has(store.workspaces[id]?.path ?? ""),
       )
