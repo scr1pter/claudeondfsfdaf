@@ -1,21 +1,15 @@
 // The six verbs (FRAME 3.2, B13): New session, Search, Automations, On-call, Vectorscope, More. A verb whose place is
-// on screen is the selected row. Automations and On-call open their place once a screen unit registers it;
-// Vectorscope opens today's panel until then and keeps today's tour anchor. Counts come from data/sidebar-facts.ts
-// and hide when empty.
+// on screen is the selected row. Automations opens its place once a screen unit registers it; Vectorscope opens
+// today's panel until then and keeps today's tour anchor. On-call comes after the release, so its row is not drawn
+// until its place exists. Counts come from data/sidebar-facts.ts and hide when empty.
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { Show } from "solid-js"
 import { sidebarFacts } from "../../data/sidebar-facts"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
+import { places } from "../../registry/load.glob"
 import { parsePlacePath } from "../../registry/places"
-import {
-  AutomationsGlyph,
-  DiamondGlyph,
-  NewSessionGlyph,
-  OncallGlyph,
-  SearchGlyph,
-  VectorscopeGlyph,
-} from "../glyphs"
+import { AutomationsGlyph, DiamondGlyph, NewSessionGlyph, OncallGlyph, SearchGlyph, VectorscopeGlyph } from "../glyphs"
 import { shortcut } from "../keys"
 import { SidebarMoreMenu } from "../menus/more-menu"
 
@@ -28,7 +22,11 @@ export function SidebarVerbs() {
     if (!state) return []
     return [
       ...(state.needs > 0
-        ? [ctx.t(state.needs === 1 ? "vxs.sidebar.verb.oncall.needs" : "vxs.sidebar.verb.oncall.needsMany", { count: state.needs })]
+        ? [
+            ctx.t(state.needs === 1 ? "vxs.sidebar.verb.oncall.needs" : "vxs.sidebar.verb.oncall.needsMany", {
+              count: state.needs,
+            }),
+          ]
         : []),
       ...(state.working > 0 ? [ctx.t("vxs.sidebar.verb.oncall.working", { count: state.working })] : []),
     ]
@@ -36,7 +34,8 @@ export function SidebarVerbs() {
   /** How the tooltip ends: on or off, and until when. */
   const oncallHours = () => {
     const state = oncall()
-    if (state?.off) return ctx.t(state.off === "setup" ? "vxs.sidebar.verb.oncall.setup" : "vxs.sidebar.verb.oncall.off")
+    if (state?.off)
+      return ctx.t(state.off === "setup" ? "vxs.sidebar.verb.oncall.setup" : "vxs.sidebar.verb.oncall.off")
     if (state?.until) return ctx.t("vxs.sidebar.verb.oncall.until", { time: state.until })
     if (state?.next) return ctx.t("vxs.sidebar.verb.oncall.offUntil", { time: state.next })
   }
@@ -73,34 +72,30 @@ export function SidebarVerbs() {
       >
         {ctx.t("vxs.sidebar.verb.automations")}
       </VxsRow>
-      <VxsRow
-        glyph={<OncallGlyph />}
-        aria-label={[ctx.t("vxs.sidebar.verb.oncall"), ...oncallWords()].join(", ")}
-        title={[
-          ctx.t("vxs.sidebar.verb.oncall"),
-          ...oncallWords(),
-          oncallHours(),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-        meta={
-          <Show
-            when={(oncall()?.needs ?? 0) > 0}
-            fallback={oncall()?.working || oncall()?.next?.replace(/\s?[AP]M$/i, "") || undefined}
-          >
-            <span data-vxs-part="verb-needs">
-              <span data-slot="mark">
-                <DiamondGlyph size={10} />
+      <Show when={places.get("oncall")}>
+        <VxsRow
+          glyph={<OncallGlyph />}
+          aria-label={[ctx.t("vxs.sidebar.verb.oncall"), ...oncallWords()].join(", ")}
+          title={[ctx.t("vxs.sidebar.verb.oncall"), ...oncallWords(), oncallHours()].filter(Boolean).join(" · ")}
+          meta={
+            <Show
+              when={(oncall()?.needs ?? 0) > 0}
+              fallback={oncall()?.working || oncall()?.next?.replace(/\s?[AP]M$/i, "") || undefined}
+            >
+              <span data-vxs-part="verb-needs">
+                <span data-slot="mark">
+                  <DiamondGlyph size={10} />
+                </span>
+                {oncall()?.needs}
               </span>
-              {oncall()?.needs}
-            </span>
-          </Show>
-        }
-        selected={onPlace("oncall")}
-        onClick={() => openDoor("oncall")}
-      >
-        {ctx.t("vxs.sidebar.verb.oncall")}
-      </VxsRow>
+            </Show>
+          }
+          selected={onPlace("oncall")}
+          onClick={() => openDoor("oncall")}
+        >
+          {ctx.t("vxs.sidebar.verb.oncall")}
+        </VxsRow>
+      </Show>
       <VxsRow
         glyph={<VectorscopeGlyph />}
         title={

@@ -8,10 +8,22 @@ import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
 const PLACES = ["settings", "vectorscope", "agent-dashboard", "connections", "automations", "oncall", "search"]
-const OVERLAYS = ["launcher", "coordinated-runs", "getting-started", "help-drawer", "feedback", "walkthrough", "palette"]
+const OVERLAYS = [
+  "launcher",
+  "coordinated-runs",
+  "getting-started",
+  "help-drawer",
+  "feedback",
+  "walkthrough",
+  "palette",
+]
 const SAMPLE = "vector.signature.sample.v1"
 
-async function open(page: Page, fixtures: DoorFixtures, input: { on?: boolean; storage?: Record<string, string> } = {}) {
+async function open(
+  page: Page,
+  fixtures: DoorFixtures,
+  input: { on?: boolean; storage?: Record<string, string> } = {},
+) {
   const setup = scenario()
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -27,8 +39,7 @@ const verb = (page: Page, name: string) =>
   page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: new RegExp(`^${name}`) })
 const footer = (page: Page, name: string) =>
   page.locator("[data-vector-nav-footer]").getByRole("button", { name, exact: true })
-const mod = (page: Page) =>
-  page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+const mod = (page: Page) => page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
 const more = async (page: Page, name: string) => {
   await verb(page, "More").click()
   await page.getByRole("menuitem", { name: new RegExp(`^${name}`) }).click()
@@ -99,7 +110,9 @@ test("flag on: the overlays' openers reach the registered overlays", async ({ pa
   await expect(door(page, "overlay:walkthrough")).toBeAttached()
   // The composer hands several tasks to the launcher with this event.
   await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests", "Update the docs"] } })),
+    window.dispatchEvent(
+      new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests", "Update the docs"] } }),
+    ),
   )
   await expect(door(page, "overlay:launcher")).toBeAttached()
   await expect(page.getByRole("dialog")).toHaveCount(0)
