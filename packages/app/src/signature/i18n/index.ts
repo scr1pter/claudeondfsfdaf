@@ -16,6 +16,9 @@ import { settingsGithub } from "./settings-github"
 import { settingsPlaybooks } from "./settings-playbooks"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { settingsRemote } from "./settings-remote"
+import { settingsServers } from "./settings-servers"
+import { settingsGeneral } from "./settings-general"
 import { artifacts } from "./artifacts"
 import { commands } from "./commands"
 
@@ -35,6 +38,9 @@ export const signature = {
   ...settingsPlaybooks,
   ...tasks,
   ...hands,
+  ...settingsRemote,
+  ...settingsServers,
+  ...settingsGeneral,
   ...research,
   ...newSession,
   ...artifacts,

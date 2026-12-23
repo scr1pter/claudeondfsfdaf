@@ -23,7 +23,13 @@ import { showToast } from "@/utils/toast"
 import { DialogDeleteSession, DialogRenameSession, type DeleteSessionResult } from "./session-action-dialogs"
 import { sessionAfterRemoval, sessionTreeIDs, transcriptView, type TranscriptView } from "./session-actions-model"
 
-export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
+export function useSessionActions(
+  options: {
+    onTitleSaved?: () => void
+    /** The route segment of the sessions' own server, for a list that stays on screen on another server's route. */
+    serverKey?: () => string | undefined
+  } = {},
+) {
   const navigate = useNavigate()
   const sdk = useSDK()
   const sync = useSync()
@@ -34,6 +40,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   const pinned = useShellPinned()
   const { params, sessionKey } = useSessionKey()
   const ownership = createSessionOwnership(sessionKey)
+  const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -45,7 +52,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   }
 
   const href = (id: string) =>
-    params.serverKey ? sessionHref(requireServerKey(params.serverKey), id) : legacySessionHref(sdk().directory, id)
+    serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id)
   const visibleSessions = () =>
     (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
 
@@ -76,7 +83,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   }))
 
   const navigateAfterRemoval = (sessionID: string, parentID?: string, nextSessionID?: string) => {
-    if (params.id !== sessionID) return
+    if (params.id !== sessionID || params.serverKey !== serverKey()) return
     if (parentID) {
       navigate(href(parentID))
       return
@@ -155,7 +162,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     return true
   }
 
-  const pinServer = () => params.serverKey ?? "local"
+  const pinServer = () => serverKey() ?? "local"
 
   return {
     share,
