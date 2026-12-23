@@ -1099,10 +1099,7 @@ export default function NewLayout(props: ParentProps) {
     const last = onPlace() ? lastWorkspace() : undefined
     return last && withRecord(last)
   }
-  const activeDraftID = () =>
-    new URLSearchParams(location.search).get("draftId") ??
-    (onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : null) ??
-    undefined
+  const activeDraftID = () => contextSearch().get("draftId") ?? undefined
   const activeDraftDirectory = () => {
     const draftID = activeDraftID()
     if (!draftID) return ""
@@ -1281,7 +1278,8 @@ export default function NewLayout(props: ParentProps) {
         routeContextProjectPath() ||
         coveredWorkspace()?.repository ||
         routedWorkspace?.sourcePath ||
-        activeProjectPath(),
+        // Over a place the recent project is not the covered task's: none until that one is known.
+        (onPlace() && taskOpen() ? (taskRepository() ?? "") : activeProjectPath()),
       taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
@@ -1329,6 +1327,11 @@ export default function NewLayout(props: ParentProps) {
     const covered = coveredWorkspace()
     if (covered) return covered.isolatedPath
     return activeSessionDirectory() || coveredDirectory() || undefined
+  }
+  const taskDirectoryState = () => {
+    const covered = coveredWorkspace()
+    if (!covered || covered.isolatedPath) return "known"
+    return workspacesRead() ? "failed" : "loading"
   }
   useAskNotificationAlerts({
     directory: activeSessionDirectory,
@@ -2165,7 +2168,7 @@ export default function NewLayout(props: ParentProps) {
     const targetIsTask = /\/session\/[^/?#]+/.test(target)
     if (
       !parallelWorkspaceComposerAvailable({
-        projectPath: activeTaskScope().projectPath,
+        projectPath: onPlace() ? activeTaskScope().projectPath : activeProjectPath(),
         taskOpen: taskRoute(),
         draftOpen: taskDraftRoute() || (onPlace() && Boolean(activeDraftID())),
         returnTaskOpen: targetIsTask || Boolean(coveredSessionID()),
@@ -3726,7 +3729,14 @@ export default function NewLayout(props: ParentProps) {
         dialog.show(() => (
           <x.DialogSettings
             section={isSettingsTab(tab) ? tab : undefined}
-            repositoryPath={onPlace() ? placeRepository() : activeWorkspaceScope().sourcePath}
+            // Its Permissions tab takes the repository when it is given no folder, so neither is given until both are known.
+            repositoryPath={
+              !onPlace()
+                ? activeWorkspaceScope().sourcePath
+                : taskDirectoryState() === "known"
+                  ? placeRepository()
+                  : undefined
+            }
             sessionDirectory={
               options?.sessionDirectory === false
                 ? undefined
@@ -4480,11 +4490,7 @@ export default function NewLayout(props: ParentProps) {
     taskOpen,
     lastRepository: () => server.projects.last(),
     sessionDirectory: taskDirectory,
-    sessionDirectoryState: () => {
-      const covered = coveredWorkspace()
-      if (!covered || covered.isolatedPath) return "known"
-      return workspacesRead() ? "failed" : "loading"
-    },
+    sessionDirectoryState: taskDirectoryState,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
       home: () => {
