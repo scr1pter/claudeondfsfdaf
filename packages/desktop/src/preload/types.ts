@@ -479,6 +479,9 @@ export type BrowserAgentActivity = {
   closed: boolean
 }
 
+/** What Vector's own browser keeps on this computer: the sites with cookies, and whether sign-ins outlive Vector. */
+export type BrowserSites = { sites: string[]; remember: boolean }
+
 export type BrowserAgentBounds = { x: number; y: number; width: number; height: number }
 
 export type BrowserAutomationRun = {
@@ -1061,6 +1064,23 @@ export type ElectronAPI = {
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
+  /** The browser in a window of its own, and the chat card over the page in the full view. */
+  browserWindow: {
+    open: (input: { contextId: string; route: string }) => Promise<void>
+    /** Closes it, which hands its tabs back. */
+    close: (contextId: string) => Promise<void>
+    /** The tasks whose browser is in its own window. */
+    list: () => Promise<string[]>
+    onChange: (cb: (event: { contextId: string; open: boolean }) => void) => () => void
+    /** Shows the card or moves it; without bounds it goes away. */
+    chatCard: (input: { route: string; bounds?: BrowserAgentBounds }) => Promise<void>
+  }
+  browserData: {
+    sites: () => Promise<BrowserSites>
+    /** Clears one listed site, or everything Vector's browser keeps. */
+    clear: (site?: string) => Promise<BrowserSites>
+    remember: (on: boolean) => Promise<BrowserSites>
+  }
   parallelWorkspaces: {
     list: (scope?: { sourcePath?: string; parentSessionId?: string }) => Promise<ParallelWorkspaceRecord[]>
     create: (input: CreateParallelWorkspaceInput) => Promise<ParallelWorkspaceRecord>

@@ -32,7 +32,6 @@ import { setupAutoUpdater, showUpdaterDialog } from "./updater"
 import {
   getLastFocusedWindow,
   getMainWindow,
-  getMainWindows,
   registerRendererProtocol,
   setRelaunchHandler,
   setAppQuitting,
@@ -65,6 +64,8 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
 import { setActivityTargets } from "./browser-agent"
+import { forgetSignIns } from "./browser-data"
+import { getBrowserWatchers } from "./browser-window"
 import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
 import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
@@ -429,7 +430,11 @@ const main = Effect.gen(function* () {
     ),
   )
   // The agent browser's activity reaches every main window, so the app shows it with Preview closed too.
-  setActivityTargets(getMainWindows)
+  setActivityTargets(getBrowserWatchers)
+  // Before any page of the agent browser loads: with "Remember sign-ins" off, what the last run left is cleared.
+  yield* Effect.promise(() =>
+    forgetSignIns().catch((error) => logger.error("could not clear the browser's sign-ins", error)),
+  )
   const browserBridge = yield* Effect.promise(() => startBrowserBridge())
   process.env.VECTOR_BROWSER_BRIDGE_URL = browserBridge.url
   process.env.VECTOR_BROWSER_BRIDGE_TOKEN = browserBridge.token

@@ -109,7 +109,12 @@ export type BrowserContext = {
   allowedExternalOrigins: Set<string>
   blockedNavigationError?: string
   intent: NavigationIntent
+  /** How often the user put another tab in front, so a command of the agent's knows its page was taken from it. */
+  userTabs: number
 }
+
+/** Whose command runs in a context, and the user's tab changes it has seen. */
+type Turn = { context: BrowserContext; user: boolean; userTabs: number }
 
 // The agent drives a WebContentsView embedded in the main Vector window, so
 // the user always watches the same live page the agent is acting on and can
@@ -118,11 +123,13 @@ export type BrowserContext = {
 // park window at a real size, so it lays out, paints and can be captured.
 let attaching: Promise<void> | undefined
 const contexts = new Map<string, BrowserContext>()
-const contextStorage = new AsyncLocalStorage<BrowserContext>()
+const contextStorage = new AsyncLocalStorage<Turn>()
 // Windows a dialog in the app covers: their browser views stay hidden until it closes.
 const coveredWindows = new WeakSet<BrowserWindow>()
 // Windows whose closing closes the browser their Preview shows.
 const watchedWindows = new WeakSet<BrowserWindow>()
+// The browser's own windows (browser-window.ts): closing one hands its pages back instead.
+const ownWindows = new WeakSet<BrowserWindow>()
 const hardenedSessions = new WeakSet<Electron.Session>()
 // Each page's tab by its web contents' id, as the session's request events name the page.
 const tabsByContents = new Map<number, { context: BrowserContext; tab: BrowserTab }>()
@@ -163,9 +170,11 @@ export const MAX_TABS = 8
 // Commands that only place or show the panel's view. They never wait behind a page command, so resizing or opening
 // a dialog stays immediate while the agent waits on a page.
 const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible"])
-// The Preview's own buttons, sent from the panel with an IPC event: the user's navigation never waits behind the
-// agent's command either. Close never waits, from anyone, and ends whatever the page is still running.
-const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload"])
+// The Preview's own buttons, sent from the panel with an IPC event: the user's navigation and tabs never wait behind
+// the agent's command either. Close never waits, from anyone, and ends whatever the page is still running.
+const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload", "openTab", "switchTab", "closeTab"])
+export const TAB_TAKEN =
+  "The user put another tab in front while this command ran, so Vector stopped it. List the tabs before going on."
 // Commands that start no browser for a context that has none.
 const PASSIVE_COMMANDS = new Set(["detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
@@ -212,7 +221,7 @@ const SELECTOR_REF = "selector"
 const READ_BYTES = 5 * 1024 * 1024
 
 function currentContext() {
-  const context = contextStorage.getStore()
+  const context = contextStorage.getStore()?.context
   if (!context) throw new Error("The controlled browser has no active Vector task context.")
   context.lastUsedAt = Date.now()
   return context
@@ -231,6 +240,7 @@ function getContext(id: string, create = true) {
     lastUsedAt: Date.now(),
     allowedExternalOrigins: new Set(),
     intent: navigationIntent(),
+    userTabs: 0,
     queue: Promise.resolve(),
     closing: new AbortController(),
     busy: 0,
@@ -678,7 +688,7 @@ async function drainInjectedIssues() {
   }
 }
 
-function scaledBounds(sender: WebContents, bounds: { x: number; y: number; width: number; height: number }) {
+export function scaledBounds(sender: WebContents, bounds: { x: number; y: number; width: number; height: number }) {
   // The renderer measures its pane in CSS pixels; the view is positioned in
   // window DIP coordinates, so account for the app zoom factor.
   const zoom = sender.getZoomFactor()
@@ -738,7 +748,8 @@ function place(context: BrowserContext) {
     const target = shown?.window ?? parkWindow()
     if (tab.window !== target) {
       if (tab.window && !tab.window.isDestroyed()) tab.window.contentView.removeChildView(tab.view)
-      target.contentView.addChildView(tab.view)
+      // Under whatever else the window holds, such as the chat card of the full view (chat-card.ts).
+      target.contentView.addChildView(tab.view, 0)
       tab.window = target
     }
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
@@ -764,11 +775,9 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
     // A window's Preview shows one browser: the one it showed before goes back to the park window.
     for (const item of contexts.values()) {
       if (item === context || item.hostWindow !== win) continue
-      item.hostWindow = undefined
-      item.covered = false
-      place(item)
+      letGo(item)
     }
-    if (!watchedWindows.has(win)) {
+    if (!watchedWindows.has(win) && !ownWindows.has(win)) {
       watchedWindows.add(win)
       // The browser a Preview shows closes with its window.
       win.once("closed", () =>
@@ -878,6 +887,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
 
 // Makes a tab the one commands act on and the Preview shows, and tells the Preview.
 function activate(context: BrowserContext, tab: BrowserTab) {
+  if (context.active !== tab.id) countUserTab(context)
   context.active = tab.id
   place(context)
   emitPageEvent(context)
@@ -889,9 +899,25 @@ function removeTab(context: BrowserContext, tab: BrowserTab) {
   if (index === -1) return
   context.tabs = context.tabs.filter((item) => item !== tab)
   dropTab(tab)
-  if (context.active === tab.id) context.active = context.tabs[Math.max(0, index - 1)]?.id
+  if (context.active === tab.id) {
+    countUserTab(context)
+    context.active = context.tabs[Math.max(0, index - 1)]?.id
+  }
   place(context)
   emitPageEvent(context)
+}
+
+function countUserTab(context: BrowserContext) {
+  if (contextStorage.getStore()?.user) context.userTabs++
+}
+
+/**
+ * Whether the user changed the tab in front under the agent's running command. Its page is no longer the one in front,
+ * and what it still had to do would land on the user's.
+ */
+function tabTaken() {
+  const turn = contextStorage.getStore()
+  return !!turn && !turn.user && turn.userTabs !== turn.context.userTabs
 }
 
 function dropTab(tab: BrowserTab) {
@@ -918,13 +944,37 @@ function ensureBrowserView(context = currentContext()) {
   return tab.view
 }
 
-function detachView() {
+// The Preview that shows a page is the only one that may move it or let it go. A panel closing late, after the page
+// went to a window of its own, would otherwise pull it back out.
+function elsewhere(context: BrowserContext, event: IpcMainInvokeEvent | undefined) {
+  return !!event && !!context.hostWindow && BrowserWindow.fromWebContents(event.sender) !== context.hostWindow
+}
+
+function detachView(event: IpcMainInvokeEvent | undefined) {
   // Out of the Preview, but alive and drawn in the park window, so the agent keeps working on it and reopening the
   // workspace resumes where the agent (or the user) left off. closeBrowser destroys it for real.
   const context = currentContext()
+  if (elsewhere(context, event)) return
+  letGo(context)
+}
+
+function letGo(context: BrowserContext) {
   context.hostWindow = undefined
   context.covered = false
   place(context)
+}
+
+/**
+ * Marks a window as the browser's own. Closing it moves the pages it shows to the park window, before the window goes,
+ * so they stay as they are for the panel to take back.
+ */
+export function ownWindow(window: BrowserWindow) {
+  ownWindows.add(window)
+  window.on("close", () =>
+    Array.from(contexts.values())
+      .filter((item) => item.hostWindow === window)
+      .forEach(letGo),
+  )
 }
 
 async function closeBrowser() {
@@ -954,6 +1004,7 @@ function destroyContext(context: BrowserContext) {
 }
 
 function ensureTab() {
+  if (tabTaken()) throw new Error(TAB_TAKEN)
   const tab = activeTab(currentContext())
   if (!tab || tab.view.webContents.isDestroyed()) {
     throw new Error("The controlled browser is unavailable for this task.")
@@ -1739,10 +1790,10 @@ export async function runBrowserAgent(
   const user = event !== undefined && USER_COMMANDS.has(command)
   const automation = automationTurn(context.intent)
   const run = async () => {
-    if (user) context.intent.userInputAt = Date.now()
+    if (user && DRIVING_COMMANDS.has(command)) context.intent.userInputAt = Date.now()
     if (!user && DRIVING_COMMANDS.has(command)) automation.begin()
     try {
-      return await contextStorage.run(context, () => runBrowserAgentInContext(event, input))
+      return await contextStorage.run({ context, user, userTabs: context.userTabs }, () => runBrowserAgentInContext(event, input))
     } finally {
       automation.end(Date.now())
     }
@@ -1816,14 +1867,14 @@ async function runBrowserAgentInContext(
         if (!event) throw new Error("Browser bounds can only be changed by the visible Browser panel.")
         {
           const context = currentContext()
-          if (input.bounds && context.hostWindow && !context.hostWindow.isDestroyed()) {
+          if (input.bounds && context.hostWindow && !context.hostWindow.isDestroyed() && !elsewhere(context, event)) {
             context.lastBounds = scaledBounds(event.sender, input.bounds)
             place(context)
           }
         }
         break
       case "detach":
-        detachView()
+        detachView(event)
         break
       case "closeBrowser":
         await closeBrowser()
@@ -1936,6 +1987,7 @@ async function runBrowserAgentInContext(
         break
     }
     if (SETTLING_COMMANDS.has(command) && input.settle !== false) settled = await settle(currentContext(), before)
+    if (tabTaken()) throw new Error(TAB_TAKEN)
   } catch (error) {
     commandOk = false
     commandError = error instanceof Error ? error.message : String(error)

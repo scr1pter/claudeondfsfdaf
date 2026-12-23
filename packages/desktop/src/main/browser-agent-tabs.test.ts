@@ -388,6 +388,83 @@ describe("tabs", () => {
     await run({ contextId: "ses_switch", command: "closeBrowser" })
   })
 
+  test("the user's tab clicks never wait behind the agent, whose running command stops instead of acting on their tab", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_mine", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_mine", command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ contextId: "ses_mine", command: "openTab", url: "http://localhost:3000/two" })
+    const waiting = run({ contextId: "ses_mine", command: "wait", milliseconds: 400 })
+    const typing = run({ contextId: "ses_mine", command: "scroll" })
+    await Bun.sleep(20)
+    const started = Date.now()
+    const picked = await run({ contextId: "ses_mine", command: "switchTab", tabId: "tab_1" }, event)
+    expect(picked).toMatchObject({ ok: true, activeTab: "tab_1" })
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(await waiting).toMatchObject({ ok: false, error: agent.TAB_TAKEN })
+    // One that had not started yet acts on the tab in front when its turn comes, as it always has.
+    expect(await typing).toMatchObject({ ok: true, activeTab: "tab_1" })
+    await run({ contextId: "ses_mine", command: "closeBrowser" })
+  })
+
+  test("a tab the user closes behind the one in front stops nothing", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_behind", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_behind", command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ contextId: "ses_behind", command: "openTab", url: "http://localhost:3000/two" })
+    const waiting = run({ contextId: "ses_behind", command: "wait", milliseconds: 100 })
+    await Bun.sleep(10)
+    await run({ contextId: "ses_behind", command: "closeTab", tabId: "tab_1" }, event)
+    expect(await waiting).toMatchObject({ ok: true, activeTab: "tab_2" })
+    await run({ contextId: "ses_behind", command: "closeBrowser" })
+  })
+
+  test("the user's new tab follows a site's redirect; picking a tab lets no page redirect itself elsewhere", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_redirect", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_redirect", command: "openUrl", url: "http://localhost:3000/one" })
+    const one = latest()
+    await run({ contextId: "ses_redirect", command: "openTab", url: "http://localhost:3000/two" })
+    await run({ contextId: "ses_redirect", command: "switchTab", tabId: "tab_1" }, event)
+    const away = preventable({})
+    one.webContents.emit("will-navigate", away, "https://elsewhere.example/")
+    expect(away.prevented()).toBe(true)
+    await run({ contextId: "ses_redirect", command: "closeBrowser" })
+  })
+
+  test("only the window that shows a page may move it or let it go", async () => {
+    const beside = panel()
+    const own = panel()
+    await run({ contextId: "ses_moved", command: "attach", bounds: BOUNDS }, beside.event)
+    await run({ contextId: "ses_moved", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest()
+    await run({ contextId: "ses_moved", command: "attach", bounds: BOUNDS }, own.event)
+    // The panel beside the chat closes late, after the page went to its own window.
+    await run({ contextId: "ses_moved", command: "setBounds", bounds: { x: 1, y: 1, width: 5, height: 5 } }, beside.event)
+    await run({ contextId: "ses_moved", command: "detach" }, beside.event)
+    expect(own.window.children.has(page)).toBe(true)
+    expect(page.bounds).toEqual(BOUNDS)
+    await run({ contextId: "ses_moved", command: "closeBrowser" })
+  })
+
+  test("closing the browser's own window hands its tabs back as they are", async () => {
+    const own = panel()
+    agent.ownWindow(own.window as unknown as Parameters<typeof agent.ownWindow>[0])
+    await run({ contextId: "ses_own", command: "attach", bounds: BOUNDS }, own.event)
+    await run({ contextId: "ses_own", command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ contextId: "ses_own", command: "openTab", url: "http://localhost:3000/two" })
+    const page = latest()
+    own.window.emit("close")
+    own.window.destroyed = true
+    own.window.emit("closed")
+    expect(page.webContents.destroyed).toBe(false)
+    expect(park()!.children.has(page)).toBe(true)
+    const beside = panel()
+    const back = await run({ contextId: "ses_own", command: "attach", bounds: BOUNDS }, beside.event)
+    expect(back.tabs?.map((tab) => tab.id)).toEqual(["tab_1", "tab_2"])
+    expect(beside.window.children.has(page)).toBe(true)
+    await run({ contextId: "ses_own", command: "closeBrowser" })
+  })
+
   test("closeTab shows the tab before it, tab ids are never used twice, and closing the last tab closes the browser", async () => {
     await run({ contextId: "ses_close", command: "openUrl", url: "http://localhost:3000/a" })
     await run({ contextId: "ses_close", command: "openTab", url: "http://localhost:3000/b" })

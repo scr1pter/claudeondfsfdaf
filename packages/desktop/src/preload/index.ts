@@ -306,6 +306,22 @@ const api: ElectronAPI = {
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
   },
+  browserWindow: {
+    open: (input) => ipcRenderer.invoke("browser-window-open", input),
+    close: (contextId) => ipcRenderer.invoke("browser-window-close", contextId),
+    list: () => ipcRenderer.invoke("browser-window-list"),
+    onChange: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window", handler)
+      return () => ipcRenderer.removeListener("browser-window", handler)
+    },
+    chatCard: (input) => ipcRenderer.invoke("browser-chat-card", input),
+  },
+  browserData: {
+    sites: () => ipcRenderer.invoke("browser-data-sites"),
+    clear: (site) => ipcRenderer.invoke("browser-data-clear", site),
+    remember: (on) => ipcRenderer.invoke("browser-data-remember", on),
+  },
   parallelWorkspaces: {
     list: (scope) => ipcRenderer.invoke("parallel-workspaces-list", scope),
     create: (input) => ipcRenderer.invoke("parallel-workspaces-create", input),
