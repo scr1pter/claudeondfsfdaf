@@ -43,12 +43,17 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { SignatureHeader } from "@/signature/header"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
+import { panels } from "@/signature/registry/load.glob"
+import { PANEL_WIDTH } from "@/signature/registry/panels"
+import { useOpeningWidth } from "@/signature/session/panel-width"
+import { TasksPane } from "@/signature/screens/tasks"
+import { GitOffer } from "@/signature/panels/git-offer"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
-import { useLayout } from "@/context/layout"
+import { DEFAULT_SESSION_WIDTH, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { useNotification } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
@@ -92,6 +97,8 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
+import { BrowserStage } from "@/signature/screens/browser/browser-stage"
+import { askCopies, browserRuns, chatInCard, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -572,12 +579,21 @@ export default function Page() {
   const tasksPaneReserve = createMemo(() =>
     isDesktop() && params.id ? backgroundTasksPane.dockedReserve() : undefined,
   )
+  const paneWidth = useOpeningWidth({
+    open: desktopReviewOpen,
+    pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
+  })
+  const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
+  let conversationColumn: HTMLDivElement | undefined
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
     // Codespace (the editor) takes the whole surface: collapse the session chat pane.
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
+    // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
+    if (desktopReviewOpen() && openingWidth() !== undefined)
+      return `max(280px, calc(100% - ${openingWidth()}px${less}))`
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.
@@ -590,11 +606,32 @@ export default function Page() {
   // Signature (B19): the terminal sits at the bottom of the conversation column, so the side panel keeps the
   // stage's full height beside it (SessionTools view=terminal). The editor takes the whole stage and collapses that
   // column, so there the terminal stays under the split row, as today.
-  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen())
+  // In the Browser's full view that column floats over the page, so the terminal goes under the page too.
+  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen() && !browserRuns(sessionKey()))
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
+  // The widest a resize makes the conversation column.
+  const chatMax = () => (typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH))
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen, which a narrow window
+  // makes less than what is stored.
+  const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
+    const current = Math.min(layout.session.width(), shown || layout.session.width())
+    const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
+    if (width === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    size.touch()
+    layout.session.resize(Math.min(chatMax(), Math.max(280, width)))
+  }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
+    tabindex: "0",
+    "aria-valuemin": 280,
+    "aria-valuemax": chatMax(),
+    "aria-valuenow": Math.min(chatMax(), layout.session.width()),
+    onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
     "aria-label": language.t("vxs.panels.resize"),
@@ -619,6 +656,8 @@ export default function Page() {
   }
 
   const openReviewPanel = () => {
+    // The chat card is a copy of the app without a side panel: the window it floats in opens Changes.
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review" })
     if (!view().reviewPanel.opened()) view().reviewPanel.open()
   }
 
@@ -911,7 +950,7 @@ export default function Page() {
   }
 
   const newSessionWorktree = createMemo(() => {
-    if (store.newSessionWorktree === "create") return "create"
+    if (store.newSessionWorktree !== "main") return store.newSessionWorktree
     const project = sync().project
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -1189,7 +1228,12 @@ export default function Page() {
 
   const isEditableTarget = (target: EventTarget | null | undefined) => {
     if (!(target instanceof HTMLElement)) return false
-    return /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) || target.isContentEditable
+    // The code editor types through an edit context: its field is a plain element with this role.
+    return (
+      /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) ||
+      target.isContentEditable ||
+      target.closest('[role="textbox"]') !== null
+    )
   }
 
   const deepActiveElement = () => {
@@ -1411,6 +1455,7 @@ export default function Page() {
       return language.t("session.review.loadingChanges")
     }
     if (store.changes === "turn" && nogit()) {
+      if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
     return (
@@ -1893,7 +1938,11 @@ export default function Page() {
     // A queued computer mention refused at dispatch stays queued; [Set up] opens onboarding without touching it.
     if (err instanceof ComputerSendGate.Refusal) {
       const computer = platform.computer
-      showComputerRefusal(err, language.t, computer ? () => void openComputerSetup(dialog, computer) : undefined)
+      showComputerRefusal(
+        err,
+        language.t,
+        computer ? (target) => void openComputerSetup(dialog, computer, { target }) : undefined,
+      )
       return
     }
     showToast({
@@ -1975,6 +2024,19 @@ export default function Page() {
         description: language.t("prompt.toast.steerUnsupported.description"),
       })
     return true
+  }
+
+  // For every message box of this session: the one under the chat, and in the Signature shell the code editor's.
+  const queueing = {
+    shouldQueue: shouldQueueFollowup,
+    queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
+    onQueue: queueFollowup,
+    onAbort: () => {
+      const id = params.id
+      if (!id) return
+      // Stop pauses the session's queue until Resume or a message sent from it (I7).
+      void followups.pause(followupServer(), id, "aborted")
+    },
   }
 
   const followupDock = createMemo(() => {
@@ -2226,26 +2288,22 @@ export default function Page() {
         promptInput={
           <PromptInput
             controls={inputController()}
+            compact={chatInCard(sessionKey())}
             ref={(el) => {
               inputRef = el
             }}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
+            onNewSessionWorktreeMade={(directory, from) => {
+              if (from.directory === sdk().directory) setStore("newSessionWorktree", directory)
+            }}
             onSubmit={() => {
               comments.clear()
               resumeScroll()
             }}
-            shouldQueue={shouldQueueFollowup}
-            queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
-            onQueue={queueFollowup}
+            {...queueing}
             autoSubmit={handoff()?.session === params.id ? handoff()?.text : undefined}
             onAutoSubmit={() => setHandoff(undefined)}
-            onAbort={() => {
-              const id = params.id
-              if (!id) return
-              // Stop pauses the session's queue until Resume or a message sent from it (I7).
-              void followups.pause(followupServer(), id, "aborted")
-            }}
           />
         }
       />
@@ -2384,6 +2442,7 @@ export default function Page() {
           <Show when={!isDesktop() && !!params.id && !settings.general.newLayoutDesigns()}>{mobileTabs()}</Show>
 
           <div
+            ref={conversationColumn}
             data-vector-session-conversation
             classList={{
               "@container relative shrink-0 flex flex-col min-h-0 h-full flex-1 md:flex-none transition-[width]": true,
@@ -2420,12 +2479,17 @@ export default function Page() {
                     "-right-1": settings.general.newLayoutDesigns(),
                   }}
                   direction="horizontal"
-                  size={layout.session.width()}
+                  size={
+                    openingWidth() === undefined
+                      ? layout.session.width()
+                      : (conversationColumn?.offsetWidth ?? layout.session.width())
+                  }
                   min={280}
-                  max={typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)}
+                  max={chatMax()}
                   onResize={(width) => {
                     size.touch()
-                    layout.session.resize(width)
+                    // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
+                    layout.session.resize(signature() && width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
                   }}
                 />
               </div>
@@ -2444,13 +2508,14 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
+            queueing={signature() ? queueing : undefined}
           />
 
-          <BackgroundTasksPane />
-          <BrowserActivity
-            sessionID={params.id}
-            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
-          />
+          <Show when={signature()} fallback={<BackgroundTasksPane />}>
+            <TasksPane />
+          </Show>
+          <BrowserStage />
+          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 
         <Show when={!terminalInColumn()}>

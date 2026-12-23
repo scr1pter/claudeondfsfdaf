@@ -641,7 +641,11 @@ export function persisted<T>(
     return api
   })()
 
-  const [state, setState, init] = makePersisted(store, { name: config.key, storage })
+  const [state, setState, init] = makePersisted(store, {
+    name: config.key,
+    storage,
+    sync: platform.syncStore?.(config.storage, config.key),
+  })
 
   const isAsync = init instanceof Promise
   const [ready] = createResource(

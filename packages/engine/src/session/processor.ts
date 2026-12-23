@@ -5,6 +5,7 @@ import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Image } from "@/image/image"
 import { ComputerSession } from "@/computer/session"
 import { ComputerNativeActions } from "@/computer/native-actions"
+import { ComputerKeys } from "@vectordevai/core/computer/keys"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Context, Scope, Schema, Semaphore } from "effect"
 import * as Stream from "effect/Stream"
@@ -62,6 +63,8 @@ const COMPUTER_OBSERVATIONS = new Set([
   "list_apps",
 ])
 
+const MOVES = new Set(["tab", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown"])
+
 // Screenshot labels, capture IDs and encoded pixels change even when the desktop does not. Both loop guards
 // compare the action's actual target and perceptual frame hash instead. Observations always count as new work.
 function computerSignature(
@@ -84,17 +87,25 @@ function computerSignature(
     }
   }
   const actions = Array.isArray(input.actions) && input.actions.length ? input.actions.filter(isRecord) : [input]
-  const frame = isRecord(metadata.frame) ? metadata.frame.hash : undefined
-  const repeat =
-    actions.length > 0 &&
-    !actions.every((action) => COMPUTER_OBSERVATIONS.has(String(action.action))) &&
-    typeof frame === "string" &&
-    frame.length > 0
+  const frame = isRecord(metadata.frame) && typeof metadata.frame.hash === "string" ? metadata.frame.hash : ""
+  // A model that cannot see pictures gets no frame: the tool keeps a digest of the text it read back instead.
+  const reading = !frame && typeof metadata.reading === "string" ? metadata.reading : ""
+  // Every read numbers the controls anew, so the tool also says what each ref named.
+  const refs: unknown[] = reading && Array.isArray(metadata.refs) ? metadata.refs : []
+  const observes = (action: Record<string, unknown>) => {
+    if (COMPUTER_OBSERVATIONS.has(String(action.action))) return true
+    if (!reading || action.action !== "key") return false
+    // Page keys are how such a model scrolls, and moving around a list or canvas can leave its text as it was.
+    const pressed = ComputerKeys.resolve(String(action.keys).split("+"))
+    return !!pressed && MOVES.has(pressed.key) && pressed.modifiers.every((modifier) => modifier === "shift")
+  }
+  const seen = frame || reading
+  const repeat = actions.length > 0 && !actions.every(observes) && seen.length > 0
   const target = isRecord(metadata.target) ? metadata.target : undefined
   const point = isRecord(metadata.point) ? metadata.point : undefined
   const app = isRecord(metadata.app) ? metadata.app.key : undefined
   const signature = JSON.stringify(
-    actions.map((action) => ({
+    actions.map((action, index) => ({
       action: action.action,
       member: action.member,
       app: actions.length === 1 ? (app ?? action.app) : action.app,
@@ -102,7 +113,7 @@ function computerSignature(
       display: actions.length === 1 ? (metadata.display ?? action.display) : action.display,
       target: actions.length === 1 && target ? { role: target.role, name: target.name } : undefined,
       point: actions.length === 1 && point ? { x: point.x, y: point.y } : { x: action.x, y: action.y },
-      ref: actions.length === 1 && point ? undefined : action.ref,
+      ref: actions.length === 1 && point ? undefined : (refs[index] ?? action.ref),
       path: Array.isArray(action.path)
         ? action.path.map((item) => (isRecord(item) ? { x: item.x, y: item.y } : item))
         : undefined,
@@ -122,7 +133,7 @@ function computerSignature(
   return {
     input: signature,
     output: createHash("sha256")
-      .update(repeat ? `${signature}\n${frame}` : id)
+      .update(repeat ? `${signature}\n${seen}` : id)
       .digest("hex"),
     repeat,
   }

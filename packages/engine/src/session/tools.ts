@@ -10,6 +10,7 @@ import { ProviderTransform } from "@/provider/transform"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "@/mcp"
 import { Permission } from "@/permission"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { scopeOf, PINNED_SESSION_PREFIX } from "@vectordevai/core/review/prompt"
 import { holdsBack } from "@vectordevai/core/review/permission"
@@ -291,6 +292,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               pattern,
               Permission.merge(input.agent.permission, input.session.permission ?? []),
             ).action === "deny",
+        ),
+      ),
+    denyRules: (permission, pattern) =>
+      Effect.succeed(
+        Permission.merge(input.agent.permission, input.session.permission ?? []).filter(
+          (rule) =>
+            rule.action === "deny" &&
+            Wildcard.match(permission, rule.permission) &&
+            Wildcard.match(pattern, rule.pattern),
         ),
       ),
     ask: (req) =>

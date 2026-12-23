@@ -1,19 +1,17 @@
-// The "/" and "@" popover in the Signature skin (FRAME 9, BLEND 4.5): a list above the whole dock stack, as wide as
-// the composer. The lists, the selection and the keys stay in components/prompt-input.tsx; the editor keeps the focus
+// The "/" and "@" popover in the Signature skin (FRAME 9, BLEND 4.5; Commands board): a list above the whole dock
+// stack, as wide as the composer. "/" is grouped: the rows come from signature/commands/slash-model.ts. The lists, the
+// selection and the keys stay in components/prompt-input.tsx; the editor keeps the focus
 // and this file only draws the rows. Its look is in docks.css.
 
-import { For, Match, Show, Switch, type JSX } from "solid-js"
+import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js"
 import { getDirectory, getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import {
-  WORKFLOW_COMMAND,
-  type AtOption,
-  type PromptPopoverProps,
-  type SlashCommand,
-} from "@/components/prompt-input/slash-popover"
+import type { AtOption, PromptPopoverProps, SlashCommand } from "@/components/prompt-input/slash-popover"
 import { useLanguage } from "@/context/language"
+import { slashGroupLabels, type IconName } from "../commands/slash-catalogue"
+import type { SlashRow } from "../commands/slash-model"
 
-// The board's own drawings of an agent and of a file (viewBox 24, stroke 1.75).
+// The boards' own drawings of an agent, a file, a window and the scope (viewBox 24, stroke 1.75).
 const Glyph = (props: { children: JSX.Element }) => (
   <svg
     width="14"
@@ -40,6 +38,35 @@ const FileGlyph = () => (
     <path d="M13.5 3.5v5h5" />
   </Glyph>
 )
+const WindowGlyph = () => (
+  <Glyph>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <path d="M3.5 9.5h17" />
+  </Glyph>
+)
+const ScopeGlyph = () => (
+  <Glyph>
+    <circle cx="12" cy="12" r="7.5" />
+    <circle cx="12" cy="12" r="2.5" />
+    <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" />
+  </Glyph>
+)
+
+/** A command's glyph. The icon set draws its window and its scope for other places, so those two are the board's. */
+function CommandGlyph(props: { name: IconName }) {
+  return (
+    <Switch fallback={<VxsIcon name={props.name} size={14} />}>
+      <Match when={props.name === "window"}>
+        <WindowGlyph />
+      </Match>
+      <Match when={props.name === "vectorscope"}>
+        <ScopeGlyph />
+      </Match>
+    </Switch>
+  )
+}
+
+const grouped = (cmd: SlashCommand): cmd is SlashRow => "group" in cmd
 
 /** What a mention row shows: its glyph, its name, and where it is or what it does. */
 function mention(item: AtOption, t: (key: string) => string) {
@@ -63,15 +90,17 @@ function mention(item: AtOption, t: (key: string) => string) {
   return { glyph: <FileGlyph />, name: getFilename(item.path), about: getDirectory(item.path).replace(/\/$/, "") }
 }
 
+/** A row's element id, which the editor names in `aria-activedescendant` while it keeps the focus. */
+export const slashOptionID = (list: string | undefined, row: string) => `${list}-${row}`
+/** The same for a mention. A path may hold spaces, which an id may not. */
+export const atOptionID = (list: string | undefined, key: string) => `${list}-${encodeURIComponent(key)}`
+/** The mentions drawn, of all that match. */
+export const AT_ROWS = 10
+
 export function SignaturePromptPopover(props: PromptPopoverProps) {
   const language = useLanguage()
-  const badge = (cmd: SlashCommand) => {
-    if (cmd.type === "builtin")
-      return cmd.id === WORKFLOW_COMMAND ? language.t("vxs.composer.badge.workflow") : undefined
-    if (cmd.source === "skill") return language.t("vxs.composer.badge.skill")
-    if (cmd.source === "mcp") return language.t("vxs.composer.badge.mcp")
-    return cmd.source === "command" ? undefined : language.t("vxs.composer.badge.custom")
-  }
+  const rows = createMemo(() => props.slashFlat.filter(grouped))
+  const groups = createMemo(() => [...new Set(rows().map((row) => row.group))])
   return (
     <Show when={props.popover}>
       <div
@@ -85,6 +114,7 @@ export function SignaturePromptPopover(props: PromptPopoverProps) {
         )}
         data-vxs="popover"
         data-vxs-composer="popover"
+        data-list={props.popover}
         data-expanded=""
         // A press on a row must not take the focus from the editor.
         onMouseDown={(event) => event.preventDefault()}
@@ -95,7 +125,7 @@ export function SignaturePromptPopover(props: PromptPopoverProps) {
               when={props.atFlat.length > 0}
               fallback={<div data-slot="empty">{language.t("vxs.composer.popover.noResults")}</div>}
             >
-              <For each={props.atFlat.slice(0, 10)}>
+              <For each={props.atFlat.slice(0, AT_ROWS)}>
                 {(item) => {
                   const key = props.atKey(item)
                   const row = mention(item, props.t)
@@ -105,6 +135,8 @@ export function SignaturePromptPopover(props: PromptPopoverProps) {
                     <button
                       type="button"
                       role="option"
+                      tabIndex={-1}
+                      id={atOptionID(props.id, key)}
                       aria-selected={props.atActive === key}
                       aria-disabled={disabled}
                       disabled={disabled}
@@ -128,32 +160,45 @@ export function SignaturePromptPopover(props: PromptPopoverProps) {
             </Show>
           </Match>
           <Match when={props.popover === "slash"}>
-            <Show
-              when={props.slashFlat.length > 0}
-              fallback={<div data-slot="empty">{language.t("vxs.composer.popover.noCommands")}</div>}
-            >
-              <For each={props.slashFlat}>
-                {(cmd) => (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={props.slashActive === cmd.id}
-                    data-slash-id={cmd.id}
-                    onClick={() => props.onSlashSelect(cmd)}
-                    onPointerMove={() => props.setSlashActive(cmd.id)}
-                  >
-                    <span data-slot="name">/{cmd.trigger}</span>
-                    <span data-slot="about">{cmd.description}</span>
-                    <Show when={badge(cmd)}>
-                      <span data-slot="badge">{badge(cmd)}</span>
-                    </Show>
-                    <Show when={props.commandKeybind(cmd.id)}>
-                      <span data-slot="key">{props.commandKeybind(cmd.id)}</span>
-                    </Show>
-                  </button>
-                )}
-              </For>
-            </Show>
+            <For each={groups()} fallback={<div data-slot="none">{language.t("vxs.commands.none")}</div>}>
+              {(group) => (
+                <div role="group" aria-labelledby={`${props.id}-${group}`}>
+                  <div id={`${props.id}-${group}`} data-slot="heading">
+                    {language.t(slashGroupLabels[group])}
+                  </div>
+                  <For each={rows().filter((row) => row.group === group)}>
+                    {(row) => (
+                      <button
+                        type="button"
+                        role="option"
+                        tabIndex={-1}
+                        id={slashOptionID(props.id, row.id)}
+                        aria-selected={props.slashActive === row.id}
+                        aria-disabled={row.blocked}
+                        data-slash-id={row.id}
+                        onClick={() => props.onSlashSelect(row)}
+                        onPointerMove={() => props.setSlashActive(row.id)}
+                      >
+                        <span data-slot="glyph" aria-hidden="true">
+                          <Show when={row.glyph}>{(name) => <CommandGlyph name={name()} />}</Show>
+                        </span>
+                        <span data-slot="name">{row.trigger ? `/${row.trigger}` : row.title}</span>
+                        <span data-slot="about">{row.description}</span>
+                        <Show when={row.badge}>
+                          <span data-slot="badge">{row.badge}</span>
+                        </Show>
+                        <Show when={row.note}>
+                          <span data-slot="note">{row.note}</span>
+                        </Show>
+                        <Show when={row.key && props.commandKeybind(row.key)}>
+                          {(keys) => <span data-slot="key">{keys()}</span>}
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              )}
+            </For>
           </Match>
         </Switch>
       </div>

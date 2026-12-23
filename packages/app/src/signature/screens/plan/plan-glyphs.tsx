@@ -20,7 +20,14 @@ export const DiamondGlyph = () => (
 export const DoneGlyph = (props: Size) => (
   <svg width={props.size} height={props.size} viewBox="0 0 12 12" aria-hidden="true">
     <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5" />
-    <path d="M3.9 6.1l1.4 1.4 2.8-2.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    <path
+      d="M3.9 6.1l1.4 1.4 2.8-2.9"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
   </svg>
 )
 export const StopGlyph = (props: Size) => (
@@ -37,16 +44,42 @@ const SkipGlyph = () => (
 const FailGlyph = () => (
   <svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true">
     <circle cx="6" cy="6" r="5.5" fill="currentColor" fill-opacity="0.18" />
-    <path d="M3.6 3.6l4.8 4.8M8.4 3.6L3.6 8.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+    <path
+      d="M3.6 3.6l4.8 4.8M8.4 3.6L3.6 8.4"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+    />
   </svg>
 )
 export const CommentGlyph = (props: Size) => (
-  <svg width={props.size} height={props.size} viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <svg
+    width={props.size}
+    height={props.size}
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
     <path d="M16.25 3.75H3.75V16.25L6.875 14.4643H16.25V3.75Z" />
   </svg>
 )
 const line = (size: number, d: string, stroke = 1.75) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={stroke} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width={stroke}
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
     <path d={d} />
   </svg>
 )
@@ -54,7 +87,17 @@ export const FileGlyph = () => line(12, "M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18")
 export const CrossGlyph = () => line(12, "M6.5 6.5l11 11M17.5 6.5l-11 11")
 export const TrashGlyph = () => line(14, "M5 7h14M10 4.5h4M7 7l1 12.5h8L17 7")
 export const OpenFileGlyph = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.75"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
     <path d="M12.5 3.5H6.5v17h12v-6" />
     <path d="M15 3.5h5.5V9M20.5 3.5l-7 7" />
   </svg>

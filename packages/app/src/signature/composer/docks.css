@@ -315,6 +315,18 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] {
   color: var(--vxs-text-2);
 }
 
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="picture"] {
+  padding: 0;
+  border: 0;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="picture"]:focus-visible,
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] button[data-slot="open"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] > img {
   display: block;
   width: 100%;
@@ -396,6 +408,19 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] > [dat
   gap: 6px;
   min-width: 0;
   color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="open"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: default;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="name"] {
@@ -866,7 +891,7 @@ html[data-shell="signature"] [data-vxs="popover"][data-vxs-composer="popover"] {
   letter-spacing: 0;
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"] {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"] {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -885,18 +910,18 @@ html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"] {
   cursor: default;
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"]:hover {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"]:hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"][aria-selected="true"] {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"][aria-selected="true"] {
   background: var(--vxs-row-selected);
   box-shadow: var(--vxs-row-selected-shadow);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"]:disabled {
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="option"]:disabled {
   opacity: 0.5;
 }
 
@@ -938,10 +963,54 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="badge"] {
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="key"] {
+/* The Commands board measures the "/" list's 8 px from inside the box's border, so it stands a pixel lower. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-composer="popover"][data-list="slash"] {
+  bottom: calc(100% + 7px);
+}
+
+/* The grouped "/" list (Commands board): a heading over each group, a 16 px glyph slot that stays when a row has no
+   glyph, and one short thing at the right that never truncates. */
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="heading"] {
+  padding: 6px 10px 4px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="group"] > [role="option"] {
+  padding-right: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="group"] [data-slot="glyph"] {
+  width: 16px;
+  height: 16px;
+}
+
+/* A user's command can have a name of any length: it gives way before the right side does. */
+html[data-shell="signature"] [data-vxs-composer="popover"] [role="group"] [data-slot="name"] {
+  flex: 0 1 auto;
+  max-width: 60%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="note"] {
   flex: none;
   font: 400 11px/14px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="key"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 4px;
+  white-space: nowrap;
+  font: 400 11px/14px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
 
@@ -949,6 +1018,12 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="empty"] {
   display: grid;
   place-items: center;
   height: 32px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="none"] {
+  padding: 8px 10px;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-3);
 }

@@ -13,6 +13,7 @@ const samples = [
   ["trayStop", () => ComputerMainCopy.trayStop(), `Stop ${Hands.NAME}`],
   ["working", () => ComputerMainCopy.working({ app: "Numbers" }), "Working in Numbers"],
   ["workingBehind", () => ComputerMainCopy.workingBehind({ app: "Numbers" }), "Working in Numbers behind your windows"],
+  ["resumeWhenDone", () => ComputerMainCopy.resumeWhenDone(), "Resume when you’re done"],
   [
     "waitingForTyping",
     () => ComputerMainCopy.waitingForTyping({ app: "Numbers" }),
@@ -30,6 +31,11 @@ const samples = [
     "notificationFinished",
     () => ComputerMainCopy.notificationFinished({ count: 23, app: "Numbers and Calculator" }),
     `${Hands.NAME} finished. 23 actions in Numbers and Calculator.`,
+  ],
+  [
+    "notificationShortcut",
+    () => ComputerMainCopy.notificationShortcut(),
+    `${Hands.NAME} stopped. Another app may be using the Stop shortcut. Click to choose another.`,
   ],
   ["notificationStopped", () => ComputerMainCopy.notificationStopped(), `${Hands.NAME} stopped.`],
   [
@@ -312,6 +318,7 @@ describe("desktop main copy", () => {
     expect(ComputerMainCopy.labels).toEqual({
       takeOver: "Take over",
       resume: "Resume",
+      checkInput: "Check mouse and keyboard",
       stop: "Stop",
       allow: "Allow",
       allowOnce: "Allow once",

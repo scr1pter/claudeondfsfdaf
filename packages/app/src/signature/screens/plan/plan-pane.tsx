@@ -17,7 +17,19 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, type Accessor } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  type Accessor,
+} from "solid-js"
 import { useLocal } from "@/context/local"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
@@ -76,7 +88,9 @@ function SessionPlanPane(props: { id: string; directory: string }) {
   const request = createMemo(() => {
     const id = view().request
     if (!drafting() || !id) return undefined
-    return sync().data.part[id]?.flatMap((part) => (part.type === "text" && !part.synthetic ? [part.text] : [])).at(0)
+    return sync()
+      .data.part[id]?.flatMap((part) => (part.type === "text" && !part.synthetic ? [part.text] : []))
+      .at(0)
   })
   const title = () => {
     if (drafting()) return view().plan?.title ?? sync().session.get(props.id)?.title ?? ctx.t("vxs.plan.title")
@@ -125,14 +139,18 @@ function SessionPlanPane(props: { id: string; directory: string }) {
     })
   }
   createEffect(
-    on([() => view().state, viewing, drafts.editing, plan.loading, plan.failed], () => {
-      queueMicrotask(() => {
-        if (!focused || focused.isConnected || document.activeElement !== document.body) return
-        focused = undefined
-        const target = footer?.isConnected ? footer : root
-        target?.focus({ preventScroll: true })
-      })
-    }, { defer: true }),
+    on(
+      [() => view().state, viewing, drafts.editing, plan.loading, plan.failed],
+      () => {
+        queueMicrotask(() => {
+          if (!focused || focused.isConnected || document.activeElement !== document.body) return
+          focused = undefined
+          const target = footer?.isConnected ? footer : root
+          target?.focus({ preventScroll: true })
+        })
+      },
+      { defer: true },
+    ),
   )
   const focus = (selector: string) =>
     queueMicrotask(() => root?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }))
@@ -248,7 +266,11 @@ function SessionPlanPane(props: { id: string; directory: string }) {
                 <VxsMenuSub>
                   <VxsMenuSubTrigger>{ctx.t("vxs.plan.more.versions")}</VxsMenuSubTrigger>
                   <VxsMenuSubContent width={180} label={ctx.t("vxs.plan.more.versions")} data-vxs-plan-surface="">
-                    <For each={earlier().map((item, index) => ({ id: item.version, number: index + 1 })).reverse()}>
+                    <For
+                      each={earlier()
+                        .map((item, index) => ({ id: item.version, number: index + 1 }))
+                        .reverse()}
+                    >
                       {(item) => (
                         <VxsMenuItem onSelect={() => setOlder(item.id)}>
                           {ctx.t("vxs.plan.more.version", { number: item.number })}
@@ -331,11 +353,18 @@ function SessionPlanPane(props: { id: string; directory: string }) {
             <Show
               when={!viewing() && drafts.editing()}
               fallback={
-                <ol role="list" data-slot="steps" aria-labelledby="vxs-plan-steps" aria-busy={drafting() ? true : undefined}>
+                <ol
+                  role="list"
+                  data-slot="steps"
+                  aria-labelledby="vxs-plan-steps"
+                  aria-busy={drafting() ? true : undefined}
+                >
                   <Show
                     when={!drafting()}
                     fallback={
-                      <For each={SKELETONS}>{(widths, index) => <PlanSkeletonStep number={index() + 1} widths={widths} />}</For>
+                      <For each={SKELETONS}>
+                        {(widths, index) => <PlanSkeletonStep number={index() + 1} widths={widths} />}
+                      </For>
                     }
                   >
                     {/* Keyed by id: the plan is read again on every streamed word, and a row must not lose its focus. */}
@@ -459,7 +488,12 @@ function Goal(props: { text: string }) {
         {props.text}
       </div>
       <Show when={long()}>
-        <button type="button" data-component="vxs-plan-goal" aria-expanded={open()} onClick={() => setOpen((value) => !value)}>
+        <button
+          type="button"
+          data-component="vxs-plan-goal"
+          aria-expanded={open()}
+          onClick={() => setOpen((value) => !value)}
+        >
           {ctx.t(open() ? "vxs.plan.goal.less" : "vxs.plan.goal.more")}
         </button>
       </Show>

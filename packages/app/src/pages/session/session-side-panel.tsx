@@ -1,4 +1,4 @@
-import { OPEN_PREVIEW } from "@/features/browser-agent/activity"
+import { OPEN_PREVIEW, previewAddress } from "@/features/browser-agent/activity"
 import {
   For,
   Match,
@@ -14,9 +14,10 @@ import {
   onCleanup,
   onMount,
   untrack,
+  type ComponentProps,
   type JSX,
 } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createStore, produce, reconcile } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import { agentColor, ATTRIBUTION_TTL_MS, resolveAgentColor } from "@/components/editor-attribution"
 import {
@@ -33,6 +34,7 @@ import {
   type ExternalActivityEntry,
   type FollowSource,
 } from "@/pages/session/agent-follow"
+import { createFileSaver } from "@/pages/session/file-saver"
 import {
   MonacoCodeEditor,
   type InlineCompleteInput,
@@ -123,6 +125,7 @@ import {
   registerSessionPanels,
   shouldShowFileTree,
   type Sizing,
+  repositoryPath,
 } from "@/pages/session/helpers"
 import { setSessionHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -135,9 +138,13 @@ import {
   type EngineeringTimelineEvent,
 } from "@/utils/engineering-timeline"
 import { showToast } from "@/utils/toast"
+import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
+import { AFTER_CLOSE, handFocus } from "@/signature/frame/hand-focus"
+import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
+import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
@@ -1858,6 +1865,8 @@ export function CodespaceWorkbench(props: {
   diffs: () => readonly RenderDiff[]
   focusReviewDiff: (path: string) => void
   sessionId?: () => string | undefined
+  /** How a message for the open session waits in its queue, for the code editor's message box. */
+  queueing?: Pick<ComponentProps<typeof PromptInput>, "shouldQueue" | "queueWhileBlocked" | "onQueue" | "onAbort">
   onClose: () => void
   embedded?: boolean
   portalMount?: Node
@@ -1889,7 +1898,6 @@ export function CodespaceWorkbench(props: {
   const [openFiles, setOpenFiles] = createSignal<string[]>([])
   const [drafts, setDrafts] = createStore<Record<string, string>>({})
   const [draftBases, setDraftBases] = createStore<Record<string, string>>({})
-  const [externalConflicts, setExternalConflicts] = createStore<Record<string, boolean>>({})
   const [inlineEditOpen, setInlineEditOpen] = createSignal(false)
   const [inlineEditInput, setInlineEditInput] = createSignal("")
   const [inlineEditRunning, setInlineEditRunning] = createSignal(false)
@@ -1930,6 +1938,8 @@ export function CodespaceWorkbench(props: {
     if (!path) return ""
     return drafts[path] ?? contents()
   })
+  /** An image, or text in another encoding: shown as it was read, and never saved. */
+  const notText = () => state()?.content !== undefined && state()?.content?.type !== "text"
   const dirty = createMemo(() => {
     const path = selectedPath()
     if (!path) return false
@@ -2327,115 +2337,88 @@ export function CodespaceWorkbench(props: {
     ))
   }
 
+  const signature = useSignature()
+  // Signature: the user closed the last tab, so no changed file opens in its place.
+  let emptied = false
+  createEffect(on(editorSessionID, () => (emptied = false), { defer: true }))
   const closeFile = (path: string) => {
     const remaining = openFiles().filter((item) => item !== path)
     setOpenFiles(remaining)
+    void saver.save(path)
     if (selectedPath() !== path) return
     const next = remaining.at(-1)
+    emptied = signature() && !next
     setSelectedPath(next)
     if (next) void file.load(next)
   }
 
-  createEffect(
-    on(
-      () => [selectedPath(), contents(), Boolean(state()?.loaded)] as const,
-      ([path, nextContent, loaded]) => {
-        if (!path || !loaded) return
-        const currentDraft = drafts[path]
-        const previousBase = draftBases[path]
-        if (currentDraft === undefined || previousBase === undefined || currentDraft === previousBase) {
-          setDrafts(path, nextContent)
-          setDraftBases(path, nextContent)
-          setExternalConflicts(path, false)
-          return
-        }
-        if (nextContent === previousBase || externalConflicts[path]) return
-        setExternalConflicts(path, true)
-        showToast({
-          title: "Workspace file changed",
-          description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
-        })
+  const diskFile = (path: string) => () => {
+    const client = sdk().client
+    const scope = sdk().scope
+    const directory = sdk().directory
+    return {
+      key: `${scope}\n${directory}\n${path}`,
+      read: async () => {
+        const result = await client.file.read({ directory, path })
+        if (result.data?.type !== "text") throw new Error(`${fileBasename(path)} is not a text file.`)
+        return result.data.content
       },
-    ),
-  )
-
-  const updateDraft = (path: string, nextContent: string) => {
-    if (externalConflicts[path]) {
-      setDraftBases(path, file.get(path)?.content?.content ?? "")
-      setExternalConflicts(path, false)
+      write: async (content: string) => {
+        await client.file.write({ directory, path, content })
+      },
+      saved: () => {
+        notifyWorkspaceFileSaved({ directory, path })
+        if (sdk().directory !== directory) return
+        return Promise.all([file.load(path, { force: true }), file.tree.refresh("")])
+      },
     }
-    setDrafts(path, nextContent)
   }
-
-  createEffect(() => {
-    if (selectedPath()) return
-    const first = props.modified()[0]
-    if (!first) return
-    openFile(first)
-  })
-
-  const saveDraft = async (options?: {
-    path?: string
-    content?: string
-    base?: string
-    loaded?: boolean
-    silent?: boolean
-  }) => {
-    const path = options?.path ?? selectedPath()
-    if (!path) return
-    const nextContent = options?.content ?? draft()
-    const baseContent = options?.base ?? contents()
-    if (nextContent === baseContent) {
-      if (!options?.silent) showToast({ title: "Already saved", description: "There are no local edits to apply." })
-      return
-    }
-
-    setSaving(true)
-    try {
-      await sdk().client.file.write({ directory: sdk().directory, path, content: nextContent })
-      notifyWorkspaceFileSaved({ directory: sdk().directory, path })
-      if (selectedPath() === path) await file.load(path, { force: true })
-      await file.tree.refresh("")
-      setDrafts(path, nextContent)
-      setDraftBases(path, nextContent)
-      setExternalConflicts(path, false)
-      if (!options?.silent)
-        showToast({ title: "Saved to workspace", description: `${path} was updated from Codespace.` })
-    } catch (error) {
+  const saver = createFileSaver({
+    delay: 650,
+    changed: (path, state) => {
+      setDrafts(path, state.draft!)
+      setDraftBases(path, state.base)
+    },
+    outdated: (path) => void file.load(path, { force: true }),
+    conflicted: (path) =>
+      showToast({
+        title: "Workspace file changed",
+        description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
+      }),
+    failed: (path, error) =>
       showToast({
         variant: "error",
         title: "Could not save edit",
-        description:
-          error instanceof Error && error.message ? error.message : "Vector could not apply this file patch.",
-      })
-    } finally {
-      setSaving(false)
+        description: `${fileBasename(path)}: ${error instanceof Error && error.message ? error.message : "Vector could not write this file."}`,
+      }),
+    busy: setSaving,
+  })
+  createEffect(() => {
+    for (const path of openFiles()) {
+      const read = file.get(path)
+      if (read?.loaded && read.content?.type === "text") saver.shown(path, read.content.content, diskFile(path))
     }
-  }
-
-  let autosaveTimer: ReturnType<typeof setTimeout> | undefined
+  })
+  // The file may have changed while its tab was in the back.
+  createEffect(on(selectedPath, (path) => path && void saver.check(path)))
   createEffect(
     on(
-      () =>
-        [
-          selectedPath(),
-          draft(),
-          contents(),
-          Boolean(state()?.loaded),
-          Boolean(externalConflicts[selectedPath() ?? ""]),
-        ] as const,
-      ([path, nextContent, baseContent, loaded, hasExternalConflict]) => {
-        if (!path || !loaded || hasExternalConflict || nextContent === baseContent) return
-        if (autosaveTimer) clearTimeout(autosaveTimer)
-        autosaveTimer = setTimeout(() => {
-          void saveDraft({ path, content: nextContent, base: baseContent, loaded, silent: true })
-        }, 650)
+      () => sdk().directory,
+      () => {
+        void saver.close()
+        setDrafts(reconcile({}))
+        setDraftBases(reconcile({}))
       },
       { defer: true },
     ),
   )
-  onCleanup(() => {
-    if (autosaveTimer) clearTimeout(autosaveTimer)
+  onCleanup(() => void saver.close())
+
+  createEffect(() => {
+    if (selectedPath() || emptied) return
+    const first = props.modified()[0]
+    if (!first) return
+    openFile(first)
   })
 
   // Models often wrap output in ``` fences even when told not to; strip them.
@@ -2589,6 +2572,10 @@ export function CodespaceWorkbench(props: {
     const path = selectedPath()
     const trimmed = instruction.trim()
     if (!path || !trimmed || inlineEditRunning()) return
+    if (notText()) {
+      showToast({ title: "Not a text file", description: `${fileBasename(path)} can be looked at here, not edited.` })
+      return
+    }
     if (!selectedModelPayload()) {
       showToast({
         variant: "error",
@@ -2627,8 +2614,13 @@ export function CodespaceWorkbench(props: {
         showToast({ title: "No changes", description: "Vector did not change the file." })
         return
       }
-      updateDraft(path, next)
-      await saveDraft({ path, content: next, silent: true })
+      if ((drafts[path] ?? file.get(path)?.content?.content) !== current)
+        throw new Error(`${fileBasename(path)} changed while Vector was editing it. Nothing was replaced; try again.`)
+      if (!saver.has(path))
+        throw new Error(`The editor closed before Vector had edited ${fileBasename(path)}. Nothing was replaced.`)
+      saver.typed(path, next)
+      // Not saved: the draft has the edit, and what went wrong has been said.
+      if (!(await saver.save(path))) return
       showToast({ title: "Applied", description: `Vector edited ${fileBasename(path)}.` })
       setInlineEditOpen(false)
       setInlineEditInput("")
@@ -2644,36 +2636,14 @@ export function CodespaceWorkbench(props: {
     }
   }
 
-  const readWorkspaceText = (path: string) =>
-    sdk()
-      .client.file.read({ directory: sdk().directory, path })
-      .then((result) => (result.data?.type === "text" ? result.data.content : undefined))
-      .catch(() => undefined)
-
   const refreshWorkspaceFiles = async (paths: string[]) => {
     const files = [...new Set(paths)]
     await file.tree.refresh("").catch(() => undefined)
-    await Promise.all(
-      files.map(async (path) => {
-        const content = await readWorkspaceText(path)
-        await file.load(path, { force: true }).catch(() => undefined)
-        if (content !== undefined) {
-          setDrafts(path, content)
-          setDraftBases(path, content)
-          setExternalConflicts(path, false)
-        }
-      }),
-    )
+    await Promise.all(files.map((path) => Promise.all([file.load(path, { force: true }), saver.check(path)])))
     return files
   }
 
-  const workspacePath = (input: string) => {
-    const root = sdk().directory.replace(/\\/g, "/").replace(/\/+$/, "")
-    const normalized = input.replace(/\\/g, "/")
-    if (normalized === root) return ""
-    if (normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1)
-    return input
-  }
+  const workspacePath = (input: string) => repositoryPath(sdk().directory, input)
 
   const workspaceAbsolutePath = (input: string) => {
     if (/^(?:[A-Za-z]:[\\/]|\/)/.test(input)) return input
@@ -2732,13 +2702,11 @@ export function CodespaceWorkbench(props: {
       if (result.data?.type !== "text") throw new Error(`Vector cannot open ${workspacePath(path)} as text.`)
       return result.data.content
     },
-    writeFile: async (path, content) => {
-      await sdk().client.file.write({
-        directory: sdk().directory,
-        path: workspacePath(path),
-        content,
-      })
-    },
+    stopped: (message) => showToast({ title: "Nothing was changed", description: message }),
+    // Only an unsaved draft is written before the language server is asked: it reads the disk.
+    syncFile: () => saver.saveAll(),
+    unsaved: (path) => saver.unsaved(workspacePath(path), diskFile(workspacePath(path))),
+    writeFile: (path, content) => saver.put(workspacePath(path), content, diskFile(workspacePath(path))),
     filesChanged: async (paths) => {
       await refreshWorkspaceFiles(paths.map(workspacePath))
     },
@@ -2759,6 +2727,149 @@ export function CodespaceWorkbench(props: {
       element.scrollTop = element.scrollHeight
     })
   })
+
+  // Signature draws the same state with its own parts (signature/screens/session-tools). An installed agent's editor
+  // has a chat of its own and keeps the look below.
+  if (signature() && !props.externalAgent) {
+    const view: CodeEditorView = {
+      get directory() {
+        return sdk().directory
+      },
+      get sessionID() {
+        return editorSessionID()
+      },
+      get path() {
+        return selectedPath()
+      },
+      get openFiles() {
+        return openFiles()
+      },
+      get loaded() {
+        return Boolean(state()?.loaded)
+      },
+      get error() {
+        return state()?.error
+      },
+      get draft() {
+        return draft()
+      },
+      get readOnly() {
+        return notText()
+      },
+      get patch() {
+        return props.diffs().find((item) => item.file === selectedPath())?.patch
+      },
+      unsaved: (path) => drafts[path] !== undefined && drafts[path] !== draftBases[path],
+      open: openFile,
+      close: closeFile,
+      update: saver.typed,
+      absolute: workspaceAbsolutePath,
+      get kinds() {
+        return props.kinds()
+      },
+      tree: {
+        state: file.tree.state,
+        children: file.tree.children,
+        expand: file.tree.expand,
+        collapse: file.tree.collapse,
+        refresh: () => void file.tree.refresh(""),
+      },
+      search: (text) =>
+        sdk()
+          // The server searches by pattern; what the user typed is plain text.
+          .client.find.text({ directory: sdk().directory, pattern: text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") })
+          .then((result) =>
+            (result.data ?? []).map((hit) => ({
+              path: workspacePath(hit.path.text),
+              line: hit.line_number,
+              text: hit.lines.text,
+            })),
+          ),
+      get problems() {
+        return problems()
+      },
+      ignoreProblem: (problem) => setIgnoredProblems(new Set([...ignoredProblems(), problemKey(problem)])),
+      follow,
+      get reveal() {
+        return editorReveal()
+      },
+      get followAgent() {
+        return followAgent()
+      },
+      setFollowAgent: settings.editor.setFollowAgent,
+      get following() {
+        return follow.following()
+      },
+      get running() {
+        return agentRunning()
+      },
+      get vectorTab() {
+        return settings.editor.aiAutocomplete()
+      },
+      setVectorTab: settings.editor.setAiAutocomplete,
+      get workspaces() {
+        return editorWorkspaces().map((workspace) => {
+          const files = [
+            ...workspace.changedFiles.filter((path) => !workspaceTouches[workspace.id]?.includes(path)),
+            ...(workspaceTouches[workspace.id] ?? []),
+          ].map(normalizedWorkspacePath)
+          const latest = files.at(-1)
+          return {
+            id: workspace.id,
+            name: workspace.name,
+            color: workspaceColor(workspace.id),
+            file: latest,
+            files,
+            running: workspaceIsRunning(workspace.status),
+            status: workspaceStatusLabel(workspace.status),
+            tip: `${workspace.taskPrompt}\n${workspace.lastAction} · ${workspaceStatusLabel(workspace.status)}\n${workspace.gitBranch ?? workspace.isolatedPath}`,
+            watched: followedWorkspace() === workspace.id,
+            watch: () => {
+              if (!latest) return
+              if (isForeignWorkspace(workspace)) return watchWorkspace(workspace, latest)
+              openFile(latest)
+            },
+          }
+        })
+      },
+      get workspaceError() {
+        return liveWorkspaceError()
+      },
+      get copy() {
+        const copy = workspaceView()
+        return copy ? { ...copy, text: workspaceTexts[copy.key], reveal: workspaceReveal() } : undefined
+      },
+      stopWatching: stopWatchingWorkspace,
+      complete: aiComplete,
+      languageService,
+      inline: {
+        get open() {
+          return inlineEditOpen()
+        },
+        get text() {
+          return inlineEditInput()
+        },
+        get running() {
+          return inlineEditRunning()
+        },
+        get selection() {
+          return inlineEditSelection()
+        },
+        show: (selection) => {
+          setInlineEditSelection(selection)
+          setInlineEditOpen(true)
+        },
+        type: setInlineEditInput,
+        run: () => void runInlineEdit(inlineEditInput()),
+        hide: () => {
+          setInlineEditOpen(false)
+          setInlineEditSelection(undefined)
+        },
+      },
+      back: () => props.onClose(),
+    }
+    return <SignatureCodeEditor view={view} />
+  }
 
   return (
     <Portal mount={props.portalMount}>
@@ -3254,11 +3365,12 @@ export function CodespaceWorkbench(props: {
                               <MonacoCodeEditor
                                 path={workspaceAbsolutePath(path())}
                                 value={draft()}
+                                readOnly={notText()}
                                 attributions={follow.attributionsFor(path())}
                                 reveal={editorReveal()}
                                 cursors={follow.cursorsFor(path())}
                                 typing={followAgent() ? follow.typingFor(path()) : undefined}
-                                onChange={(next) => updateDraft(path(), next)}
+                                onChange={(next) => saver.typed(path(), next)}
                                 inlineComplete={props.externalAgent ? undefined : aiComplete}
                                 languageService={languageService}
                                 onInlineEdit={
@@ -3346,6 +3458,7 @@ export function CodespaceWorkbench(props: {
                                     }
                                   >
                                     <PromptInput
+                                      {...props.queueing}
                                       controls={editorInputController()}
                                       class="vector-editor-agent-composer !min-h-[104px] !rounded-[10px] !border-[#343434] !bg-[#181818] shadow-[0_8px_24px_rgba(0,0,0,0.2)]"
                                     />
@@ -3882,6 +3995,8 @@ export function SessionSidePanel(props: {
   focusReviewDiff: (path: string) => void
   reviewSnap: boolean
   size: Sizing
+  /** How a message for the open session waits in its queue, for the code editor's message box. */
+  queueing?: Pick<ComponentProps<typeof PromptInput>, "shouldQueue" | "queueWhileBlocked" | "onQueue" | "onAbort">
 }) {
   const layout = useLayout()
   const settings = useSettings()
@@ -4410,6 +4525,13 @@ export function SessionSidePanel(props: {
   // Root session → the turn last toasted; undefined when it was not known.
   const followToasts = new Map<string, string | undefined>()
   const sessionParent = (sessionID: string) => sync().session.get(sessionID)?.parentID
+  // Signature takes the offer to watch away once the editor is open.
+  let followToast: number | undefined
+  createEffect(() => {
+    if (!signature() || !codespaceOpen() || followToast === undefined) return
+    toaster.dismiss(followToast)
+    followToast = undefined
+  })
   // A toast whose turn was not known stands until the session goes idle.
   createEffect(() => {
     const page = params.id
@@ -4441,7 +4563,7 @@ export function SessionSidePanel(props: {
           return
         }
         followToasts.set(root, turn)
-        showToast({
+        followToast = showToast({
           title: `${target.agentName} is editing ${fileBasename(target.path)}`,
           description: target.path,
           actions: [{ label: "Watch", onClick: vectorspaceTab }],
@@ -4459,7 +4581,12 @@ export function SessionSidePanel(props: {
     announceWorkspaceMode("agent")
   }
   // "Show" on the browser indicator: Preview on this session's own browser.
-  const onOpenPreview = () => openPreviewTab()
+  // One that names a page opens it there.
+  const onOpenPreview = (event: Event) => {
+    const url = previewAddress(event)
+    if (url) return openInBrowser(url)
+    openPreviewTab()
+  }
   globalThis.window?.addEventListener(OPEN_PREVIEW, onOpenPreview)
   onCleanup(() => globalThis.window?.removeEventListener(OPEN_PREVIEW, onOpenPreview))
 
@@ -4530,7 +4657,19 @@ export function SessionSidePanel(props: {
     // the Background tasks pane, and a field in the panel (the Changes filter clears
     // first; once it is empty, Esc there leaves the field and the next one closes).
     const target = event.target
-    if (target instanceof Element && target.closest('[data-component="file-search"], .vector-bg-tasks, [data-vxs-screen="plan"][data-editing]')) return
+    // Signature: Esc ends a drag of the sidebar's edge, belongs to its Tasks pane, and to the terminal and the
+    // message box, which it draws beside the editor.
+    if (signature() && document.querySelector('[data-vxs-part="sidebar-resize"][data-dragging]')) return
+    if (signature() && target instanceof Element) {
+      if (target.closest("#vector-bg-tasks")) return
+      if (target.closest("#terminal-panel")) return
+      if (activeTab() === "codespace" && target.closest("[data-vector-session-conversation]")) return
+    }
+    if (
+      target instanceof Element &&
+      target.closest('[data-component="file-search"], .vector-bg-tasks, [data-vxs-screen="plan"][data-editing]')
+    )
+      return
     if (
       target instanceof HTMLElement &&
       target.closest("#review-panel") &&
@@ -4542,6 +4681,7 @@ export function SessionSidePanel(props: {
     const reader = document.querySelector('#review-panel [data-component="session-review-v2"][data-view="file"]')
     if (reader && (target === document.body || (target instanceof Node && reader.contains(target)))) return
     event.preventDefault()
+    if (signature()) return handFocus(closePanel, AFTER_CLOSE)
     closePanel()
   }
 
@@ -4590,7 +4730,14 @@ export function SessionSidePanel(props: {
     if (tab === "review") setKeptReview(sessionKey(), false)
     tabs().close(tab)
   }
-  createEffect(() => setPanelFacts({ review: props.canReview(), research: hasResearch() }))
+  createEffect(() =>
+    setPanelFacts({
+      review: props.canReview(),
+      research: hasResearch(),
+      changes: props.hasReview() ? props.reviewCount() : undefined,
+    }),
+  )
+  onCleanup(() => setPanelFacts("changes", undefined))
 
   // The content of today's panes, drawn once here and handed out two ways: inside today's tab contents, and as the
   // slots the pane files in signature/panels render under the flag.
@@ -4605,6 +4752,7 @@ export function SessionSidePanel(props: {
           diffs={diffs}
           focusReviewDiff={props.focusReviewDiff}
           sessionId={() => params.id}
+          queueing={props.queueing}
           onClose={closePanel}
           follow={agentFollow}
         />
@@ -4711,9 +4859,7 @@ export function SessionSidePanel(props: {
         data-vector-review-panel
         data-vxs-panel={signature() ? panelStripKind(stripPanes()) : undefined}
         // Signature names the panel after its open pane, as the boards do ("Changes"); a file tab keeps today's name.
-        aria-label={language.t(
-          (signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles",
-        )}
+        aria-label={language.t((signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles")}
         aria-hidden={!open()}
         inert={!open()}
         class="relative min-w-0 h-full flex shrink-0 overflow-hidden bg-background-base"
@@ -4761,7 +4907,6 @@ export function SessionSidePanel(props: {
                         panes={stripPanes()}
                         files={stripFiles()}
                         active={activeTab()}
-                        count={props.hasReview() ? props.reviewCount() : undefined}
                         session={session}
                         filePath={file.pathFromTab}
                         onPick={handleTabChange}

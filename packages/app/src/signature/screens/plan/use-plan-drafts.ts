@@ -73,7 +73,7 @@ export function usePlanTidy(plan: UsePlan) {
             ...written.flatMap(([step, text]) => (text?.trim() ? [step] : [])),
           ].filter((step) => !removed(step)),
         ).size
-        const said = gone[session]?.version === view.plan.version ? gone[session]?.count ?? 0 : 0
+        const said = gone[session]?.version === view.plan.version ? (gone[session]?.count ?? 0) : 0
         if (count + said > 0) setGone(session, { version: view.plan.version, count: count + said })
         if (count + said === 0 && gone[session]) setGone(session, undefined)
         comments.items.forEach((item) => {

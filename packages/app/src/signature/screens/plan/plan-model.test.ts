@@ -62,7 +62,20 @@ describe("files", () => {
   })
 
   test("a path that leaves the project, or names no file, is refused", () => {
-    for (const path of ["", "  ", ".", "/etc/hosts", "~/notes", "C:\\a.ts", "file:///a", "../a.ts", "a/../../b", "a\\..\\b", "src/", "a\nb"])
+    for (const path of [
+      "",
+      "  ",
+      ".",
+      "/etc/hosts",
+      "~/notes",
+      "C:\\a.ts",
+      "file:///a",
+      "../a.ts",
+      "a/../../b",
+      "a\\..\\b",
+      "src/",
+      "a\nb",
+    ])
       expect(projectPath(path)).toBeUndefined()
     expect(projectPath("a".repeat(SessionPlan.LIMITS.text + 1))).toBeUndefined()
   })
@@ -82,7 +95,10 @@ describe("files", () => {
 
 describe("order", () => {
   test("moves a step and keeps it inside the list", () => {
-    const ids = (from: number, to: number) => moveStep(plan.steps, from, to).map((item) => item.id).join("")
+    const ids = (from: number, to: number) =>
+      moveStep(plan.steps, from, to)
+        .map((item) => item.id)
+        .join("")
     expect(ids(0, 1)).toBe("bac")
     expect(ids(0, 9)).toBe("bca")
     expect(ids(2, -1)).toBe("cab")
@@ -108,7 +124,11 @@ describe("finishEdit", () => {
   test("trims, keeps the goal, and reads as a plan", () => {
     const result = finishEdit(plan, [step("a", { title: " New ", description: " Text " })])
     if (!("plan" in result)) throw new Error("no plan")
-    expect(result.plan).toMatchObject({ title: "A plan", goal: "The goal", steps: [{ title: "New", description: "Text" }] })
+    expect(result.plan).toMatchObject({
+      title: "A plan",
+      goal: "The goal",
+      steps: [{ title: "New", description: "Text" }],
+    })
     expect(SessionPlan.decodePlan({ ...result.plan, version: "v2" })._tag).toBe("Some")
   })
 })

@@ -5,6 +5,7 @@ export const plan = {
   "vxs.plan.title": "Plan",
   "vxs.plan.chip.drafting": "Drafting",
   "vxs.plan.chip.ready": "Ready for you",
+  "vxs.plan.badge.ready": "Ready",
   "vxs.plan.chip.running": "Running · {{step}} of {{total}}",
   "vxs.plan.chip.done": "Done",
   "vxs.plan.chip.stopped": "Stopped",

@@ -2,7 +2,7 @@
 // rows in the conversation, the work line and the Changes pane, so none of them folds the messages again.
 import type { Plan } from "@vectordevai/core/session/plan"
 import { createSignal } from "solid-js"
-import { useSessionLayout } from "@/pages/session/session-layout"
+import { useFrameContext } from "../../frame/frame-context"
 
 type Shown = { sessionID: string; view: Plan.View; editing?: string }
 
@@ -16,14 +16,10 @@ export function shownPlan(sessionID: string | undefined) {
   return held && held.sessionID === sessionID ? held : undefined
 }
 
-/** Opens the side panel on the Plan pane. */
+/** Opens the side panel on the Plan pane. False while it cannot open. */
 export function useOpenPlan() {
-  const layout = useSessionLayout()
-  return () => {
-    layout.view().reviewPanel.open("other")
-    void layout.tabs().open("plan")
-    layout.tabs().setActive("plan")
-  }
+  const ctx = useFrameContext()
+  return () => ctx.openPanel("plan")
 }
 
 /** "1 step", "5 steps": the plural of a pair of keys that end in `one` and `other`. */

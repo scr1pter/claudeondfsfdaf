@@ -31,10 +31,9 @@ export function PlanDock(props: {
   const planMode = usePlanMode()
   const panel = useSidePanelState()
   const open = useOpenPlan()
-  const plan = usePlan(
-    () => (props.sessionID ? { id: props.sessionID, directory: sdk().directory } : undefined),
-    { finished: false },
-  )
+  const plan = usePlan(() => (props.sessionID ? { id: props.sessionID, directory: sdk().directory } : undefined), {
+    finished: false,
+  })
   const actions = usePlanActions(plan)
   usePlanTidy(plan)
   const limits = usePlanLimits()
@@ -51,8 +50,8 @@ export function PlanDock(props: {
   createEffect(() => {
     const request = view().request
     if (view().state !== "drafting" || !request || opened.has(request)) return
-    opened.add(request)
-    if (window.innerWidth >= OPENS_FROM) open()
+    // The pane's command is there a moment after the session, so this runs again until it opened.
+    if (window.innerWidth < OPENS_FROM || open()) opened.add(request)
   })
 
   // Plan mode is forgotten when a session is left. Coming back to a plan that waits turns it on again, once per visit.
@@ -70,8 +69,7 @@ export function PlanDock(props: {
     on(
       () => ({ session: props.sessionID, ready: view().state === "ready", approved: !!view().approved }),
       (now, before) => {
-        if (now.session === before?.session && before?.ready && now.approved)
-          planMode.setEnabled(false)
+        if (now.session === before?.session && before?.ready && now.approved) planMode.setEnabled(false)
       },
     ),
   )

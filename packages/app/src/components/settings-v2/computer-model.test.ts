@@ -145,6 +145,20 @@ describe("Settings status pill", () => {
       kind: "off",
       note: "computer.availability.elevated",
     })
+    // Main keeps the phase off until the check for administrator answers.
+    expect(
+      off(
+        ready({
+          phase: "off",
+          status: {
+            available: false,
+            reason: "helper_missing",
+            problem: "elevation_unchecked",
+            backend: "local-windows",
+          },
+        }),
+      ),
+    ).toEqual({ key: "computer.status.off", kind: "off", note: "computer.availability.elevationUnchecked" })
     expect(off(ready({ permissions: { ...mac(), helperStart: "failed" } }))).toEqual({
       key: "computer.status.off",
       kind: "off",

@@ -9,6 +9,7 @@ import { usePlatform } from "./platform"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
+import { updatedDraft } from "./draft-tab"
 import { createTabMemory } from "./tab-memory"
 
 export type SessionTab = {
@@ -106,6 +107,9 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       if (recent.key && !next.some((tab) => tabKey(tab) === recent.key)) setRecentKey(undefined)
     })
 
+    // The sessions that drafts became while another page covered them: the browser's history still names the draft.
+    const promoted = new Map<string, SessionTab>()
+
     const navigateTab = (tab: Tab) => {
       const href = tabHref(tab)
       setRecentKey(tabKey(tab))
@@ -163,8 +167,17 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         if (!tab || tab.type !== "draft") throw new Error(`Draft not found: ${draftID}`)
         return tab
       },
-      /** `send` submits the prompt as soon as the draft can, starting the agent. */
-      newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string, options?: { send?: boolean }) {
+      /** The drafts that still exist, or undefined until they have been read. */
+      drafts: () => (ready() ? store.flatMap((tab) => (tab.type === "draft" ? [tab.draftID] : [])) : undefined),
+      /**
+       * `send` submits the prompt as soon as the draft can, starting the agent. `replace` puts the draft in the place
+       * of the page that opened it, so Back does not land on a page that only leads here.
+       */
+      newDraft(
+        draft: Omit<DraftTab, "type" | "draftID">,
+        prompt?: string,
+        options?: { send?: boolean; replace?: boolean },
+      ) {
         const draftID = uuid()
         void startTransition(() => {
           setStore(
@@ -176,6 +189,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
             prompt
               ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}`
               : draftHref(draftID),
+            { replace: options?.replace },
           )
         })
         return draftID
@@ -184,15 +198,21 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         void startTransition(() => {
           setStore(
             (tab) => tab.type === "draft" && tab.draftID === draftID,
-            produce((tab) => Object.assign(tab, draft)),
+            produce((tab) => tab.type === "draft" && Object.assign(tab, updatedDraft({ ...tab }, draft))),
           )
         })
+      },
+      /** The session a draft became under another page in this run, while that session is there. */
+      sentTo: (draftID: string | undefined) => {
+        const session = draftID ? promoted.get(draftID) : undefined
+        return session && tabHref(session)
       },
       promoteDraft(draftID: string, session: Omit<SessionTab, "type">) {
         // Keep the replacement and navigation atomic so /new-session never renders
         // after its backing draft tab has been removed from the store.
         const active = location.pathname === "/new-session" && location.query.draftId === draftID
         const next = { type: "session" as const, ...session }
+        if (!active) promoted.set(draftID, next)
         void startTransition(() => {
           setStore(
             produce((tabs) => {
@@ -220,10 +240,13 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         for (const key of removed) memory.remove(key)
         if (recent.key && removed.includes(recent.key)) setRecentKey(undefined)
         for (const draftID of drafts) removeDraftPersisted(draftID)
+        for (const [draftID, session] of promoted) if (session.server === key) promoted.delete(draftID)
         if (server.key === key) navigate("/")
       },
       removeSessions: (input: SessionTabsRemovedDetail) => {
         const targetServer = input.server ?? server.key
+        for (const [draftID, session] of promoted)
+          if (session.server === targetServer && input.sessionIDs.includes(session.sessionId)) promoted.delete(draftID)
         const removed = store
           .filter(
             (tab) => tab.type === "session" && tab.server === targetServer && input.sessionIDs.includes(tab.sessionId),

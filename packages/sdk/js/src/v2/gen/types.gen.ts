@@ -2595,6 +2595,7 @@ export type ConfigWithLocks = {
     batch_tool?: boolean
     openTelemetry?: boolean
     primary_tools?: Array<string>
+    browser_check?: boolean
     continue_loop_on_deny?: boolean
     mcp_timeout?: number
     policies?: Array<ConfigV2ExperimentalPolicy>
@@ -2797,6 +2798,7 @@ export type Config = {
     batch_tool?: boolean
     openTelemetry?: boolean
     primary_tools?: Array<string>
+    browser_check?: boolean
     continue_loop_on_deny?: boolean
     mcp_timeout?: number
     policies?: Array<ConfigV2ExperimentalPolicy>
@@ -2821,6 +2823,62 @@ export type TeamsError = {
   name: "TeamsError"
   data: {
     code: "unavailable" | "denied" | "invalid" | "storage"
+    message: string
+  }
+}
+
+export type ArtifactKind = "page" | "document" | "diagram" | "report" | "screenshot"
+
+export type ArtifactSource =
+  | {
+      type: "file"
+      path: string
+      exists?: boolean
+      size?: number
+    }
+  | {
+      type: "url"
+      url: string
+      shotPartID: string
+    }
+  | {
+      type: "part"
+      url?: string
+    }
+  | {
+      type: "report"
+      runID: string
+      version: number
+    }
+
+export type Artifact = {
+  id: string
+  kind: ArtifactKind
+  title: string
+  detail?: string
+  sessionID: string
+  messageID: string
+  partID: string
+  created: number
+  updated: number
+  source: ArtifactSource
+}
+
+export type ArtifactSession = {
+  id: string
+  title: string
+  updated: number
+}
+
+export type ArtifactList = {
+  items: Array<Artifact>
+  sessions: Array<ArtifactSession>
+  more: boolean
+}
+
+export type NotFoundError = {
+  name: "NotFoundError"
+  data: {
     message: string
   }
 }
@@ -5081,13 +5139,6 @@ export type Session2 = {
   }
 }
 
-export type NotFoundError = {
-  name: "NotFoundError"
-  data: {
-    message: string
-  }
-}
-
 export type SessionBusyError = {
   _tag: "SessionBusyError"
   sessionID: string
@@ -6616,6 +6667,7 @@ export type ComputerState2 = {
   step?: string
   pause?: ComputerPauseReason
   secureInputHolder?: string
+  problem?: "helper_restart" | "input_check" | "stop_shortcut"
   ask?: {
     requestID: string
     directory: string
@@ -12905,6 +12957,43 @@ export type EventSubscribeResponses = {
 }
 
 export type EventSubscribeResponse = EventSubscribeResponses[keyof EventSubscribeResponses]
+
+export type ArtifactListData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    sessionID?: string
+  }
+  url: "/artifact"
+}
+
+export type ArtifactListErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type ArtifactListError = ArtifactListErrors[keyof ArtifactListErrors]
+
+export type ArtifactListResponses = {
+  /**
+   * Artifacts
+   */
+  200: ArtifactList
+}
+
+export type ArtifactListResponse = ArtifactListResponses[keyof ArtifactListResponses]
 
 export type ComputerProtectedPathsData = {
   body?: never

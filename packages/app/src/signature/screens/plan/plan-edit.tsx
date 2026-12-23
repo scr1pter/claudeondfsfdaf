@@ -90,8 +90,16 @@ export function PlanEdit(props: { drafts: PlanDrafts; scroller: () => HTMLElemen
       }),
       { signal: events.signal },
     )
-    window.addEventListener("pointerup", mine(() => end(true)), { signal: events.signal })
-    window.addEventListener("pointercancel", mine(() => end(false)), { signal: events.signal })
+    window.addEventListener(
+      "pointerup",
+      mine(() => end(true)),
+      { signal: events.signal },
+    )
+    window.addEventListener(
+      "pointercancel",
+      mine(() => end(false)),
+      { signal: events.signal },
+    )
     // Escape gives the drag up, and nothing around the plan hears it.
     window.addEventListener(
       "keydown",
@@ -163,7 +171,12 @@ function EditStep(props: {
   const step = () => props.drafts.editing()?.steps.find((item) => item.id === props.id)
   const untitled = () => props.drafts.problem()?.step === props.id
   return (
-    <li data-component="plan-step" data-step={props.id} data-look="edit" data-dragging={props.dragging ? "" : undefined}>
+    <li
+      data-component="plan-step"
+      data-step={props.id}
+      data-look="edit"
+      data-dragging={props.dragging ? "" : undefined}
+    >
       <div data-slot="lead">
         <button
           type="button"

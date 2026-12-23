@@ -92,7 +92,8 @@ export function PlanMessage(props: { sessionID: string; parts: Part[]; children:
     return op?.op === "approve" ? op : undefined
   })
   const text = (op: Extract<SessionPlan.Op, { op: "approve" }>) => {
-    const steps = shownPlan(props.sessionID)?.view.versions.find((item) => item.version === op.version)?.plan.steps.length
+    const steps = shownPlan(props.sessionID)?.view.versions.find((item) => item.version === op.version)?.plan.steps
+      .length
     const mode = language.t(op.mode === "full" ? "vxs.plan.mode.full" : "vxs.plan.mode.manual")
     if (!steps) return language.t("vxs.plan.chat.runInMode", { mode })
     return language.t("vxs.plan.chat.runIn", {

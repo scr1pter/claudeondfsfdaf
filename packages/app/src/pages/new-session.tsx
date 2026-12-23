@@ -3,7 +3,7 @@ import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
 import { NewSessionDesignView } from "@/components/session"
 import { useSignature } from "@/signature/flag"
-import { SignatureNewSession } from "@/signature/session/new-session"
+import { SignatureNewSessionPage } from "@/signature/session/new-session-page"
 import { PromptInput } from "@/components/prompt-input"
 import {
   PromptProjectAddButton,
@@ -16,6 +16,9 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
+import type { NewSessionWorktreeMade } from "@/components/prompt-input/submit"
+import { sameRepository } from "@/context/draft-tab"
+import { useTabs, type DraftTab } from "@/context/tabs"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
@@ -40,10 +43,12 @@ export default function NewSessionPage() {
   const language = useLanguage()
   const route = useSessionKey()
   const signature = useSignature()
+  const tabs = useTabs()
   const [searchParams, setSearchParams] = useSearchParams<{ draftId?: string; prompt?: string; send?: string }>()
   // The prompt to send once models load, when one arrives with send (a Fix
-  // this deploy handoff, for example).
-  const [autoSubmit, setAutoSubmit] = createSignal<string>()
+  // this deploy handoff, for example). `true` sends what the composer holds: a
+  // message that waited for its project to be chosen (Signature).
+  const [autoSubmit, setAutoSubmit] = createSignal<string | true>()
 
   useComposerCommands()
 
@@ -60,10 +65,22 @@ export default function NewSessionPage() {
     onDone: () => inputRef?.focus(),
   })
 
-  const [store, setStore] = createStore<{ worktree?: string }>({})
+  // Where each draft starts: two drafts of one repository share this page. A draft can also bring its own answer, such
+  // as "create" for a new workspace of its repository, or the worktree a failed first send left behind.
+  const [store, setStore] = createStore<{ worktree: Record<string, string | undefined> }>({ worktree: {} })
+  const draftTab = (draftID: string | undefined) =>
+    tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+  const chosenWorktree = () => store.worktree[searchParams.draftId ?? ""] ?? draftTab(searchParams.draftId)?.worktree
+  // The draft keeps the choice too: it is there again after another page or a restart. The page's own copy answers
+  // until the tab has it.
+  const chooseWorktree = (value: string | undefined, draftID = searchParams.draftId) => {
+    setStore("worktree", draftID ?? "", value)
+    if (draftID) tabs.updateDraft(draftID, { worktree: value })
+  }
 
   const newSessionWorktree = createMemo(() => {
-    if (store.worktree) return store.worktree
+    const chosen = chosenWorktree()
+    if (chosen) return chosen
     const project = sync().project
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -111,7 +128,17 @@ export default function NewSessionPage() {
     (promise) => promise.then(() => true),
   )
 
-  // The composer block, shared by today's view and the Signature one (seam 8): every bit of logic above stays here.
+  const changeWorktree = (value: string) =>
+    chooseWorktree(value === "main" && sync().project?.worktree !== sdk().directory ? sync().project?.worktree : value)
+
+  // Not for a draft that was moved meanwhile: its next message belongs in the repository it is in now.
+  const worktreeMade: NewSessionWorktreeMade = (directory, from) => {
+    if (!from.draft) return chooseWorktree(directory)
+    const place = { server: from.draft.server, directory: from.directory }
+    if (sameRepository(draftTab(from.draft.id), place)) chooseWorktree(directory, from.draft.id)
+  }
+
+  // Today's composer block. The Signature screen (seam 8) shares all of the state above and builds its own chips.
   const composer = () => (
     <Show
       when={prompt.ready() || promptReady()}
@@ -129,7 +156,8 @@ export default function NewSessionPage() {
             inputRef = el
           }}
           newSessionWorktree={newSessionWorktree()}
-          onNewSessionWorktreeReset={() => setStore("worktree", undefined)}
+          onNewSessionWorktreeReset={(draftID) => chooseWorktree(undefined, draftID)}
+          onNewSessionWorktreeMade={worktreeMade}
           onSubmit={() => comments.clear()}
           autoSubmit={autoSubmit()}
           onAutoSubmit={() => setAutoSubmit(undefined)}
@@ -157,14 +185,7 @@ export default function NewSessionPage() {
                 projectRoot={projectRoot()}
                 workspaces={sync().project?.sandboxes ?? []}
                 branch={selectedBranch()}
-                onChange={(value) =>
-                  setStore(
-                    "worktree",
-                    value === "main" && sync().project?.worktree !== sdk().directory
-                      ? sync().project?.worktree
-                      : value,
-                  )
-                }
+                onChange={changeWorktree}
                 onDone={() => inputRef?.focus()}
               />
             </Show>
@@ -194,7 +215,24 @@ export default function NewSessionPage() {
           </div>
         }
       >
-        <SignatureNewSession>{composer()}</SignatureNewSession>
+        <SignatureNewSessionPage
+          controls={inputController()}
+          projects={projectController}
+          known={projectControls().available}
+          ready={!!(prompt.ready() || promptReady())}
+          worktree={newSessionWorktree()}
+          onWorktree={(value) => (value ? changeWorktree(value) : chooseWorktree(undefined))}
+          onWorktreeUsed={(draftID) => chooseWorktree(undefined, draftID)}
+          onWorktreeMade={worktreeMade}
+          root={projectRoot()}
+          branch={selectedBranch()}
+          ref={(el) => {
+            inputRef = el
+          }}
+          onDone={() => inputRef?.focus()}
+          autoSubmit={autoSubmit()}
+          onAutoSubmit={setAutoSubmit}
+        />
       </Show>
     </div>
   )

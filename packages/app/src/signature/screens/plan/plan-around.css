@@ -202,3 +202,18 @@ html[data-shell="signature"] [data-vxs-plan="changes"] {
   letter-spacing: 0;
   color: var(--vxs-text-2);
 }
+
+/* ---- The pane's badge ---- */
+
+/* A dot waits for the person, in the colour that says so everywhere. Its word is in the menu, not on the chip. */
+html[data-shell="signature"] [data-vxs-part="pane-badge"] [data-slot="dot"] {
+  background: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="dot"] ~ [data-slot="count"] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] [data-slot="dot"] ~ [data-slot="count"] {
+  color: var(--vxs-text-2);
+}

@@ -103,7 +103,13 @@ export function PlanFooter(props: {
           {ctx.t("vxs.plan.footer.cancel")}
         </Action>
         <Show when={!props.drafts.newer()}>
-          <Action kind="primary" action="save" off={props.offline} busy={props.actions.pending()} onPress={props.onSaveEdit}>
+          <Action
+            kind="primary"
+            action="save"
+            off={props.offline}
+            busy={props.actions.pending()}
+            onPress={props.onSaveEdit}
+          >
             {ctx.t("vxs.plan.footer.save")}
           </Action>
         </Show>
@@ -156,7 +162,13 @@ export function PlanFooter(props: {
         >
           {comments() > 0 ? count("vxs.plan.footer.send", comments()) : ctx.t("vxs.plan.footer.keep")}
         </Action>
-        <Action kind="secondary" action="edit" off={props.offline} busy={props.actions.pending()} onPress={props.onStartEdit}>
+        <Action
+          kind="secondary"
+          action="edit"
+          off={props.offline}
+          busy={props.actions.pending()}
+          onPress={props.onStartEdit}
+        >
           {ctx.t("vxs.plan.footer.edit")}
         </Action>
         <Action
@@ -190,7 +202,13 @@ export function PlanFooter(props: {
         <Action kind="secondary" action="review" onPress={props.onReview}>
           {ctx.t("vxs.plan.footer.review")}
         </Action>
-        <Action kind="ghost" action="new" off={props.offline} busy={props.actions.pending()} onPress={() => void props.drafts.discard()}>
+        <Action
+          kind="ghost"
+          action="new"
+          off={props.offline}
+          busy={props.actions.pending()}
+          onPress={() => void props.drafts.discard()}
+        >
           {ctx.t("vxs.plan.footer.new")}
         </Action>
       </Match>
@@ -201,7 +219,13 @@ export function PlanFooter(props: {
         <span data-slot="say" data-tone="plain">
           {ctx.t("vxs.plan.footer.stopped", { step: at(), total: total() })}
         </span>
-        <Action kind="ghost" action="new" off={props.offline} busy={props.actions.pending()} onPress={() => void props.drafts.discard()}>
+        <Action
+          kind="ghost"
+          action="new"
+          off={props.offline}
+          busy={props.actions.pending()}
+          onPress={() => void props.drafts.discard()}
+        >
           {ctx.t("vxs.plan.footer.new")}
         </Action>
         <Action
@@ -225,7 +249,12 @@ function ModeRow(props: { value: SessionPlan.Mode }) {
     <VxsMenuRadioItem
       value={props.value}
       data-row="described"
-      icon={<span data-slot="dot" style={{ "--vxs-chip-dot": `var(--vxs-dot-${props.value === "full" ? "full" : "neutral"})` }} />}
+      icon={
+        <span
+          data-slot="dot"
+          style={{ "--vxs-chip-dot": `var(--vxs-dot-${props.value === "full" ? "full" : "neutral"})` }}
+        />
+      }
     >
       <span data-slot="name">{ctx.t(`vxs.plan.footer.${props.value}`)}</span>
       <span data-slot="about">{ctx.t(`vxs.plan.footer.${props.value}About`)}</span>

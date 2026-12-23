@@ -52,9 +52,18 @@ export function PlanStep(props: {
   const ctx = useFrameContext()
   const paths = () => props.step.files.map((file) => file.path)
   return (
-    <li data-component="plan-step" data-step={props.step.id} data-look={props.look} aria-current={props.look === "running" ? "step" : undefined}>
+    <li
+      data-component="plan-step"
+      data-step={props.step.id}
+      data-look={props.look}
+      aria-current={props.look === "running" ? "step" : undefined}
+    >
       <div data-slot="lead">
-        <StepMark look={props.look} number={props.number} label={ctx.t(`vxs.plan.step.${props.look}`, { step: props.number })} />
+        <StepMark
+          look={props.look}
+          number={props.number}
+          label={ctx.t(`vxs.plan.step.${props.look}`, { step: props.number })}
+        />
       </div>
       <div data-slot="main">
         <div data-slot="title">{props.step.title}</div>
@@ -130,7 +139,12 @@ export function PlanStep(props: {
       </div>
       <div data-slot="end">
         <Show when={props.comment}>
-          <span data-slot="count" role="img" aria-label={ctx.t("vxs.plan.comment.count")} title={ctx.t("vxs.plan.comment.count")}>
+          <span
+            data-slot="count"
+            role="img"
+            aria-label={ctx.t("vxs.plan.comment.count")}
+            title={ctx.t("vxs.plan.comment.count")}
+          >
             <CommentGlyph size={11} />1
           </span>
         </Show>
@@ -149,7 +163,13 @@ export function PlanStep(props: {
   )
 }
 
-function NoteEditor(props: { label: string; text: string; onType(text: string): void; onSave(): void; onCancel(): void }) {
+function NoteEditor(props: {
+  label: string
+  text: string
+  onType(text: string): void
+  onSave(): void
+  onCancel(): void
+}) {
   const ctx = useFrameContext()
   return (
     <div
