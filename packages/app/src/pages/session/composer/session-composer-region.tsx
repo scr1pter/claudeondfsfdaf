@@ -4,7 +4,7 @@ import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { ResearchPlanCard } from "@/features/research/plan-card"
-import { planCard, planPart } from "@/features/research/research-model"
+import { planCard, planPart, stickyMode } from "@/features/research/research-model"
 import { SessionPermissionDock } from "@/pages/session/composer/session-permission-dock"
 import { SessionQuestionDock } from "@/pages/session/composer/session-question-dock"
 import { SessionFollowupDock } from "@/pages/session/composer/session-followup-dock"
@@ -70,24 +70,35 @@ export function SessionComposerRegion(props: {
     const agents = backgroundTasks?.cards().flatMap((card) => card.agents) ?? []
     return agents.find((agent) => agent.status === "running")?.task?.currentStep
   }
-  // The Signature work line always ends with what is happening: the retry notice, the computer line, the running
-  // helper's step, or "Thinking".
+  // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
+  const researching = () =>
+    signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", the
+  // running helper's step, or "Thinking".
   const status = () => (
     <SessionWorkingStatus
       working={controller.working}
       startedAt={controller.startedAt}
       tokens={controller.tokens}
       codium={controller.codium}
-      runningTasks={runningTasks}
+      runningTasks={() => (researching() ? 0 : runningTasks())}
       computer={computer}
       phrase={() =>
         controller.phrase() ??
-        (signature() && !computer() ? (step() ?? language.t("ui.sessionTurn.status.thinking")) : undefined)
+        (signature() && !computer()
+          ? researching()
+            ? language.t("vxs.research.working")
+            : (step() ?? language.t("ui.sessionTurn.status.thinking"))
+          : undefined)
       }
     />
   )
-  // Signature keeps the box under a permission ask and under a question, as the boards draw them.
+  // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
   const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
+  const planned = () => {
+    const request = controller.state.questionRequest()
+    return !!request && !!plan(request)
+  }
   // Signature stacks every dock 8 px above the next (FRAME 7.0); the ones that keep the old skin are marked for it.
   const legacy = () => (signature() ? "legacy" : undefined)
   const project = () => {
@@ -112,7 +123,7 @@ export function SessionComposerRegion(props: {
         }}
       >
         <Show when={signature()} fallback={status()}>
-          <Show when={controller.working()}>
+          <Show when={controller.working() && !planned()}>
             <SignatureWorkLine>{status()}</SignatureWorkLine>
           </Show>
         </Show>

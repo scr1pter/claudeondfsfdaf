@@ -1,5 +1,6 @@
 import { describe, expect, jest, mock, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
+import { parseBrowserAgentInput } from "./browser-bridge-input"
 
 // The agent browser's hosting, tabs, request log, settling and navigation rules, against a stand-in for Electron's
 // windows, views, pages and sessions. What only a real Electron run shows (a page painting and being captured in the
@@ -98,6 +99,10 @@ class FakeContents extends Emitter {
   readonly navigationHistory = {
     canGoBack: () => this.index > 0,
     canGoForward: () => this.index < this.history.length - 1,
+    clear: () => {
+      this.history = [this.url]
+      this.index = 0
+    },
     goBack: () => this.traverse(-1),
     goForward: () => this.traverse(1),
   }
@@ -386,6 +391,221 @@ describe("tabs", () => {
     const missing = await run({ contextId: "ses_switch", command: "switchTab", tabId: "tab_9" })
     expect(missing).toMatchObject({ ok: false, error: "This browser has no tab_9. List the tabs again." })
     await run({ contextId: "ses_switch", command: "closeBrowser" })
+  })
+
+  test("the user's tab clicks never wait behind the agent, whose running command stops instead of acting on their tab", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_mine", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_mine", command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ contextId: "ses_mine", command: "openTab", url: "http://localhost:3000/two" })
+    const waiting = run({ contextId: "ses_mine", command: "wait", milliseconds: 400 })
+    const typing = run({ contextId: "ses_mine", command: "scroll" })
+    await Bun.sleep(20)
+    const started = Date.now()
+    const picked = await run({ contextId: "ses_mine", command: "switchTab", tabId: "tab_1" }, event)
+    expect(picked).toMatchObject({ ok: true, activeTab: "tab_1" })
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(await waiting).toMatchObject({ ok: false, error: agent.TAB_TAKEN })
+    // One that had not started yet acts on the tab in front when its turn comes, as it always has.
+    expect(await typing).toMatchObject({ ok: true, activeTab: "tab_1" })
+    await run({ contextId: "ses_mine", command: "closeBrowser" })
+  })
+
+  test("a page the user made private gives the agent nothing, whatever it asks", async () => {
+    const { event } = panel()
+    const contextId = "ses_private"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/secret" })
+    const page = latest().webContents
+    page.title = "Secret title"
+    const kept = await run({ contextId, command: "setShared", shared: false }, event)
+    // The user's own panel still sees its page, and that it is private.
+    expect(kept.tabs).toMatchObject([{ id: "tab_1", url: "http://localhost:3000/secret", private: true }])
+    page.emit("console-message", { level: "info", message: "secret line", lineNumber: 1, sourceId: "" })
+    const commands: BrowserAgentInput[] = [
+      { contextId, command: "takeScreenshot" },
+      { contextId, command: "readPage" },
+      { contextId, command: "observePage" },
+      { contextId, command: "inspectDom" },
+      { contextId, command: "inspectPageHtml" },
+      { contextId, command: "readLogs" },
+      { contextId, command: "clickRef", ref: "ref_1" },
+      { contextId, command: "press", key: "Enter" },
+      { contextId, command: "wait", milliseconds: 0 },
+      { contextId, command: "reload" },
+      { contextId, command: "openUrl", url: "http://localhost:3000/away" },
+      { contextId, command: "switchTab", tabId: "tab_1" },
+      { contextId, command: "closeTab", tabId: "tab_1" },
+      { contextId, command: "listTabs" },
+    ]
+    for (const command of commands) {
+      const report = await run(command)
+      expect(report.ok).toBe(command.command === "listTabs")
+      if (!report.ok) expect(report.error).toBe(agent.PAGE_PRIVATE)
+      expect(JSON.stringify(report)).not.toMatch(/secret/i)
+    }
+    expect(page.url).toBe("http://localhost:3000/secret")
+    // Another tab is the agent's to use, and tells it nothing of the private one.
+    const beside = await run({ contextId, command: "openTab", url: "http://localhost:3000/open" })
+    expect(beside).toMatchObject({ ok: true, activeTab: "tab_2" })
+    expect(JSON.stringify(beside)).not.toMatch(/secret/i)
+    await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
+    // The agent's close leaves the page the user keeps.
+    const closed = await run({ contextId, command: "closeBrowser" })
+    expect(closed).toMatchObject({ ok: true, tabs: [{ id: "tab_1", title: "Private page" }] })
+    expect(JSON.stringify(closed)).not.toMatch(/secret/i)
+    expect(page.destroyed).toBe(false)
+    // Shared again, it is readable, without what it kept in between: errors still in the page, a request on its way, and
+    // the pages it went through.
+    page.commit("http://localhost:3000/secret/step")
+    page.title = "Plain"
+    page.commit("http://localhost:3000/plain")
+    const poll = { id: 9_001, url: "http://localhost:3000/secret/poll", method: "GET", webContentsId: page.id, resourceType: "xhr" }
+    session().web.get("sendHeaders")!(poll)
+    page.drain = { issues: ["secret failure"], dialogs: [{ type: "alert", message: "secret alert" }] }
+    const told = await run({ contextId, command: "setShared", shared: true }, event)
+    expect(told).toMatchObject({ ok: true, tabs: [{ id: "tab_1", url: "http://localhost:3000/plain" }] })
+    page.drain = undefined
+    session().web.get("completed")!({ ...poll, statusCode: 500 })
+    expect(page.navigationHistory.canGoBack()).toBe(false)
+    const shared = await run({ contextId, command: "readLogs" })
+    expect(shared).toMatchObject({ ok: true, url: "http://localhost:3000/plain", console: [], network: [] })
+    expect(JSON.stringify(shared)).not.toMatch(/secret/i)
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a page made private under a running command ends it with nothing, and only the user can switch it", async () => {
+    const { event } = panel()
+    const contextId = "ses_midway"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/secret" })
+    const waiting = run({ contextId, command: "wait", milliseconds: 150 })
+    await Bun.sleep(20)
+    await run({ contextId, command: "setShared", shared: false }, event)
+    const report = await waiting
+    expect(report).toMatchObject({ ok: false, error: agent.PAGE_PRIVATE, url: "" })
+    expect(JSON.stringify(report)).not.toMatch(/secret/i)
+    await expect(run({ contextId, command: "setShared", shared: true })).rejects.toThrow("Only the user")
+    expect(() => parseBrowserAgentInput({ contextId, command: "setShared", shared: true })).toThrow("Unknown browser command")
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a click or a key does not land on a page that went private while Vector waited for it", async () => {
+    const { event } = panel()
+    const contextId = "ses_late"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/pay" })
+    const page = latest().webContents
+    const held = { answer: (_: unknown) => {} }
+    page.executeJavaScriptInIsolatedWorld = () => new Promise((resolve) => (held.answer = resolve))
+    for (const command of [
+      { contextId, command: "clickRef", ref: "ref_1" },
+      { contextId, command: "hover", ref: "ref_1" },
+      { contextId, command: "press", key: "Enter" },
+    ] as const) {
+      const late = run(command)
+      await Bun.sleep(20)
+      // A switch on a page that does not answer still answers at once.
+      expect(await run({ contextId, command: "setShared", shared: false }, event)).toMatchObject({ ok: true })
+      held.answer(command.command === "press" ? undefined : { ok: true, hit: true, x: 5, y: 5 })
+      expect(await late).toMatchObject({ ok: false, error: agent.PAGE_PRIVATE })
+      expect(page.inputs).toEqual([])
+      await run({ contextId, command: "setShared", shared: true }, event)
+    }
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a tab the user closes behind the one in front stops nothing", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_behind", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_behind", command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ contextId: "ses_behind", command: "openTab", url: "http://localhost:3000/two" })
+    const waiting = run({ contextId: "ses_behind", command: "wait", milliseconds: 100 })
+    await Bun.sleep(10)
+    await run({ contextId: "ses_behind", command: "closeTab", tabId: "tab_1" }, event)
+    expect(await waiting).toMatchObject({ ok: true, activeTab: "tab_2" })
+    await run({ contextId: "ses_behind", command: "closeBrowser" })
+  })
+
+  test("the user's new tab follows a site's redirect; picking a tab lets no page redirect itself elsewhere", async () => {
+    const { event } = panel()
+    await run({ contextId: "ses_redirect", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_redirect", command: "openUrl", url: "http://localhost:3000/one" })
+    const one = latest()
+    await run({ contextId: "ses_redirect", command: "openTab", url: "http://localhost:3000/two" })
+    await run({ contextId: "ses_redirect", command: "switchTab", tabId: "tab_1" }, event)
+    const away = preventable({})
+    one.webContents.emit("will-navigate", away, "https://elsewhere.example/")
+    expect(away.prevented()).toBe(true)
+    await run({ contextId: "ses_redirect", command: "closeBrowser" })
+  })
+
+  test("only the window that shows a page may move it or let it go", async () => {
+    const beside = panel()
+    const own = panel()
+    await run({ contextId: "ses_moved", command: "attach", bounds: BOUNDS }, beside.event)
+    await run({ contextId: "ses_moved", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest()
+    await run({ contextId: "ses_moved", command: "attach", bounds: BOUNDS }, own.event)
+    // The panel beside the chat closes late, after the page went to its own window.
+    await run({ contextId: "ses_moved", command: "setBounds", bounds: { x: 1, y: 1, width: 5, height: 5 } }, beside.event)
+    await run({ contextId: "ses_moved", command: "detach" }, beside.event)
+    expect(own.window.children.has(page)).toBe(true)
+    expect(page.bounds).toEqual(BOUNDS)
+    await run({ contextId: "ses_moved", command: "closeBrowser" })
+  })
+
+  test("a yes for one tab is not used on another of the same site", async () => {
+    const { event } = panel()
+    const id = { contextId: "ses_judged" }
+    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ ...id, command: "openTab", url: "http://localhost:3000/two" })
+    const scroll = { ...id, command: "scroll", expectOrigin: "http://localhost:3000" } as const
+    await run({ ...id, command: "inspectDom" })
+    expect(await run(scroll)).toMatchObject({ ok: true, activeTab: "tab_2" })
+    // While Vector's question is open, the user looks at the other tab.
+    await run({ ...id, command: "switchTab", tabId: "tab_1" }, event)
+    const refused = await run(scroll)
+    expect(refused.ok).toBe(false)
+    expect(refused.error).toContain("Another tab is in front")
+    await run({ ...id, command: "inspectDom" })
+    expect(await run(scroll)).toMatchObject({ ok: true, activeTab: "tab_1" })
+    await run({ ...id, command: "closeBrowser" })
+  })
+
+  test("the browser's own window keeps its page from a panel that starts anew, and closes it when nothing is left to take it", async () => {
+    const own = panel()
+    const beside = panel()
+    const id = { contextId: "ses_left" }
+    agent.ownWindow(own.window as unknown as Parameters<typeof agent.ownWindow>[0], () => false)
+    await run({ ...id, command: "attach", bounds: BOUNDS }, own.event)
+    await run({ ...id, command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest()
+    await run({ ...id, command: "attach", bounds: BOUNDS }, beside.event)
+    expect(own.window.children.has(page)).toBe(true)
+    own.window.emit("close")
+    expect(page.webContents.isDestroyed()).toBe(true)
+    expect(await run({ ...id, command: "listTabs" })).toMatchObject({ tabs: [] })
+  })
+
+  test("closing the browser's own window hands its tabs back as they are", async () => {
+    const own = panel()
+    agent.ownWindow(own.window as unknown as Parameters<typeof agent.ownWindow>[0], () => true)
+    await run({ contextId: "ses_own", command: "attach", bounds: BOUNDS }, own.event)
+    await run({ contextId: "ses_own", command: "openUrl", url: "http://localhost:3000/one" })
+    await run({ contextId: "ses_own", command: "openTab", url: "http://localhost:3000/two" })
+    const page = latest()
+    own.window.emit("close")
+    own.window.destroyed = true
+    own.window.emit("closed")
+    expect(page.webContents.destroyed).toBe(false)
+    expect(park()!.children.has(page)).toBe(true)
+    const beside = panel()
+    const back = await run({ contextId: "ses_own", command: "attach", bounds: BOUNDS }, beside.event)
+    expect(back.tabs?.map((tab) => tab.id)).toEqual(["tab_1", "tab_2"])
+    expect(beside.window.children.has(page)).toBe(true)
+    await run({ contextId: "ses_own", command: "closeBrowser" })
   })
 
   test("closeTab shows the tab before it, tab ids are never used twice, and closing the last tab closes the browser", async () => {

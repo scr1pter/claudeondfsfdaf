@@ -680,7 +680,13 @@ function merge(spans: readonly [number, number][]) {
     }, [])
 }
 
-type RefusalCopy = ComputerSendGate.RefusalKey | "computer.action.setUp" | "computer.action.switchModel"
+type RefusalCopy =
+  | ComputerSendGate.RefusalKey
+  | "computer.action.setUp"
+  | "computer.action.switchModel"
+  | "computer.action.checkInput"
+  | "computer.inputCheck.needed"
+  | "computer.action.changeShortcut"
 
 /**
  * Tells the user why a computer-marked message stayed in the composer: the setup toast with [Set up] when onboarding
@@ -690,15 +696,31 @@ type RefusalCopy = ComputerSendGate.RefusalKey | "computer.action.setUp" | "comp
 export function showComputerRefusal(
   refusal: ComputerSendGate.Refusal,
   t: (key: RefusalCopy, params: Record<string, string>) => string,
-  openSetup?: () => void,
+  openSetup?: (target: ComputerSendGate.SetupTarget) => void,
   switchModel?: () => void,
 ) {
   const params = { name: Hands.NAME, mention: Hands.MENTION }
+  if (refusal.kind === "input")
+    return showToast({
+      title: t("computer.inputCheck.needed", params),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.checkInput", params), onClick: () => openSetup("input") }] }
+        : {}),
+    })
+  if (refusal.kind === "shortcut")
+    return showToast({
+      title: t(refusal.key, params),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.changeShortcut", params), onClick: () => openSetup("shortcut") }] }
+        : {}),
+    })
   if (refusal.kind === "setup")
     return showToast({
       title: t("computer.mention.setupFirst", params),
       ...(refusal.key === "computer.mention.setupFirst" ? {} : { description: t(refusal.key, params) }),
-      ...(openSetup ? { actions: [{ label: t("computer.action.setUp", params), onClick: openSetup }] } : {}),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.setUp", params), onClick: () => openSetup("setup") }] }
+        : {}),
     })
   if (refusal.kind === "engine")
     return showToast({ title: "This engine cannot run this request", description: t(refusal.key, params) })
@@ -761,6 +783,9 @@ export function showZdrRefusal(message: string, zdr?: ZdrSend, model?: { provide
  */
 export type ForegroundHold = { promote?: () => Promise<boolean> }
 
+/** How long Stop waits for a research plan to close before it aborts the turn. */
+const PLAN_CLOSE_MS = 3_000
+
 type PromptSubmitInput = {
   prompt: ReturnType<typeof usePrompt>
   info: Accessor<{ id: string } | undefined>
@@ -782,6 +807,8 @@ type PromptSubmitInput = {
   shouldQueue?: (alternate: boolean) => boolean
   queueWhileBlocked?: Accessor<boolean>
   onQueue?: (draft: FollowupDraft) => boolean | void
+  /** The research plan this session waits on. Stop closes it, and the turn ends on its own with nothing searched. */
+  plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
@@ -809,7 +836,7 @@ type PromptSubmitInput = {
   /** Vector Local is on: the models offered are only those on the servers the user listed. */
   localMode?: Accessor<boolean>
   /** Opens onboarding from the setup toast; the draft stays in the composer. */
-  openComputerSetup?: () => void
+  openComputerSetup?: (target: ComputerSendGate.SetupTarget) => void
   /** Opens the model picker from the may-train refusal; the draft stays in the composer. */
   switchModel?: () => void
   /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
@@ -896,6 +923,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
   }
 
+  // Sessions whose waiting plan Stop is closing.
+  const closing = new Set<string>()
+
+  // The person has just pressed Send, so the one thing missing opens at once; the message stays in the composer.
+  const refuseComputer = (refusal: ComputerSendGate.Refusal) => {
+    if (refusal.kind === "input" && input.openComputerSetup) return input.openComputerSetup("input")
+    showComputerRefusal(refusal, language.t, input.openComputerSetup)
+  }
+
   /**
    * Stops the open session. Without a scope it uses the Stop button setting, so Esc, Ctrl+G and Stop agree. The main
    * turn alone is the unchanged abort; after it, a toast says how many helpers still work and offers to stop them too.
@@ -903,11 +939,23 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
+    // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
-
-    serverSync().session.set("todo", sessionID, [])
-
+    const todos = serverSync().session
+    // What waits in the queue is held first. After a plan closes the turn goes on to its end by itself.
     input.onAbort?.()
+    // A second Stop while the plan is closing goes straight to the abort.
+    if (scope !== "all" && input.plan?.waiting() && !closing.has(sessionID)) {
+      closing.add(sessionID)
+      const closed = await Promise.race([
+        input.plan.close(),
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), PLAN_CLOSE_MS)),
+      ])
+      if (!closing.delete(sessionID) || closed) return
+    }
+    closing.delete(sessionID)
+
+    todos.set("todo", sessionID, [])
 
     const key = pendingKey(sessionID)
     const queued = pending.get(key)
@@ -1067,7 +1115,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
       if (gate !== own) return
       if (refusal) {
-        showComputerRefusal(refusal, language.t, input.openComputerSetup)
+        refuseComputer(refusal)
         return
       }
       // The user kept editing while the gate read: the composer now holds a newer draft than this message.
@@ -1393,7 +1441,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
-    const blockedQueue = mode === "normal" && input.queueWhileBlocked?.()
+    // The engine refuses a shell command while a plan waits, so one typed there waits in the queue as well.
+    const blockedQueue = (mode === "normal" || input.plan?.waiting()) && input.queueWhileBlocked?.()
     if (
       !isNewSession &&
       (blockedQueue || (!isPlanMode && queues(input.shouldQueue, { alternate, command: mode === "shell" || slash })))
@@ -1582,7 +1631,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           sync().set("session_status", session.id, { type: "idle" })
         }
         const refused = zdrRefusal(err)
-        if (err instanceof ComputerSendGate.Refusal) showComputerRefusal(err, language.t, input.openComputerSetup)
+        if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.
         else if (refused) showZdrRefusal(refused, input.zdr?.(), model)
         // A prompt the engine refused is also the session's error, which the notifications show.

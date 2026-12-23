@@ -1,8 +1,8 @@
 // A session row's hover actions and its menu (FRAME 3.8, 3.10; More 277-280 and 405-416): Archive, then "More" with
-// Open in new window, Rename, Pin, Mark as unread, Move to Cloud computer, Copy session link and Archive. The actions
+// Open in new window, Rename, Pin, Mark as unread, Copy session link and Archive. The boards also draw "Move to Cloud
+// computer…": it stays out until a session can really move (build/features/commands.md 9, U43C). The actions
 // are the session's own (components/session/session-actions.ts), given the row's checkout through SDKProvider. Mounted
 // once the pointer or the focus first reaches the row.
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import {
   VxsMenu,
   VxsMenuContent,
@@ -12,7 +12,6 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { useSessionActions } from "@/components/session/session-actions"
 import { SDKProvider } from "@/context/sdk"
-import { DialogRunOnCloudComputer, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useFrameContext } from "../../frame/frame-context"
 import { ArchiveGlyph, DotsGlyph } from "../tree/glyphs"
 import type { Tree } from "../tree/use-tree"
@@ -39,8 +38,6 @@ export function RowActions(props: Props) {
 function Actions(props: Props) {
   const ctx = useFrameContext()
   const actions = useSessionActions()
-  const computer = useHostedComputer(() => props.id)
-  const dialog = useDialog()
   return (
     <>
       <button
@@ -91,17 +88,6 @@ function Actions(props: Props) {
             onSelect={() => (props.tree.isUnread(props.id) ? props.tree.markRead(props.id) : props.tree.markUnread(props.id))}
           >
             {ctx.t(props.tree.isUnread(props.id) ? "vxs.tree.row.markRead" : "vxs.tree.row.markUnread")}
-          </VxsMenuItem>
-          <VxsMenuItem
-            aria-haspopup="dialog"
-            title={ctx.t("vxs.tree.row.moveTitle")}
-            onSelect={() => {
-              // Without a cloud computer on the plan there is nothing to move to: the account page offers one.
-              if (!computer.shown()) return ctx.bridge.open.account()
-              dialog.show(() => <DialogRunOnCloudComputer computer={computer} prompt="" />)
-            }}
-          >
-            {ctx.t("vxs.tree.row.move")}
           </VxsMenuItem>
           <VxsMenuItem onSelect={() => void actions.copyLink(props.id)}>{ctx.t("vxs.tree.row.copy")}</VxsMenuItem>
           <VxsMenuSeparator />
