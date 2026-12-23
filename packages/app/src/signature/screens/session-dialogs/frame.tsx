@@ -37,20 +37,26 @@ export function keepFocus(panel: HTMLElement) {
 }
 
 /**
- * An Enter held down answers once. A dialog's next question, or the button that takes the place of the one pressed, is
- * not what the person said yes to. In a text area it writes lines.
+ * A dialog is answered once. An Enter held down does not press the next question, nor the button that takes the place of
+ * the one pressed; in a text area it writes lines. And the panel is on the page until it has faded out: a second press
+ * does nothing then. It still lands on the panel, so it does not reach the chat behind it.
  */
-function answerOnce(panel: HTMLElement) {
-  makeEventListener(
-    panel,
-    "keydown",
-    (event) => {
-      if (event.key !== "Enter" || !event.repeat || event.target instanceof HTMLTextAreaElement) return
-      event.preventDefault()
-      event.stopPropagation()
-    },
-    { capture: true },
-  )
+function answerOnce(panel: HTMLElement, isOpen: () => boolean) {
+  const drop = (event: Event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  for (const name of ["pointerdown", "mousedown", "click", "submit", "keydown"])
+    makeEventListener(
+      panel,
+      name,
+      (event: Event) => {
+        if (!isOpen()) return drop(event)
+        if (!(event instanceof KeyboardEvent) || event.key !== "Enter" || !event.repeat) return
+        if (!(event.target instanceof HTMLTextAreaElement)) drop(event)
+      },
+      { capture: true },
+    )
 }
 
 export function SessionDialog(
@@ -106,11 +112,9 @@ export function SessionDialog(
       ref={(el: HTMLElement) =>
         onMount(() => {
           keepFocus(el)
-          answerOnce(el)
+          answerOnce(el, dialog.isOpen)
         })
       }
-      // The panel is on the page until it has faded out. A second press must not reach it.
-      inert={dialog.isOpen() ? undefined : true}
       data-vxs="dialog"
       data-vxs-session-dialog={props.name}
       data-ready={props.ready === false ? undefined : ""}

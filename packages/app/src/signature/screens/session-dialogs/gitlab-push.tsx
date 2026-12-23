@@ -1,6 +1,6 @@
 // Push to GitLab: the board draws GitHub only; this is the same dialog over today's GitLab logic
 // (components/session/gitlab-push.ts), with today's words.
-import { Match, Switch } from "solid-js"
+import { Match, Suspense, Switch } from "solid-js"
 import { relativeTime } from "@/components/github-connect-domain"
 import { createGitlabPush } from "@/components/session/gitlab-push"
 import { useLanguage } from "@/context/language"
@@ -25,7 +25,9 @@ export function GitlabPushDialog(props: { projectPath: string }) {
       ready={push.mode() !== "checking"}
     >
       <div data-part="off-in-local">
-        <OffInLocal source="gitlab" named />
+        <Suspense>
+          <OffInLocal source="gitlab" named />
+        </Suspense>
       </div>
       <Switch>
         <Match when={push.mode() === "checking"}>

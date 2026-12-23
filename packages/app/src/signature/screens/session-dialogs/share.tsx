@@ -18,7 +18,18 @@ import {
   VxsMenuRadioItem,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  Match,
+  on,
+  Show,
+  Suspense,
+  Switch,
+} from "solid-js"
 import { createShareSession } from "@/components/session/share-session"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -53,11 +64,12 @@ export function ShareDialog(props: { sessionID: string }) {
     new Date(at).toLocaleTimeString(language.intl(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
   const root = document.querySelector("[data-message-id]")?.closest<HTMLElement>(".scroll-view__viewport")
   const [last, setLast] = createSignal(root ? messageAtCursor(root) : undefined)
+  const undone = () => sync().session.get(props.sessionID)?.revert?.messageID
   const ends = createMemo(() =>
     shareEnds({
       data: sync().data,
       sessionID: props.sessionID,
-      undone: sync().session.get(props.sessionID)?.revert?.messageID,
+      undone: undone(),
       attachment: `[${language.t("common.attachment")}]`,
     }),
   )
@@ -69,10 +81,12 @@ export function ShareDialog(props: { sessionID: string }) {
   }
   // Reads the conversation again. An answer that has grown since is taken whole.
   const again = () => {
+    if (!share.state.until) return share.refresh()
     const message = chosen()
-    if (share.state.until && message) return endAt(message.id)
-    share.refresh()
+    if (message) endAt(message.id)
   }
+  // An undo may take back the end that was chosen. A copy under review stays the one that is read.
+  createEffect(on(undone, () => share.state.until && !reviewing() && again(), { defer: true }))
   const review = () => {
     const message = chosen()
     if (share.state.until && message && ends().end(message.id) !== share.state.until) endAt(message.id)
@@ -106,7 +120,10 @@ export function ShareDialog(props: { sessionID: string }) {
       ready={!share.state.loading}
     >
       <VxsDialogBody>
-        <OffInLocal source="share" />
+        {/* It waits for an answer. Without its own boundary the whole page would, and the chat would lose its place. */}
+        <Suspense>
+          <OffInLocal source="share" />
+        </Suspense>
         <Switch>
           <Match when={share.state.info}>
             {(info) => (
@@ -377,7 +394,11 @@ export function ShareDialog(props: { sessionID: string }) {
                   <CloseButton>{language.t("vxs.dialogs.cancel")}</CloseButton>
                   <VxsButton
                     kind="primary"
-                    disabled={share.state.loading || (!share.state.previewHash && !share.state.tooLarge)}
+                    disabled={
+                      share.state.loading ||
+                      (!!share.state.until && !chosen()) ||
+                      (!share.state.previewHash && !share.state.tooLarge)
+                    }
                     onClick={review}
                   >
                     {language.t("vxs.dialogs.share.create")}

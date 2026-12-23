@@ -203,6 +203,72 @@ test("share: while the agent works the menu keeps the keyboard, and a copy holds
   await expect(share.getByText("Included transcript, 15 messages")).toBeVisible()
 })
 
+test("share: an undo while the dialog is open never leaves its messages in the copy", async ({ page }) => {
+  const live: { undo?: (id: string) => void } = {}
+  await open(page, { live })
+  const previews = sent(page, ["GET"], /\/share\/preview$/)
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  await share.getByRole("radio", { name: "Up to this message" }).click()
+  const last = share.getByRole("button", { name: /^Last message, included with its answer/ })
+  await last.click()
+  await page.getByRole("menuitemradio").nth(2).click()
+  await expect(share.getByText("The 14 messages up to 12:06, with reasoning and tool output.")).toBeVisible()
+
+  live.undo?.("msg_1020_user")
+  await expect(last).toContainText("11:58 · ")
+  await expect(share.getByText("The 10 messages up to 11:58, with reasoning and tool output.")).toBeVisible()
+  expect(previews.at(-1)?.url.searchParams.get("untilMessageID")).toBe("msg_1011_assistant")
+  // Nothing is left to end at.
+  live.undo?.("msg_1000_user")
+  const create = share.getByRole("button", { name: "Create public copy" })
+  await expect(create).toBeDisabled()
+  await share.getByRole("radio", { name: "Whole session" }).click()
+  await expect(create).toBeEnabled()
+})
+
+test("share: the chat keeps its place behind the dialog", async ({ page }) => {
+  await open(page, { long: "needle" })
+  const chat = page.locator(".scroll-view__viewport").filter({ has: page.locator("[data-message-id]") })
+  await chat.hover()
+  await page.mouse.wheel(0, -900)
+  await expect.poll(() => chat.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(700)
+  const place = await chat.evaluate((el) => {
+    el.setAttribute("data-same", "")
+    new MutationObserver(() => el.isConnected || document.body.setAttribute("data-chat-left", "")).observe(document, {
+      childList: true,
+      subtree: true,
+    })
+    return el.scrollTop
+  })
+  await pick(page, "Share publicly…")
+  await expect(dialog(page, "share").getByText("All 14 messages, with reasoning and tool output.")).toBeVisible()
+  await expect(page.locator("body")).not.toHaveAttribute("data-chat-left")
+  expect(Math.abs((await page.locator("[data-same]").evaluate((el) => el.scrollTop)) - place)).toBeLessThan(2)
+})
+
+test("a double click on a dialog's button never reaches the chat behind it", async ({ page }) => {
+  await open(page)
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { __behind: string[] }).__behind = [])
+    for (const name of ["pointerdown", "click"])
+      window.addEventListener(
+        name,
+        (event) => {
+          const target = event.target as Element
+          if (!target.closest("[data-vxs-session-dialog], [role='menu'], [data-vxs-part='session-menu-trigger']"))
+            seen.push(`${name} ${target.tagName} ${target.textContent?.slice(0, 40)}`)
+        },
+        true,
+      )
+  })
+  await pick(page, "Rename")
+  await dialog(page, "rename").getByRole("button", { name: "Cancel" }).dblclick()
+  await expect(dialog(page, "rename")).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as { __behind: string[] }).__behind)).toEqual([])
+  await expect(trigger(page)).toBeFocused()
+})
+
 test("share: the menu leaves out what an undo took back and says where older messages are", async ({ page }) => {
   await open(page, { undone: "msg_1020_user" })
   await pick(page, "Share publicly…")

@@ -73,7 +73,11 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   /** What the engine says about a plugin that did not start. */
   pluginError?: string
   /** Filled in by the scenario: the agent of the open conversation writes this, as one more message of its answer. */
-  live?: { say?: (text: string, id?: string) => void }
+  live?: {
+    say?: (text: string, id?: string) => void
+    /** An undo, made in another window, takes back this message and what follows it. */
+    undo?: (id: string) => void
+  }
   /** The last message runs over many screens, with this word on its first and its last line only. */
   long?: string
   /** The server hands out the newest question and answer first, the ones before them when asked. */
@@ -439,6 +443,18 @@ export default function scenario(options: Options = {}): Scenario {
       ]
     : []
   let last: Item | undefined
+  if (options.live)
+    options.live.undo = (id) => {
+      const row = inner.mock.sessions.find((item) => item.id === WARN_ID)
+      events.push({
+        directory: open.directory,
+        payload: {
+          id: `evt_undo_${id}`,
+          type: "session.updated",
+          properties: { sessionID: WARN_ID, info: { ...row, revert: { messageID: id } } },
+        },
+      })
+    }
   if (options.live)
     options.live.say = (text, id = "msg_1099_assistant") => {
       const event = (type: string, properties: Record<string, unknown>) => ({
