@@ -4,8 +4,9 @@ import { VxsDialog, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/sig
 import { createSignal, Show } from "solid-js"
 import { nothingRunning, stopWorkDescription, type RunningWork } from "@/components/settings-v2/subagent-switches"
 import type { Translate } from "./connections-model"
+import { FocusAfter } from "./mcp-dialog"
 
-type Question = { title: string; work: RunningWork; apply: () => void; cancel: () => void }
+type Question = { title: string; work: RunningWork; asked?: HTMLElement; apply: () => void; cancel: () => void }
 
 export function createStopWork(currentWork: () => Promise<RunningWork>) {
   const [question, setQuestion] = createSignal<Question>()
@@ -14,12 +15,14 @@ export function createStopWork(currentWork: () => Promise<RunningWork>) {
     question,
     open,
     /** Applies at once when nothing is working; otherwise the dialog decides. */
-    ask: (title: string, apply: () => void, cancel: () => void) =>
+    ask: (title: string, apply: () => void, cancel: () => void) => {
+      const asked = control()
       void currentWork().then((work) => {
         if (nothingRunning(work)) return apply()
-        setQuestion({ title, work, apply, cancel })
+        setQuestion({ title, work, asked, apply, cancel })
         setOpen(true)
-      }),
+      })
+    },
     answer: (yes: boolean) => {
       if (!open()) return
       setOpen(false)
@@ -29,16 +32,22 @@ export function createStopWork(currentWork: () => Promise<RunningWork>) {
   }
 }
 
+/** What the person used: the control itself, or the button of the menu that is closing. */
+function control() {
+  const at = document.activeElement
+  const menu = at?.closest('[role="menu"]')
+  const used = menu ? document.querySelector(`[aria-controls="${menu.id}"]`) : at
+  return used instanceof HTMLElement ? used : undefined
+}
+
 export function StopWorkDialog(props: { state: ReturnType<typeof createStopWork>; t: Translate }) {
   return (
     <VxsDialog alert width={480} open={props.state.open()} onOpenChange={(open) => !open && props.state.answer(false)}>
       <Show when={props.state.question()}>
         {(question) => (
           <div data-vxs-connections="dialog">
-            <VxsDialogHeader
-              title={question().title}
-              description={stopWorkDescription(question().work)}
-            />
+            <FocusAfter target={() => question().asked} />
+            <VxsDialogHeader title={question().title} description={stopWorkDescription(question().work)} />
             <VxsDialogFooter>
               <button type="button" data-vxs-safe data-ct="button" data-h="" data-wide="" onClick={() => props.state.answer(false)}>
                 {props.t("vxs.connections.confirm.cancel")}

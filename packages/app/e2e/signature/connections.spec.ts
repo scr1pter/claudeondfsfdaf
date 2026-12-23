@@ -28,11 +28,24 @@ type Setup = {
   /** Today's real plugin catalog in place of the board's. */
   catalog?: boolean
   repository?: boolean
+  /** More servers than the board's, by name. */
+  servers?: Record<string, { status: string; error?: string; config: Record<string, unknown> }>
+  /** The saved review settings. */
+  review?: Record<string, unknown>
 }
 
 async function open(page: Page, input: Setup = {}) {
   const setup = scenario({ local: input.local, connections: input.connections })
   if (input.idle) setup.mock.sessionStatus = {}
+  if (input.review) {
+    const config = setup.mock.globalConfig as typeof setup.mock.globalConfig & { connect: { review: object } }
+    setup.mock.globalConfig = { ...config, connect: { review: { ...config.connect.review, ...input.review } } }
+  }
+  for (const [name, server] of Object.entries(input.servers ?? {})) {
+    const config = setup.mock.directoryConfig as { mcp: Record<string, unknown> }
+    config.mcp = { ...config.mcp, [name]: server.config }
+    setup.mock.mcpStatus = { ...setup.mock.mcpStatus, [name]: { status: server.status, error: server.error } }
+  }
   await page.setViewportSize(input.size ?? { width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const mcp = await fakeServers(page, structuredClone(setup.mock.mcpStatus) as Record<string, { status: string }>)
@@ -102,13 +115,37 @@ const head = (page: Page, id: string) => tool(page, id).locator('button[data-cel
 /** The drawn switch, 2 px over its edge: it takes a press on 24 px, as every control does. */
 const flip = (row: Locator) => row.locator('[data-slot="control"]').click({ position: { x: 16, y: -2 } })
 const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true })
+/** Opens a row of the sidebar's More menu. */
+const fromMore = async (page: Page, name: RegExp | string) => {
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
+  await page.getByRole("menuitem", { name }).click()
+}
+/** A review of the Warn session with one finding. */
+const warnReview = (patch: object = {}) => {
+  const fixture = reviewRun()
+  return {
+    ...fixture,
+    request: { ...fixture.request, directory: "/Users/you/vector", requester: { kind: "user", sessionID: "ses_warn" } },
+    ...patch,
+  }
+}
+/** What is sent to a session's agent. */
+const messages = (page: Page) => {
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/session\/[^/]+\/(message|prompt_async)$/.test(new URL(request.url()).pathname))
+      sent.push(JSON.stringify(request.postDataJSON()))
+  })
+  return sent
+}
 
 test("opens from More, filters by place and by text, and Escape clears the text before it leaves", async ({ page }) => {
   await open(page)
-  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
-  await page.getByRole("menuitem", { name: /^Connected tools/ }).click()
+  await fromMore(page, /^Connected tools/)
   await expect(screen(page).getByRole("heading", { level: 1, name: "Connected tools" })).toBeVisible()
   await expect(screen(page).getByText("vector · 14 tools", { exact: true })).toBeVisible()
+  // The menu hands the focus back to its button, and the screen takes it: Tab goes on from here.
+  await expect(screen(page).locator('[data-vxs-connections="scroll"]')).toBeFocused()
 
   const places = screen(page).getByRole("radiogroup", { name: "Where tools run" })
   await places.getByRole("radio", { name: /^All/ }).focus()
@@ -129,6 +166,12 @@ test("opens from More, filters by place and by text, and Escape clears the text 
   await page.keyboard.press("Escape")
   await expect(filter).toHaveValue("")
   await expect(screen(page).locator("[data-tool]")).toHaveCount(14)
+  // Also with the focus somewhere else.
+  await filter.fill("hands")
+  await head(page, "hands").focus()
+  await page.keyboard.press("Escape")
+  await expect(filter).toHaveValue("")
+  await expect(screen(page).locator("[data-tool]")).toHaveCount(14)
   await page.keyboard.press("Escape")
   await expect(screen(page)).toHaveCount(0)
   await expect(page).toHaveURL(/\/session\/ses_warn/)
@@ -137,8 +180,7 @@ test("opens from More, filters by place and by text, and Escape clears the text 
 test("Close goes back to the session however slowly the engine answers", async ({ page }) => {
   await open(page)
   const session = page.url()
-  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
-  await page.getByRole("menuitem", { name: /^Connected tools/ }).click()
+  await fromMore(page, /^Connected tools/)
   await expect(screen(page)).toBeVisible()
   const visited: string[] = []
   page.on("framenavigated", (frame) => frame === page.mainFrame() && visited.push(new URL(frame.url()).pathname))
@@ -181,15 +223,18 @@ test("a review setting is saved when picked, and running work is asked about fir
   await expect(menu.getByRole("menuitemradio", { name: "Repair" })).toBeDisabled()
   await menu.getByRole("menuitemradio", { name: "Report" }).click()
   // The sample has working sessions, and saving stops their background commands.
-  const ask = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Save anyway" }) })
+  const ask = page.getByRole("alertdialog").filter({ has: page.getByRole("button", { name: "Save anyway" }) })
+  await expect(ask.getByRole("button", { name: "Cancel", exact: true })).toBeFocused()
   await ask.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(after).toHaveAccessibleName(/Off/)
+  await expect(after).toBeFocused()
   expect(app.saved).toEqual([])
 
   await after.click()
   await menu.getByRole("menuitemradio", { name: "Report" }).click()
   await ask.getByRole("button", { name: "Save anyway" }).click()
   await expect(after).toHaveAccessibleName(/Report/)
+  await expect(after).toBeFocused()
   await expect(rounds).toBeEnabled()
   expect(app.saved).toEqual([
     { connect: { review: { after_run: "report", before_commit: "offer", max_rounds: 2, max_cost_usd: 2 } } },
@@ -217,11 +262,17 @@ test("switches and Authorize do what today's MCP list does", async ({ page }) =>
   const app = await open(page, { path: "/place/connections" })
   await flip(tool(page, "mcp:tickets"))
   await expect(tool(page, "mcp:tickets")).toContainText("Connected")
-  await tool(page, "mcp:docs").getByRole("button", { name: /^Authorize/ }).click()
+  await tool(page, "mcp:docs").getByRole("button", { name: /^Authorize/ }).focus()
+  await page.keyboard.press("Enter")
   await expect(tool(page, "mcp:docs")).toContainText("Connected")
-  await tool(page, "mcp:filesystem").getByRole("switch", { name: "filesystem" }).focus()
+  // Authorize is gone; the switch that took its place has the focus, and what happened is said aloud.
+  await expect(tool(page, "mcp:docs").getByRole("switch", { name: "docs" })).toBeFocused()
+  await expect(screen(page).getByRole("status").filter({ hasText: "docs: Connected" })).toBeAttached()
+  const files = tool(page, "mcp:filesystem").getByRole("switch", { name: "filesystem" })
+  await files.focus()
   await page.keyboard.press("Space")
   await expect(tool(page, "mcp:filesystem")).toContainText("Turned off")
+  await expect(files).toBeFocused()
   expect(app.mcp.map((item) => item.call)).toEqual([
     "POST tickets connect",
     "POST docs auth authenticate",
@@ -269,8 +320,9 @@ test("the MCP dialog adds, turns off and removes a server, and gives the focus b
   await expect(mcps.locator("[data-server]")).toHaveCount(1)
   await mcps.getByRole("button", { name: "Remove tickets" }).click()
   await expect(mcps.getByRole("button", { name: "Remove server?" })).toBeFocused()
-  await mcps.getByRole("button", { name: "Remove server?" }).click()
+  await page.keyboard.press("Enter")
   await expect(mcps.locator('[data-server="tickets"]')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-dialog="mcp"]'))).toBe(true)
 
   expect(app.mcp).toMatchObject([
     {
@@ -293,6 +345,10 @@ test("the MCP dialog adds, turns off and removes a server, and gives the focus b
   ])
   expect(JSON.stringify(app.mcp)).not.toContain(KEY)
 
+  // The first Escape clears the search, the next one closes the dialog.
+  await mcps.getByRole("searchbox", { name: "Search servers" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(mcps.getByRole("searchbox", { name: "Search servers" })).toHaveValue("")
   await page.keyboard.press("Escape")
   await expect(mcps).toHaveCount(0)
   await expect(page).toHaveURL(/\/place\/connections$/)
@@ -326,12 +382,112 @@ test("a plugin's key goes to the vault and is never shown or kept", async ({ pag
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + document.body.innerText)).not.toContain(KEY)
   expect(logged.join("\n")).not.toContain(KEY)
 
-  // Closing with a key half typed forgets it.
+  // Closing with a key typed and not installed forgets it, also where its form is opened again.
+  const other = plugins.locator('[data-plugin="heroku"]')
+  await other.getByRole("button", { name: "Connect Heroku" }).click()
+  await other.locator('input[type="password"]').first().fill(KEY)
   await plugins.getByRole("button", { name: "Close Plugins" }).click()
+  await expect(plugins).toHaveCount(0)
   await expect(browse).toBeFocused()
   await browse.click()
   await expect(plugins.locator('input[type="password"]')).toHaveCount(0)
+  await other.getByRole("button", { name: "Connect Heroku" }).click()
+  await expect(other.locator('input[type="password"]').first()).toHaveValue("")
 })
+
+test("what was typed in the MCP dialog and not added is forgotten when it closes", async ({ page }) => {
+  await open(page, { path: "/place/connections" })
+  await screen(page).getByRole("button", { name: "Manage MCP servers" }).click()
+  const mcps = dialog(page, "MCPs")
+  await mcps.getByRole("button", { name: "Connect an MCP server" }).click()
+  const fields = mcps.locator('form input[type="text"], form input[type="url"], form input:not([type])')
+  const count = await fields.count()
+  expect(count).toBe(5)
+  for (const index of Array.from({ length: count }, (_, at) => at)) await fields.nth(index).fill(KEY)
+  await mcps.getByRole("button", { name: "Close MCPs" }).click()
+  await expect(mcps).toHaveCount(0)
+  await screen(page).getByRole("button", { name: "Manage MCP servers" }).click()
+  await mcps.getByRole("button", { name: "Connect an MCP server" }).click()
+  await expect(fields).toHaveCount(count)
+  expect(await fields.evaluateAll((all) => all.map((field) => (field as HTMLInputElement).value))).toEqual(
+    Array(count).fill(""),
+  )
+})
+
+test("a sign-in that is not finished says so, can be started again and holds up no other server", async ({ page }) => {
+  const app = await open(page, { path: "/place/connections" })
+  const asked: string[] = []
+  // The browser's sign-in page is open somewhere: the engine has not answered yet.
+  await page.route(/\/mcp\/docs\/auth\/authenticate/, (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback()
+    asked.push(route.request().method())
+  })
+  const docs = tool(page, "mcp:docs")
+  await docs.getByRole("button", { name: /^Authorize/ }).click()
+  await expect(docs).toContainText("Finish signing in in your browser")
+  await flip(tool(page, "mcp:tickets"))
+  await expect(tool(page, "mcp:tickets")).toContainText("Connected")
+  expect(app.mcp.map((item) => item.call)).toEqual(["POST tickets connect"])
+  // Closed by mistake: a later press starts it again.
+  await expect(async () => {
+    await docs.getByRole("button", { name: /^Authorize/ }).click()
+    expect(asked.length).toBeGreaterThan(1)
+  }).toPass({ timeout: 10_000 })
+})
+
+test("a server of one's own with the name of a plugin that is not here yet stays in the MCP list", async ({ page }) => {
+  await open(page, {
+    path: "/place/connections/mcp",
+    catalog: true,
+    servers: { slack: { status: "failed", error: "spawn ENOENT", config: { type: "local", command: ["./slack"] } } },
+  })
+  const mine = dialog(page, "MCPs").locator('[data-server="slack"]')
+  await expect(mine).toContainText("spawn ENOENT")
+  await expect(mine.getByRole("switch")).toBeVisible()
+  await expect(mine.getByRole("button", { name: "Remove slack" })).toBeVisible()
+})
+
+test("a remote server that was just added is listed as remote, not as this computer's", async ({ page }) => {
+  await open(page, { path: "/place/connections/mcp" })
+  const mcps = dialog(page, "MCPs")
+  await mcps.getByRole("button", { name: "Connect an MCP server" }).click()
+  const form = mcps.getByRole("form", { name: "Remote MCP URL" })
+  await form.getByRole("textbox", { name: "Name" }).fill("search")
+  await form.getByRole("textbox", { name: "URL" }).fill("https://mcp.example.com/search")
+  await form.getByRole("button", { name: "Add remote server" }).click()
+  await expect(mcps.locator('[data-server="search"]')).toContainText("Connected")
+  await mcps.getByRole("button", { name: "Close MCPs" }).click()
+  await expect(tool(page, "mcp:search").locator('[data-cell="run"]')).toContainText("Remote")
+})
+
+test("closing a dialog goes back, so Back does not open it again", async ({ page }) => {
+  await open(page)
+  const session = page.url()
+  await fromMore(page, /^Connected tools/)
+  await screen(page).getByRole("button", { name: "Manage MCP servers" }).click()
+  await expect(dialog(page, "MCPs")).toBeVisible()
+  await dialog(page, "MCPs").getByRole("button", { name: "Close MCPs" }).click()
+  await expect(dialog(page, "MCPs")).toHaveCount(0)
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^(Go )?back/i }).click()
+  await expect(page).toHaveURL(session)
+  await expect(dialog(page, "MCPs")).toHaveCount(0)
+})
+
+for (const [row, title] of [
+  [/^MCP/, "MCPs"],
+  [/^Plugins/, "Plugins"],
+] as const)
+  test(`More › ${title} opens the screen with its dialog, and closing it leaves the list`, async ({ page }) => {
+    await open(page)
+    await fromMore(page, row)
+    const opened = dialog(page, title)
+    await expect(opened).toBeVisible()
+    await expect.poll(() => opened.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(opened).toHaveCount(0)
+    await expect(screen(page)).toBeVisible()
+    await expect.poll(() => screen(page).evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  })
 
 test("a plugin that waits for a sign-in shows its Remove on hover and to the keyboard", async ({ page }) => {
   await open(page, { path: "/place/connections/plugins" })
@@ -365,8 +521,30 @@ test("Vector Local turns cloud tools off and offers what can be allowed", async 
   await expect(cloud.getByRole("button", { name: /^Allow/ })).toBeVisible()
   await cloud.getByRole("button", { name: /^Why/ }).click()
   await expect(head(page, "cloud")).toHaveAttribute("aria-expanded", "true")
-  await cloud.getByRole("button", { name: /^Allow/ }).click()
+  await cloud.getByRole("button", { name: /^Allow/ }).focus()
+  await page.keyboard.press("Enter")
   await expect(page.getByRole("dialog")).toContainText(/Allow/)
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(cloud.getByRole("button", { name: /^Allow/ })).toBeFocused()
+})
+
+test("with Vector Local on, only the servers the engine refused are off", async ({ page }) => {
+  await open(page, {
+    path: "/place/connections",
+    local: true,
+    servers: { mine: { status: "needs_auth", config: { type: "remote", url: "http://127.0.0.1:9911/mcp" } } },
+  })
+  await expect(tool(page, "mcp:docs")).toContainText("Off in Vector Local")
+  await expect(tool(page, "mcp:docs").getByRole("switch")).toHaveCount(0)
+  // A server on this computer is let through, so its sign-in is offered as ever.
+  await expect(tool(page, "mcp:mine")).toContainText("Needs authorization")
+  await expect(tool(page, "mcp:mine").getByRole("button", { name: /^Authorize/ })).toBeVisible()
+  await screen(page).getByRole("button", { name: "Manage MCP servers" }).click()
+  const docs = dialog(page, "MCPs").locator('[data-server="docs"]')
+  await expect(docs).toContainText("Off in Vector Local")
+  await expect(docs).toContainText("Vector Local blocks this service unless you list its host or allow it.")
+  await expect(dialog(page, "MCPs").locator('[data-server="mine"]')).toContainText("Needs authorization")
 })
 
 test("an engine without the connected workspace still opens the screen, without the review settings", async ({
@@ -401,32 +579,22 @@ test("each button opens the page it names, and Back returns to the list", async 
 
 test("Run opens the saved workflow's form in the session, and Open shows the browser beside it", async ({ page }) => {
   await open(page, { idle: true })
-  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
-  await page.getByRole("menuitem", { name: /^Connected tools/ }).click()
+  await fromMore(page, /^Connected tools/)
   await tool(page, "workflow:release-checklist").getByRole("button", { name: /^Run/ }).click()
   await expect(page).toHaveURL(/\/session\/ses_warn/)
   await expect(page.getByRole("dialog")).toContainText("Release checklist")
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog")).toHaveCount(0)
 
-  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
-  await page.getByRole("menuitem", { name: /^Connected tools/ }).click()
+  await fromMore(page, /^Connected tools/)
   await tool(page, "browser").getByRole("button", { name: /^Open/ }).click()
   await expect(page).toHaveURL(/\/session\/ses_warn/)
   await expect(page.locator("#review-panel")).toBeVisible()
 })
 
 test("a review's findings go to the session that asked for it", async ({ page }) => {
-  const fixture = reviewRun()
-  const run = {
-    ...fixture,
-    request: { ...fixture.request, directory: "/Users/you/vector", requester: { kind: "user", sessionID: "ses_warn" } },
-  }
-  const sent: unknown[] = []
-  page.on("request", (request) => {
-    if (request.method() === "POST" && /\/session\/ses_warn\/(message|prompt_async)$/.test(new URL(request.url()).pathname))
-      sent.push(request.postDataJSON())
-  })
+  const run = warnReview()
+  const sent = messages(page)
   await open(page, { path: "/place/connections", idle: true, runs: [run] })
   const reviews = screen(page).locator('[data-part="runs"]')
   await expect(reviews).toContainText("Some files were reviewed.")
@@ -434,26 +602,20 @@ test("a review's findings go to the session that asked for it", async ({ page })
   await expect(page).toHaveURL(/\/session\/ses_warn/)
   await expect.poll(() => sent.length).toBe(1)
   // The agent gets the run's id and reads the findings itself: their text comes from outside.
-  expect(JSON.stringify(sent)).toContain(run.id)
-  expect(JSON.stringify(sent)).not.toContain(run.result!.findings[0]!.body)
+  expect(sent[0]).toContain(run.id)
+  expect(sent[0]).not.toContain(run.result!.findings[0]!.body)
 })
 
 test("closing the screen while findings are checked sends nothing later", async ({ page }) => {
-  const fixture = reviewRun()
-  const run = { ...fixture, request: { ...fixture.request, requester: { kind: "user", sessionID: "ses_warn" } } }
-  const sent: string[] = []
-  page.on("request", (request) => {
-    if (request.method() === "POST" && /\/(message|prompt_async)$/.test(new URL(request.url()).pathname))
-      sent.push(request.url())
-  })
+  const run = warnReview()
+  const sent = messages(page)
   await open(page, { idle: true, runs: [run] })
   const release = Promise.withResolvers<void>()
   await page.route(/\/experimental\/connect\/runs\/cr_fixture(?:\?|$)/, async (route) => {
     await release.promise
     await route.fulfill({ json: run, headers: { "access-control-allow-origin": "*" } }).catch(() => undefined)
   })
-  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "More", exact: true }).click()
-  await page.getByRole("menuitem", { name: /^Connected tools/ }).click()
+  await fromMore(page, /^Connected tools/)
   const reviews = screen(page).locator('[data-part="runs"]')
   const asked = page.waitForRequest(/\/connect\/runs\/cr_fixture/)
   await reviews.getByRole("button", { name: "Fix", exact: true }).click()
@@ -462,13 +624,110 @@ test("closing the screen while findings are checked sends nothing later", async 
   await screen(page).getByRole("button", { name: "Close Connected tools" }).click()
   await expect(screen(page)).toHaveCount(0)
   release.resolve()
-  // The message box is there to take it: nothing arrives in it, and nothing is sent.
-  const box = page.locator('[data-component="prompt-input"]')
-  await expect(box).toBeVisible()
-  await page.waitForTimeout(1500)
-  await expect(box).toHaveText("")
-  expect(sent).toEqual([])
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  // The same review again, to its end: had the first one gone on, its message would be out before this one's.
+  await fromMore(page, /^Connected tools/)
+  await reviews.getByRole("button", { name: "Fix in a worktree" }).click()
+  await expect.poll(() => sent.length).toBeGreaterThan(0)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain("worktree")
 })
+
+test("findings do not touch a message the person is writing, now or later", async ({ page }) => {
+  const sent = messages(page)
+  await open(page, { idle: true, runs: [warnReview()] })
+  const box = page.locator('[data-component="prompt-input"]')
+  await box.click()
+  await page.keyboard.type("half written")
+  await expect(box).toHaveText("half written")
+  await fromMore(page, /^Connected tools/)
+  await screen(page).locator('[data-part="runs"]').getByRole("button", { name: "Fix", exact: true }).click()
+  await expect(page.getByText("Keep or send your current draft, then try the review action again.")).toBeVisible()
+  await expect(box).toHaveText("half written")
+  // Sent by the person: that is the one message, however long the page stays open.
+  await box.click()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.length).toBe(1)
+  expect(sent[0]).toContain("half written")
+  expect(sent[0]).not.toContain("cr_fixture")
+  await fromMore(page, /^Connected tools/)
+  await expect(screen(page)).toBeVisible()
+  expect(sent).toHaveLength(1)
+})
+
+test("a review that still runs can be stopped, and a refusal is said beside it", async ({ page }) => {
+  const run = warnReview({ status: "running", result: undefined, progress: { message: "Reading 12 files", at: 2 } })
+  await open(page, { path: "/place/connections", idle: true, runs: [run] })
+  const answers = [500, 200]
+  const stopped: string[] = []
+  await page.route(/\/experimental\/connect\/runs\/cr_fixture\/cancel/, (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback()
+    stopped.push(route.request().method())
+    return route.fulfill({
+      status: answers.shift() ?? 200,
+      json: true,
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
+  const reviews = screen(page).locator('[data-part="runs"]')
+  await expect(reviews).toContainText("Reading 12 files")
+  await reviews.getByRole("button", { name: "Cancel review" }).click()
+  await expect(screen(page).getByRole("alert").filter({ hasText: "Could not cancel this review." })).toBeVisible()
+  await reviews.getByRole("button", { name: "Cancel review" }).click()
+  await expect.poll(() => stopped.length).toBe(2)
+})
+
+test("the review cap takes a price, and what is not one is put back", async ({ page }) => {
+  const app = await open(page, { path: "/place/connections", idle: true, review: { max_cost_usd: 5 } })
+  const cap = screen(page).getByRole("textbox", { name: "Review cap in dollars" })
+  await expect(cap).toHaveValue("5")
+  await cap.fill("a lot")
+  await page.keyboard.press("Enter")
+  await expect(cap).toHaveValue("5")
+  await expect(screen(page).locator('[data-part="loops"]').getByRole("alert")).toBeVisible()
+  expect(app.saved).toEqual([])
+  await cap.fill("3.5")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.saved.length).toBe(1)
+  expect(app.saved[0]).toMatchObject({ connect: { review: { max_cost_usd: 3.5 } } })
+})
+
+test("Run without a session open says what is missing and starts nothing later", async ({ page }) => {
+  await open(page, { path: "/place/connections", idle: true })
+  await tool(page, "workflow:release-checklist").getByRole("button", { name: /^Run/ }).click()
+  await expect(page.getByText("Main agent unavailable")).toBeVisible()
+  await page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first().click()
+  await expect(page).toHaveURL(/\/session\//)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+test("Review my changes opens Vectorscope, and View the workflow the file on GitHub", async ({ page, context }) => {
+  await context.route(/^https:\/\/github\.com\//, (route) => route.fulfill({ body: "", contentType: "text/html" }))
+  await installDoorFixtures(page, { places: ["vectorscope"] })
+  await open(page, { path: "/place/connections" })
+  const popup = page.waitForEvent("popup")
+  await tool(page, "autoreview").getByRole("button", { name: /^View/ }).click()
+  await expect(await popup).toHaveURL(connections.autoReview.url)
+  await screen(page).getByRole("button", { name: "Review my changes" }).click()
+  await expect(page).toHaveURL(/\/place\/vectorscope\/changes$/)
+})
+
+for (const [width, sidebar] of [
+  [1381, 383],
+  [1381, 460],
+  [1440, 383],
+  [1440, 460],
+  [1500, 460],
+] as const)
+  test(`every tool's name is whole in a ${width} px window with a ${sidebar} px sidebar`, async ({ page }) => {
+    await open(page, { path: "/place/connections", sidebar, size: { width, height: 860 } })
+    await expect(tool(page, "skills")).toBeAttached()
+    const cut = await screen(page)
+      .locator('[data-tool] [data-part="name"]')
+      .evaluateAll((names) => names.filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent))
+    expect(cut).toEqual([])
+  })
 
 for (const sidebar of [228, 383, 460])
   test(`nothing is cut off or scrolls sideways with a ${sidebar} px sidebar`, async ({ page }) => {

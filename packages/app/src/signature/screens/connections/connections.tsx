@@ -272,7 +272,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     // the content takes it, so Tab goes on from here.
     const take = () => {
       const at = document.activeElement
-      if (!at || at === document.body || at.matches('[data-vxs-sidebar] [aria-haspopup="menu"]'))
+      if (!at || at === document.body || at.matches('[data-vxs-sidebar] [aria-haspopup]'))
         content()?.focus({ preventScroll: true })
     }
     take()
