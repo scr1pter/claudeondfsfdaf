@@ -7,6 +7,7 @@ import {
   newProject,
   newSession,
   openProject,
+  openSettings,
   sendPrompt,
   test,
   waitForReply,
@@ -171,5 +172,41 @@ test("what is not a failure leaves no bar, one still waiting outlives a reload, 
   await expect(bar).toContainText("Exit code 1")
   await run(page, "true")
   await expect(bar).toHaveCount(0)
+  expect(await model.chats()).toHaveLength(1)
+})
+
+test("the command palette and the shortcuts settings know the command, and its shortcut can be changed", async ({
+  page,
+  model,
+}) => {
+  await openTerminal(page, model, "terminal-failure-command")
+  const reference = page.getByRole("button", { name: /^Failed command: false, exit code 1/ })
+
+  // Settings list it before anything failed, and no other command has its keys.
+  const settings = await openSettings(page, "Keyboard shortcuts")
+  const key = settings.locator('[data-keybind-id="terminal.sendFailure"]')
+  await expect(key).toHaveText("Ctrl+Shift+Y")
+  await expect(settings.locator("[data-keybind-id]").filter({ hasText: /^Ctrl\+Shift\+Y$/ })).toHaveCount(1)
+  await key.click()
+  await page.keyboard.press("Control+Shift+F9")
+  await expect(key).toHaveText("Ctrl+Shift+F9")
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+
+  // The new keys work from inside the terminal, and the palette runs it too.
+  await panelOf(page).locator('[data-component="terminal"]').first().click()
+  await run(page, "false")
+  await expect(barOf(page)).toContainText("Ctrl+Shift+F9")
+  await page.keyboard.press("Control+Shift+F9")
+  await expect(reference).toHaveCount(1)
+  await panelOf(page).locator('[data-component="terminal"]').first().click()
+  await run(page, "false")
+  await expect(barOf(page)).toBeVisible()
+  await composer(page).click()
+  await page.keyboard.press("Control+Shift+P")
+  await page.getByPlaceholder("Search files, commands, and sessions").fill("failed command")
+  await page.getByRole("dialog").getByText("Send failed command to agent").click()
+  await expect(reference).toHaveCount(2)
+  await expect(composer(page)).toBeFocused()
   expect(await model.chats()).toHaveLength(1)
 })
