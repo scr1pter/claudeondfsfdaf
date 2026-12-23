@@ -7,7 +7,7 @@ import http from "node:http"
 import https from "node:https"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
-import { electronSigninImport } from "../src/main/cookie-import/electron"
+import { clearWithImported, electronSigninImport } from "../src/main/cookie-import/electron"
 
 const [userData, root, password, certificate] = process.argv.slice(-4)
 if (!userData || !root || !password || !certificate)
@@ -24,12 +24,16 @@ app
     const scratch = path.join(userData, "import-signins")
     const open = process.getBuiltinModule("node:sqlite").DatabaseSync
     const asked: string[] = []
+    const keychain = { answers: Promise.resolve() }
     const signins = electronSigninImport(
       { scratch, engine: () => Promise.reject(new Error("There is no engine here")) },
       {
         platform: "darwin",
         chrome: { root, scratch, open: (file) => new open(file) },
-        password: async () => password,
+        password: async () => {
+          await keychain.answers
+          return password
+        },
         ask: async (sites) => {
           asked.push(...sites)
           return true
@@ -68,8 +72,23 @@ app
     const left = await jar()
     await page.loadURL(site.other)
     const signedOut = await until(2)
+    const ask = [...asked]
+    // An import that begins while the browsing data is cleared. One that is done by then keeps its name with its cookies,
+    // and one that still waits for macOS writes nothing.
+    const again = () => signins.importSites({ profile: "Default", sites: ["github.com"] })
+    const done = await clearWithImported(again)
+    const named = await signins.imported()
+    const answer = Promise.withResolvers<void>()
+    keychain.answers = answer.promise
+    const waiting = await clearWithImported(async () => {
+      await browser.clearStorageData()
+      return { reply: again() }
+    })
+    answer.resolve()
+    const late = await waiting.reply
+    const race = { done, named, late, names: await signins.imported(), left: (await jar()).length }
     console.log(
-      `import ${JSON.stringify({ listed, imported, asked, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, scratch: existsSync(scratch) })}`,
+      `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, scratch: existsSync(scratch) })}`,
     )
     app.exit(0)
   })

@@ -27,7 +27,9 @@ const without = <Value>(headers: Headers<Value>, name: string) =>
 /**
  * An imported sign-in counts on its own site's pages only. Vector asks before the agent opens such a page, and nothing
  * asks about a frame or a request inside another one, which the agent may have written itself. The answer's cookies are
- * left out too: a copy that is signed out would otherwise take the sign-in's place.
+ * left out too: a copy that is signed out would otherwise take the sign-in's place. This covers requests. A frame's own
+ * script still sees the site's cookies that are neither httpOnly nor SameSite, which are rarely the sign-in, as in any
+ * browser; the page around it does not.
  */
 export function keepToOwnPages(browser: Pick<Electron.Session, "webRequest">, imported: ReadonlySet<string>) {
   // With nothing imported, Vector's browser loads every page as it did before.

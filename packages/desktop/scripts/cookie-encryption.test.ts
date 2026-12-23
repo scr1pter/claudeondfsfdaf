@@ -164,6 +164,14 @@ describe.skipIf(!runs)("cookies across an update", () => {
     // A page of another site gets the site signed out, and cannot change its sign-in.
     expect(sealed.elsewhere.toSorted()).toEqual(["/frame: ", "/script: "])
 
+    expect(sealed.race).toEqual({
+      done: { ok: true, sites: [{ site: "github.com", ok: true }] },
+      named: { ok: true, sites: ["github.com"] },
+      late: { ok: false, reason: "cleared" },
+      names: { ok: true, sites: [] },
+      left: 0,
+    })
+
     // A build that does not seal its cookies, such as a development one, takes none.
     expect(open.imported).toEqual({ ok: false, reason: "unsealed" })
     expect(open.cookies).toMatchObject([{ name: "before", value: "made-up-before" }])

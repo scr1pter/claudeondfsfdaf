@@ -759,6 +759,34 @@ describe("tabs", () => {
 })
 
 describe("the request log", () => {
+  test("the agent gets the requests of the page it is on, not of a site the tab was on before", async () => {
+    const contextId = "ses_before"
+    await run({ contextId, command: "openUrl", url: "https://mail.example.com/", allowExternal: true })
+    const page = latest().webContents
+    const request = (url: string, more: object = {}) => {
+      const details = { id: ++ids.request, url, method: "GET", webContentsId: page.id, resourceType: "xhr", ...more }
+      session().web.get("sendHeaders")!(details)
+      return () => session().web.get("completed")!({ ...details, statusCode: 200 })
+    }
+    request("https://mail.example.com/inbox/42")()
+    const late = request("https://mail.example.com/late")
+    request("http://localhost:3000/", { resourceType: "mainFrame" })()
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/" })
+    late()
+    // Sent as the page closed, when the next one was shown already.
+    request("https://mail.example.com/bye", { referrer: "https://mail.example.com/", frame: null })()
+    request("http://localhost:3000/api")()
+    const logs = await run({ contextId, command: "readLogs" })
+    expect(logs.network?.map((entry) => entry.url)).toEqual(["http://localhost:3000/", "http://localhost:3000/api"])
+    // Inspect is the user's: it has them all.
+    expect(agent.readBrowserAgentLogs(contextId).requests).toHaveLength(5)
+    // On another site, a local page's requests are still there.
+    await run({ contextId, command: "openUrl", url: "https://docs.example.org/", allowExternal: true })
+    const later = await run({ contextId, command: "readLogs" })
+    expect(later.network).toEqual(logs.network)
+    await run({ contextId, command: "closeBrowser" })
+  })
+
   test("lists each request of the tab, redacted; failed answers and failed requests are network errors too", async () => {
     await run({ contextId: "ses_requests", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
@@ -1123,6 +1151,35 @@ describe("navigation rules", () => {
     expect(automated.ok).toBe(false)
     expect(automated.error).toContain("did not follow https://www.google.com/")
     await run({ contextId: "ses_agent", command: "closeBrowser" })
+  })
+
+  test("an import takes back what was allowed, and what was asked for before it reports nothing", async () => {
+    const contextId = "ses_import"
+    await run({ contextId, command: "openUrl", url: "https://accounts.example.com/start", allowExternal: true })
+    const page = latest().webContents
+    page.title = "Signed out"
+    const running = run({ contextId, command: "wait", milliseconds: 20 })
+    const queued = run({ contextId, command: "openUrl", url: "https://my.example.com/", allowExternal: true })
+    const elsewhere = run({ contextId, command: "openUrl", url: "https://other.example.org/", allowExternal: true })
+    await Bun.sleep(1)
+    agent.forgetApprovals((host) => host.endsWith("example.com"))
+    page.title = "Secret inbox"
+    for (const report of [await running, await queued, await elsewhere]) {
+      expect(report).toMatchObject({ ok: false, status: 409 })
+      expect(JSON.stringify(report)).not.toMatch(/secret|accounts\.example/i)
+    }
+    expect(page.url).toBe("https://accounts.example.com/start")
+    // Vector loads the page again itself: it may move within its site, and nowhere else.
+    const goes = (url: string) => {
+      const event = preventable({ url, isMainFrame: true })
+      page.emit("will-redirect", event)
+      return !event.prevented()
+    }
+    expect(goes("https://my.example.com/")).toBe(true)
+    // What is asked for from now on is answered.
+    expect(await run({ contextId, command: "wait", milliseconds: 0 })).toMatchObject({ ok: true })
+    expect(goes("https://example.org/")).toBe(false)
+    await run({ contextId, command: "closeBrowser" })
   })
 
   test("a frame's redirect to another site is neither blocked nor the command's failure", async () => {

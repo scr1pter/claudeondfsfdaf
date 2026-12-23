@@ -50,6 +50,7 @@ import type {
 import { redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
+import { ResearchDomain } from "@vectordevai/core/research/domain"
 
 type BrowserAgentLog = { level: string; message: string; location?: string }
 type BrowserAgentActionLog = { label: string; ok: boolean; error?: string; result?: unknown; at: string }
@@ -115,6 +116,8 @@ export type BrowserContext = {
   userTabs: number
   /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
   judged?: string
+  /** Each time approvals were taken back here, such as for sites whose sign-ins were imported, and for which hosts. */
+  forgotten: { at: number; matches: (host: string) => boolean }[]
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
@@ -141,9 +144,12 @@ const park: { window?: BrowserWindow } = {}
 // What only Inspect reads of a log entry, kept beside it so the agent's own reports stay as they are.
 const logIds = new WeakMap<object, string>()
 const logIdCount = { value: 0 }
-const requestFacts = new WeakMap<BrowserAgentRequest, { order: number; started: number; ended: number; bytes?: number }>()
+const requestFacts = new WeakMap<
+  BrowserAgentRequest,
+  { order: number; started: number; ended: number; bytes?: number; page?: string }
+>()
 // When each unfinished request started, by webRequest id. A tab's own list forgets the old page's at a navigation.
-const requestStarts = new Map<number, { order: number; started: number; private?: boolean }>()
+const requestStarts = new Map<number, { order: number; started: number; private?: boolean; page?: string }>()
 const requestCount = { value: 0 }
 
 const PARTITION = "persist:vector-browser"
@@ -252,6 +258,7 @@ function getContext(id: string, create = true) {
     queue: Promise.resolve(),
     closing: new AbortController(),
     busy: 0,
+    forgotten: [],
   }
   contexts.set(id, context)
   watchIdle()
@@ -350,7 +357,12 @@ function hardenSession(partition: Electron.Session) {
   partition.webRequest.onSendHeaders((details) => {
     const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
     if (!tab) return
-    requestStarts.set(details.id, { order: ++requestCount.value, started: Date.now(), private: tab.private })
+    requestStarts.set(details.id, {
+      order: ++requestCount.value,
+      started: Date.now(),
+      private: tab.private,
+      page: details.resourceType === "mainFrame" ? browserOrigin(details.url) : requestPage(details, tab),
+    })
     const entry = {
       request: { method: details.method, url: redactText(details.url), type: details.resourceType, at: now() },
       started: Date.now(),
@@ -363,6 +375,15 @@ function hardenSession(partition: Electron.Session) {
     finishRequest(details, { status: details.statusCode, bytes: declaredBytes(details.responseHeaders) }),
   )
   partition.webRequest.onErrorOccurred((details) => finishRequest(details, { error: details.error }))
+}
+
+// The origin of the page that asks: what a page sends as it closes can come after the next one is shown.
+function requestPage(
+  details: { referrer?: string; frame?: { isDestroyed(): boolean; top: { url: string } | null } | null },
+  tab: BrowserTab,
+) {
+  const page = details.frame && !details.frame.isDestroyed() ? details.frame.top?.url : undefined
+  return browserOrigin(page || details.referrer || tab.view.webContents.getURL())
 }
 
 // A request's end, in its tab's log. A failed answer is also a network error of the page, a script's fetch or XHR as
@@ -581,6 +602,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // typing it into the address bar does.
   const allowNavigation = (url: string) => {
     if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins, contents.getURL())) return true
+    if (loadsAgain(context, contents.getURL(), url)) return true
     const origin = browserOrigin(url)
     if (!origin || !isUserNavigation(context.intent, Date.now())) return false
     context.allowedExternalOrigins.add(origin)
@@ -1008,12 +1030,32 @@ async function closeBrowser() {
   destroyContext(context)
 }
 
-/** Takes back what was approved for some hosts in every open browser, so reaching one from another site asks again. */
+/**
+ * Takes back what was approved for some hosts in every open browser, so reaching one from another site asks again. A
+ * command that is running or waits meanwhile reports nothing of them.
+ */
 export function forgetApprovals(matches: (host: string) => boolean) {
   contexts.forEach((context) => {
+    context.forgotten.push({ at: Date.now(), matches })
     for (const origin of context.allowedExternalOrigins)
       if (matches(new URL(origin).hostname)) context.allowedExternalOrigins.delete(origin)
   })
+}
+
+const LOADS_AGAIN_MS = 60_000
+
+// Vector loads the open pages of imported sites again itself, and a signed-in site may move on to another of its own
+// addresses then, such as accounts.example.com to my.example.com. The agent still has to ask before it uses that page.
+function loadsAgain(context: BrowserContext, from: string, to: string) {
+  const last = context.forgotten.at(-1)
+  if (!last || Date.now() - last.at > LOADS_AGAIN_MS) return false
+  const [own, next] = [from, to].map((url) => (browserOrigin(url) ? new URL(url).hostname : undefined))
+  return (
+    own !== undefined &&
+    next !== undefined &&
+    last.matches(own) &&
+    ResearchDomain.site(own) === ResearchDomain.site(next)
+  )
 }
 
 function destroyContext(context: BrowserContext) {
@@ -1628,6 +1670,20 @@ export function clearLogs() {
   pushAction("Logs cleared")
 }
 
+// The page's own requests, and local pages' ones. The tab may have been on another site before, which the agent was
+// allowed to see at another time or not at all.
+function agentRequests() {
+  const tab = activeTab(currentContext())
+  if (!tab) return []
+  const page = browserOrigin(tab.view.webContents.getURL())
+  return tab.requests
+    .filter((request) => {
+      const from = requestFacts.get(request)?.page
+      return from === page || (from !== undefined && isLocalBrowserUrl(from))
+    })
+    .slice(-REQUESTS_KEPT)
+}
+
 /**
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
@@ -1862,6 +1918,14 @@ export async function runBrowserAgent(
   const user = event !== undefined && USER_COMMANDS.has(command)
   const automation = automationTurn(context.intent)
   const agent = event === undefined
+  // What was allowed before a sign-in was imported does not count for the signed-in page.
+  const allowedAt = context.forgotten.length
+  const stale = () => {
+    if (!agent || context.forgotten.length === allowedAt) return false
+    const urls = context.tabs.map((tab) => (tab.view.webContents.isDestroyed() ? "" : tab.view.webContents.getURL()))
+    const hosts = [input.url ?? "", ...urls].filter((url) => browserOrigin(url)).map((url) => new URL(url).hostname)
+    return context.forgotten.slice(allowedAt).some((item) => hosts.some(item.matches))
+  }
   // The page the command started on. The user can make it private, or put a private one in front, at any moment.
   const started: { tab?: BrowserTab } = {}
   const run = async () => {
@@ -1874,6 +1938,11 @@ export async function runBrowserAgent(
       automation.end(Date.now())
     }
   }
+  // Why a command does not run when its turn comes.
+  const refused = () => {
+    if (gone?.aborted) return Promise.resolve(abandonedReport(command))
+    if (stale()) return Promise.resolve(staleReport())
+  }
   const immediate = PANEL_COMMANDS.has(command) || command === "closeBrowser" || user
   // The app's indicator shows a command running on the agent's browser; the Preview's own resizing says nothing.
   const announced = !PANEL_COMMANDS.has(command) && command !== "closeBrowser"
@@ -1883,13 +1952,15 @@ export async function runBrowserAgent(
   // not run when its turn comes: what was asked for it was asked for a turn the user has since stopped.
   const report = immediate
     ? run()
-    : queueTurn(context, () => (gone?.aborted ? Promise.resolve(abandonedReport(command)) : run()), (reason) => {
+    : queueTurn(context, () => refused() ?? run(), (reason) => {
         // The command given up may run on, but its hold on the browser ends with its turn, so the user's own clicks
         // count again.
         automation.end(Date.now())
         return reason === "closed" ? closedReport(command) : timedOutReport(context, command)
       })
-  const told = agent ? report.then((result) => withoutPrivate(context, command, started.tab, result)) : report
+  const told = agent
+    ? report.then((result) => (stale() ? staleReport() : withoutPrivate(context, command, started.tab, result)))
+    : report
   return told.finally(() => {
     context.busy--
     if (announced && contexts.get(context.id) === context) emitActivity(context)
@@ -2073,7 +2144,7 @@ async function runBrowserAgentInContext(
         pushAction("Read page HTML", true, undefined, `${pageHtml.length} characters`)
         break
       case "readLogs":
-        network = (activeTab(currentContext())?.requests ?? []).slice(-REQUESTS_KEPT)
+        network = agentRequests()
         pushAction("Read the logs", true, undefined, `${network.length} requests`)
         break
       case "reload":
@@ -2224,6 +2295,16 @@ function abandonedReport(command: string): BrowserAutomationRun {
     ok: false,
     status: 409,
     error: `Vector did not run ${command || "this command"}: its call ended while it waited for the page.`,
+  }
+}
+
+function staleReport(): BrowserAutomationRun {
+  return {
+    ...stoppedReport(),
+    ok: false,
+    status: 409,
+    error:
+      "The user imported sign-ins for a site that is open here or was asked for, so what was allowed for it before does not count any more. Vector reports nothing of this command. Read the page again, which asks the user.",
   }
 }
 

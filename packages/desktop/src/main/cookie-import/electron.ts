@@ -25,7 +25,7 @@ function saveSites(sites: readonly string[]) {
   keepToOwnPages(browserSession(), new Set(sites))
 }
 
-// How often Clear browsing data was pressed.
+// Changes when Clear browsing data starts and when it is done.
 const state = { cleared: 0 }
 
 type Handle = <T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...args: T) => R) => void
@@ -44,13 +44,15 @@ export function registerSigninImport(handle: Handle, engine: () => Promise<Serve
 }
 
 /**
- * Clear browsing data also drops the names of the imported sites, once their cookies are gone. It counts before it
- * starts: an import that is still waiting then writes nothing.
+ * Clear browsing data also drops the names of the imported sites whose cookies are gone. It counts before it starts and
+ * when it is done: an import that waits or begins meanwhile keeps nothing.
  */
 export async function clearWithImported<T>(clear: () => Promise<T>) {
   state.cleared += 1
   const kept = await clear()
-  saveSites([])
+  state.cleared += 1
+  const cookies = await browserSession().cookies.get({})
+  saveSites(savedSites().filter((site) => cookies.some((cookie) => belongs(site, cookie.domain))))
   return kept
 }
 
