@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { JSX } from "solid-js"
+import { setTelemetryEnabled, telemetryEnabled } from "@/features/privacy/telemetry"
 import type { SettingsGeneralV2 } from "./general"
 
 // Settings → General and Accessibility on happy-dom: the real page and its shared rows, compiled with the installed
@@ -207,6 +208,22 @@ describe("Settings → Accessibility", () => {
     const page = mount({ platform: "web" }, "accessibility")
     await until(() => page.host.textContent?.includes("Display and motion") === true)
     expect(page.row(PINCH)).toBeUndefined()
+  })
+})
+
+describe("Settings → General: restoring the defaults", () => {
+  test("turns crash diagnostics off, on the page and on the device, and says the preferences are restored", () => {
+    const title = "Share crash diagnostics"
+    setTelemetryEnabled(true)
+    cleanups.push(() => localStorage.clear())
+    const page = mount({ platform: "web" }, "general")
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("true")
+    ;[...page.host.querySelectorAll("button")]
+      .find((button) => button.textContent === "Restore default settings")!
+      .click()
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("false")
+    expect(telemetryEnabled()).toBe(false)
+    expect(page.host.textContent).toContain("Vector preferences restored.")
   })
 })
 
