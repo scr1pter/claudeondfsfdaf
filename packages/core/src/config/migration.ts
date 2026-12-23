@@ -89,18 +89,8 @@ export const run = Effect.fn("ConfigMigration.run")(function* (
     // Unreadable folders and files hold nothing to import; they must never stop config loading.
     const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.option)
     if (Option.isNone(entries)) return
-    // The only extensionless settings file is the neutral `config` (TOML). Any other extensionless file, such as a
-    // backup or a script in a shared folder above a non-git workspace, is not settings, so it never stops startup.
-    const files = entries.value.filter(
-      (entry) =>
-        entry.type === "file" &&
-        !excluded.test(entry.name) &&
-        (local
-          ? /\.local\.jsonc?$/.test(entry.name)
-          : (/\.(?:jsonc?|toml)$/.test(entry.name) || entry.name === "config") && !/\.local\./.test(entry.name)),
-    )
-    if (!files.length) return
-
+    // These are read even where nothing else can be imported. A Vector file that cannot be read has to stop the
+    // workspace from opening here: later on, its permission rules would only be dropped, with a line in the log.
     for (const target of targets) {
       const text = yield* fs.readFileStringSafe(target)
       if (!text) continue
@@ -115,8 +105,17 @@ export const run = Effect.fn("ConfigMigration.run")(function* (
         return
     }
 
+    // The only extensionless settings file is the neutral `config` (TOML). Any other extensionless file, such as a
+    // backup or a script in a shared folder above a non-git workspace, is not settings, so it never stops startup.
     const candidates = yield* Effect.forEach(
-      files,
+      entries.value.filter(
+        (entry) =>
+          entry.type === "file" &&
+          !excluded.test(entry.name) &&
+          (local
+            ? /\.local\.jsonc?$/.test(entry.name)
+            : (/\.(?:jsonc?|toml)$/.test(entry.name) || entry.name === "config") && !/\.local\./.test(entry.name)),
+      ),
       Effect.fnUntraced(function* (entry) {
         const file = path.join(directory, entry.name)
         const info = yield* fs.stat(file).pipe(Effect.option)
