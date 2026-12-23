@@ -315,7 +315,14 @@ const api: ElectronAPI = {
       ipcRenderer.on("browser-window", handler)
       return () => ipcRenderer.removeListener("browser-window", handler)
     },
+    showChat: (href) => ipcRenderer.invoke("browser-window-chat", href),
+    onShow: (cb) => {
+      const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+      ipcRenderer.on("browser-window-show", handler)
+      return () => ipcRenderer.removeListener("browser-window-show", handler)
+    },
     chatCard: (input) => ipcRenderer.invoke("browser-chat-card", input),
+    stepPill: (pill) => ipcRenderer.invoke("browser-step-pill", pill),
   },
   browserData: {
     sites: () => ipcRenderer.invoke("browser-data-sites"),

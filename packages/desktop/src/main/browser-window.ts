@@ -1,12 +1,14 @@
 // The browser in a window of its own ("Open in a window"), and the chat card that floats over the page in the full
 // view. The page is a native view, which paints over everything the app draws, so the card is a view above it.
 import { BrowserWindow, WebContentsView, type IpcMainInvokeEvent, type WebContents } from "electron"
-import type { BrowserAgentBounds } from "../preload/types"
+import type { BrowserAgentBounds, BrowserStepPill } from "../preload/types"
 import { SURFACE_PREFERENCES, surfaceRoute } from "./app-surface"
 import { ownWindow, scaledBounds } from "./browser-agent"
 import { createBrowserWindow, getMainWindows, loadSurface } from "./windows"
 
 const windows = new Map<string, BrowserWindow>()
+const openers = new Map<string, BrowserWindow>()
+const pills = new Map<BrowserWindow, WebContentsView>()
 const cards = new Map<BrowserWindow, { view: WebContentsView; route: string }>()
 
 function requireContext(id: unknown) {
@@ -42,6 +44,7 @@ export function openBrowserWindow(event: IpcMainInvokeEvent, input: { contextId:
   const opener = requireWindow(event)
   const window = createBrowserWindow(route)
   windows.set(contextId, window)
+  openers.set(contextId, opener)
   ownWindow(window)
   // A browser window left behind would keep Vector open with no way back to the task.
   const close = () => {
@@ -51,6 +54,7 @@ export function openBrowserWindow(event: IpcMainInvokeEvent, input: { contextId:
   window.once("closed", () => {
     if (!opener.isDestroyed()) opener.removeListener("closed", close)
     windows.delete(contextId)
+    openers.delete(contextId)
     announce(contextId, false)
   })
   announce(contextId, true)
@@ -61,12 +65,31 @@ export function closeBrowserWindow(contextId: string) {
   windows.get(requireContext(contextId))?.close()
 }
 
+/**
+ * Brings the window with the chat forward. From the browser's own window that is the one it was opened from; from the
+ * chat card, the one it floats in. `href` is what a link in the second copy leads to; without one the user wants to
+ * answer what the chat asks.
+ */
+export function showBrowserChat(event: IpcMainInvokeEvent, href?: string) {
+  if (href !== undefined && !/^\/(?!\/)/.test(String(href))) throw new Error("Vector opens only its own pages here.")
+  const own = [...windows].find(([, window]) => window.webContents === event.sender)?.[0]
+  const target = (own ? openers.get(own) : undefined) ?? BrowserWindow.fromWebContents(event.sender)
+  if (!target || target.isDestroyed()) return
+  if (target.isMinimized()) target.restore()
+  target.focus()
+  target.webContents.focus()
+  target.webContents.send("browser-window-show", { contextId: own, href })
+}
+
 export function browserWindows() {
   return [...windows.keys()]
 }
 
 /** Shows the chat card over the page at `bounds`, moves it, or, with no bounds, takes it away. */
-export function placeChatCard(event: IpcMainInvokeEvent, input: { route: string; bounds?: BrowserAgentBounds }) {
+export function placeChatCard(
+  event: IpcMainInvokeEvent,
+  input: { route: string; bounds?: BrowserAgentBounds; focus?: boolean },
+) {
   const window = requireWindow(event)
   if (isChatCard(event.sender)) throw new Error("The chat card cannot place itself.")
   if (!input.bounds) return dropCard(window)
@@ -74,12 +97,14 @@ export function placeChatCard(event: IpcMainInvokeEvent, input: { route: string;
   if (cards.get(window)?.route !== route) dropCard(window)
   const card = cards.get(window) ?? addCard(window, route)
   card.view.setBounds(scaledBounds(event.sender, input.bounds))
+  // Minimized it is a pill, whose ends are round.
+  card.view.setBorderRadius(input.bounds.height <= 40 ? 16 : 12)
+  if (input.focus) card.view.webContents.focus()
 }
 
 function addCard(window: BrowserWindow, route: string) {
   const view = new WebContentsView({ webPreferences: SURFACE_PREFERENCES })
   const card = { view, route }
-  view.setBorderRadius(12)
   loadSurface(view.webContents, "chat", route)
   window.contentView.addChildView(view)
   if (!cards.has(window)) window.once("closed", () => dropCard(window))
@@ -95,6 +120,49 @@ function dropCard(window: BrowserWindow) {
   if (!card.view.webContents.isDestroyed()) card.view.webContents.close()
 }
 
+// The words in it come from the page and from Vector, so they are only ever set as text, in a page of its own that has
+// no preload and may load nothing.
+const PILL = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+div{box-sizing:border-box;height:28px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 12px;border-radius:14px;background:rgba(22,21,25,.92);border:1px solid rgba(255,255,255,.12);font:12px/16px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#ecebef;white-space:nowrap;cursor:default;user-select:none}
+i{flex:none;width:7px;height:7px;border-radius:50%;background:#a58cf2}[data-tone=waiting] i{border-radius:1.5px;transform:rotate(45deg);background:#e2ab57}[data-tone=paused] i{border-radius:1px;background:#a9a7b0}
+b{flex:none;font-weight:400;color:#95929c}span{overflow:hidden;text-overflow:ellipsis}</style><div role="status"><i></i><b></b><span></span></div>`
+
+/** The step Vector is on, over the page's top edge. The page never sees it, and no screenshot of the page shows it. */
+export async function placeStepPill(event: IpcMainInvokeEvent, pill?: BrowserStepPill) {
+  const window = requireWindow(event)
+  if (!pill) return dropPill(window)
+  const view = pills.get(window) ?? addPill(window)
+  view.setBounds(scaledBounds(event.sender, pill.bounds))
+  const shown = JSON.stringify({ tone: String(pill.tone), step: String(pill.step), text: String(pill.text) })
+  await view.webContents.executeJavaScript(
+    `{ const s = ${shown}, d = document.querySelector("div"); d.dataset.tone = s.tone; d.children[1].textContent = s.step; d.children[1].hidden = !s.step; d.children[2].textContent = s.text }`,
+  )
+}
+
+function addPill(window: BrowserWindow) {
+  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  view.setBackgroundColor("#00000000")
+  view.setBorderRadius(14)
+  view.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  void view.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PILL)}`)
+  // Under the chat card, over the page.
+  window.contentView.addChildView(view)
+  const card = cards.get(window)
+  if (card) window.contentView.addChildView(card.view)
+  if (!pills.has(window)) window.once("closed", () => dropPill(window))
+  pills.set(window, view)
+  return view
+}
+
+function dropPill(window: BrowserWindow) {
+  const view = pills.get(window)
+  if (!view) return
+  pills.delete(window)
+  if (!window.isDestroyed()) window.contentView.removeChildView(view)
+  if (!view.webContents.isDestroyed()) view.webContents.close()
+}
+
 function isChatCard(contents: WebContents) {
   return [...cards.values()].some((card) => card.view.webContents === contents)
 }
@@ -107,6 +175,7 @@ export function coverViews(event: IpcMainInvokeEvent, visible: boolean) {
   if (isChatCard(event.sender)) return false
   const window = BrowserWindow.fromWebContents(event.sender)
   if (window) cards.get(window)?.view.setVisible(visible)
+  if (window) pills.get(window)?.setVisible(visible)
   return true
 }
 

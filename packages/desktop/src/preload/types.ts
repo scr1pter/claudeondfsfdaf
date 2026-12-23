@@ -479,6 +479,14 @@ export type BrowserAgentActivity = {
   closed: boolean
 }
 
+/** The step Vector is on, drawn over the page. */
+export type BrowserStepPill = {
+  tone: "driving" | "paused" | "waiting"
+  step: string
+  text: string
+  bounds: BrowserAgentBounds
+}
+
 /** What Vector's own browser keeps on this computer: the sites with cookies, and whether sign-ins outlive Vector. */
 export type BrowserSites = { sites: string[]; remember: boolean }
 
@@ -1072,8 +1080,13 @@ export type ElectronAPI = {
     /** The tasks whose browser is in its own window. */
     list: () => Promise<string[]>
     onChange: (cb: (event: { contextId: string; open: boolean }) => void) => () => void
+    /** From a second copy of the app: brings the window with the chat forward, at `href` or at what the chat asks. */
+    showChat: (href?: string) => Promise<void>
+    onShow: (cb: (event: { contextId?: string; href?: string }) => void) => () => void
     /** Shows the card or moves it; without bounds it goes away. */
-    chatCard: (input: { route: string; bounds?: BrowserAgentBounds }) => Promise<void>
+    chatCard: (input: { route: string; bounds?: BrowserAgentBounds; focus?: boolean }) => Promise<void>
+    /** The step over the page; without one it goes away. */
+    stepPill: (pill?: BrowserStepPill) => Promise<void>
   }
   browserData: {
     sites: () => Promise<BrowserSites>

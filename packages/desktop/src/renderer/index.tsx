@@ -141,7 +141,12 @@ function DesktopMemoryRouter(props: BaseRouterProps & { windowID: string }) {
   const history = createMemoryHistory()
   if (surface) {
     history.set({ value: surface.route, replace: true, scroll: false })
-    return <MemoryRouter {...props} history={history} />
+    // This copy stays with its one session: a link to anywhere else opens in the window with the chat.
+    const set: typeof history.set = (next) => {
+      if (next.value.split(/[?#]/)[0] === surface.route) return history.set(next)
+      void window.api.browserWindow.showChat(next.value).catch(() => undefined)
+    }
+    return <MemoryRouter {...props} history={{ ...history, set }} />
   }
   const initialUrl = getLastActiveUrl(props.windowID)
   if (initialUrl !== "/") history.set({ value: initialUrl, replace: true, scroll: false })

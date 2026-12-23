@@ -18,7 +18,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
-import type { BrowserAgentBounds, BrowserAgentInput, FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
+import type { BrowserAgentBounds, BrowserAgentInput, BrowserStepPill, FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
@@ -92,7 +92,15 @@ import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
 import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
 import { browserSites, clearBrowserData, setRememberSignIns } from "./browser-data"
-import { browserWindows, closeBrowserWindow, coverViews, openBrowserWindow, placeChatCard } from "./browser-window"
+import {
+  browserWindows,
+  closeBrowserWindow,
+  coverViews,
+  openBrowserWindow,
+  placeChatCard,
+  placeStepPill,
+  showBrowserChat,
+} from "./browser-window"
 import { ResearchWatch } from "./research-browser"
 import { prepareAgentTask } from "./context-budget"
 import { speakVoiceText, stopVoiceSynthesis } from "./voice-synthesis"
@@ -629,9 +637,13 @@ export function registerIpcHandlers(deps: Deps) {
   )
   handle("browser-window-close", (_event: IpcMainInvokeEvent, contextId: string) => closeBrowserWindow(contextId))
   handle("browser-window-list", () => browserWindows())
-  handle("browser-chat-card", (event: IpcMainInvokeEvent, input: { route: string; bounds?: BrowserAgentBounds }) =>
-    placeChatCard(event, input),
+  handle("browser-window-chat", (event: IpcMainInvokeEvent, href?: string) => showBrowserChat(event, href))
+  handle(
+    "browser-chat-card",
+    (event: IpcMainInvokeEvent, input: { route: string; bounds?: BrowserAgentBounds; focus?: boolean }) =>
+      placeChatCard(event, input),
   )
+  handle("browser-step-pill", (event: IpcMainInvokeEvent, pill?: BrowserStepPill) => placeStepPill(event, pill))
   handle("browser-data-sites", () => browserSites())
   handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) => clearBrowserData(site))
   handle("browser-data-remember", (_event: IpcMainInvokeEvent, remember: boolean) => setRememberSignIns(remember))

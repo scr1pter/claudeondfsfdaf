@@ -8,9 +8,16 @@ class FakeWindow {
   readonly listeners = new Map<string, Listener[]>()
   readonly children: FakeView[] = []
   readonly sent: { channel: string; payload: unknown }[] = []
-  readonly webContents = { send: (channel: string, payload: unknown) => void this.sent.push({ channel, payload }) }
+  readonly webContents = {
+    send: (channel: string, payload: unknown) => void this.sent.push({ channel, payload }),
+    focus() {},
+  }
   readonly contentView = {
-    addChildView: (view: FakeView) => void this.children.push(view),
+    // As Electron: a view that is there already comes to the front.
+    addChildView: (view: FakeView) => {
+      if (this.children.includes(view)) this.children.splice(this.children.indexOf(view), 1)
+      this.children.push(view)
+    },
     removeChildView: (view: FakeView) => void this.children.splice(this.children.indexOf(view), 1),
   }
   on(event: string, fn: Listener) {
@@ -33,8 +40,22 @@ class FakeWindow {
 class FakeView {
   bounds?: unknown
   visible = true
-  readonly webContents = { closed: false, isDestroyed: () => false, close: () => void (this.webContents.closed = true) }
-  setBorderRadius() {}
+  readonly webContents = {
+    closed: false,
+    focused: 0,
+    scripts: [] as string[],
+    isDestroyed: () => false,
+    close: () => void (this.webContents.closed = true),
+    focus: () => void this.webContents.focused++,
+    setWindowOpenHandler() {},
+    loadURL: async () => {},
+    executeJavaScript: async (script: string) => void this.webContents.scripts.push(script),
+  }
+  radius = 0
+  setBorderRadius(radius: number) {
+    this.radius = radius
+  }
+  setBackgroundColor() {}
   setBounds(bounds: unknown) {
     this.bounds = bounds
   }
@@ -126,4 +147,39 @@ test("the chat card moves, changes with its session, hides under dialogs and goe
   expect(from.window.children).toHaveLength(1)
   browser.placeChatCard(from.event, { route: ROUTE })
   expect(from.window.children).toEqual([])
+})
+
+test("Review in the browser's window brings the chat's window forward and says why", () => {
+  const from = opener()
+  browser.openBrowserWindow(from.event, { contextId: "ses_4", route: ROUTE })
+  const own = { sender: made[0]!.window.webContents } as unknown as typeof from.event
+  browser.showBrowserChat(own)
+  expect(from.window.focused).toBe(1)
+  expect(from.window.sent.at(-1)).toEqual({
+    channel: "browser-window-show",
+    payload: { contextId: "ses_4", href: undefined },
+  })
+  browser.showBrowserChat(own, "/place/settings/browser")
+  expect(from.window.sent.at(-1)?.payload).toEqual({ contextId: "ses_4", href: "/place/settings/browser" })
+  expect(() => browser.showBrowserChat(own, "//example.com")).toThrow("its own pages")
+  expect(() => browser.showBrowserChat(own, "https://example.com")).toThrow("its own pages")
+  browser.closeBrowserWindow("ses_4")
+})
+
+test("the step pill lies over the page and under the card, and takes its words as text only", async () => {
+  const from = opener()
+  const bounds = { x: 0, y: 0, width: 300, height: 28 }
+  browser.placeChatCard(from.event, { route: ROUTE, bounds: { x: 0, y: 0, width: 380, height: 540 }, focus: true })
+  const card = from.window.children[0]!
+  expect(card.webContents.focused).toBe(1)
+  expect(card.radius).toBe(12)
+  const text = '</span><img src=x onerror=alert(1)>"; alert(2); "'
+  await browser.placeStepPill(from.event, { tone: "driving", step: "Step 7", text, bounds })
+  const pill = from.window.children[0]!
+  expect(from.window.children).toEqual([pill, card])
+  expect(pill.webContents.scripts[0]).toContain(JSON.stringify(text))
+  expect(pill.webContents.scripts[0]).not.toContain("innerHTML")
+  await browser.placeStepPill(from.event)
+  expect(from.window.children).toEqual([card])
+  expect(pill.webContents.closed).toBe(true)
 })
