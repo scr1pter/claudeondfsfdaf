@@ -25,7 +25,9 @@ export type ManageGroup<T extends PickerModel = PickerModel> = {
   provider?: string
   /** The providers whose models it holds, in order. */
   providers: T["provider"][]
-  /** The models the picker can list, which the count is about. */
+  /** Every model of the section, whatever a search leaves: what its switch turns. */
+  items: T[]
+  /** Those of them the picker can list, which the count is about. */
   listed: T[]
   parts: ManagePart<T>[]
 }
@@ -66,6 +68,7 @@ export function manageGroups<T extends PickerModel>(input: {
         id: group.id,
         provider: group.provider,
         providers,
+        items,
         listed: group.items,
         parts: input.found
           ? [{ id: group.id, first: found, more: [], last: [] }]
@@ -89,11 +92,13 @@ function parts<T extends PickerModel>(id: GroupID, items: T[], providers: T["pro
       { id, first: items.filter((item) => !tail.includes(item) && !byHand.includes(item)), more: byHand, last: tail },
     ]
   }
-  if (id !== "key" && !id.startsWith("provider:")) return [{ id, first: items, more: [], last: [] }]
-  if (providers.length === 1) return [{ id, first: items.slice(0, LEAD), more: items.slice(LEAD), last: [] }]
+  const lead = id === "key" || id.startsWith("provider:") ? LEAD : Infinity
+  // Vector Local stays one list, as the board draws it: each of its rows names the server the model is on.
+  if (providers.length === 1 || id === "local")
+    return [{ id, first: items.slice(0, lead), more: items.slice(lead), last: [] }]
   return providers.map((provider) => {
     const own = items.filter((item) => item.provider.id === provider.id)
-    return { id: `${id}:${provider.id}`, provider, first: own.slice(0, LEAD), more: own.slice(LEAD), last: [] }
+    return { id: `${id}:${provider.id}`, provider, first: own.slice(0, lead), more: own.slice(lead), last: [] }
   })
 }
 

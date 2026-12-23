@@ -154,15 +154,17 @@ html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"] {
   text-align: left;
   transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
-html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"]:hover {
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"]:hover [data-slot="toggle"] {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
-html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"]:active {
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"][aria-expanded="true"] {
+  border-radius: 9px 9px 0 0;
+}
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="head"] [data-slot="toggle"]:active {
   background: var(--vxs-row-pressed);
 }
 html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="toggle"] [data-slot="name"] {
-  flex: none;
   font-weight: 500;
 }
 html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="count"], [data-slot="off"]) {

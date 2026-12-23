@@ -250,6 +250,9 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
                 off(CODIUM, OFF_IN_LOCAL.vector),
                 off("vector", OFF_IN_LOCAL.vector),
                 off("anthropic", OFF_IN_LOCAL.cloud("https://api.anthropic.com")),
+                ...((options.extra ?? []) as { id: string }[]).map((item) =>
+                  off(item.id, OFF_IN_LOCAL.cloud(`https://api.${item.id}.test`)),
+                ),
               ],
             }
           : {}),
@@ -268,7 +271,10 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
             ),
             info:
               item.info.role === "user"
-                ? { ...item.info, model: { ...current, ...(account === "free" || options.local ? {} : { variant: "medium" }) } }
+                ? {
+                    ...item.info,
+                    model: { ...current, ...(account === "free" || options.local ? {} : { variant: "medium" }) },
+                  }
                 : { ...item.info, ...current },
           })),
         }

@@ -8,10 +8,11 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { batch, createMemo, createSignal, For, Show } from "solid-js"
 import { useManageModels } from "@/components/manage-models-parts"
 import { useOffInLocal } from "@/components/model-picker-parts"
 import { useLanguage } from "@/context/language"
+import { useServerSync } from "@/context/server-sync"
 import { hostedServer } from "@/features/local/local-model"
 import { popularProviders, useProviders } from "@/hooks/use-providers"
 import {
@@ -34,6 +35,7 @@ export function SignatureManageModels() {
   const manage = useManageModels()
   const providers = useProviders(manage.directory)
   const off = useOffInLocal(manage.directory)
+  const sync = useServerSync()
   const refs: { search?: HTMLInputElement } = {}
   // Read once, so the order of models by age cannot change while the dialog is open.
   const now = Date.now()
@@ -45,7 +47,12 @@ export function SignatureManageModels() {
     return off().flatMap((item): PickerModel[] => {
       const provider = all.get(item.id)
       if (!provider || isHiddenProvider(provider.id, provider)) return []
-      return Object.values(provider.models).map((model) => ({ ...model, provider }))
+      // Named as context/models.tsx names the models that are on.
+      return Object.values(provider.models).map((model) => ({
+        ...model,
+        name: model.name.replace("(latest)", "").trim(),
+        provider,
+      }))
     })
   })
   const refusedKeys = createMemo(() => new Set(refused().map(pickerModelKey)))
@@ -84,6 +91,17 @@ export function SignatureManageModels() {
     manage.search.onInput(text)
   }
 
+  // Why there is nothing to list: the engine's own list is late, could not be read, or holds nothing to use. Without a
+  // folder only the server's list says so, and that one is empty after a failure: an engine always names providers.
+  // (A query made here would never see it: dialogs run under another QueryClient than the server's.)
+  const empty = () => {
+    const dir = manage.directory()
+    const child = dir ? sync().child(dir)[0] : undefined
+    if (child ? !child.provider_ready : !sync().data.ready) return language.t("vxs.manage.loading")
+    if (child ? !child.provider_loaded : sync().data.provider.all.size === 0) return language.t("vxs.manage.failed")
+    return language.t("vxs.manage.none")
+  }
+
   const label = (group: ManageGroup) => {
     if (group.provider) return group.provider
     if (group.id === "free") return FREE_MODELS_TITLE
@@ -109,7 +127,9 @@ export function SignatureManageModels() {
 
   const Row = (props: { group: ManageGroup; model: PickerModel }) => {
     const name = () => pickerModelName(props.model)
-    const state = () => modelSwitch(props.model, { visible: manage.visible(props.model), off: isOff(props.model) })
+    // Every write makes all rows look their model up again; only a row whose answer changed is drawn again.
+    const visible = createMemo(() => manage.visible(props.model))
+    const state = createMemo(() => modelSwitch(props.model, { visible: visible(), off: isOff(props.model) }))
     const context = () => contextLabel(props.model.limit?.context)
     const note = () => {
       const why = unusable(props.model)
@@ -150,15 +170,22 @@ export function SignatureManageModels() {
     )
   }
 
-  const AllSwitch = (props: { name: string; providers: readonly PickerModel["provider"][] }) => (
-    <span data-slot="switch" data-all="" title={language.t("vxs.manage.all.title")}>
-      <VxsSwitch
-        checked={props.providers.every((provider) => manage.groupVisible(provider.id))}
-        onChange={(on: boolean) => props.providers.forEach((provider) => manage.setGroupVisibility(provider.id, on))}
-        ariaLabel={language.t("vxs.manage.all", { name: props.name })}
-      />
-    </span>
-  )
+  /** Turns the models of a section, or of one provider in it. Left out where Vector Local keeps all of them off. */
+  const AllSwitch = (props: { name: string; models: readonly PickerModel[] }) => {
+    const own = createMemo(() => props.models.filter((model) => !isOff(model)))
+    const listed = createMemo(() => own().filter((model) => !unusable(model)))
+    return (
+      <Show when={listed().length}>
+        <span data-slot="switch" data-all="" title={language.t("vxs.manage.all.title")}>
+          <VxsSwitch
+            checked={listed().every(manage.visible)}
+            onChange={(on: boolean) => batch(() => own().forEach((model) => manage.setModelVisibility(model, on)))}
+            ariaLabel={language.t("vxs.manage.all", { name: props.name })}
+          />
+        </span>
+      </Show>
+    )
+  }
 
   const Part = (props: { group: ManageGroup; part: ManagePart }) => {
     const all = () => expanded().has(props.part.id)
@@ -176,12 +203,17 @@ export function SignatureManageModels() {
         <Show when={props.part.provider}>
           {(provider) => (
             <div data-slot="provider">
-              <span data-slot="name">{nameOf(provider())}</span>
+              <span data-slot="name" title={nameOf(provider())}>
+                {nameOf(provider())}
+              </span>
               <span data-slot="count">
                 {count(props.group.listed.filter((model) => model.provider.id === provider().id))}
               </span>
               <span data-slot="space" />
-              <AllSwitch name={nameOf(provider())} providers={[provider()]} />
+              <AllSwitch
+                name={nameOf(provider())}
+                models={props.group.items.filter((model) => model.provider.id === provider().id)}
+              />
             </div>
           )}
         </Show>
@@ -260,7 +292,6 @@ export function SignatureManageModels() {
         <For each={groups().map((group) => group.id)}>
           {(id) => {
             const group = createMemo<ManageGroup>((last) => byID().get(id) ?? last!)
-            const allOff = () => group().parts.every((part) => [...part.first, ...part.last].every(isOff))
             return (
               <div data-slot="group" data-group={id} role="group" aria-label={label(group())}>
                 <div data-slot="head">
@@ -277,16 +308,14 @@ export function SignatureManageModels() {
                     <span data-slot="name">{label(group())}</span>
                     <span data-slot="count">{count(group().listed)}</span>
                     <span data-slot="space" />
-                    <Show when={allOff()}>
+                    <Show when={group().items.every(isOff)}>
                       <span data-slot="off">{language.t("vxs.manage.off")}</span>
                     </Show>
                     <span data-slot="chevron" data-open={isOpen(id) ? "" : undefined} aria-hidden="true">
                       <ChevronGlyph />
                     </span>
                   </button>
-                  <Show when={!allOff()}>
-                    <AllSwitch name={label(group())} providers={group().providers} />
-                  </Show>
+                  <AllSwitch name={label(group())} models={group().items} />
                 </div>
                 <Show when={isOpen(id)}>
                   <For each={group().parts.map((part) => part.id)}>
@@ -304,11 +333,7 @@ export function SignatureManageModels() {
         </For>
         <Show when={groups().length === 0}>
           <div data-slot="empty" role="status">
-            <Show when={!manage.search.grouped.loading} fallback={language.t("vxs.manage.loading")}>
-              {searching()
-                ? language.t("vxs.manage.empty", { search: manage.search.filter().trim() })
-                : language.t("vxs.manage.none")}
-            </Show>
+            {searching() ? language.t("vxs.manage.empty", { search: manage.search.filter().trim() }) : empty()}
           </div>
         </Show>
         <div data-slot="connect">

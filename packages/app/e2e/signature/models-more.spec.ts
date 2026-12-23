@@ -11,7 +11,16 @@ import models, { type ModelsOptions } from "../tools/signature-scenarios/models"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
-type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number }
+type Seed = {
+  on?: boolean
+  width?: number
+  height?: number
+  sidebar?: number
+  route?: "session" | "new-session"
+  storage?: Record<string, string>
+  /** Answers put in front of the scenario's own. */
+  answer?: (page: Page) => Promise<unknown>
+}
 
 async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   const scenario = models(options)
@@ -26,8 +35,9 @@ async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   const sidebar = seed.sidebar && {
     [SIDEBAR_KEY]: JSON.stringify({ ...JSON.parse(scenario.storage[SIDEBAR_KEY] ?? "{}"), width: seed.sidebar }),
   }
-  await seedSignature(page, { on: seed.on, storage: { ...scenario.storage, ...sidebar } })
-  await page.goto(scenario.paths.session)
+  await seed.answer?.(page)
+  await seedSignature(page, { on: seed.on, storage: { ...scenario.storage, ...sidebar, ...seed.storage } })
+  await page.goto(scenario.paths[seed.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
@@ -50,6 +60,8 @@ async function expectInside(page: Page, item: Locator) {
 
 // ---- Manage models ----
 
+const MODEL_KEY = "vector.global.dat:model"
+const PROVIDERS = /\/provider(?:\?|$)/
 const manageOf = (page: Page) => page.getByRole("dialog", { name: "Manage models", exact: true })
 const searchOf = (dialog: Locator) => dialog.getByRole("textbox", { name: "Search models" })
 const groupOf = (dialog: Locator, name: string) => dialog.getByRole("group", { name, exact: true })
@@ -68,36 +80,35 @@ async function openManage(page: Page) {
   return dialog
 }
 
+const item = (id: string, name: string, fields: Record<string, unknown> = {}) => ({
+  id,
+  name,
+  status: "active",
+  limit: { context: 128_000, output: 8_000 },
+  cost: { input: 1, output: 2, cache: { read: 0.1, write: 1.25 } },
+  variants: {},
+  capabilities: { toolcall: true, input: { text: true }, output: { text: true } },
+  ...fields,
+})
+const provider = (id: string, name: string, source: string, list: ReturnType<typeof item>[]) => ({
+  id,
+  name,
+  source,
+  env: [],
+  options: {},
+  models: Object.fromEntries(list.map((model) => [model.id, { ...model, providerID: id }])),
+})
+const without = (output: Record<string, boolean>) => ({
+  capabilities: { toolcall: false, input: { text: true }, output },
+})
+
 /** A second key, with a model for embeddings only, one for images and one without tools. */
-const second = (() => {
-  const item = (id: string, name: string, fields: Record<string, unknown> = {}) => ({
-    id,
-    name,
-    providerID: "openai",
-    status: "active",
-    limit: { context: 128_000, output: 8_000 },
-    cost: { input: 1, output: 2, cache: { read: 0.1, write: 1.25 } },
-    variants: {},
-    capabilities: { toolcall: true, input: { text: true }, output: { text: true } },
-    ...fields,
-  })
-  const without = (output: Record<string, boolean>) => ({
-    capabilities: { toolcall: false, input: { text: true }, output },
-  })
-  return {
-    id: "openai",
-    name: "OpenAI",
-    source: "api",
-    env: [],
-    options: {},
-    models: {
-      "gpt-6-mini": item("gpt-6-mini", "GPT-6 mini"),
-      "text-embedding-4": item("text-embedding-4", "Text Embedding 4", without({ text: true })),
-      "image-3": item("image-3", "Image 3", without({ text: false, image: true })),
-      "old-chat": item("old-chat", "Old Chat", without({ text: true })),
-    },
-  }
-})()
+const second = provider("openai", "OpenAI", "api", [
+  item("gpt-6-mini", "GPT-6 mini"),
+  item("text-embedding-4", "Text Embedding 4", without({ text: true })),
+  item("image-3", "Image 3", without({ text: false, image: true })),
+  item("old-chat", "Old Chat", without({ text: true })),
+])
 
 test("flag on: Manage models lists each section with its count, and opens the one in use", async ({ page }) => {
   await open(page)
@@ -285,6 +296,106 @@ test("flag on: two keys stand apart in one section, and models that can't chat s
   await expect(switchOf(dialog, "Claude Sonnet 5.5")).toBeChecked()
 })
 
+test("flag on: two providers of one's own stand apart too, each with its name and its switch", async ({ page }) => {
+  const gateway = provider("north-gateway", "North gateway", "config", [
+    item("acme-large", "acme-large"),
+    item("north-one", "north-one"),
+  ])
+  await open(page, { extra: [gateway] })
+  const dialog = await openManage(page)
+  const custom = groupOf(dialog, "Custom provider")
+  await headOf(custom).click()
+  await expect(custom.locator('[data-slot="provider"] [data-slot="name"]')).toHaveText([
+    "Acme gateway",
+    "North gateway",
+  ])
+  const rows = (id: string) => custom.locator(`[data-slot="row"][data-model^="${id}:"]`)
+  await expect(rows("acme-gateway")).toHaveCount(3)
+  await expect(rows("north-gateway")).toHaveCount(2)
+  await dialog.getByRole("switch", { name: "North gateway: show all in the picker" }).press("Space")
+  await expect(rows("north-gateway").getByRole("switch", { checked: true })).toHaveCount(0)
+  await expect(rows("acme-gateway").getByRole("switch", { checked: true })).toHaveCount(3)
+  await expect(headOf(custom)).toContainText("3 of 5 in the picker")
+})
+
+test("flag on: a section's switch turns a long list in one go", async ({ page }) => {
+  const long = provider(
+    "openai",
+    "OpenAI",
+    "api",
+    Array.from({ length: 60 }, (_, index) => item(`long-${index}`, `Long ${index}`)),
+  )
+  await open(page, { account: "keys", extra: [long] })
+  const dialog = await openManage(page)
+  const key = groupOf(dialog, "Your API key")
+  await key.getByRole("button", { name: "Show 56 more" }).click()
+  await expect(key.locator('[data-slot="row"][data-model^="openai:"]')).toHaveCount(60)
+  // The count is drawn once for all sixty, not once for each.
+  await headOf(key)
+    .locator('[data-slot="count"]')
+    .evaluate((el) => {
+      const drawn = { count: 0 }
+      new MutationObserver((records) => {
+        drawn.count += records.length
+        el.setAttribute("data-drawn", String(drawn.count))
+      }).observe(el, { childList: true, characterData: true, subtree: true })
+    })
+  await dialog.getByRole("switch", { name: "OpenAI: show all in the picker" }).press("Space")
+  await expect(headOf(key)).toContainText("12 of 72 in the picker")
+  await expect(headOf(key).locator('[data-slot="count"]')).toHaveAttribute("data-drawn", "1")
+  await expect(key.locator('[data-model^="openai:"]').getByRole("switch", { checked: true })).toHaveCount(0)
+})
+
+test("flag on: a section's switch is about the models that are counted", async ({ page }) => {
+  // Hidden in Settings: a model that can't chat has no switch that turns here.
+  const user = [{ providerID: "openai", modelID: "text-embedding-4", visibility: "hide" }]
+  await open(page, { extra: [second] }, { storage: { [MODEL_KEY]: JSON.stringify({ user, recent: [], variant: {} }) } })
+  const dialog = await openManage(page)
+  await expect(headOf(groupOf(dialog, "Your API key"))).toContainText("13 of 13 in the picker")
+  await expect(dialog.getByRole("switch", { name: "Your API key: show all in the picker" })).toBeChecked()
+})
+
+test("flag on: until the engine has answered, Manage models says it is loading", async ({ page }) => {
+  const engine = { answer: () => {} }
+  const answered = new Promise<void>((resolve) => (engine.answer = resolve))
+  await open(
+    page,
+    {},
+    {
+      answer: (page) =>
+        page.route(PROVIDERS, async (route) => {
+          await answered
+          await route.fallback()
+        }),
+    },
+  )
+  // Without models the message box has no model to press.
+  await page.keyboard.press("Meta+Shift+P")
+  await page.getByRole("dialog").locator("input").fill("Manage models")
+  await page.getByRole("dialog").getByText("Manage models", { exact: true }).click()
+  const dialog = manageOf(page)
+  await expect(dialog.getByRole("status")).toHaveText("Loading…")
+  engine.answer()
+  await expect(groupsOf(dialog)).toHaveCount(5)
+  await expect(dialog.getByRole("status")).toHaveCount(0)
+})
+
+test("flag on: when the engine can't list the models, Manage models says so", async ({ page }) => {
+  await open(
+    page,
+    {},
+    {
+      answer: (page) =>
+        page.route(PROVIDERS, (route) =>
+          route.fulfill({ status: 500, json: {}, headers: { "access-control-allow-origin": "*" } }),
+        ),
+    },
+  )
+  const dialog = await openManage(page)
+  await expect(dialog.getByRole("status")).toHaveText("Vector could not read the models. Try again in a moment.")
+  await expect(dialog.getByRole("button", { name: "Connect a provider…" })).toBeVisible()
+})
+
 for (const by of ["mouse", "keyboard"])
   test(`flag on: Connect a provider opens today's dialog by ${by}`, async ({ page }) => {
     await open(page)
@@ -308,6 +419,20 @@ test("flag on: on Vector Local the providers it keeps off are listed, and their 
   await headOf(codium).click()
   await expect(switchOf(dialog, "Claude Haiku 5.5")).toBeDisabled()
   await expect(switchOf(dialog, "coder-large")).toBeEnabled()
+})
+
+test("flag on: two keys that are both off have no switch, and their models keep the names they have when on", async ({
+  page,
+}) => {
+  const key = provider("openai", "OpenAI", "api", [item("gpt-6-mini", "GPT-6 mini (latest)")])
+  await open(page, { local: true, sent: {}, extra: [key] })
+  const dialog = await openManage(page)
+  const group = groupOf(dialog, "Your API key")
+  await expect(headOf(group)).toContainText("Off in Vector Local")
+  await headOf(group).click()
+  await expect(group.locator('[data-slot="provider"] [data-slot="name"]')).toHaveText(["Anthropic", "OpenAI"])
+  await expect(group.locator('[data-slot="switch"][data-all]')).toHaveCount(0)
+  await expect(switchOf(dialog, "GPT-6 mini")).toBeDisabled()
 })
 
 for (const seed of [
@@ -356,6 +481,7 @@ test("flag on: the training question keeps its words, and holding Enter answers 
     FREE_MODEL_TRAINING_QUESTION.description.replace(`"${command}"`, command),
   )
   await expect(dialog.locator('[data-slot="model"]')).toHaveText("Auto (free)Free models inside of Vector")
+  await expect(dialog.locator('[data-slot="model"] [data-slot="name"]')).toHaveAttribute("title", "Auto (free)")
   await expect(dialog).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(dialog).toBeVisible()
@@ -403,6 +529,10 @@ for (const by of ["mouse", "keyboard"])
     }
     await expect(trainingOf(page)).toHaveCount(0)
     await expect.poll(() => sent).toEqual(["consent", "prompt"])
+    // The prompt goes once: what sent it has let go of the message box.
+    await expect(editorOf(page)).toHaveText("")
+    await page.waitForTimeout(1_000)
+    expect(sent).toEqual(["consent", "prompt"])
   })
 
 test("flag on: in a short window the question scrolls and its buttons stay in view", async ({ page }) => {
@@ -470,15 +600,63 @@ for (const link of ["What Vector sent", "What Vector Local covers"])
 test("flag on: Settings opens the settings of Vector Local, by mouse and by keyboard", async ({ page }) => {
   await open(page, { local: true, sent: {} })
   const settings = page.locator(".settings-v2-dialog")
+  const tab = settings.getByRole("tab", { name: "Vector Local", exact: true })
   await pillOf(page).click()
   await sentOf(page).getByRole("button", { name: "Settings", exact: true }).click()
-  await expect(settings).toBeVisible()
+  await expect(tab).toHaveAttribute("aria-selected", "true")
   await page.keyboard.press("Escape")
   await expect(settings).toHaveCount(0)
   await pillOf(page).focus()
   await page.keyboard.press("Enter")
   await sentOf(page).getByRole("button", { name: "Settings", exact: true }).press("Enter")
-  await expect(settings).toBeVisible()
+  await expect(tab).toHaveAttribute("aria-selected", "true")
+})
+
+test("flag on: Enter held on the pill opens the popover and presses nothing in it", async ({ page }) => {
+  await open(page, { local: true, sent: {} })
+  await pillOf(page).focus()
+  await page.keyboard.down("Enter")
+  await expect(sentOf(page)).toBeFocused()
+  for (const _ of [1, 2, 3]) await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(sentOf(page)).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  // The links are the next stops.
+  for (const name of ["What Vector sent", "What Vector Local covers", "Settings"]) {
+    await page.keyboard.press("Tab")
+    await expect(sentOf(page).getByRole("button", { name, exact: true })).toBeFocused()
+  }
+})
+
+test("flag on: the counters are read while the popover is open, and not after it", async ({ page }) => {
+  const reads: string[] = []
+  page.on("request", (request) => {
+    if (/\/local\/egress\/summary/.test(request.url())) reads.push(request.url())
+  })
+  await open(page, { local: true, sent: {} })
+  await expect(pillOf(page)).toBeVisible()
+  expect(reads).toEqual([])
+  await pillOf(page).click()
+  await expect(sentOf(page).getByRole("listitem")).toHaveCount(5)
+  // Every four seconds.
+  await expect.poll(() => reads.length).toBeGreaterThan(1)
+  await page.keyboard.press("Escape")
+  await expect(sentOf(page)).toHaveCount(0)
+  const read = reads.length
+  await page.waitForTimeout(4_500)
+  expect(reads).toHaveLength(read)
+})
+
+test("flag on: on a new session the popover is about this Vector, in every word", async ({ page }) => {
+  await open(page, { local: true, sent: {} }, { route: "new-session" })
+  await pillOf(page).click()
+  const popover = page.getByRole("dialog", { name: "Vector Local, this Vector", exact: true })
+  await expect(popover.getByRole("list", { name: "What this Vector sent" })).toBeVisible()
+  await expect(popover.locator('[data-slot="about"]')).toHaveText("This Vector")
+  await expect(popover.getByRole("button", { name: "What Vector sent" })).toHaveAttribute(
+    "title",
+    "The network log for this Vector",
+  )
 })
 
 test("flag on: the popover says who set Vector Local, what waits for the person and that there are no counters", async ({

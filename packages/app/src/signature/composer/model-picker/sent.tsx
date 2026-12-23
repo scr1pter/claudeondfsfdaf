@@ -73,6 +73,11 @@ export function SignatureSent(props: SentProps & { open: boolean; onOpenChange: 
         width={WIDTH}
         aria-label={language.t(props.sessionID ? "vxs.sent.aria" : "vxs.sent.aria.all")}
         style={{ "margin-left": `${nudge()}px` }}
+        onOpenAutoFocus={(event: Event) => {
+          // The popover itself takes the focus, not its first link: Enter held on the pill would press that at once.
+          event.preventDefault()
+          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+        }}
         onCloseAutoFocus={() => {
           const open = after.open
           after.open = undefined
@@ -113,7 +118,7 @@ function Sent(props: SentProps) {
       <Suspense fallback={<p data-slot="none">{language.t("vxs.sent.reading")}</p>}>
         <Show when={summary.latest} fallback={<p data-slot="none">{language.t("vxs.sent.none")}</p>}>
           {(counters) => (
-            <ul data-slot="lines" aria-label={language.t("vxs.sent.list")}>
+            <ul data-slot="lines" aria-label={language.t(props.sessionID ? "vxs.sent.list" : "vxs.sent.list.all")}>
               <For each={popoverLines(counters(), { policy: props.status.policy, sources: props.status.sources })}>
                 {(line) => <li data-line={line.id}>{line.text}</li>}
               </For>
@@ -135,7 +140,7 @@ function Sent(props: SentProps) {
         <button
           type="button"
           data-action="local-open-log"
-          title={language.t("vxs.sent.log.title")}
+          title={language.t(props.sessionID ? "vxs.sent.log.title" : "vxs.sent.log.title.all")}
           onClick={() => props.onOpen("log")}
         >
           {LOG_TITLE}

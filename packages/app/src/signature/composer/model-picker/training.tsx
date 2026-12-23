@@ -50,7 +50,9 @@ export function SignatureFreeModelTraining(props: ComponentProps<typeof DialogFr
           <span data-slot="glyph" aria-hidden="true">
             <VxsIcon name="generic-provider" size={14} />
           </span>
-          <span data-slot="name">{freeModelName(props.model)}</span>
+          <span data-slot="name" title={freeModelName(props.model)}>
+            {freeModelName(props.model)}
+          </span>
           <span data-slot="space" />
           <span data-slot="source">
             {props.model.freeModel?.source === "openrouter" ? freeModelSource(props.model) : FREE_MODELS_TITLE}

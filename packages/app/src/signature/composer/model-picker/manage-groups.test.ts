@@ -69,6 +69,30 @@ describe("manageGroups", () => {
     ])
   })
 
+  test("two providers of one's own stand apart with all their models, and Vector Local's servers stay one list", () => {
+    const own = (provider: string, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        model(provider, `${provider}-${index}`, { source: "config", cost: undefined }),
+      )
+    const groups = manageGroups({
+      models: [...own("acme", 6), ...own("north", 2), ...own("gpu-box", 5), ...own("ollama", 2)],
+      now: NOW,
+      popular: [],
+      hosted: (item) => ["gpu-box", "ollama"].includes(item.provider.id),
+    })
+    expect(groups.map((group) => [group.id, group.providers.length, group.items.length])).toEqual([
+      ["custom", 2, 8],
+      ["local", 2, 7],
+    ])
+    expect(groups[0]!.parts.map((part) => [part.provider?.id, part.first.length, part.more.length])).toEqual([
+      ["acme", 6, 0],
+      ["north", 2, 0],
+    ])
+    expect(groups[1]!.parts.map((part) => [part.provider, part.first.length, part.more.length])).toEqual([
+      [undefined, 7, 0],
+    ])
+  })
+
   test("a provider with nothing the picker lists still has its section", () => {
     const groups = groupsOf([...keys, model("gpu-box", "embed-small", { source: "config", ...noTools })])
     expect(groups.map((group) => [group.id, group.listed.length])).toEqual([
@@ -81,6 +105,8 @@ describe("manageGroups", () => {
     const groups = groupsOf([...plan, ...keys], [keys[5]!, keys[1]!])
     expect(groups).toHaveLength(1)
     expect(groups[0]!.listed).toHaveLength(6)
+    // What the section's switch turns stays whole too.
+    expect(groups[0]!.items).toHaveLength(6)
     expect(groups[0]!.parts).toHaveLength(1)
     expect(groups[0]!.parts[0]!.more).toEqual([])
     const whole = groupsOf(keys)[0]!.parts[0]!
