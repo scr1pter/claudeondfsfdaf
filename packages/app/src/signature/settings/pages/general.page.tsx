@@ -11,6 +11,8 @@ import {
   secondOpinionOffered,
 } from "@/components/settings-v2/second-opinion-model"
 import { useShellPicker } from "@/components/settings-v2/shell-picker"
+import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { followupDescriptionKeys } from "@/features/followup/followup-model"
@@ -40,18 +42,19 @@ function GeneralPage() {
 
 function WhileWorking() {
   const ctx = useFrameContext()
+  const language = useLanguage()
   const settings = useSettings()
   return (
     <SettingsSection title="vxs.settings.general.working" description={ctx.t("vxs.settings.general.working.text")}>
       <SettingsRow
-        title={ctx.t("settings.general.row.followup.title")}
+        title={language.t("settings.general.row.followup.title")}
         // When queued messages send matters once Queue is chosen, and the board's page (Steer) does not say it. Without
         // Web Locks (plain-http `vector web`) they send only on the page showing their session: that shows always.
         description={followupDescriptionKeys(navigatorLocks() !== undefined)
           .filter(
             (key) => key !== "settings.general.row.followup.windowOpen" || settings.general.followup() === "queue",
           )
-          .map((key) => ctx.t(key))
+          .map((key) => language.t(key))
           .join(" ")}
       >
         {(row) => (
@@ -59,24 +62,24 @@ function WhileWorking() {
             {...row}
             value={settings.general.followup()}
             options={[
-              { value: "steer", label: ctx.t("settings.general.row.followup.option.steer") },
-              { value: "queue", label: ctx.t("settings.general.row.followup.option.queue") },
+              { value: "steer", label: language.t("settings.general.row.followup.option.steer") },
+              { value: "queue", label: language.t("settings.general.row.followup.option.queue") },
             ]}
             onChange={settings.general.setFollowup}
           />
         )}
       </SettingsRow>
       <SettingsRow
-        title={ctx.t("settings.general.row.stopScope.title")}
-        description={ctx.t("settings.general.row.stopScope.description")}
+        title={language.t("settings.general.row.stopScope.title")}
+        description={language.t("settings.general.row.stopScope.description")}
       >
         {(row) => (
           <SettingsSelect
             {...row}
             value={settings.general.stopScope()}
             options={[
-              { value: "turn", label: ctx.t("settings.general.row.stopScope.option.turn") },
-              { value: "all", label: ctx.t("settings.general.row.stopScope.option.all") },
+              { value: "turn", label: language.t("settings.general.row.stopScope.option.turn") },
+              { value: "all", label: language.t("settings.general.row.stopScope.option.all") },
             ]}
             onChange={settings.general.setStopScope}
           />
@@ -88,14 +91,15 @@ function WhileWorking() {
 
 function Diagnostics() {
   const ctx = useFrameContext()
+  const platform = usePlatform()
   const [crash, setCrash] = createSignal(telemetryEnabled())
   onCleanup(observeTelemetryPreference(setCrash))
   // Usage counts are the desktop's. A browser build shows the row only for the board's sample (development).
-  const desktop = !!(ctx.platform.getUsageSharing && ctx.platform.setUsageSharing)
+  const desktop = !!(platform.getUsageSharing && platform.setUsageSharing)
   const sample = signatureSample().settings?.usageSharing
   const [sharing, { mutate }] = createResource(
     () => desktop,
-    () => ctx.platform.getUsageSharing?.().catch(() => true) ?? true,
+    () => platform.getUsageSharing?.().catch(() => true) ?? true,
     { initialValue: sample ?? true },
   )
 
@@ -106,7 +110,7 @@ function Diagnostics() {
   }
   const setUsageSharing = (enabled: boolean) => {
     mutate(enabled)
-    void Promise.resolve(ctx.platform.setUsageSharing?.(enabled))
+    void Promise.resolve(platform.setUsageSharing?.(enabled))
       .then(() => announce(ctx.t(enabled ? "vxs.settings.general.usage.on" : "vxs.settings.general.usage.off")))
       .catch(() => {
         mutate(!enabled)
@@ -163,11 +167,12 @@ function Verified() {
   const ctx = useFrameContext()
   const settings = useSettings()
   const serverSync = useServerSync()
+  const platform = usePlatform()
   // Second opinion is offered only while the signed-in account's Codium plan includes it and lists it; plan changes
   // read it again.
   const [plan, { refetch }] = createResource(
-    () => (ctx.platform.vectorAccount?.codium ? true : false),
-    () => ctx.platform.vectorAccount?.codium?.().catch(() => undefined),
+    () => (platform.vectorAccount?.codium ? true : false),
+    () => platform.vectorAccount?.codium?.().catch(() => undefined),
   )
   onCleanup(onCodiumChange(() => void refetch()))
   return (
@@ -238,12 +243,13 @@ function Verified() {
 
 function Terminal() {
   const ctx = useFrameContext()
+  const language = useLanguage()
   const shell = useShellPicker()
   return (
     <SettingsSection title="vxs.settings.general.terminal" description={ctx.t("vxs.settings.general.terminal.text")}>
       <SettingsRow
-        title={ctx.t("settings.general.row.shell.title")}
-        description={ctx.t("settings.general.row.shell.description")}
+        title={language.t("settings.general.row.shell.title")}
+        description={language.t("settings.general.row.shell.description")}
       >
         {(row) => (
           <SettingsSelect
