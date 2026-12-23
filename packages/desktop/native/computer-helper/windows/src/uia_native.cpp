@@ -724,22 +724,36 @@ bool first_root_expired(const WindowsUiaBackend& backend, const std::shared_ptr<
 // Kept free for the Stop after its root: the hit and its checks, the guardian's start, refresh, DOWN and UP.
 // In 424 passing CI runs the driver took 2.8 s at most from its spawn to its result.
 constexpr std::chrono::seconds first_root_rest{5};
+// The longest time without a look at the authority, in the wait and in the pause below.
+constexpr std::chrono::milliseconds first_root_slice{100};
 // A retired actor may still be inside its late call. CoCancelCall ends only a pending outgoing COM call, and the
 // in-process setup makes none, so that call ends by itself or not at all. Empty means that authority ended the wait.
 std::optional<bool> first_root_exited(const WindowsUiaBackend& backend, WindowsUiaDeadline deadline, const std::function<bool()>& still_current) {
   const auto limit = deadline - first_root_rest;
   while (backend.wait_exited && still_current()) {
     const auto now = std::chrono::steady_clock::now();
-    if (backend.wait_exited(std::min(limit, now + std::chrono::milliseconds(100)))) return true;
+    if (backend.wait_exited(std::min(limit, now + first_root_slice))) return true;
     if (now >= limit) return false;
   }
   return {};
+}
+// Gives a provider that is busy for a moment time before the next lookup, never past the limit of the wait above.
+// Each slice ends at a planned moment, so waking late does not add up. Lost authority ends the pause.
+void first_root_pause(std::chrono::milliseconds length, WindowsUiaDeadline deadline, const std::function<bool()>& still_current,
+  const std::function<void(WindowsUiaDeadline)>& pause_until) {
+  auto next = std::chrono::steady_clock::now();
+  const auto until = std::min(deadline - first_root_rest, next + length);
+  while (next < until && still_current()) {
+    next = std::min(until, next + first_root_slice);
+    pause_until(next);
+  }
 }
 }
 
 UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<WindowsUiaDiagnostic>& diagnostic,
   const WindowsWindow& window, WindowsUiaDeadline deadline, const std::function<bool()>& current,
-  const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open) {
+  const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open,
+  const std::function<void(WindowsUiaDeadline)>& pause_until) {
   const auto still_current = [&] {
     try {
       return std::chrono::steady_clock::now() < deadline && current() && std::chrono::steady_clock::now() < deadline;
@@ -759,6 +773,7 @@ UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<Wi
     try {
       if (backend.close) backend.close();
       diagnostic->root_exited = first_root_exited(backend, deadline, still_current);
+      if (diagnostic->root_exited == true) first_root_pause(windows_uia_root_pauses[retry - 1], deadline, still_current, pause_until);
       if (diagnostic->root_exited == true && still_current()) {
         replacement_diagnostic = std::make_shared<WindowsUiaDiagnostic>();
         replacement_diagnostic->root_attempt = retry;

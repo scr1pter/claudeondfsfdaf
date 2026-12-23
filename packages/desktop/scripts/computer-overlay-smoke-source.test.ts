@@ -215,6 +215,13 @@ describe("independent overlay source admission", () => {
     expect(rootFailure).toContain(
       "failure = OverlayDriverUiaFailure{lookup, OverlayDriverUiaCall::root, available, diagnostic->failure_expiry(available), diagnostic->failure_status(available)};",
     )
+    // Only these two lines carry which first root lookup failed, and how the wait before it ended, into the report.
+    expect(rootFailure.replace(/\s+/g, " ")).toContain(
+      "diagnostic->failure_status(available)}; if (lookup == OverlayDriverLookup::first) { " +
+        "failure->root_attempt = static_cast<OverlayDriverUiaRootAttempt>(diagnostic->root_attempt); " +
+        "failure->root_exited = diagnostic->root_exited; }",
+    )
+    expect(driver.match(/root_(attempt|exited)\s*=/g)).toHaveLength(2)
     expect(driver).toContain(
       "observe_stop(uia, window, *request, stage, uia_diagnostic, OverlayDriverLookup::first, uia_failure, first_root)",
     )
@@ -297,6 +304,7 @@ describe("independent overlay source admission", () => {
     const steps = [
       "if (backend.close) backend.close();",
       "diagnostic->root_exited = first_root_exited(backend, deadline, still_current);",
+      "if (diagnostic->root_exited == true) first_root_pause(windows_uia_root_pauses[retry - 1], deadline, still_current, pause_until);",
       "if (diagnostic->root_exited == true && still_current()) {",
       "replacement = open(replacement_diagnostic, deadline);",
     ].map((step) => retry.indexOf(step))

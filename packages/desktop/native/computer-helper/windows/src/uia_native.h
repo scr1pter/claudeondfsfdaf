@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace vector::computer {
@@ -45,8 +46,10 @@ inline constexpr std::array<std::wstring_view, 93> windows_uia_phases{
 // caller_wait means only that the worker had not finished when the caller woke, so a call may be in flight.
 enum class WindowsUiaExpiry : uint8_t { none, worker_current, worker_budget, caller_wait };
 inline constexpr std::array<std::wstring_view, 4> windows_uia_expiries{L"none", L"worker-current", L"worker-budget", L"caller-wait"};
-// How often observe_first_uia_root may start the first root lookup again.
-inline constexpr size_t windows_uia_root_retries = 3;
+// How long observe_first_uia_root pauses before each repeat of the first root lookup, once the earlier actor's
+// thread has exited. A provider that is busy for a moment refuses lookups that follow each other at once.
+inline constexpr std::array windows_uia_root_pauses{std::chrono::milliseconds(100), std::chrono::milliseconds(400), std::chrono::milliseconds(1500)};
+inline constexpr size_t windows_uia_root_retries = windows_uia_root_pauses.size();
 struct WindowsUiaDiagnostic {
   std::atomic<WindowsUiaPhase> phase{WindowsUiaPhase::none};
   // Read only for a fresh actor. A root refused before enqueue leaves the prior diagnosis in place.
@@ -196,10 +199,12 @@ struct WindowsUiaBackend {
 
 // Only for the owner of a new observation, before it has any UIA element or root to preserve.
 // On a retry the owner adopts the new backend so subsequent work uses its own elements. A retry opens only
-// after every earlier actor's thread has exited, so at most one of them is ever inside native code.
+// after every earlier actor's thread has exited, so at most one of them is ever inside native code, and after
+// its pause. pause_until sleeps until the moment that it is given; only tests replace it.
 UiaElement observe_first_uia_root(WindowsUiaBackend&, std::shared_ptr<WindowsUiaDiagnostic>&, const WindowsWindow&,
   WindowsUiaDeadline deadline, const std::function<bool()>& current,
-  const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open = WindowsUiaBackend::system);
+  const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open = WindowsUiaBackend::system,
+  const std::function<void(WindowsUiaDeadline)>& pause_until = [](WindowsUiaDeadline until) { std::this_thread::sleep_until(until); });
 
 std::wstring sanitize_uia(std::wstring_view text, size_t maximum = 500);
 // A documented negative default never authorizes focus. Query/type failures remain unavailable.
