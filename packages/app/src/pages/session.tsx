@@ -775,6 +775,8 @@ export default function Page() {
     return {
       queryKey: [...vcsKey(), mode] as const,
       enabled,
+      // A change put back from a notice while another page is open marks this out of date, to be read on return.
+      refetchOnMount: true,
       queryFn: mode
         ? () =>
             sdk()

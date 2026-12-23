@@ -124,6 +124,34 @@ test("Undo block puts one block back, its notice brings the change back, and the
   expect(prompt).toContain("undid")
 })
 
+test("a change put back from the notice while the session is not open is there on return", async ({ page, model }) => {
+  const filePath = await changedFile(page, model, "review-block-away")
+  const file = review(page).locator('[data-slot="session-review-v2-file-row"]', { hasText: "steps.txt" })
+  const header = review(page).locator('[data-slot="session-review-v2-file-header"]')
+  await line(page, "step three").hover()
+  await review(page)
+    .getByRole("group", { name: "Changed block, lines 3-4" })
+    .getByRole("button", { name: "Undo block" })
+    .click()
+  await expect(header).toContainText("+1")
+
+  await page
+    .locator("button[data-vector-nav-item]")
+    .filter({ hasText: /^\s*Home\s*$/, visible: true })
+    .first()
+    .click()
+  const recent = page.getByRole("region", { name: "Recent sessions" })
+  await expect(recent).toBeVisible()
+  await notice(page, "Block undone").getByRole("button", { name: "Undo" }).click()
+  await expect(notice(page, "The change is back")).toBeVisible()
+  expect(await readFile(filePath, "utf8")).toBe(BOTH)
+
+  await recent.getByRole("button").filter({ hasText: "Spell out steps" }).first().click()
+  await expect(review(page)).toBeVisible()
+  // The file is open as it was left, or its row is there to open it.
+  await expect(header.or(file).first()).toContainText("+3")
+})
+
 test("a block of the last turn's changes goes back, and returns, in the view of that turn", async ({ page, model }) => {
   const filePath = await changedFile(page, model, "review-block-turn")
   await page.getByRole("button", { name: "Back to Changes", exact: true }).click()
