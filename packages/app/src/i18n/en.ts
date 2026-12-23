@@ -806,6 +806,8 @@ export const dict = {
   "session.review.block.refused.busy": "An agent is working in this folder. Try again when it has finished.",
   "session.review.block.refused.changed":
     "This part of the file is no longer as it was shown. Look at the new version and try again.",
+  "session.review.block.refused.changedTurn":
+    "This part of the file has changed since that turn, so it cannot be undone from here.",
   "session.review.block.refused.expired": "Vector no longer has the version from before.",
   "session.review.block.refused.unknown": "The file could not be changed.",
   "session.review.loadingChanges": "Loading changes...",

@@ -4,7 +4,7 @@ import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
-import { blockReferenceDiff, blockRefusal } from "@/pages/session/v2/review-blocks-model"
+import { blockReferenceDiff, blockRefusal, fileFromFolder } from "@/pages/session/v2/review-blocks-model"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 
@@ -30,8 +30,8 @@ export function createReviewBlockActions(input: {
   const prompt = usePrompt()
   const language = useLanguage()
 
-  const refused = (error: unknown) => {
-    const key = blockRefusal(error)
+  const refused = (error: unknown, source?: ReturnType<typeof input.source>) => {
+    const key = blockRefusal(error, source)
     showToast({
       variant: "error",
       title: language.t("session.review.block.refused.title"),
@@ -52,13 +52,14 @@ export function createReviewBlockActions(input: {
         showToast({ variant: "success", title: language.t("session.review.block.restored"), description: undone.file })
         return input.refresh()
       })
-      .catch(refused)
+      .catch((error: unknown) => refused(error))
 
   const undo: SessionReviewBlockActions["onUndo"] = (block) => {
     // The notice outlives the view, so it keeps the folder it belongs to.
     const client = sdk().client
+    const source = input.source()
     return client.file
-      .undo({ ...block, source: input.source(), sessionID: input.sessionID(), messageID: input.messageID() })
+      .undo({ ...block, source, sessionID: input.sessionID(), messageID: input.messageID() })
       .then((res) => {
         const undone = res.data
         if (res.error || !undone) throw res.error
@@ -73,14 +74,14 @@ export function createReviewBlockActions(input: {
         })
         return input.refresh()
       })
-      .catch(refused)
+      .catch((error: unknown) => refused(error, source))
       .then(() => undefined)
   }
 
   const redo: SessionReviewBlockActions["onRedo"] = (part) => {
     prompt.context.add({
       type: "file",
-      path: part.file,
+      path: fileFromFolder(part.file, sync().data.path),
       selection: selectionFromLines(part.lines),
       comment: language.t("session.review.block.redo"),
       commentOrigin: "review",

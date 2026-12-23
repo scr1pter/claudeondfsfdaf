@@ -9,12 +9,16 @@ const REFUSED = {
   expired: "session.review.block.refused.expired",
 } as const
 
-/** The reason in the engine's refusal of an undo, when it is one this app words itself. */
-export function blockRefusal(cause: unknown) {
+/**
+ * The reason in the engine's refusal of an undo, when it is one this app words itself. A turn's changes are drawn as the
+ * turn left them, so there a file that changed since has no newer version to look at.
+ */
+export function blockRefusal(cause: unknown, source?: "git" | "branch" | "turn") {
   const error = unwrapNamedError(cause)
   if (typeof error !== "object" || error === null || !("data" in error)) return
   const data = error.data
   if (typeof data !== "object" || data === null || !("reason" in data)) return
+  if (data.reason === "changed" && source === "turn") return "session.review.block.refused.changedTurn" as const
   if (data.reason === "busy" || data.reason === "changed" || data.reason === "expired") return REFUSED[data.reason]
 }
 
@@ -26,4 +30,14 @@ export function blockReferenceDiff(diff: string) {
   const kept = diff.slice(0, end > MAX_DIFF / 2 ? end : MAX_DIFF)
   const missing = diff.split("\n").length - kept.split("\n").length
   return `${kept}\n[${missing > 0 ? `${missing} more lines` : "cut here"}]`
+}
+
+/** A diff's file, which git names from the top of the repository, as seen from the folder the session is open in. */
+export function fileFromFolder(file: string, place: { worktree: string; directory: string }) {
+  const clean = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "")
+  const top = clean(place.worktree)
+  const folder = clean(place.directory)
+  if (!top || !folder || top === folder) return file
+  const full = `${top}/${file}`
+  return full.startsWith(`${folder}/`) ? full.slice(folder.length + 1) : full
 }

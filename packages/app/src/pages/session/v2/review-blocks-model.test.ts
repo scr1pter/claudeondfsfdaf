@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { blockReferenceDiff, blockRefusal } from "./review-blocks-model"
+import { blockReferenceDiff, blockRefusal, fileFromFolder } from "./review-blocks-model"
 
 describe("blockRefusal", () => {
   test("words the refusals a user can act on and leaves the rest to the engine", () => {
@@ -13,6 +13,12 @@ describe("blockRefusal", () => {
     expect(blockRefusal(refusal("read-only"))).toBeUndefined()
     expect(blockRefusal(new Error("offline"))).toBeUndefined()
     expect(blockRefusal(undefined)).toBeUndefined()
+  })
+
+  test("a turn's changes have no newer version to look at", () => {
+    const changed = { name: "FileUndoError", data: { message: "Nothing was changed.", reason: "changed" } }
+    expect(blockRefusal(changed, "turn")).toBe("session.review.block.refused.changedTurn")
+    expect(blockRefusal(changed, "git")).toBe("session.review.block.refused.changed")
   })
 })
 
@@ -30,5 +36,17 @@ describe("blockReferenceDiff", () => {
     const cut = blockReferenceDiff(`@@ -0,0 +1,1 @@\n+${"x".repeat(50_000)}`)
     expect(cut.length).toBeLessThan(16_200)
     expect(cut).toContain("+xxx")
+  })
+})
+
+describe("fileFromFolder", () => {
+  test("names a file from the folder that is open, and one outside it by its whole path", () => {
+    const place = { worktree: "/repo", directory: "/repo/packages/app" }
+    expect(fileFromFolder("packages/app/src/a.ts", place)).toBe("src/a.ts")
+    expect(fileFromFolder("packages/application/a.ts", place)).toBe("/repo/packages/application/a.ts")
+    expect(fileFromFolder("src/a.ts", { worktree: "/repo", directory: "/repo/" })).toBe("src/a.ts")
+    expect(fileFromFolder("app/a.ts", { worktree: "C:\\repo", directory: "C:\\repo\\app" })).toBe("a.ts")
+    // Before the engine has said where the repository is.
+    expect(fileFromFolder("src/a.ts", { worktree: "", directory: "" })).toBe("src/a.ts")
   })
 })

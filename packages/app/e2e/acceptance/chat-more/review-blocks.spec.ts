@@ -150,6 +150,25 @@ test("a block of the last turn's changes goes back, and returns, in the view of 
   await expect(header).toContainText("+3")
 })
 
+test("a block undone among the uncommitted changes leaves the last turn's changes too", async ({ page, model }) => {
+  const filePath = await changedFile(page, model, "review-block-both")
+  await line(page, "step three").hover()
+  await review(page)
+    .getByRole("group", { name: "Changed block, lines 3-4" })
+    .getByRole("button", { name: "Undo block" })
+    .click()
+  await expect(notice(page, "Block undone")).toContainText(FILE)
+  expect(await readFile(filePath, "utf8")).toBe(SECOND)
+
+  await page.getByRole("button", { name: "Back to Changes", exact: true }).click()
+  await review(page).getByRole("button", { name: "1 file changed" }).click()
+  await page.getByRole("option", { name: "Last turn changes" }).click()
+  await review(page).getByRole("button", { name: "Open diff for steps.txt" }).click()
+  await expect(line(page, "step twenty")).toBeVisible()
+  await expect(line(page, "step three")).toHaveCount(0)
+  await expect(review(page).locator('[data-slot="session-review-v2-file-header"]')).toContainText("+1")
+})
+
 test("Ask to redo puts the block in the composer and sends nothing by itself", async ({ page, model }) => {
   await changedFile(page, model, "review-block-redo")
   const before = (await model.chats()).length
