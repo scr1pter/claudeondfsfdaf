@@ -17,6 +17,7 @@ const CODIUM = `${DEV_SERVER}/codium`
 const DOCS = "https://vectordev.ai/docs/browser"
 /** A site that sends its visitors on to another origin. Never opened: the stand-in only knows its address. */
 export const REDIRECTS = "https://redirects.test/"
+const LANDED = "https://landed.test/"
 const SITE = projects.find((item) => item.id === "proj_site")!
 
 export type BrowserState = "empty" | "idle" | "driving" | "control" | "waiting"
@@ -39,6 +40,9 @@ export type FakeCommand = {
   tabId?: string
   visible?: boolean
   allowExternal?: boolean
+  site?: string
+  on?: boolean
+  route?: string
   bounds?: { x: number; y: number; width: number; height: number }
 }
 
@@ -226,7 +230,7 @@ const openTabs = (state: BrowserState, both: boolean): FakeTab[] => {
 // ---- The desktop ----
 
 /** Runs in the page before the app: `window.api`'s browser half, over an element that stands in for the native view. */
-function fakeDesktop(seed: { back: boolean; redirects: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
+function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; landed: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
   type Listener<T> = (event: T) => void
   const pageListeners = new Set<Listener<unknown>>()
   const activityListeners = new Set<Listener<unknown>>()
@@ -304,7 +308,7 @@ function fakeDesktop(seed: { back: boolean; redirects: string; context: string; 
       view().style.zIndex = run ? "0" : "2147483000"
       Object.assign(view().style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` })
     }
-    // As the desktop: another site only when it is allowed, and a new tab stays on the origin it was asked for.
+    // As the desktop: another site only when it is allowed, and the user's own page goes where the site sends it.
     const refused =
       !!input.url &&
       !["localhost", "127.0.0.1"].includes(new URL(input.url).hostname) &&
@@ -318,7 +322,7 @@ function fakeDesktop(seed: { back: boolean; redirects: string; context: string; 
       now.tabs = now.tabs.map((tab) => (tab.id === now.active ? { ...tab, url: input.url!, title: "" } : tab))
     if (input.command === "openTab" && input.url && !refused) {
       now.active = `tab_${now.next++}`
-      now.tabs = [...now.tabs, { id: now.active, url: redirects ? "" : input.url, title: "" }]
+      now.tabs = [...now.tabs, { id: now.active, url: redirects ? seed.landed : input.url, title: "" }]
     }
     if (input.command === "switchTab" && input.tabId) now.active = input.tabId
     if (input.command === "closeTab") {
@@ -331,7 +335,48 @@ function fakeDesktop(seed: { back: boolean; redirects: string; context: string; 
     if (["attach", "openUrl", "openTab", "switchTab", "closeTab", "reload"].includes(input.command ?? "") && !refused)
       // Told a moment later, as over IPC.
       setTimeout(tell, 0)
-    return !refused && !redirects
+    return !refused
+  }
+  // The browser's own window: here only told of, as another window would be.
+  const windowListeners = new Set<Listener<{ contextId: string; open: boolean }>>()
+  const away = new Set<string>()
+  const moved = (contextId: string, open: boolean) => {
+    if (open === away.has(contextId)) return
+    if (open) away.add(contextId)
+    else away.delete(contextId)
+    now.attached = false
+    draw()
+    windowListeners.forEach((listener) => listener({ contextId, open }))
+  }
+  const kept = { sites: ["vectordev.ai", "example.test"], remember: true }
+  const parts = {
+    browserWindow: {
+      open: async (input: { contextId: string; route: string }) => {
+        sent.push({ command: "window.open", ...input })
+        moved(input.contextId, true)
+      },
+      close: async (contextId: string) => moved(contextId, false),
+      list: async () => [...away],
+      onChange: (listener: Listener<{ contextId: string; open: boolean }>) => {
+        windowListeners.add(listener)
+        return () => windowListeners.delete(listener)
+      },
+      showChat: async () => undefined,
+      onShow: () => () => undefined,
+    },
+    browserData: {
+      sites: async () => ({ ...kept }),
+      clear: async (site?: string) => {
+        sent.push({ command: "data.clear", site })
+        kept.sites = site ? kept.sites.filter((item) => item !== site) : []
+        return { ...kept }
+      },
+      remember: async (on: boolean) => {
+        sent.push({ command: "data.remember", on })
+        kept.remember = on
+        return { ...kept }
+      },
+    },
   }
   Object.assign(window, {
     __browser: {
@@ -345,6 +390,7 @@ function fakeDesktop(seed: { back: boolean; redirects: string; context: string; 
     },
     api: {
       ...(window as { api?: object }).api,
+      ...(seed.parts ? parts : {}),
       runBrowserAgent: async (input: FakeCommand) => {
         sent.push(input)
         const ok = act(input)
@@ -467,8 +513,10 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
         return url.origin === DEV_SERVER && server.up ? route.fulfill({ status: 200, body: "" }) : route.abort()
       })
       await page.addInitScript(fakeDesktop, {
+        parts: options.desktopParts !== false,
         back: !options.stage,
         redirects: REDIRECTS,
+        landed: LANDED,
         context: TABLET_ID,
         tabs,
         active: (state === "idle" ? tabs[0] : tabs.at(-1))?.id ?? "",

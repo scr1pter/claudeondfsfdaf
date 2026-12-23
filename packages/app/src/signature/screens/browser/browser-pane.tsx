@@ -468,8 +468,18 @@ function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData
     }
     showToast({ title: t("vxs.browser.popupBlocked"), description: t("vxs.browser.popupBlocked.detail") })
   }
+  // The menu hands the focus back to its button as it goes. A popover open by then would take that for a click
+  // outside, and close.
+  let next: (() => void) | undefined
   return (
-    <VxsMenuContent width={248} label={t("vxs.browser.options")}>
+    <VxsMenuContent
+      width={248}
+      label={t("vxs.browser.options")}
+      onCloseAutoFocus={() => {
+        if (next) setTimeout(next)
+        next = undefined
+      }}
+    >
       {/* A capture takes the page's turn from Vector while it drives. */}
       <VxsMenuItem
         disabled={!url() || !props.browser.desktop || props.browser.phase() === "driving"}
@@ -492,7 +502,7 @@ function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData
         {t("vxs.browser.menu.copy")}
       </VxsMenuItem>
       <VxsMenuSeparator />
-      <VxsMenuItem disabled={!browserDataApi()} onSelect={props.onData}>
+      <VxsMenuItem disabled={!browserDataApi()} onSelect={() => (next = props.onData)}>
         {t("vxs.browser.menu.data")}
       </VxsMenuItem>
       <VxsMenuItem onSelect={() => props.ctx.bridge.open.settings()}>{t("vxs.browser.menu.settings")}</VxsMenuItem>

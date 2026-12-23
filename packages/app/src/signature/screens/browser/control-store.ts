@@ -4,7 +4,7 @@
 // In the desktop app the browser can be in a window of its own, and the chat card is a page of its own over the native
 // view. Each is a second copy of the app, so what is set in one is told to the others over a channel. The main window
 // says nothing until such a copy has said it is there.
-import { createStore, reconcile } from "solid-js/store"
+import { createStore } from "solid-js/store"
 
 /** `beside` the chat, `run` (the page takes the stage) and `inspect` (elements, console, network). */
 export type BrowserViewMode = "beside" | "run" | "inspect"
@@ -35,6 +35,7 @@ type Snapshot = {
 }
 type Message =
   | { type: "hello" }
+  | { type: "who" }
   | { type: "snapshot"; snapshot: Snapshot }
   | { type: "shared"; key: string; shared: Shared }
   | { type: "started"; key: string; terminal?: string }
@@ -66,7 +67,9 @@ const tell = (message: Message) => {
 
 channel?.addEventListener("message", (event: MessageEvent<Message>) => {
   const message = event.data
-  if (message.type === "hello") {
+  // A main window that starts anew asks whether a second copy is open already, and what it knows.
+  if (message.type === "who" && !surface()) return
+  if (message.type === "hello" || message.type === "who") {
     peers.any = true
     return tell({
       type: "snapshot",
@@ -78,18 +81,20 @@ channel?.addEventListener("message", (event: MessageEvent<Message>) => {
     })
   }
   if (message.type === "snapshot") {
-    // Only the copy that asked has nothing of its own yet.
-    if (!surface()) return
-    Object.entries(message.snapshot.shared).forEach(([key, value]) => setSessions(key, (now) => ({ ...now, ...value })))
-    setStarted(reconcile(message.snapshot.started))
-    return setBegun(reconcile(message.snapshot.begun))
+    peers.any = true
+    // Only what this copy does not know yet: two main windows may both answer, each for its own tasks.
+    Object.entries(message.snapshot.shared).forEach(([key, value]) =>
+      setSessions(key, (now) => ({ ...now, takenOver: now?.takenOver ?? value.takenOver, card: now?.card ?? value.card })),
+    )
+    setStarted((now) => ({ ...message.snapshot.started, ...now }))
+    return setBegun((now) => ({ ...message.snapshot.begun, ...now }))
   }
   if (message.type === "shared") return setSessions(message.key, (now) => ({ ...now, ...message.shared }))
   if (message.type === "started") return setStarted(message.key, message.terminal)
   if (message.type === "begun") return setBegun(message.key, message.start)
   actors.forEach((actor) => actor(message.key, message.act))
 })
-if (surface()) tell({ type: "hello" })
+channel?.postMessage({ type: surface() ? "hello" : "who" } satisfies Message)
 
 export const browserControl = (key: string): Control => sessions[key] ?? {}
 const share = (key: string, change: Shared) => {

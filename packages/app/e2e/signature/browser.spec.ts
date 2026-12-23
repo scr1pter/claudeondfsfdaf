@@ -234,8 +234,9 @@ test("an address that redirects to another site still opens in a new tab", async
   const address = browser(page).getByRole("textbox", { name: "Browser address" })
   await address.fill(REDIRECTS)
   await address.press("Enter")
-  await expect.poll(() => sent(page, "openUrl")).toMatchObject([{ url: REDIRECTS, allowExternal: true }])
-  await expect(browser(page).getByRole("tab", { name: /redirects.test/ })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: REDIRECTS, allowExternal: true }])
+  await expect(browser(page).getByRole("tab", { name: /landed.test/ })).toHaveAttribute("aria-selected", "true")
+  expect(await sent(page, "openUrl")).toHaveLength(0)
 })
 
 test("a step's picture goes into the chat", async ({ page }) => {
@@ -314,6 +315,156 @@ test("Vector closing the browser empties the panel, and closing the panel gives 
   await browser(page).getByRole("button", { name: "Close browser" }).click()
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
   await expect.poll(() => sent(page, "detach").then((list) => list.length)).toBeGreaterThan(0)
+})
+
+// ---- The full view, the browser's own window and its site data (U21) ----
+
+const card = (page: Page) => page.locator("[data-vxs-session-route] [data-vector-session-conversation]")
+const header = (page: Page) => card(page).locator('[data-vxs-part="card-header"]')
+const more = async (page: Page, item: string | RegExp) => {
+  await browser(page).getByRole("button", { name: "More", exact: true }).click()
+  await page.getByRole("menuitem", { name: item }).click()
+}
+
+test("the full view gives the page the stage and floats the chat over it, and goes back", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect(header(page)).toBeVisible()
+  const stage = (await page.locator("[data-vxs-session-route]").boundingBox())!
+  await expect.poll(async () => Math.round((await view(page)).width)).toBeGreaterThan(stage.width - 8)
+  expect(await card(page).boundingBox()).toMatchObject({ width: 380, height: 540 })
+  await expect(browser(page).getByRole("status").filter({ hasText: "Step 7" })).toBeVisible()
+  // The conversation is the session's own: its composer is there to be written in.
+  const composer = card(page).locator('[data-component="prompt-input"]')
+  await composer.click()
+  await page.keyboard.type("Hello")
+  await expect(composer).toContainText("Hello")
+  expect(posts(/\/abort$/)).toHaveLength(0)
+  await browser(page).getByRole("button", { name: "Back to the side panel" }).click()
+  await expect(header(page)).toHaveCount(0)
+  await expect(composer).toContainText("Hello")
+  await expect.poll(async () => (await view(page)).width).toBeLessThan(stage.width / 1.5)
+})
+
+test("the chat card moves by drag and by the arrow keys, shows the steps and shrinks", async ({ page }) => {
+  await open(page, { browser: "driving", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  const at = async () => {
+    const [box, stage] = [(await card(page).boundingBox())!, (await browser(page).locator('[data-vxs-part="browser-page"]').boundingBox())!]
+    return [box.x < stage.x + stage.width / 2 - 200 ? "left" : "right", box.y - stage.y < 40 ? "top" : "bottom"]
+  }
+  await expect.poll(at).toEqual(["right", "bottom"])
+  await header(page).focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect.poll(at).toEqual(["left", "bottom"])
+  const from = (await header(page).boundingBox())!
+  const grip = { x: from.x + 190, y: from.y + 20 }
+  await page.mouse.move(grip.x, grip.y)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + 400, grip.y - 10, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(at).toEqual(["right", "bottom"])
+
+  await header(page).getByRole("button", { name: /^Steps/ }).click()
+  await expect(card(page).getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveCount(7)
+  await header(page).getByRole("button", { name: "Minimize chat" }).click()
+  await expect(card(page).getByRole("status").filter({ hasText: "Chat · Vector is typing…" })).toBeVisible()
+  expect((await card(page).boundingBox())!.height).toBe(32)
+  await card(page).getByRole("button", { name: "Open chat" }).click()
+  await expect(card(page).locator('[data-component="prompt-input"]')).toBeVisible()
+})
+
+test("Tasks opens beside the page of the full view, not over it, and floats again after", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect(header(page)).toBeVisible()
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  const tasks = page.getByRole("complementary", { name: "Background tasks" })
+  await expect(tasks).toBeVisible()
+  await expect
+    .poll(async () => {
+      const [pane, native] = [(await tasks.boundingBox())!, await view(page)]
+      return native.x + native.width <= pane.x + 1 && native.width > 400
+    })
+    .toBe(true)
+  await browser(page).getByRole("button", { name: "Back to the side panel" }).click()
+  await expect
+    .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("vector.backgroundTasks.pane.v2") ?? "{}")))
+    .toMatchObject({ open: true, floating: true })
+})
+
+test("another panel ends the full view", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect(header(page)).toBeVisible()
+  await browser(page).getByRole("button", { name: "Close browser" }).click()
+  await expect(header(page)).toHaveCount(0)
+  await expect(card(page)).toBeVisible()
+  await expect(page.locator("[data-vxs-run]")).toHaveCount(0)
+})
+
+test("a question brings the shrunk chat back to be answered in", async ({ page }) => {
+  await open(page, { browser: "waiting", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect(card(page).locator('[data-component="dock-prompt"][data-kind="permission"]')).toBeVisible()
+  await header(page).getByRole("button", { name: "Minimize chat" }).click()
+  await run(page).getByRole("button", { name: "Review" }).click()
+  await expect(header(page)).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => !!document.activeElement?.matches('[data-component="dock-prompt"][data-kind="permission"] button')))
+    .toBe(true)
+})
+
+test("the browser goes to a window of its own, and its tabs come back", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  const count = await browser(page).getByRole("tab").count()
+  await browser(page).getByRole("button", { name: "Open in a window" }).click()
+  await expect.poll(() => sent(page, "window.open").then((list) => list.length)).toBe(1)
+  // The chat has the stage.
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  // Picked again, the panel says where it is.
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  await expect(browser(page)).toContainText("The browser is in its own window")
+  await browser(page).getByRole("button", { name: "Bring it back" }).click()
+  await expect(browser(page).getByRole("tab")).toHaveCount(count)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("clearing site data names the site and asks first", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await more(page, "Clear site data…")
+  const data = page.locator("[data-vxs-browser-data]")
+  await expect(data.getByRole("listitem")).toHaveText(["vectordev.ai", "example.test"])
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await data.getByRole("button", { name: "Clear cookies for example.test" }).click()
+  await expect(data).toContainText("Clear what example.test saved in Vector’s browser?")
+  expect(await sent(page, "data.clear")).toHaveLength(0)
+  await data.getByRole("button", { name: "Cancel" }).click()
+  await expect(data.getByRole("listitem")).toHaveCount(2)
+  expect(await sent(page, "data.clear")).toHaveLength(0)
+  await data.getByRole("button", { name: "Clear cookies for example.test" }).click()
+  await data.getByRole("button", { name: "Clear", exact: true }).click()
+  await expect(data.getByRole("listitem")).toHaveText(["vectordev.ai"])
+  expect(await sent(page, "data.clear")).toMatchObject([{ site: "example.test" }])
+  // The control a mouse presses is drawn beside the input that carries the name.
+  await expect(data.getByRole("switch", { name: "Remember sign-ins between sessions" })).toBeChecked()
+  await data.locator('[data-component="vxs-switch"] [data-slot="control"]').click()
+  await expect.poll(() => sent(page, "data.remember")).toMatchObject([{ on: false }])
+  await data.getByRole("button", { name: "Clear browsing data…" }).click()
+  await expect(data).toContainText("Clear what every site saved")
+  await data.getByRole("button", { name: "Clear", exact: true }).click()
+  await expect(data).toContainText("No saved cookies.")
+  await page.keyboard.press("Escape")
+  await expect(data).toHaveCount(0)
+  await expect(browser(page).getByRole("button", { name: "More", exact: true })).toBeFocused()
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("Browser settings leads to Settings", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await more(page, "Browser settings")
+  await expect(page.getByRole("dialog").or(page.locator("[data-vxs-settings]")).first()).toBeVisible()
 })
 
 test("flag off: today's preview panel is the one that opens", async ({ page }) => {

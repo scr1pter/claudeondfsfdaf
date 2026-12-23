@@ -732,6 +732,11 @@ html[data-shell="signature"] [data-vxs-browser-data] [data-slot="confirm"] > p {
   color: var(--vxs-text);
 }
 
+html[data-shell="signature"] [data-vxs-browser-data] > button[data-kind="danger"],
+html[data-shell="signature"] [data-vxs-browser-data] > [data-component="vxs-button"] {
+  margin: 0 8px 6px;
+}
+
 /* ---- Motion ---- */
 html[data-shell="signature"] [data-vxs-browser-card] [data-slot="orbit"] {
   transform-origin: 6px 6px;

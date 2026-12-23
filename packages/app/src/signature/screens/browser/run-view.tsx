@@ -2,6 +2,7 @@
 // (browser-pane.tsx); this moves the conversation into its card and says over the page which step Vector is on.
 import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import type { BrowserController } from "./controller"
 import { onCopyAsks, runCard, setRunCard } from "./control-store"
 import { browserWindowApi } from "./desktop-window"
@@ -49,6 +50,16 @@ export function BrowserRunView(props: { browser: BrowserController }) {
       observer.disconnect()
       delete route.dataset.vxsRun
     })
+  })
+
+  // A popped-out Tasks pane would lie under the desktop's page. It docks beside the page, also
+  // when it opens later, and pops out again after.
+  const floated = backgroundTasksPane.floating()
+  createEffect(() => {
+    if (backgroundTasksPane.floating()) backgroundTasksPane.setFloating(false)
+  })
+  onCleanup(() => {
+    if (floated) backgroundTasksPane.setFloating(true)
   })
 
   // The conversation's own column, floated.

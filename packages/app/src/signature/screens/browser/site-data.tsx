@@ -49,7 +49,17 @@ export function SiteData(props: {
   }
   return (
     <VxsPopover open={props.open} onOpenChange={props.onOpenChange} placement="bottom-end" anchorRef={props.anchor}>
-      <VxsPopoverContent width={280} aria-label={t("vxs.browser.data")} aria-labelledby="" data-vxs-browser-data>
+      <VxsPopoverContent
+        width={280}
+        aria-label={t("vxs.browser.data")}
+        aria-labelledby=""
+        data-vxs-browser-data
+        onCloseAutoFocus={(event: Event) => {
+          // Opened from a menu, it has no trigger of its own to go back to.
+          event.preventDefault()
+          props.anchor()?.focus({ preventScroll: true })
+        }}
+      >
         <div data-slot="top">
           <span data-slot="title">{t("vxs.browser.data.title")}</span>
           <button
