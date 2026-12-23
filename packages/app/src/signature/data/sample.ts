@@ -74,3 +74,19 @@ export function signatureSample(): SignatureSample {
   if (!sample.account || read(TWEAKS_KEY).founding !== true) return sample
   return { ...sample, account: { ...sample.account, founding: true } }
 }
+
+/**
+ * Stands in for vectordev.ai behind the sample roadmap (development builds only, like the sample itself): a vote or a
+ * nomination is kept until the page is left.
+ */
+export function sampleRoadmapAsk(sample: unknown) {
+  const roadmap = structuredClone(sample) as {
+    ballot?: { choice?: string }
+    nominate?: { allowed: boolean; nomination?: { title: string; at: number } }
+  }
+  return async (request: { kind: string; choice?: string; title?: string }) => {
+    if (request.kind === "vote" && roadmap.ballot) roadmap.ballot.choice = request.choice
+    if (request.kind === "nominate") roadmap.nominate = { allowed: false, nomination: { title: request.title!, at: 1 } }
+    return { ok: true as const, roadmap: structuredClone(roadmap) }
+  }
+}

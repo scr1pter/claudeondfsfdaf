@@ -30,24 +30,66 @@ const content = (page: Page) => page.locator('[data-vxs-settings="content"]')
 const key = (page: Page, id: string) => content(page).locator(`[data-keybind-id="${id}"]`)
 const stored = (page: Page) =>
   page.evaluate((name) => JSON.parse(localStorage.getItem(name) ?? "{}") as Record<string, any>, SETTINGS_KEY)
-// The shared switch part names the group around the switch, not the switch itself (reported to its owner).
-const toggle = (page: Page, name: string) => content(page).getByRole("group", { name }).getByRole("switch")
+const toggle = (page: Page, name: string) => content(page).getByRole("switch", { name })
 const sidebarWidth = (page: Page) => page.locator("[data-vxs-sidebar]").evaluate((node) => node.clientWidth)
 
-test("a recorded shortcut runs its command, and Reset to defaults gives the old one back", async ({ page }) => {
+test("a recorded shortcut runs its command, a cleared one does not, and Reset gives the old one back", async ({
+  page,
+}) => {
   await open(page, { page: "keys" })
+  const settings = page.locator('[data-vxs-settings="root"]')
+  // ⌘, opens today's dialog until the frame sends it to the Settings place.
+  const opened = page.getByRole("dialog")
+  const leave = async () => {
+    await page.keyboard.press("Escape")
+    await expect(settings).toHaveCount(0)
+  }
+  const visit = async () => {
+    await page.keyboard.press("F9")
+    await expect(key(page, "settings.open")).toBeVisible()
+  }
+
   await key(page, "settings.open").click()
   await expect(key(page, "settings.open")).toHaveText("Press keys")
   await page.keyboard.press("Control+Shift+Y")
   await expect(key(page, "settings.open")).toHaveText("⌃⇧Y")
   await expect.poll(async () => (await stored(page)).keybinds?.["settings.open"]).toBe("ctrl+shift+y")
+  await leave()
+  await page.keyboard.press("Control+Shift+Y")
+  await expect(opened).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(opened).toHaveCount(0)
 
+  await visit()
   await key(page, "settings.open").click()
   await page.keyboard.press("Backspace")
   await expect(key(page, "settings.open")).toHaveText("Unassigned")
+  await leave()
+  await page.keyboard.press("Control+Shift+Y")
+  await page.keyboard.press("Meta+Comma")
+  await page.waitForTimeout(500)
+  await expect(opened).toHaveCount(0)
 
+  await visit()
   await content(page).getByRole("button", { name: "Reset to defaults" }).click()
   await expect(key(page, "settings.open")).toHaveText("⌘,")
+  await leave()
+  await page.keyboard.press("Meta+Comma")
+  await expect(opened).toBeVisible()
+})
+
+// Fails until the frame reads the person's own keys for the commands it takes for itself (U07B, frame-root.tsx).
+test("a new shortcut for the sidebar toggle replaces the old one", async ({ page }) => {
+  await open(page, { page: "keys" })
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  await key(page, "sidebar.toggle").click()
+  await page.keyboard.press("Control+Shift+Y")
+  await expect(key(page, "sidebar.toggle")).toHaveText("⌃⇧Y")
+  await page.keyboard.press("Meta+b")
+  await page.waitForTimeout(500)
+  await expect(sidebar).toHaveAttribute("data-mode", "expanded")
+  await page.keyboard.press("Control+Shift+Y")
+  await expect(sidebar).toHaveCount(0)
 })
 
 test("a row names its new shortcut", async ({ page }) => {
@@ -111,18 +153,26 @@ test("the scaling slider and the switches change the app at once", async ({ page
   await expect.poll(async () => (await stored(page)).appearance?.reduceAnimations).toBe(true)
 })
 
-test("voting needs a new choice, and a nomination needs a name", async ({ page }) => {
+test("voting and nominating send the choice and show what was kept", async ({ page }) => {
   await open(page, { page: "roadmap" })
   const vote = content(page).getByRole("button", { name: "Vote", exact: true })
   await expect(vote).toBeDisabled()
+  await content(page)
+    .getByRole("radio", { name: /Session replay/ })
+    .focus()
+  await page.keyboard.press("ArrowDown")
   const choice = content(page).getByRole("radio", { name: /Saved prompts/ })
-  await choice.click()
   await expect(choice).toHaveAttribute("aria-checked", "true")
-  await expect(vote).toBeEnabled()
+  await vote.click()
+  await expect(choice).toContainText("Your vote")
+  await expect(content(page)).toContainText("Your vote is in. You can change it until voting closes")
+  await expect(content(page).getByRole("button", { name: "Change vote" })).toBeDisabled()
+
   const nominate = content(page).getByRole("button", { name: "Nominate" })
   await expect(nominate).toBeDisabled()
   await content(page).getByLabel("Feature", { exact: true }).fill("Split diffs")
-  await expect(nominate).toBeEnabled()
+  await nominate.click()
+  await expect(content(page)).toContainText("You nominated “Split diffs” this quarter.")
 })
 
 test("Updates shows the updater's state and the bundled notices", async ({ page }) => {
@@ -135,6 +185,17 @@ test("Updates shows the updater's state and the bundled notices", async ({ page 
   await read.click()
   await expect(read).toHaveAttribute("aria-expanded", "true")
   await expect(content(page).locator("pre")).not.toBeEmpty()
+})
+
+test("Updates offers a restart once a version is ready, and says what Vector Local holds back", async ({ page }) => {
+  await open(page, { page: "updates", state: "updates-ready" })
+  await expect(content(page)).toContainText("Vector 2.0.1 is ready")
+  await expect(content(page).getByRole("button", { name: "Restart to update" })).toBeEnabled()
+  await expect(content(page)).toContainText("Asks first in Vector Local")
+  const why = content(page).getByRole("button", { name: "Why" })
+  await why.click()
+  await expect(why).toHaveAttribute("aria-expanded", "true")
+  await expect(content(page)).toContainText("Vector Local asks before each one.")
 })
 
 for (const width of [228, 460]) {

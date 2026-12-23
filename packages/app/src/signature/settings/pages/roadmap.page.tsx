@@ -2,6 +2,7 @@
 // refusals are today's (components/settings-v2/roadmap.tsx and roadmap-model.ts); vectordev.ai decides who may vote.
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createMemo, For, Show } from "solid-js"
 import { createRoadmapVote } from "@/components/settings-v2/roadmap"
 import {
@@ -14,7 +15,7 @@ import {
   ROADMAP_TITLE_MAX,
   totalShare,
 } from "@/components/settings-v2/roadmap-model"
-import { signatureSample } from "../../data/sample"
+import { sampleRoadmapAsk, signatureSample } from "../../data/sample"
 import { usePlatform } from "@/context/platform"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
@@ -26,10 +27,22 @@ function RoadmapPage() {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const sample = signatureSample().roadmap
-  const page = createRoadmapVote(() =>
-    sample ? async () => ({ ok: true as const, roadmap: sample }) : platform.vectorAccount?.roadmap,
-  )
+  const page = createRoadmapVote(() => (sample ? sampleRoadmapAsk(sample) : platform.vectorAccount?.roadmap))
   const format = ModelPlanStatus.formatDate
+  const vote = async () => {
+    if (await page.vote()) showVxsToast({ variant: "pill", title: ctx.t("vxs.settings.roadmap.voteIn") })
+  }
+
+  // A radio group is one Tab stop; the arrows move inside it and pick.
+  const arrows = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key]
+    if (!step) return
+    event.preventDefault()
+    const radios = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)')]
+    const next = radios[(radios.indexOf(event.target as HTMLButtonElement) + step + radios.length) % radios.length]
+    next?.focus()
+    next?.click()
+  }
 
   return (
     <SettingsPage
@@ -66,6 +79,7 @@ function RoadmapPage() {
                     <div
                       data-vxs-roadmap="options"
                       role="radiogroup"
+                      onKeyDown={arrows}
                       aria-label={ctx.t("vxs.settings.roadmap.ballot.label")}
                     >
                       <For each={open().candidates}>
@@ -74,6 +88,7 @@ function RoadmapPage() {
                             type="button"
                             role="radio"
                             aria-checked={page.choice() === candidate.id}
+                            tabIndex={(page.choice() ?? open().candidates[0]?.id) === candidate.id ? 0 : -1}
                             disabled={!current().vote.allowed || !open().open || page.busy()}
                             onClick={() => page.setPicked(candidate.id)}
                           >
@@ -104,7 +119,7 @@ function RoadmapPage() {
                           <VxsButton
                             kind="primary"
                             disabled={!page.canVote() || page.busy()}
-                            onClick={() => page.vote()}
+                            onClick={() => void vote()}
                           >
                             {ctx.t(open().choice ? "vxs.settings.roadmap.change" : "vxs.settings.roadmap.vote")}
                           </VxsButton>
@@ -119,8 +134,9 @@ function RoadmapPage() {
             <Show when={current().results}>
               {(closed) => {
                 const winner = createMemo(() => {
-                  if (closed().published && closed().tied) return ctx.t("vxs.settings.roadmap.tied")
-                  return resultsLine(closed())
+                  const current = closed()
+                  if (current.published && current.tied && !current.winner) return ctx.t("vxs.settings.roadmap.tied")
+                  return resultsLine(current)
                 })
                 return (
                   <SettingsSection

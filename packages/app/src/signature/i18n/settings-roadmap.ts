@@ -11,6 +11,7 @@ export const settingsRoadmap = {
   "vxs.settings.roadmap.yours": "Your vote",
   "vxs.settings.roadmap.vote": "Vote",
   "vxs.settings.roadmap.change": "Change vote",
+  "vxs.settings.roadmap.voteIn": "Your vote is in.",
   "vxs.settings.roadmap.results": "Latest results",
   "vxs.settings.roadmap.closed": "The vote closed {{date}}.",
   "vxs.settings.roadmap.share": "{{title}}: {{percent}}% of ballots",

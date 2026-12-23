@@ -18,11 +18,6 @@ import {
 import "./settings-v2.css"
 import "./settings-roadmap.css"
 
-/**
- * Settings > Roadmap vote (WP A34): this quarter's ballot, the latest results and, on Ultra, the quarter's nomination.
- * The desktop main process holds the account token and asks vectordev.ai, which decides who may vote from the plan;
- * this page shows its answer and never decides anything itself.
- */
 /** The page's state and its three requests, for today's page and the Signature one. */
 export function createRoadmapVote(
   account: () => ((request: VectorRoadmapRequest) => Promise<VectorRoadmapResult>) | undefined,
@@ -69,7 +64,7 @@ export function createRoadmapVote(
     const current = roadmap()
     const selected = choice()
     if (!current?.ballot || !selected) return
-    void send({ kind: "vote", quarter: current.ballot.quarter, choice: selected })
+    return send({ kind: "vote", quarter: current.ballot.quarter, choice: selected })
   }
 
   const nominate = async () => {
@@ -106,6 +101,11 @@ export function createRoadmapVote(
   }
 }
 
+/**
+ * Settings > Roadmap vote (WP A34): this quarter's ballot, the latest results and, on Ultra, the quarter's nomination.
+ * The desktop main process holds the account token and asks vectordev.ai, which decides who may vote from the plan;
+ * this page shows its answer and never decides anything itself.
+ */
 export function SettingsRoadmapV2() {
   const platform = usePlatform()
   const {

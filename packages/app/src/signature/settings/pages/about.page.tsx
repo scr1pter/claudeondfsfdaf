@@ -5,7 +5,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog } from "@vectordevai/ui/signature/recipes/dialog"
 import { Dialog } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createResource, createSignal, For, Show } from "solid-js"
 import { updaterPresentation } from "@/components/settings-v2/updater-presentation"
 import {
   createUpdateRestart,
@@ -23,7 +23,6 @@ import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
-import notices from "../../../../../../THIRD_PARTY_NOTICES.md?raw"
 import "./about.page.css"
 
 /** The sources whose traffic this page starts. */
@@ -37,6 +36,12 @@ function AboutPage() {
   const shell = useUpdateAction()
   const local = useLocalStatus()
   const [open, setOpen] = createSignal(false)
+  const [asked, setAsked] = createSignal<string>()
+  // Read only once the person opens them: the file is large, and page files load at start.
+  const [notices] = createResource(
+    () => open() || undefined,
+    () => import("../../../../../../THIRD_PARTY_NOTICES.md?raw").then((module) => module.default),
+  )
   const sample = signatureSample().updater
   const state = () => sample?.state ?? platform.updater?.state()
   const version = () => sample?.version ?? platform.version
@@ -133,7 +138,24 @@ function AboutPage() {
                   </span>
                 </div>
                 <div data-part="why">{item.source.why}</div>
+                <Show when={item.allowed}>
+                  {(entry) => (
+                    <div data-part="why">{ctx.t("vxs.settings.about.local.reason", { reason: entry().reason })}</div>
+                  )}
+                </Show>
+                <Show when={asked() === item.source.id}>
+                  <div data-part="why">{item.why}</div>
+                  <Show when={item.source.note}>{(note) => <div data-part="why">{note()}</div>}</Show>
+                </Show>
               </div>
+              <VxsButton
+                kind="ghost"
+                size={24}
+                aria-expanded={asked() === item.source.id}
+                onClick={() => setAsked(asked() === item.source.id ? undefined : item.source.id)}
+              >
+                {ctx.t("vxs.settings.about.local.why")}
+              </VxsButton>
               <Show when={item.allowable && item.state !== "allowed" && local.client()}>
                 <VxsButton
                   kind="ghost"
@@ -179,7 +201,7 @@ function AboutPage() {
           </VxsButton>
           <Show when={open()}>
             <div data-part="panel">
-              <pre tabIndex={0}>{notices}</pre>
+              <pre tabIndex={0}>{notices.latest}</pre>
               <VxsButton kind="ghost" size={24} onClick={() => link("/legal/third-party")}>
                 {ctx.t("vxs.settings.about.third.complete")}
               </VxsButton>

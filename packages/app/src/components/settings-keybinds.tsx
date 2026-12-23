@@ -258,6 +258,8 @@ export function useKeyCapture(input: {
   language: ReturnType<typeof useLanguage>
   /** Says a key is taken in the caller's own way instead of today's toast. */
   conflict?: (description: string) => void
+  /** Leave out the repeats of a held key: the Enter that started a recording must not become the shortcut. */
+  ignoreRepeat?: boolean
 }) {
   onMount(() => {
     const handle = (event: KeyboardEvent) => {
@@ -267,6 +269,7 @@ export function useKeyCapture(input: {
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
+      if (input.ignoreRepeat && event.repeat) return
 
       if (event.key === "Escape") {
         input.stop()

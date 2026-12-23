@@ -2,12 +2,12 @@
 // the reset are today's (components/settings-keybinds.tsx); this page draws them in the board's order and names.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { filteredFor, listFor, signatures, usedFor, useKeyCapture } from "@/components/settings-keybinds"
-import { formatKeybind, useCommand } from "@/context/command"
+import { commandKeymap, formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
-import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { commands } from "../../registry/load.glob"
@@ -94,6 +94,8 @@ function ShortcutsPage() {
     () =>
       new Map(commands.overrides().flatMap((def) => signatures(def.keybind).map((combo) => [combo, def.id] as const))),
   )
+  // A key runs the first command that has it, so a later one with only taken keys never fires.
+  const winners = createMemo(() => new Set([...commandKeymap(command.options).values()].map((option) => option.id)))
   /** The keys that run a command, as written in the app; empty when none do. */
   const keysOf = (id: string) => {
     const own = commands.get(id)
@@ -106,6 +108,8 @@ function ShortcutsPage() {
       command.catalog.find((option) => option.id === id)?.keybind
     if (config === "none") return ""
     if (config && signatures(config).every((combo) => claimed().has(combo))) return ""
+    const live = command.options.find((option) => option.id === id)
+    if (live?.keybind && !live.disabled && !winners().has(id)) return ""
     return command.keybind(id)
   }
   const used = () => {
@@ -114,7 +118,13 @@ function ShortcutsPage() {
       if (map.get(combo)?.some((item) => item.id === id)) continue
       map.set(combo, [...(map.get(combo) ?? []), { id, title: title(id) }])
     }
-    return map
+    // A command that cannot fire holds no key, so the refusal names only what really runs.
+    return new Map(
+      [...map].map(([combo, items]) => [
+        combo,
+        items.filter((item) => item.id === "command.palette" || keysOf(item.id)),
+      ]),
+    )
   }
   const list = createMemo(() => {
     language.locale()
@@ -152,6 +162,7 @@ function ShortcutsPage() {
     used,
     language,
     conflict: setConflict,
+    ignoreRepeat: true,
   })
   onCleanup(() => {
     if (active()) command.keybinds(true)
@@ -160,7 +171,7 @@ function ShortcutsPage() {
   const reset = () => {
     stop()
     settings.keybinds.resetAll()
-    showToast({
+    showVxsToast({
       title: language.t("settings.shortcuts.reset.toast.title"),
       description: language.t("settings.shortcuts.reset.toast.description"),
     })

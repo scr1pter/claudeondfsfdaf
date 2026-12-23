@@ -8,6 +8,8 @@ export const settingsAbout = {
   "vxs.settings.about.installers": "Latest installers",
   "vxs.settings.about.notes": "Release notes",
   "vxs.settings.about.local.asks": "Asks first in Vector Local",
+  "vxs.settings.about.local.why": "Why",
+  "vxs.settings.about.local.reason": "You allowed it: {{reason}}",
   "vxs.settings.about.local.allow": "Allow…",
   "vxs.settings.about.local.allowLabel": "Allow {{name}} in Vector Local",
   "vxs.settings.about.version": "Vector {{version}}",
