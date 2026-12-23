@@ -4,7 +4,8 @@
 // Run: bunx playwright test e2e/signature/changes-reader.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
+import { installSseTransport } from "../utils/sse-transport"
 import { seedSignature } from "./flag"
 
 const slot = (page: Page, name: string) => page.locator(`[data-slot="session-review-v2-${name}"]`)
@@ -12,7 +13,7 @@ const folds = (page: Page) => slot(page, "fold-text")
 const line = (page: Page, text: string) => page.locator("[data-line]", { hasText: text })
 const chip = (page: Page) => page.getByRole("tab", { name: "ai-review.ts" })
 
-async function open(page: Page, on: boolean, tail?: number) {
+async function open(page: Page, on: boolean, tail?: number, before?: () => Promise<unknown>) {
   const setup = scenario({ tail })
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -20,6 +21,7 @@ async function open(page: Page, on: boolean, tail?: number) {
     on,
     storage: { ...setup.storage, "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }) },
   })
+  await before?.()
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   if (on) await page.locator('[data-vxs-tool="changes"]').click()
@@ -117,7 +119,10 @@ test("flag on: Show full file, the change keys and the file keys", async ({ page
     await page.keyboard.press(key)
     await expect
       .poll(async () => {
-        const row = await line(page, words).first().boundingBox({ timeout: 100 }).catch(() => null)
+        const row = await line(page, words)
+          .first()
+          .boundingBox({ timeout: 100 })
+          .catch(() => null)
         const view = await slot(page, "diff-scroll").boundingBox()
         return !!row && !!view && row.y >= view.y && row.y < view.y + 120
       })
@@ -190,7 +195,9 @@ test("flag on: the bar after the last change opens what its tooltip says", async
 test("flag on: Open in editor shows the file in a tab of its own", async ({ page }) => {
   await open(page, true)
   await page.getByRole("button", { name: "Open in editor" }).click()
-  await expect(page.locator('[data-component="file"], [data-mode]').filter({ hasText: AI_REVIEW }).first()).toBeVisible()
+  await expect(
+    page.locator('[data-component="file"], [data-mode]').filter({ hasText: AI_REVIEW }).first(),
+  ).toBeVisible()
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
@@ -208,4 +215,99 @@ test("flag off: today's reader keeps four lines of context, its own bars and no 
   await expect(slot(page, "fold")).toHaveCount(0)
   await expect(slot(page, "file-position")).not.toHaveAttribute("aria-label")
   await expect(page.getByRole("button", { name: "Close ai-review.ts" })).toHaveCount(0)
+})
+
+const draft = (page: Page) => page.getByPlaceholder("Add context for this change")
+
+/** The reader with a server that says when a file was written: another file grows, or the open one does. */
+async function openWritten(page: Page, on: boolean) {
+  const events: { send: (event: unknown) => Promise<unknown> }[] = []
+  const written: { other: number; own?: string } = { other: 0 }
+  const answers = { count: 0 }
+  const diffs = scenario().mock.vcsDiff as { file: string; patch: string; additions: number }[]
+  await open(page, on, undefined, async () => {
+    events.push(
+      await installSseTransport<unknown>(page, {
+        server: "http://127.0.0.1:4096",
+        path: "/global/event",
+        connected: true,
+      }),
+    )
+    await page.route(/\/vcs\/diff(?:\?|$)/, async (route) => {
+      if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify(
+          diffs.map((diff) => {
+            if (diff.file !== AI_REVIEW) return { ...diff, additions: diff.additions + written.other }
+            if (!written.own) return diff
+            return { ...diff, patch: diff.patch.replace("severity: raw.severity,", written.own) }
+          }),
+        ),
+      })
+      answers.count += 1
+    })
+  })
+  return {
+    /** Vector writes a file; the reader has asked for the changes again and drawn the answer. */
+    write: async (own?: string) => {
+      const before = answers.count
+      written.other += 1
+      written.own = own
+      await events[0]!.send({
+        directory: projects[0]!.directory,
+        payload: { type: "file.watcher.updated", properties: { file: own ? AI_REVIEW : "README.md", event: "change" } },
+      })
+      await expect.poll(() => answers.count).toBeGreaterThan(before)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    },
+  }
+}
+
+test("flag on: a file written elsewhere leaves the folds and a half-typed comment alone", async ({ page }) => {
+  const server = await openWritten(page, true)
+  await bar(page, 38).click()
+  await expect(folds(page)).toHaveText(["141 unmodified lines"])
+  await page.locator('[data-column-number="152"]').click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  await server.write()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("comment")
+  await server.write()
+  await page.keyboard.type(" and more")
+  await expect(draft(page)).toHaveValue("Half a comment and more")
+  await expect(folds(page)).toHaveText(["141 unmodified lines"])
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+})
+
+test("flag off: a file written elsewhere leaves a half-typed comment alone", async ({ page }) => {
+  const server = await openWritten(page, false)
+  await page.locator('[data-column-number="152"]').last().click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  await server.write()
+  await page.keyboard.type("comment")
+  await expect(draft(page)).toHaveValue("Half a comment")
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+})
+
+test("a change to the open file itself is drawn, with its comments", async ({ page }) => {
+  const server = await openWritten(page, true)
+  await expect(page.locator('[data-comment-id="cmt_line_145"]')).toBeVisible()
+  await server.write("severity: raw.level,")
+  await expect(line(page, "severity: raw.level,")).toBeVisible()
+  await expect(page.locator('[data-comment-id="cmt_line_145"]')).toBeVisible()
+
+  // It is drawn anew while a comment is typed: the keyboard comes back to the comment.
+  await page.locator('[data-column-number="152"]').click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  await server.write("severity: raw.rank,")
+  await expect(line(page, "severity: raw.rank,")).toBeVisible()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("comment")
+  await expect(draft(page)).toHaveValue("Half a comment")
 })

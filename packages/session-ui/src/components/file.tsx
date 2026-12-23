@@ -542,6 +542,19 @@ function preserve(viewer: Viewer) {
   }
 }
 
+/** Drawing takes an open comment editor out of the page until its annotation is put back, a frame or two later. The
+ * keyboard goes back to it then, unless something else has taken it. */
+function keepFocus(viewer: Viewer) {
+  const held = document.activeElement
+  if (!(held instanceof HTMLElement) || !viewer.container.contains(held)) return
+  const giveBack = (frames: number) => {
+    if (document.activeElement !== document.body) return
+    if (held.isConnected) return held.focus({ preventScroll: true })
+    if (frames > 0) requestAnimationFrame(() => giveBack(frames - 1))
+  }
+  requestAnimationFrame(() => giveBack(60))
+}
+
 function scrollParent(el: HTMLElement): HTMLElement | undefined {
   let parent = el.parentElement
   while (parent) {
@@ -1097,10 +1110,6 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
     const virtualizer = virtuals.get()
     const beforeContents = typeof local.before?.contents === "string" ? local.before.contents : ""
     const afterContents = typeof local.after?.contents === "string" ? local.after.contents : ""
-    const done = preserve(viewer)
-
-    onCleanup(done)
-
     const cacheKey = (contents: string) => {
       if (!large()) return sampledChecksum(contents, contents.length)
       return sampledChecksum(contents)
@@ -1130,6 +1139,13 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
         instanceWorkerPool !== workerPool ||
         (virtualizer !== undefined && (instanceVirtualHunkSeparators !== opts.hunkSeparators || targetChanged)))
     const forceRender = !reset && instance !== undefined && !areOptionsEqual(instance.options, opts)
+    // The same diff with the same options is on screen already. Drawing it again would take its annotations out of the
+    // page for a moment, and a comment being typed would lose the keyboard.
+    if (instance !== undefined && !reset && !forceRender && !targetChanged) return
+
+    const done = preserve(viewer)
+    onCleanup(done)
+    keepFocus(viewer)
 
     renderViewer({
       viewer,
@@ -1145,11 +1161,11 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
         instanceVirtualizer = virtualizer
         instanceWorkerPool = workerPool
         instanceVirtualHunkSeparators = virtualizer ? opts.hunkSeparators : undefined
+      },
+      draw: (value) => {
         instanceFileDiff = local.fileDiff
         instanceBefore = before
         instanceAfter = after
-      },
-      draw: (value) => {
         if (local.fileDiff) {
           value.render({
             fileDiff: local.fileDiff,
