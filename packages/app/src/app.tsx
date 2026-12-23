@@ -121,6 +121,11 @@ const TargetSessionRoute = () => {
   const global = useGlobal()
   const language = useLanguage()
   const conn = createMemo(() => resolveRouteServer(global.servers.list(), requireServerKey(params.serverKey)))
+  // The key, not the connection: a new password or name for the server leaves the open chat alone.
+  const key = createMemo(() => {
+    const target = conn()
+    return target && ServerConnection.key(target)
+  })
 
   return (
     // Owns the server-identity remount. Session changes must NOT remount this
@@ -128,7 +133,7 @@ const TargetSessionRoute = () => {
     // re-resolves reactively instead); both rely on this key for server changes.
     // A link to a server that is not in the user's list never connects to it; it says so instead.
     <Show
-      when={conn()}
+      when={key()}
       keyed
       fallback={
         <div class="flex h-full items-center justify-center p-6 text-center text-14-regular text-text-weak">
@@ -136,13 +141,11 @@ const TargetSessionRoute = () => {
         </div>
       }
     >
-      {(target) => (
-        <ServerSDKProvider server={() => target}>
-          <ServerSyncProvider server={() => target}>
-            <TargetSessionRouteContent />
-          </ServerSyncProvider>
-        </ServerSDKProvider>
-      )}
+      <ServerSDKProvider server={conn}>
+        <ServerSyncProvider server={conn}>
+          <TargetSessionRouteContent />
+        </ServerSyncProvider>
+      </ServerSDKProvider>
     </Show>
   )
 }

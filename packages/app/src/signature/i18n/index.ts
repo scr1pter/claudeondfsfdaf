@@ -29,6 +29,8 @@ import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
+import { settingsRemote } from "./settings-remote"
+import { settingsServers } from "./settings-servers"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
 import { settingsAbout } from "./settings-about"
@@ -67,6 +69,8 @@ export const signature = {
   ...hands,
   ...workflowReview,
   ...workflowRuns,
+  ...settingsRemote,
+  ...settingsServers,
   ...palette,
   ...research,
   ...newSession,
