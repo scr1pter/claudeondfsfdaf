@@ -4,12 +4,14 @@ import { createStore } from "solid-js/store"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { RaceSpec } from "@vectordevai/core/race/spec"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
+import type { OwnPanel } from "@/features/background-tasks/saved-workflow"
 import { readPlan, workflowFailure, type Plan, type WorkflowClient } from "@/features/background-tasks/workflow-model"
 
 export type RaceProps = { client: WorkflowClient; sessionID: string }
 export type RaceLane = "first" | "second" | "judge"
 
-export function createRace(props: RaceProps) {
+/** `panel` is the dialog the race was opened in, as in `createSavedWorkflow`; today's dialog passes none. */
+export function createRace(props: RaceProps, panel?: OwnPanel) {
   const dialog = useDialog()
   const [state, setState] = createStore({ prompt: "", first: "", second: "", judge: "", checking: false, starting: false,
     spec: "", plan: undefined as Plan | undefined, error: "", warnings: [] as string[] })
@@ -34,9 +36,10 @@ export function createRace(props: RaceProps) {
       const result = await props.client.experimental.workflow.start({ sessionID: props.sessionID, workflowStartInput: { spec, quiet: false } }, { throwOnError: true })
       if (!result.data) throw new Error("The race could not start.")
       backgroundTasksPane.open()
-      dialog.close()
+      ;(panel ?? dialog).close()
     } catch (error) { setState("error", workflowFailure(error).message) }
-    finally { setState("starting", false) }
+    // A panel that closes on this answer stays at "Starting…" while it fades out.
+    finally { if (!panel || state.error) setState("starting", false) }
   }
   return { state, edit, preview, start }
 }

@@ -3,17 +3,19 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
-import { createEffect, createSignal, createUniqueId, For, on, Show } from "solid-js"
+import { createSignal, createUniqueId, For, Show } from "solid-js"
 import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { useLanguage } from "@/context/language"
 import { useModels } from "@/context/models"
 import type { PlanStage } from "@/features/background-tasks/workflow-model"
-import { createRace, type RaceProps } from "@/features/race/create-race"
+import { createRace, type RaceLane, type RaceProps } from "@/features/race/create-race"
 import { SessionDialog } from "../../session-dialogs/frame"
 import { stageDetail } from "./model"
 import { useModelName } from "./model-name"
 import { Problems, Warnings } from "./notes"
+import { useOwnPanel } from "./own-panel"
 import { PlanCard } from "./plan"
+import { raceDraft } from "./race-draft"
 
 const LANES = [
   { key: "first", label: "vxs.workflows.race.first" },
@@ -27,30 +29,44 @@ const STAGES = ["vxs.workflows.race.first", "vxs.workflows.race.second", "vxs.wo
 export function RaceDialog(props: RaceProps) {
   const language = useLanguage()
   const modelName = useModelName()
-  const race = createRace(props)
+  const race = createRace(props, useOwnPanel())
   const id = createUniqueId()
   const [missing, setMissing] = createSignal(false)
   const [host, setHost] = createSignal<HTMLElement>()
+  // Model lists on their way out. One that closes on a pick tells it only once it is gone.
+  const [leaving, setLeaving] = createSignal(0)
   let request: HTMLTextAreaElement | undefined
-  let preview: HTMLButtonElement | undefined
-  let run: HTMLButtonElement | undefined
   const working = () => race.state.checking || race.state.starting
 
+  const draft = raceDraft.read(props.sessionID)
+  for (const field of ["prompt", "first", "second", "judge"] as const) if (draft[field]) race.edit(field, draft[field])
+  const edit = (field: "prompt" | RaceLane, value: string) => {
+    if (working()) return
+    setMissing(false)
+    race.edit(field, value)
+    raceDraft.edit(props.sessionID, field, value)
+  }
   const check = () => {
     setMissing(!race.state.first || !race.state.second || !race.state.judge)
     if (!missing()) void race.preview()
   }
-  // The button that was pressed is disabled while the engine answers, and drops the focus.
-  createEffect(
-    on(working, (now, before) => {
-      if (!before || now) return
-      setTimeout(() => {
-        const active = document.activeElement
-        if (active && active !== document.body && !active.matches("[data-vxs-session-dialog]")) return
-        ;(race.state.plan ? run : preview)?.focus()
+  const start = async () => {
+    const giveBack = raceDraft.take(props.sessionID)
+    await race.start()
+    if (race.state.error) giveBack()
+  }
+
+  /** The list's own order: it is off the page, two frames pass, then it tells the pick. This waits one more. */
+  const left = () => {
+    setLeaving((count) => count + 1)
+    const wait = (frames: number) =>
+      requestAnimationFrame(() => {
+        if (host()?.querySelector(".vector-model-popover")?.isConnected) return wait(3)
+        if (frames > 0) return wait(frames - 1)
+        setLeaving((count) => count - 1)
       })
-    }),
-  )
+    wait(3)
+  }
 
   const line = (stage: PlanStage, index: number) => {
     const name = STAGES[index]
@@ -77,6 +93,8 @@ export function RaceDialog(props: RaceProps) {
       maxHeight="88%"
       title={language.t("vxs.workflows.race.title")}
       description={language.t("vxs.workflows.race.description")}
+      closeLabel={language.t("vxs.workflows.race.close")}
+      closeTitle={language.t("vxs.workflows.close.title")}
       initialFocus={() => request}
     >
       <VxsDialogBody>
@@ -90,10 +108,7 @@ export function RaceDialog(props: RaceProps) {
           data-component="vxs-dialog-field"
           value={race.state.prompt}
           readOnly={working()}
-          onInput={(event) => {
-            setMissing(false)
-            race.edit("prompt", event.currentTarget.value)
-          }}
+          onInput={(event) => edit("prompt", event.currentTarget.value)}
         />
         <For each={LANES}>
           {(lane) => (
@@ -102,10 +117,8 @@ export function RaceDialog(props: RaceProps) {
               value={race.state[lane.key]}
               disabled={working()}
               host={host()}
-              pick={(ref) => {
-                setMissing(false)
-                race.edit(lane.key, ref)
-              }}
+              pick={(ref) => edit(lane.key, ref)}
+              left={left}
             />
           )}
         </For>
@@ -120,7 +133,7 @@ export function RaceDialog(props: RaceProps) {
         <Warnings lines={race.state.warnings} />
       </VxsDialogBody>
       <VxsDialogFooter>
-        <VxsButton ref={preview} disabled={working() || !race.state.prompt.trim()} onClick={check}>
+        <VxsButton disabled={working() || leaving() > 0 || !race.state.prompt.trim()} onClick={check}>
           {language.t(race.state.checking ? "vxs.workflows.checking" : "vxs.workflows.race.preview")}
         </VxsButton>
         <span
@@ -128,10 +141,9 @@ export function RaceDialog(props: RaceProps) {
           title={language.t(race.state.plan ? "vxs.workflows.race.run.title" : "vxs.workflows.race.run.first")}
         >
           <VxsButton
-            ref={run}
             kind="primary"
-            disabled={working() || !race.state.plan}
-            onClick={() => void race.start()}
+            disabled={working() || leaving() > 0 || !race.state.plan}
+            onClick={() => void start()}
           >
             {language.t(race.state.starting ? "vxs.workflows.starting" : "vxs.workflows.race.run")}
           </VxsButton>
@@ -150,6 +162,8 @@ function Lane(props: {
   disabled: boolean
   host: HTMLElement | undefined
   pick: (ref: string) => void
+  /** The list starts to close. */
+  left: () => void
 }) {
   const language = useLanguage()
   const models = useModels()
@@ -162,7 +176,8 @@ function Lane(props: {
       <ModelSelectorPopoverV2
         model={{
           list: models.list,
-          visible: models.visible,
+          // A race names its models, so one that Manage models hides can still be asked for.
+          visible: () => true,
           current: () => modelName.find(props.value),
           set: (key) => key && props.pick(`${key.providerID}/${key.modelID}`),
         }}
@@ -179,6 +194,7 @@ function Lane(props: {
           "data-component": "vxs-dialog-select",
           "data-empty": props.value ? undefined : "",
         }}
+        onOpenChange={(open) => !open && props.left()}
         onClose={() => document.getElementById(id)?.focus()}
       >
         <VxsIcon name="generic-provider" size={14} />

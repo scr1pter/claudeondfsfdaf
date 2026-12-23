@@ -12,10 +12,7 @@ export function PlanCard(props: {
 }) {
   const language = useLanguage()
   return (
-    <div
-      ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: "nearest" }))}
-      data-component="workflow-plan"
-    >
+    <div ref={(el) => queueMicrotask(() => el.scrollIntoView({ block: "nearest" }))} data-component="workflow-plan">
       <div data-part="plan-title">{props.title}</div>
       <div data-slot="workflow-plan-ceilings">{ceilings(props.plan, language.t)}</div>
       <ol>

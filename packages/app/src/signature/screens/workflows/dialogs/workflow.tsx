@@ -2,7 +2,7 @@
 // person is told once it runs. Checking and starting are today's (features/background-tasks/saved-workflow.ts).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
-import { createEffect, createUniqueId, For, Match, on, Show, Switch } from "solid-js"
+import { createEffect, createSignal, createUniqueId, For, Match, on, onCleanup, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { createSavedWorkflow, type SavedWorkflowProps } from "@/features/background-tasks/saved-workflow"
@@ -11,8 +11,9 @@ import { showToast } from "@/utils/toast"
 import { CloseButton, LabelledField, SessionDialog } from "../../session-dialogs/frame"
 import { boardOrder, isPlaybook, stageDetail, stageLine } from "./model"
 import { Problems, Warnings } from "./notes"
-import { PlanCard } from "./plan"
 import { useModelName } from "./model-name"
+import { useOwnPanel } from "./own-panel"
+import { PlanCard } from "./plan"
 import { showStartedToast } from "./started-toast"
 
 const issueLine = (issue: Issue) => (issue.path ? `${issue.path}: ${issue.message}` : issue.message)
@@ -21,43 +22,56 @@ export function WorkflowDialog(props: SavedWorkflowProps) {
   const language = useLanguage()
   const modelName = useModelName()
   const id = createUniqueId()
-  const form = createSavedWorkflow(props, {
-    started: (title) =>
-      showStartedToast(
-        {
-          title: language.t("vxs.workflows.saved.started", { title }),
-          text: language.t("vxs.workflows.saved.started.text"),
-          action: language.t("vxs.workflows.saved.started.show"),
-        },
-        backgroundTasksPane.open,
-      ),
-    composed: () =>
-      showToast({
-        title: language.t("vxs.workflows.saved.composed"),
-        description: language.t("vxs.workflows.saved.composed.text"),
-      }),
-  })
+  const form = createSavedWorkflow(
+    props,
+    {
+      started: (title) =>
+        showStartedToast(
+          {
+            title: language.t("vxs.workflows.saved.started", { title }),
+            text: language.t("vxs.workflows.saved.started.text"),
+            action: language.t("vxs.workflows.saved.started.show"),
+          },
+          backgroundTasksPane.open,
+        ),
+      composed: () =>
+        showToast({
+          title: language.t("vxs.workflows.saved.composed"),
+          description: language.t("vxs.workflows.saved.composed.text"),
+        }),
+    },
+    useOwnPanel(),
+  )
   let view: HTMLDivElement | undefined
   const working = () => form.state.checking || form.state.starting
   const focus = (selector: string) => view?.querySelector<HTMLElement>(selector)?.focus()
 
-  // What is on show: undefined while the list loads, "" for the list, a name for that workflow's form.
-  const shown = () => (form.list.state === "ready" ? (form.selected()?.name ?? "") : undefined)
+  // Run takes the place of Check plan. It waits as long as a double click may take, so that the second press of one
+  // does not start a plan nobody has read.
+  const [fresh, setFresh] = createSignal(false)
+  createEffect(() => {
+    setFresh(!!form.state.plan)
+    const timer = setTimeout(() => setFresh(false), 500)
+    onCleanup(() => clearTimeout(timer))
+  })
+
+  // What is on show: nothing while the list loads, then the failure, the list, or a workflow's form by its name.
+  const shown = () => {
+    if (form.list.loading) return
+    return form.list.error ? { failed: true } : { name: form.selected()?.name }
+  }
   createEffect(
     on(shown, (now, before) => {
-      if (now === undefined) return
+      if (!now) return
       setTimeout(() => {
         // The list arrived after the dialog opened: a person who has moved on keeps their place.
-        if (before === undefined && !idle()) return
-        if (now) return focus("input, button[type='submit']")
-        focus(before ? `[data-workflow-name="${CSS.escape(before)}"]` : "[data-workflow-name]:not(:disabled)")
+        if (!before && !idle()) return
+        if (now.failed) return focus("[data-part='error-row'] button")
+        if (now.name) return focus("input, button[type='submit']")
+        focus(
+          before?.name ? `[data-workflow-name="${CSS.escape(before.name)}"]` : "[data-workflow-name]:not(:disabled)",
+        )
       })
-    }),
-  )
-  // The button that was pressed is disabled while the engine answers, and drops the focus.
-  createEffect(
-    on(working, (now, before) => {
-      if (before && !now) setTimeout(() => idle() && focus("button[type='submit']"))
     }),
   )
   const idle = () => {
@@ -100,10 +114,19 @@ export function WorkflowDialog(props: SavedWorkflowProps) {
       maxHeight="88%"
       title={language.t("vxs.workflows.saved.title")}
       description={language.t("vxs.workflows.saved.description")}
+      closeLabel={language.t("vxs.workflows.saved.close")}
+      closeTitle={language.t("vxs.workflows.close.title")}
       ready={!form.list.loading}
     >
       <div ref={view} data-part="view" data-component="workflow-dialog">
         <Switch>
+          <Match when={form.list.loading}>
+            <VxsDialogBody>
+              <p role="status" data-part="note">
+                {language.t("vxs.workflows.saved.loading")}
+              </p>
+            </VxsDialogBody>
+          </Match>
           <Match when={form.list.error}>
             <VxsDialogBody>
               <div data-part="error-row">
@@ -116,13 +139,6 @@ export function WorkflowDialog(props: SavedWorkflowProps) {
               </div>
             </VxsDialogBody>
           </Match>
-          <Match when={form.list.loading}>
-            <VxsDialogBody>
-              <p role="status" data-part="note">
-                {language.t("vxs.workflows.saved.loading")}
-              </p>
-            </VxsDialogBody>
-          </Match>
           <Match when={form.selected()}>
             {(item) => (
               <form
@@ -130,7 +146,7 @@ export function WorkflowDialog(props: SavedWorkflowProps) {
                 aria-busy={working()}
                 onSubmit={(event) => {
                   event.preventDefault()
-                  if (working()) return
+                  if (working() || fresh()) return
                   void (form.state.plan ? form.run() : form.check())
                 }}
               >
@@ -188,7 +204,7 @@ export function WorkflowDialog(props: SavedWorkflowProps) {
                       {language.t("vxs.workflows.saved.back")}
                     </CloseButton>
                   </Show>
-                  <VxsButton type="submit" kind="primary" disabled={working()}>
+                  <VxsButton type="submit" kind="primary" disabled={working() || fresh()}>
                     {submit()}
                   </VxsButton>
                 </VxsDialogFooter>
