@@ -3,10 +3,12 @@
 // what Finish saves are the controller's, and nothing here starts computer use.
 import {
   type ComponentProps,
+  createEffect,
   createMemo,
   For,
   Index,
   Match,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -105,6 +107,14 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
     void props.controller.start()
   })
   onCleanup(props.controller.dispose)
+  // A button that is off while Vector saves, or that goes with its step, drops the focus on the page behind, where the
+  // dialog's focus trap has nothing left to go back to. The dialog takes it at once, as when it opened: a Tab a moment
+  // later would already be outside.
+  createEffect(
+    on([step, busy], ([, waiting]) => {
+      if (!waiting && document.activeElement === document.body) content?.focus({ preventScroll: true })
+    }),
+  )
 
   const close = () => {
     props.controller.dispose()
