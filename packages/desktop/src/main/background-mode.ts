@@ -52,8 +52,12 @@ export function decideBackgroundMode(input: BackgroundModeInput) {
 // that merely touches this file and defeat the mocks other suites install.
 export async function getBackgroundModePreference(): Promise<BackgroundModePreference> {
   const { getStore } = await import("./store")
-  const stored = getStore(STORE_NAME).get(STORE_KEY)
-  return PREFERENCES.find((preference) => preference === stored) ?? "auto"
+  return parseBackgroundModePreference(getStore(STORE_NAME).get(STORE_KEY)) ?? "auto"
+}
+
+/** One of the three choices, or undefined for anything else: a stored value or what a renderer sent over IPC. */
+export function parseBackgroundModePreference(value: unknown) {
+  return PREFERENCES.find((preference) => preference === value)
 }
 
 export async function setBackgroundModePreference(preference: BackgroundModePreference) {

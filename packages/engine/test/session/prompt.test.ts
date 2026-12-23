@@ -83,6 +83,10 @@ import { LocationServiceMap, locationServiceMapLayer } from "@vectordevai/core/l
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { Global } from "@vectordevai/core/global"
 import { codiumCatalogV2, codiumGateway, codiumModel } from "../../../core/test/fixture/codium-gateway"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { ReviewRoutes } from "../../src/review/route"
+import { ZdrState } from "../../src/zdr/state"
+import { setZdr } from "../lib/zdr"
 
 const summary = Layer.succeed(
   SessionSummary.Service,
@@ -4812,6 +4816,7 @@ noLLMServer.instance(
       ])
       expect(yield* sessions.messages({ sessionID: session.id })).toHaveLength(1)
     }),
+  { trusted: true, config: cfg },
   30_000,
 )
 
@@ -6232,4 +6237,204 @@ withBackground.instance(
       }).pipe(Effect.ensuring(unlock))
     }),
   120_000,
+)
+
+// Zero data retention for this computer (ZdrState), set as the owner sets it, and off again after the case. The fake
+// model server is on this computer, a route zero data retention allows without an agreement; `acme` is a provider on
+// the internet that nothing attests.
+const zdrConfig = (url: string) => ({
+  ...providerCfg(url),
+  provider: {
+    ...providerCfg(url).provider,
+    acme: {
+      name: "Acme",
+      id: "acme",
+      env: [],
+      npm: "@ai-sdk/openai-compatible",
+      models: {
+        coder: {
+          id: "coder",
+          name: "Coder",
+          attachment: false,
+          reasoning: false,
+          temperature: false,
+          tool_call: true,
+          release_date: "2025-01-01",
+          limit: { context: 100_000, output: 10_000 },
+          cost: { input: 1, output: 2 },
+          options: {},
+        },
+      },
+      options: { apiKey: "test-key", baseURL: "https://models.invalid/v1" },
+    },
+  },
+})
+const acme = { providerID: ProviderV2.ID.make("acme"), modelID: ModelV2.ID.make("coder") }
+const zdrOn = Effect.acquireRelease(
+  Effect.sync(() => setZdr({ enabled: true })),
+  () => Effect.sync(() => setZdr()),
+)
+const zdrRefusal = (exit: Exit.Exit<unknown, unknown>) => {
+  const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+  return error instanceof ZdrState.Refused ? error : undefined
+}
+
+it.instance(
+  "zero data retention refuses a prompt to a model it does not allow before anything is saved, and marks a session it lets through",
+  () =>
+    Effect.gen(function* () {
+      yield* useServerConfig(zdrConfig)
+      yield* zdrOn
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Held" })
+      const parts = [{ type: "text" as const, text: "hello" }]
+
+      const refused = zdrRefusal(
+        yield* prompt.prompt({ sessionID: chat.id, model: acme, noReply: true, parts }).pipe(Effect.exit),
+      )
+      // Worded with the provider's name as configured ("Acme"), not its ID.
+      expect(refused?.message).toBe(ZdrCopy.message(refused!.code, { provider: "Acme" }))
+      // A subtask part runs a subagent on the model it names, so that model is decided too.
+      expect(
+        zdrRefusal(
+          yield* prompt
+            .prompt({
+              sessionID: chat.id,
+              model: ref,
+              noReply: true,
+              parts: [{ type: "subtask", agent: "general", prompt: "Inspect.", description: "inspect", model: acme }],
+            })
+            .pipe(Effect.exit),
+        ),
+      ).toBeDefined()
+      expect(yield* sessions.messages({ sessionID: chat.id })).toEqual([])
+      expect(ZdrState.sticky((yield* sessions.get(chat.id)).metadata)).toBe(false)
+
+      yield* prompt.prompt({ sessionID: chat.id, model: ref, noReply: true, parts })
+      expect(yield* sessions.messages({ sessionID: chat.id })).toHaveLength(1)
+      const mark = (yield* sessions.get(chat.id)).metadata?.[ZdrState.METADATA]
+      expect(mark).toEqual({ since: expect.any(Number) })
+      // Its children and forks carry the mark, and no later update of the session drops it.
+      expect((yield* sessions.create({ parentID: chat.id, title: "Child" })).metadata).toEqual({
+        [ZdrState.METADATA]: mark,
+      })
+      expect((yield* sessions.fork({ sessionID: chat.id })).metadata).toEqual({ [ZdrState.METADATA]: mark })
+      yield* sessions.setMetadata({ sessionID: chat.id, metadata: { fixture: "keep" } })
+      expect((yield* sessions.get(chat.id)).metadata).toEqual({ fixture: "keep", [ZdrState.METADATA]: mark })
+    }),
+  { trusted: true },
+)
+
+it.instance(
+  "zero data retention: a title runs on the conversation's model when the small model and the title agent's are kept off",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...zdrConfig(url),
+        small_model: "acme/coder",
+        agent: { title: { model: "acme/coder" } },
+      }))
+      yield* zdrOn
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ permission: [{ permission: "*", pattern: "*", action: "allow" }] })
+      yield* llm.text("done")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Fix the login redirect" }],
+      })
+      yield* prompt.awaitTitles()
+      // Both went to the model server on this computer, the conversation's own, and the title is the model's.
+      const bodies = (yield* llm.hits).map((hit) => JSON.stringify(hit.body))
+      expect(bodies).toHaveLength(2)
+      expect(bodies[1]).toContain("Generate a title")
+      expect((yield* sessions.get(chat.id)).title).toBe("E2E Title")
+    }),
+  { trusted: true },
+)
+
+it.instance(
+  "a session that sent under zero data retention stays held once it is turned off",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(zdrConfig)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const provider = yield* ProviderSvc.Service
+      const parts = [{ type: "text" as const, text: "hello" }]
+      yield* zdrOn
+      const chat = yield* sessions.create({ title: "Held" })
+      yield* prompt.prompt({ sessionID: chat.id, model: ref, noReply: true, parts })
+      const fork = yield* sessions.fork({ sessionID: chat.id })
+      setZdr({ enabled: false })
+      expect(ReviewRoutes.held()).toBe(false)
+      expect(ReviewRoutes.held(chat.id)).toBe(true)
+
+      // Another session is not held: its prompt to a model zero data retention refuses is saved.
+      const other = yield* sessions.create({ title: "Mine" })
+      yield* prompt.prompt({ sessionID: other.id, model: acme, noReply: true, parts })
+      expect(ReviewRoutes.held(other.id)).toBe(false)
+      // The held session's is refused before it is saved.
+      expect(
+        zdrRefusal(yield* prompt.prompt({ sessionID: chat.id, model: acme, noReply: true, parts }).pipe(Effect.exit)),
+      ).toBeDefined()
+      expect(yield* sessions.messages({ sessionID: chat.id })).toHaveLength(1)
+
+      // A fork carries the mark, and its run holds it again, as after a restart: the transport decides each call of it,
+      // and sends it to the server on this computer.
+      expect(ReviewRoutes.held(fork.id)).toBe(false)
+      yield* llm.text("ok")
+      const answer = yield* prompt.loop({ sessionID: fork.id })
+      expect(answer.info.role === "assistant" && answer.info.error).toBeFalsy()
+      expect(yield* llm.calls).toBe(1)
+      expect(ReviewRoutes.held(fork.id)).toBe(true)
+      const coder = yield* provider.getModel(acme.providerID, acme.modelID)
+      const hold = (id: string) =>
+        ReviewRoutes.hold({
+          session: () => ({ id }),
+          model: coder,
+          options: {},
+          destinations: () => ["https://models.invalid/v1/chat/completions"],
+        })
+      expect(hold(fork.id)).toMatchObject({ site: "global", refusal: expect.any(String) })
+      expect(hold(other.id)).toBeUndefined()
+    }),
+  { trusted: true },
+)
+
+it.instance(
+  "a child made before its parent sent under zero data retention is held when it runs again",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(zdrConfig)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const parts = [{ type: "text" as const, text: "hello" }]
+      const parent = yield* sessions.create({ title: "Parent" })
+      const child = yield* sessions.create({ parentID: parent.id, title: "Child" })
+      yield* prompt.prompt({ sessionID: child.id, model: ref, noReply: true, parts })
+      yield* zdrOn
+      yield* prompt.prompt({ sessionID: parent.id, model: ref, noReply: true, parts })
+      setZdr({ enabled: false })
+      expect(ReviewRoutes.held(parent.id)).toBe(true)
+      expect(ZdrState.sticky((yield* sessions.get(child.id)).metadata)).toBe(false)
+
+      // The parent's task tool resumes the child with what the parent holds: a model zero data retention refuses is
+      // refused before anything is saved.
+      expect(
+        zdrRefusal(yield* prompt.prompt({ sessionID: child.id, model: acme, noReply: true, parts }).pipe(Effect.exit)),
+      ).toBeDefined()
+      expect(yield* sessions.messages({ sessionID: child.id })).toHaveLength(1)
+
+      // Its run is held and marks it, so the transport decides each of its calls.
+      yield* llm.text("ok")
+      const answer = yield* prompt.loop({ sessionID: child.id })
+      expect(answer.info.role === "assistant" && answer.info.error).toBeFalsy()
+      expect(ReviewRoutes.held(child.id)).toBe(true)
+      expect(ZdrState.sticky((yield* sessions.get(child.id)).metadata)).toBe(true)
+    }),
+  { trusted: true },
 )
