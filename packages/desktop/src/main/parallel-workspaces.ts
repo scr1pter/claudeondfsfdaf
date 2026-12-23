@@ -1,11 +1,12 @@
 import { Billing } from "@vectordevai/schema/billing"
-import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises"
 import { availableParallelism } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import { app } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { TaskMailbox } from "@vectordevai/core/task-mailbox"
 import { taskBoardChanged } from "./task-board-events"
 import { backupBeforeOverwrite } from "./workspace-checkpoint"
@@ -27,6 +28,7 @@ import {
 import { getStore } from "./store"
 import { engineFailure } from "./engine-failure"
 import { createStoreCache } from "./store-cache"
+import { commitStaged, execGit, stageAll } from "./git"
 import { createPullRequest } from "./github"
 import { checkPost } from "./posting-check"
 import {
@@ -885,29 +887,23 @@ export async function rememberValidation(
 // through — after `git apply` had already written to main. Disabling it once at
 // the single chokepoint covers status, ls-files and diff --name-only together.
 const GIT_PATH_CONFIG = ["-c", "core.quotePath=false"]
+const GIT_MAX_OUTPUT = 96 * 1024 * 1024
 
+/** Rejects with GitGuard.Refused, `allowFailure` or not, where Vector may not start git: ./git. */
 export function runGit(
   args: string[],
   cwd: string,
   options: { allowFailure?: boolean; input?: string; env?: NodeJS.ProcessEnv } = {},
 ) {
-  const allowFailure = options.allowFailure ?? false
   return withTimeout(
-    new Promise<CommandResult>((resolve, reject) => {
-      const child = execFile(
-        "git",
-        [...GIT_PATH_CONFIG, ...args],
-        { cwd, env: untrustedChildEnvironment(process.env, options.env), maxBuffer: 96 * 1024 * 1024 },
-        (error, stdout, stderr) => {
-          const result = { stdout: String(stdout), stderr: String(stderr), failed: Boolean(error) }
-          if (error && !allowFailure) return reject(error)
-          resolve(result)
-        },
-      )
-      if (options.input !== undefined) {
-        child.stdin?.write(options.input)
-        child.stdin?.end()
-      }
+    execGit([...GIT_PATH_CONFIG, ...args], {
+      cwd,
+      env: untrustedChildEnvironment(process.env, options.env),
+      maxBuffer: GIT_MAX_OUTPUT,
+      input: options.input,
+    }).then((result): CommandResult => {
+      if (result.error && !options.allowFailure) throw result.error
+      return result
     }),
     `Git command timed out: git ${args.join(" ")}`,
   )
@@ -927,11 +923,11 @@ async function gitIsClean(sourcePath: string) {
 // Only inject a throwaway identity when the repo has none, so a commit never
 // overrides the user's own git config. Mirrors github.ts buildCommitArgs; kept
 // local so parallel merges do not depend on the GitHub module's internals.
-async function buildCommitArgs(projectPath: string, message: string): Promise<string[]> {
+async function buildCommitArgs(projectPath: string, commit: string[]): Promise<string[]> {
   const email = await runGit(["config", "user.email"], projectPath, { allowFailure: true })
   const hasEmail = !email.failed && email.stdout.trim().length > 0
   const identity = hasEmail ? [] : ["-c", "user.name=Vector", "-c", "user.email=noreply@vectordev.ai"]
-  return [...identity, "commit", "-m", message]
+  return [...identity, ...commit]
 }
 
 function extension(file: string) {
@@ -3026,6 +3022,8 @@ async function fileContentsEqual(a: string, b: string) {
 // After a completed merge or discard nothing runs in the isolated checkout
 // again, so remove the worktree, its branch, and the per-run directory. The
 // record keeps the diff text and logs as durable history.
+// Where Vector may not start git in the repository (./git), everything stays as it is, and the reason goes to the
+// workspace's log and back to the caller.
 async function cleanupIsolation(record: ParallelWorkspaceRecord) {
   // A shared tree belongs to the team, not to one member. Removing it here
   // would delete a checkout teammates are still working in, and for a
@@ -3033,9 +3031,17 @@ async function cleanupIsolation(record: ParallelWorkspaceRecord) {
   // own repository. Neither is ever safe to remove on one agent finishing.
   if (record.teamId || record.isolatedPath === record.sourcePath) return
   if (record.isolation === "git-worktree") {
-    await runGit(["worktree", "remove", "--force", record.isolatedPath], record.sourcePath, {
+    const refused = await runGit(["worktree", "remove", "--force", record.isolatedPath], record.sourcePath, {
       allowFailure: true,
-    }).catch(() => undefined)
+    }).then(
+      () => undefined,
+      (error: unknown) => (error instanceof GitGuard.Refused ? error.message : undefined),
+    )
+    if (refused) {
+      const left = `Vector left the isolated copy in ${record.isolatedPath}. ${refused}`
+      logTo(record.id)(left)
+      return left
+    }
     if (record.gitBranch) {
       await runGit(["branch", "-D", record.gitBranch], record.sourcePath, { allowFailure: true }).catch(() => undefined)
     }
@@ -3380,8 +3386,18 @@ export async function mergeParallelWorkspace(id: string, force = false, commit?:
           (await checkPost({ cwd: record.sourcePath, parts: [commit.message.trim()], typed: true })) ?? []
         if (!message) commitError = "Changes were merged, but nothing was committed."
         if (message) {
-          await runGit(["add", "-A"], record.sourcePath)
-          await runGit(await buildCommitArgs(record.sourcePath, message), record.sourcePath)
+          const added = await withTimeout(
+            stageAll({ cwd: record.sourcePath, maxBuffer: GIT_MAX_OUTPUT }),
+            "Git command timed out: git add -A",
+          )
+          if (added.error) throw added.error
+          // With Vector Local on git is not asked to find out that nothing is staged (commitStaged).
+          if (
+            Egress.policy().enabled &&
+            !(await runGit(["diff", "--cached", "--quiet"], record.sourcePath, { allowFailure: true })).failed
+          )
+            throw new Error("nothing to commit")
+          await runGit(await buildCommitArgs(record.sourcePath, commitStaged(message)), record.sourcePath)
           const sha = (
             await runGit(["rev-parse", "--short", "HEAD"], record.sourcePath, { allowFailure: true })
           ).stdout.trim()
@@ -3723,7 +3739,8 @@ export async function removeParallelWorkspaceRecord(id: string) {
   ) {
     throw new Error("This workspace still has unreviewed changes. Merge or discard it first.")
   }
-  await cleanupIsolation(record)
+  const left = await cleanupIsolation(record)
+  if (left) throw new Error(left)
   const next = readRecords().filter((item) => item.id !== id)
   writeRecords(next)
   if (record.backgroundTaskId) {
