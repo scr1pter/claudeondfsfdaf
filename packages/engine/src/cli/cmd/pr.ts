@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import { PublicSession } from "@vectordevai/schema/public-session"
 import { PublicSessionShare } from "@vectordevai/core/public-session-share"
 import { Location } from "@vectordevai/core/location"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { select, isCancel } from "@clack/prompts"
 import { UI } from "../ui"
@@ -41,6 +42,12 @@ export const PrCommand = effectCmd({
 
     if (!args["import-session"] && args["session-url"])
       return yield* fail("--session-url cannot be used with --no-import-session")
+
+    // gh connects to GitHub and starts git by itself, past what decides both for Vector (Git.refusal and GitGuard).
+    if (Egress.policy().enabled)
+      return yield* fail(
+        `Vector did not check out PR #${args.number}. While Vector Local is on, it does not start the GitHub CLI, which connects to GitHub and runs a Git that Vector does not check. Run gh pr checkout ${args.number} in your own terminal, then start vector, or turn Vector Local off.`,
+      )
 
     const imported: { sessionID?: string } = {}
     const git = yield* Git.Service
