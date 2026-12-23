@@ -106,7 +106,7 @@ The dev server's address works too. Add `--list` to compare only (15 seconds), `
 | `NOT JUDGED` | The tool cannot tell, and says why. **Try these by hand** and write the answer in your status file |
 | `works` (with `--all`) | Something changed, and it says what. It does not know whether that was the right thing: read the lines |
 
-The exit code is 0 when all is well, 1 when something is missing, extra, different or dead, 3 when only `NOT JUDGED` lines are left, 2 when it could not run.
+The exit code is 0 when all is well, 1 when something is missing, extra, different or dead, 3 when only `NOT JUDGED` lines are left, 2 when it could not run or found nothing to check.
 
 **A difference you want** goes in the board's states file, with its reason. It is then printed as wanted and no longer fails:
 
@@ -117,7 +117,7 @@ export const controls: WantedControl[] = [
 ]
 ```
 
-**It cannot judge:** whether a control does the *right* thing; embedded pages; double clicks, right clicks, dragging things onto each other and shortcuts; what shows only after resting the pointer for a while; what the fakes do not answer. What a control opens is followed one menu deep (`--depth 2` for more).
+**It cannot judge:** whether a control does the *right* thing; embedded pages; double clicks, right clicks, dragging things onto each other and shortcuts; controls hidden in closed shadow roots; a control that only listens for keys and has no role; what the fakes do not answer. What a control opens is followed one menu deep (`--depth 2` for more). Of many equal menus (one per row) it uses two at the most and says so in a `note`. What shows only under the pointer is used, not compared: a drawing cannot show it.
 
 ## Finish
 

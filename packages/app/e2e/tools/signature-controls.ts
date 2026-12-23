@@ -16,7 +16,7 @@
 //   --pages    two html files instead of a board and the app: --pages board.html app.html (the test pages)
 //
 // Exit code: 0 all good; 1 something is missing, extra, different or dead; 3 nothing is wrong, but the tool could not
-// judge everything (it says what and why); 2 it could not run.
+// judge everything (it says what and why); 2 it could not run, or there was nothing to check.
 //
 // Wanted differences go in the board's states file as a named export, each with a reason (see `WantedControl`):
 //   export const controls: WantedControl[] = [{ problem: "extra", role: "button", name: "Panels", reason: "..." }]
@@ -31,7 +31,9 @@
 // a tooltip, focus landing on the control itself, the console, a log or telemetry request, and closing the menu the
 // control sits in. A change that could come from the page around the control (an area that is clickable too, focus
 // handling, a click anywhere) is checked against a decoy: a copy of the control without its handlers is put in its
-// place in another fresh state and used the same way. What the decoy does too is not the control's doing.
+// place in another fresh state and used the same way. What the decoy does too is not the control's doing. Nor is what
+// the page does by itself (watched for three seconds), what it does at a click on nothing, and what the pointer or the
+// focus brings up by resting on the control for a second before it is used.
 
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "@playwright/test"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -71,7 +73,7 @@ export type Control = Key & {
 }
 
 /** What brings a control up before it can be used. */
-export type Step = { do: "click"; key: Key } | { do: "hover"; key: Key } | { do: "scroll"; path: string; top: number } | { do: "rest"; path: string; key: Key } | { do: "escape"; key: Key }
+export type Step = { do: "click"; key: Key; /** Not needed when this one is there already. */ unless?: Key } | { do: "hover"; key: Key } | { do: "scroll"; path: string; top: number } | { do: "rest"; path: string; key: Key } | { do: "escape"; key: Key }
 
 export type Listed = Control & { steps: Step[] }
 
@@ -935,6 +937,10 @@ export function pageProbe() {
       return probe.at(index)
     },
     at: (index) => {
+      const item = items[index]!
+      // Drawn again since it was listed (a choice was made on the way to it): the same one at the same place counts.
+      const again = item.element.isConnected ? undefined : all().find((other) => pathOf(other) === item.control.path && roleOf(other) === item.control.role && nameOf(other) === item.control.name)
+      if (again) items[index] = { ...item, element: again, surface: again }
       const element = items[index]!.element
       const now = active()
       if (!now || now === document.body) return false
@@ -1411,6 +1417,7 @@ async function perform(page: Page, steps: Step[], how: How): Promise<string | un
       await closeOthers(page, step.key)
       continue
     }
+    if (step.do === "click" && step.unless && (await find(page, step.unless))) continue
     // Some openers take the name of the last choice ("Mode: Plan"): on the way, the same role at the same place will do.
     const found = (await find(page, step.key)) ?? (await page.evaluate((key) => window.__controls!.there(key), step.key))
     if (!found) return `${label(step.key)}, which leads to it, was not there`
@@ -1434,10 +1441,12 @@ const CHOOSES = new Set(["tab", "radio"])
 
 /** Brings the focus to a control the way a person does, with Tab and the arrow keys. */
 async function reach(page: Page, index: number, role: string): Promise<{ reached: boolean; chose?: Awaited<ReturnType<typeof record>> }> {
+  // The page itself put the focus there when it opened what it is in.
+  if (await at(page, index)) return { reached: true }
   const group = await page.evaluate((input) => window.__controls!.composite(input), index)
   const arrows = async () => {
     const turns = Math.min((group?.members ?? 0) + 2, 80)
-    for (const key of ["ArrowDown", "ArrowRight", "ArrowUp"]) {
+    for (const key of ["ArrowDown", "ArrowRight", "ArrowLeft", "ArrowUp"]) {
       for (let turn = 0; turn < turns; turn++) {
         if (await at(page, index)) return { reached: true }
         if (!CHOOSES.has(role)) {
@@ -1452,7 +1461,9 @@ async function reach(page: Page, index: number, role: string): Promise<{ reached
     }
     return { reached: false }
   }
-  if (group?.focused) {
+  // A search field above a list is no member of it: arrow keys would only wander through the list, and may redraw it.
+  // For a member the arrows go first: leaving a small pop-up with Tab may close it.
+  if (group && !FIELDS.has(role) && !["button", "link"].includes(role) && (group.focused || (await page.evaluate((input) => window.__controls!.enter(input), index)))) {
     const result = await arrows()
     if (result.reached) return result
   }
@@ -1568,6 +1579,8 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       await page.evaluate((input) => window.__controls!.decoy(input), index)
       await page.evaluate((input) => window.__controls!.focus(input), index)
     }
+    // An item can be lit while the focus sits on the menu itself, where no key does anything: the item gets the focus.
+    await page.evaluate((input) => document.activeElement?.getAttribute("role") === "menu" && window.__controls!.focus(input), index)
     await rest(async () => {})
     done(await record(page, index, () => (typed ? type() : page.keyboard.press(input.key ?? "Enter")), patience, input.known))
   })
@@ -1642,7 +1655,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
     const pairing = pairControls(from, to)
     for (const control of pairing.missing) problems.push({ problem: "missing", control, why: `on the board, not in the app${where}` })
     // A drawing cannot show what comes with the pointer, so an extra one of those says nothing about the design.
-    const pointed = (control: Control) => "steps" in control && (control as Listed).steps.some((step) => step.do === "rest")
+    const pointed = (control: Control) => "steps" in control && (control as Listed).steps.some((step) => step.do === "rest" || step.do === "hover")
     const only = pairing.extra.filter(pointed)
     if (only.length) notes.push(`${only.length} controls show only under the pointer and are not on the board${where}: used, not compared. ${only.slice(0, 12).map(label).join(", ")}${only.length > 12 ? ", ..." : ""}`)
     for (const control of pairing.extra.filter((item) => !item.vague && !pointed(item))) problems.push({ problem: "extra", control, why: `in the app, not on the board${where}` })
@@ -1863,7 +1876,7 @@ async function settle(stage: Stage, control: Listed, how: How, known: Known, sur
   // The one already chosen does nothing until another is chosen.
   const others = "blocked" in run.outcome ? [] : run.outcome.siblings
   for (const other of others) {
-    const away: Step[] = [...steps, { do: "click", key: other }, ...(control.steps.some((step) => step.do === "click") ? control.steps : [])]
+    const away: Step[] = [...steps, { do: "click", key: other }, ...(control.steps.some((step) => step.do === "click") ? control.steps.map((step) => (step.do === "click" ? { ...step, unless: control } : step)) : [])]
     const again = await attempt(away, keys[0])
     if ("blocked" in again.outcome) continue
     if (again.verdict.verdict === "works") return finish(again, away)

@@ -94,6 +94,17 @@ describe("judging a use", () => {
     expect(verdict([effect("dom", "Saved", { place: "note" })], { known })).toBe("works")
   })
 
+  test("what the page does at any click is known by exactly that, not by its place", () => {
+    const known = { noise: [], closing: [], anywhere: [effect("request", "sends POST /ping", { place: "net" })] }
+    expect(verdict([effect("request", "sends POST /ping", { place: "net" })], { known })).toBe("dead")
+    expect(verdict([effect("request", "sends POST /save", { place: "net" })], { known })).toBe("works")
+  })
+
+  test("a changed box around it or a changed icon is not judged", () => {
+    expect(verdict([effect("near")])).toBe("unsure")
+    expect(verdict([effect("near"), effect("self-expanded")])).toBe("unsure")
+  })
+
   test("a menu item that only closes its menu is dead, a close button is not", () => {
     const closed = [effect("layer-closed"), effect("focus")]
     const known = { noise: [], closing: closed }

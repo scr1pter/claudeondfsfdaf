@@ -71,11 +71,12 @@ const cases: Record<string, Record<string, string>> = {
   },
 }
 
-const traps: Record<string, string[][]> = {
-  "a page that pings at every click, a clock in the control, a card that comes with the pointer": [["Pinged dead"], ["Stop"], ["Hover card dead"], ["Hint goes dead"], ["Hover box dead"]],
-  "a refusal, an empty address, nothing behind an arrow, a request the page repeats": [["Refused dead"], ["Hash only dead"], ["Expands nothing dead"], ["Polls again dead"], ["Reloads dead"], ["Empty dead"]],
+const traps: Record<string, string[]> = {
+  "a page that pings at every click, a clock in the control": ["Pinged dead", "Stop"],
+  "a card, a hint and a box that come with the pointer": ["Hover card dead", "Hint goes dead", "Hover box dead"],
+  "a refusal, an empty address, nothing behind an arrow": ["Refused dead", "Hash only dead", "Expands nothing dead"],
+  "a request the page repeats, the same page again, nothing inside": ["Polls again dead", "Reloads dead", "Empty dead"],
 }
-
 for (const [title, expected] of Object.entries(cases))
   test(title, async ({ browser }) => {
     const names = Object.keys(expected).map((key) => key.slice(0, key.lastIndexOf(",")))
@@ -85,7 +86,7 @@ for (const [title, expected] of Object.entries(cases))
 
 for (const [title, names] of Object.entries(traps))
   test(title, async ({ browser }) => {
-    const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names: names.flat() })
+    const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names })
     expect(report.results).toHaveLength(names.length * 2)
     expect(report.results.filter((item) => item.verdict === "works").map((item) => `${item.control.name}, ${item.how}: ${item.why}`)).toEqual([])
   })
