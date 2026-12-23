@@ -444,10 +444,10 @@ struct Dispatcher::State : std::enable_shared_from_this<Dispatcher::State> {
   static constexpr std::wstring_view spent_message = L"An earlier action has an unknown result. Computer use must start again before it can act.";
   static constexpr std::wstring_view maybe_done = L" Part of it may have happened: look at the screen before trying again.";
   // `known` is the reason that the operation itself gave, when its answer arrived too late to be used.
-  void cancel_active(std::wstring_view code, std::wstring_view text, std::wstring_view known = {}) {
+  void cancel_active(std::wstring_view code, std::wstring_view because, std::wstring_view known = {}) {
     if (!active) return;
     const bool acted = active->acted->load(); const std::wstring reason(known.empty() && acted ? std::wstring_view(L"outcome_unknown") : known);
-    const auto message = std::wstring(text) + std::wstring(acted ? maybe_done : std::wstring_view{});
+    const auto message = std::wstring(because) + std::wstring(acted ? maybe_done : std::wstring_view{});
     const auto request = active->request; const bool deferred = active->registration.mutating && (options.prepare_release_all || options.release_all_async);
     if (active->timer) active->timer(); active.reset();
     pending_bytes -= std::min(pending_bytes, request.encoded_bytes);

@@ -471,7 +471,7 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
   void event(const std::shared_ptr<Flight>& flight,const WindowsPointOwner& point,InputPostedEvent event) {
     event.tag=backend.tag; commit(flight,point,[&] { journal.post(flight->lease,[&] {
       const bool scroll=event.kind==InputEventKind::scroll; const bool before=scroll?flight->context.acted->exchange(true):flight->context.acted->load();
-      InputPostResult outcome;
+      InputPostResult outcome=InputPostResult::uncertain;
       try { outcome=backend.post(event,flight->context.is_current); } catch (const InputPrePostRefusal&) { flight->context.acted->store(before); throw; }
       if (scroll && outcome==InputPostResult::not_posted) flight->context.acted->store(before); return outcome;
     }); });
