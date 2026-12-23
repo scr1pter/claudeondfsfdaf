@@ -465,6 +465,20 @@ test("add agreement: a server on your network is named by its host, with nothing
   expect(engine.sent[0]!.body).toMatchObject({ attestations: [{ id: SERVER_HOST, operator: "Our own team" }] })
 })
 
+test("an agreement refused because something changed reads the page again", async ({ page }) => {
+  const engine = await open(page, { state: "on" })
+  await row(page, "openai").getByRole("button", { name: "Add agreement" }).click()
+  engine.reply = () => {
+    engine.status = { ...engine.status, enabled: false }
+    return { status: 409, body: { name: "ZdrConfirmError", data: { message: "Changed.", changes: [HELD_CHANGE] } } }
+  }
+  await dialog(page).getByRole("button", { name: "I've checked this — add" }).click()
+  await expect(dialog(page).getByRole("alert")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(main(page)).not.toBeChecked()
+})
+
 test("remove takes the agreement away at once, and the focus stays on its row", async ({ page }) => {
   const engine = await open(page, { state: "attested" })
   await expect(row(page, "openai")).toContainText("Your agreement, added 2026-12-01.")

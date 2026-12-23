@@ -68,11 +68,11 @@ function Zdr() {
   const supported = () => serverSync().capabilities().zeroDataRetention
   const current = () => (supported() ? reader.status() : undefined)
   const pending = () => sending().some((client) => client === reader.client())
-  const mounted = { now: true, sent: false }
-  const setPending = (client: VectorClient, on: boolean) => {
-    if (on) mounted.sent = true
+  const mounted = { now: true }
+  // The servers this page's own switches are waiting for: `send` shows those answers itself.
+  const own = new Set<VectorClient>()
+  const setPending = (client: VectorClient, on: boolean) =>
     setSending((list) => (on ? [...list, client] : list.filter((other) => other !== client)))
-  }
   const error = () => (problem()?.client === reader.client() ? (problem()?.text ?? "") : "")
   const [column, setColumn] = createSignal<HTMLElement>()
   const name = (id: string) => brandProviderName(id, serverSync().data.provider.all.get(id)?.name)
@@ -88,12 +88,10 @@ function Zdr() {
     ctx.overlays.close("zdr-agreement")
   }
   createEffect(on([reader.client, supported], closeDialogs, { defer: true }))
-  // A change sent before this page was left and opened again: read what it did. This page shows the answer to its own.
+  // Any other change that ends (one sent before this page was left and opened again, or an agreement): read what it did.
   createEffect(
-    on(pending, (now, before) => {
-      if (!before || now) return
-      if (!mounted.sent) reader.refresh()
-      mounted.sent = false
+    on([pending, reader.client], ([now, client], before) => {
+      if (before?.[0] && before[1] === client && !now && !(client && own.has(client))) reader.refresh()
     }),
   )
   onCleanup(() => {
@@ -110,10 +108,12 @@ function Zdr() {
   ) => {
     const client = reader.client()
     if (!client || !supported() || pending()) return
+    own.add(client)
     setPending(client, true)
     setProblem(undefined)
     const outcome = await zdrChange(() => run(client))
     setPending(client, false)
+    own.delete(client)
     if (!("status" in outcome)) setProblem({ client, text: "error" in outcome ? outcome.error : changed })
     if (!mounted.now || reader.client() !== client) return
     if ("status" in outcome) reader.set(outcome.status)

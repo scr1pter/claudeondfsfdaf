@@ -206,7 +206,7 @@ async function routes(page: Page, engine: ZdrEngine) {
       if (engine.read === "never") return
       if (engine.read === "guest") return answer(route, { status: 403, body: { error: "Forbidden" } })
       if (engine.read === "failure") return answer(route, { status: 500, body: { message: "Broken" } })
-      return answer(route, { status: 200, body: engine.status })
+      return answer(route, { status: 200, body: decide(engine.status) })
     }
     const sent = { method, path: new URL(request.url()).pathname, body: request.postDataJSON() as unknown }
     engine.sent.push(sent)

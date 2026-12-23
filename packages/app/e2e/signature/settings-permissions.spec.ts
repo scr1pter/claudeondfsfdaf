@@ -77,7 +77,7 @@ async function agentWorkspace(page: Page, start: "answer" | "hold" | "fail", par
         id: "workspace-one",
         name: "Fix the search types",
         taskPrompt: "Fix the search types",
-        runtime: "claude-code",
+        runtime: "vector",
         provider: "External agent",
         model: "Runtime default",
         sourcePath: repository,
