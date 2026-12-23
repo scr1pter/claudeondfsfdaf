@@ -47,7 +47,7 @@ import type {
   BrowserAgentTab,
   BrowserAutomationRun,
 } from "../preload/types"
-import { redactText } from "./security-redaction"
+import { redactPageLog, redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
 
@@ -106,6 +106,8 @@ export type BrowserContext = {
   /** Commands on their way to this page, queued or running; a page with any is never retired to make room. */
   busy: number
   lastBounds?: BrowserAgentBounds
+  /** The device Inspect shows the page as: how far it is scaled down, and how round its frame is, in window DIPs. */
+  device?: { zoom: number; radius: number }
   actionTimeline: BrowserAgentActionLog[]
   lastUsedAt: number
   allowedExternalOrigins: Set<string>
@@ -145,6 +147,14 @@ const requestFacts = new WeakMap<BrowserAgentRequest, { order: number; started: 
 // When each unfinished request started, by webRequest id. A tab's own list forgets the old page's at a navigation.
 const requestStarts = new Map<number, { order: number; started: number; private?: boolean }>()
 const requestCount = { value: 0 }
+// What Inspect was shown of a text, by the text.
+const maskedTexts = new Map<string, string>()
+const MASKED_MAX = 1_000
+
+// Hosts whose pages a device frame scaled: Electron keeps a page's zoom by its host, for every tab on it and after a
+// restart, so it is put back when the frame goes.
+const scaledHosts = new Set<string>()
+const framedViews = new WeakSet<WebContentsView>()
 
 const PARTITION = "persist:vector-browser"
 // The park window's own page loads nothing, in a partition of its own that keeps nothing on disk.
@@ -772,9 +782,39 @@ function place(context: BrowserContext) {
       tab.window = target
     }
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
+    frameDevice(context, tab, shown ? context.device : undefined)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
   })
   releasePark()
+}
+
+/**
+ * Shows a page as the device Inspect chose: the view has the frame's size, and the page's zoom makes that the device's
+ * width in the page's own pixels, so its media queries answer as on that device.
+ */
+function frameDevice(context: BrowserContext, tab: BrowserTab, device: BrowserContext["device"]) {
+  const contents = tab.view.webContents
+  const host = pageHost(contents)
+  if (device) {
+    if (Math.abs(contents.getZoomFactor() - device.zoom) > 0.001) contents.setZoomFactor(device.zoom)
+    if (device.zoom === 1) scaledHosts.delete(host)
+    else scaledHosts.add(host)
+    tab.view.setBorderRadius(device.radius)
+    framedViews.add(tab.view)
+    return
+  }
+  if (framedViews.delete(tab.view)) tab.view.setBorderRadius(0)
+  if (!scaledHosts.has(host)) return
+  // The page in front may be on the same host, in its frame.
+  const front = context.device && context.hostWindow ? activeTab(context) : undefined
+  if (front && front !== tab && pageHost(front.view.webContents) === host) return
+  contents.setZoomFactor(1)
+  scaledHosts.delete(host)
+}
+
+function pageHost(contents: WebContents) {
+  const url = contents.isDestroyed() ? "" : contents.getURL()
+  return URL.canParse(url) ? new URL(url).hostname : ""
 }
 
 function viewport(context: BrowserContext) {
@@ -983,6 +1023,7 @@ function detachView(event: IpcMainInvokeEvent | undefined) {
 function letGo(context: BrowserContext) {
   context.hostWindow = undefined
   context.covered = false
+  context.device = undefined
   place(context)
 }
 
@@ -1623,7 +1664,8 @@ export function clearLogs() {
 /**
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
- * use, so an open drawer never keeps an idle browser alive. redactText masked the entries when they were logged.
+ * use, so an open drawer never keeps an idle browser alive. redactText masked the entries when they were logged, and
+ * redactPageLog masks here what it leaves of a cookie, a credentials header or a password.
  */
 export function readBrowserAgentLogs(contextId: string, tabId?: string): BrowserAgentLogs {
   const id = contextId.trim()
@@ -1633,12 +1675,12 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
   return {
     contextId: id,
     tabId: tab.id,
-    url: cutLogText(redactText(tab.view.webContents.getURL())),
+    url: inspectText(tab.view.webContents.getURL()),
     console: tab.consoleLogs.map((entry) => ({
       id: logId(entry),
       level: entry.level,
-      message: cutLogText(entry.message),
-      ...(entry.location === undefined ? {} : { location: cutLogText(entry.location) }),
+      message: inspectText(entry.message),
+      ...(entry.location === undefined ? {} : { location: inspectText(entry.location) }),
     })),
     // The log holds requests as they ended: a page's document can end after the files it loads, and the old page's
     // requests are cancelled after the new page's document started.
@@ -1651,11 +1693,11 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
       .map(({ request, facts }) => ({
         ...request,
         id: logId(request),
-        method: cutLogText(redactText(request.method)),
-        url: cutLogText(request.url),
+        method: inspectText(request.method),
+        url: inspectText(request.url),
         at: new Date(facts.started).toISOString(),
         durationMs: facts.ended - facts.started,
-        ...(request.error === undefined ? {} : { error: cutLogText(request.error) }),
+        ...(request.error === undefined ? {} : { error: inspectText(request.error) }),
         ...(facts.bytes === undefined ? {} : { bytes: facts.bytes }),
       })),
   }
@@ -1667,6 +1709,16 @@ function logId(entry: object) {
   const id = `log_${++logIdCount.value}`
   logIds.set(entry, id)
   return id
+}
+
+// Read again every second while Inspect is open, so each text is masked once.
+function inspectText(text: string) {
+  const known = maskedTexts.get(text)
+  if (known !== undefined) return known
+  if (maskedTexts.size >= MASKED_MAX) maskedTexts.clear()
+  const masked = cutLogText(redactPageLog(text))
+  maskedTexts.set(text, masked)
+  return masked
 }
 
 function cutLogText(text: string) {
@@ -1973,6 +2025,12 @@ async function runBrowserAgentInContext(
           const context = currentContext()
           if (input.bounds && context.hostWindow && !context.hostWindow.isDestroyed() && !elsewhere(context, event)) {
             context.lastBounds = scaledBounds(event.sender, input.bounds)
+            const app = event.sender.getZoomFactor()
+            context.device = input.device && {
+              // What Chromium allows a page.
+              zoom: Math.min(5, Math.max(0.25, input.device.zoom * app)),
+              radius: Math.round(input.device.radius * app),
+            }
             place(context)
           }
         }

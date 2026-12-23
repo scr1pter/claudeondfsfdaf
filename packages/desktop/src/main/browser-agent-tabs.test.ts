@@ -60,6 +60,7 @@ const preventable = <T extends object>(details: T) => {
 const ids = { contents: 0, request: 0 }
 // While set, a new tab's debugger cannot attach, as when developer tools hold it.
 const debuggers = { refuse: false }
+const zooms = new Map<string, number>()
 
 // The debugger a tab's file chooser interception drives: it records what it was sent and can deliver an event.
 class FakeDebugger extends Emitter {
@@ -160,8 +161,21 @@ class FakeContents extends Emitter {
   sendInputEvent(event: { type: string; keyCode?: string; modifiers?: string[] }) {
     this.inputs.push(event)
   }
+  /** As Electron keeps it: by the page's host, for every page on it. */
+  get zoom() {
+    return zooms.get(this.host()) ?? 1
+  }
+  set zoom(zoom: number) {
+    zooms.set(this.host(), zoom)
+  }
+  host() {
+    return URL.canParse(this.url) ? new URL(this.url).hostname : ""
+  }
   getZoomFactor() {
-    return 1
+    return this.zoom
+  }
+  setZoomFactor(zoom: number) {
+    this.zoom = zoom
   }
   async capturePage() {
     return { toDataURL: () => "data:image/png;base64,iVBORw0KGgo=" }
@@ -179,6 +193,7 @@ const views: FakeView[] = []
 class FakeView {
   readonly webContents: FakeContents
   bounds?: unknown
+  radius = 0
   visible = true
   constructor(readonly options: { webPreferences: Record<string, unknown> }) {
     this.webContents = new FakeContents()
@@ -187,6 +202,9 @@ class FakeView {
   setBackgroundColor() {}
   setBounds(bounds: unknown) {
     this.bounds = bounds
+  }
+  setBorderRadius(radius: number) {
+    this.radius = radius
   }
   setVisible(visible: boolean) {
     this.visible = visible
@@ -822,6 +840,45 @@ describe("the request log", () => {
   })
 })
 
+describe("the device Inspect shows the page as", () => {
+  const device = { zoom: 0.5, radius: 12 }
+  const show = async (contextId: string) => {
+    const { event } = panel()
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    return (input: Partial<BrowserAgentInput>) => run({ contextId, command: "setBounds", bounds: BOUNDS, ...input }, event)
+  }
+
+  test("the page is scaled and its corners are round only while it is in the frame", async () => {
+    await run({ contextId: "ses_device", command: "openUrl", url: "http://localhost:3000/" })
+    const view = latest()
+    const measure = await show("ses_device")
+    await measure({ device })
+    expect([view.webContents.zoom, view.radius]).toEqual([0.5, 12])
+    // Another page on the same host waits behind it, and does not take the scale away.
+    await run({ contextId: "ses_device", command: "openTab", url: "http://localhost:3000/two" })
+    await measure({ device })
+    expect([latest().webContents.zoom, latest().radius]).toEqual([0.5, 12])
+    expect(view.radius).toBe(0)
+    await measure({})
+    expect([latest().webContents.zoom, latest().radius]).toEqual([1, 0])
+    await run({ contextId: "ses_device", command: "closeBrowser" })
+  })
+
+  test("closing the panel puts the page back, and a zoom no frame set is left alone", async () => {
+    await run({ contextId: "ses_undevice", command: "openUrl", url: "http://localhost:3000/" })
+    const view = latest()
+    const measure = await show("ses_undevice")
+    view.webContents.zoom = 1.2
+    await measure({})
+    expect(view.webContents.zoom).toBe(1.2)
+    await measure({ device: { zoom: 0.01, radius: 6 } })
+    expect(view.webContents.zoom).toBe(0.25)
+    await run({ contextId: "ses_undevice", command: "detach" })
+    expect([view.webContents.zoom, view.radius]).toEqual([1, 0])
+    await run({ contextId: "ses_undevice", command: "closeBrowser" })
+  })
+})
+
 describe("the logs Inspect reads", () => {
   type Ended = { statusCode?: number; responseHeaders?: Record<string, string[]>; error?: string }
   const request = (page: { id: number }, url: string, type: string) => {
@@ -995,6 +1052,30 @@ describe("the logs Inspect reads", () => {
     expect(logs.requests[1]!.url).toHaveLength(2_000)
     expect(logs.requests[1]!.url.startsWith("data:image/png")).toBe(true)
     await run({ contextId: "ses_masked", command: "closeBrowser" })
+  })
+
+  test("no row carries a cookie, a credentials header or a password", async () => {
+    await run({ contextId: "ses_headers", command: "openUrl", url: "http://localhost:3000/#code=leaked0" })
+    const page = latest().webContents
+    ;[
+      "cookie: theme=dark; sid=leaked1",
+      "Authorization: token leaked2",
+      "password: my leaked3 phrase",
+      '{"set-cookie":"a=1; b=leaked4"}',
+    ].forEach((message) =>
+      page.emit("console-message", {
+        level: "info",
+        message,
+        sourceId: "http://localhost:3000/a.js?session=leaked5",
+        lineNumber: 1,
+      }),
+    )
+    request(page, "wss://me:leaked6@localhost:3000/live?jwt=leaked7", "webSocket")({ error: "password leaked8" })
+    const logs = agent.readBrowserAgentLogs("ses_headers")
+    expect(logs.console).toHaveLength(4)
+    expect(logs.requests).toHaveLength(1)
+    expect(JSON.stringify(logs)).not.toContain("leaked")
+    await run({ contextId: "ses_headers", command: "closeBrowser" })
   })
 
   test("reads the tab asked for, the active one by default, and opens no browser", async () => {

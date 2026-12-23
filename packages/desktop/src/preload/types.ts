@@ -664,6 +664,8 @@ export type BrowserAgentInput = {
   milliseconds?: number
   deltaY?: number
   bounds?: BrowserAgentBounds
+  /** setBounds: the page is shown as a device, scaled by `zoom`, in corners this round. */
+  device?: { zoom: number; radius: number }
   visible?: boolean
   /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string
