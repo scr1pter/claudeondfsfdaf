@@ -79,13 +79,7 @@ test("the share dialog shows what would be public and publishes only after the r
   await expect(dialog).toBeHidden()
 })
 
-// Repro: in a signed-out app, send a reply, open /share, tick "I have reviewed…", press "Publish public copy". The engine
-// answers 400 {"_tag":"PublicSessionError","code":"SIGN_IN_REQUIRED",…}. The dialog maps that code to its own guidance
-// (shareError in components/dialog-share-session.tsx), but the SDK's throwOnError wrapper (sdk/js/src/error-interceptor.ts)
-// turns the body into an Error whose `cause.body` holds the code, which shareError and shareCode never look at: the
-// dialog shows the engine's raw message instead, and the same lookup decides the TOO_LARGE notice for screenshots.
 test("signed out, publishing shows the dialog's own sign-in guidance", async ({ page, model }) => {
-  test.fail(true, "bug: the share dialog never reads the error code the SDK wraps in Error.cause.body")
   const project = await newProject("share-guidance")
   await model.text("The build script lives in scripts/build.sh.")
   await openProject(page, project)

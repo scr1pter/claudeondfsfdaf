@@ -291,6 +291,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector otworzył stronę logowania w przeglądarce. Po zatwierdzeniu przeglądarka przejdzie na stronę, która się nie wczyta, ponieważ silnik Vectora działa na innym komputerze. Skopiuj pełny adres tej strony z paska adresu i wklej go tutaj.",
   "mcp.signIn.field": "Adres strony, która się nie wczytała",
+  "mcp.signIn.noBrowser":
+    "Vector nie mógł otworzyć przeglądarki. Otwórz ten link na tym komputerze, aby się zalogować: {{url}}",
+  "mcp.signIn.open": "Otwórz stronę logowania",
   "mcp.signIn.openAgain": "Otwórz ponownie stronę logowania",
   "mcp.signIn.finish": "Dokończ logowanie",
   "mcp.signIn.problem.invalid": "To nie jest adres internetowy. Wklej pełny adres z paska adresu przeglądarki.",

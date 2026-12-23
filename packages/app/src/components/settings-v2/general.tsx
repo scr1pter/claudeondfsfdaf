@@ -135,6 +135,11 @@ export const SettingsGeneralV2: Component<{
 
   const resetLocalPreferences = () => {
     settings.resetAll()
+    // Kept outside the settings store, as the app reads it before that loads; off is its default.
+    if (!setTelemetryEnabled(false)) {
+      announce("Could not save the diagnostics preference on this device.")
+      return
+    }
     announce("Vector preferences restored.")
   }
 

@@ -53,6 +53,8 @@ export async function startWeb() {
     /** The site's address on 127.0.0.1, which the browser treats as this computer's. */
     local: (site: string, at = "/") => `http://127.0.0.1:${port}/${site}${at}`,
     hits: () => [...hits],
+    /** Forgets the requests so far, so a test counts only its own. */
+    reset: () => void hits.splice(0),
     close: () => close(server),
   }
 }
