@@ -18,7 +18,6 @@ const OVERLAYS = [
   "walkthrough",
   "palette",
 ]
-const SAMPLE = "vector.signature.sample.v1"
 
 async function open(
   page: Page,
@@ -72,12 +71,8 @@ test("flag on: the sidebar's openers reach the registered places", async ({ page
   await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 
-test("flag on: Settings opens the place, and a page nobody has built yet opens today's dialog", async ({ page }) => {
-  const setup = await open(
-    page,
-    { places: PLACES, settings: ["general"] },
-    { storage: { [SAMPLE]: JSON.stringify({ account: { name: "Sam Rivera", plan: "Max" } }) } },
-  )
+test("flag on: Settings opens the place once the page is there", async ({ page }) => {
+  const setup = await open(page, { places: PLACES, settings: ["general"] })
   await footer(page, "Settings").click()
   await expect(door(page, "place:settings")).toBeVisible()
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -85,19 +80,21 @@ test("flag on: Settings opens the place, and a page nobody has built yet opens t
   await page.goto(setup.paths.session)
   await page.keyboard.press(`${await mod(page)}+Comma`)
   await expect(door(page, "place:settings")).toBeVisible()
+})
 
-  // The account row asks for the Account page.
-  await page.locator("[data-vector-account-chip]").click()
+test("flag on: Settings opens today's dialog while the page is not built", async ({ page }) => {
+  await open(page, { places: PLACES, settings: ["usage"] })
+  await page.keyboard.press(`${await mod(page)}+Comma`)
   await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
 })
 
 test("flag on: the overlays' openers reach the registered overlays", async ({ page }) => {
   await open(
     page,
-    { overlays: OVERLAYS },
+    { overlays: OVERLAYS, runs: { total: 2, running: 1 } },
     {
       storage: {
-        [SAMPLE]: JSON.stringify({ more: { runs: { total: 2, running: 1 } } }),
         "vector.onboarding.v1": JSON.stringify({ tour: true }),
       },
     },
