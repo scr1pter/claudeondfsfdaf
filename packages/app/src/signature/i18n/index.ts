@@ -12,6 +12,7 @@ import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
+import { models } from "./models"
 import { settings } from "./settings"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
@@ -45,6 +46,7 @@ export const signature = {
   ...automations,
   ...editor,
   ...walkthrough,
+  ...models,
   ...settings,
   ...settingsGeneral,
   ...browser,
