@@ -882,7 +882,7 @@ export default function NewLayout(props: ParentProps) {
   })
   // A failed read of zero data retention keeps outside agents off, so each time the composer opens it is read again.
   createEffect(() => {
-    if (parallelComposerOpen() && untrack(zdrReader.failure)) zdrReader.refresh()
+    if (surfaces.launcher.open() && untrack(zdrReader.failure)) zdrReader.refresh()
   })
   const [parallelDetailTab, setParallelDetailTab] = createSignal<"session" | "review">("session")
   const [diffViewMode, setDiffViewMode] = createSignal<DiffViewMode>("agent")
