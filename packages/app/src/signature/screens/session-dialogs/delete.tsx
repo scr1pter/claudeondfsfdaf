@@ -1,8 +1,7 @@
 // Delete session (SessionTools board, overlay=delete). First the question; when an earlier release shared the session,
 // the server answers with those links, and the second press deletes the local session alone. The work is the caller's
 // (components/session/session-actions.ts), as in today's dialog.
-import { Dialog } from "@kobalte/core/dialog"
-import { useDialog } from "@vectordevai/ui/context/dialog"
+import { Dialog, useDialogContext } from "@kobalte/core/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
 import { For, Show } from "solid-js"
@@ -16,7 +15,8 @@ export function DeleteDialog(props: {
   name: string
   onDelete: (sessionID: string, acknowledgePublicShares: boolean) => Promise<DeleteSessionResult>
 }) {
-  const dialog = useDialog()
+  // Its own: a late answer never closes a dialog that was opened since.
+  const dialog = useDialogContext()
   const language = useLanguage()
   const [state, setState] = createStore({ links: [] as string[], busy: false })
   let cancel: HTMLButtonElement | undefined

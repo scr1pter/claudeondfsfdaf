@@ -1,5 +1,6 @@
 // Fork from a message (SessionTools board, overlay=fork): the user's messages, oldest first, the newest one chosen.
 // Forking itself is today's (components/session/fork-session.ts).
+import { useDialogContext } from "@kobalte/core/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
 import fuzzysort from "fuzzysort"
@@ -11,6 +12,7 @@ import { CloseButton, LabelledField, moveRadio, radioStop, SessionDialog } from 
 
 export function ForkDialog() {
   const language = useLanguage()
+  const dialog = useDialogContext()
   const session = createForkSession()
   const id = createUniqueId()
   const [query, setQuery] = createSignal("")
@@ -30,8 +32,10 @@ export function ForkDialog() {
   const fork = async () => {
     if (busy() || !chosen()) return
     setBusy(true)
-    await session.fork(chosen(), () =>
-      showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.dialogs.fork.done") }),
+    await session.fork(
+      chosen(),
+      () => showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.dialogs.fork.done") }),
+      dialog.close,
     )
     setBusy(false)
   }

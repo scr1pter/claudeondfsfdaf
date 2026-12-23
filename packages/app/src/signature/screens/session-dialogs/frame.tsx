@@ -1,7 +1,7 @@
 // What the session dialogs share (SessionTools board): the panel, its labels and fields, and the radio rows. The panel
 // opens through today's dialog stack (useDialog().show), so Escape, the scrim, the Browser view that steps aside and
 // one dialog at a time all work as before; only the looks are the Signature recipe's.
-import { Dialog } from "@kobalte/core/dialog"
+import { Dialog, useDialogContext } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
@@ -36,6 +36,23 @@ export function keepFocus(panel: HTMLElement) {
   onCleanup(() => changed.disconnect())
 }
 
+/**
+ * An Enter held down answers once. A dialog's next question, or the button that takes the place of the one pressed, is
+ * not what the person said yes to. In a text area it writes lines.
+ */
+function answerOnce(panel: HTMLElement) {
+  makeEventListener(
+    panel,
+    "keydown",
+    (event) => {
+      if (event.key !== "Enter" || !event.repeat || event.target instanceof HTMLTextAreaElement) return
+      event.preventDefault()
+      event.stopPropagation()
+    },
+    { capture: true },
+  )
+}
+
 export function SessionDialog(
   props: ParentProps<{
     name: string
@@ -44,6 +61,9 @@ export function SessionDialog(
     maxHeight?: string
     title?: JSX.Element
     description?: JSX.Element
+    /** The close button's name and tooltip where a board has its own. */
+    closeLabel?: string
+    closeTitle?: string
     alert?: boolean
     /** True once the dialog's own data is on show. */
     ready?: boolean
@@ -52,6 +72,7 @@ export function SessionDialog(
   }>,
 ) {
   const language = useLanguage()
+  const dialog = useDialogContext()
   const before = document.activeElement
   // The menu this dialog was picked from is still closing. It takes the focus back twice, when the pointer leaves its
   // row and when it goes away, so typing would land nowhere.
@@ -82,7 +103,14 @@ export function SessionDialog(
   )
   return (
     <Dialog.Content
-      ref={(el: HTMLElement) => onMount(() => keepFocus(el))}
+      ref={(el: HTMLElement) =>
+        onMount(() => {
+          keepFocus(el)
+          answerOnce(el)
+        })
+      }
+      // The panel is on the page until it has faded out. A second press must not reach it.
+      inert={dialog.isOpen() ? undefined : true}
       data-vxs="dialog"
       data-vxs-session-dialog={props.name}
       data-ready={props.ready === false ? undefined : ""}
@@ -100,8 +128,8 @@ export function SessionDialog(
         <VxsDialogHeader
           title={props.title}
           description={props.description}
-          closeLabel={language.t("vxs.dialogs.close")}
-          closeTitle={language.t("vxs.dialogs.close")}
+          closeLabel={props.closeLabel ?? language.t("vxs.dialogs.close")}
+          closeTitle={props.closeTitle ?? language.t("vxs.dialogs.close")}
         />
       </Show>
       {props.children}

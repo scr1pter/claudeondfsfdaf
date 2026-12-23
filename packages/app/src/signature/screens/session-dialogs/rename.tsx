@@ -1,6 +1,6 @@
 // Rename a session. No board draws it; it is the board's dialog with one field, over today's rename
 // (components/session/session-actions.ts).
-import { useDialog } from "@vectordevai/ui/context/dialog"
+import { useDialogContext } from "@kobalte/core/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/dialog"
 import { createSignal, createUniqueId } from "solid-js"
@@ -14,7 +14,7 @@ export function RenameDialog(props: {
   onRename: (sessionID: string, title: string) => Promise<unknown>
   pending: () => boolean
 }) {
-  const dialog = useDialog()
+  const dialog = useDialogContext()
   const language = useLanguage()
   const id = createUniqueId()
   // Read once: a title that arrives while the user types must not replace what they typed.

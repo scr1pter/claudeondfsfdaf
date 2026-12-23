@@ -59,7 +59,7 @@ export function createForkSession() {
   const messages = createMemo(() => (params.id ? userMessages(sync().data, params.id) : []))
 
   /** Forks before this message and opens the new session with its text in the message box. */
-  const fork = (item: ForkableMessage | undefined, done?: () => void) => {
+  const fork = (item: ForkableMessage | undefined, done?: () => void, close = () => dialog.close()) => {
     if (!item) return
 
     const sessionID = params.id
@@ -79,7 +79,7 @@ export function createForkSession() {
           showToast({ title: language.t("common.requestFailed") })
           return
         }
-        dialog.close()
+        close()
         prompt.set(restored, undefined, { dir, id: forked.data.id })
         navigate(`/${dir}/session/${forked.data.id}`)
         done?.()

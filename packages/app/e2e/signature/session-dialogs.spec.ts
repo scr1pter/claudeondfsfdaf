@@ -228,13 +228,20 @@ test("fork: a new session opens with the message in its box, and the list keeps 
   await expect(fork.getByRole("radio").nth(2)).toBeFocused()
   await page.keyboard.press("ArrowUp")
   await expect(row).toBeFocused()
+  const forks = sent(page, ["POST"], /\/fork$/)
   const words = "The agent goes on."
   live.say?.(words)
   await expect(page.getByText(words)).toBeAttached()
   await expect(row).toBeFocused()
-  await fork.getByRole("button", { name: "Fork", exact: true }).click()
+  const answered = page.waitForResponse(/\/session\/ses_warn\/fork/)
+  await fork.getByRole("button", { name: "Fork", exact: true }).press("Enter")
+  await answered
+  // Pressed again while the dialog fades out.
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/\/session\/ses_installer/)
   await expect(fork).toHaveCount(0)
+  expect(forks).toHaveLength(1)
   await expect(page.locator('[data-component="prompt-input"]')).toHaveText(
     "Run the full app test suite and fix what fails.",
   )
@@ -369,8 +376,9 @@ test("a dialog whose content changes under the keyboard keeps it", async ({ page
   await expect(dialog(page, "delete").getByRole("button", { name: "Delete local session only" })).toBeVisible()
   await expect(dialog(page, "delete").getByRole("button", { name: "Cancel" })).toBeFocused()
   await page.keyboard.down("Enter")
-  await expect(dialog(page, "delete")).toHaveCount(0)
+  await page.keyboard.down("Enter")
   await page.keyboard.up("Enter")
+  await expect(dialog(page, "delete").getByRole("button", { name: "Cancel" })).toBeFocused()
   expect(deleted).toHaveLength(1)
 })
 
