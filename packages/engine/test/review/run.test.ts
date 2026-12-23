@@ -102,6 +102,7 @@ import { ReviewService } from "../../src/review/service"
 import { ReviewLocalRun } from "../../src/review/local-run"
 import { ReviewMemoryScope } from "../../src/review/memory-scope"
 import { ReviewOwner } from "../../src/review/owner"
+import { BrainPrivate } from "@vectordevai/core/brain/private"
 import { ReviewStore } from "@vectordevai/core/brain/review-store"
 import { ReviewMemory } from "@vectordevai/core/brain/review-memory"
 import { BrainReviewMemoryTable } from "@vectordevai/core/brain/sql"
@@ -6819,6 +6820,16 @@ describe("VS-11 what the owner told VectorScope", () => {
           updated_at: 2,
           ...change,
         })
+        // Plain sentences: the store withholds an entry that names anything particular, such as a snake_case marker, so
+        // such a marker would stay out of every review whatever its status, visibility or paths.
+        const notes = {
+          approved: "An empty list returns undefined here on purpose.",
+          proposed: "This one still waits for the owner to decide.",
+          private: "This one is kept out of every review.",
+          unrelated: "This one is only about the docs.",
+        }
+        for (const text of Object.values(notes)) expect(BrainPrivate.screened({ kind: "decision", text })).toBe(true)
+        const specific = "Callers of parseLedgerRow check the index."
         yield* brain.db.transaction((tx) =>
           Effect.gen(function* () {
             yield* ReviewStore.register(tx, repository, scope)
@@ -6826,15 +6837,16 @@ describe("VS-11 what the owner told VectorScope", () => {
             yield* tx
               .insert(BrainReviewMemoryTable)
               .values([
-                entry("approved", { body: "APPROVED_MEMORY_MARKER: an empty list returns undefined here on purpose." }),
+                entry("approved", { body: notes.approved }),
                 entry("proposed", {
-                  body: "PROPOSED_MEMORY_MARKER: waits for the owner.",
+                  body: notes.proposed,
                   status: "proposed",
                   approved_by: null,
                   approved_at: null,
                 }),
-                entry("private", { body: "PRIVATE_MEMORY_MARKER: kept out of reviews.", visibility: "private" }),
-                entry("unrelated", { body: "UNRELATED_MEMORY_MARKER: about the docs.", paths: ["docs/**"] }),
+                entry("private", { body: notes.private, visibility: "private" }),
+                entry("unrelated", { body: notes.unrelated, paths: ["docs/**"] }),
+                entry("specific", { body: specific }),
               ])
               .run()
           }),
@@ -6847,25 +6859,33 @@ describe("VS-11 what the owner told VectorScope", () => {
             yield* f.llm.pushMatch(REVIEW, reply().tool("StructuredOutput", report()))
             const started = yield* reviews.start(f.parent.id, { ...f.request, requestID })
             yield* jobs.wait({ id: started.runID })
-            expect((yield* reviews.get(f.parent.id, started.runID)).status).toBe("completed")
+            const run = yield* reviews.get(f.parent.id, started.runID)
+            expect(run.status).toBe("completed")
             const bodies = yield* modelRequests(f.llm)
             expect(bodies).toHaveLength(1)
-            return JSON.stringify(bodies)
+            expect(JSON.stringify(bodies)).not.toContain(specific)
+            // The owner reads in the review that a note of theirs stayed out, and never what it says.
+            const said = JSON.stringify(run)
+            for (const text of [specific, ...Object.values(notes)]) expect(said).not.toContain(text)
+            return { sent: JSON.stringify(bodies), leftOut: said.includes("Vector left 1 approved review memory note") }
           })
-        const allowed = yield* review("memory_allowed")
+        const first = yield* review("memory_allowed")
+        const allowed = first.sent
+        expect(first.leftOut).toBe(true)
         expect(allowed).toContain("Approved review memory (preference)")
-        expect(allowed).toContain("APPROVED_MEMORY_MARKER")
+        expect(allowed).toContain(notes.approved)
         expect(allowed).toContain("The owner asked for this.")
-        for (const marker of ["PROPOSED_MEMORY_MARKER", "PRIVATE_MEMORY_MARKER", "UNRELATED_MEMORY_MARKER"])
-          expect(allowed).not.toContain(marker)
+        for (const text of [notes.proposed, notes.private, notes.unrelated]) expect(allowed).not.toContain(text)
         yield* allow(false)
-        expect(yield* review("memory_disallowed")).not.toContain("APPROVED_MEMORY_MARKER")
+        const disallowed = yield* review("memory_disallowed")
+        expect(disallowed.sent).not.toContain(notes.approved)
+        expect(disallowed.leftOut).toBe(false)
         yield* allow(true)
-        expect(yield* review("memory_allowed_again")).toContain("APPROVED_MEMORY_MARKER")
+        expect((yield* review("memory_allowed_again")).sent).toContain(notes.approved)
         // Once the repository's settings are no longer trusted, its place is held and memory stays out.
         yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, f.source.directory))
         expect((yield* settings.trust()).trusted).toBe(false)
-        expect(yield* review("memory_held")).not.toContain("APPROVED_MEMORY_MARKER")
+        expect((yield* review("memory_held")).sent).not.toContain(notes.approved)
       }),
     { git: true },
     90_000,

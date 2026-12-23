@@ -32,6 +32,7 @@ import {
   notePrBudget,
   notePrivacyRefused,
   noteRebase,
+  noteOwnerNotesLeftOut,
   noteRedacted,
   noteSuperseded,
   noteTooLarge,
@@ -1137,6 +1138,13 @@ describe("capBody", () => {
     )
     expect(noteRedacted(paths)).toBe(
       "Vector redacted secret-shaped values in `deploy/.netrc`, `.env`, `id_rsa` and 2 more from the review prompt.",
+    )
+    expect(noteOwnerNotesLeftOut(0)).toBeUndefined()
+    expect(noteOwnerNotesLeftOut(1)).toBe(
+      "Vector left 1 approved review memory note out of this review, because it names something specific, such as an identifier, a path or a number, in its text or its quoted code. To have Vector use it, write it again in general terms.",
+    )
+    expect(noteOwnerNotesLeftOut(2)).toBe(
+      "Vector left 2 approved review memory notes out of this review, because they name something specific, such as an identifier, a path or a number, in their text or their quoted code. To have Vector use them, write them again in general terms.",
     )
     expect(noteIgnoredCommitted([])).toBeUndefined()
     expect(noteIgnoredCommitted(["config.local.json"])).toBe(
