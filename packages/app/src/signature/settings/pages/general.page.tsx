@@ -22,7 +22,14 @@ import { onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
-import { SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
+import {
+  SettingsNote,
+  SettingsPage,
+  SettingsRow,
+  SettingsSection,
+  SettingsSelect,
+  SettingsSwitch,
+} from "../parts"
 import { settingsEntry } from "../search-index"
 
 const announce = (title: string) => showVxsToast({ title, variant: "pill", duration: 2400 })
@@ -63,7 +70,11 @@ function WhileWorking() {
             {...row}
             value={settings.general.followup()}
             options={[
-              { value: "steer", label: language.t("settings.general.row.followup.option.steer") },
+              {
+                value: "steer",
+                label: language.t("settings.general.row.followup.option.steer"),
+                note: ctx.t("vxs.settings.general.default"),
+              },
               { value: "queue", label: language.t("settings.general.row.followup.option.queue") },
             ]}
             onChange={settings.general.setFollowup}
@@ -146,20 +157,40 @@ function Diagnostics() {
 function LocalData() {
   const ctx = useFrameContext()
   const settings = useSettings()
+  const [asking, setAsking] = createSignal(false)
   return (
     <SettingsSection title="vxs.settings.general.data" description={ctx.t("vxs.settings.general.data.text")}>
       <div data-u37="actions">
-        <VxsButton
-          kind="danger"
-          icon="settings-restore"
-          onClick={() => {
-            settings.resetAll()
-            announce(ctx.t("vxs.settings.general.data.restored"))
-          }}
-        >
+        <VxsButton kind="danger" icon="settings-restore" aria-expanded={asking()} onClick={() => setAsking(!asking())}>
           {ctx.t("vxs.settings.general.data.restore")}
         </VxsButton>
       </div>
+      <Show when={asking()}>
+        <SettingsNote
+          kind="danger"
+          label={ctx.t("vxs.settings.general.data.confirm")}
+          actions={
+            <>
+              <VxsButton
+                kind="danger"
+                size={24}
+                onClick={() => {
+                  setAsking(false)
+                  settings.resetAll()
+                  announce(ctx.t("vxs.settings.general.data.restored"))
+                }}
+              >
+                {ctx.t("vxs.settings.general.data.confirm.yes")}
+              </VxsButton>
+              <VxsButton kind="ghost" size={24} onClick={() => setAsking(false)}>
+                {ctx.t("vxs.settings.general.data.confirm.no")}
+              </VxsButton>
+            </>
+          }
+        >
+          {ctx.t("vxs.settings.general.data.confirm.text")}
+        </SettingsNote>
+      </Show>
     </SettingsSection>
   )
 }

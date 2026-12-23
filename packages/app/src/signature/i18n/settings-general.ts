@@ -4,6 +4,7 @@ export const settingsGeneral = {
   "vxs.settings.general.title": "General",
   "vxs.settings.general.subtitle":
     "Manage what Vector does while it works, diagnostics, verification defaults, and the terminal shell. Memory has a page of its own.",
+  "vxs.settings.general.default": "Default",
   "vxs.settings.general.working": "While Vector works",
   "vxs.settings.general.working.text":
     "What a message you send, and Stop, do while Vector is working. These apply on this device only.",
@@ -27,6 +28,11 @@ export const settingsGeneral = {
   "vxs.settings.general.data": "Local data",
   "vxs.settings.general.data.text": "Preferences stored on this device. Repository files are never touched.",
   "vxs.settings.general.data.restore": "Restore default settings",
+  "vxs.settings.general.data.confirm": "Confirm restore",
+  "vxs.settings.general.data.confirm.text":
+    "Restore every Vector preference on this device to its default? Repository files are never touched.",
+  "vxs.settings.general.data.confirm.yes": "Restore",
+  "vxs.settings.general.data.confirm.no": "Cancel",
   "vxs.settings.general.data.restored": "Vector preferences restored.",
   "vxs.settings.general.verified": "Verified completion",
   "vxs.settings.general.verified.text":
