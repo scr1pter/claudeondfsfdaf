@@ -45,6 +45,8 @@ export const editor = {
   "vxs.editor.unsaved": "Unsaved changes",
   "vxs.editor.copies": "Agents editing isolated copies of this file",
   "vxs.editor.copyOne": "is editing an isolated copy of this file in its own workspace.",
+  "vxs.editor.copyHeldOne": "has an isolated copy of this file in its own workspace.",
+  "vxs.editor.copyHeldMany": "have isolated copies of this file in their own workspaces.",
   "vxs.editor.copyMany": "are editing isolated copies of this file in their own workspaces.",
   "vxs.editor.copyReadOnly": "Agent's copy, read-only",
   "vxs.editor.copyMine": "Open your version",

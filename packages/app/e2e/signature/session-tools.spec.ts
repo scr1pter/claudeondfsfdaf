@@ -21,7 +21,7 @@ async function open(page: Page, input: { on?: boolean; busy?: boolean; terminals
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
-async function openEditor(page: Page, input: { busy?: boolean } = {}) {
+async function openEditor(page: Page, input: { busy?: boolean; terminals?: boolean } = {}) {
   await open(page, input)
   await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
   await expect(editor(page)).toBeVisible()
@@ -35,11 +35,26 @@ const view = (page: Page, name: string) =>
   editor(page).getByRole("tablist", { name: "Code editor views" }).getByRole("tab", { name })
 const line = (page: Page, number: number) =>
   editor(page).locator(".line-numbers", { hasText: new RegExp(`^${number}$`) })
+const code = (page: Page) => editor(page).locator(".monaco-editor").first()
+const codeFocused = (page: Page) => code(page).evaluate((node) => node.contains(document.activeElement))
+const messageBox = (page: Page) => page.locator("[data-vector-session-conversation]").getByRole("textbox")
+/** Every file the editor saves, as the server is asked to write it. */
+function writes(page: Page) {
+  const sent: { path: string; content: string }[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/file\/write(\?|$)/.test(request.url())) sent.push(request.postDataJSON())
+  })
+  return sent
+}
 const terminals = (page: Page) => page.locator("#terminal-panel")
+/** The panel hands an opened terminal the focus for a quarter of a second; a key pressed in it goes to the shell. */
+const settled = (page: Page) => page.waitForTimeout(300)
 const terminalTabs = (page: Page) => terminals(page).getByRole("tablist", { name: "Terminals" }).getByRole("tab")
 
 test("the editor opens on the file Vector edits, marks its changes and follows its line", async ({ page }) => {
-  await openEditor(page)
+  await open(page)
+  await expect(page.getByRole("button", { name: "Watch" })).toBeVisible()
+  await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
   await expect(files(page).getByRole("tab", { name: "ai-review.ts" })).toHaveAttribute("aria-selected", "true")
   await expect(header(page).getByText("Following Vector: editing ai-review.ts")).toBeVisible()
   await expect(editor(page).locator(".vector-agent-cursor-label")).toHaveText("Vector")
@@ -83,6 +98,7 @@ test("the header's switches: Vector Tab, follow, Explorer, agent column, and the
   await expect(editor(page)).toHaveCount(0)
   await expect(header(page)).toHaveCount(0)
   await expect(page.locator("[data-vxs-row2]")).toBeVisible()
+  await expect(messageBox(page)).toBeFocused()
 })
 
 test("the Explorer works by keyboard, and the file tabs open, move and close", async ({ page }) => {
@@ -114,9 +130,69 @@ test("the Explorer works by keyboard, and the file tabs open, move and close", a
   await row(page, `${FEATURE}/pull-requests.tsx`).click()
   await second.click({ button: "middle" })
   await expect(second).toHaveCount(0)
-  await files(page).getByRole("button", { name: "Close ai-review.ts" }).click()
+  await files(page).getByRole("tab", { name: "ai-review.ts" }).focus()
+  await page.keyboard.press("Delete")
   await expect(files(page)).toHaveCount(0)
   await expect(editor(page).getByText("Open a file to begin")).toBeVisible()
+  await expect(editor(page).locator('[role="treeitem"]:focus, [role="tab"]:focus')).toHaveCount(1)
+
+  // A file dragged from the Explorer carries what the message box reads as a mention.
+  const carried = await row(page, "README.md").evaluate((node) => {
+    const event = new DragEvent("dragstart", { bubbles: true, dataTransfer: new DataTransfer() })
+    node.dispatchEvent(event)
+    return { draggable: (node as HTMLElement).draggable, text: event.dataTransfer?.getData("text/plain") }
+  })
+  expect(carried).toEqual({ draggable: true, text: "file:README.md" })
+})
+
+test("with no changed file the Explorer still lists the project, and nothing claims an agent is live", async ({
+  page,
+}) => {
+  await openEditor(page, { busy: false, terminals: true })
+  await expect(editor(page).getByText("Open a file to begin")).toBeVisible()
+  await expect(row(page, "README.md")).toBeVisible()
+  await expect(page.locator('[data-vxs-part="editor-live-row"]')).toHaveCount(0)
+})
+
+test("Escape in the terminal or the message box leaves the editor open", async ({ page }) => {
+  await openEditor(page, { busy: false, terminals: true })
+  await page.keyboard.press("Control+Backquote")
+  await expect(terminals(page)).toHaveAttribute("aria-hidden", "false")
+  await terminals(page).locator("textarea").focus()
+  await page.keyboard.press("Escape")
+  await messageBox(page).focus()
+  await page.keyboard.press("Escape")
+  await expect(editor(page)).toBeVisible()
+  await row(page, "README.md").focus()
+  await page.keyboard.press("Escape")
+  await expect(editor(page)).toHaveCount(0)
+})
+
+test("a file the user comes back to is where they left it, its change marks moved with what they typed", async ({
+  page,
+}) => {
+  await openEditor(page, { busy: false })
+  await row(page, `${FEATURE}/ai-review.ts`).click()
+  await code(page).click()
+  await page.keyboard.press("ControlOrMeta+Home")
+  await page.keyboard.type("// one\n// two\n// three\n")
+  await page.keyboard.press("ControlOrMeta+End")
+  const top = (selector: string) =>
+    editor(page)
+      .locator(selector)
+      .first()
+      .evaluate((node) => Math.round(node.getBoundingClientRect().top))
+  await expect(line(page, 148)).toBeInViewport()
+  await expect(editor(page).locator(".vxs-code-added")).toHaveCount(8)
+  const before = await top(".vxs-code-added")
+  // pull-requests.tsx has not been opened before, so the code is taken down while it loads.
+  await row(page, `${FEATURE}/pull-requests.tsx`).click()
+  await expect(files(page).getByRole("tab", { name: "pull-requests.tsx" })).toHaveAttribute("aria-selected", "true")
+  await expect(line(page, 1)).toBeInViewport()
+  await files(page).getByRole("tab", { name: "ai-review.ts" }).click()
+  await expect(line(page, 148)).toBeInViewport()
+  await expect(editor(page).locator(".vxs-code-added")).toHaveCount(8)
+  expect(await top(".vxs-code-added")).toBe(before)
 })
 
 test("Search finds text, opens a hit at its line, and says when nothing matches", async ({ page }) => {
@@ -151,17 +227,30 @@ test("Problems lists what is wrong in the open file, jumps to it and can ignore 
   await expect(problem).toHaveCount(0)
 })
 
-test("an agent's copy: the note on the shared file, watching it, and the way back to your version", async ({ page }) => {
+test("an agent's copy: the note on the shared file, watching it, and the way back to your version", async ({
+  page,
+}) => {
   await openEditor(page)
-  await page.locator('[data-vxs-part="editor-live-row"]').getByRole("button", { name: /Swarm worker 2/ }).click()
+  await page
+    .locator('[data-vxs-part="editor-live-row"]')
+    .getByRole("button", { name: /Swarm worker 2/ })
+    .click()
   const copy = editor(page).getByText("Agent's copy, read-only")
   await expect(copy).toBeVisible()
   await editor(page).getByRole("button", { name: "Stop watching Swarm worker 2" }).click()
   await expect(copy).toHaveCount(0)
   await expect(files(page).getByRole("tab", { name: "ai-review.ts" })).toHaveAttribute("aria-selected", "true")
-  await page.locator('[data-vxs-part="editor-live-row"]').getByRole("button", { name: /Swarm worker 2/ }).click()
+  await page
+    .locator('[data-vxs-part="editor-live-row"]')
+    .getByRole("button", { name: /Swarm worker 2/ })
+    .click()
   await expect(copy).toBeVisible()
+  const worker = page.locator('[data-vxs-part="editor-live-row"]').getByRole("button", { name: /Swarm worker 2/ })
+  await worker.focus()
+  await page.keyboard.press("Enter")
+  await expect(worker).toBeFocused()
   await editor(page).getByRole("button", { name: "Open your version" }).click()
+  await expect.poll(() => codeFocused(page)).toBe(true)
   await expect(files(page).getByRole("tab", { name: "menu.tsx" })).toHaveAttribute("aria-selected", "true")
   await expect(
     editor(page).getByText("Swarm worker 2 is editing an isolated copy of this file in its own workspace."),
@@ -182,6 +271,20 @@ test("typing marks the file unsaved; Edit with Vector opens on its shortcut and 
   await expect(editor(page).getByRole("button", { name: "Edit", exact: true })).toBeEnabled()
   await page.keyboard.press("Escape")
   await expect(field).toHaveCount(0)
+  await expect.poll(() => codeFocused(page)).toBe(true)
+})
+
+test("an edit saves by itself, and one made just before the editor closes is not lost", async ({ page }) => {
+  await openEditor(page, { busy: false })
+  const sent = writes(page)
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("hello")
+  await expect.poll(() => sent.map((item) => [item.path, item.content])).toEqual([["README.md", "hello"]])
+  await page.keyboard.type(" again")
+  await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
+  await expect(editor(page)).toHaveCount(0)
+  await expect.poll(() => sent.at(-1)?.content).toBe("hello again")
 })
 
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {
@@ -221,6 +324,7 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await terminalTabs(page).nth(1).click()
   await expect(terminalTabs(page).nth(1)).toHaveAttribute("aria-selected", "true")
   await expect(terminals(page).locator('[data-component="terminal"] canvas')).toBeVisible()
+  await settled(page)
   await terminalTabs(page).nth(1).focus()
   await page.keyboard.press("ArrowRight")
   await expect(terminalTabs(page).nth(2)).toBeFocused()
@@ -249,12 +353,20 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await terminals(page).getByRole("button", { name: "New terminal" }).click()
   await expect(terminalTabs(page)).toHaveCount(3)
   await expect(terminalTabs(page).nth(2)).toHaveAttribute("aria-selected", "true")
+  await settled(page)
   await terminalTabs(page).nth(2).focus()
   await page.keyboard.press("Delete")
   await expect(terminalTabs(page)).toHaveCount(2)
-  await terminals(page).getByRole("button", { name: "Close web" }).click()
+  // Another tab than the open one: the focus goes to its neighbour.
+  await settled(page)
+  await terminalTabs(page).first().click()
+  await settled(page)
+  await terminalTabs(page).nth(1).focus()
+  await page.keyboard.press("Delete")
   await expect(terminalTabs(page)).toHaveCount(1)
+  await expect(terminalTabs(page).first()).toBeFocused()
   await terminals(page).getByRole("button", { name: "Hide terminal" }).click()
+  await expect(messageBox(page)).toBeFocused()
   await expect(terminals(page)).toHaveAttribute("aria-hidden", "true")
 })
 

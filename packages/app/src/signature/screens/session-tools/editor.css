@@ -21,7 +21,7 @@ html[data-shell="signature"] [data-vxs-editor] [data-vector-review-panel]::befor
 }
 
 /* The Live agents row takes the transcript's first 32 px; what scrolls fades under it. */
-html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] {
+html[data-shell="signature"] [data-vxs-editor="agent"][data-vxs-editor-live] [data-vxs-transcript] {
   box-sizing: border-box;
   padding-top: 32px;
 }
@@ -182,6 +182,17 @@ html[data-shell="signature"] [data-vxs-part="editor-toggles"] {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+/* Too narrow for the words: the eye beside them says the same. */
+html[data-shell="signature"] [data-vxs-header][data-kind="editor"] {
+  container: vxs-editor-header / inline-size;
+}
+
+@container vxs-editor-header (max-width: 640px) {
+  html[data-shell="signature"] [data-vxs-part="editor-following"] {
+    display: none;
+  }
 }
 
 html[data-shell="signature"] [data-vxs-part="editor-following"] {

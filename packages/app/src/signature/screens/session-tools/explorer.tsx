@@ -1,8 +1,14 @@
 // The editor's left column (SessionTools board): three views behind three tabs. Explorer is the project's files,
 // Search looks inside them, Problems lists what Vector's own check found in the open file.
-import { createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, onMount, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
-import { CODESPACE_EXCLUDED_DIRECTORIES, fileTreeNodeExcluded, type Kind } from "@/components/file-tree"
+import {
+  CODESPACE_EXCLUDED_DIRECTORIES,
+  fileTreeNodeExcluded,
+  pathToFileUrl,
+  withFileDragImage,
+  type Kind,
+} from "@/components/file-tree"
 import { Glyph } from "./glyphs"
 import { foldersOf, treeKey, treeRows } from "./tree-rows"
 import { baseName, type EditorProblem, type CodeEditorView, type SearchHit } from "./view"
@@ -28,8 +34,8 @@ export function EditorSidebar(props: { view: CodeEditorView; onJump: (path: stri
   let list: HTMLDivElement | undefined
 
   const pick = (id: (typeof VIEWS)[number]["id"]) => {
-    // Picking the Explorer reads the folder again, which is what today's Refresh button does.
-    if (id === "explorer") props.view.tree.refresh()
+    // Picking the open Explorer reads the folder again, as today's Refresh button does; opening it does so by itself.
+    if (id === "explorer" && active() === id) props.view.tree.refresh()
     setActive(id)
   }
 
@@ -109,6 +115,7 @@ function Files(props: { view: CodeEditorView }) {
     return [focused(), props.view.path, paths[0]].find((path) => path !== undefined && paths.includes(path))
   })
   const root = () => props.view.tree.state("")
+  onMount(() => props.view.tree.refresh())
 
   // The open file is shown in the tree: its folders open, and its row scrolls into sight once they have loaded.
   createEffect(
@@ -169,6 +176,14 @@ function Files(props: { view: CodeEditorView }) {
                 tabIndex={tabStop() === path ? 0 : -1}
                 title={path}
                 style={{ "padding-left": `${6 + row.depth * 10}px` }}
+                draggable={true}
+                onDragStart={(event) => {
+                  // The message box takes the drop as a mention of the file.
+                  event.dataTransfer?.setData("text/plain", `file:${path}`)
+                  event.dataTransfer?.setData("text/uri-list", pathToFileUrl(path))
+                  if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy"
+                  withFileDragImage(event)
+                }}
                 onFocus={() => setFocused(path)}
                 onClick={() => {
                   if (!folder) return props.view.open(path)

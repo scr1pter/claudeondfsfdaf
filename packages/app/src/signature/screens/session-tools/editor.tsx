@@ -3,7 +3,7 @@
 //
 // The agent column is the session's own conversation, not a second copy: the route is marked while the editor is open
 // (`data-vxs-editor`), and editor.css then keeps the conversation beside the editor instead of folding it away.
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { ResizeHandle } from "@vectordevai/ui/resize-handle"
 import { MonacoCodeEditor, type MonacoAgentCursor } from "@/components/monaco-code-editor"
@@ -41,11 +41,14 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
     setConversation(frame.querySelector<HTMLElement>("[data-vector-session-conversation]") ?? undefined)
     onCleanup(() => {
       frame.removeAttribute("data-vxs-editor")
+      frame.removeAttribute("data-vxs-editor-live")
       frame.style.removeProperty("--vxs-editor-agent")
     })
   })
+  const live = () => props.view.running || props.view.workspaces.length > 0 || Boolean(props.view.workspaceError)
   createEffect(() => {
     route()?.setAttribute("data-vxs-editor", agent() ? "agent" : "alone")
+    route()?.toggleAttribute("data-vxs-editor-live", live())
     route()?.style.setProperty("--vxs-editor-agent", `${agentWidth()}px`)
   })
 
@@ -84,6 +87,14 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
     setJump({ path, line, token: Date.now() })
   }
 
+  // Edit with Vector gives the focus back to the code it opened over.
+  createEffect(
+    on(
+      () => props.view.inline.open,
+      (open, before) => before && !open && focusNext(codeField),
+    ),
+  )
+
   return (
     <div ref={root} data-vxs-code-editor>
       <Show when={route()}>
@@ -110,7 +121,9 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
               range={AGENT}
               onResize={setAgentWidth}
             />
-            <LiveAgents view={props.view} name={following().name} state={following().state} file={following().file} />
+            <Show when={live()}>
+              <LiveAgents view={props.view} name={following().name} state={following().state} file={following().file} />
+            </Show>
           </Portal>
         )}
       </Show>
@@ -291,7 +304,10 @@ function EditorHeader(props: {
         data-component="vxs-editor-control"
         data-slot="back"
         title={`${language.t("vxs.editor.back")}  ${command.keybind("workspace.mode.toggle")}`.trimEnd()}
-        onClick={() => props.view.back()}
+        onClick={() => {
+          props.view.back()
+          focusNext(messageBox)
+        }}
       >
         <Glyph name="back" />
         {language.t("vxs.editor.back")}
@@ -325,7 +341,7 @@ function Toggle(props: {
 function FileTabs(props: { view: CodeEditorView }) {
   const language = useLanguage()
   let list: HTMLDivElement | undefined
-  const copied = (path: string) => props.view.workspaces.some((item) => item.running && item.files.includes(path))
+  const copied = (path: string) => props.view.workspaces.some((item) => item.files.includes(path))
   createEffect(
     on(
       () => [props.view.path, props.view.openFiles.length],
@@ -348,7 +364,11 @@ function FileTabs(props: { view: CodeEditorView }) {
         if (event.key === "Delete" && files[index]) {
           event.preventDefault()
           props.view.close(files[index])
-          queueMicrotask(() => list?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus())
+          focusNext(
+            () =>
+              document.querySelector<HTMLElement>('[data-vxs-part="editor-tabs"] [aria-selected="true"]') ??
+              document.querySelector<HTMLElement>('[data-vxs-part="editor-sidebar"] [tabindex="0"]'),
+          )
           return
         }
         const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0
@@ -419,16 +439,23 @@ function FileTabs(props: { view: CodeEditorView }) {
 /** Says who else edits this file, in a copy of their own. */
 function CopiesNote(props: { view: CodeEditorView; path: string }) {
   const language = useLanguage()
-  const names = createMemo(() =>
-    props.view.workspaces.filter((item) => item.running && item.files.includes(props.path)).map((item) => item.name),
-  )
+  const holders = createMemo(() => props.view.workspaces.filter((item) => item.files.includes(props.path)))
+  const words = () => {
+    const one = holders().length === 1
+    if (holders().some((item) => item.running)) return one ? "vxs.editor.copyOne" : "vxs.editor.copyMany"
+    return one ? "vxs.editor.copyHeldOne" : "vxs.editor.copyHeldMany"
+  }
   return (
-    <Show when={names().length > 0}>
+    <Show when={holders().length > 0}>
       <div role="note" data-vxs-part="editor-bar">
         <span data-slot="dot" aria-hidden="true" />
         <span data-slot="text">
-          <span data-slot="name">{names().join(", ")}</span>{" "}
-          {language.t(names().length === 1 ? "vxs.editor.copyOne" : "vxs.editor.copyMany")}
+          <span data-slot="name">
+            {holders()
+              .map((item) => item.name)
+              .join(", ")}
+          </span>{" "}
+          {language.t(words())}
         </span>
       </div>
     </Show>
@@ -448,7 +475,10 @@ function CopyBar(props: { view: CodeEditorView; name: string; file: string }) {
         type="button"
         data-component="vxs-editor-control"
         data-slot="text-button"
-        onClick={() => props.view.open(props.file)}
+        onClick={() => {
+          props.view.open(props.file)
+          focusNext(codeField)
+        }}
       >
         {language.t("vxs.editor.copyMine")}
       </button>
@@ -458,7 +488,10 @@ function CopyBar(props: { view: CodeEditorView; name: string; file: string }) {
         data-slot="toggle"
         aria-label={language.t("vxs.editor.copyStop", { name: props.name })}
         title={language.t("vxs.editor.copyStop", { name: props.name })}
-        onClick={() => props.view.stopWatching()}
+        onClick={() => {
+          props.view.stopWatching()
+          focusNext(codeField)
+        }}
       >
         <Glyph name="close" />
       </button>
@@ -484,25 +517,29 @@ function LiveAgents(props: { view: CodeEditorView; name: string; state?: string;
         </span>
       </Show>
       <Show when={!props.view.workspaceError} fallback={<span data-slot="error">{props.view.workspaceError}</span>}>
-        <For each={props.view.workspaces}>
+        {/* By place: the list is made anew on every event, and its buttons keep the focus. */}
+        <Index each={props.view.workspaces}>
           {(item) => (
             <button
               type="button"
               data-component="vxs-editor-control"
               data-slot="agent"
-              aria-pressed={item.watched}
-              disabled={!item.file}
-              title={item.tip}
-              onClick={() => item.watch()}
+              aria-pressed={item().watched}
+              disabled={!item().file}
+              title={item().tip}
+              onClick={() => item().watch()}
             >
-              <Show when={item.running}>
+              <Show when={item().running}>
                 <Orbit />
               </Show>
-              <span data-slot="name">{item.name}</span>
-              <Show when={item.file}>{(file) => <span>{baseName(file())}</span>}</Show>
+              <span data-slot="name">{item().name}</span>
+              <Show when={item().file}>{(file) => <span>{baseName(file())}</span>}</Show>
+              <Show when={!item().running}>
+                <span>{item().status}</span>
+              </Show>
             </button>
           )}
-        </For>
+        </Index>
       </Show>
     </div>
   )
@@ -573,6 +610,22 @@ function InlineEdit(props: { view: CodeEditorView }) {
   )
 }
 
+const codeField = () =>
+  document.querySelector<HTMLElement>(
+    '[data-vxs-part="editor-code"] .monaco-editor :is(.native-edit-context, textarea.inputarea)',
+  )
+const messageBox = () => document.querySelector<HTMLElement>('[data-component="prompt-input"]')
+
+/** After a control that takes itself away: the focus goes on to what it led to, unless something has taken it. */
+export function focusNext(target: () => HTMLElement | null, tries = 20) {
+  requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    const next = target()
+    if (next) return next.focus()
+    if (tries > 0) focusNext(target, tries - 1)
+  })
+}
+
 /** A column's edge: drag it, or focus it and use the arrow keys. */
 function Separator(props: {
   label: string
@@ -581,21 +634,32 @@ function Separator(props: {
   range: { min: number; max: number }
   onResize: (size: number) => void
 }) {
+  let handle: HTMLDivElement | undefined
+  // A narrow window draws the column smaller than the size asked for; the handle works from what is drawn.
+  const [drawn, setDrawn] = createSignal(Infinity)
+  onMount(() => {
+    if (!handle?.parentElement) return
+    const observer = new ResizeObserver((entries) => setDrawn(Math.round(entries[0]!.contentRect.width)))
+    observer.observe(handle.parentElement)
+    onCleanup(() => observer.disconnect())
+  })
+  const size = () => Math.min(props.size, drawn())
   return (
     <ResizeHandle
+      ref={handle}
       data-vxs-part="editor-resize"
       data-side={props.edge}
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
       aria-label={props.label}
-      aria-valuenow={props.size}
-      aria-valuemin={props.range.min}
-      aria-valuemax={props.range.max}
+      aria-valuenow={size()}
+      aria-valuemin={Math.min(props.range.min, size())}
+      aria-valuemax={size() < props.size ? size() : props.range.max}
       title={props.label}
       direction="horizontal"
       edge={props.edge}
-      size={props.size}
+      size={size()}
       min={props.range.min}
       max={props.range.max}
       onResize={props.onResize}
@@ -603,7 +667,7 @@ function Separator(props: {
         const step = event.key === "ArrowRight" ? 16 : event.key === "ArrowLeft" ? -16 : 0
         if (!step) return
         event.preventDefault()
-        const next = props.size + (props.edge === "end" ? step : -step)
+        const next = size() + (props.edge === "end" ? step : -step)
         props.onResize(Math.min(props.range.max, Math.max(props.range.min, next)))
       }}
     />

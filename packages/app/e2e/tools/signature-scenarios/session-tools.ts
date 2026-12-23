@@ -337,6 +337,8 @@ export default function scenario(options: Options = {}): Scenario {
   const busy = options.status === "busy"
   // The board's terminal view counts no changed files in its header.
   const changed = options.terminals ? [] : CHANGED
+  // What the editor saves is what the server reads back.
+  const contents = new Map(Object.entries(FILES))
   const messages = inner.mock.pageMessages
   return {
     ...inner,
@@ -355,7 +357,7 @@ export default function scenario(options: Options = {}): Scenario {
             ignored: false,
           }
         }),
-      fileContent: (path) => ({ type: "text", content: FILES[path] ?? "" }),
+      fileContent: (path) => ({ type: "text", content: contents.get(path) ?? "" }),
       pageMessages: (id, limit, before) => {
         const page = messages(id, limit, before) as { items: Parameters<typeof transcript>[0] }
         return id === WARN_ID ? { ...page, items: transcript(page.items, busy) } : page
@@ -397,6 +399,12 @@ export default function scenario(options: Options = {}): Scenario {
       )
       // No language server runs behind the fake backend: no symbols, no problems, no code actions.
       await page.route(/\/lsp\/(?:symbols|diagnostics|definition|references)(?:\?|$)/, (route) => json(route, []))
+      await page.route(/\/file\/write(?:\?|$)/, (route) => {
+        if (route.request().method() !== "POST") return route.fallback()
+        const saved: { path: string; content: string } = route.request().postDataJSON()
+        contents.set(saved.path, saved.content)
+        return json(route, true)
+      })
       await page.route(/\/find\?/, (route) => {
         const pattern = new URL(route.request().url()).searchParams.get("pattern") ?? ""
         return json(route, HITS.filter((hit) => new RegExp(pattern, "i").test(hit.lines.text)))

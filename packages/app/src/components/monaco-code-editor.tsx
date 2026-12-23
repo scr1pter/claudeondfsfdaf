@@ -556,7 +556,22 @@ export type MonacoLook = {
   cursorLine: monaco.editor.IModelDecorationOptions
   /** Marks for the file on screen, painted again whenever its text is replaced. */
   readonly decorations: monaco.editor.IModelDeltaDecoration[]
+  /** What outlives one editor: where each file was left, where typing moved its marks, and the last reveal followed. */
+  memory: {
+    files: Map<
+      string,
+      {
+        view: monaco.editor.ICodeEditorViewState | null
+        text: string
+        marks?: { key: string; ranges: monaco.Range[] }
+      }
+    >
+    revealed?: number
+  }
 }
+
+const marksKey = (decorations: monaco.editor.IModelDeltaDecoration[]) =>
+  decorations.map((item) => Object.values(item.range).join(":")).join(" ")
 
 // Time between typed chunks: at most TYPING_MAX_STEPS of these, so a replay
 // stays well under a second.
@@ -605,10 +620,8 @@ export function MonacoCodeEditor(props: {
   let cursorCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
   let cursorTimer: ReturnType<typeof setTimeout> | undefined
   let lookCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
-  let lookPainted: { model: monaco.editor.ITextModel; decorations: monaco.editor.IModelDeltaDecoration[] } | undefined
-  // With a look, a tab the user comes back to is where they left it.
-  const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>()
-  let revealedToken: number | undefined
+  let lookPainted: { model: monaco.editor.ITextModel; key: string } | undefined
+  let revealedToken = untrack(() => props.look?.memory.revealed)
   let editor: monaco.editor.IStandaloneCodeEditor | undefined
   let applyingExternal = false
   let registeredUri: string | undefined
@@ -722,6 +735,8 @@ export function MonacoCodeEditor(props: {
       const layout = editor.getLayoutInfo()
       editor.updateOptions({ lineDecorationsWidth: look.contentLeft - layout.lineNumbersWidth - FOLDING_WIDTH })
       editor.onDidChangeModel(paintLook)
+      const left = look.memory.files.get(editor.getModel()?.uri.toString() ?? "")
+      if (left?.view) editor.restoreViewState(left.view)
     }
     // The user took the editor: land the rest of a replay at once.
     editor.onDidFocusEditorText(() => animation?.finish())
@@ -757,6 +772,7 @@ export function MonacoCodeEditor(props: {
       if (cursorTimer) clearTimeout(cursorTimer)
       // Models outlive the editor, so never leave one half-typed.
       animation?.finish()
+      remember()
       editor?.dispose()
     })
   })
@@ -773,6 +789,21 @@ export function MonacoCodeEditor(props: {
       () => null,
     )
     applyingExternal = false
+    lookPainted = undefined
+  }
+
+  // With a look, a tab the user comes back to is where they left it.
+  const remember = () => {
+    const model = editor?.getModel()
+    if (!editor || !props.look || !model) return
+    props.look.memory.files.set(model.uri.toString(), {
+      view: editor.saveViewState(),
+      text: model.getValue(),
+      marks:
+        lookPainted?.model === model && lookCollection
+          ? { key: lookPainted.key, ranges: lookCollection.getRanges() }
+          : undefined,
+    })
   }
 
   // Replays an agent's landed edit as typing. The replaced span goes at once,
@@ -817,6 +848,8 @@ export function MonacoCodeEditor(props: {
       typingCaret = undefined
       if (editor?.getModel() === model) paintAttributions(model)
       paintCursors()
+      lookPainted = undefined
+      paintLook()
     }
     const tick = (time: number) => {
       frame = 0
@@ -875,10 +908,10 @@ export function MonacoCodeEditor(props: {
     if (current?.uri.toString() !== nextUri.toString()) {
       animation?.finish()
       applyingExternal = true
-      if (props.look && current) viewStates.set(current.uri.toString(), editor.saveViewState())
+      remember()
       editor.setModel(modelFor(path, value))
-      const viewState = viewStates.get(nextUri.toString())
-      if (viewState) editor.restoreViewState(viewState)
+      const left = props.look?.memory.files.get(nextUri.toString())
+      if (left?.view) editor.restoreViewState(left.view)
       applyingExternal = false
       syncCompletion()
       scheduleDiagnostics(0)
@@ -952,6 +985,8 @@ export function MonacoCodeEditor(props: {
     const model = editor.getModel()
     if (!model || model.uri.toString() !== monaco.Uri.file(props.path || "untitled.txt").toString()) return
     revealedToken = reveal.token
+    const memory = untrack(() => props.look?.memory)
+    if (memory) memory.revealed = reveal.token
     // A replay in progress scrolls with its own caret and paints when it ends.
     if (animation?.model === model) return
     // Untracked: a reveal is a one-shot on its token, not a reaction to typing.
@@ -1075,7 +1110,7 @@ export function MonacoCodeEditor(props: {
   }
 
   // The look's marks. Replacing the text drags every decoration to its end, so they are set again after that; while
-  // the user types they move with the text instead.
+  // the user types they move with the text instead, and a file the user comes back to has them where they had moved.
   const paintLook = () => {
     const look = untrack(() => props.look)
     const model = editor?.getModel()
@@ -1084,10 +1119,17 @@ export function MonacoCodeEditor(props: {
     // The path can change before its text does: the marks wait for the model they belong to.
     if (model.uri.toString() !== monaco.Uri.file(path || "untitled.txt").toString()) return
     const decorations = untrack(() => look.decorations)
-    if (lookPainted?.model === model && lookPainted.decorations === decorations && editor.hasTextFocus()) return
-    lookPainted = { model, decorations }
+    const key = marksKey(decorations)
+    if (lookPainted?.model === model && lookPainted.key === key) return
+    const left = look.memory.files.get(model.uri.toString())
+    const moved = left?.marks?.key === key && left.text === model.getValue() ? left.marks.ranges : undefined
+    lookPainted = { model, key }
     lookCollection ??= editor.createDecorationsCollection()
-    lookCollection.set(decorations)
+    lookCollection.set(
+      moved?.length === decorations.length
+        ? decorations.map((item, index) => ({ ...item, range: moved[index]! }))
+        : decorations,
+    )
   }
 
   createEffect(() => {

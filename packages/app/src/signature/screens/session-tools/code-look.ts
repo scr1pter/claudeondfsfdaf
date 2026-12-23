@@ -146,6 +146,7 @@ export function codeLook(input: {
   })
   return {
     prepare,
+    memory: { files: new Map() },
     theme: "vector-signature",
     contentLeft: 60,
     linesAbove: 5,

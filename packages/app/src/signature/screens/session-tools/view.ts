@@ -21,6 +21,8 @@ export type EditorWorkspace = {
   file?: string
   files: string[]
   running: boolean
+  /** Where it stands, in the engine's own words ("Needs Approval"). */
+  status: string
   tip: string
   watched: boolean
   watch: () => void

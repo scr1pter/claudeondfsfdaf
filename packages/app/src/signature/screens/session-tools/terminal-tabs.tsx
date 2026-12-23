@@ -9,6 +9,7 @@ import { useLanguage } from "@/context/language"
 import { useTerminal, type LocalPTY } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
 import { terminalTabLabel } from "@/pages/session/terminal-label"
+import { focusNext } from "./editor"
 import { Glyph } from "./glyphs"
 
 export function SignatureTerminalBar(props: { hide: () => void }) {
@@ -24,10 +25,19 @@ export function SignatureTerminalBar(props: { hide: () => void }) {
       titleNumber: pty.titleNumber,
       t: language.t as (key: string, vars?: Record<string, string | number | boolean>) => string,
     })
+  const hide = () => {
+    props.hide()
+    focusNext(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]'))
+  }
   const close = (id: string) => {
+    const index = terminal.all().findIndex((pty) => pty.id === id)
     const last = terminal.all().length === 1
     void terminal.close(id)
-    if (last) props.hide()
+    if (last) return hide()
+    focusNext(() => {
+      const tabs = list?.querySelectorAll<HTMLElement>('[role="tab"]')
+      return tabs?.[Math.min(index, tabs.length - 1)] ?? null
+    })
   }
   // The arrows move between tabs without opening them: an opened terminal takes the focus.
   const move = (event: KeyboardEvent) => {
@@ -78,7 +88,7 @@ export function SignatureTerminalBar(props: { hide: () => void }) {
         data-slot="icon"
         aria-label={language.t("vxs.terminal.hide")}
         title={tip(language.t("vxs.terminal.hide"), "terminal.toggle")}
-        onClick={() => props.hide()}
+        onClick={hide}
       >
         <Glyph name="chevron" />
       </button>

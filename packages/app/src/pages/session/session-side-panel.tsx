@@ -1,4 +1,4 @@
-import { OPEN_PREVIEW } from "@/features/browser-agent/activity"
+import { OPEN_PREVIEW, previewAddress } from "@/features/browser-agent/activity"
 import {
   For,
   Match,
@@ -2333,6 +2333,7 @@ export function CodespaceWorkbench(props: {
   const signature = useSignature()
   // Signature: the user closed the last tab, so no changed file opens in its place.
   let emptied = false
+  createEffect(on(editorSessionID, () => (emptied = false), { defer: true }))
   const closeFile = (path: string) => {
     const remaining = openFiles().filter((item) => item !== path)
     setOpenFiles(remaining)
@@ -2372,6 +2373,7 @@ export function CodespaceWorkbench(props: {
       setExternalConflicts(path, false)
     }
     setDrafts(path, nextContent)
+    typedIn = { client: sdk().client, directory: sdk().directory }
   }
 
   createEffect(() => {
@@ -2443,6 +2445,23 @@ export function CodespaceWorkbench(props: {
   )
   onCleanup(() => {
     if (autosaveTimer) clearTimeout(autosaveTimer)
+  })
+  // Signature: an edit made just before the editor closes is written too. The project is the one it was typed in.
+  let typedIn: { client: ReturnType<typeof sdk>["client"]; directory: string } | undefined
+  onCleanup(() => {
+    if (!typedIn || !untrack(signature)) return
+    const { client, directory } = typedIn
+    untrack(openFiles)
+      .filter((path) => drafts[path] !== undefined && drafts[path] !== draftBases[path] && !externalConflicts[path])
+      .forEach((path) => {
+        void client.file.write({ directory, path, content: drafts[path] }).then(
+          () => {
+            notifyWorkspaceFileSaved({ directory, path })
+            if (sdk().directory === directory) void file.load(path, { force: true })
+          },
+          () => showToast({ variant: "error", title: "Could not save edit", description: path }),
+        )
+      })
   })
 
   // Models often wrap output in ``` fences even when told not to; strip them.
@@ -2857,7 +2876,8 @@ export function CodespaceWorkbench(props: {
             file: latest,
             files,
             running: workspaceIsRunning(workspace.status),
-            tip: `${workspace.taskPrompt}\n${workspace.lastAction}\n${workspace.gitBranch ?? workspace.isolatedPath}`,
+            status: workspaceStatusLabel(workspace.status),
+            tip: `${workspace.taskPrompt}\n${workspace.lastAction} · ${workspaceStatusLabel(workspace.status)}\n${workspace.gitBranch ?? workspace.isolatedPath}`,
             watched: followedWorkspace() === workspace.id,
             watch: () => {
               if (!latest) return
@@ -4612,7 +4632,12 @@ export function SessionSidePanel(props: {
     announceWorkspaceMode("agent")
   }
   // "Show" on the browser indicator: Preview on this session's own browser.
-  const onOpenPreview = () => openPreviewTab()
+  // One that names a page opens it there.
+  const onOpenPreview = (event: Event) => {
+    const url = previewAddress(event)
+    if (url) return openInBrowser(url)
+    openPreviewTab()
+  }
   globalThis.window?.addEventListener(OPEN_PREVIEW, onOpenPreview)
   onCleanup(() => globalThis.window?.removeEventListener(OPEN_PREVIEW, onOpenPreview))
 
@@ -4683,6 +4708,11 @@ export function SessionSidePanel(props: {
     // the Background tasks pane, and a field in the panel (the Changes filter clears
     // first; once it is empty, Esc there leaves the field and the next one closes).
     const target = event.target
+    // Signature draws the editor beside the terminal and the message box: Esc typed there is theirs.
+    if (signature() && target instanceof Element) {
+      if (target.closest("#terminal-panel")) return
+      if (activeTab() === "codespace" && target.closest("[data-vector-session-conversation]")) return
+    }
     if (target instanceof Element && target.closest('[data-component="file-search"], .vector-bg-tasks')) return
     if (
       target instanceof HTMLElement &&
@@ -4864,9 +4894,7 @@ export function SessionSidePanel(props: {
         data-vector-review-panel
         data-vxs-panel={signature() ? panelStripKind(stripPanes()) : undefined}
         // Signature names the panel after its open pane, as the boards do ("Changes"); a file tab keeps today's name.
-        aria-label={language.t(
-          (signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles",
-        )}
+        aria-label={language.t((signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles")}
         aria-hidden={!open()}
         inert={!open()}
         class="relative min-w-0 h-full flex shrink-0 overflow-hidden bg-background-base"

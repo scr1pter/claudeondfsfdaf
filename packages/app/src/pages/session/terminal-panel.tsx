@@ -39,7 +39,9 @@ export function TerminalPanel() {
   const size = createSizing()
   const signature = useSignature()
   const offset = () => (signature() ? terminalLook.heightOffset : 0)
-  const height = createMemo(() => layout.terminal.height() - offset())
+  const height = createMemo(() =>
+    signature() ? Math.max(100, layout.terminal.height() - offset()) : layout.terminal.height(),
+  )
   const close = () => view().terminal.close()
   let root: HTMLDivElement | undefined
 
