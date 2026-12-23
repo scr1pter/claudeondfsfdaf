@@ -479,7 +479,7 @@ describe("tabs", () => {
     const shared = await run({ contextId, command: "readLogs" })
     expect(shared).toMatchObject({ ok: true, url: "http://localhost:3000/plain", console: [], network: [] })
     expect(JSON.stringify(shared)).not.toMatch(/secret/i)
-    await run({ contextId, command: "closeBrowser" })
+    await run({ contextId, command: "closeBrowser" }, event)
   })
 
   test("nothing of the agent's changes what the panel shows, or where the keyboard is, over a private page", async () => {
@@ -525,6 +525,68 @@ describe("tabs", () => {
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
+  test("another task's agent leaves the keyboard alone while any panel shows a private page", async () => {
+    const mine = panel()
+    const other = panel()
+    await run({ contextId: "ses_mine", command: "attach", bounds: BOUNDS }, mine.event)
+    await run({ contextId: "ses_mine", command: "openUrl", url: "http://localhost:3000/login" }, mine.event)
+    await run({ contextId: "ses_mine", command: "setShared", shared: false }, mine.event)
+    await run({ contextId: "ses_other", command: "attach", bounds: BOUNDS }, other.event)
+    await run({ contextId: "ses_other", command: "openUrl", url: "http://localhost:3000/form" })
+    const form = latest()
+    const focused: number[] = []
+    form.webContents.focus = () => void focused.push(form.webContents.id)
+    // Nor does a page that loads take it, as Electron has it do unless told otherwise.
+    expect(form.options.webPreferences.focusOnNavigation).toBe(false)
+    form.webContents.executeJavaScriptInIsolatedWorld = (async () => ({ ok: true })) as never
+    for (const command of [
+      { contextId: "ses_other", command: "typeRef", ref: "ref_1", text: "x" },
+      { contextId: "ses_other", command: "press", key: "F2" },
+    ] as const)
+      expect(await run(command)).toMatchObject({ ok: false, error: agent.KEYBOARD_BUSY })
+    expect(focused).toEqual([])
+    expect(form.webContents.inputs).toEqual([])
+    await run({ contextId: "ses_mine", command: "setShared", shared: true }, mine.event)
+    expect(await run({ contextId: "ses_other", command: "press", key: "F2" })).toMatchObject({ ok: true })
+    expect(focused).toHaveLength(1)
+    await run({ contextId: "ses_mine", command: "closeBrowser" }, mine.event)
+    await run({ contextId: "ses_other", command: "closeBrowser" }, other.event)
+  })
+
+  test("a key on its way stops when the page goes private between its events", async () => {
+    const { event } = panel()
+    const contextId = "ses_key"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/form" })
+    const form = latest().webContents
+    // The page answers whether a credential field has the focus; the user presses Private while it does.
+    form.executeJavaScriptInIsolatedWorld = async () => {
+      if (form.inputs.length === 1) await run({ contextId, command: "setShared", shared: false }, event)
+      return undefined
+    }
+    expect(await run({ contextId, command: "press", key: "a" })).toMatchObject({ ok: false })
+    expect(form.inputs.map((input) => input.type)).toEqual(["keyDown"])
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("what the user types in one tab lets no other tab go to a new site", async () => {
+    const { event } = panel()
+    const contextId = "ses_gesture"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" }, event)
+    const one = latest().webContents
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/two" }, event)
+    const two = latest().webContents
+    two.emit("input-event", {}, { type: "keyDown" })
+    const behind = preventable({})
+    one.emit("will-navigate", behind, "https://elsewhere.example/")
+    expect(behind.prevented()).toBe(true)
+    const own = preventable({})
+    two.emit("will-navigate", own, "https://elsewhere.example/")
+    expect(own.prevented()).toBe(false)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
   test("typing does not take the keyboard once the user has put another tab in front", async () => {
     const { event } = panel()
     const contextId = "ses_keyboard"
@@ -562,7 +624,7 @@ describe("tabs", () => {
     expect(() => parseBrowserAgentInput({ contextId, command: "setShared", shared: true })).toThrow(
       "Unknown browser command",
     )
-    await run({ contextId, command: "closeBrowser" })
+    await run({ contextId, command: "closeBrowser" }, event)
   })
 
   test("a click or a key does not land on a page that went private while Vector waited for it", async () => {
