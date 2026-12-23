@@ -2,7 +2,7 @@
 // from the address, /place/settings/<page>/<section>; with a section the page opens scrolled to it.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
-import { useLocation } from "@solidjs/router"
+import { useIsRouting, useLocation } from "@solidjs/router"
 import { createEffect, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useFrameContext } from "../frame/frame-context"
@@ -36,6 +36,7 @@ export function SettingsShell(props: { rest: string }) {
   const opener = document.activeElement
   const ctx = useFrameContext()
   const location = useLocation()
+  const routing = useIsRouting()
   const hairline = createScrolledHairline()
   const target = () => parseSettingsRest(props.rest)
   // An address with a page that does not exist, that this build does not have yet or that this person does not have,
@@ -56,13 +57,17 @@ export function SettingsShell(props: { rest: string }) {
 
   // Close goes back past every Settings page that was opened, one step of the app's own history at a time, so Back and
   // Forward stay in step with it. Settings opened by address has nothing before it: Home. A step that goes nowhere
-  // ends at Home too, or the closed page would stay on screen.
+  // ends at Home too, or the closed page would stay on screen; one still on its way (a slow page, a busy computer) is
+  // waited for.
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
   const home = () => ctx.navigate("/")
   const step = () => {
     clearTimeout(stuck.timer)
     if (!canBack()) return home()
-    stuck.timer = setTimeout(home, 500)
+    const check = () => {
+      stuck.timer = setTimeout(() => (routing() ? check() : home()), 500)
+    }
+    check()
     historyBack(ctx.trigger)
   }
   const close = () => {
@@ -121,16 +126,22 @@ export function SettingsShell(props: { rest: string }) {
       }
       const ends: (() => void)[] = []
       onCleanup(() => ends.forEach((end) => end()))
-      // A page that still loads has no headings yet: wait for them, but not for long.
-      const observer = new MutationObserver(() => show() && observer.disconnect())
+      // A page that still loads, or waits for the desktop app's answer, has no such heading yet: look again on every
+      // change until it is there or the person moves on, so the page never jumps under someone who is using it.
+      const observer = new MutationObserver(() => show() && stop())
+      const moves = ["wheel", "touchmove", "pointerdown", "keydown"] as const
+      const stop = () => {
+        observer.disconnect()
+        moves.forEach((name) => window.removeEventListener(name, stop, true))
+      }
       const frame = requestAnimationFrame(() => {
-        if (!show()) observer.observe(scroller, { childList: true, subtree: true })
+        if (show()) return
+        observer.observe(scroller, { childList: true, subtree: true, attributeFilter: ["data-section"] })
+        moves.forEach((name) => window.addEventListener(name, stop, { capture: true, passive: true }))
       })
-      const limit = setTimeout(() => observer.disconnect(), 5000)
       ends.push(() => {
         cancelAnimationFrame(frame)
-        clearTimeout(limit)
-        observer.disconnect()
+        stop()
       })
     }),
   )

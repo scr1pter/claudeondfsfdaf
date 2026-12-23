@@ -191,6 +191,34 @@ test("Close gives the focus back: to what opened Settings, or to the message box
   await expect(opener).toBeFocused()
 })
 
+// Account's sections wait for the desktop app's answer, which can take longer than any fixed wait.
+const late = (page: Page) =>
+  page.locator('[data-vxs-settings="content"]').evaluate((node) => {
+    const section = document.createElement("div")
+    section.dataset.section = "late"
+    section.style.cssText = "margin-top: 2000px; height: 2000px"
+    section.innerHTML = '<h2 tabindex="-1">Late</h2>'
+    node.append(section)
+  })
+const scrolled = (page: Page) => page.locator('[data-vxs-settings="content"]').evaluate((node) => node.scrollTop)
+
+test("a linked section that comes late is still shown", async ({ page }) => {
+  await open(page, { settings: "shortcuts/late" })
+  await page.waitForTimeout(5500)
+  await late(page)
+  await expect(page.getByRole("heading", { name: "Late" })).toBeFocused()
+  expect(await scrolled(page)).toBeGreaterThan(1000)
+})
+
+test("a linked section that comes after the person moved on does not move the page", async ({ page }) => {
+  await open(page, { settings: "shortcuts/late" })
+  await search(page).click()
+  await late(page)
+  await page.waitForTimeout(300)
+  await expect(search(page)).toBeFocused()
+  expect(await scrolled(page)).toBe(0)
+})
+
 test("the frame does not overflow sideways at the sidebar's narrowest and widest", async ({ page }) => {
   for (const sidebar of [228, 460]) {
     await open(page, { sidebar, width: 1100 })

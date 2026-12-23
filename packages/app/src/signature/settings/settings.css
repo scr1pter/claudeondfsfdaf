@@ -382,7 +382,12 @@ html[data-shell="signature"] [data-vxs-settings="select"] > [data-part="chevron"
   color: var(--vxs-text-3);
 }
 
-/* Its menu: the mark comes first, the note reads 12/16. */
+/* Its menu: a list longer than the window scrolls inside it, the mark comes first, the note reads 12/16. */
+html[data-shell="signature"] [data-vxs-settings="select-menu"] {
+  max-height: var(--kb-popper-content-available-height);
+  overflow-y: auto;
+}
+
 html[data-shell="signature"] [data-vxs-settings="select-menu"] [data-vxs="menu-item"] {
   padding: 0 10px 0 8px;
 }
