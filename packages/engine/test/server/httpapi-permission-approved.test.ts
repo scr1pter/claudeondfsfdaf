@@ -162,6 +162,11 @@ describe("permission approvals HttpApi", () => {
       // Allowed in Settings, the run's own rules decide again.
       yield* save({ browser_external: { "https://imported.test": "allow" } })
       expect(yield* open(first, "https://imported.test/")).toEqual(Exit.succeed(undefined))
+
+      // The file's order decides, not the change's: a refusal further down goes on holding.
+      yield* save({ browser_external: { "*https://imported.test": "deny" } })
+      yield* save({ browser_external: { "https://imported.test": "allow" } })
+      expect(Exit.isFailure(yield* open(first, "https://imported.test/"))).toBe(true)
     }),
   )
 })

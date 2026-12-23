@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { siteAddresses } from "../../../../app/src/features/browser-agent/import-signins"
 import { allAsk, askPatch, setToAsk } from "./ask"
 
@@ -99,13 +100,94 @@ test("hundreds of sites, on top of hundreds, take no time to speak of", () => {
 })
 
 test("rules that reach a site from outside its own name still count", () => {
-  for (const pattern of ["https://*hub.com", "https://*.com", "*://*", "https://github.???"]) {
+  for (const pattern of ["https://*hub.com", "https://*.com", "*://*", "https://github.???", "https://docs.git*"]) {
     const rules = Object.fromEntries(siteAddresses("github.com").map((address) => [address, "ask"]))
     const permission = { browser_external: { "*": "ask", ...rules, [pattern]: "allow" } }
     expect(allAsk({ permission }, ["github.com"])).toBe(false)
   }
   const denied = after({ browser_external: { "*": "allow", "https://*.com": "deny" } }, ["github.com"])
   expect(denied.permission.browser_external!["https://github.com"]).toBe("deny")
+})
+
+describe("what the person refused for a part of the site", () => {
+  // As the engine reads a list: the last rule that matches, and "ask" where none does.
+  const says = (rules: Record<string, string>, address: string) =>
+    Object.entries(rules).findLast(([pattern]) => Wildcard.match(address, pattern))?.[1] ?? "ask"
+
+  test("stays refused, however it is written", () => {
+    for (const [pattern, address] of [
+      ["https://accounts.google.com", "https://accounts.google.com"],
+      ["*://accounts.google.com", "https://accounts.google.com"],
+      ["*accounts.google.com*", "https://accounts.google.com:8443"],
+      ["https://accounts.google.com*", "https://accounts.google.com"],
+      ["https://mail.google.*", "https://mail.google.com"],
+      ["http*://mail.google.com", "http://mail.google.com"],
+      ["https://*:8443", "https://mail.google.com:8443"],
+      ["https://*", "https://mail.google.com:8443"],
+    ] as const) {
+      const rules = after({ browser_external: { "*": "ask", [pattern]: "deny" } }, ["google.com"]).permission
+      expect([pattern, says(rules.browser_external!, address)]).toEqual([pattern, "deny"])
+      expect(says(rules.browser_external!, "http://google.com")).toBe("ask")
+    }
+  })
+
+  test("a site under a name that belongs to many keeps the refusal of the whole name", () => {
+    const rules = { "*": "allow", "https://*.amazonaws.com": "deny" }
+    const bucket = "https://bucket.s3.amazonaws.com"
+    expect(
+      says(after({ browser_external: rules }, ["bucket.s3.amazonaws.com"]).permission.browser_external!, bucket),
+    ).toBe("deny")
+    const own = { "*": "allow", [bucket]: "deny" }
+    expect(says(after({ browser_external: own }, ["amazonaws.com"]).permission.browser_external!, bucket)).toBe("deny")
+  })
+
+  test("a list of the only sites allowed goes on allowing the others", () => {
+    const rules = { "*": "deny", "https://github.com": "allow", "https://other.test": "allow" }
+    const result = after({ browser_external: rules }, ["github.com"]).permission.browser_external!
+    expect(says(result, "https://github.com")).toBe("ask")
+    expect(says(result, "https://gist.github.com")).toBe("deny")
+    expect(says(result, "https://other.test")).toBe("allow")
+  })
+
+  test("nothing is ever loosened, in any order of rules", () => {
+    // The same made-up lists on every run.
+    const state = { seed: 7 }
+    const pick = <T>(list: readonly T[]) => {
+      state.seed = (state.seed * 1103515245 + 12345) % 2147483648
+      return list[Math.floor((state.seed / 2147483648) * list.length)]!
+    }
+    const sites = ["a.test", "b.a.test", "c.test"]
+    const patterns = ["https://", "http://", "*://", "*https://", "http*://", "*"].flatMap((scheme) =>
+      [...sites, "*.a.test", "*.b.a.test", "b.*", "*a.test", "?.a.test", "*", "*.test"].flatMap((host) =>
+        ["", ":*", ":81", "*"].map((port) => scheme + host + port),
+      ),
+    )
+    const addresses = ["https", "http"].flatMap((scheme) =>
+      [...sites, "x.b.a.test", "d.a.test", "a.other"].flatMap((host) =>
+        ["", ":81", ":99"].map((port) => `${scheme}://${host}${port}`),
+      ),
+    )
+    const rank = { allow: 0, ask: 1, deny: 2 } as Record<string, number>
+    for (let run = 0; run < 1500; run++) {
+      const before = Object.fromEntries(
+        Array.from({ length: 1 + (run % 6) }, () => [pick(patterns), pick(["ask", "allow", "deny"])]),
+      )
+      const result = after({ browser_external: before }, ["a.test"])
+      const rules = result.permission.browser_external!
+      const wrong = addresses.filter((address) => {
+        const own = new URL(address).hostname === "a.test" || new URL(address).hostname.endsWith(".a.test")
+        const [was, is] = [rank[says(before, address)]!, rank[says(rules, address)]!]
+        return is < was || (own && is === rank.allow)
+      })
+      expect({ before, wrong, asks: result.asks }).toEqual({ before, wrong: [], asks: true })
+      // Imported again, and once more, it stays as it is.
+      const again = after({ browser_external: rules }, ["a.test"]).permission.browser_external!
+      expect(addresses.filter((address) => says(again, address) !== says(rules, address))).toEqual([])
+      expect(Object.keys(after({ browser_external: again }, ["a.test"]).permission.browser_external!)).toEqual(
+        Object.keys(again),
+      )
+    }
+  })
 })
 
 describe("through the engine", () => {

@@ -4,8 +4,9 @@ import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { EventV2 } from "@vectordevai/core/event"
-import { Wildcard } from "@vectordevai/core/util/wildcard"
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Installation } from "@/installation"
+import { BrowserSites } from "@/server/browser-sites"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Redaction } from "@vectordevai/core/redaction"
@@ -43,28 +44,15 @@ function parseBody(body: string) {
   }
 }
 
-// Vector's browser: opening a page of a site, and acting on it.
-const SITE_PERMISSIONS = ["browser_external", "browser_interact"] as const
-
-// What a config says about single sites in Vector's browser, without a rule that a later, wider one undoes.
-function siteRules(config: { readonly permission?: ConfigPermissionV1.Info }) {
-  const all = Permission.fromConfig(config.permission ?? {})
-  // Only a rule that says something else can undo one. Imported sites are hundreds of rules that all say "ask".
-  const others = new Map(
-    (["ask", "allow", "deny"] as const).map((action) => [action, all.filter((rule) => rule.action !== action)]),
-  )
-  return all.filter(
-    (rule) =>
-      SITE_PERMISSIONS.some((name) => name === rule.permission) &&
-      rule.pattern !== "*" &&
-      (!others
-        .get(rule.action)
-        ?.some(
-          (other) => Wildcard.match(rule.permission, other.permission) && Wildcard.match(rule.pattern, other.pattern),
-        ) ||
-        Permission.evaluate(rule.permission, rule.pattern, all).action === rule.action),
-  )
-}
+// What a config says about single sites in Vector's browser, in the file's order, without a rule that a later, wider one
+// undoes.
+const siteRules = (config: { readonly permission?: ConfigPermissionV1.Info }) =>
+  SiteRules.PERMISSIONS.flatMap((permission) => {
+    const rules = SiteRules.read([config.permission ?? {}], permission)
+    return rules.list
+      .filter((rule) => rule.own && rule.pattern !== "*" && rules.decided(rule.pattern) === rule.action)
+      .map((rule) => ({ permission, pattern: rule.pattern, action: rule.action }))
+  })
 
 export function globalEventResponse(principal: Principal) {
   return Effect.gen(function* () {
@@ -150,7 +138,8 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     // site, but not open it. An invalid config has no rules to hold, and says so where it is used.
     if (Option.isSome(permissions))
       yield* config.readGlobal().pipe(
-        Effect.flatMap((global) => permissions.value.settle(siteRules(global))),
+        Effect.map(siteRules),
+        Effect.flatMap((rules) => permissions.value.settle(rules, rules)),
         Effect.catchCause((cause) => Effect.logWarning("could not read the site rules", { cause })),
       )
     // A change to zero data retention, made here or by hand, reloads the idle instances, as a config update does, so
@@ -194,11 +183,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       // So is Vector everywhere's: this computer's project folders and limits. A guest loads the app from this route
       // but cannot change it, so it gets the rest.
       // Nor does it learn which sites the owner decided on in Vector's browser, those of imported sign-ins among them.
-      if (!(yield* RequestOwner.owner))
-        return {
-          ...omit(global, ["local", "everywhere"]),
-          ...(global.permission ? { permission: omit(global.permission, SITE_PERMISSIONS) } : {}),
-        }
+      if (!(yield* RequestOwner.owner)) return BrowserSites.hideFromGuest(omit(global, ["local", "everywhere"]))
       return global
     })
 
@@ -210,7 +195,14 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       const result = yield* config.updateGlobal(ctx.payload)
       // A choice about a site in Vector's browser holds from now on, also in a run that is already going: importing a
       // sign-in sets its site to ask, and nothing said before the import may answer for it.
-      if (Option.isSome(permissions)) yield* permissions.value.settle(siteRules(ctx.payload))
+      if (Option.isSome(permissions)) {
+        const named = siteRules(ctx.payload)
+        const rules = yield* config.readGlobal().pipe(
+          Effect.map(siteRules),
+          Effect.catchCause(() => Effect.succeed(named)),
+        )
+        yield* permissions.value.settle(rules, named)
+      }
       if (result.changed) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
       // An update that wrote nothing keeps the cached config, which may predate an edit made outside Vector.
       if (!result.changed) yield* config.invalidate()

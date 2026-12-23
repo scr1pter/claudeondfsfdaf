@@ -1694,7 +1694,7 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
     const saved = await call("/global/config", {
       method: "PATCH",
       headers: owner,
-      body: JSON.stringify({ local, permission }),
+      body: JSON.stringify({ local, permission, agent: { build: { permission: permission } } }),
     })
     expect(saved.status).toBe(200)
     const read = async (headers: Record<string, string>) => {
@@ -1710,6 +1710,15 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
     // Nor the sites the owner decided on in Vector's browser: an imported sign-in is one of them.
     expect((await read(owner)).permission).toEqual(permission)
     expect(forGuest.permission).toEqual({ edit: "ask" })
+    for (const route of ["/global/config", "/config", "/agent", "/api/agent"]) {
+      const text = async (headers: Record<string, string>) => {
+        const response = await call(route, { headers: { ...headers, "x-vector-workspace": "wrk_allowed" } })
+        expect([route, response.status]).toEqual([route, 200])
+        return response.text()
+      }
+      expect([route, (await text(owner)).includes("imported.test")]).toEqual([route, true])
+      expect([route, (await text(guest)).includes("imported.test")]).toEqual([route, false])
+    }
   } finally {
     Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
     const restore = () =>

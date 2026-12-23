@@ -30,7 +30,14 @@ it.live(
       Effect.promise(() => tmpdir({ git: true })),
       (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
     )
-    const asks = { "https://imported.test": "ask", "https://*.imported.test": "ask", "https://undone.test": "ask" }
+    // Hundreds of imported sites under "allow" for new ones: reading them must not hold up the start.
+    const many = Array.from({ length: 600 }, (_, at) => [`https://site${at}.test`, `https://*.site${at}.test`]).flat()
+    const asks = {
+      ...Object.fromEntries(many.map((pattern) => [pattern, "ask"])),
+      "https://imported.test": "ask",
+      "https://*.imported.test": "ask",
+      "https://undone.test": "ask",
+    }
     yield* Effect.promise(() =>
       Bun.write(
         file,

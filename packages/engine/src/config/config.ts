@@ -706,24 +706,34 @@ const JSONC_FORMAT = { insertSpaces: true, tabSize: 2 }
  * and format the whole file again. What says so already stays, what says something else changes in its place, and the
  * new ones go in together at the end.
  */
-function patchWords(input: string, patch: Record<string, unknown>, path: string[]) {
+function patchWords(input: string, patch: Record<string, unknown>, path: string[]): string {
   const root = parseTree(input)
   const object = root && findNodeAtLocation(root, path)
-  // No list yet, or one word where the list goes.
-  if (object?.type !== "object")
-    return applyEdits(input, modify(input, path, patch, { formattingOptions: JSONC_FORMAT }))
-  const known = new Map(object.children?.map((item) => [item.children?.[0]?.value, item.children?.[1]?.value]))
+  const [first, ...others] = Object.entries(patch)
+  // No list yet, or one word where the list goes: it starts with the first, and the rest follow it.
+  if (object?.type !== "object") {
+    const list = modify(input, path, Object.fromEntries([first!]), { formattingOptions: JSONC_FORMAT })
+    return patchJsonc(applyEdits(input, list), patch, path)
+  }
+  if (!object.children?.length)
+    return patchJsonc(patchJsonc(input, first![1], [...path, first![0]]), Object.fromEntries(others), path)
+
+  const known = new Map(object.children.map((item) => [item.children?.[0]?.value, item.children?.[1]?.value]))
   const changed = Object.entries(patch).reduce(
     (result, [key, value]) =>
       known.has(key) && known.get(key) !== value ? patchJsonc(result, value, [...path, key]) : result,
     input,
   )
   const added = Object.entries(patch).filter(([key]) => !known.has(key))
-  const last = findNodeAtLocation(parseTree(changed)!, path)?.children?.at(-1)
-  if (!last) return added.reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), changed)
+  const last = findNodeAtLocation(parseTree(changed)!, path)!.children!.at(-1)!
   const at = last.offset + last.length
-  const text = added.map(([key, value]) => `,${JSON.stringify(key)}:${JSON.stringify(value)}`).join("")
+  // Each on a line of its own, as the last one is. A list written on one line is laid out again.
+  const line = /\r?\n[ \t]*$/.exec(changed.slice(0, last.offset))?.[0]
+  const text = added
+    .map(([key, value]) => `,${line ?? ""}${JSON.stringify(key)}:${line ? " " : ""}${JSON.stringify(value)}`)
+    .join("")
   const grown = changed.slice(0, at) + text + changed.slice(at)
+  if (line || !text) return grown
   return applyEdits(grown, format(grown, { offset: at, length: text.length }, JSONC_FORMAT))
 }
 

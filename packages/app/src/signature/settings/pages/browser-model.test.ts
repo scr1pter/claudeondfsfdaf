@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { siteAddresses } from "@/features/browser-agent/import-signins"
 import {
   browserOn,
@@ -116,6 +117,62 @@ describe("browser permission rules", () => {
       browser_external: { "https://b.a.example": "allow", "*https://b.a.example": "allow" },
       browser_interact: { "https://b.a.example": "allow", "*https://b.a.example": "allow" },
     })
+  })
+
+  // As the engine saves a change: a key that is there keeps its place.
+  const saved = (rules: Rules, patch: Rules): Rules => ({
+    browser_external: { ...rules.browser_external, ...patch.browser_external },
+    browser_interact: { ...rules.browser_interact, ...patch.browser_interact },
+  })
+  type Rules = Record<"browser_external" | "browser_interact", Record<string, string>>
+  const says = (rules: Rules, address: string) =>
+    [rules.browser_external, rules.browser_interact].map(
+      (list) => Object.entries(list).findLast(([pattern]) => Wildcard.match(address, pattern))?.[1] ?? "ask",
+    )
+
+  test("a row of one address holds what it says, also under an imported site", () => {
+    const site = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
+    const own = { "*": "ask", "https://b.a.example": "allow", ...site }
+    // The import's rules come later in the file, so the row says what they do.
+    const first = { browser_external: own, browser_interact: own }
+    expect(sites(first)).toEqual([])
+    const blocked = saved(first, sitePatch({ ...first }, "https://b.a.example", "blocked"))
+    expect(says(blocked, "https://b.a.example")).toEqual(["deny", "deny"])
+    expect(sites(blocked)).toMatchObject([{ host: "b.a.example", access: "blocked" }])
+    const used = saved(blocked, sitePatch(blocked, "https://a.example", "use"))
+    expect(says(used, "https://a.example")).toEqual(["allow", "allow"])
+    expect(says(used, "https://c.a.example:8443")).toEqual(["allow", "allow"])
+    expect(says(used, "https://b.a.example")).toEqual(["deny", "deny"])
+    expect(sites(used).map((row) => [row.host, row.access])).toEqual([
+      ["b.a.example", "blocked"],
+      ["a.example", "use"],
+    ])
+    // And back again.
+    const both = saved(used, sitePatch(used, "https://b.a.example", "use"))
+    expect(says(both, "https://b.a.example")).toEqual(["allow", "allow"])
+    expect(sites(both).map((row) => row.access)).toEqual(["use", "use"])
+  })
+
+  test("a site's choice leaves a row of one of its addresses as it is, also where both said the same", () => {
+    const site = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
+    const own = { "*": "allow", "https://b.a.example": "ask", ...site }
+    const rules = { browser_external: own, browser_interact: own }
+    const used = saved(rules, sitePatch(rules, "https://a.example", "use"))
+    expect(says(used, "https://a.example")).toEqual(["allow", "allow"])
+    expect(says(used, "https://b.a.example")).toEqual(["ask", "ask"])
+    expect(sites(used).map((row) => [row.host, row.asks, row.access])).toEqual([
+      ["b.a.example", true, undefined],
+      ["a.example", false, "use"],
+    ])
+  })
+
+  test("a rule for many sites is read as the engine reads it", () => {
+    const list = { "*": "ask", "https://a.example": "deny", "https://*.example": "allow" }
+    const rules = { browser_external: list, browser_interact: list }
+    expect(sites(rules).find((site) => site.host === "a.example")?.access).toBe("use")
+    const blocked = saved(rules, sitePatch(rules, "https://a.example", "blocked"))
+    expect(says(blocked, "https://a.example")).toEqual(["deny", "deny"])
+    expect(says(blocked, "https://b.example")).toEqual(["allow", "allow"])
   })
 
   test("a thousand imported sites are listed without a pause", () => {

@@ -12,6 +12,7 @@ import { Effect } from "effect"
 import { omit } from "remeda"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { ServerAuth } from "@/server/auth"
+import { BrowserSites } from "@/server/browser-sites"
 import { GlobalLifecycle } from "@/server/global-lifecycle"
 import { InstanceHttpApi } from "../api"
 import { ConfigLockedError, PromptTrustApproval } from "../groups/config"
@@ -39,7 +40,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
       const config = { ...Redaction.redactConfig(yield* configSvc.get()), locked: Config.lockedKeys() }
       // Vector everywhere's block holds the owner's project folders and limits, as on GET /global/config.
-      if (!(yield* RequestOwner.owner)) return omit(config, ["everywhere"])
+      if (!(yield* RequestOwner.owner)) return BrowserSites.hideFromGuest(omit(config, ["everywhere"]))
       return config
     })
 

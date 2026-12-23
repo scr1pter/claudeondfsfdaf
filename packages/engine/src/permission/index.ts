@@ -41,10 +41,14 @@ export interface Interface {
   /** Forgets this folder's "always" answer for one permission and pattern, so it asks again. Returns whether it held. */
   readonly forget: (rule: { permission: string; pattern: string }) => Effect.Effect<boolean>
   /**
-   * Takes over rules the person's settings just gave sites, in every folder. One that asks or refuses holds at once,
-   * also in a run that keeps its earlier rules until it ends, and takes back the "always" answers given for the site.
+   * Takes over what the person's settings say about single sites, all of it in the file's order, for every folder. One
+   * that asks or refuses holds at once, also in a run that keeps its earlier rules until it ends. Those in `named` were
+   * just chosen, and take back the "always" answers given for the site.
    */
-  readonly settle: (rules: ReadonlyArray<PermissionV1.Rule>) => Effect.Effect<void>
+  readonly settle: (
+    rules: ReadonlyArray<PermissionV1.Rule>,
+    named: ReadonlyArray<PermissionV1.Rule>,
+  ) => Effect.Effect<void>
 }
 
 interface PendingEntry {
@@ -82,12 +86,14 @@ const layer = Layer.effect(
     // "Allow always" lasts until Vector quits. The rules are kept here by folder rather than in the instance state, so
     // a folder that reloads (a settings change, a trust or prompt-file approval) keeps them.
     const approvals = new Map<string, PermissionV1.Rule[]>()
-    // The rules settled since Vector started, latest last.
-    const settled: PermissionV1.Rule[] = []
+    // What the person's own config says about single sites, in its order.
+    const settled: { rules: ReadonlyArray<PermissionV1.Rule> } = { rules: [] }
     // What the rules in force say. A settled one only tightens them: a site it allows is left to the run's own rules.
     const current = (permission: string, pattern: string, ruleset: PermissionV1.Ruleset) => {
       const own = evaluate(permission, pattern, ruleset)
-      const latest = settled.findLast((rule) => rule.permission === permission && Wildcard.match(pattern, rule.pattern))
+      const latest = settled.rules.findLast(
+        (rule) => rule.permission === permission && Wildcard.match(pattern, rule.pattern),
+      )
       return latest && latest.action !== "allow" && own.action !== "deny" ? latest : own
     }
     const state = yield* InstanceState.make<State>(
@@ -289,14 +295,12 @@ const layer = Layer.effect(
       return true
     })
 
-    const settle = Effect.fn("Permission.settle")(function* (rules: ReadonlyArray<PermissionV1.Rule>) {
-      const key = (rule: PermissionV1.Rule) => `${rule.permission} ${rule.pattern}`
-      const replaced = new Set(rules.map(key))
-      const kept = settled.filter((item) => !replaced.has(key(item)))
-      settled.length = 0
-      // One by one: thousands are too many arguments for one call.
-      kept.concat(rules).forEach((rule) => settled.push(rule))
-      const tighter = rules.filter((rule) => rule.action !== "allow")
+    const settle = Effect.fn("Permission.settle")(function* (
+      rules: ReadonlyArray<PermissionV1.Rule>,
+      named: ReadonlyArray<PermissionV1.Rule>,
+    ) {
+      settled.rules = rules
+      const tighter = named.filter((rule) => rule.action !== "allow")
       // Each array is changed in place: a loaded folder's state holds the same one.
       for (const approved of approvals.values())
         approved.splice(

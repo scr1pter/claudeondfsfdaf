@@ -2,6 +2,7 @@
 // `browser` is the tool itself, `browser_external` opening a page of a site, `browser_interact` reading and acting on
 // it. As in the engine, the rules are read in the file's order, a wildcard permission such as "*" included, and the
 // last one that matches wins; so nothing here may write a rule that lands after, and undoes, one the user made.
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { siteAddresses } from "@/features/browser-agent/import-signins"
 
@@ -13,8 +14,6 @@ type Permission = "browser" | "browser_external" | "browser_interact"
 /** The config's `permission`, in the file's order. */
 export type BrowserRules = Record<string, unknown>
 
-type Entry = { pattern: string; action: Action }
-
 const matches = (key: string, permission: string) =>
   new RegExp(
     `^${key
@@ -23,24 +22,8 @@ const matches = (key: string, permission: string) =>
       .join(".*")}$`,
   ).test(permission)
 
-const entries = (rules: BrowserRules, permission: Permission): Entry[] =>
-  Object.entries(rules)
-    .filter(([key]) => matches(key, permission))
-    .flatMap(([, value]) => {
-      if (typeof value === "string") return [{ pattern: "*", action: value as Action }]
-      return Object.entries((value ?? {}) as Record<string, Action>).map(([pattern, action]) => ({ pattern, action }))
-    })
-
 /** What the engine does for one site, or for a site no rule names ("*"). Read once for a list of sites. */
-function reader(rules: BrowserRules, permission: Permission) {
-  const all = entries(rules, permission)
-  const star = all.findLastIndex((entry) => entry.pattern === "*")
-  const last = new Map(all.map((entry, at) => [entry.pattern, { at, action: entry.action }]))
-  return (site: string) => {
-    const own = last.get(site)
-    return own && own.at > star ? own.action : all[star]?.action
-  }
-}
+const reader = (rules: BrowserRules, permission: Permission) => SiteRules.read([rules], permission).decided
 
 const effective = (rules: BrowserRules, permission: Permission, site: string) => reader(rules, permission)(site)
 
@@ -115,13 +98,16 @@ export type Site = {
 
 /**
  * The rules a site got when its sign-in was imported stand for one site: they show, and change, as one. So does the
- * second rule an import leaves for an address that was blocked before (cookie-import/ask.ts), which holds the block.
+ * second place in the list that a rule gets, under a "*" more, where it has to win over a later one.
  */
 const together = (keys: ReadonlySet<string>, key: string) => {
   const all = key.startsWith("https://") ? siteAddresses(key.slice("https://".length)) : []
-  return [...(all.length > 0 && all.every((item) => keys.has(item)) ? all : [key]), `*${key}`].filter(
-    (item) => item === key || keys.has(item),
-  )
+  const again = (item: string): string[] => (keys.has(item) ? [item, ...again(`*${item}`)] : [])
+  return [
+    key,
+    ...again(`*${key}`),
+    ...(all.length > 0 && all.every((item) => keys.has(item)) ? all : []).filter((item) => item !== key).flatMap(again),
+  ]
 }
 
 const patterns = (rules: BrowserRules) =>
@@ -190,14 +176,23 @@ const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
 
 /**
  * A new list starts with "*" holding what happens today, so writing a site changes no other one and New sites can be
- * changed later.
+ * changed later. The choice holds whatever the rules after it say, and what other rows say of the site's own addresses
+ * goes on holding.
  */
 export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess | "removed") {
   // The row of an imported site stands for its subdomains too.
   const keys = together(patterns(rules), key)
+  const host = SiteRules.namedHost(key)?.host
   const patch = (permission: Permission, value: Action): Record<string, Action> => ({
     ...(rules[permission] === undefined ? { "*": action(rules, permission, "*") } : {}),
-    ...Object.fromEntries(keys.map((item) => [item, value])),
+    ...Object.fromEntries(
+      SiteRules.change(
+        SiteRules.read([rules], permission),
+        host,
+        keys.map((item) => [item, value]),
+        (rule) => (host && SiteRules.within(host, rule.pattern) ? [[rule.pattern, rule.action]] : []),
+      ),
+    ),
   })
   return {
     browser_external: patch("browser_external", SITE[access][0]),

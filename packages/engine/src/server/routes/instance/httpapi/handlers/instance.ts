@@ -3,7 +3,9 @@ import { Command } from "@/command"
 import * as InstanceState from "@/effect/instance-state"
 import { Format } from "@/format"
 import { Global } from "@vectordevai/core/global"
+import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Redaction } from "@vectordevai/core/redaction"
+import { RequestOwner } from "@vectordevai/server/request-owner"
 import { LSP } from "@/lsp/lsp"
 import { Vcs } from "@/project/vcs"
 import { SessionStatus } from "@/session/status"
@@ -129,7 +131,15 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
     // Agent options come from config and can carry keys. Every client of the
     // server reads this list, including guests invited with `vector invite`.
     const getAgent = Effect.fn("InstanceHttpApi.agent")(function* () {
-      return (yield* agent.list()).map((item) => ({ ...item, options: Redaction.redact(item.options) }))
+      const owner = yield* RequestOwner.owner
+      return (yield* agent.list()).map((item) => ({
+        ...item,
+        options: Redaction.redact(item.options),
+        // Nor does a guest learn the owner's sites in Vector's browser, as on GET /config.
+        permission: owner
+          ? item.permission
+          : item.permission.filter((rule) => !SiteRules.names(rule.permission, rule.pattern)),
+      }))
     })
 
     const getSkill = Effect.fn("InstanceHttpApi.skill")(function* () {

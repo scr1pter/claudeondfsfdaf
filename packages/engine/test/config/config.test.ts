@@ -624,6 +624,21 @@ it.effect("adds many rules to a jsonc config at once, in order, and keeps the co
         permission: { browser_external: rules },
       })
 
+      yield* write(`{
+  "permission": {
+    "browser_external": {} // Nothing yet.
+  }
+}`)
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(yield* read).toContain(`{
+  "permission": {
+    "browser_external": {
+      "https://a.test": "ask",
+      "https://b.test": "ask",
+      "https://c.test": "ask"
+    } // Nothing yet.
+  }`)
+
       // One word for all permissions stays in force for the others.
       yield* write(`{ "permission": "allow" }`)
       yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
