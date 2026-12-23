@@ -72,6 +72,14 @@ import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { allowsSessionID, allowsSessionLocation } from "./session-access"
 
+// The classic engine does not hold the work a launched agent or an automation did, so it refuses what needs that work.
+const V2_FOLLOW_UP =
+  "A launched agent or an automation wrote this chat, and Vector cannot continue it with its history yet. Start a new chat and say what to do next, or run the agent again."
+const V2_FORK =
+  "This part of the chat holds a launched agent's or an automation's work, which cannot be copied to a new chat. Start a new chat instead."
+const V2_UNDO =
+  "Undo does not cover a launched agent's or an automation's work, so nothing was changed. Discard the agent's changes, or undo them with Git."
+
 const tryParseJson = (text: string) =>
   Effect.try({
     try: () => JSON.parse(text) as unknown,
@@ -159,6 +167,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         ? new InvalidRequestError({ message: error.data.message })
         : new HttpApiError.BadRequest({})
     }
+
+    // A session the V2 engine began, such as a launched agent's, has its history where the classic engine does not look, so
+    // the classic engine would answer a message there as if it were the first.
+    const requireClassicHistory = Effect.fn("SessionHttpApi.requireClassicHistory")(function* (sessionID: SessionID) {
+      if (yield* V2Transcript.began(sessionID)) return yield* new InvalidRequestError({ message: V2_FOLLOW_UP })
+    })
 
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
       return yield* requireSession(ctx.params.sessionID)
@@ -357,7 +371,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload?: typeof ForkPayload.Type
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const until = ctx.payload?.messageID
+      const missing = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
+      if (missing.some((id) => until === undefined || id < until))
+        return yield* new InvalidRequestError({ message: V2_FORK })
       const forked = yield* SessionError.mapStorageNotFound(
         session.fork({
           sessionID: ctx.params.sessionID,
@@ -447,7 +464,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof SummarizePayload.Type
     }) {
-      yield* revertSvc.cleanup(yield* requireSession(ctx.params.sessionID))
+      const info = yield* requireSession(ctx.params.sessionID)
+      yield* requireClassicHistory(ctx.params.sessionID)
+      yield* revertSvc.cleanup(info)
       // Compaction sends the whole history to the model it names, so a guest may not name one that may train: the
       // owner's acceptance is not the guest's. The request itself would be refused where it is sent (FreeModelGuests);
       // this refuses it before a compaction is recorded.
@@ -563,6 +582,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof PromptPayload.Type
     }) {
       const info = yield* requireSession(ctx.params.sessionID)
+      yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
@@ -580,6 +600,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof PromptPayload.Type
     }) {
       const info = yield* requireSession(ctx.params.sessionID)
+      yield* requireClassicHistory(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
@@ -647,6 +668,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof CommandPayload.Type
     }) {
       yield* requireSession(ctx.params.sessionID)
+      yield* requireClassicHistory(ctx.params.sessionID)
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc.command({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
@@ -686,7 +708,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof RevertPayload.Type
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      // Undo takes back the message and all that follow it.
+      const kept = yield* V2Transcript.ids(yield* requireSession(ctx.params.sessionID))
+      if (kept.some((id) => id >= ctx.payload.messageID)) return yield* new InvalidRequestError({ message: V2_UNDO })
       return yield* SessionError.mapRevert(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
     })
 

@@ -1,7 +1,17 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import path from "node:path"
-import { expect, lastUserText, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
+import {
+  composer,
+  expect,
+  lastUserText,
+  newProject,
+  newSession,
+  openProject,
+  sendPrompt,
+  test,
+  waitForReply,
+} from "../helpers"
 import { bridgeDesktop, desktopTest, engineJSON, openSessionID, shareScriptedProvider, token } from "./support"
 
 // Feature 34, the agent launcher (New workspace). In the browser it shows what this build can run and starts nothing;
@@ -137,7 +147,7 @@ desktopTest(
   },
 )
 
-desktopTest("a launched Vector agent's session shows its work in Vector's chat", async ({ page, model, desktop }) => {
+desktopTest("a launched Vector agent's session shows its work in Vector's chat", async ({ page, model, desktop, pageErrors }) => {
   const project = await newProject("launcher-transcript")
   const hello = token("hello")
   const mission = token("transcript")
@@ -172,6 +182,18 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
   await page.reload()
   await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
   await expect(page.getByText(answer)).toBeVisible()
+
+  // The engine cannot continue this history yet. It says so, sends nothing, and the page keeps the message.
+  const followUp = `And one more line ${token("follow-up")}`
+  await composer(page).click()
+  await page.keyboard.type(followUp)
+  await page.keyboard.press("Enter")
+  await expect(page.getByText(/cannot continue it with its history yet\. Start a new chat/).first()).toBeVisible()
+  await expect(composer(page)).toHaveText(followUp)
+  expect((await model.hits()).filter((hit) => lastUserText(hit.body).includes(followUp))).toHaveLength(0)
+  const refusal = new RegExp(` 400\\b.*/session/${workspace.agentSessionId}/prompt_async\\b`)
+  await expect.poll(() => pageErrors.filter((error) => refusal.test(error)).length).toBeGreaterThan(0)
+  pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !refusal.test(error)))
 })
 
 desktopTest(

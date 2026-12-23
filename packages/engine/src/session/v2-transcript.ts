@@ -1,15 +1,15 @@
 export * as V2Transcript from "./v2-transcript"
 
 import { DateTime, Effect, Schema } from "effect"
-import { and, desc, eq, inArray, lt, or } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, lt, or } from "drizzle-orm"
 import { Database } from "@vectordevai/core/database/database"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionMessage } from "@vectordevai/core/session/message"
-import { SessionMessageTable } from "@vectordevai/core/session/sql"
+import { MessageTable, SessionMessageTable } from "@vectordevai/core/session/sql"
 import { Hash } from "@vectordevai/core/util/hash"
 import { MessageV2 } from "./message-v2"
-import { MessageID, PartID } from "./schema"
+import { MessageID, PartID, type SessionID } from "./schema"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 
 // The V2 engine runs the Vector agents the desktop launches and its automations, and keeps their messages in a table of
@@ -59,6 +59,36 @@ export const all = Effect.fn("V2Transcript.all")(function* (session: Session, cl
 /** One V2 message, by the id these reads give it. */
 export const get = Effect.fn("V2Transcript.get")(function* (session: Session, messageID: MessageID) {
   return (yield* entries(session)).find((entry) => entry.message.info.id === messageID)?.message
+})
+
+/**
+ * Whether the V2 engine began the session, as it does a launched agent's and an automation's own. The classic engine
+ * would answer a message there without the history. A chat of the user's own that an automation added to is classic.
+ */
+export const began = Effect.fn("V2Transcript.began")(function* (sessionID: SessionID) {
+  const { db } = yield* Database.Service
+  const first = yield* db
+    .select({ time: SessionMessageTable.time_created })
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), inArray(SessionMessageTable.type, SHOWN)))
+    .orderBy(asc(SessionMessageTable.seq))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  if (!first) return false
+  const earlier = yield* db
+    .select({ id: MessageTable.id })
+    .from(MessageTable)
+    .where(and(eq(MessageTable.session_id, sessionID), lt(MessageTable.time_created, first.time)))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  return earlier === undefined
+})
+
+/** The ids of the session's V2 messages. The classic engine's fork and undo leave these messages out. */
+export const ids = Effect.fn("V2Transcript.ids")(function* (session: Session) {
+  return (yield* entries(session)).map((entry) => entry.message.info.id)
 })
 
 const merge = (classic: SessionV1.WithParts[], steps: Entry[]) =>

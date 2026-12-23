@@ -142,6 +142,17 @@ function request(path: string) {
   return TestInstance.pipe(Effect.flatMap((test) => requestInDirectory(path, test.directory)))
 }
 
+/** The answer's status and what it says. */
+const post = Effect.fnUntraced(function* (path: string, body: unknown) {
+  const test = yield* TestInstance
+  const response = yield* requestInDirectory(path, test.directory, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, text: yield* response.text }
+})
+
 function json<T>(response: HttpClientResponse.HttpClientResponse) {
   return response.json.pipe(Effect.map((body) => body as T))
 }
@@ -355,6 +366,72 @@ describe("session messages endpoint", () => {
             parts: [],
           },
         ])
+      }),
+    ),
+    { git: true },
+  )
+
+  // The classic engine answered a message there without the history, copied nothing and undid nothing, without a word.
+  it.instance(
+    "refuses to continue, copy or undo a session the V2 engine began, and says why",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const sessions = yield* SessionNs.Service
+        const ids = yield* work(session.id, "three", Date.now())
+        const url = `/session/${session.id}`
+        const [prompt] = yield* json<SessionV1.WithParts[]>(yield* request(`${url}/message`))
+        const said = { model, parts: [{ type: "text", text: "Go on" }] }
+
+        for (const [path, body] of [
+          ["message", said],
+          ["prompt_async", said],
+          ["command", { command: "init", arguments: "" }],
+          ["summarize", model],
+        ] as const)
+          expect(yield* post(`${url}/${path}`, body)).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("Start a new chat and say what to do next"),
+          })
+        for (const body of [{}, { messageID: ids.answer }])
+          expect(yield* post(`${url}/fork`, body)).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("cannot be copied to a new chat"),
+          })
+        for (const messageID of [prompt.info.id, ids.answer])
+          expect(yield* post(`${url}/revert`, { messageID })).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("Undo does not cover"),
+          })
+
+        expect(yield* sessions.messages({ sessionID: session.id })).toEqual([])
+        expect((yield* sessions.get(session.id)).revert).toBeUndefined()
+        expect((yield* sessions.list({})).filter((item) => item.id !== session.id)).toEqual([])
+      }),
+    ),
+    { git: true },
+  )
+
+  it.instance(
+    "goes on with the user's own chat that an automation added to",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const [first] = yield* fill(session.id, 1)
+        yield* work(session.id, "four", Date.now() + 1)
+        const [last] = yield* fill(session.id, 1)
+        const url = `/session/${session.id}`
+
+        expect(
+          (yield* post(`${url}/message`, { model, noReply: true, parts: [{ type: "text", text: "Go on" }] })).status,
+        ).toBe(200)
+        // Only the part of the chat the classic engine holds can be copied or undone.
+        const forked = yield* post(`${url}/fork`, { messageID: first })
+        expect(forked.status).toBe(200)
+        yield* SessionNs.use.remove(JSON.parse(forked.text).id)
+        expect((yield* post(`${url}/fork`, { messageID: last })).status).toBe(400)
+        expect((yield* post(`${url}/revert`, { messageID: first })).status).toBe(400)
+        expect((yield* post(`${url}/revert`, { messageID: last })).status).toBe(200)
       }),
     ),
     { git: true },
