@@ -2,7 +2,7 @@
 // while the row has room, the branch chip. `SignatureWhere` is what PromptInput shows when a page passes no `where`
 // of its own; a page that owns more state (the worktree choice, its own project picker) composes the three chips.
 
-import { For, Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js"
+import { For, Show, createEffect, createMemo, onCleanup, untrack, type JSX } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -466,7 +466,9 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
   const language = useLanguage()
   const row = useChipRow()
   const rows = startRows(props)
-  onMount(() => props.start.onOpen?.())
+  // Read only where the rows show: with room for the branch chip, its own menu reads them.
+  const shown = createMemo(() => !!row && !row.fit().branch)
+  createEffect(() => shown() && untrack(() => props.start.onOpen?.()))
   const Row = (item: { checked: boolean; mono?: boolean; disabled?: boolean; label: string; pick: () => void }) => (
     <button
       type="button"
@@ -492,7 +494,7 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
     </button>
   )
   return (
-    <Show when={row && !row.fit().branch}>
+    <Show when={shown()}>
       <div data-slot="rule" />
       <div data-slot="starts" role="group" aria-label={language.t("vxs.composer.branch.heading")}>
         <div data-slot="group" data-start>

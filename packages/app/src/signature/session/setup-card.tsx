@@ -203,7 +203,7 @@ function useModelWords(account: ReturnType<typeof useAccountRow>) {
     const plan = row.kind === "account" && row.subscribed ? row.plan : undefined
     const current = local.model.current()
     if (!current)
-      return plan ? language.t("vxs.new.setup.model.pick.plan", { plan }) : language.t("vxs.new.setup.model.pick.key")
+      return plan ? language.t("vxs.new.setup.model.pick.plan", { plan }) : language.t("vxs.new.setup.model.pick.any")
     const model = pickerModelName(current)
     if (current.provider.id === ModelPlanStatus.PROVIDER_ID)
       return plan
@@ -212,6 +212,7 @@ function useModelWords(account: ReturnType<typeof useAccountRow>) {
     if (local.model.hosted()) return language.t("vxs.new.setup.model.done.host", { model })
     // Vector's own provider serves the free models every account has.
     if (current.provider.id === "vector") return language.t("vxs.new.setup.model.done.free", { model })
-    return language.t("vxs.new.setup.model.done.key", { model })
+    if (current.provider.source === "api") return language.t("vxs.new.setup.model.done.key", { model })
+    return language.t("vxs.new.setup.model.done.provider", { model, provider: current.provider.name })
   })
 }

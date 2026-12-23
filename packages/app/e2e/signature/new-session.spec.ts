@@ -58,6 +58,13 @@ const pills = (page: Page) => page.locator('[data-vxs-part="new-recents"] [data-
 const picker = (page: Page) => page.getByRole("dialog", { name: "Choose a project" })
 // Which of the two toasts shows depends on the route the app was opened at.
 const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"]')
+const drafts = (page: Page) =>
+  page.evaluate(
+    () =>
+      Object.entries(localStorage)
+        .filter(([key]) => /:tabs$/.test(key))
+        .flatMap(([, value]) => value.match(/"type":"draft"/g) ?? []).length,
+  )
 const card = (page: Page) => page.getByRole("region", { name: "Get set up" })
 const step = (page: Page, number: 1 | 2 | 3) =>
   card(page)
@@ -82,13 +89,40 @@ test("Home leads to a new session in the last project, with the caret in the com
   await expect(pills(page).nth(0)).toHaveAttribute("aria-pressed", "true")
   await expect(card(page)).toHaveCount(0)
 
-  // Home again finds the same draft with its words, and Back does not lead straight back to it.
+  // Home again finds the same draft with its words: there is one, however often the projects were read meanwhile.
   const draft = page.url()
+  expect(await drafts(page)).toBe(1)
   await page.keyboard.type("Half a thought")
   await page.evaluate(() => history.pushState(null, "", "/"))
   await page.evaluate(() => window.dispatchEvent(new PopStateEvent("popstate")))
   await expect(page).toHaveURL(draft)
   await expect(editor(page)).toHaveText("Half a thought")
+  expect(await drafts(page)).toBe(1)
+})
+
+test("Back and Forward pass over Home and over a draft that became a session", async ({ page }) => {
+  const back = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back" })
+  const forward = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Forward" })
+  await open(page, {}, { path: "/" })
+  await expect(back).toBeDisabled()
+  await page.locator("[data-vxs-sidebar]").getByText("Release 1.99.114 checklist").click()
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  const first = page.url()
+  await page.keyboard.press("Meta+[")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Warn when a finding has no evidence")
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_new/)
+  // The sent draft was the first page, so nothing is behind its session.
+  await expect(back).toBeDisabled()
+  await page.locator("[data-vxs-sidebar]").getByText("Release 1.99.114 checklist").click()
+  await expect(page).toHaveURL(first)
+  await back.click()
+  await expect(page).toHaveURL(/ses_new/)
+  await expect(back).toBeDisabled()
+  await forward.click()
+  await expect(page).toHaveURL(first)
+  await expect(forward).toBeDisabled()
 })
 
 test("a pill picks the project: the words stay, the pills keep their order and the caret is back", async ({ page }) => {
@@ -165,6 +199,36 @@ test("a message written before there is a project waits in the picker and goes o
   expect(sent.prompts[0]!.body).toContain("Explain the release script")
 })
 
+test("the waiting message goes out after the project's trust question, not before", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  await page.route(/\/config\/trust(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({
+        workspace: new URL(route.request().url()).searchParams.get("directory"),
+        trusted: false,
+        ignored: true,
+        settings: true,
+        approvable: true,
+      }),
+    }),
+  )
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  await expect(picker(page)).toBeVisible()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  const later = page.getByRole("dialog").getByRole("button", { name: "Not now" })
+  await expect(later).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(sent.prompts).toEqual([])
+  await later.click()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(sent.created).toEqual([`${HOME}/vector-codium`])
+})
+
 test("a project chosen without Send leaves the message in the composer", async ({ page }) => {
   const sent = await open(page, { home: true })
   await page.keyboard.type("Explain the release script")
@@ -198,20 +262,25 @@ test("the first run shows the card, and every button in it leads somewhere", asy
   await step(page, 2).getByRole("button", { name: "Clone from GitHub…" }).click()
   await expect(toast(page).filter({ hasText: "Clone from GitHub" })).toBeVisible()
 
-  await step(page, 1).getByRole("button", { name: "Use my own API key" }).click()
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  await step(page, 1).getByRole("button", { name: "Models I host" }).click()
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  await step(page, 2).getByRole("button", { name: "Open a folder…" }).click()
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await page.keyboard.press("Escape")
+  // Each dialog gives the keyboard back to the button that opened it.
+  const opens = async (number: 1 | 2, name: string) => {
+    const button = step(page, number).getByRole("button", { name })
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog")).toBeVisible()
+    if (number === 2) await expect(page.getByText("No folders found")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(button).toBeFocused()
+  }
+  await opens(1, "Use my own API key")
+  await opens(1, "Models I host")
+  await opens(2, "Open a folder…")
   // The old checklist stays away: the card is the first run.
   await page.waitForTimeout(800)
   await expect(page.locator(".vprogress")).toHaveCount(0)
+  await expect(card(page)).toBeVisible()
+  await expect(editor(page)).toBeVisible()
 })
 
 test("with a model and a project the card offers the safe first task and puts it in the composer", async ({ page }) => {

@@ -222,7 +222,7 @@ function Recents(props: { projects: PromptProjectController; known: readonly Pro
               data-component="vxs-new-pill"
               data-action="recent-project"
               aria-pressed={props.projects.selected() === project}
-              title={homePath(project.worktree, props.home)}
+              title={[homePath(project.worktree, props.home), project.server?.name].filter(Boolean).join(" · ")}
               onClick={() => props.projects.select(project)}
             >
               <span data-slot="name">{displayName(project)}</span>

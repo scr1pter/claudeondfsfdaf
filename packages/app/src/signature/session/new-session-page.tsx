@@ -2,9 +2,10 @@
 // picker, the worktree, a prompt another surface hands over) and passes it in; here are the parts only this screen
 // has: the chips under the composer, what a message still needs before it goes out, the first run's card and the
 // offline notice.
-import { createEffect, createMemo, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { PromptInput, type PromptInputControls } from "@/components/prompt-input"
 import type { PromptProject, PromptProjectController } from "@/components/prompt-project-selector"
@@ -12,6 +13,8 @@ import { useCommand } from "@/context/command"
 import { useComments } from "@/context/comments"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
+import { useProjectTrust } from "@/context/project-trust"
+import { projectTrustPrompt, projectTrustRecord, projectTrustStatus } from "@/context/project-trust-policy"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { ServerConnection } from "@/context/server"
@@ -65,6 +68,7 @@ export function SignatureNewSessionPage(props: {
   const serverSync = useServerSync()
   const sync = useSync()
   const tabs = useTabs()
+  const trust = useProjectTrust()
   const hostName = useHostName()
   const offline = createOffline(() => serverSDK().server)
   const project = () => props.projects.selected()
@@ -113,11 +117,52 @@ export function SignatureNewSessionPage(props: {
       projects.clone()
     },
   }
+  const [chosen, setChosen] = createSignal(false)
   createEffect(() => {
     if (!project() || !waiting.draft || waiting.draft !== search.draftId) return
     waiting.draft = undefined
+    setChosen(true)
+  })
+
+  // A project with settings of its own asks to be trusted first (components/project-trust-prompt.tsx): they only take
+  // part in runs that start after the answer, so the waiting message waits for that too.
+  const [status] = createResource(
+    () => chosen() && { directory: sdk(), version: trust.version() },
+    (input) =>
+      input.directory.client.config.trust
+        .get()
+        .then((result) => projectTrustStatus(result.data))
+        .catch(() => undefined),
+  )
+  createEffect(() => {
+    if (!chosen() || status.state !== "ready" || !trust.ready()) return
+    const current = status()
+    const answer = current && projectTrustRecord(current, trust.answer(sdk().scope, current.workspace))
+    if (projectTrustPrompt(current, answer)) return
+    setChosen(false)
     props.onAutoSubmit(true)
   })
+
+  // A dialog opened from here gives the keyboard back to what opened it, or to the composer when that is gone. It is
+  // opened without a trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
+  const focus = { last: undefined as HTMLElement | undefined }
+  makeEventListener(document, "focusin", (event) => {
+    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
+    focus.last = event.target
+  })
+  createEffect(
+    on(
+      () => !!dialog.active,
+      (open, before) => {
+        if (open || !before) return
+        setTimeout(() => {
+          if (document.activeElement !== document.body) return
+          if (focus.last?.isConnected) return focus.last.focus({ preventScroll: true })
+          props.onDone()
+        }, 0)
+      },
+    ),
+  )
 
   const connect = async () => {
     const directory = sdk().directory

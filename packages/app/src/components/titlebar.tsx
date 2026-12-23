@@ -15,7 +15,7 @@ import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
 import { useSignature } from "@/signature/flag"
-import { applyPath, backPath, forwardPath, leaveHome } from "./titlebar-history"
+import { applyPath, backPath, followPath, forwardPath } from "./titlebar-history"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/components/titlebar-session-events"
@@ -59,6 +59,7 @@ export function Titlebar() {
   const language = useLanguage()
   const settings = useSettings()
   const signature = useSignature()
+  const tabs = useTabs()
   const theme = useTheme()
   const server = useServer()
   const navigate = useNavigate()
@@ -102,9 +103,10 @@ export function Titlebar() {
 
   createEffect(() => {
     const current = path()
+    const drafts = signature() ? tabs.drafts() : undefined
 
     untrack(() => {
-      const next = signature() ? leaveHome(history, current) : applyPath(history, current)
+      const next = signature() ? followPath(history, current, drafts) : applyPath(history, current)
       if (next === history) return
       setHistory(next)
     })

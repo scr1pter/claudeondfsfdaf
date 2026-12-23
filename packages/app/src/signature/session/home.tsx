@@ -33,9 +33,12 @@ export function SignatureHome() {
     })
   })
 
+  // Once: a new draft is written in a transition, and until that lands the projects still coming in would ask again.
+  const state = { left: false }
   createEffect(() => {
     const draft = target()
-    if (!draft) return
+    if (!draft || state.left) return
+    state.left = true
     untrack(() => {
       if ("draftID" in draft) return navigate(draftHref(draft.draftID), { replace: true })
       tabs.newDraft({ server: ServerConnection.Key.make(draft.server), directory: draft.directory }, undefined, {

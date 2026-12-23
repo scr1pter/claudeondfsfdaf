@@ -103,6 +103,8 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
           ? json(route, { state: asked, config: asked, worktree: asked, directory: asked, home: HOME })
           : route.fallback()
       })
+      // The folder dialog's search: the engine answers a list, here an empty one.
+      await page.route(/\/find\/file(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       if (options.long) {
         const record = (worktree: string, id: string) => ({
           id,

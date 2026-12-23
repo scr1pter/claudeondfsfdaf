@@ -25,13 +25,44 @@ export function applyPath(state: TitlebarHistory, current: string, max = MAX_TIT
   return pushPath(state, current, max)
 }
 
+const draftOf = (path: string) =>
+  path.startsWith("/new-session?") ? new URLSearchParams(path.slice(path.indexOf("?"))).get("draftId") : null
+
 /**
- * The page "/" leads to takes its place: with the Signature shell on, Home is a new session, so a "/" left in the list
- * would send every Back straight forward again.
+ * applyPath with the Signature shell on. Home is a new session there and a sent draft is its session, so neither is a
+ * page to come back to: the page they led to takes their place, and Back and Forward pass over them. A "/" the window
+ * started from stays, since Back to it opens a new session. `drafts` are the drafts that still exist, or undefined
+ * while they have not been read.
  */
-export function leaveHome(state: TitlebarHistory, current: string): TitlebarHistory {
-  if (state.action || current === "/" || state.stack[state.index] !== "/") return applyPath(state, current)
-  return { ...state, stack: state.stack.with(state.index, current) }
+export function followPath(state: TitlebarHistory, current: string, drafts?: readonly string[]): TitlebarHistory {
+  const passed = (path: string) => {
+    const draft = draftOf(path)
+    return path === "/" || (!!draft && !!drafts && !drafts.includes(draft))
+  }
+  const active = state.stack[state.index]
+  const led =
+    active !== undefined &&
+    active !== current &&
+    !state.action &&
+    // The same draft at another address is the prompt it was handed, taken out of the URL.
+    (passed(active) || (!!draftOf(active) && draftOf(active) === draftOf(current)))
+  const next = led ? { ...state, stack: state.stack.with(state.index, current) } : applyPath(state, current)
+  const kept = next.stack
+    .map((path, index) => ({ path, index }))
+    .filter((item) => item.index === next.index || (item.path === "/" && item.index === 0) || !passed(item.path))
+    // Of two neighbours that are the same page one stays: the one shown, if it is one of them.
+    .filter(
+      (item, at, list) =>
+        item.index === next.index ||
+        (list[at + 1]?.path !== item.path &&
+          !(list[at - 1]?.path === item.path && list[at - 1]?.index === next.index)),
+    )
+  if (next === state && kept.length === state.stack.length) return state
+  return {
+    ...next,
+    stack: kept.map((item) => item.path),
+    index: kept.findIndex((item) => item.index === next.index),
+  }
 }
 
 export function pushPath(state: TitlebarHistory, path: string, max = MAX_TITLEBAR_HISTORY): TitlebarHistory {

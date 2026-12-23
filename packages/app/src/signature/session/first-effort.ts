@@ -7,8 +7,9 @@ import { normalizeModelVariant } from "@/context/model-variant"
 
 type Selection = ReturnType<typeof useLocal>["model"]
 
+const FIRST = "medium"
 const LEVELS = ["low", "medium", "high", "xhigh"]
-const [level, setLevel] = createRoot(() => createSignal<string | undefined>("medium"))
+const [level, setLevel] = createRoot(() => createSignal<string>())
 
 export function withFirstEffort(selection: Selection, none: Accessor<boolean>): Selection {
   const variant = selection.variant
@@ -21,7 +22,9 @@ export function withFirstEffort(selection: Selection, none: Accessor<boolean>): 
     if (!state.waited || !selection.current()) return
     state.waited = false
     untrack(() => {
-      const first = normalizeModelVariant(level(), variant.list())
+      // A model used before keeps the level saved for it, unless one was picked here.
+      const first = normalizeModelVariant(level() ?? (variant.current() ? undefined : FIRST), variant.list())
+      setLevel(undefined)
       if (first && !variant.selected()) variant.set(first)
     })
   })
@@ -30,7 +33,7 @@ export function withFirstEffort(selection: Selection, none: Accessor<boolean>): 
     variant: {
       ...variant,
       list: () => (none() ? LEVELS : variant.list()),
-      current: () => (none() ? level() : variant.current()),
+      current: () => (none() ? (level() ?? FIRST) : variant.current()),
       set: (value) => {
         if (none()) return void setLevel(value)
         variant.set(value)
