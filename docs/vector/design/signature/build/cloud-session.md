@@ -28,9 +28,10 @@ The owner said on December 23: "ur now in charge of the entire redesign", "take 
 
 - **Start** from the branch your message names. Claim at once: check that nobody has your branch, write `build/status/<unit>.md`, push, open the draft pull request.
 - **`[skip ci]` in every commit message.** GitHub's test machines are the bottleneck. The coordinating session joins finished parts and runs all checks once on the joined version.
+- **Push only to your own branch.** If you get a second unit, put it on the same branch after the first one has been joined, and change the pull request's title. That needs no new permission, so do not ask the owner for one.
 - Push every hour, with the next step in the status file. Merge the newest `redesign` or `redesign-batch-two` in when it moves; never rebase or force-push.
 - Use your own subagents freely, side by side, where the work splits. Strong model for hard parts and reviews, a cheaper one for plain copying.
-- Never stop to ask. Take the plan's default or the board, and write it down.
+- **The owner wants everything built by December 25, 06:00 UTC** (dates in PLAN.md). Never stop to ask. Take the plan's default or the board, and write it down.
 - The words: "repository", never "project"; never the word "team"; never another AI coding product's name; Codium in percentages only, never credits, tokens or prices. Sentence case, short.
 - With `shell.signature` off, today's app must look exactly as it does now.
 - A control that would do nothing is left out and reported, never faked. Nothing today's app can do may get lost.

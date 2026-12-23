@@ -16,15 +16,17 @@ Vector gets a new look and six new features, and **ships by January 1, 2027**. E
 
 ## 3. The dates
 
+The owner asked on the evening of December 23 to be finished within 50 to 60 hours. All times are UTC.
+
 | When | What |
 |---|---|
-| Dec 22 to 28 | Build and merge every unit in section 5 |
-| Dec 28, evening | Freeze. After this, fixes only |
-| Dec 29 | Compare every board with the app; list what is off |
-| Dec 30 | Fix it. Read all the code once more |
-| Dec 31 | Switch the new design on and open the final pull request into `main` |
+| until Dec 25, 06:00 | Build and merge every unit in section 5 |
+| Dec 25, 06:00 | Freeze. After this, fixes only |
+| Dec 25, 06:00 to 14:00 | Compare every board with the app, use every button, try every feature; list what is off |
+| Dec 25, 14:00 to Dec 26, 02:00 | Fix it. Read all the code once more |
+| Dec 26, 08:00 | Switch the new design on and open the final pull request into `main` |
 
-Builder A's 55 units are about 39 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** at least 22 units merged. Codex helps only if the owner says so.
+The release itself follows when the owner has tried a practice build, by January 1 at the latest. **Check on Dec 24 at 12:00:** at least 25 units merged and no unit without a builder.
 
 **If we run late, cut in this order:** importing sign-ins (U59); the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
@@ -146,7 +148,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U30B** | Launch, error, unreachable, crash | Onboarding step=launch, error, unreachable, crash | U14 | M |
 | **U56** | Screens no board shows: Permissions, Zero data retention, engine stopped, MCP sign-in, notices ([details](build/features/new-screens.md)) | no board: recipe audit; the states come from its document | now for steps 2, 13, 14 and 16; U17 for the rest | XL |
 
-### Finish: from Dec 29
+### Finish: from Dec 25, 06:00
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
