@@ -42,6 +42,7 @@ import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { SignatureHeader } from "@/signature/header"
+import { GitOffer } from "@/signature/panels/git-offer"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -1392,6 +1393,7 @@ export default function Page() {
       return language.t("session.review.loadingChanges")
     }
     if (store.changes === "turn" && nogit()) {
+      if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
     return <SessionReviewEmptyChangesV2 />

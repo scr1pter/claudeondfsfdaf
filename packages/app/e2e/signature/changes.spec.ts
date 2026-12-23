@@ -73,3 +73,43 @@ test("flag on: a long summary is cut short of the counts in a narrow panel", asy
   const gap = async () => (await counts.boundingBox())!.x - (await label.boundingBox())!.x - (await label.boundingBox())!.width
   await expect.poll(gap).toBeGreaterThanOrEqual(0)
 })
+
+for (const on of [true, false]) {
+  test(`${on ? "flag on" : "flag off"}: a folder with no repository is offered one, and nothing starts without a click`, async ({ page }) => {
+    const setup = scenario({ empty: true })
+    await page.setViewportSize({ width: 1520, height: 900 })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    const project = { ...(setup.mock.project as Record<string, unknown>), vcs: undefined }
+    const started: string[] = []
+    let answer = () => {}
+    const held = new Promise<void>((resolve) => (answer = resolve))
+    const headers = { "access-control-allow-origin": "*" }
+    await page.route(/\/project(\/current)?(\?|$)/, (route) => {
+      if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
+      const one = new URL(route.request().url()).pathname.endsWith("/current")
+      return route.fulfill({ status: 200, headers, json: one ? project : [project] })
+    })
+    await page.route(/\/project\/git\/init(\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      started.push(route.request().url())
+      await held
+      return route.fulfill({ status: 200, headers, json: { ...project, vcs: "git" } })
+    })
+    await seedSignature(page, { on, storage: setup.storage })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    if (on) await page.locator('[data-vxs-tool="changes"]').click()
+    if (!on) await page.getByRole("button", { name: "Toggle review" }).click()
+
+    const offer = page.locator(on ? '[data-vxs="empty"]' : '[data-slot="session-review-v2-empty-no-git"]')
+    await expect(offer).toBeVisible()
+    if (on) await expect(offer).toContainText("Create a Git repository")
+    expect(started).toHaveLength(0)
+    await offer.getByRole("button").click()
+    await expect(offer.getByRole("button")).toBeDisabled()
+    if (on) await expect(offer.getByRole("button")).toHaveText("Creating Git repository...")
+    expect(started).toHaveLength(1)
+    answer()
+    await expect(offer).toHaveCount(0)
+  })
+}
