@@ -1,4 +1,5 @@
 import type { Artifact } from "@vectordevai/schema/artifact"
+import { createMediaQuery } from "@solid-primitives/media"
 import { batch } from "solid-js"
 import { useSessionActions } from "@/components/session/session-actions"
 import { useFile } from "@/context/file"
@@ -62,6 +63,8 @@ export function useArtifactActions(input: {
   const sdk = useSDK()
   const sync = useSync()
   const session = useSessionActions()
+  // Below this a session has no side panel (session-side-panel.tsx), so nothing there could finish these.
+  const wide = createMediaQuery("(min-width: 768px)")
   const t = input.ctx.t
 
   const attempt = (run: Promise<unknown>, done?: string) =>
@@ -98,6 +101,8 @@ export function useArtifactActions(input: {
 
   return {
     ready: () => input.target?.ready() ?? true,
+    /** Whether Open, Add to chat and Sources can lead anywhere from here. */
+    reaches: () => !!input.target || wide(),
     open(item: Artifact.Info) {
       if (!input.target) {
         away(item, "open")

@@ -73,19 +73,23 @@ export async function capturePageInput(input: {
   }
 }
 
-/** The files a page names, from an inert document: parsing it neither loads nor runs anything. */
+// Read off the text, in time that grows with its length: badly nested tags hold up a real parser for many seconds. A
+// name this finds in a comment or a script costs one read at most; one it misses is a picture the page is drawn without.
+const NAMING_TAG = /<(?:link|script|img|source|image|use)(?=[\s/])([^>]{0,4096})/gi
+const NAMING_ATTRIBUTE =
+  /(?<=[\s"'/])(srcset|src|href)\s{0,20}=\s{0,20}(?:"([^"]{0,2048})"|'([^']{0,2048})'|([^\s"'>]{1,1024}))/gi
+const MAX_NAMES = 400
+
+/** The files a page names. Nothing here loads or runs any of them. */
 function pageFiles(html: string) {
-  const document = new DOMParser().parseFromString(html, "text/html")
-  return [
-    ...[...document.querySelectorAll("link[href], script[src], img[src], source[src], image[href], use[href]")].map(
-      (node) => node.getAttribute("src") ?? node.getAttribute("href") ?? "",
-    ),
-    ...[...document.querySelectorAll("[srcset]")].flatMap((node) =>
-      (node.getAttribute("srcset") ?? "").split(",").map((item) => item.trim().split(/\s+/)[0] ?? ""),
-    ),
-    ...[...document.querySelectorAll("style")].flatMap((node) => styleFiles(node.textContent ?? "")),
-    ...[...document.querySelectorAll("[style]")].flatMap((node) => styleFiles(node.getAttribute("style") ?? "")),
-  ]
+  const tags = html.matchAll(NAMING_TAG).flatMap((tag) =>
+    (tag[1] ?? "").matchAll(NAMING_ATTRIBUTE).flatMap((match) => {
+      const value = (match[2] ?? match[3] ?? match[4] ?? "").replaceAll("&amp;", "&")
+      if (match[1]?.toLowerCase() !== "srcset") return [value]
+      return value.split(",").map((item) => item.trim().split(/\s+/)[0] ?? "")
+    }),
+  )
+  return [...new Set([...tags.take(MAX_NAMES), ...styleFiles(html.replaceAll("&quot;", '"')).slice(0, MAX_NAMES)])]
 }
 
 // Bounded everywhere: a long hostile sheet must not make the pattern start over from each of its characters.

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import type { Artifact } from "@vectordevai/schema/artifact"
 import { createVectorClient, type Part } from "@vectordevai/sdk/v2/client"
-import { createBodyLoader, MAX_MARKDOWN, MAX_PREVIEW } from "./artifact-body"
+import { createBodyLoader, isPlainMarkdown, MAX_MARKDOWN, MAX_PREVIEW } from "./artifact-body"
 import type { CaptureInput, CaptureResult } from "./page-assets"
 
 const PNG = "data:image/png;base64,AAAA"
@@ -43,6 +43,7 @@ function setup(answer: (url: URL) => unknown | Promise<unknown>, part?: Part) {
     client: () => client,
     part: () => part,
     text: (_, text) => texts.push(text),
+    readsQuickly: async (text) => !text.includes("slow"),
   })
   return { loader, asked, texts, load: (value: Artifact.Info) => loader.load(value, new AbortController().signal) }
 }
@@ -98,6 +99,12 @@ describe("files", () => {
     expect(await setup(() => ({ type: "text", content: nested })).load(doc("b.svg"))).toEqual(text)
     const packed = { type: "binary", content: btoa(nested), encoding: "base64" }
     expect(await setup(() => packed).load(doc("c.svg"))).toEqual(text)
+  })
+
+  test("Markdown the renderer would be stuck in shows as text", async () => {
+    const read = (content: string) => setup(() => ({ type: "text", content })).load(doc("a.md"))
+    expect(await read("# quick")).toEqual({ type: "markdown", text: "# quick" })
+    expect(await read("# slow")).toEqual({ type: "source", text: "# slow" })
   })
 
   test("very long Markdown shows as text", async () => {
@@ -203,4 +210,13 @@ test("a downloaded file is only ever bytes to save", async () => {
   const blob = await it.loader.file("a.html")
   expect(blob.type).toBe("application/octet-stream")
   expect(await blob.text()).toBe("<script>1</script>")
+})
+
+test("Markdown whose HTML would hold up the window shows as text", () => {
+  expect(isPlainMarkdown('# Notes\n\n<div style="color:red">a</div> a < b\n')).toBe(true)
+  expect(isPlainMarkdown("a filter and a mask, with no HTML")).toBe(true)
+  expect(isPlainMarkdown(`<div>\n${"<img ".repeat(5_000)}`)).toBe(false)
+  expect(isPlainMarkdown("<b></p>".repeat(5_000))).toBe(false)
+  expect(isPlainMarkdown('<div style="filter:blur(90px)">a</div>')).toBe(false)
+  expect(isPlainMarkdown('<div style="fil\\74 er:blur(90px)">a</div>')).toBe(false)
 })

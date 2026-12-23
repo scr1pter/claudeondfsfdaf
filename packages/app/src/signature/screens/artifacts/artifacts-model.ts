@@ -138,8 +138,10 @@ export function step(index: number, length: number, by: 1 | -1) {
 /** The first heading of a document or the title of a page, once its text has loaded. */
 export function titleOf(kind: Artifact.Kind, text: string) {
   if (kind === "page") {
-    const title = new DOMParser().parseFromString(text, "text/html").title.trim()
-    return title || undefined
+    // Only the title goes to a parser: badly nested tags cost it time that grows with their square.
+    const found = /<title(?:\s[^>]{0,200})?>([^<]{1,300})/i.exec(text.slice(0, 64 * 1024))?.[1]
+    if (!found) return undefined
+    return new DOMParser().parseFromString(`<title>${found}</title>`, "text/html").title.trim() || undefined
   }
   if (kind !== "document") return undefined
   // The file may be hostile, so no pattern here can go back over its text: the line is found and cut first.
@@ -150,15 +152,32 @@ export function titleOf(kind: Artifact.Kind, text: string) {
 }
 
 // Shapes, text and plain gradients: a picture of these costs what its size says. Anything that can draw another part
-// again (`use`, patterns, masks, markers, filters) can nest until a 2 KB file fills the memory of whatever draws it.
+// again (`use`, patterns, masks, markers) or work on whole layers (filters) can make a 2 KB file fill the memory of
+// whatever draws it, or keep it busy for minutes.
 const PLAIN_SVG = new Set(
-  "svg g defs title desc path rect circle ellipse line polyline polygon text tspan linearGradient radialGradient stop style".split(
+  "svg g defs title desc path rect circle ellipse line polyline polygon text tspan linearGradient radialGradient stop".split(
     " ",
   ),
 )
+// The same powers by way of CSS (`style` in any form, a style sheet instruction) or attributes, however written: an
+// escape could spell any of them, so none is let in. These words in a label only send the picture to the desktop.
+const NOT_PLAIN =
+  /<!(?!--)|<\?(?!xml\s)|&(?!(?:amp|lt|gt|quot|apos);)|style|filter|mask|clip|marker|dash|image|opacity|\\|url\((?!["']?#)/i
+const MAX_SVG = { size: 128 * 1024, parts: 2_000, depth: 24 }
 
 /** Whether this window may draw the diagram itself. The rest go to the desktop's drawing window, which has a limit. */
 export function isPlainSvg(text: string) {
-  if (text.length > 512 * 1024 || /<!(?!--)/.test(text)) return false
-  return [...text.matchAll(/<\/?([^\s/>!?]+)/g)].every((match) => PLAIN_SVG.has(match[1] ?? ""))
+  if (text.length > MAX_SVG.size || NOT_PLAIN.test(text)) return false
+  const tags = [...text.matchAll(/<(\/?)([^\s/>!?]+)/g)]
+  const depth = { now: 0, most: 0 }
+  // A part that closes itself counts as open, so a flat drawing of these is held to the number of parts instead.
+  for (const match of text.matchAll(/<(\/?)g(?=[\s/>])/g)) {
+    depth.now += match[1] ? -1 : 1
+    depth.most = Math.max(depth.most, depth.now)
+  }
+  return (
+    tags.length <= MAX_SVG.parts * 2 &&
+    depth.most <= MAX_SVG.depth &&
+    tags.every((match) => PLAIN_SVG.has(match[2] ?? ""))
+  )
 }

@@ -14,8 +14,24 @@ export type Body =
   | { type: "none"; reason: "missing" | "large" | "pdf" | "offline" | "unavailable" }
 
 export const MAX_PREVIEW = 5 * 1024 * 1024
-/** Longer Markdown shows as text: cleaning it for display takes time that grows with its square. */
+/** Longer Markdown shows as text. */
 export const MAX_MARKDOWN = 256 * 1024
+const MAX_TAGS = 400
+const MAX_MATH = 200
+
+/**
+ * Whether the HTML and the mathematics in this Markdown may be drawn in this window. Cleaning HTML takes time that grows
+ * with the square of its tags, and a style on one can ask for effects that take the window minutes. The Markdown itself
+ * is tried out first (markdown-trial.ts).
+ */
+export function isPlainMarkdown(text: string) {
+  if (text.length > MAX_MARKDOWN) return false
+  if ((text.match(/\\[([]|\$\$/g)?.length ?? 0) > MAX_MATH) return false
+  const tags = text.match(/<\s{0,20}[a-z/!?]/gi)?.length ?? 0
+  if (tags > MAX_TAGS) return false
+  return tags === 0 || !/style\s{0,20}=/i.test(text) || !/filter|mask|shadow|clip|blend|animation|&#|\\/i.test(text)
+}
+
 const KEEP = 30
 const AT_ONCE = 4
 
@@ -34,6 +50,8 @@ export type BodySource = {
   part(messageID: string, partID: string): Part | undefined
   /** A file's text has arrived: the pane takes the title in it. */
   text(item: Artifact.Info, text: string): void
+  /** Whether the Markdown renderer gets through this text in a moment (markdown-trial.ts). */
+  readsQuickly(text: string, signal: AbortSignal): Promise<boolean>
 }
 
 export type BodyLoader = ReturnType<typeof createBodyLoader>
@@ -117,7 +135,11 @@ export function createBodyLoader(source: BodySource) {
     if (content.type === "binary") return { type: "none", reason: "unavailable" }
     source.text(item, content.content)
     if (item.kind === "page") return page(path, content.content, signal)
-    if (type === "md" && content.content.length <= MAX_MARKDOWN) return { type: "markdown", text: content.content }
+    if (type === "md" && isPlainMarkdown(content.content)) {
+      const quick = await source.readsQuickly(content.content, signal)
+      signal.throwIfAborted()
+      if (quick) return { type: "markdown", text: content.content }
+    }
     return { type: "source", text: content.content }
   }
 

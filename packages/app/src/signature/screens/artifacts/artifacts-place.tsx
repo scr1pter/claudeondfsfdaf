@@ -99,6 +99,14 @@ export function ArtifactsPlace(props: PlaceProps) {
 
 /** Holds one project's artifacts under that project's SDK. It draws nothing. */
 function Feed(props: { ctx: FrameContext; notify: Notify; project: string; onSource(source: ArtifactSource): void }) {
-  props.onSource(useArtifactSource({ ctx: props.ctx, notify: props.notify, project: props.project }))
+  props.onSource(
+    useArtifactSource({
+      ctx: props.ctx,
+      notify: props.notify,
+      get project() {
+        return props.project
+      },
+    }),
+  )
   return null
 }

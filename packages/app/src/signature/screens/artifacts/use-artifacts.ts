@@ -14,6 +14,8 @@ export type Access = "owner" | "guest" | "missing"
 type Listed = { items: Artifact.Info[]; sessions: Record<string, string> }
 
 const line = { last: Promise.resolve() as Promise<void> }
+/** A question left open this long has failed. On the full screen the other projects wait for it. */
+const PATIENCE = 20_000
 
 export function useArtifacts(ctx: PanelContext) {
   const sdk = useSDK()
@@ -45,7 +47,8 @@ export function useArtifacts(ctx: PanelContext) {
   const start = () => {
     if (sessionID()) return void refresh()
     setLoading(true)
-    line.last = line.last.then(() => (run.over ? undefined : refresh()))
+    const next = () => (run.over ? undefined : refresh())
+    line.last = line.last.then(next, next)
   }
   const run = { over: false, id: 0, abort: undefined as AbortController | undefined }
   const refresh = async () => {
@@ -54,6 +57,7 @@ export function useArtifacts(ctx: PanelContext) {
     const abort = new AbortController()
     const turn = ++run.id
     run.abort = abort
+    const timer = setTimeout(() => abort.abort(), PATIENCE)
     setLoading(true)
     setFailed(false)
     const client = sdk().client
@@ -68,6 +72,7 @@ export function useArtifacts(ctx: PanelContext) {
     const guest = all.status === 401 || all.status === 403
     const covered = isList(all.data) && all.data.items.some((item) => item.sessionID === id)
     const one = id && (guest || (isList(all.data) && !covered)) ? await ask({ sessionID: id }) : undefined
+    clearTimeout(timer)
     if (turn !== run.id) return
     batch(() => {
       setLoading(false)

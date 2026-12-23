@@ -177,6 +177,33 @@ test("only a diagram that cannot repeat its parts is drawn in the app's own wind
   expect(isPlainSvg("<svg><foreignObject/></svg>")).toBe(false)
 })
 
+test("nor one that reaches the same through CSS, attributes, escapes or sheer number", () => {
+  const svg = (inside: string, attributes = "") => `<svg ${attributes}>${inside}</svg>`
+  expect(isPlainSvg(svg('<rect fill="url(#fade)"/><text>Q&amp;A</text>'))).toBe(true)
+  for (const hostile of [
+    svg("<style>g{filter:blur(90px)}</style><g/>"),
+    svg('<g style="background:url(data:image/svg+xml;base64,AA)"/>'),
+    svg('<g STYLE="x"/>'),
+    svg("<g/>", 'mask="url(#a)"'),
+    svg('<rect fill="url(data:image/svg+xml,x)"/>'),
+    svg('<rect fil&#x6c;="x"/>'),
+    svg('<path stroke-dasharray=".01"/>'),
+    `<?xml-stylesheet href="data:text/css,g{}"?>${svg("<g/>")}`,
+    svg("<g>".repeat(30) + "</g>".repeat(30)),
+    svg("<rect/>".repeat(5_000)),
+    svg(" ".repeat(200_000)),
+  ])
+    expect(isPlainSvg(hostile)).toBe(false)
+})
+
+test("a page's title is found without parsing the page", () => {
+  const started = performance.now()
+  expect(titleOf("page", `<title>Q&amp;A</title>${"<b></p>".repeat(50_000)}`)).toBe("Q&A")
+  expect(titleOf("page", "<a><b>".repeat(50_000))).toBeUndefined()
+  expect(titleOf("page", "<title ".repeat(50_000))).toBeUndefined()
+  expect(performance.now() - started).toBeLessThan(200)
+})
+
 test("an undo takes its message and everything after it, or part of the message", () => {
   const row = (messageID: string, id: string) =>
     ({ id, messageID, sessionID: "s", tool: "write", input: {}, metadata: {}, title: "", at: 1, image: false }) as const

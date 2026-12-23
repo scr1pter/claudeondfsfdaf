@@ -5,6 +5,7 @@ import { useSync } from "@/context/sync"
 import type { PanelContext } from "../../registry/context"
 import { createBodyLoader } from "./artifact-body"
 import { titleOf } from "./artifacts-model"
+import { readsQuickly } from "./markdown-trial"
 import { useArtifactActions, useSessionTarget, type Notify } from "./use-artifact-actions"
 import { useArtifacts } from "./use-artifacts"
 
@@ -20,6 +21,7 @@ export function useArtifactSource(input: { ctx: PanelContext; notify: Notify; pr
   const [headings, setHeadings] = createStore<Record<string, string>>({})
   const title = (item: Artifact.Info) => artifacts.title(item) ?? headings[item.id] ?? item.title
   const loader = createBodyLoader({
+    readsQuickly,
     client: () => sdk().client,
     part: (messageID, partID) => sync().data.part[messageID]?.find((part) => part.id === partID),
     text: (item, text) => {
@@ -34,7 +36,17 @@ export function useArtifactSource(input: { ctx: PanelContext; notify: Notify; pr
     notify: input.notify,
     target: input.project === undefined ? useSessionTarget() : undefined,
   })
-  return { directory: sdk().directory, project: input.project, artifacts, loader, actions, title }
+  return {
+    directory: sdk().directory,
+    // A project can be renamed while its artifacts are on screen.
+    get project() {
+      return input.project
+    },
+    artifacts,
+    loader,
+    actions,
+    title,
+  }
 }
 
 export type ArtifactSource = ReturnType<typeof useArtifactSource>

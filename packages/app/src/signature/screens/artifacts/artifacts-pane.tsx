@@ -154,10 +154,17 @@ export function ArtifactsView(props: {
   })
   // Side by side there is always something to look at: the first row until one is picked.
   const [split, setSplit] = createSignal(false)
+  const [first, setFirst] = createSignal<string>()
   const at = () => {
     const found = walk().findIndex((item) => item.id === view().id)
-    return found < 0 && split() ? 0 : found
+    if (found >= 0 || !split()) return found
+    return Math.max(
+      walk().findIndex((item) => item.id === first()),
+      0,
+    )
   }
+  // It stays that row when another project's newer work arrives above it.
+  createEffect(() => setFirst(split() ? walk()[at()]?.id : undefined))
   const current = () => (view().open || split() ? walk()[at()] : undefined)
 
   const row = (id: string) =>
@@ -285,7 +292,7 @@ export function ArtifactsView(props: {
         </div>
       }
     >
-      <Show when={!nothing() || state() !== "ready"} fallback={empty()}>
+      <Show when={props.place || !nothing() || state() !== "ready"} fallback={empty()}>
         <div data-part="toolbar">
           {props.place?.chip}
           <Show when={!props.place && access() !== "guest" && access() !== "missing"}>
@@ -427,7 +434,10 @@ export function ArtifactsView(props: {
             </div>
           </Show>
           <Show when={shown().length === 0 && state() !== "loading"}>
-            <Show when={inScope().length > 0} fallback={<Show when={!nothing()}>{empty()}</Show>}>
+            <Show
+              when={inScope().length > 0}
+              fallback={<Show when={!nothing() || (props.place && state() === "ready")}>{empty()}</Show>}
+            >
               <div data-part="none">
                 <div>{t("vxs.artifacts.filter.none")}</div>
                 <VxsButton
@@ -533,7 +543,8 @@ export function ArtifactsView(props: {
                 const place = walk().findIndex((entry) => entry.id === item.id)
                 const next = walk()[place + 1] ?? walk()[place - 1]
                 source.artifacts.hide(item.id)
-                setViews(viewID(), { id: undefined, open: false, from: undefined })
+                // Side by side the next row is also what the preview goes on with.
+                setViews(viewID(), { id: split() ? next?.id : undefined, open: false, from: undefined })
                 later(() => (next && row(next.id)) ?? part("search"))
               }
               if (item.source.type !== "report") {

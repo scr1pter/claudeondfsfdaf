@@ -53,7 +53,7 @@ test("scope, type and text filters narrow the list, and Clear filter brings it b
   await expect(rows(page)).toHaveCount(7)
   await pane(page).getByRole("button", { name: "This session", exact: true }).click()
   await expect(rows(page)).toHaveCount(4)
-  await pane(page).getByRole("button", { name: "This project", exact: true }).click()
+  await pane(page).getByRole("button", { name: "This repository", exact: true }).click()
 
   await pane(page).getByRole("button", { name: "Type: All types" }).click()
   const menu = page.getByRole("menu", { name: "Filter by type" })
@@ -147,7 +147,7 @@ test("a file known to be too big, or gone, is never read", async ({ page }) => {
   await expect(pane(page).getByText("This file is too big to preview.")).toBeVisible()
   await expect(pane(page).getByRole("button", { name: "Download" }).last()).toBeEnabled()
   await pane(page).getByRole("button", { name: "Next artifact" }).click()
-  await expect(pane(page).getByText("This file isn’t in the project any more.")).toBeVisible()
+  await expect(pane(page).getByText("This file isn’t in the repository any more.")).toBeVisible()
   await expect(pane(page).getByRole("button", { name: "Open", exact: true })).toBeDisabled()
   expect(asked.filter((url) => /big|gone/.test(url))).toEqual([])
 })
@@ -228,7 +228,9 @@ test("an engine without the list shows this session only, with no scope control"
 test("a failed list keeps this session's rows and tries again", async ({ page }) => {
   const down = { on: true }
   await open(page, {}, () =>
-    page.route(/\/artifact(?:\?|$)/, (route) => (down.on ? route.fulfill({ status: 500, json: {} }) : route.fallback())),
+    page.route(/\/artifact(?:\?|$)/, (route) =>
+      down.on ? route.fulfill({ status: 500, json: {} }) : route.fallback(),
+    ),
   )
   await openPane(page)
   await expect(pane(page).getByText("Couldn’t load the other sessions.")).toBeVisible()
@@ -361,7 +363,7 @@ test("the full screen lists every open project, and one can be picked", async ({
   const heads = pane(page).locator('[data-part="project"]')
   await expect(heads).toHaveText(["vectordev.ai", "vector-codium"])
   await expect(row(page, /^Document: other\.md/)).toBeVisible()
-  await pane(page).getByRole("button", { name: "Project: All projects" }).click()
+  await pane(page).getByRole("button", { name: "Repository: All repositories" }).click()
   await page.getByRole("menuitemradio", { name: "vector-codium" }).click()
   await expect(page).toHaveURL(/\/place\/artifacts\/.+/)
   await expect(rows(page)).toHaveCount(1)
@@ -373,7 +375,9 @@ test("the full screen lists every open project, and one can be picked", async ({
 test("on the full screen, Open and Add to chat finish in the artifact's own session", async ({ page }) => {
   await open(page)
   await toPlace(page)
-  await pane(page).getByRole("button", { name: /^Diagram: Card breakpoints/ }).click()
+  await pane(page)
+    .getByRole("button", { name: /^Diagram: Card breakpoints/ })
+    .click()
   await pane(page).getByRole("button", { name: "More actions" }).click()
   await page.getByRole("menuitem", { name: "Add to chat" }).click()
   await expect(page).toHaveURL(/\/session\//)
@@ -381,7 +385,9 @@ test("on the full screen, Open and Add to chat finish in the artifact's own sess
   // The chip shortens the name.
   await expect(page.locator('[data-component="session-prompt-dock"]')).toContainText(/codium-br.*\.svg/)
   await toPlace(page)
-  await pane(page).getByRole("button", { name: /^Diagram: Card breakpoints/ }).click()
+  await pane(page)
+    .getByRole("button", { name: /^Diagram: Card breakpoints/ })
+    .click()
   await pane(page).getByRole("button", { name: "Open", exact: true }).click()
   await expect(page).toHaveURL(/\/session\//)
   await expect(page.getByRole("tab", { name: /codium-breakpoints\.svg/ }).first()).toBeVisible()
@@ -413,7 +419,9 @@ test("the focus stays with the person through Rename, Delete, Clear filter and a
   await pane(page).getByRole("button", { name: "Clear filter" }).click()
   await expect(pane(page).getByRole("button", { name: "Filter artifacts" })).toBeFocused()
 
-  await pane(page).getByRole("button", { name: /^Draft the Codium FAQ/ }).click()
+  await pane(page)
+    .getByRole("button", { name: /^Draft the Codium FAQ/ })
+    .click()
   await expect(row(page, /^Report: What people ask/)).toHaveCount(0)
   await row(page, /^Screenshot: Codium page/).click()
   await pane(page).getByRole("button", { name: "Next artifact" }).click()
@@ -437,7 +445,9 @@ test("the keyboard scrolls the preview, and goes with an artifact opened from th
   await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
 })
 
-test("a helper's file stays in the list, and a later answer replaces the one for this session alone", async ({ page }) => {
+test("a helper's file stays in the list, and a later answer replaces the one for this session alone", async ({
+  page,
+}) => {
   const answers = { covered: false }
   const item = {
     id: `file:${STACK_ID}:helper-notes.md`,
@@ -518,4 +528,142 @@ test("the desktop app's picture of a page is what the pane shows, and only a pic
   await pane(page).getByRole("button", { name: "Previous artifact" }).click()
   await expect(pane(page).getByText("Vector couldn’t draw this page.")).toBeVisible()
   await expect(pane(page).locator('img[src^="http"]')).toHaveCount(0)
+})
+
+const made = (session: string, path: string, at: number, kind = "document") => ({
+  id: `file:${session}:${path}`,
+  kind,
+  title: path,
+  detail: path,
+  sessionID: session,
+  messageID: "msg_1",
+  partID: "prt_1",
+  created: at,
+  updated: at,
+  source: { type: "file", path, exists: true, size: 9 },
+})
+const answer = (session: string, items: ReturnType<typeof made>[]) => ({
+  items,
+  sessions: items.length ? [{ id: session, title: session, updated: 1 }] : [],
+  more: false,
+})
+const directoryOf = (request: { url(): string; headers(): Record<string, string> }) =>
+  decodeURIComponent(`${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`)
+
+test("on the full screen a repository with nothing made keeps the way back to the others", async ({ page }) => {
+  await open(page, {}, () =>
+    page.route(/\/artifact(?:\?|$)/, (route) =>
+      directoryOf(route.request()).includes("vectordev.ai")
+        ? route.fallback()
+        : route.fulfill({ json: answer("x", []) }),
+    ),
+  )
+  await toPlace(page)
+  await expect(rows(page)).toHaveCount(7)
+  await pane(page).getByRole("button", { name: "Repository: All repositories" }).click()
+  await page.getByRole("menuitemradio", { name: "vector-codium" }).click()
+  await expect(pane(page).getByText("Nothing to look at yet")).toBeVisible()
+  await pane(page).getByRole("button", { name: "Repository: vector-codium" }).click()
+  await page.getByRole("menuitemradio", { name: "All repositories" }).click()
+  await expect(rows(page)).toHaveCount(7)
+})
+
+test("a repository that never answers stops neither the others nor the preview", async ({ page }) => {
+  const asked: string[] = []
+  await page.clock.install()
+  await open(page, {}, () =>
+    page.route(/\/artifact(?:\?|$)/, (route) => {
+      const directory = directoryOf(route.request())
+      asked.push(directory)
+      // The first question is left open.
+      if (asked.length === 1) return
+      if (directory.includes("vectordev.ai")) return route.fallback()
+      return route.fulfill({ json: answer("x", []) })
+    }),
+  )
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Artifacts" }).click()
+  await expect.poll(() => asked.length).toBe(1)
+  expect(asked[0]).not.toContain("vectordev.ai")
+  await page.clock.fastForward(21_000)
+  await expect(pane(page).getByText("Couldn’t load every repository.")).toBeVisible()
+  await expect(rows(page)).toHaveCount(7)
+})
+
+test("the first preview stays when another repository answers later with newer work", async ({ page }) => {
+  const held: { go?: () => void } = {}
+  const wait = new Promise<void>((resolve) => (held.go = resolve))
+  await open(page, {}, () =>
+    page.route(/\/artifact(?:\?|$)/, async (route) => {
+      const directory = directoryOf(route.request())
+      if (directory.includes("vectordev.ai")) return route.fallback()
+      if (directory.includes("/vector-hands")) {
+        await wait
+        return route.fulfill({ json: answer("ses_new", [made("ses_new", "newest.md", Date.now() + 1e9)]) })
+      }
+      if (directory.includes("/vector-codium"))
+        return route.fulfill({ json: answer("ses_old", [made("ses_old", "first.md", 1)]) })
+      return route.fulfill({ json: answer("x", []) })
+    }),
+  )
+  await toPlace(page)
+  const title = pane(page).locator('[data-part="preview-head"] [data-part="title"]')
+  await expect(title).toBeVisible()
+  const before = await title.textContent()
+  held.go?.()
+  await expect(row(page, /^Document: newest\.md/)).toBeVisible()
+  await expect(title).toHaveText(before ?? "")
+})
+
+test("a window too narrow for a session's side panel does not offer what needs it", async ({ page }) => {
+  await open(page)
+  await toPlace(page)
+  await page.setViewportSize({ width: 700, height: 900 })
+  await row(page, /^Document: Tablet check notes/).click()
+  await expect(pane(page).getByRole("button", { name: "Back to Artifacts" })).toBeVisible()
+  await expect(pane(page).getByRole("button", { name: "Open", exact: true })).toHaveCount(0)
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await expect(page.getByRole("menuitem", { name: "Show in session" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Add to chat" })).toHaveCount(0)
+})
+
+test("hostile files are listed and shown without holding up the window", async ({ page }) => {
+  const files: Record<string, string> = {
+    "a.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><style>g{filter:blur(90px) drop-shadow(9px 9px 90px red)}</style>${"<g>".repeat(300)}<rect width="900" height="900"/>${"</g>".repeat(300)}</svg>`,
+    "b.html": "<b></p>".repeat(30_000),
+    "c.md": `<div>\n${"<img ".repeat(50_000)}`,
+    "d.md": "[a](".repeat(60_000),
+    "e.md": "- *a\n".repeat(50_000),
+  }
+  await open(page, {}, async () => {
+    await page.route(/\/artifact(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: answer("ses_h", [
+          made("ses_h", "a.svg", 3, "diagram"),
+          made("ses_h", "b.html", 2, "page"),
+          made("ses_h", "c.md", 1),
+          made("ses_h", "d.md", 1),
+          made("ses_h", "e.md", 1),
+        ]),
+      }),
+    )
+    await page.route(/\/file\/content/, (route) => {
+      const name = Object.keys(files).find((path) => route.request().url().includes(path))
+      return name ? route.fulfill({ json: { type: "text", content: files[name] } }) : route.fallback()
+    })
+  })
+  await openPane(page)
+  for (const name of [
+    /^Diagram: a\.svg/,
+    /^Page: b\.html/,
+    /^Document: c\.md/,
+    /^Document: d\.md/,
+    /^Document: e\.md/,
+  ]) {
+    const started = Date.now()
+    await row(page, name).click()
+    await expect(pane(page).locator("pre")).toBeVisible()
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    expect(Date.now() - started).toBeLessThan(5_000)
+    await pane(page).getByRole("button", { name: "Back to Artifacts" }).click()
+  }
 })

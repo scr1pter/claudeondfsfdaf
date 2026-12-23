@@ -68,7 +68,7 @@ export function ArtifactPreview(props: {
     return value?.type === "none" && value.reason === "missing"
   }
   const runID = () => (props.item.source.type === "report" ? props.item.source.runID : undefined)
-  const target = () => openTarget(props.item)
+  const target = () => (props.actions.reaches() ? openTarget(props.item) : undefined)
   const file = () => fileName(props.item, props.title)
   const menuWidth = 200
 
@@ -190,13 +190,15 @@ export function ArtifactPreview(props: {
             width={menuWidth}
             label={props.t(runID() ? "vxs.artifacts.report.actions" : "vxs.artifacts.actions")}
           >
-            <VxsMenuItem disabled={missing()} onSelect={() => props.actions.addToChat(props.item)}>
-              {props.t("vxs.artifacts.addToChat")}
-            </VxsMenuItem>
+            <Show when={props.actions.reaches()}>
+              <VxsMenuItem disabled={missing()} onSelect={() => props.actions.addToChat(props.item)}>
+                {props.t("vxs.artifacts.addToChat")}
+              </VxsMenuItem>
+            </Show>
             <VxsMenuItem onSelect={() => void props.actions.showInSession(props.item)}>
               {props.t("vxs.artifacts.showInSession")}
             </VxsMenuItem>
-            <Show when={runID()}>
+            <Show when={runID() && props.actions.reaches()}>
               <VxsMenuItem onSelect={() => props.actions.sources(props.item)}>
                 {props.t("vxs.artifacts.report.sources")}
               </VxsMenuItem>

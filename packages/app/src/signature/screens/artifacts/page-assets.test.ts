@@ -70,6 +70,24 @@ describe("capturePageInput", () => {
     )
   })
 
+  test("hostile markup of any shape takes no time", async () => {
+    for (const piece of [
+      "<b></p>",
+      "<a><b>",
+      "<img ",
+      "<img src=",
+      '<img src="',
+      "<img src='x' ",
+      "url(",
+      "@import ",
+      "a/",
+    ]) {
+      const started = performance.now()
+      await capture(piece.repeat(Math.floor(1_000_000 / piece.length)), {})
+      expect(performance.now() - started).toBeLessThan(1_000)
+    }
+  })
+
   test("stops at the file and size limits", async () => {
     const many = Array.from({ length: MAX_FILES + 10 }, (_, index) => `<img src="${index}.png">`).join("")
     expect((await capture(many, {})).read).toHaveLength(MAX_FILES)
