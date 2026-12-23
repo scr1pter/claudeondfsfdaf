@@ -394,8 +394,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const sessionID = params.id
     if (!sessionID) return
     // null clears the archive time. The updated session goes back into the session list.
-    const updated = await sdk().client.session.update({ sessionID, time: { archived: null } })
-    if (updated.data) sync().session.remember(updated.data)
+    const updated = await sdk()
+      .client.session.update({ sessionID, time: { archived: null } })
+      .catch((error: unknown) => {
+        if (!settings.shell.signature()) throw error
+        showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
+      })
+    if (updated?.data) sync().session.remember(updated.data)
   }
 
   const sessionCmds = () => [
