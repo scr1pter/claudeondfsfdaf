@@ -373,6 +373,21 @@ test("what another program writes is shown, and never written over unseen", asyn
   expect(sent.map((item) => item.content)).toEqual(["agent again"])
 })
 
+test("Escape while the sidebar is dragged ends the drag and leaves the editor open", async ({ page }) => {
+  await openEditor(page)
+  const edge = page.locator('[data-vxs-part="sidebar-resize"]')
+  const before = await edge.boundingBox()
+  await edge.hover()
+  await page.mouse.down()
+  await page.mouse.move(before!.x + 60, 400, { steps: 4 })
+  await expect(edge).toHaveAttribute("data-dragging", "")
+  await page.keyboard.press("Escape")
+  await expect(edge).not.toHaveAttribute("data-dragging")
+  await page.mouse.up()
+  await expect(editor(page)).toBeVisible()
+  expect((await edge.boundingBox())!.x).toBe(before!.x)
+})
+
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {
   await openEditor(page)
   const explorer = editor(page).getByRole("complementary", { name: "Code editor sidebar" })

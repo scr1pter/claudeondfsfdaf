@@ -4779,8 +4779,11 @@ export function SessionSidePanel(props: {
     // the Background tasks pane, and a field in the panel (the Changes filter clears
     // first; once it is empty, Esc there leaves the field and the next one closes).
     const target = event.target
-    // Signature draws the editor beside the terminal and the message box: Esc typed there is theirs.
+    // Signature: Esc ends a drag of the sidebar's edge, belongs to its Tasks pane, and to the terminal and the
+    // message box, which it draws beside the editor.
+    if (signature() && document.querySelector('[data-vxs-part="sidebar-resize"][data-dragging]')) return
     if (signature() && target instanceof Element) {
+      if (target.closest("#vector-bg-tasks")) return
       if (target.closest("#terminal-panel")) return
       if (activeTab() === "codespace" && target.closest("[data-vector-session-conversation]")) return
     }
