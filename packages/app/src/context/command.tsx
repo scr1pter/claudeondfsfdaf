@@ -7,6 +7,7 @@ import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { dict as en } from "@/i18n/en"
 import { readSignatureMirror } from "@/signature/flag"
+import { openDoor } from "@/signature/frame/doors"
 import { Persist, persisted } from "@/utils/persist"
 
 const IS_MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
@@ -453,7 +454,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     }
 
     const showPalette = () => {
-      run("file.open", "palette")
+      openDoor("palette", {}, () => run("file.open", "palette"))
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {

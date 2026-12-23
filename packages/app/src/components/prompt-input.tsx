@@ -1483,6 +1483,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           // From the engine's list, not the menu: the menu is built from the commands that ask this.
           return sync().data.command.some((item) => item.name === id && isVectors(item))
         },
+        rows: slashMenu,
       }),
     )
   })
