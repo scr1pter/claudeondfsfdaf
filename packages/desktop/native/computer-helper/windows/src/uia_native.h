@@ -45,6 +45,8 @@ inline constexpr std::array<std::wstring_view, 93> windows_uia_phases{
 // caller_wait means only that the worker had not finished when the caller woke, so a call may be in flight.
 enum class WindowsUiaExpiry : uint8_t { none, worker_current, worker_budget, caller_wait };
 inline constexpr std::array<std::wstring_view, 4> windows_uia_expiries{L"none", L"worker-current", L"worker-budget", L"caller-wait"};
+// How often observe_first_uia_root may start the first root lookup again.
+inline constexpr size_t windows_uia_root_retries = 3;
 struct WindowsUiaDiagnostic {
   std::atomic<WindowsUiaPhase> phase{WindowsUiaPhase::none};
   // Read only for a fresh actor. A root refused before enqueue leaves the prior diagnosis in place.
@@ -56,6 +58,11 @@ struct WindowsUiaDiagnostic {
   // Failure-path only: the first failing ElementFromHandleBuildCache HRESULT, written by the worker.
   // Zero means unobserved; a failing HRESULT is never zero. Only failure_status() reads it.
   std::atomic<int32_t> root_element_status{0};
+  // Written and read only by observe_first_uia_root's caller, never by an actor. Which first root lookup this
+  // is, zero for the initial one, and how the last wait for a retired actor's thread ended: it had exited,
+  // or time ran out. Empty means that no wait came to either end.
+  size_t root_attempt = 0;
+  std::optional<bool> root_exited{};
   // The first deadline observer samples before expiry/retirement. Late work cannot rewrite this observation.
   void note_timeout(WindowsUiaExpiry expiry) noexcept {
     uint64_t empty = 0;
@@ -175,6 +182,9 @@ struct WindowsUiaBackend {
   std::function<void()> close;
   std::function<std::optional<std::vector<UiaMenuShortcut>>(const UiaElement&)> menu_shortcuts;
   std::function<bool()> available;
+  // Smoke-driver only, after close(): waits until the actor's thread has finished its late call and left COM,
+  // or until the deadline, and says whether it has. Only observe_first_uia_root calls it.
+  std::function<bool(WindowsUiaDeadline)> wait_exited;
   // One bounded native job repeats target facts and invokes the selected pattern; no nested UIA waits
   // or a sequence of independent RPC budgets is permitted inside the final authority fence.
   std::function<bool(const UiaObservation&, const UiaName&, std::wstring_view, const std::optional<std::wstring>&,
@@ -185,7 +195,8 @@ struct WindowsUiaBackend {
 };
 
 // Only for the owner of a new observation, before it has any UIA element or root to preserve.
-// On a retry the owner adopts the new backend so subsequent work uses its own elements.
+// On a retry the owner adopts the new backend so subsequent work uses its own elements. A retry opens only
+// after every earlier actor's thread has exited, so at most one of them is ever inside native code.
 UiaElement observe_first_uia_root(WindowsUiaBackend&, std::shared_ptr<WindowsUiaDiagnostic>&, const WindowsWindow&,
   WindowsUiaDeadline deadline, const std::function<bool()>& current,
   const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open = WindowsUiaBackend::system);
