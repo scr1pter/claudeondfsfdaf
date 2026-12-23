@@ -1,5 +1,5 @@
 import { checksum } from "@vectordevai/core/util/encode"
-import { getDirectory, getFilename } from "@vectordevai/core/util/path"
+import { getFilename } from "@vectordevai/core/util/path"
 import type { SnapshotFileDiff, VcsFileDiff } from "@vectordevai/sdk/v2"
 import { useI18n } from "@vectordevai/ui/context/i18n"
 import { Icon } from "@vectordevai/ui/icon"
@@ -9,6 +9,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onMount, type JS
 import { normalize } from "../../components/session-diff"
 import { mediaKindFromPath } from "../../pierre/media"
 import { reviewSnippet, type ReviewSnippetRow } from "./session-review-snippet"
+import { ReviewDirectory } from "./session-review-directory"
 import "./session-review-v2.css"
 
 type ReviewDiff = (SnapshotFileDiff & { file: string }) | VcsFileDiff
@@ -228,6 +229,7 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                     <button
                       type="button"
                       data-slot="session-review-v2-file-row"
+                      data-status={diff()?.status}
                       aria-expanded={expandable() ? expanded() : undefined}
                       aria-controls={expandable() ? snippetID : undefined}
                       data-opened={props.lastOpened === file ? "" : undefined}
@@ -241,7 +243,9 @@ export function SessionReviewListV2(props: SessionReviewListV2Props) {
                       <span data-slot="session-review-v2-file-name">
                         {getFilename(file)}
                         <Show when={file.includes("/")}>
-                          <span>{getDirectory(file)}</span>
+                          <span>
+                            <ReviewDirectory file={file} />
+                          </span>
                         </Show>
                       </span>
                       <Show when={comments() > 0}>

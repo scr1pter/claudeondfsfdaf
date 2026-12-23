@@ -1,4 +1,4 @@
-import { getDirectory, getFilename } from "@vectordevai/core/util/path"
+import { getFilename } from "@vectordevai/core/util/path"
 import type { SelectedLineRange } from "@pierre/diffs"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
@@ -34,6 +34,7 @@ import {
   scrollToReviewChange,
   type SessionReviewExpandMode,
 } from "./session-review-v2"
+import { ReviewDirectory } from "./session-review-directory"
 import "./session-review-v2.css"
 
 type ReviewDiff = (SnapshotFileDiff & { file: string }) | VcsFileDiff
@@ -364,7 +365,9 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
             </Show>
           </div>
           <Show when={props.file.includes("/")}>
-            <span data-slot="session-review-v2-file-path">{getDirectory(props.file)}</span>
+            <span data-slot="session-review-v2-file-path">
+              <ReviewDirectory file={props.file} />
+            </span>
           </Show>
         </div>
         {/* A new or deleted file has only one side to count. */}
@@ -511,7 +514,9 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
                   <span data-slot="session-review-v2-next-name">
                     {getFilename(next().file)}
                     <Show when={next().file.includes("/")}>
-                      <span>{getDirectory(next().file)}</span>
+                      <span>
+                        <ReviewDirectory file={next().file} />
+                      </span>
                     </Show>
                   </span>
                   <span data-slot="session-review-v2-add">+{next().additions}</span>

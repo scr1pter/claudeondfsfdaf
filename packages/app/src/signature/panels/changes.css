@@ -1,0 +1,57 @@
+/* The Changes pane under the Signature shell (U18): the few places today's list differs from the Changes board.
+ * The list and reader themselves are today's (session-ui/v2); only the board's differences are set here. */
+
+/* The board writes a folder without its last slash. */
+html[data-shell="signature"] [data-slot="session-review-v2-directory-slash"] {
+  display: none;
+}
+
+/* A new file has nothing removed to count. */
+html[data-shell="signature"]
+  [data-slot="session-review-v2-file-row"][data-status="added"]
+  [data-slot="session-review-v2-del"] {
+  display: none;
+}
+
+/* The shell's own type, as the rest of the new window sets it and as the board is drawn. Today's panel asks for a
+ * scaled Inter off a Mac, which puts a line's text a pixel away from the board's. */
+html[data-shell="signature"] [data-component="session-review-v2"] {
+  --vcx-font: var(--vxs-font-ui);
+  --vcx-mono: var(--vxs-font-mono);
+}
+
+/* The board leaves text rendering to the browser; asked for geometric precision, a 13px line sits a pixel high. */
+html[data-shell="signature"] [data-component="session-review-v2"],
+html[data-shell="signature"] [data-component="session-review-v2"] * {
+  text-rendering: auto;
+}
+
+/* The board's mode control is a 24px button in the summary row; today's list tucks it into a 16px line. */
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary"]
+  > :first-child:has(.session-review-v2-mode) {
+  display: flex;
+  height: 24px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary-label"]
+  [data-component="select-v2"][data-appearance="inline"].session-review-v2-mode:not([data-disabled]) {
+  margin: 0;
+  padding: 0 4px 0 6px;
+}
+
+html[data-shell="signature"]
+  [data-component="session-review-v2"]
+  [data-slot="session-review-v2-summary-label"]
+  > [data-component="select-v2-root"] {
+  flex: none;
+  margin-left: -6px;
+}
+
+/* The board's line under a snippet is 15px tall. */
+html[data-shell="signature"] [data-slot="session-review-v2-list"] [data-slot="session-review-v2-snippet"] .is-more {
+  line-height: 15px;
+}
