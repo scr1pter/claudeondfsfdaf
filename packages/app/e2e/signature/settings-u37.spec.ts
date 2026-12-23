@@ -207,7 +207,7 @@ test("Providers: disconnect removes the saved key, and every Connect opens today
   await expect(page.getByText("Removed your saved", { exact: false })).toBeVisible()
 })
 
-test("Appearance: Frame and Translucent sidebar change the window and survive a reload", async ({ page }) => {
+test("Appearance: every row changes the window and survive a reload", async ({ page }) => {
   const app = await open(page, "appearance")
   const root = page.locator("html")
   const frame = (name: string) => page.getByRole("button", { name, exact: true })
@@ -229,6 +229,18 @@ test("Appearance: Frame and Translucent sidebar change the window and survive a 
   await toggle(page, "Translucent sidebar").focus()
   await page.keyboard.press("Space")
   await expect(root).not.toHaveAttribute("data-vxs-glass", "off")
+
+  const density = (name: string) => page.getByRole("button", { name, exact: true })
+  await density("Compact").click()
+  await expect(density("Compact")).toHaveAttribute("aria-pressed", "true")
+  await mousePick(page, "When the sidebar is hidden", "Show a slim rail")
+  await app.reload()
+  await expect(density("Compact")).toHaveAttribute("aria-pressed", "true")
+  await expect(select(page, "When the sidebar is hidden")).toContainText("Show a slim rail")
+  await density("Comfortable").focus()
+  await page.keyboard.press("Enter")
+  await expect(density("Comfortable")).toHaveAttribute("aria-pressed", "true")
+  await keyboardPick(page, "When the sidebar is hidden", "Hide completely")
 })
 
 test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {
