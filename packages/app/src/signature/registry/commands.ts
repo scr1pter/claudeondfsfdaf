@@ -63,6 +63,7 @@ export function toCommandOptions(defs: readonly CommandDefinition[], ctx: FrameC
     keybind: def.keybind,
     slash: def.slash ? slashName(def) : undefined,
     hidden: def.palette === false,
+    shell: true,
     disabled: def.when ? !def.when(ctx) : false,
     onSelect: (source) => def.run(ctx, source),
   }))

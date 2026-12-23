@@ -5,8 +5,8 @@ import { registerConnectFindingsCard } from "@/features/connect/findings-card"
 import { registerLearnedChip } from "@/features/memory/learned-chip"
 import { registerWorkflowChip } from "@/features/memory/workflow-chip"
 import { registerResearchReportCard } from "@/features/research/report-card"
-import { registerBrowserRow } from "@/signature/screens/browser/transcript-row"
 import { registerArtifactRows } from "@/signature/screens/artifacts/from-chat"
+import { registerBrowserRow } from "@/signature/screens/browser/transcript-row"
 
 // The session timeline draws a research report as the app's report card, with its chips and actions.
 registerResearchReportCard()
