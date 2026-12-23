@@ -16,6 +16,8 @@ export function createSessionEconomics(input: {
   working: (sessionID: string) => boolean
   // Session metadata the app already holds, for the parent links of a subagent.
   cached: (sessionID: string) => Session | undefined
+  // Whether the engine deleted the session: a turn that outlives it still ends with an idle event, with nothing to read.
+  deleted: (sessionID: string) => boolean
   save: typeof recordSessionOutcome
   // The session's history shows a prompt that got a real answer.
   activated: () => void
@@ -31,6 +33,7 @@ export function createSessionEconomics(input: {
   // observes first refreshes the family; the other would only read the root again at the same revision.
   const settled = new Set<string>()
   const outcomes = createSessionOutcomeRecorder(async (sessionID, directory, current) => {
+    if (input.deleted(sessionID)) return
     const client = input.client(directory)
     const key = JSON.stringify([directory, sessionID])
     const walked = roots.get(key)
@@ -94,7 +97,7 @@ export function createSessionEconomics(input: {
   const family = createSessionFamilyRefresher(
     async (sessionID, directory) => {
       // A running ancestor refreshes the family itself when it goes idle, so the walk stops there.
-      if (input.working(sessionID)) return undefined
+      if (input.working(sessionID) || input.deleted(sessionID)) return undefined
       // Vector's own tool and review sessions are not the user's tasks, so they are never a sample.
       const cached = input.cached(sessionID)
       if (isInternalSession(cached) && !cached?.parentID) return undefined

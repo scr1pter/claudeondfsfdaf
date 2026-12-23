@@ -320,7 +320,7 @@ function createServerNotificationState(input: {
   }
 
   const lookup = async (directory: string, sessionID?: string) => {
-    if (!sessionID) return undefined
+    if (!sessionID || serverSync().session.deleted(sessionID)) return undefined
     const sync = serverSync().ensureDirSyncContext(directory)
     const session = sync.session.get(sessionID)
     if (session) return session

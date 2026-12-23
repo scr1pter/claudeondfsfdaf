@@ -845,6 +845,7 @@ export function MessageTimeline(props: {
     const index = sessions.findIndex((s) => s.id === sessionID)
     const nextSession = index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
 
+    sync().session.markDeleted(sessionID)
     const result = await sdk()
       .client.session.delete(
         { sessionID, acknowledgePublicShares: acknowledgePublicShares ? "true" : undefined },
@@ -864,8 +865,10 @@ export function MessageTimeline(props: {
         return false
       })
 
-    if (!result) return false
-    if (result !== true) return result
+    if (result !== true) {
+      sync().session.markDeleted(sessionID, false)
+      return result
+    }
 
     const removed = new Set<string>([sessionID])
     const byParent = new Map<string, string[]>()
@@ -904,6 +907,7 @@ export function MessageTimeline(props: {
     )
 
     for (const id of removed) {
+      sync().session.markDeleted(id)
       sync().session.evict(id)
     }
     notifySessionTabsRemoved({ directory: sdk().directory, sessionIDs: [...removed] })

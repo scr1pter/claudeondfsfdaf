@@ -194,6 +194,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     }
     delete cache.part[messageID]
   }
+  // Sessions the engine deleted, or is deleting for this client. A turn still running then goes on to its end, so events
+  // for the session arrive after it is gone; reading it again because of one only gets a 404.
+  const deleted = new Set<string>()
   const seen = new Set<string>()
   const infoSeen = new Set<string>()
   const infoRevisions = new Map<string, object>()
@@ -795,8 +798,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
 
   const apply = (event: { type: string; properties?: unknown }) => {
     const eventID = eventSessionID(event)
+    const gone = eventID !== undefined && deleted.has(eventID)
     // A helper may already have been running when we reconnected, so learn its parent before refreshing ancestors.
-    if (eventID && spendEvent(event))
+    if (eventID && !gone && spendEvent(event))
       void resolve(eventID)
         .then(() => refreshAncestors(eventID))
         .catch(() => {})
@@ -804,6 +808,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       touch(eventID)
       if (
         !data.info[eventID] &&
+        !gone &&
         event.type !== "session.created" &&
         event.type !== "session.updated" &&
         event.type !== "session.deleted"
@@ -811,9 +816,12 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         void resolve(eventID).catch(() => {})
     }
     switch (event.type) {
-      case "session.created":
-        remember((event.properties as { info: Session }).info)
+      case "session.created": {
+        const info = (event.properties as { info: Session }).info
+        deleted.delete(info.id)
+        remember(info)
         return
+      }
       case "session.updated": {
         const info = (event.properties as { info: Session }).info
         remember(info)
@@ -822,6 +830,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       }
       case "session.deleted": {
         const sessionID = (event.properties as { info: Session }).info.id
+        deleted.add(sessionID)
         infoSeen.delete(sessionID)
         infoRevisions.delete(sessionID)
         setData(
@@ -1242,6 +1251,13 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       },
     },
     removeComputerScreenshots,
+    /** Whether the engine deleted this session, or is deleting it for this client: an event for it is no reason to read it. */
+    deleted: (sessionID: string) => deleted.has(sessionID),
+    /** Set before asking the engine to delete a session, and taken back when it refuses. */
+    markDeleted(sessionID: string, value = true) {
+      if (value) deleted.add(sessionID)
+      if (!value) deleted.delete(sessionID)
+    },
     evict(sessionID: string) {
       if (protectedSessions().has(sessionID)) return
       seen.delete(sessionID)
