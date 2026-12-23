@@ -2267,7 +2267,9 @@ describe("tool.task", () => {
       expect(def.description).toContain("automated <task-notification> message")
       // Model-facing calls use batches, and a one-item batch can still hand its brief off to the background. The
       // parameter says once that background is the default.
-      expect(def.jsonSchema).toMatchObject({
+      // A copy: toMatchObject writes its matchers into the object it checks, and every instance in this process shares
+      // this one, which the registry then could not clone.
+      expect(structuredClone(def.jsonSchema)).toMatchObject({
         required: ["tasks"],
         properties: { background: { type: "boolean", description: expect.stringContaining("Background by default") } },
       })
