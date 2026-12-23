@@ -181,7 +181,13 @@ test("the commit button names the branch it commits to", async ({ page, model })
 test("a folder without git offers Create Git repository, which makes it a git repository", async ({ page, model }) => {
   const project = await newProject("no-git")
   await rm(path.join(project, ".git"), { recursive: true, force: true })
+  // Such a folder's project has the file system's root as its own. The page asks for nothing there: the engine would
+  // load and watch the whole disk.
+  const asked: string[] = []
+  page.on("request", (request) => asked.push(new URL(request.url()).searchParams.get("directory") ?? ""))
   await openSession(page, model, project)
+  expect(asked).toContain(project)
+  expect(asked).not.toContain("/")
   expect((await engineJSON<{ vcs?: string }>("/project/current", project)).vcs).toBeUndefined()
   await expect(picker(page)).toHaveCount(0)
 

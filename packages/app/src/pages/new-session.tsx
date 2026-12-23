@@ -66,7 +66,10 @@ export default function NewSessionPage() {
     return "main"
   })
   const projectRoot = createMemo(() => sync().project?.worktree ?? sdk().directory)
-  const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
+  // A folder without git has no branch, and its project's root is the file system's: asking would load the whole disk.
+  const localBranch = createMemo(() =>
+    sync().project?.vcs === "git" ? serverSync().child(projectRoot())[0].vcs?.branch : undefined,
+  )
   const selectedBranch = createMemo(() => {
     const worktree = newSessionWorktree()
     if (worktree === "main" || worktree === "create") return localBranch()
