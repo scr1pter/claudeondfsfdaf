@@ -10,6 +10,7 @@ import {
   describeRecurrence,
   sortAutomations,
   SUGGESTIONS,
+  WEEKDAY_NAMES,
   type AutomationInput,
   type AutomationRecord,
   type Recurrence,
@@ -23,8 +24,6 @@ const REPEATS = [
   { kind: "weekdays", label: "Weekdays" },
   { kind: "weekly", label: "Weekly" },
 ] as const
-
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 const FIELD =
   "w-full rounded-[10px] border border-[color:var(--vx-line)] bg-white/[0.045] px-3 py-2 text-[13.5px] text-white outline-none placeholder:text-white/35 focus:border-[color:var(--vx-purple)]"
@@ -478,7 +477,7 @@ function AutomationForm(props: {
               class={`mt-2 ${FIELD}`}
               onChange={(event) => form.setWeekday(Number(event.currentTarget.value))}
             >
-              <For each={WEEKDAYS}>{(name, index) => <option value={String(index())}>{name}</option>}</For>
+              <For each={WEEKDAY_NAMES}>{(name, index) => <option value={String(index())}>{name}</option>}</For>
             </select>
           </div>
         </Show>

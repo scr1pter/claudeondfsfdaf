@@ -1,4 +1,5 @@
 // Signature copy, spread once into i18n/en.ts. Append-only: a new area adds one import and one spread line.
+import { automations } from "./automations"
 import { composer } from "./composer"
 import { frame } from "./frame"
 import { header } from "./header"
@@ -13,6 +14,7 @@ export const signature = {
   ...composer,
   ...panels,
   ...tree,
+  ...automations,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

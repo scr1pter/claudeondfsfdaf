@@ -26,7 +26,7 @@ export type ScheduledTask = {
   cloud?: boolean
 }
 
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
 // "08:00" -> {hours: 8, minutes: 0}. Invalid input yields undefined so callers
 // render "Invalid schedule" instead of silently running at midnight.
