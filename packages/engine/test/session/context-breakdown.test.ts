@@ -441,9 +441,12 @@ describe("forGuest", () => {
           key: "rules",
           tokens: 200,
           items: [
-            { name: "docs/AGENTS.md", tokens: 90 },
+            { name: "docs/AGENTS.md", tokens: 80 },
             { name: "~/notes/private-client.md", tokens: 60 },
-            { name: "/srv/rules/private-client.md", tokens: 50 },
+            { name: "/srv/rules/private-client.md", tokens: 40 },
+            { name: ".vector/RULES.md", tokens: 10 },
+            // The owner's own, from their Vector settings.
+            { name: "RULES.md", tokens: 10 },
           ],
         },
         { key: "memory", tokens: 100 },
@@ -454,7 +457,14 @@ describe("forGuest", () => {
     const seen = SessionContextBreakdown.forGuest(info)
     expect(seen.groups).toEqual([
       { key: "system", tokens: 400 },
-      { key: "rules", tokens: 200, items: [{ name: "docs/AGENTS.md", tokens: 90 }] },
+      {
+        key: "rules",
+        tokens: 200,
+        items: [
+          { name: "docs/AGENTS.md", tokens: 80 },
+          { name: ".vector/RULES.md", tokens: 10 },
+        ],
+      },
       { key: "prompts", tokens: 400 },
     ])
     expect(total(seen)).toBe(total(info))

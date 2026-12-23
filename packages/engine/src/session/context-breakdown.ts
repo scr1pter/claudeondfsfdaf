@@ -375,7 +375,8 @@ function grouped(parts: readonly Leaf[]): SessionContext.Group[] {
 
 /**
  * What a guest the session is open to sees of it. How much Vector remembers of the owner counts with the system prompt,
- * and the owner's rules files outside the project, whose paths lie in their home, go unnamed.
+ * and the owner's rules files outside the project, whose paths lie in their home, go unnamed, as do the rules in their
+ * Vector settings.
  */
 export function forGuest(info: SessionContext.Info): SessionContext.Info {
   const own = info.groups.filter((group) => group.key === "system" || group.key === "memory")
@@ -390,7 +391,9 @@ export function forGuest(info: SessionContext.Info): SessionContext.Info {
           group.key === "rules" && group.items
             ? {
                 ...group,
-                items: group.items.filter((item) => !item.name.startsWith("~/") && !path.isAbsolute(item.name)),
+                items: group.items.filter(
+                  (item) => item.name !== OWN_RULES && !item.name.startsWith("~/") && !path.isAbsolute(item.name),
+                ),
               }
             : group,
         ),
@@ -400,6 +403,8 @@ export function forGuest(info: SessionContext.Info): SessionContext.Info {
 
 const RULES = "Instructions from: "
 const MEMORY = "<vector_memory>\n"
+/** The rules in the user's own Vector settings. A repository's go by their path in it, .vector/RULES.md. */
+const OWN_RULES = "RULES.md"
 const SERVERS = "<mcp_instructions>\n"
 const SKILLS = "Skills provide specialized instructions and workflows for specific tasks."
 
@@ -485,7 +490,7 @@ function digestSections(entry: string) {
     const length = line.length + 1
     const repository = /^Repository rules \((.+)\):$/.exec(line)?.[1]
     if (repository) return [...sections, { rule: repository, length }]
-    if (/^Your rules \(RULES\.md/.test(line)) return [...sections, { rule: "RULES.md", length }]
+    if (/^Your rules \(RULES\.md/.test(line)) return [...sections, { rule: OWN_RULES, length }]
     if (
       /^(What the user told you about themselves \(MEMORY\.md\)|Pinned memory):$/.test(line) ||
       /^Vector also remembers \d/.test(line)

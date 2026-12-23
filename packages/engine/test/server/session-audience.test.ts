@@ -127,7 +127,8 @@ it.instance(
               system: 40,
               rules: [
                 { name: "AGENTS.md", size: 25 },
-                { name: "~/private-client.md", size: 15 },
+                { name: "~/private-client.md", size: 10 },
+                { name: "RULES.md", size: 5 },
               ],
               memory: 20,
               skills: 0,
@@ -146,7 +147,11 @@ it.instance(
         tokens: 1_000,
         groups: [
           { key: "system", tokens: 400 },
-          { key: "rules", tokens: 400, items: [{ name: "AGENTS.md" }, { name: "~/private-client.md" }] },
+          {
+            key: "rules",
+            tokens: 400,
+            items: [{ name: "AGENTS.md" }, { name: "~/private-client.md" }, { name: "RULES.md" }],
+          },
           { key: "memory", tokens: 200 },
         ],
       })
@@ -159,6 +164,7 @@ it.instance(
         ],
       })
       expect(JSON.stringify(guest)).not.toContain("private-client")
+      expect(JSON.stringify(guest)).not.toContain("RULES.md")
     }),
   options,
 )
