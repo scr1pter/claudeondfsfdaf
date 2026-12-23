@@ -19,6 +19,9 @@ export const dict = {
   "command.category.workspace": "工作區",
 
   "command.category.settings": "設定",
+  "command.category.app": "應用程式",
+  "command.window.new": "新增視窗",
+  "command.app.restart": "重新啟動 Vector",
   "theme.scheme.system": "系統",
   "theme.scheme.light": "淺色",
   "theme.scheme.dark": "深色",
@@ -33,6 +36,7 @@ export const dict = {
   "command.session.previous.unseen": "上一個未讀會話",
   "command.session.next.unseen": "下一個未讀會話",
   "command.session.archive": "封存工作階段",
+  "command.session.unarchive": "取消封存工作階段",
 
   "command.palette": "命令面板",
 
@@ -71,6 +75,7 @@ export const dict = {
   "command.workspace.toggle.description": "在側邊欄啟用或停用多個工作區",
   "command.session.undo": "復原",
   "command.session.undo.description": "復原上一則訊息",
+  "session.undo.messagesOnly": "復原僅還原訊息：復原檔案變更需要 git 資料夾",
   "command.session.redo": "重做",
   "command.session.redo.description": "重做上一則復原的訊息",
   "command.session.compact": "精簡工作階段",
@@ -188,6 +193,11 @@ export const dict = {
     "只要你的設定檔中有 provider.{{id}}，{{provider}} 就會保留在清單中。",
   "provider.disconnect.toast.configured.envDescription":
     "只要你的設定檔中有 provider.{{id}}，或設定了它讀取的某個環境變數（例如 {{env}}），{{provider}} 就會保留在清單中。",
+  "provider.disconnect.toast.computer.title": "{{provider}} 是在這台電腦上設定的",
+  "provider.disconnect.toast.computer.description":
+    "只要 Vector 在這台電腦上找到它的憑證，{{provider}} 就會保留在清單中。",
+  "provider.disconnect.toast.computer.envDescription":
+    "只要 Vector 在這台電腦上找到它的憑證（例如它讀取的環境變數：{{env}}），{{provider}} 就會保留在清單中。",
   "model.tag.latest": "最新",
 
   "model.provider.anthropic": "Anthropic",
@@ -293,6 +303,16 @@ export const dict = {
   "mcp.status.failed": "失敗",
   "mcp.status.needs_auth": "需要授權",
   "mcp.auth.clickToAuthenticate": "點擊以進行授權",
+  "mcp.signIn.title": "登入 {{name}}",
+  "mcp.signIn.steps":
+    "Vector 已在你的瀏覽器中開啟登入頁面。核准後，瀏覽器會前往一個無法載入的頁面，因為 Vector 的引擎在另一台電腦上執行。請從網址列複製該頁面的完整網址並貼到這裡。",
+  "mcp.signIn.field": "未能載入的頁面網址",
+  "mcp.signIn.openAgain": "重新開啟登入頁面",
+  "mcp.signIn.finish": "完成登入",
+  "mcp.signIn.problem.invalid": "這不是網址。請貼上瀏覽器網址列中的完整網址。",
+  "mcp.signIn.problem.declined": "登入未獲核准。請重新開啟登入頁面再試一次。",
+  "mcp.signIn.problem.missing": "此網址中沒有登入代碼。請貼上核准後瀏覽器前往的頁面網址。",
+  "mcp.signIn.problem.state": "此網址來自另一次登入。請重新開啟登入頁面並貼上最新的網址。",
   "mcp.status.disabled": "已停用",
 
   "dialog.fork.empty": "沒有可用於分支的訊息",
@@ -624,12 +644,23 @@ export const dict = {
   "settings.general.row.shellToolPartsExpanded.description": "在時間軸中預設展開 shell 工具區塊",
   "settings.general.row.editToolPartsExpanded.title": "展開 edit 工具區塊",
   "settings.general.row.editToolPartsExpanded.description": "在時間軸中預設展開 edit、write 和 patch 工具區塊",
-  "settings.general.row.wayland.title": "使用原生 Wayland",
-  "settings.general.row.wayland.description": "在 Wayland 上停用 X11 後備模式。需要重新啟動。",
-  "settings.general.row.wayland.tooltip": "在混合更新率螢幕的 Linux 系統上，原生 Wayland 可能更穩定。",
+  "settings.general.row.pinchZoom.title": "雙指縮放",
+  "settings.general.row.pinchZoom.description": "允許使用觸控板雙指捏合和 Ctrl + 捲動進行縮放",
 
   "settings.general.row.releaseNotes.title": "發行說明",
   "settings.general.row.releaseNotes.description": "更新後顯示「新功能」彈出視窗",
+  "settings.general.background.title": "背景",
+  "settings.general.background.description": "關閉最後一個視窗時 Vector 的行為。",
+  "settings.general.background.row.title": "在背景繼續執行",
+  "settings.general.background.option.auto": "自動",
+  "settings.general.background.option.always": "一律保持執行",
+  "settings.general.background.option.never": "永不",
+  "settings.general.background.auto.description":
+    "只要有已設定的排程工作或正在進行的執行，Vector 就會在系統匣中繼續執行，之後結束。在 macOS 上，它會像其他 Mac 應用程式一樣保持開啟。",
+  "settings.general.background.always.description": "關閉最後一個視窗後，Vector 會在系統匣中繼續執行。請從系統匣結束。",
+  "settings.general.background.never.description":
+    "即使設有排程工作，關閉最後一個視窗時 Vector 也會結束。排程工作只在 Vector 開啟時執行。正在進行的執行會先完成。",
+  "settings.general.background.saveFailed": "無法儲存背景設定。",
 
   "settings.updates.row.startup.title": "啟動時檢查更新",
   "settings.updates.row.startup.description": "在 Vector 啟動時自動檢查更新",
@@ -699,6 +730,13 @@ export const dict = {
   "settings.general.sounds.permissions.description": "當需要權限時播放聲音",
   "settings.general.sounds.errors.title": "錯誤",
   "settings.general.sounds.errors.description": "發生錯誤時播放聲音",
+  "settings.notifications.advanced.title": "進階",
+  "settings.notifications.advanced.description": "選擇哪些提醒會通知你，以及每種提醒播放的聲音。",
+  "settings.notifications.advanced.permissions.title": "權限通知",
+  "settings.notifications.advanced.sound.agent": "代理程式聲音",
+  "settings.notifications.advanced.sound.permissions": "權限聲音",
+  "settings.notifications.advanced.sound.errors": "錯誤聲音",
+  "settings.notifications.advanced.soundsOff": "音效已關閉，因此不會有提醒播放聲音。開啟後可為每種提醒選擇聲音。",
 
   "settings.shortcuts.title": "鍵盤快速鍵",
   "settings.shortcuts.reset.button": "重設為預設值",
@@ -740,6 +778,17 @@ export const dict = {
   "settings.permissions.description": "控制伺服器預設可以使用哪些工具。",
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新權限失敗",
+  "settings.permissions.page.description":
+    "此資料夾中 {{agent}} 代理的每個工具規則，來自你的設定和 Vector 的預設值。要變更規則，請編輯設定檔中的 permission。",
+  "settings.permissions.approved.title": "永遠允許",
+  "settings.permissions.approved.description":
+    "你在此資料夾中回答「永遠允許」的項目。在你結束 Vector 之前都會保持允許。移除某項後會再次詢問。",
+  "settings.permissions.approved.empty": "此資料夾中還沒有永遠允許的項目。",
+  "settings.permissions.approved.remove": "移除",
+  "settings.permissions.approved.removeFailed": "無法移除，請再試一次。",
+  "settings.permissions.noFolder": "開啟一個儲存庫以查看其權限。",
+  "settings.permissions.loadFailed": "無法讀取此資料夾的權限。",
+  "settings.permissions.rules.specific": "例外：",
 
   "settings.permissions.action.allow": "允許",
   "settings.permissions.action.ask": "詢問",
@@ -846,6 +895,7 @@ export const dict = {
 
   "app.server.unreachable": "無法連線至 {{server}}",
   "app.server.retrying": "正在自動重試...",
+  "app.engine.stopped": "Vector 引擎已停止。",
   "app.server.otherServers": "其他伺服器",
   "dialog.server.add.usernamePlaceholder": "使用者名稱",
   "dialog.server.add.passwordPlaceholder": "密碼",

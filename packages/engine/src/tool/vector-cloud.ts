@@ -7,6 +7,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { InstanceState } from "@/effect/instance-state"
 import { trimDiff } from "./edit"
 import { Tool } from "./tool"
+import { ZdrState } from "@/zdr/state"
 import {
   isVercelAction,
   vercelPermission,
@@ -695,6 +696,8 @@ export const VectorCloudTool = Tool.define<typeof Parameters, Metadata, never>(
     parameters: Parameters,
     execute: (params, ctx) =>
       Effect.gen(function* () {
+        // Not offered while zero data retention keeps the web off; a step that began before it was set sends nothing.
+        if (ZdrState.webOff()) throw new Error(ZdrState.WEB_OFF)
         const instance = yield* InstanceState.context
         const supabase = SUPABASE_ACTIONS.has(params.action)
         const request = {
