@@ -592,8 +592,28 @@ export default function Page() {
   const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen())
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
+  // The widest a resize makes the conversation column.
+  const chatMax = () => (typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH))
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen, which a narrow window
+  // makes less than what is stored.
+  const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
+    const current = Math.min(layout.session.width(), shown || layout.session.width())
+    const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
+    if (width === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    size.touch()
+    layout.session.resize(Math.min(chatMax(), Math.max(280, width)))
+  }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
+    tabindex: "0",
+    "aria-valuemin": 280,
+    "aria-valuemax": chatMax(),
+    "aria-valuenow": Math.min(chatMax(), layout.session.width()),
+    onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
     "aria-label": language.t("vxs.panels.resize"),
@@ -2388,7 +2408,7 @@ export default function Page() {
                   direction="horizontal"
                   size={layout.session.width()}
                   min={280}
-                  max={typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)}
+                  max={chatMax()}
                   onResize={(width) => {
                     size.touch()
                     layout.session.resize(width)
