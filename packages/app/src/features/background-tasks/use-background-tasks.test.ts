@@ -89,6 +89,7 @@ beforeAll(async () => {
       session: { get: () => undefined },
     }),
   }))
+  mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
   mock.module("@/context/prompt", () => ({ usePrompt: () => ({}) }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   provider = await import("./use-background-tasks")

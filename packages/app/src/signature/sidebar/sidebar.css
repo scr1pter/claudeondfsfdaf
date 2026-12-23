@@ -444,7 +444,58 @@ html[data-shell="signature"] [data-vxs-part="update-status"] {
   white-space: nowrap;
 }
 
+/* Holds the sidebar and its handle, both fixed: it takes no box of its own. */
+html[data-shell="signature"] [data-vxs-part="sidebar-slot"] {
+  display: contents;
+}
+
+/*
+ * The resize handle (specs/1-concept.md 5.7): 6 px of hit area over the sidebar's edge line, above the sidebar (50)
+ * and, coming later in the document, under dialogs. At rest it draws nothing. It is cut out of the window's drag
+ * region, so the top 44 px resize too.
+ */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"] {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 50;
+  width: 6px;
+  margin-left: -4px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  app-region: no-drag;
+}
+
+/* Hidden, during a drag: the whole handle stays inside the window. */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"][data-mode="hidden"] {
+  margin-left: 0;
+}
+
+/* The edge line itself: the sidebar's last pixel column. */
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: transparent;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]:hover::after,
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"]:focus-visible::after,
+html[data-shell="signature"] [data-vxs-part="sidebar-resize"][data-dragging]::after {
+  background: color-mix(in srgb, var(--vxs-focus) 60%, transparent);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="sidebar-resize"]::after {
+    transition: none;
+  }
   html[data-shell="signature"] [data-vxs-part="mode-switch"] [data-slot="thumb"],
   html[data-shell="signature"] [data-component="vxs-live-toggle"] [data-slot="chevron"] {
     transition: none;

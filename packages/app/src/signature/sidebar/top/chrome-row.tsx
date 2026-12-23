@@ -3,6 +3,7 @@
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { useLocation } from "@solidjs/router"
 import { createEffect, untrack } from "solid-js"
+import { useTabs } from "@/context/tabs"
 import { useFrameContext } from "../../frame/frame-context"
 import { AgentGlyph, BackGlyph, EditorGlyph, ForwardGlyph, HideSidebarGlyph } from "../glyphs"
 import { shortcut } from "../keys"
@@ -11,11 +12,13 @@ import { canBack, canForward, followHistory, historyBack, historyForward } from 
 export function SidebarChromeRow() {
   const ctx = useFrameContext()
   const location = useLocation()
+  const tabs = useTabs()
   const editor = () => ctx.bridge.workspaceMode() === "editor"
 
   createEffect(() => {
     const current = `${location.pathname}${location.search}${location.hash}`
-    untrack(() => followHistory(current))
+    const drafts = tabs.drafts()
+    untrack(() => followHistory(current, drafts))
   })
 
   return (
