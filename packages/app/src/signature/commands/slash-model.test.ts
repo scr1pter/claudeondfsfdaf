@@ -1,0 +1,209 @@
+import { describe, expect, test } from "bun:test"
+import type { CommandOption } from "@/context/command"
+import { signature } from "../i18n"
+import { ENGINE_DESCRIPTIONS, paletteGlyph, slashCatalogue } from "./slash-catalogue"
+import { rankSlash, slashRows, slashSend, type SlashRow } from "./slash-model"
+
+const option = (id: string, slash?: string, description?: string): CommandOption => ({
+  id,
+  title: id,
+  slash,
+  description,
+})
+const appOptions = slashCatalogue.flatMap((entry) =>
+  "app" in entry.source ? [option(entry.source.app, entry.trigger)] : [],
+)
+const engine = ["init", "review", "vectorscope"].map((name) => ({
+  name,
+  description: ENGINE_DESCRIPTIONS[name],
+  source: "command" as const,
+}))
+
+const rows = (input: Partial<Parameters<typeof slashRows>[0]> = {}) =>
+  slashRows({
+    entries: slashCatalogue,
+    options: appOptions,
+    engine,
+    notes: {},
+    t: (key) => signature[key],
+    ...input,
+  })
+const triggers = (list: readonly SlashRow[]) => list.map((row) => row.trigger)
+
+describe("slashRows", () => {
+  test("lists the board's rows in its groups and order", () => {
+    const list = rows()
+    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual([
+      "computer",
+      "cloud",
+      "browser",
+      "simulator",
+    ])
+    expect(triggers(list.filter((row) => row.group === "plan"))).toEqual(["plan", "vectorscope", "review", "workflow"])
+    expect(triggers(list.filter((row) => row.group === "yours"))).toEqual([])
+    expect(triggers(list).slice(8)).toEqual([
+      ...["compact", "fork", "share", "undo", "redo", "new", "context", "terminal"],
+      ...["mcp", "plugins", "codespace", "open", "model", "init"],
+    ])
+    expect(list.find((row) => row.trigger === "review")).toMatchObject({
+      description: "Review the current changes",
+      badge: "Skill",
+      glyph: "review",
+    })
+  })
+
+  test("leaves out a row whose command is not registered or whose engine command is not listed", () => {
+    const list = triggers(
+      rows({
+        options: appOptions.filter((item) => item.id !== "panels.open.simulator" && item.id !== "vxs.cloud"),
+        engine: engine.filter((item) => item.name !== "vectorscope"),
+      }),
+    )
+    expect(list).not.toContain("simulator")
+    expect(list).not.toContain("cloud")
+    expect(list).not.toContain("vectorscope")
+    expect(list).toContain("browser")
+  })
+
+  test("a user's command wins the name and is theirs, with no glyph, note or key", () => {
+    const list = rows({
+      engine: [
+        ...engine.filter((item) => item.name !== "review"),
+        { name: "review", description: "My own review", source: "command" },
+        { name: "plan", description: "Our planning steps", source: "skill" },
+        { name: "tickets", source: "mcp" },
+      ],
+      notes: { plan: { text: "Off", blocked: true } },
+    })
+    expect(list.filter((row) => row.group === "yours").map((row) => [row.trigger, row.badge])).toEqual([
+      ["review", "Custom"],
+      ["plan", "Skill"],
+      ["tickets", "MCP"],
+    ])
+    expect(list.filter((row) => row.trigger === "plan")).toHaveLength(1)
+    const plan = list.find((row) => row.trigger === "plan")
+    expect(plan?.id).toBe("custom.plan")
+    expect([plan?.glyph, plan?.note, plan?.key, plan?.blocked]).toEqual([undefined, undefined, undefined, undefined])
+  })
+
+  test("a user's words are one line of at most 200 characters", () => {
+    const list = rows({
+      engine: [{ name: "long", description: `first\nsecond\u202e\t${"x".repeat(400)}`, source: "command" }],
+    })
+    const words = list.find((row) => row.trigger === "long")!.description!
+    expect(words.startsWith("first second xxx")).toBe(true)
+    expect(words).toHaveLength(200)
+  })
+
+  test("another command with a / name joins the end of This session, except the ones the new shell leaves out", () => {
+    const list = rows({
+      options: [
+        ...appOptions,
+        option("something.new", "something", "Does something"),
+        option("suggested.something.new", "something"),
+        option("agent.cycle", "agent"),
+        option("workspace.toggle", "workspace"),
+        option("other.compact", "compact"),
+      ],
+    })
+    expect(triggers(list).at(-1)).toBe("something")
+    expect(list.filter((row) => row.trigger === "something")).toHaveLength(1)
+    expect(list.filter((row) => row.trigger === "compact")).toHaveLength(1)
+    expect(triggers(list)).not.toContain("agent")
+    expect(triggers(list)).not.toContain("workspace")
+  })
+
+  test("a note stands on its row and can block it", () => {
+    const row = rows({ notes: { computer: { text: "Off — set it up", blocked: false } } })[0]
+    expect([row.note, row.blocked]).toEqual(["Off — set it up", false])
+  })
+})
+
+describe("the engine's own descriptions", () => {
+  // Vector's /init, /review and /vectorscope are told from a user's by these words.
+  test("are the ones in packages/engine/src/command/index.ts", async () => {
+    const file = await Bun.file(new URL("../../../../engine/src/command/index.ts", import.meta.url)).text()
+    for (const [name, words] of Object.entries(ENGINE_DESCRIPTIONS)) {
+      const block = file.slice(file.indexOf(`name: Default.${name.toUpperCase()},`))
+      expect(block.match(/description:\s*"([^"]+)"/)?.[1]).toBe(words)
+    }
+  })
+})
+
+describe("rankSlash", () => {
+  test("no text keeps every row in order", () => {
+    expect(rankSlash(rows(), "")).toEqual(rows())
+  })
+
+  test("/co puts the names that start with it first, then the words that do, group by group", () => {
+    const list = rankSlash(rows(), "co")
+    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["computer", "cloud", "browser"])
+    expect(triggers(list.filter((row) => row.group === "session")).slice(0, 3)).toEqual(["compact", "context", "codespace"])
+    expect(list[0].trigger).toBe("computer")
+  })
+
+  test("the first row is what was typed in full, not a row whose words say it", () => {
+    expect(rankSlash(rows(), "open")[0].trigger).toBe("open")
+    expect(triggers(rankSlash(rows(), "open"))).toContain("browser")
+    const clash = rows({ engine: [...engine, { name: "mcp-tickets", source: "mcp" }] })
+    expect(rankSlash(clash, "mcp")[0].trigger).toBe("mcp")
+  })
+
+  test("a heading's rows stay together", () => {
+    const groups = rankSlash(rows(), "o").map((row) => row.group)
+    expect(groups.filter((group, index) => group !== groups[index - 1])).toHaveLength(new Set(groups).size)
+  })
+
+  test("the computer row answers to the words people use for it", () => {
+    expect(triggers(rankSlash(rows(), "mouse"))).toEqual(["computer"])
+  })
+
+  test("nothing matches", () => {
+    expect(rankSlash(rows(), "zzzz")).toEqual([])
+  })
+})
+
+describe("slashSend", () => {
+  const send = (text: string, mode: "normal" | "shell" = "normal", list = rows()) =>
+    slashSend({ text, mode, rows: list, entries: slashCatalogue })
+
+  test("ordinary text, paths, unknown names and the terminal go as today", () => {
+    for (const text of ["hello", "/usr/bin is missing", "/", "/unknown thing", "see /compact", ""])
+      expect(send(text)).toEqual({ kind: "pass" })
+    expect(send("/compact", "shell")).toEqual({ kind: "pass" })
+  })
+
+  test("a prompt command runs with the words after it, on one line or many", () => {
+    expect(send("/computer open Xcode and run the tests")).toMatchObject({
+      kind: "run",
+      row: { trigger: "computer" },
+      text: "open Xcode and run the tests",
+    })
+    expect(send("/plan\nadd dark mode\nthen test it")).toMatchObject({ kind: "run", text: "add dark mode\nthen test it" })
+    expect(send("/browser")).toMatchObject({ kind: "run", row: { trigger: "browser" }, text: "" })
+  })
+
+  test("a command that takes no words runs alone and keeps the draft with them", () => {
+    expect(send(" /compact ")).toMatchObject({ kind: "run", row: { id: "session.compact" }, text: "" })
+    expect(send("/compact now")).toEqual({ kind: "stays", trigger: "compact", why: "text" })
+  })
+
+  test("the engine's commands, workflows and the user's go as today", () => {
+    for (const text of ["/review main", "/init", "/workflow nightly"]) expect(send(text)).toEqual({ kind: "pass" })
+    const list = rows({ engine: [...engine, { name: "plan", description: "Ours", source: "command" }] })
+    expect(send("/plan the week", "normal", list)).toEqual({ kind: "pass" })
+  })
+
+  test("a command that is not in the menu now sends nothing", () => {
+    const list = rows({ options: appOptions.filter((item) => item.id !== "panels.open.simulator") })
+    expect(send("/simulator", "normal", list)).toEqual({ kind: "stays", trigger: "simulator", why: "absent" })
+  })
+})
+
+test("the palette draws a command's own glyph", () => {
+  expect(paletteGlyph("vxs.computer")).toBe("hands")
+  expect(paletteGlyph("vector.preview.open")).toBe("window")
+  expect(paletteGlyph("panels.open.preview")).toBe("window")
+  expect(paletteGlyph("session.compact")).toBeUndefined()
+  expect(paletteGlyph("nothing")).toBeUndefined()
+})

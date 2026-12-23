@@ -111,6 +111,9 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
+import { slashOptionID } from "@/signature/composer/popover"
+import { slashCatalogue } from "@/signature/commands/slash-catalogue"
+import { rankSlash, slashRows, type SlashRow } from "@/signature/commands/slash-model"
 import { showToast } from "@/utils/toast"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
@@ -1222,6 +1225,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return [...custom, ...builtin]
   })
 
+  // The Signature "/" menu (signature/commands): the same commands in the board's groups, words and order.
+  const slashMenu = createMemo<SlashRow[]>(() =>
+    signature()
+      ? slashRows({
+          entries: slashCatalogue,
+          options: command.options.filter((option) => !option.disabled),
+          engine: sync().data.command,
+          notes: {},
+          t: (key) => language.t(key),
+        })
+      : [],
+  )
+
   const handleSlashSelect = (cmd: SlashCommand | undefined) => {
     if (!cmd) return
     closePopover()
@@ -1247,9 +1263,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     onInput: slashOnInput,
     onKeyDown: slashOnKeyDown,
   } = useFilteredList<SlashCommand>({
-    items: slashCommands,
+    items: (query) => (signature() ? rankSlash(slashMenu(), query) : slashCommands()),
     key: (x) => x?.id,
     filterKeys: ["trigger", "title"],
+    // The Signature rows arrive ranked.
+    skipFilter: () => signature(),
     onSelect: handleSlashSelect,
   })
 
@@ -2105,6 +2123,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     aria-autocomplete="list"
                     aria-controls={store.popover ? popoverID : undefined}
                     aria-expanded={store.popover !== null}
+                    aria-activedescendant={
+                      store.popover === "slash" && slashActive() ? slashOptionID(popoverID, slashActive()!) : undefined
+                    }
                     contenteditable="true"
                     autocapitalize={store.mode === "normal" ? "sentences" : "off"}
                     autocorrect={store.mode === "normal" ? "on" : "off"}
