@@ -6,7 +6,7 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 Vector gets a new look and seven new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
 
-**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** the 64 units below.
+**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** the 65 units below.
 
 ## 2. See the designs
 
@@ -24,7 +24,7 @@ Vector gets a new look and seven new features, and **ships by January 1, 2027**.
 | Dec 30 | Fix it. Read all the code once more |
 | Dec 31 | Switch the new design on and open the final pull request into `main` |
 
-This needs about ten agents at once, two or three per account. **Check on the evening of Dec 24:** if fewer than 22 units are merged, add agents that day.
+Builder A's 52 units are about 40.25 days of work for one agent, so it needs about ten agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead moves screens that nobody has started to B and C that day.
 
 **If we run late, cut in this order:** touch in the simulator, if it is not proven by Dec 28; the agent driving the simulator (U46C); the real simulator (U46B, so the pane stays hidden); the live cloud screen inside the pane (second half of U49) and the real On-call list (U47B); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
@@ -32,14 +32,23 @@ This needs about ten agents at once, two or three per account. **Check on the ev
 
 | Builder | Account | Takes |
 |---|---|---|
-| **Lead** | Claude (1) | New session and Home, the sidebar, merging, the final check |
-| **A** | Claude (2) | Settings frame, Browser, Tasks, Commands, Plan, Artifacts |
-| **B** | Codex (1) | Vectorscope, session tools, Agent Dashboard, Workflows, On-call, Cloud computer |
-| **C** | Codex (2) | Model picker, Changes, Search, the Settings pages |
+| **A** | Claude (2) | **Every screen, except the two the lead had already started.** All of Settings, the editor, every pane, dialog, menu and button |
+| **Lead** | Claude (1) | New session and Home, the frame, bringing in `main`, reviewing and merging, the final check |
+| **B** | Codex (1) | Work without a screen: the first full test run, the real simulator, the real On-call list, the old browser tests |
+| **C** | Codex (2) | Reviews Builder A's finished pull requests with fresh eyes, oldest first: runs the compare and the button check itself, and writes down what is off |
 
-**Builder A has far more usage than the others on Dec 23 and 24,** so it runs eight to ten units at once, each with its own agent and worktree, and a second agent that reviews it. Start with U17, U07B, U19, U20, U22B, U43A, U44 and U45, which need nothing. Then take U43B, the free units in the shared table, and, once U17 is merged, the Settings pages in Builder C's table that nobody has claimed.
+**Builder A:** run about ten units at once, each with its own agent and worktree, and a second agent that reviews it. Take the units that nobody has claimed and whose "After" is merged, the XL ones first. Finish and merge a unit before starting more than ten.
 
-Everyone else: work down your own table from the top, two or three units at once. If your next unit is waiting for another, take one from the shared table. When your table is done, take any unit nobody has claimed, whoever's table it is in.
+**B and C take a screen only when the lead moves it to them in this file.** That happens on Dec 24 if we are behind (section 3).
+
+### What a finished screen is
+
+A copy that only looks right is not finished. A unit is done when:
+
+1. **It looks the same.** Every state in its row passes the compare.
+2. **Every control is there and works.** Each button, link, switch, field, tab, menu row and shortcut on the board exists in the app, has the same name, and does its job with a mouse and with a keyboard. Hover, pressed, turned-off, loading and error looks count too.
+3. **Nothing is lost.** Every setting and feature today's app has on that screen is still there, or [feature-parity.md](build/features/feature-parity.md) says where it went.
+4. **Nothing is faked.** If nothing exists behind a button on the board, build it when your feature file asks for it. Otherwise leave the button out and say so in the pull request. Never ship one that does nothing, and never show sample data as real.
 
 ## 5. The work
 
@@ -50,58 +59,26 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
 | **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
-| **M2A** | Bring pull requests #191, #192 and #193 into `redesign` ([how](build/features/new-screens.md)) | no board | now, on a trial branch | S |
+| **M2A** | Bring `main`, with pull requests #190, #192 and #193, into `redesign` ([how](build/features/new-screens.md)) | no board | started | S |
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 
 The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
-### Builder A
+### Builder A: every screen
+
+**First: other units wait for these**
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
 | **U17** | Settings frame, navigation and the shared page parts | Settings-General shell=route, page=general (frame and nav only), branches=true, false | now | M |
 | **U07B** | Shortcuts, links and other screens open the new places; `ctx.openPanel(id)`, pane badges and Live marks ([details](build/features/shared.md), section 2) | no board; the old design must not change | now | L |
-| **U20** | Browser, beside the chat | Browser-A state=empty, idle, driving, control, waiting; steps, tabs=true, false | now | L |
-| **U19** | Tasks pane | Tasks mode, hands, cloud, scroll, empty (every value) | now | L |
-| **U21** | Browser: Run view | Browser-B state (5), card=chat, steps, minimized | U20 | M |
-| **U22B** | Browser logs for Inspect (desktop) | no board: unit tests on the reader | now | S |
-| **U22A** | Browser: Inspect view | Browser-C state (5), device (4), drawer (4), pick=true, false | U20 | L |
-| **U43A** | Commands: the grouped "/" menu and the same rows in ⌘K. Also makes the ⌥⌘ pane shortcuts fire on a Mac (match the physical key) ([details](build/features/commands.md)) | Commands state=menu, palette, cloud | now | L |
-| **U43B** | Commands: `/computer`, its first-run question, the running state, and Vector beside another app ([details](build/features/commands.md)) | Commands state=firstrun, running; mode=alongside | now | L |
-| **U44** | Plan pane ([details](build/features/plan-pane.md)) | Plan state=ready, drafting, running, done, stopped, empty; edit=true | now | XL |
-| **U45** | Artifacts pane ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
-
-**U17 comes first:** twelve Settings units wait for it.
-
-### Builder B
-
-| Unit | What | Match these boards and states | After | Size |
-|---|---|---|---|---|
-| **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
-| **U27** | Vectorscope overview | Vectorscope-Home state=idle, running, estimate, signedout, local; evidenceNotes=true | now | M |
-| **U34C** | Docks above the composer | SessionTools view=docks, docks2 | now | L |
-| **U25A** | Agent Dashboard | AgentDashboard view=board, list, empty; card=review; conflict, messages=true, false | U24A | M |
-| **U28** | Vectorscope review run | Vectorscope-Review state, filter, evidence, peek, menu (every value) | U27 | L |
-| **U34A** | Context, not found, child session | SessionTools view=context, notfound, child | now | M |
-| **U34B** | Editor and terminals | SessionTools view=editor, terminal | now | M |
-| **U35** | Session dialogs | SessionTools overlay=find, status, share, fork, push, push-new, delete, watch | now | M |
-| **U25B** | Installed agent session | AgentDashboard view=agent, opening; picker, failed=true | U25A | M |
-| **U26A** | Coordinated runs and the launcher | Workflows surface=drawer (running, failed, empty), launcher (agent, together, run, installed) | U07B, U19, U25A | M |
-| **U26B** | Workflow and Race dialogs | Workflows surface=workflow (list, form, sent), race | U19, U25A | M |
-| **U26C** | Review sheet and merge | Workflows surface=review, merge | U07B, U19, U25A | M |
-| **U32** | Codium: Done by Morning, jobs, alert, limit | Codium view=morning, jobs, alert, limit | U19, U38B | M |
-| **U47A** | On-call: requests, rules, sources, setup ([details](build/features/oncall.md)) | Oncall view=inbox, rules, sources, setup, empty; request (4); duty=on, off | now | XL |
-| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | now | L |
-| **U49** | Cloud computer pane ([details](build/features/cloud-computer.md)) | Codium view=watch, control | now | L |
-
-### Builder C
-
-| Unit | What | Match these boards and states | After | Size |
-|---|---|---|---|---|
 | **U24A** | Model picker | Models view=picker, search; account=codium, free, keys; local, limit=true | now | M |
-| **U18** | Changes panel states | Changes view=list, expanded, reader, empty; mode=git, branch, turn | now | S |
-| **U24B** | Model dialogs | Models view=training, manage, sent | U24A | M |
-| **U23** | Search palette | Search query=empty, model; scope=all, files | U17 | M |
+| **U57** | Button check: a tool that compares every control on a board with the app, then clicks each one and reports those that do nothing | no board: unit tests on two small test pages | now | M |
+
+**Settings: every page**
+
+| Unit | What | Match these boards and states | After | Size |
+|---|---|---|---|---|
 | **U37A** | Settings: General and Providers | Settings-General page=general, providers | U17 | M |
 | **U37B** | Settings: Appearance and Browser | Settings-General page=appearance, browser | U17 | M |
 | **U38A** | Settings: Default models | Settings-Models menu=none, review-model; local=true, false | U17 | M |
@@ -114,10 +91,49 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U42A** | Settings: Usage and Subagents | Settings-General page=usage, agents (drawn parts) | U17 | M |
 | **U42B** | Settings: Vector everywhere and VectorScope | no board: recipe audit against Settings-More page=hands | U17 | M |
 
-### Shared: whoever is free
+**The panes beside the chat**
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
+| **U18** | Changes panel states | Changes view=list, expanded, reader, empty; mode=git, branch, turn | now | S |
+| **U19** | Tasks pane | Tasks mode, hands, cloud, scroll, empty (every value) | now | L |
+| **U20** | Browser, beside the chat | Browser-A state=empty, idle, driving, control, waiting; steps, tabs=true, false | now | L |
+| **U21** | Browser: Run view | Browser-B state (5), card=chat, steps, minimized | U20 | M |
+| **U22B** | Browser logs for Inspect (desktop) | no board: unit tests on the reader | now | S |
+| **U22A** | Browser: Inspect view | Browser-C state (5), device (4), drawer (4), pick=true, false | U20 | L |
+| **U44** | Plan pane ([details](build/features/plan-pane.md)) | Plan state=ready, drafting, running, done, stopped, empty; edit=true | now | XL |
+| **U45** | Artifacts pane ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
+| **U46A** | iOS Simulator: the pane, on a fake simulator ([details](build/features/simulator.md)) | Simulator state (8), logs=true | now | XL |
+| **U49** | Cloud computer pane ([details](build/features/cloud-computer.md)) | Codium view=watch, control | now | L |
+
+**The session: editor, terminals, menus and dialogs**
+
+| Unit | What | Match these boards and states | After | Size |
+|---|---|---|---|---|
+| **U34A** | Context, not found, child session | SessionTools view=context, notfound, child | now | M |
+| **U34B** | Editor and terminals | SessionTools view=editor, terminal | now | M |
+| **U34C** | Docks above the composer | SessionTools view=docks, docks2 | now | L |
+| **U35** | Session dialogs | SessionTools overlay=find, status, share, fork, push, push-new, delete, watch | now | M |
+| **U24B** | Model dialogs | Models view=training, manage, sent | U24A | M |
+| **U23** | Search palette | Search query=empty, model; scope=all, files | U17 | M |
+| **U43A** | Commands: the grouped "/" menu and the same rows in ⌘K. Also makes the ⌥⌘ pane shortcuts fire on a Mac (match the physical key) ([details](build/features/commands.md)) | Commands state=menu, palette, cloud | now | L |
+| **U43B** | Commands: `/computer`, its first-run question, the running state, and Vector beside another app ([details](build/features/commands.md)) | Commands state=firstrun, running; mode=alongside | now | L |
+| **U33** | Deep research ([details](build/features/research.md)) | Research view=plan, running, report | now | XL |
+| **U48** | Walkthrough ([details](build/features/walkthrough.md)) | Walkthrough step=welcome, 1, 2, 3, 4, replay | now | L |
+
+**Full screens**
+
+| Unit | What | Match these boards and states | After | Size |
+|---|---|---|---|---|
+| **U27** | Vectorscope overview | Vectorscope-Home state=idle, running, estimate, signedout, local; evidenceNotes=true | now | M |
+| **U28** | Vectorscope review run | Vectorscope-Review state, filter, evidence, peek, menu (every value) | U27 | L |
+| **U25A** | Agent Dashboard | AgentDashboard view=board, list, empty; card=review; conflict, messages=true, false | U24A | M |
+| **U25B** | Installed agent session | AgentDashboard view=agent, opening; picker, failed=true | U25A | M |
+| **U26A** | Coordinated runs and the launcher | Workflows surface=drawer (running, failed, empty), launcher (agent, together, run, installed) | U07B, U19, U25A | M |
+| **U26B** | Workflow and Race dialogs | Workflows surface=workflow (list, form, sent), race | U19, U25A | M |
+| **U26C** | Review sheet and merge | Workflows surface=review, merge | U07B, U19, U25A | M |
+| **U32** | Codium: Done by Morning, jobs, alert, limit | Codium view=morning, jobs, alert, limit | U19, U38B | M |
+| **U47A** | On-call: requests, rules, sources, setup ([details](build/features/oncall.md)) | Oncall view=inbox, rules, sources, setup, empty; request (4); duty=on, off | now | XL |
 | **U31A** | Connections | Connections filter (5), selected (4), local=true, dialog=mcp, plugins | now | M |
 | **U31B** | Automations | Automations view=list, create, created, empty | now | M |
 | **U36** | Getting started, Help drawer, feedback, notes, update | More open=getting; menu=feedback, notes, update | now | M |
@@ -125,21 +141,25 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U29B** | Memory in a session | Brain tab=chat, consent | U29A, U34C | S |
 | **U30A** | First run steps | Onboarding step=signin, connect, connect-key, connect-oauth, connect-custom, folder, clone, trust, ready | U14 | M |
 | **U30B** | Launch, error, unreachable, crash | Onboarding step=launch, error, unreachable, crash | U14 | M |
-| **U33** | Deep research ([details](build/features/research.md)) | Research view=plan, running, report | now | XL |
-| **U48** | Walkthrough ([details](build/features/walkthrough.md)) | Walkthrough step=welcome, 1, 2, 3, 4, replay | now | L |
 | **U56** | Screens no board shows: Permissions, Zero data retention, engine stopped, MCP sign-in, notices ([details](build/features/new-screens.md)) | no board: recipe audit; the states come from its document | now for steps 2, 13, 14 and 16; U17 and M2A for the rest | XL |
-| **U46A** | iOS Simulator: the pane, on a fake simulator ([details](build/features/simulator.md)) | Simulator state (8), logs=true | now | XL |
+
+### Builder B: no screens
+
+| Unit | What | Match these boards and states | After | Size |
+|---|---|---|---|---|
+| **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
+| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | now | L |
 | **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | now | XL |
 | **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
+| **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 
 ### Finish: from Dec 29, led by the lead
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
-| **U50** | Compare every board with the app | all 30 boards, every state | every feature unit | S |
+| **U50** | Compare every board with the app, and run the button check on it | all 30 boards, every state | every feature unit | S |
 | **U51** | Fixes: frame, session, panes, overlays | the failures U50 lists | U50 | L |
 | **U52** | Fixes: Settings, places | the failures U50 lists | U50 | L |
-| **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
 | **U54** | Read all the code once more | no board | U51, U52, U53B | M |
 | **U55** | Switch the new design on, delete the old deploy console, open the final pull request | flag on by default | U54 | M |
 
@@ -167,8 +187,8 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 1. **Claim a unit** by pushing the branch `redesign-uNN`. If it exists, the unit is taken.
 2. **One pull request per unit, into `redesign`,** opened as a draft at the start.
-3. **Finish** with the compare result of every state, board and app pictures side by side, the tests you ran, and what is left.
-4. **Merge your own unit** when its states pass and checks are green. The lead merges anything that touches the frame, sidebar, header, message box or registries.
+3. **Finish** with the compare result of every state, the button check once U57 is merged, board and app pictures side by side, the tests you ran, and what is left.
+4. **Merge your own unit** when it is finished (section 4), a second agent has reviewed it and checks are green. The lead merges anything that touches the frame, sidebar, header, message box or registries. If the lead has not answered in four hours, merge it yourself once the second agent has also compared the Chat, More and Simulator boards.
 5. **Never wait for an answer.** Take the default in section 8, or what the board shows. Write it in the pull request and go on.
 6. **Push at least every two hours.** When your usage runs low, push and write the next step in your status file, so anyone can take over.
 
@@ -187,7 +207,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - If two boards disagree about a shared part, the Chat board wins. A unit's own board wins for its own content.
 - The New session headline is "What should we build?".
 - More has: Agent Dashboard, Coordinated runs, MCP, Plugins, Connected tools, Getting started. Ignore older lists on some boards.
-- The boards' alternate looks (`pickers=inside`, `attach=right`, `active=neutral`) are not built.
+- The boards' alternate looks (`pickers=inside`, `attach=right`, `active=neutral`, `shell=takeover`) are not built. Settings opens beside the sidebar, as its boards show.
 - After launch, the old design stays one release as a hidden fallback.
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
@@ -198,7 +218,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 ## 9. Also needed before release
 
-- **Pull requests into `main`:** #190, then #191, #192, #193. Merging the last three updates the live website, so the owner says yes first. Most of U56 waits for them. If they are still open on Dec 24, the lead merges their branch into `redesign` only, which leaves the website alone.
+- **Pull requests into `main`:** #190, #192 and #193 were merged on Dec 23. The lead is bringing them into `redesign` now (M2A). #191 has seven commits left.
 - **Only the owner can do:** Stripe, the app signing certificates, and a check of the iOS Simulator on a Mac with Xcode.
 
 ## 10. Where to look things up
