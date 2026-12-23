@@ -51,6 +51,8 @@ export type StateReport = {
   wall?: string
   /** What still painted between the wall and the app's sidebar; the state's sidebar pixels cannot be trusted then. */
   wallBlocked?: string[]
+  /** The board's docked side pane was drawn between two pixels and rounded (board-shot.ts, pinPane). */
+  pane?: { from: { x: number; width: number }; width: number }
   composite?: string
 }
 
@@ -119,6 +121,7 @@ async function main(argv: string[]) {
         app: appFiles[index]!,
         wall: boardShots[index]!.wall,
         wallBlocked: appShots[index]?.wallBlocked,
+        pane: boardShots[index]!.pane,
         composite,
       })
       applied.push(result.builtIn)
@@ -137,6 +140,7 @@ async function main(argv: string[]) {
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2))
     for (const item of reports) {
       console.log(`${item.pass ? "pass" : "FAIL"}  ${(item.ratio * 100).toFixed(2).padStart(6)}%  ${String(item.oversize).padStart(3)} big  ${String(item.text.differences.length).padStart(3)} text  ${item.id}`)
+      if (item.pane) console.log(`PANE  ${item.id}: the board's side pane was rounded to whole pixels, from ${item.pane.from.width} wide at ${item.pane.from.x} to ${item.pane.width}`)
       if (item.wallBlocked?.length) console.log(`WALL  ${item.id}: the wallpaper did not reach the sidebar, blocked by ${item.wallBlocked.join("; ")}`)
     }
     console.log("Built-in masks (drawn by the operating system's window on the desktop app, not by the app):")
