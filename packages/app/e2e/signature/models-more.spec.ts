@@ -381,6 +381,26 @@ test("flag on: a section's switch turns a long list in one go", async ({ page })
   await expect(key.locator('[data-model^="openai:"]').getByRole("switch", { checked: true })).toHaveCount(0)
 })
 
+test("flag on: a section's switch leaves a provider's models in another section alone", async ({ page }) => {
+  // One provider, two sections: a free model Vector provides stands with the free models, the others with the key.
+  const both = provider("openai", "OpenAI", "api", [
+    item("gpt-6-mini", "GPT-6 mini"),
+    item("open-small", "Open Small", {
+      cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+      freeModel: { source: "shared", dataPolicy: "no-training" },
+    }),
+  ])
+  await open(page, { account: "keys", extra: [both] })
+  const dialog = await openManage(page)
+  const key = groupOf(dialog, "Your API key")
+  const free = groupOf(dialog, "Free models inside of Vector")
+  const before = await headOf(free).locator('[data-slot="count"]').innerText()
+  await dialog.getByRole("switch", { name: "Your API key: show all in the picker" }).press("Space")
+  await expect(headOf(key)).toContainText("0 of 13 in the picker")
+  await expect(headOf(free).locator('[data-slot="count"]')).toHaveText(before)
+  await expect(switchOf(dialog, "Open Small")).toBeChecked()
+})
+
 test("flag on: a section's switch is about the models that are counted", async ({ page }) => {
   // Hidden in Settings: a model that can't chat has no switch that turns here.
   const user = [{ providerID: "openai", modelID: "text-embedding-4", visibility: "hide" }]
