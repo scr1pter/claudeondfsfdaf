@@ -11,6 +11,7 @@ import scenario, {
   permissions,
   type HandsOptions,
 } from "../tools/signature-scenarios/hands"
+import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: HandsOptions = {}, seed: { on?: boolean } = {}) {
@@ -162,6 +163,8 @@ test("a warning that comes up on the last step is shown there", async ({ page })
 })
 
 test("from Settings, the picked example goes into the message box and is not sent", async ({ page }) => {
+  // Without the new General page, Settings is today's dialog, which has Hands until its own page is built.
+  await installDoorFixtures(page, { unbuilt: ["general"] })
   await open(page, { granted: true })
   await page.getByRole("button", { name: "Settings", exact: true }).click()
   const settings = page.locator(".settings-v2")
