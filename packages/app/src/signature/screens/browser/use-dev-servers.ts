@@ -34,8 +34,10 @@ export function createDevServers(input: {
         client.file.read({ path: "package.json" }).then((result) => result.data, () => undefined),
         client.file.list({ path: "" }).then((result) => result.data ?? [], () => []),
       ])
-      const text = manifest?.type === "text" ? manifest.content : ""
-      return { servers: devServers(text), manager: packageManager(text, files.map((file) => file.name)) }
+      // An answer of another shape means "no servers found": an error in here would take the whole app down.
+      const text = manifest?.type === "text" && typeof manifest.content === "string" ? manifest.content : ""
+      const names = Array.isArray(files) ? files.flatMap((file) => (file?.name ? [file.name] : [])) : []
+      return { servers: devServers(text), manager: packageManager(text, names) }
     },
   )
   const list = createMemo(() => project.latest?.servers ?? [])
