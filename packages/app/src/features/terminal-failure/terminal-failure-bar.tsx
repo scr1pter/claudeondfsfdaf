@@ -70,7 +70,7 @@ export function TerminalFailureBar() {
         // request like this too.
         .catch((error: unknown) => console.debug("[terminal-failure] failed to read the terminals", error))
     }
-    // From the server, not from the folder's own SDK: that one's events end with the first page that held it.
+    // The folder's events and the server's own, both from the one stream they come on.
     const stops = [
       serverSDK().event.on(directory.directory, (event) => {
         if (event.type === "pty.exited" || event.type === "pty.deleted") return note(event.properties.id, undefined)
