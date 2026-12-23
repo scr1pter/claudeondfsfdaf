@@ -185,6 +185,8 @@ function project(input: Input, t: number): Record {
     target &&
     !/data\s*:\s*image\//i.test(target) &&
     !ComputerCredential.secret(target) &&
+    // Also whole, and as it reads: characters nobody sees must not split a key past the check.
+    !ComputerCredential.secret(input.target!.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")) &&
     !(text && (input.target!.includes(text) || target.includes(Computer.clean(text, Computer.LIMITS.typeTextChars))))
       ? target
       : undefined

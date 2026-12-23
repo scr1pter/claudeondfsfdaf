@@ -469,7 +469,7 @@ for (const item of [
 
 test("Tab and Enter that were meant for the place the focus came from answer nothing", async ({ page }) => {
   const app = await open(page, { ...busy })
-  await page.locator("[data-vxs-header] button").first().focus()
+  await page.locator("[data-vector-session-conversation] .scroll-view__viewport").first().focus()
   app.ask("per_live", fetchAsk)
   const dock = page.getByRole("region", { name: "Permission required" })
   await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
@@ -766,11 +766,44 @@ for (const item of [
     await page.keyboard.type("next, check the labels")
     await expect(app.editor).toContainText("next, check the labels")
     expect(app.answers()).toEqual([])
+    // Said once, by the region around the docks.
     await expect(page.getByRole("alert").filter({ hasText: "Permission required" })).toHaveCount(1)
+    await expect(page.locator("[data-vxs-ask]").getByRole("alert")).toHaveCount(0)
     await page.getByRole("button", { name: "Allow once" }).focus()
     await page.keyboard.press("Enter")
     await expect.poll(() => app.answers().length).toBe(1)
   })
+
+test("a question is said once, with its words, whoever has the focus", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const said = page.getByRole("alert").filter({ hasText: "Which branch should the fix go on?" })
+  await app.editor.fill("A draft")
+  app.question("que_said")
+  await armed(page, "Which branch should the fix go on?")
+  await expect(said).toHaveText("Question from Vector: Which branch should the fix go on?")
+  await expect(app.editor).toBeFocused()
+  app.replied("que_said")
+  await expect(said).toHaveCount(0)
+})
+
+test("an ask leaves the focus on a control in use, and takes it from the transcript", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const tasks = page.locator('[data-vxs-tool="tasks"]')
+  for (const ask of [commandAsk, fetchAsk]) {
+    await tasks.focus()
+    app.ask("per_use", ask)
+    await armed(page, ask.patterns[0]!)
+    await expect(tasks).toBeFocused()
+    app.answered("per_use")
+    await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+    await page.locator("[data-vector-session-conversation] .scroll-view__viewport").first().focus()
+    app.ask("per_use", ask)
+    await armed(page, ask.patterns[0]!)
+    await expect(page.getByRole("button", { name: "Deny" })).toBeFocused()
+    app.answered("per_use")
+    await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+  }
+})
 
 test("an ask beside the code editor leaves the keyboard with someone who writes code", async ({ page }) => {
   const app = await open(page, { ...busy }, { readme: true })

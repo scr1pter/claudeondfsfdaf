@@ -2,7 +2,7 @@
 // expanded keep one element; Hands, a cloud computer and a subagent's question are acted on from their cards; Escape
 // closes and hands focus back. With the flag off, today's pane shows untouched.
 // Run: bunx playwright test e2e/signature/tasks.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
 import { calls } from "../utils/fake-computer"
@@ -20,12 +20,19 @@ async function open(
     cloud?: Parameters<typeof tasksSample>[0]
     /** Milliseconds before the account and the cloud service answer. */
     delay?: number
+    /** The question arrives once this is done. */
+    questions?: Promise<void>
   } = {},
 ) {
   const setup = scenario(input)
   const sample = tasksSample(input.cloud ?? "off", input.empty)
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (input.questions)
+    await page.route(/\/question(?:\?|$)/, async (route) => {
+      await input.questions
+      await route.fallback()
+    })
   await seedSignature(page, {
     on: input.on ?? true,
     storage: {
@@ -100,6 +107,94 @@ test("flag on: Escape closes the pane and gives focus back to its button", async
   await expect(pane).toHaveCount(0)
   await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
 })
+
+// Who has the focus when a question arrives, and whether the question takes it.
+const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<Locator> }[] = [
+  {
+    from: "the Tasks button after Escape",
+    takes: false,
+    focus: async (page) => {
+      await page.locator("#vector-bg-tasks").getByRole("button", { name: "Close background tasks" }).focus()
+      await page.keyboard.press("Escape")
+      return page.locator('[data-vxs-tool="tasks"]')
+    },
+  },
+  {
+    from: "the Tasks pane",
+    takes: false,
+    focus: async (page) => {
+      const button = page.locator("#vector-bg-tasks").getByRole("button", { name: "Expand panel" })
+      await button.focus()
+      return button
+    },
+  },
+  {
+    from: "a sidebar row",
+    takes: false,
+    focus: async (page) => {
+      const row = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Search" })
+      await row.focus()
+      return row
+    },
+  },
+  {
+    from: "an open menu",
+    takes: false,
+    focus: async (page) => {
+      await page.getByRole("button", { name: "More options" }).focus()
+      await page.keyboard.press("Enter")
+      return page.getByRole("menuitem").first()
+    },
+  },
+  {
+    // The box stays under the question, and so does the sentence.
+    from: "a half-written message",
+    takes: false,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
+      await page.keyboard.type("Half a sen")
+      return box
+    },
+  },
+  {
+    from: "an empty message box",
+    takes: true,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
+      return box
+    },
+  },
+  {
+    from: "the transcript",
+    takes: true,
+    focus: async (page) => {
+      const transcript = page.locator("[data-vector-session-conversation] .scroll-view__viewport").first()
+      await transcript.focus()
+      return transcript
+    },
+  },
+]
+
+for (const { from, takes, focus } of arrivals)
+  test(`flag on: a question that arrives ${takes ? "takes the focus from" : "is announced and leaves the focus on"} ${from}`, async ({
+    page,
+  }) => {
+    const late = Promise.withResolvers<void>()
+    await open(page, { questions: late.promise })
+    const place = await focus(page)
+    await expect(place).toBeFocused()
+    late.resolve()
+    const option = page.locator('[data-slot="question-option"]').first()
+    await expect(option).toBeVisible()
+    if (takes) return expect(option).toBeFocused()
+    // It is said once the card has looked at the focus, so nothing takes it later.
+    await expect(page.locator('[data-component="session-prompt-dock"] [role="alert"]')).toContainText(
+      "Should the list include",
+    )
+    await expect(place).toBeFocused()
+  })
 
 test("flag on: a plain question is answered on the card", async ({ page }) => {
   const pane = await open(page)
@@ -262,4 +357,23 @@ test("flag off: today's pane, and none of the Signature one", async ({ page }) =
   await expect(pane).toHaveClass(/vector-bg-tasks/)
   await expect(pane.locator(".vector-bg-tasks-card").first()).toBeVisible()
   await expect(page.locator("[data-vxs-tasks], .vxs-tasks-card")).toHaveCount(0)
+})
+
+test("flag on: Details shows what a subagent did, in a phase and on an interrupted helper", async ({ page }) => {
+  const pane = await open(page)
+  const step = "Read packages/core/src/review.render.ts"
+  await pane.getByRole("button", { name: /^Review 1\/1/ }).click()
+  await pane.getByRole("button", { name: "Details", exact: true }).first().click()
+  await expect(pane.getByText(step)).toBeVisible()
+  await pane.getByRole("button", { name: "Show details of Swarm worker 3" }).click()
+  await pane.getByRole("button", { name: "Details", exact: true }).last().click()
+  await expect(pane.getByText(step)).toHaveCount(2)
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})
+
+test("flag on: the Morning line opens its jobs", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  await pane.getByRole("button", { name: /^Done by Morning/ }).click()
+  await expect(page.getByRole("dialog")).toContainText("Upgrade the site’s framework on vectordev.ai")
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })

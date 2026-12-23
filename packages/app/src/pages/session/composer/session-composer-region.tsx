@@ -116,6 +116,10 @@ export function SessionComposerRegion(props: {
     const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
     return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
   }
+  const questioned = () =>
+    [language.t("vxs.composer.question.title"), controller.state.questionRequest()?.questions[0]?.question]
+      .filter(Boolean)
+      .join(": ")
   // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
   const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
   const planned = () => {
@@ -149,9 +153,12 @@ export function SessionComposerRegion(props: {
           <div role="status" class="sr-only">
             {spoken()}
           </div>
-          {/* The turn stands still until a permission ask is answered. Its dock takes the focus only from someone who
-              is not writing, so it is said as well. */}
+          {/* The turn stands still until an ask is answered. Its dock takes the focus only from someone who is not doing
+              anything else, so it is said as well: here, and nowhere else. */}
           <div role="alert" class="sr-only">
+            <Show when={controller.state.questionRequest()?.id} keyed>
+              <span>{questioned()}</span>
+            </Show>
             <Show when={controller.state.permissionRequest()?.id} keyed>
               <span>{asked()}</span>
             </Show>

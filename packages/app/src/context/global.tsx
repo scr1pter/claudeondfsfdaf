@@ -50,7 +50,9 @@ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext(
       const existing = serverCtxs.get(key)
       if (existing) return existing.serverCtx
       const root = createRoot((dispose) => {
-        const serverCtx = createServerCtx(conn, server.scope(key), server.projects.forServer(key))
+        const serverCtx = createServerCtx(conn, server.scope(key), server.projects.forServer(key), () =>
+          server.list.find((item) => ServerConnection.key(item) === key),
+        )
         return { dispose, serverCtx }
       }, owner as any)
       serverCtxs.set(key, root)
@@ -109,6 +111,7 @@ function createServerCtx(
   conn: ServerConnection.Any,
   scope: ServerScope,
   projects: ReturnType<typeof createServerProjects>,
+  listed: () => ServerConnection.Any | undefined,
 ) {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -119,7 +122,7 @@ function createServerCtx(
       },
     },
   })
-  const sdk = createServerSdkContext(conn, scope)
+  const sdk = createServerSdkContext(conn, scope, listed)
   const sync = createServerSyncContext(sdk)
 
   function enrich(project: Partial<Project> & { worktree: string; expanded: boolean }) {

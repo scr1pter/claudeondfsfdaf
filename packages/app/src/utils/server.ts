@@ -32,12 +32,31 @@ export function consumeInviteCredentials(
 
 export function createSdkForServer({
   server,
+  login,
   ...config
 }: Omit<NonNullable<Parameters<typeof createVectorClient>[0]>, "baseUrl"> & {
   server: ServerConnection.HttpBase
+  /** The user name and password for each request, for a client that outlives a change of them. Default: `server`'s. */
+  login?: () => Pick<ServerConnection.HttpBase, "username" | "password">
 }) {
   const insecure = insecurePasswordReason(server)
   if (insecure) throw new Error(insecure)
+  if (login)
+    return createVectorClient({
+      ...config,
+      baseUrl: server.url,
+      fetch: async (request) => {
+        const present = login()
+        const refused = insecurePasswordReason({ url: server.url, password: present.password })
+        if (refused) throw new Error(refused)
+        if (present.password)
+          request.headers.set(
+            "Authorization",
+            `Basic ${basicAuthTokenFromCredentials({ username: present.username, password: present.password })}`,
+          )
+        return (config.fetch ?? globalThis.fetch)(request)
+      },
+    })
   const auth = (() => {
     if (!server.password) return
     return {

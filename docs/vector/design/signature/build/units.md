@@ -56,7 +56,7 @@ Paths are relative to `packages/app/src/signature`; `pages/`, `components/`, `fe
 | **U40A** | `settings/pages/{remote,production}.page.tsx` | Production is `features/cloud/ops/*`: it stays (it is not the deploy console). |
 | **U40B** | `settings/pages/{servers,trust,spend}.page.tsx` | Import `spend-limits-model.ts`; do not edit any budget file. The status chip's Manage servers opens this page. |
 | **U41** | `settings/pages/{shortcuts,notifications,accessibility,roadmap,about}.page.tsx` | Shortcuts lists the commands registry and today's keybinds. |
-| **U42A** | `settings/pages/{usage,subagents}.page.tsx` | Undrawn cards use the same card part. Connected tools becomes a link row to `/place/connections`. |
+| **U42A** | `settings/pages/{usage,subagents}.page.tsx` | Undrawn cards use the same card part. Connected tools becomes a link row to `/place/connections`. The Agents page carries the workflow and Playbooks sections or a link to `/place/settings/playbooks`: Playbooks loses its own row as soon as `subagents` is registered, and so does Vectorscope (`review`) once `models` is (U42B). |
 | **U42B** | `settings/pages/{everywhere,review}.page.tsx` | Everywhere sits right after Remote (O2). Reuse `everywhere-model.ts`. |
 | **U31A** | `places/connections.place.tsx`, `screens/connections/*`, `more/{mcp,plugins,connected-tools}.more.ts` | Place registry merged. |
 | **U31B** | `places/automations.place.tsx`, `screens/automations/*` | Place registry merged; the verb does nothing until this file exists. Feed the next run time with a feed (U07B). |

@@ -1,0 +1,86 @@
+// "Selective review" on its own (Workflows board, surface=merge): the combined diff of a coordinated run, or one
+// agent's, approved change by change. Open it with
+//   ctx.overlays.open("selective-review", { run: id })        // closing goes back to that run
+//   ctx.overlays.open("selective-review", { workspace: id })
+import { Dialog } from "@kobalte/core/dialog"
+import { createMemo, Show } from "solid-js"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { useFrameContext } from "@/signature/frame/frame-context"
+import type { OverlayProps } from "@/signature/registry/overlays"
+import { mergeApproved, mergeRunApproved, pendingStep, reviewRecord } from "./actions"
+import { Nothing, SelectiveDiff } from "./diff"
+import { isClosed, isWorking } from "./model"
+import { ActionButton, ReviewClose, ReviewModal, ReviewNoteLine } from "./parts"
+import { createApprovals } from "./selection"
+import { approvedLabel } from "./labels"
+
+export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: string }>) {
+  const ctx = useFrameContext()
+  // The one it was opened for, whatever is selected elsewhere meanwhile.
+  const run = props.run
+  const id = run ?? props.workspace ?? ""
+  const subject = createMemo<{ name: string; diff: string; open: boolean } | undefined>((last) => {
+    if (run) {
+      const found = ctx.bridge.swarmRuns().find((item) => item.id === run)
+      return found
+        ? { name: found.name, diff: found.diff, open: found.status === "needs review" }
+        : last && { ...last, open: false }
+    }
+    const found = reviewRecord(ctx.bridge, id)
+    return found
+      ? { name: found.name, diff: found.diff, open: !isClosed(found) && !isWorking(found) }
+      : last && { ...last, open: false }
+  })
+  const diff = createMemo(() => subject()?.diff ?? "")
+  const approvals = createApprovals(() => id, diff)
+  const merging = () => !!pendingStep(id)
+  const leave = () => {
+    props.close()
+    if (run) ctx.bridge.open.run(run)
+  }
+  const merge = async () => {
+    const chosen = approvals.chosen()
+    const act = run ? mergeRunApproved : mergeApproved
+    if (!(await act(ctx.bridge, id, chosen.selection, chosen.keys))) return
+    approvals.forget(id, chosen.keys)
+    if (panel?.isConnected) leave()
+  }
+  let panel: HTMLElement | undefined
+
+  return (
+    <ReviewModal kind="dialog" close={leave} ref={(element) => (panel = element)}>
+      <header class="vxs-rv-dialog-head">
+        <div>
+          <Dialog.Title>{ctx.t("vxs.review.selective")}</Dialog.Title>
+          <div class="vxs-rv-dialog-name">{subject()?.name}</div>
+          <Dialog.Description>{ctx.t("vxs.review.selectiveLine")}</Dialog.Description>
+        </div>
+        <ReviewClose label={ctx.t("vxs.review.closeSelective")} />
+      </header>
+      <div class="vxs-rv-dialog-body">
+        <Show when={approvals.files().length} fallback={<Nothing card>{ctx.t("vxs.review.noDiff")}</Nothing>}>
+          <SelectiveDiff
+            files={approvals.files()}
+            approved={approvals.approved()}
+            onToggle={approvals.toggle}
+            locked={!subject()?.open || merging()}
+          />
+        </Show>
+      </div>
+      <ReviewNoteLine id={id} />
+      <footer class="vxs-rv-dialog-foot">
+        <span role="status">{approvedLabel(ctx.t, approvals.count())}</span>
+        <VxsButton kind="ghost" onClick={leave}>
+          {ctx.t("vxs.review.cancel")}
+        </VxsButton>
+        <ActionButton
+          kind="primary"
+          off={!subject()?.open || merging() || !approvals.count().approved}
+          press={() => void merge()}
+        >
+          {ctx.t(merging() ? "vxs.review.merging" : "vxs.review.mergeApproved")}
+        </ActionButton>
+      </footer>
+    </ReviewModal>
+  )
+}

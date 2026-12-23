@@ -59,7 +59,6 @@ export function SignatureAsk(props: {
   page?: number
   children: JSX.Element
 }) {
-  const language = useLanguage()
   const [armed, setArmed] = createSignal(false)
   let root!: HTMLDivElement
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -192,46 +191,33 @@ export function SignatureAsk(props: {
   return (
     <div ref={root} data-vxs-ask={props.kind} data-armed={armed() ? "" : undefined}>
       {props.children}
-      {/* The focus may stay in the message box, so a screen reader is told that a question waits. The region around
-          the docks tells it of a permission ask. */}
-      <Show when={props.kind === "question"}>
-        <span role="alert" data-slot="said">
-          {language.t("vxs.composer.question.title")}
-        </span>
-      </Show>
     </div>
   )
 }
 
-// What keeps the focus when an ask comes up. The code editor types through an edit context: its field is a plain element
-// with the role of a text box.
-const KEEPS = [
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]',
-  'input, textarea, select, iframe, webview, [data-component="terminal"]',
-  '[role="textbox"]:not([data-component="prompt-input"])',
-].join(", ")
-
 /**
- * Whether an ask that comes up may take the focus to `button`, its first one. Not from someone who writes, in the
- * message box, in code, in the terminal or in a page, nor inside a dialog or a menu, nor from another ask. And not while
- * that button is out of sight, as it is with the editor's agent column closed: there an Enter would answer what nobody
- * sees. Only a question may take it from the message box, while that is empty: a button that answers may not even then,
- * where the next message may be about to start.
+ * Whether an ask that comes up may take the focus to `button`, its first one. Only from nobody, or from the transcript,
+ * where a person reads: not from a control in use, from code, the terminal or a page. And not while that button is out
+ * of sight, as it is with the editor's agent column closed: there an Enter would answer what nobody sees. A question,
+ * whose first button only picks an answer, may also take it from the message area around it, with an empty message box.
+ * The region around the docks says every ask to a screen reader, whoever has the focus.
  */
 export function focusFree(button: Element | null | undefined) {
   const rect = button?.getBoundingClientRect()
-  if (!rect) return false
+  if (!button || !rect) return false
   const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
   // While the app starts, its splash screen lies over everything.
-  if (!button?.contains(top) && !top?.closest("#vector-launch")) return false
+  if (!button.contains(top) && !top?.closest("#vector-launch")) return false
   const active = document.activeElement
-  if (active?.closest(KEEPS)) return false
-  if (!(active instanceof HTMLElement) || !active.isContentEditable) return true
-  if (button?.matches(ANSWERS.permission) || !active.matches('[data-component="prompt-input"]')) return false
+  if (!active || active === document.body) return true
+  if (active.matches("[data-vector-session-conversation] .scroll-view__viewport")) return true
+  if (button.matches(ANSWERS.permission) || !active.closest('[data-component="session-prompt-dock"]')) return false
+  if (active.closest("[data-vxs-ask]") || active.matches("input, textarea, select")) return false
   // Attached files are a draft too.
   return (
-    !active.textContent?.trim() &&
-    !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]')
+    !active.matches('[data-component="prompt-input"]') ||
+    (!active.textContent?.trim() &&
+      !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]'))
   )
 }
 
