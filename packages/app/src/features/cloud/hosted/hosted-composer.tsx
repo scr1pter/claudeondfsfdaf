@@ -18,7 +18,6 @@ import {
   computerShown,
   decodeApprove,
   decodeEstimate,
-  decodeHostedStatus,
   decodeJobAnswer,
   decodeJobs,
   decodeSessionAnswer,
@@ -55,10 +54,18 @@ import {
   verdictLine,
   type HostedJob,
   type HostedSession,
-  type HostedStatus,
 } from "./hosted-model"
 import { linkHostedRun, loadHostedLinks, runFor } from "./hosted-link"
-import { settled, type HostedFailure } from "./hosted-pane-model"
+import { settled } from "./hosted-pane-model"
+import {
+  putSession,
+  sharedFailure,
+  sharedStatus,
+  UNREACHABLE,
+  UNREADABLE,
+  useHostedReading,
+  type Answer,
+} from "./hosted-reading"
 import { cleanCriteria, cleanTitle, LIMITS, type HostedRequest, type HostedSize } from "./hosted-requests"
 import { SignatureHostedBar } from "./signature-hosted-bar"
 import "./hosted.css"
@@ -74,77 +81,17 @@ import "./hosted.css"
 // how many days the files are kept, with "Download your files" (confirmed first: it starts the computer once) and,
 // once they are packed, "Open the download". The download-only session shows as a live session while it packs.
 
-type Answer = Awaited<ReturnType<HostedPlatform["request"]>>
 type Result = { ok: true } | { ok: false; status?: number; code?: string; message: string }
-const UNREACHABLE: Answer = { ok: false, message: "Vector could not reach the cloud computer. Try again shortly." }
-const UNREADABLE = { ok: false, message: "Vector could not read the cloud computer's answer. Try again shortly." } as const
-// One reader for every composer in this window (the status route allows 600 reads an hour per account): every 15
-// seconds while a session is live, every 60 seconds otherwise, every 10 minutes while the only reason to read is an
-// ended plan's kept disks (H1c), and not while the window is hidden.
-const LIVE_POLL_MS = 15_000
-const IDLE_POLL_MS = 60_000
-const KEPT_POLL_MS = 600_000
 /** The notice and busy key of the kept disks' offer (sessions use their ids). */
 const KEPT = "kept"
 
 const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 
-const [sharedStatus, setSharedStatus] = createSignal<HostedStatus>()
-// Why the last status read failed, until one succeeds. The bar keeps the status it has; the pane says it.
-const [sharedFailure, setSharedFailure] = createSignal<HostedFailure>()
 // This app can show the computer's screen beside the chat (the desktop's `hosted.pane`).
 const [panes, setPanes] = createSignal(false)
-const readers = new Map<() => Promise<Answer>, "computer" | "kept">()
 // The kept disks' offer hidden with "Not now", until the deletion date it was hidden for changes or the app restarts.
 const [keptHidden, setKeptHidden] = createSignal<number>()
-let polling: ReturnType<typeof setTimeout> | undefined
-let reading: Promise<void> | undefined
-// Counts the sessions an action's own answer put in the shared status: a read that began before says what was.
-let answered = 0
-
-/** Reads the status once with any composer's reader; concurrent asks share one request. */
-function readShared() {
-  const read = readers.keys().next().value
-  if (!read) return Promise.resolve()
-  const began = answered
-  reading ??= read()
-    .then((answer) => {
-      if (began !== answered) return
-      if (!answer.ok) return void setSharedFailure(answer)
-      const status = decodeHostedStatus(answer.body)
-      setSharedStatus(status)
-      setSharedFailure(status ? undefined : UNREADABLE)
-    })
-    .finally(() => (reading = undefined))
-  return reading
-}
-
-function schedule() {
-  if (polling !== undefined) clearTimeout(polling)
-  polling = undefined
-  if (readers.size === 0) return
-  const live = (sharedStatus()?.sessions ?? []).some(isLive)
-  const idle = [...readers.values()].includes("computer") ? IDLE_POLL_MS : KEPT_POLL_MS
-  polling = setTimeout(
-    () => {
-      const hidden = globalThis.document?.visibilityState === "hidden"
-      void (hidden ? Promise.resolve() : readShared()).finally(schedule)
-    },
-    live ? LIVE_POLL_MS : idle,
-  )
-}
-
-/** Puts the session an action answered with in the shared status, ahead of the next read. */
-function putSession(session: HostedSession) {
-  answered++
-  setSharedStatus((now) => {
-    if (!now) return now
-    if (!now.sessions.some((item) => item.id === session.id)) return { ...now, sessions: [session, ...now.sessions] }
-    return { ...now, sessions: now.sessions.map((item) => (item.id === session.id ? session : item)) }
-  })
-}
-
 /**
  * The chat's newest linked run while it is live and this app can show its screen beside the chat. None while signed out
  * or with Vector Local on: the pane is closed to it then.
@@ -172,46 +119,10 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   // An ended plan's kept disks (H1c): asked about only for a customer with `computer` listed and not in the plan.
   const candidate = createMemo(() => Boolean(platform.hosted) && !shown() && keptCandidate(plan.latest))
   const mode = createMemo(() => (shown() ? "computer" : candidate() ? "kept" : undefined))
-  const visible = () => mode() !== undefined
-
-  const request = async (input: HostedRequest): Promise<Answer> =>
-    platform.hosted ? platform.hosted.request(input).catch(() => UNREACHABLE) : UNREACHABLE
-
-  const reader = () => request({ kind: "status" })
-  const leave = () => {
-    readers.delete(reader)
-    if (readers.size === 0) {
-      setSharedStatus(undefined)
-      setSharedFailure(undefined)
-      schedule()
-    }
-  }
-  createEffect(
-    on(mode, (current, previous) => {
-      if (!current) return leave()
-      const first = readers.size === 0
-      readers.set(reader, current)
-      // A plan that changed while the app is open is read again now, at its own cadence from then on.
-      if (first || previous) void readShared().finally(schedule)
-    }),
-  )
-  onCleanup(leave)
-
-  const status = () => (visible() ? sharedStatus() : undefined)
+  const reading = useHostedReading(mode)
+  const request = reading.request
+  const status = reading.status
   const server = () => ServerConnection.key(serverSDK().server)
-  // Called after an action: a read already in flight may have begun before the action and answer the status from
-  // before it, so it is waited for and the status read again.
-  const refresh = async () => {
-    if (!visible()) return
-    await reading
-    await readShared()
-    schedule()
-  }
-  // The Signature shell says signing in or out at once, and not at the next read of the status.
-  createEffect(() => {
-    if (signature() && platform.vectorAccount) onCleanup(platform.vectorAccount.onChange(() => void refresh()))
-  })
-  const live = createMemo(() => (status()?.sessions ?? []).filter(isLive))
   const kept = createMemo(() => keptView(status()))
   const [linked, { refetch: reconnect }] = createResource(
     () => shown() && sessionID() ? { client: sdk().client, sessionID: sessionID()! } : undefined,
@@ -245,8 +156,8 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     overnight,
     status,
     /** Why the status could not be read, while that lasts. */
-    failure: () => (visible() ? sharedFailure() : undefined),
-    live,
+    failure: reading.failure,
+    live: reading.live,
     kept,
     /** This chat's newest run started here, live or not. */
     run: () => runFor(server(), sessionID()),
@@ -257,7 +168,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
       // The pane can open at once, before the next status read names the run.
       if (signature()) putSession(run)
     },
-    refresh,
+    refresh: reading.refresh,
     request,
     sessionID,
     linked,
