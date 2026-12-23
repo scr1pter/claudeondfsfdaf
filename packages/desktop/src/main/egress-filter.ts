@@ -27,6 +27,8 @@ export type Target = Pick<Session, "webRequest"> & Partial<Pick<Session, "setSpe
 
 // The renderer's own scheme (windows.ts, rendererProtocol), which serves the app's files from disk.
 const APP_SCHEME = "oc:"
+// The page an artifact's picture is drawn from (artifact-capture.ts), served from memory.
+const ARTIFACT_SCHEME = "vector-artifact:"
 // Addresses that stay on this computer: files, the app's own pages, in-memory data and the browser's own pages.
 const LOCAL_SCHEMES = new Set([
   "file:",
@@ -38,6 +40,7 @@ const LOCAL_SCHEMES = new Set([
   "chrome-error:",
   "chrome-extension:",
   APP_SCHEME,
+  ARTIFACT_SCHEME,
 ])
 // A research browser holds only web pages: in-memory data for what a page builds itself, and blank or inline frames,
 // which inherit their parent (section 5.6a). Its own files, the app's pages and the browser's are never its to load.
