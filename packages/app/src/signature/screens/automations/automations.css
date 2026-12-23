@@ -61,7 +61,44 @@ html[data-shell="signature"] [data-vxs-auto="root"] [data-vxs-auto="new"][data-c
   border-radius: 7px;
 }
 
+/*
+ * Room for what the frame draws over the header while the sidebar is not expanded: the traffic lights, and with a hidden
+ * sidebar Show sidebar, Back and Forward (frame/hidden-chrome.tsx), cut out of the drag region so they take their clicks.
+ */
+html[data-shell="signature"] [data-vxs-auto="root"] > [data-vxs="route-header"] {
+  padding-left: var(--vxs-auto-head);
+}
+
+html[data-shell="signature"] [data-vxs-auto="root"][data-sidebar="hidden"] > [data-vxs="route-header"]::before {
+  content: "";
+  flex: none;
+  width: 84px;
+  height: 28px;
+  margin-right: 8px;
+  app-region: no-drag;
+}
+
+/* A narrow stage: New automation gives way, Close stays in reach. */
+html[data-shell="signature"] [data-vxs-auto="root"] > [data-vxs="route-header"] > [data-part="right"] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-auto="root"] [data-vxs-auto="new"][data-component="vxs-button"] {
+  flex: 0 1 auto;
+  min-width: 26px;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+@media (max-width: 720px) {
+  html[data-shell="signature"] [data-vxs-auto="root"] > [data-vxs="route-header"] > [data-part="subtitle"] {
+    display: none;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-auto="body"] {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   position: relative;
@@ -786,7 +823,14 @@ html[data-shell="signature"] [data-vxs-auto="pill"] {
   font-variant-numeric: tabular-nums;
   color: var(--vxs-text);
   white-space: nowrap;
+  max-width: 100%;
   animation: vxs-auto-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-shell="signature"] [data-vxs-auto="pill"] [data-slot="words"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 html[data-shell="signature"] [data-vxs-auto="pill"] [data-slot="mark"] {
@@ -812,6 +856,27 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"] {
 html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
+}
+
+/* A stage narrower than the board draws: less margin, and a card's Pause and Delete under its title. */
+@container (max-width: 420px) {
+  html[data-shell="signature"] [data-vxs-auto="column"] {
+    padding: 24px 16px 32px;
+  }
+
+  html[data-shell="signature"] [data-vxs-auto="pill-line"] > [role="status"] {
+    padding: 0 8px;
+  }
+
+  html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="head"] {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 0;
+  }
+
+  html[data-shell="signature"] [data-vxs-auto="card"] h4 {
+    max-width: 100%;
+  }
 }
 
 /* Many sessions: the menu scrolls inside the window. */

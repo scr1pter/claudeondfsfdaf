@@ -1,6 +1,6 @@
 // What the automation form knows and does, whichever design draws it: its fields, the repositories and sessions picked,
 // why it cannot be created yet, and the schedule in GitHub Actions for when this computer is off.
-import { createEffect, createMemo, createSignal } from "solid-js"
+import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { cronFor } from "@vectordevai/core/review/schedule"
 import { agentsApi, agentsView } from "@/features/github-agents/agents-model"
@@ -27,6 +27,8 @@ export function useAutomationForm(props: {
   repositories: AutomationRepository[]
   sessions: AutomationSession[]
   focusedRepository?: string
+  /** A clock that moves on while the form stays open. Without one, "now" is when a field last changed. */
+  now?: Accessor<Date>
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {
   const [title, setTitle] = createSignal(props.seed?.title ?? "")
@@ -72,7 +74,7 @@ export function useAutomationForm(props: {
     time: time(),
     weekday: weekday(),
   }))
-  const built = createMemo(() => buildAutomationInput(draft(), new Date()))
+  const built = createMemo(() => buildAutomationInput(draft(), props.now?.() ?? new Date()))
   const directory = createMemo(() => {
     const selected = drafts().filter((target) => target.enabled)
     return supportsGithubSchedule(kind(), selected) ? selected[0].directory : undefined

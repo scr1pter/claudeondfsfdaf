@@ -14,16 +14,19 @@ import {
   type Suggestion,
 } from "@/features/scheduled/schedule-model"
 import { useAutomationSources } from "@/features/scheduled/use-automation-sources"
-import { useHomeServer } from "@/pages/home-data"
+import { homeProjectFolders, useHomeServer } from "@/pages/home-data"
+import { displayName } from "@/pages/layout/helpers"
 import { legacySessionHref } from "@/utils/session-route"
 import { sharedAutomations } from "../../data/automations"
 import { useFrameContext } from "../../frame/frame-context"
+import { headerPaddingLeft } from "../../frame/sidebar-store"
+import { LivePill } from "../../header/live-popover"
 import { Keyed } from "../../sidebar/tree/keyed"
 import { AutomationCard } from "./card"
 import { createClose } from "./close"
 import { AutomationForm } from "./form"
 import { AutomationsHeadGlyph, CrossGlyph, DoneGlyph, PlusGlyph, WaitingGlyph } from "./glyphs"
-import { momentWords, suggestionTask } from "./model"
+import { momentWords, standing, suggestionTask } from "./model"
 
 export function AutomationsScreen() {
   const ctx = useFrameContext()
@@ -34,18 +37,20 @@ export function AutomationsScreen() {
   const supported = Boolean(automationsApi())
   const [state, setState] = createStore<{
     form: boolean
+    /** The form holds words of the person's own. */
+    written: boolean
     /** The suggestion picked last. A new object for every pick, so the same one fills the form again. */
     fill?: { suggestion: Suggestion }
     /** The card that asks before it deletes. */
     confirm?: string
-    /** What the pill says about the automation just created, and its card. */
-    created?: { words: string; id?: string }
-  }>({ form: false })
+    /** What the pill says about the automation just created, and the ones there were before: its card is the new one. */
+    created?: { words: string; before: string[] }
+  }>({ form: false, written: false })
 
   const list = () => sharedAutomations()
   const records = createMemo(() => sortAutomations(list()?.records() ?? []))
   const now = () => list()?.now() ?? new Date()
-  const paused = () => records().filter((record) => record.paused).length
+  const paused = () => records().filter((record) => standing(record, now()).kind === "paused").length
   const subtitle = () => {
     if (!supported || !list()?.loaded()) return undefined
     if (!records().length) return ctx.t("vxs.automations.none")
@@ -61,25 +66,31 @@ export function AutomationsScreen() {
   const focusNew = () => queueMicrotask(() => (opener?.isConnected ? opener : root)?.focus({ preventScroll: true }))
 
   const openForm = (suggestion?: Suggestion) =>
-    setState({ form: true, fill: suggestion && { suggestion }, confirm: undefined, created: undefined })
+    setState({
+      form: true,
+      written: false,
+      fill: suggestion && { suggestion },
+      confirm: undefined,
+      created: undefined,
+    })
   const closeForm = () => {
     setState({ form: false, fill: undefined })
     focusNew()
   }
   const create = async (input: AutomationInput) => {
-    const before = new Set(records().map((record) => record.id))
+    const before = records().map((record) => record.id)
     if (!(await list()?.create(input))) return false
-    const id = records().find((record) => !before.has(record.id))?.id
     setState({
       form: false,
       fill: undefined,
       created: {
         words: ctx.t("vxs.automations.created", { first: momentWords(new Date(input.runAt), new Date()) }),
-        id,
+        before,
       },
     })
     focusNew()
-    root?.querySelector(`[data-automation="${id}"]`)?.scrollIntoView({ block: "nearest" })
+    const made = records().find((record) => !before.includes(record.id))
+    root?.querySelector(`[data-automation="${made?.id}"]`)?.scrollIntoView({ block: "nearest" })
     return true
   }
 
@@ -99,17 +110,19 @@ export function AutomationsScreen() {
   )
 
   const repositoryName = (directory: string) => {
-    const repository = sources.sessions().find((session) => session.directory === directory)?.repository ?? directory
-    return sources.repositories().find((item) => item.directory === repository)?.name ?? getFilename(directory)
+    const repository = home.projects().find((project) => homeProjectFolders(project).includes(directory))
+    return repository ? displayName(repository) : getFilename(directory)
   }
   const startIn = () => {
     const open = ctx.bridge.repository() ?? ctx.bridge.lastRepository()
     return sources.repositories().find((repository) => repository.directory === open)?.directory
   }
 
-  // Escape takes back the last step: the question before a delete, then the form, then the screen.
+  // Escape takes back the last step: the question before a delete, then the form, then the screen. A form with words of
+  // the person's own stays: only Cancel throws those away.
   const back = () => {
     if (state.confirm) return cancelDelete(state.confirm)
+    if (state.form && state.written) return
     if (state.form) return closeForm()
     close.run()
   }
@@ -120,13 +133,15 @@ export function AutomationsScreen() {
     )
   }
   onMount(() => {
-    // Opened with nothing focused (a shortcut, a link): the page takes the focus, so Tab goes on from here.
-    if (document.activeElement === document.body) root?.focus({ preventScroll: true })
+    // The page takes the focus, so Tab goes on from here and Escape is the page's.
+    root?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       // Anything open over the page takes Escape first.
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'))
         return
+      // Escape in the sidebar or in a panel is theirs.
+      if (document.activeElement !== document.body && !root?.contains(document.activeElement)) return
       event.preventDefault()
       back()
     }
@@ -140,6 +155,8 @@ export function AutomationsScreen() {
       tabIndex={-1}
       data-vxs-auto="root"
       data-closing={close.closing() ? "" : undefined}
+      data-sidebar={ctx.sidebar.mode()}
+      style={{ "--vxs-auto-head": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
       aria-label={ctx.t("vxs.automations.title")}
     >
       <VxsRouteHeader
@@ -152,6 +169,7 @@ export function AutomationsScreen() {
         onClose={close.run}
         windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
+        <LivePill anchor={() => root?.querySelector<HTMLElement>('[data-vxs="route-header"]') ?? undefined} />
         <Show when={supported && !state.form}>
           <VxsButton
             ref={opener}
@@ -193,6 +211,7 @@ export function AutomationsScreen() {
                   loading={sources.loading()}
                   focusedRepository={startIn()}
                   fill={state.fill}
+                  onWritten={() => setState("written", true)}
                   onCancel={closeForm}
                   onCreate={create}
                 />
@@ -214,7 +233,7 @@ export function AutomationsScreen() {
                       ctx={ctx}
                       record={record()}
                       now={now()}
-                      isNew={state.created?.id === record().id}
+                      isNew={state.created?.before.includes(record().id) === false}
                       confirming={state.confirm === record().id}
                       repositoryName={repositoryName}
                       sessionTitle={(id) => sources.sessions().find((session) => session.id === id)?.title}
@@ -281,7 +300,9 @@ export function AutomationsScreen() {
                   <span data-slot="mark" aria-hidden="true">
                     <DoneGlyph />
                   </span>
-                  <span>{created().words}</span>
+                  <span data-slot="words" title={created().words}>
+                    {created().words}
+                  </span>
                   <button
                     type="button"
                     data-component="vxs-auto-dismiss"

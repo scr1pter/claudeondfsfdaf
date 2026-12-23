@@ -47,8 +47,8 @@ export function readTime(text: string) {
 
 /**
  * Reads "Nov 12, 2:00 AM" as "YYYY-MM-DDTHH:mm", the form's own value; undefined when it is not a moment. Also "12 Nov",
- * "November 12, 2027", "2026-11-12", "today" and "tomorrow", each with a time. Without a year it is the nearest such
- * day, so a day that has just gone by reads as gone by and not as next year.
+ * "November 12, 2027", "2026-11-12", "today" and "tomorrow", each with a time. Without a year it is the next such day,
+ * but one of the last month reads as gone by and not as next year.
  */
 export function readMoment(text: string, now: Date) {
   const match = /^(.*?)[,\s]+(?:at\s+)?(\d{1,2}(?:[:.]\d{2})?\s*(?:[ap]\.?(?:m\.?)?)?)$/i.exec(text.trim())
@@ -79,7 +79,7 @@ function readDay(text: string, now: Date) {
   if (named[3]) return dayOf(Number(named[3]), month, Number(date))
   return [-1, 0, 1]
     .flatMap((offset) => dayOf(now.getFullYear() + offset, month, Number(date)) ?? [])
-    .sort((a, b) => Math.abs(a.getTime() - now.getTime()) - Math.abs(b.getTime() - now.getTime()))[0]
+    .find((day) => daysBetween(day, now) <= 31)
 }
 
 const MONTH_NAMES = [
@@ -103,9 +103,19 @@ function dayOf(year: number, month: number, date: number) {
   return day.getMonth() === month && day.getDate() === date ? day : undefined
 }
 
+/**
+ * Where an automation stands. A one-time run that was paused while it was at work keeps "paused" for good although it is
+ * over, and the scheduler has nothing to resume: here it is over.
+ */
+export function standing(record: AutomationRecord, now: Date) {
+  const once = !record.recurrence || record.recurrence.kind === "once"
+  const over = once && (record.status === "completed" || record.status === "failed")
+  return automationState(over ? { ...record, paused: false } : record, now)
+}
+
 /** "next in 9h", "next tomorrow at 8:00 AM", "paused": the middle of a card's line under its title. */
 export function nextWords(record: AutomationRecord, now: Date, t: Translate) {
-  const state = automationState(record, now)
+  const state = standing(record, now)
   if (state.kind !== "waiting") return t(`vxs.automations.next.${state.kind}`)
   const away = state.at.getTime() - now.getTime()
   if (away <= 0) return t("vxs.automations.next.due")

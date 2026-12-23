@@ -13,7 +13,18 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createEffect, createMemo, createSignal, For, on, onMount, Show, type JSX } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  mergeProps,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  type JSX,
+} from "solid-js"
 import { ACTIONS_COPY } from "@/features/github-agents/agents-model"
 import type { AutomationRepository, AutomationSession } from "@/features/scheduled/automations-api"
 import {
@@ -30,6 +41,7 @@ import {
 } from "@/features/scheduled/schedule-model"
 import { localDateTimeValue, useAutomationForm } from "@/features/scheduled/use-automation-form"
 import type { FrameContext } from "../../registry/context"
+import { Keyed } from "../../sidebar/tree/keyed"
 import { ChevronGlyph, TickGlyph } from "./glyphs"
 import { momentWords, readMoment, readTime, suggestionTask } from "./model"
 
@@ -48,10 +60,16 @@ export function AutomationForm(props: {
   loading: boolean
   focusedRepository?: string
   fill?: { suggestion: Suggestion }
+  /** The person wrote a task or a name of their own. */
+  onWritten: () => void
   onCancel: () => void
   onCreate: (input: AutomationInput) => Promise<boolean>
 }) {
-  const form = useAutomationForm(props)
+  // The form can stay open for hours: a time that has gone by since is not sent, nor named as the first run.
+  const [now, setNow] = createSignal(new Date())
+  const clock = setInterval(() => setNow(new Date()), 10_000)
+  onCleanup(() => clearInterval(clock))
+  const form = useAutomationForm(mergeProps(props, { now }))
   const today = new Date()
   const tomorrow = (hours: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, hours)
   form.setWeekday(FRIDAY)
@@ -94,13 +112,17 @@ export function AutomationForm(props: {
 
   const gapWords = (gap: NonNullable<ReturnType<typeof automationGap>>) =>
     props.ctx.t(`vxs.automations.gap.${gap}`, { example: momentWords(tomorrow(2), today) })
-  const schedule = createMemo(() => scheduleGap(form.draft(), new Date()))
-  const gap = createMemo(() => automationGap(form.draft(), new Date()))
+  const schedule = createMemo(() => scheduleGap(form.draft(), now()))
+  const gap = createMemo(() => automationGap(form.draft(), now()))
+  // Create was pressed too early: from then on the line at the foot says what is missing, and is read out.
+  const [asked, setAsked] = createSignal(false)
   const summary = () => {
+    const missing = gap()
+    if (asked() && missing) return gapWords(missing)
     const recurrence = buildRecurrence(form.draft())
-    const next = recurrence && nextRun(recurrence, new Date())
+    const next = recurrence && nextRun(recurrence, now())
     if (!next) return gapWords(schedule() ?? "past")
-    const first = momentWords(next, new Date())
+    const first = momentWords(next, now())
     if (recurrence.kind === "once") return props.ctx.t("vxs.automations.summaryOnce", { first })
     return props.ctx.t("vxs.automations.summary", { schedule: describeRecurrence(recurrence), first })
   }
@@ -124,8 +146,10 @@ export function AutomationForm(props: {
       data-vxs-auto="form"
       aria-label={props.ctx.t("vxs.automations.new")}
       onSubmit={(event) => {
-        if (blocked()) return event.preventDefault()
-        void form.submit(event)
+        event.preventDefault()
+        setNow(new Date())
+        setAsked(true)
+        if (!blocked()) void form.submit(event)
       }}
     >
       <label data-slot="label" for="vxs-auto-task">
@@ -137,7 +161,10 @@ export function AutomationForm(props: {
         rows={3}
         placeholder={props.ctx.t("vxs.automations.form.taskHint")}
         value={form.prompt()}
-        onInput={(event) => form.setPrompt(event.currentTarget.value)}
+        onInput={(event) => {
+          form.setPrompt(event.currentTarget.value)
+          props.onWritten()
+        }}
       />
 
       <div data-slot="field">
@@ -151,7 +178,10 @@ export function AutomationForm(props: {
           autocomplete="off"
           placeholder={props.ctx.t("vxs.automations.form.nameHint")}
           value={form.title()}
-          onInput={(event) => form.setTitle(event.currentTarget.value)}
+          onInput={(event) => {
+            form.setTitle(event.currentTarget.value)
+            props.onWritten()
+          }}
         />
       </div>
 
@@ -164,19 +194,21 @@ export function AutomationForm(props: {
           fallback={<p data-slot="hint">{props.ctx.t("vxs.automations.form.noRepository")}</p>}
         >
           <div data-slot="repositories">
-            <For each={props.repositories}>
+            {/* By folder, not by value: every change of a repository or a session brings new lists, and an open menu
+                must keep its place over it. */}
+            <Keyed each={props.repositories} by={(repository) => repository.directory}>
               {(repository) => (
                 <RepositoryRow
                   ctx={props.ctx}
-                  repository={repository}
-                  sessions={props.sessions.filter((session) => session.repository === repository.directory)}
+                  repository={repository()}
+                  sessions={props.sessions.filter((session) => session.repository === repository().directory)}
                   loading={props.loading}
-                  chosen={form.selection()[repository.directory]}
-                  onToggle={() => form.toggle(repository.directory)}
-                  onSession={(id) => form.pickSession(repository.directory, id)}
+                  chosen={form.selection()[repository().directory]}
+                  onToggle={() => form.toggle(repository().directory)}
+                  onSession={(id) => form.pickSession(repository().directory, id)}
                 />
               )}
-            </For>
+            </Keyed>
           </div>
         </Show>
       </div>
@@ -307,7 +339,7 @@ export function AutomationForm(props: {
           kind="primary"
           data-vxs-auto="create"
           aria-disabled={blocked() ? true : undefined}
-          aria-describedby="vxs-auto-summary"
+          aria-describedby={blocked() ? undefined : "vxs-auto-summary"}
           title={
             blocked() ??
             props.ctx.t(form.github.enabled ? "vxs.automations.github.about" : "vxs.automations.form.createTip")
@@ -428,13 +460,13 @@ function RepositoryRow(props: {
                 <Show when={props.sessions.length}>
                   <VxsMenuSeparator />
                 </Show>
-                <For each={props.sessions}>
+                <Keyed each={props.sessions} by={(session) => session.id}>
                   {(session) => (
-                    <VxsMenuRadioItem mark="fine" value={session.id}>
-                      {words(session.title)}
+                    <VxsMenuRadioItem mark="fine" value={session().id}>
+                      {words(session().title)}
                     </VxsMenuRadioItem>
                   )}
-                </For>
+                </Keyed>
               </VxsMenuRadioGroup>
             </VxsMenuGroup>
           </VxsMenuContent>

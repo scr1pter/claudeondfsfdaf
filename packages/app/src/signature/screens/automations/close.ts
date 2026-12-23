@@ -1,16 +1,24 @@
 // Closing a place: back to where the person came from, and the focus back to what opened it.
+import { useIsRouting } from "@solidjs/router"
 import { createSignal, onCleanup } from "solid-js"
 import type { FrameContext } from "../../registry/context"
 import { canBack, historyBack } from "../../sidebar/top/history"
 
 export function createClose(ctx: FrameContext) {
   const opener = document.activeElement
+  const routing = useIsRouting()
   const [closing, setClosing] = createSignal(false)
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
   onCleanup(() => {
     clearTimeout(stuck.timer)
     if (closing()) returnFocus(opener)
   })
+
+  // A step back that goes nowhere ends at Home, or the closed screen would stay. One that is under way is waited for:
+  // the session's own data can take the engine seconds.
+  const arrive = () => {
+    stuck.timer = setTimeout(() => (routing() ? arrive() : ctx.navigate("/")), 500)
+  }
 
   return {
     /** From the click until the screen is gone. */
@@ -19,8 +27,7 @@ export function createClose(ctx: FrameContext) {
       if (closing()) return
       setClosing(true)
       if (!canBack()) return ctx.navigate("/")
-      // A step back that goes nowhere ends at Home, or the closed screen would stay.
-      stuck.timer = setTimeout(() => ctx.navigate("/"), 500)
+      arrive()
       historyBack(ctx.trigger)
     },
   }

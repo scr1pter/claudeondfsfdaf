@@ -3,7 +3,6 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createEffect, createMemo, Index, on, Show } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import {
-  automationState,
   automationTargetResults,
   describeMissedRuns,
   describeRecurrence,
@@ -13,7 +12,7 @@ import {
 import type { FrameContext } from "../../registry/context"
 import { DiamondGlyph, OrbitGlyph } from "../../sidebar/glyphs"
 import { DoneGlyph, FailedGlyph, NothingGlyph, PauseGlyph, PlayGlyph, WaitingGlyph } from "./glyphs"
-import { momentWords, nextWords, runTimeWords } from "./model"
+import { momentWords, nextWords, runTimeWords, standing } from "./model"
 
 const GLYPH = {
   none: WaitingGlyph,
@@ -39,6 +38,8 @@ export function AutomationCard(props: {
   onOpenRun: (directory: string, session: string) => void
 }) {
   const title = () => props.record.title ?? props.ctx.t("vxs.automations.untitled")
+  const state = createMemo(() => standing(props.record, props.now))
+  const paused = () => state().kind === "paused"
   const targets = createMemo(() => automationTargetResults(props.record))
   const meta = () =>
     [
@@ -57,9 +58,9 @@ export function AutomationCard(props: {
   }
   /** The first run of an automation that has not run: the tooltip of its lines. */
   const first = () => {
-    const state = automationState(props.record, props.now)
-    return state.kind === "waiting"
-      ? props.ctx.t("vxs.automations.run.first", { first: momentWords(state.at, props.now) })
+    const now = state()
+    return now.kind === "waiting"
+      ? props.ctx.t("vxs.automations.run.first", { first: momentWords(now.at, props.now) })
       : undefined
   }
 
@@ -82,28 +83,27 @@ export function AutomationCard(props: {
         <h4 id={`vxs-auto-${props.record.id}`} title={title()}>
           {title()}
         </h4>
-        <Show when={props.record.paused}>
+        <Show when={paused()}>
           <span data-slot="tag">{props.ctx.t("vxs.automations.paused")}</span>
         </Show>
         <span data-slot="space" />
         <Show when={!props.confirming}>
           <div data-slot="acts">
             {/* One that has run for the last time has nothing to pause. */}
-            <Show when={props.record.paused || automationState(props.record, props.now).kind !== "done"}>
+            <Show when={state().kind !== "done"}>
               <VxsButton
                 kind="ghost"
                 size={24}
                 data-vxs-auto="pause"
-                aria-label={props.ctx.t(
-                  props.record.paused ? "vxs.automations.resumeLabel" : "vxs.automations.pauseLabel",
-                  { title: title() },
-                )}
-                onClick={() => props.onPause(!props.record.paused)}
+                aria-label={props.ctx.t(paused() ? "vxs.automations.resumeLabel" : "vxs.automations.pauseLabel", {
+                  title: title(),
+                })}
+                onClick={() => props.onPause(!paused())}
               >
-                <Show when={props.record.paused} fallback={<PauseGlyph />}>
+                <Show when={paused()} fallback={<PauseGlyph />}>
                   <PlayGlyph />
                 </Show>
-                {props.ctx.t(props.record.paused ? "vxs.automations.resume" : "vxs.automations.pause")}
+                {props.ctx.t(paused() ? "vxs.automations.resume" : "vxs.automations.pause")}
               </VxsButton>
             </Show>
             <VxsButton
@@ -179,7 +179,11 @@ export function AutomationCard(props: {
 
       <Show when={props.confirming}>
         <div data-slot="confirm" role="group" aria-label={props.ctx.t("vxs.automations.confirm")}>
-          <span>{props.ctx.t("vxs.automations.confirmBody")}</span>
+          <span>
+            {props.ctx.t(
+              props.record.status === "running" ? "vxs.automations.confirmRunning" : "vxs.automations.confirmBody",
+            )}
+          </span>
           <VxsButton kind="danger" size={24} onClick={() => props.onDelete()}>
             {props.ctx.t("vxs.automations.delete")}
           </VxsButton>

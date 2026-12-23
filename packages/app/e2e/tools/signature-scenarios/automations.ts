@@ -1,6 +1,7 @@
 // The Automations board's data: its automations in a stand-in for the desktop scheduler (`window.api.scheduledAgents`,
 // which a web build does not have), and the board's clock, Wednesday, Nov 11 at 5:00 PM. Nothing here runs anything:
-// the stand-in keeps a list and answers from it, as packages/desktop/src/main/scheduled-agents.ts would.
+// the stand-in keeps a list and answers from it. It follows packages/desktop/src/main/scheduled-agents.ts in what a new
+// record, a pause and a resume become; it never starts a run, and it does not work out a new time on a resume.
 import type { Page } from "@playwright/test"
 import type { AutomationRecord } from "../../../src/features/scheduled/schedule-model"
 import baseScenario, { minutes, NOW, projects, type Scenario } from "./base"
@@ -120,6 +121,8 @@ export async function fakeScheduler(page: Page, records: AutomationRecord[]) {
           answer("create", [input], () => {
             const record: AutomationRecord = {
               ...input,
+              // A time that has gone by runs at once.
+              runAt: new Date(Math.max(Date.parse(input.runAt), Date.now())).toISOString(),
               id: `made-${store.records.length + 1}`,
               status: "scheduled",
               createdAt: new Date().toISOString(),
@@ -128,7 +131,12 @@ export async function fakeScheduler(page: Page, records: AutomationRecord[]) {
             return record
           }),
         setPaused: (id: string, paused: boolean) =>
-          answer("setPaused", [id, paused], () => edit(id, { paused, status: paused ? "canceled" : "scheduled" })),
+          answer("setPaused", [id, paused], () => {
+            const record = store.records.find((item) => item.id === id)!
+            const again = record.recurrence && record.recurrence.kind !== "once"
+            if (paused) return edit(id, { paused, status: record.status === "scheduled" ? "canceled" : record.status })
+            return edit(id, { paused, status: again || record.status === "canceled" ? "scheduled" : record.status })
+          }),
         cancel: (id: string) => answer("cancel", [id], () => edit(id, { paused: true, status: "canceled" })),
         remove: (id: string) =>
           answer("remove", [id], () => (store.records = store.records.filter((record) => record.id !== id))),

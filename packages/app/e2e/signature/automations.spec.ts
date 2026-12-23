@@ -5,6 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { AutomationRecord } from "../../src/features/scheduled/schedule-model"
 import { installScenario } from "../tools/signature-scenarios/base"
+import { installSseTransport } from "../utils/sse-transport"
 import scenario, { fakeScheduler, morning, nightly, weekly } from "../tools/signature-scenarios/automations"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
@@ -40,6 +41,7 @@ async function open(
   await page.goto(input.path ? setup.paths[input.path] : "/place/automations")
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   if (!input.path) await expect(root(page)).toBeVisible()
+  return setup
 }
 
 const root = (page: Page) => page.locator('[data-vxs-auto="root"]')
@@ -58,6 +60,14 @@ const set = (page: Page, records: AutomationRecord[]) =>
 const summary = (page: Page) => page.locator("#vxs-auto-summary")
 const create = (page: Page) => page.locator('[data-vxs-auto="create"]')
 const repeat = (page: Page) => page.getByRole("group", { name: "Repeat" })
+/** Tab until it has the focus: it must be on the way, and not far. */
+const tabTo = async (page: Page, target: Locator, most: number) => {
+  for (const _ of Array(most)) {
+    await page.keyboard.press("Tab")
+    if (await target.evaluate((element) => element === document.activeElement)) return
+  }
+  throw new Error(`Not reached with ${most} Tabs`)
+}
 const task = (page: Page) => page.getByLabel("What should Vector do, every time?")
 
 test("the sidebar's row shows the next run and opens the screen; Close and Escape go back to where it was opened", async ({
@@ -133,15 +143,21 @@ test("a run at work, one that is over and one that never ran are told apart", as
 
 test("by keyboard alone: write, choose, create", async ({ page }) => {
   await open(page, { records: [morning, weekly], path: "session" })
-  await row(page).click()
-  await button(page, "New automation").focus()
+  await row(page).focus()
+  await page.keyboard.press("Enter")
+  await expect(root(page)).toBeFocused()
+  await tabTo(page, button(page, "New automation"), 1)
   await page.keyboard.press("Enter")
   await expect(task(page)).toBeFocused()
   // Create can be reached and says what is missing, and does nothing until it is there.
   await expect(create(page)).toHaveAttribute("aria-disabled", "true")
   await expect(create(page)).toHaveAttribute("title", "Write the task first")
-  await create(page).focus()
+  await expect(create(page)).toHaveAccessibleDescription("Write the task first")
+  await expect(summary(page)).toHaveText("Every day at 9:00 AM · first run Nov 12, 9:00 AM")
+  // Four repositories, a session, four repeats, a time, Cancel, Create.
+  await tabTo(page, create(page), 13)
   await page.keyboard.press("Enter")
+  await expect(summary(page)).toHaveText("Write the task first")
   expect(await calls(page)).toEqual([])
 
   await task(page).focus()
@@ -166,11 +182,17 @@ test("by keyboard alone: write, choose, create", async ({ page }) => {
   await expect(page.getByRole("menu")).toHaveCount(0)
   await expect(button(page, "Each run in vector: Continue: Warn on review model evidence")).toBeFocused()
 
-  await page.getByLabel("Time", { exact: true }).fill("later")
+  // On past the other three repositories and the four repeats.
+  await tabTo(page, page.getByLabel("Time", { exact: true }), 8)
+  await page.keyboard.press("Control+A")
+  await page.keyboard.type("later")
   await expect(summary(page)).toHaveText("Enter a time such as 2:00 AM")
   await expect(page.getByLabel("Time", { exact: true })).toHaveAttribute("aria-invalid", "true")
-  await page.getByLabel("Time", { exact: true }).fill("2am")
+  await page.keyboard.press("Control+A")
+  await page.keyboard.type("2am")
   await expect(summary(page)).toHaveText("Every day at 2:00 AM · first run Nov 12, 2:00 AM")
+  await tabTo(page, create(page), 2)
+  await expect(create(page)).toHaveAccessibleDescription("Every day at 2:00 AM · first run Nov 12, 2:00 AM")
   await page.keyboard.press("Enter")
 
   await expect(page.getByRole("status").filter({ hasText: "Automation created" })).toContainText(
@@ -275,6 +297,10 @@ test("a suggestion fills the form, and fills it again; Cancel and Escape leave i
   await expect(button(page, "New automation")).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(task(page)).toHaveValue("")
+  // Words of one's own are not thrown away by Escape, only by Cancel.
+  await task(page).fill("My own words")
+  await page.keyboard.press("Escape")
+  await expect(task(page)).toHaveValue("My own words")
   await button(page.locator('[data-vxs-auto="form"]'), "Cancel").click()
   await expect(button(page, "New automation")).toBeFocused()
   await page.keyboard.press("Escape")
@@ -361,6 +387,136 @@ test("a list that cannot be read is never called empty", async ({ page }) => {
   await expect(page.getByText("Nothing scheduled")).toHaveCount(0)
 })
 
+test("a run cannot be resumed once it is over, and deleting one at work says that it stops", async ({ page }) => {
+  await open(page, {
+    records: [
+      { ...nightly, status: "running" },
+      {
+        ...weekly,
+        recurrence: { kind: "once", at: "2026-11-11T16:00:00.000Z" },
+        // Paused while it was at work.
+        status: "completed",
+        paused: true,
+      },
+    ],
+  })
+  await expect(card(page, "weekly")).toContainText("Once on Nov 11 at 4:00 PM · no further runs")
+  await expect(button(page, "Resume Weekly review")).toHaveCount(0)
+  await expect(root(page).locator("header")).toContainText("2 scheduled")
+  await expect(root(page).locator("header")).not.toContainText("paused")
+  await button(page, "Delete Nightly branch review").click()
+  await expect(card(page, "nightly").getByRole("group", { name: "Confirm delete" })).toContainText(
+    "The run at work now stops.",
+  )
+})
+
+test("a form left open names and sends the next run from now, not from when it was filled in", async ({ page }) => {
+  await open(page, { records: [] })
+  await button(page, "New automation").click()
+  await task(page).fill("Check the site")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await page.getByLabel("Time", { exact: true }).fill("5:10 PM")
+  await expect(summary(page)).toHaveText("Every day at 5:10 PM · first run Nov 11, 5:10 PM")
+  await page.clock.setFixedTime(Date.parse("2026-11-11T18:30:00.000Z"))
+  await create(page).click()
+  await expect(page.locator('[data-vxs-auto="pill"]')).toContainText("first run Nov 12, 5:10 PM")
+  expect((await calls(page))[0]).toEqual(["create", expect.objectContaining({ runAt: "2026-11-12T17:10:00.000Z" })])
+
+  await button(page, "New automation").click()
+  await task(page).fill("Check it once")
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await button(repeat(page), "Once").click()
+  await page.getByLabel("When").fill("today 7 pm")
+  await expect(create(page)).not.toHaveAttribute("aria-disabled")
+  await page.clock.setFixedTime(Date.parse("2026-11-11T21:30:00.000Z"))
+  await create(page).click()
+  await expect(summary(page)).toHaveText("That time has already passed. Pick a moment in the future.")
+  expect(await calls(page)).toHaveLength(1)
+})
+
+test("a session or a repository that changes leaves an open menu where it was", async ({ page }) => {
+  const events: { send: (event: unknown) => Promise<void> }[] = []
+  const setup = await open(page, {
+    records: [],
+    before: async () => {
+      events.push(
+        await installSseTransport<unknown>(page, {
+          server: "http://127.0.0.1:4096",
+          path: "/global/event",
+          connected: true,
+        }),
+      )
+    },
+  })
+  const session = setup.mock.sessions.find((item) => item.id === "ses_warn") as {
+    directory: string
+    title: string
+    time: { created: number; updated: number }
+  }
+  const send = async (title: string) => {
+    await events[0]!.send({
+      directory: session.directory,
+      payload: {
+        type: "session.updated",
+        properties: { info: { ...session, title, time: { ...session.time, updated: session.time.updated + 5000 } } },
+      },
+    })
+  }
+  await button(page, "New automation").click()
+  await page.getByRole("checkbox", { name: /^vector \d/ }).setChecked(true)
+  await button(page, "Each run in vector: Start a new session each run").focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitemradio", { name: "Start a new session each run" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(page.getByRole("menuitemradio", { name: /^Continue: Warn/ })).toBeFocused()
+  await send("Warn, renamed")
+  // The new title is there, on the row that still has the focus.
+  await expect(page.getByRole("menuitemradio", { name: "Continue: Warn, renamed" })).toBeFocused()
+  const project = (setup.mock.project as { time?: object }) ?? {}
+  await events[0]!.send({
+    directory: "global",
+    payload: { type: "project.updated", properties: { ...project, time: { ...project.time, updated: 1 } } },
+  })
+  await send("Warn, renamed again")
+  await expect(page.getByRole("menuitemradio", { name: "Continue: Warn, renamed again" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Each run in vector: Continue: Warn, renamed again")).toBeFocused()
+})
+
+test("Close waits for a slow engine and still ends in the session", async ({ page }) => {
+  await open(page, { path: "session" })
+  const from = page.url()
+  await row(page).click()
+  await expect(root(page)).toBeVisible()
+  await page.route(/127\.0\.0\.1:4096/, async (route) => {
+    await new Promise((done) => setTimeout(done, 900))
+    await route.fallback()
+  })
+  await button(page, "Close automations").click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(from)
+})
+
+test("with the sidebar hidden the header keeps clear of the frame's buttons and shows what is live", async ({
+  page,
+}) => {
+  await open(page, { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "hidden", width: 383, collapsed: "hidden" }) } })
+  const chrome = await page.locator('[data-vxs-part="hidden-chrome"]').boundingBox()
+  const title = await page.getByRole("heading", { level: 1, name: "Automations" }).boundingBox()
+  expect(chrome!.width).toBeGreaterThan(80)
+  expect(title!.x).toBeGreaterThan(chrome!.x + chrome!.width)
+  await root(page)
+    .getByRole("button", { name: /^Live: / })
+    .click()
+  await expect(page.getByRole("dialog").getByText("Fix Codium P8 CI")).toBeVisible()
+  // Escape closes the popover first and the screen after it.
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(root(page)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(root(page)).toHaveCount(0)
+})
+
 test("a finished run shows without a click, and a focused button stays focused", async ({ page }) => {
   await open(page, { records: [{ ...morning, results: [], missedRuns: 0 }] })
   await expect(card(page, "morning").getByRole("listitem").first()).toContainText("not run yet")
@@ -434,7 +590,7 @@ for (const width of [228, 383, 460])
       records: [nightly, morning, weekly],
       storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width }) },
     })
-    await page.setViewportSize({ width: 1000, height: 700 })
+    await page.setViewportSize({ width: 800, height: 700 })
     await button(page, "New automation").click()
     await button(repeat(page), "Weekly").click()
     expect(
@@ -443,6 +599,8 @@ for (const width of [228, 383, 460])
         return [...element.querySelectorAll("button, input, textarea, h1, h2, h4, p")]
           .filter((item) => {
             const box = item.getBoundingClientRect()
+            // A title squeezed to nothing is as lost as one that is cut off.
+            if (item.matches("h1, h2, h4") && box.width < 40) return true
             return box.width > 0 && (box.left < edge.left || box.right > edge.right)
           })
           .map((item) => item.outerHTML.slice(0, 120))

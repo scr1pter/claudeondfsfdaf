@@ -113,6 +113,8 @@ export const automations = {
   "vxs.automations.deleteLabel": "Delete {{title}}",
   "vxs.automations.confirm": "Confirm delete",
   "vxs.automations.confirmBody": "Delete this automation? Runs already done stay in their sessions.",
+  "vxs.automations.confirmRunning":
+    "Delete this automation? The run at work now stops. Runs already done stay in their sessions.",
   "vxs.automations.cancel": "Cancel",
 
   "vxs.automations.suggest": "Start from a suggestion",

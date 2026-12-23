@@ -2,7 +2,16 @@ import { describe, expect, test } from "bun:test"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import { SUGGESTIONS, type AutomationRecord } from "@/features/scheduled/schedule-model"
 import { signature, type VxsKey } from "../../i18n"
-import { momentWords, nextRunMeta, nextWords, readMoment, readTime, runTimeWords, suggestionTask } from "./model"
+import {
+  momentWords,
+  nextRunMeta,
+  nextWords,
+  readMoment,
+  readTime,
+  runTimeWords,
+  standing,
+  suggestionTask,
+} from "./model"
 
 const t = (key: VxsKey, params?: Record<string, string | number>) => resolveTemplate(signature[key], params)
 
@@ -60,10 +69,12 @@ describe("readMoment", () => {
     expect(readMoment("today at 6pm", now)).toBe("2026-11-11T18:00")
   })
 
-  test("without a year takes the nearest such day, before or after now", () => {
+  test("without a year takes the next such day, or one of the last month", () => {
     // Nov 10 was yesterday: it reads as gone by, not as next year.
     expect(readMoment("Nov 10, 9:00 AM", now)).toBe("2026-11-10T09:00")
     expect(readMoment("Jan 3, 9:00 AM", now)).toBe("2027-01-03T09:00")
+    expect(readMoment("Jun 1, 9:00 AM", now)).toBe("2027-06-01T09:00")
+    expect(readMoment("Oct 1, 9:00 AM", now)).toBe("2027-10-01T09:00")
     expect(readMoment("Dec 30, 9:00 AM", at(1, 2, 9, 0, 2027))).toBe("2026-12-30T09:00")
   })
 
@@ -108,6 +119,21 @@ describe("nextWords", () => {
     expect(
       nextWords(record({ status: "completed", recurrence: { kind: "once", at: now.toISOString() } }), now, t),
     ).toBe("no further runs")
+  })
+})
+
+describe("standing", () => {
+  const once = { kind: "once", at: now.toISOString() } as const
+
+  test("a one-time run paused while it was at work is over, not paused", () => {
+    expect(standing(record({ recurrence: once, status: "completed", paused: true }), now)).toEqual({ kind: "done" })
+    expect(standing(record({ recurrence: undefined, status: "failed", paused: true }), now)).toEqual({ kind: "done" })
+    expect(nextWords(record({ recurrence: once, status: "completed", paused: true }), now, t)).toBe("no further runs")
+  })
+
+  test("one that can still be resumed is paused", () => {
+    expect(standing(record({ recurrence: once, status: "canceled", paused: true }), now)).toEqual({ kind: "paused" })
+    expect(standing(record({ status: "completed", paused: true }), now)).toEqual({ kind: "paused" })
   })
 })
 
