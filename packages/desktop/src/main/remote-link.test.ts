@@ -1454,6 +1454,27 @@ describe("paired phones", () => {
     env.link.stop()
   })
 
+  test("streams a computer-use question without what stands on the screen", async () => {
+    const { env, send, read } = await paired()
+    await send({ t: "watch" })
+    await until(() => env.fake.open() === 1)
+    const question = { id: "per_1", sessionID: "ses_1", permission: "computer_sensitive", patterns: ["notes:delete"] }
+    env.fake.push({
+      directory: "/repo",
+      payload: {
+        type: "permission.asked",
+        properties: { ...question, metadata: { targetName: "Delete sk-proj-abcdefghijklmnop1234" } },
+      },
+    })
+    const events = async () =>
+      (await read())
+        .filter((item) => (item as { t?: string }).t === "events")
+        .flatMap((item) => (item as { events: { properties: unknown }[] }).events)
+    await until(async () => (await events()).length === 1)
+    expect((await events())[0]!.properties).toEqual({ ...question, metadata: {} })
+    env.link.stop()
+  })
+
   test("streams the engine's events only while the phone watches, batched", async () => {
     const { env, send, read, inbox } = await paired()
     expect(env.fake.open()).toBe(0)

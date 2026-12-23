@@ -402,6 +402,24 @@ for (const way of ["mouse", "keyboard"] as const) {
   })
 }
 
+for (const on of [true, false])
+  test(`every page of Settings opens after Change shortcut on the notice, with the switch ${on ? "on" : "off"}`, async ({
+    page,
+  }) => {
+    await open(page, { status: "busy", run: "screen" }, { on })
+    await expect(run(page)).toBeVisible()
+    await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
+    await page.locator('[data-component="toast-v2"]').getByRole("button", { name: "Change shortcut" }).click()
+    await expect(settingsAtHands(page)).toBeVisible()
+    const settings = page.locator(".settings-v2")
+    for (const name of ["Keyboard shortcuts", "General", "Usage & streak", "Providers & keys", "Default models"]) {
+      const tab = settings.getByRole("tab", { name, exact: true })
+      await tab.click()
+      await expect(tab).toHaveAttribute("aria-selected", "true")
+      await expect(settings.getByRole("tabpanel")).not.toBeEmpty()
+    }
+  })
+
 test("the check closes with Esc and its ×, and leaves the run paused", async ({ page }) => {
   await open(page, { status: "busy", run: "paused", computer: windowsRun })
   const dialog = setup(page, "Check mouse and keyboard")
