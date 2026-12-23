@@ -47,6 +47,8 @@ export type BoardStates = {
   base: StatePatch
   /** tweak -> value -> patch, for the values the gate checks. A value missing here is not part of the gate. */
   tweaks: Record<string, Record<string, StatePatch>>
+  /** Tweaks the board reads only next to another one's value. The gate checks their values through `pairs` alone. */
+  dependent?: string[]
   /** Dependent combinations the board defines (one pair of tweak values per entry), checked as one state each. */
   pairs?: Record<string, string>[]
 }
@@ -152,6 +154,7 @@ export function expandStates(def: BoardStates): State[] {
   }
   add({})
   for (const [tweak, values] of Object.entries(def.tweaks)) {
+    if (def.dependent?.includes(tweak)) continue
     for (const value of Object.keys(values)) add({ [tweak]: value })
   }
   for (const pair of def.pairs ?? []) add(pair)
