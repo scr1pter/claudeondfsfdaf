@@ -177,6 +177,7 @@ html[data-shell="signature"] [data-vxs-github] [data-part="preview"] h3 {
 }
 
 html[data-shell="signature"] [data-vxs-github] [data-part="preview"] pre {
+  box-sizing: content-box;
   max-height: 164px;
   overflow: auto;
   margin: 8px 0 0;
@@ -406,8 +407,9 @@ html[data-shell="signature"] [data-vxs-github] [data-part="proposals"] [data-par
 html[data-shell="signature"] [data-vxs-github-check] {
   position: relative;
   display: flex;
+  min-height: 24px;
   align-items: center;
-  gap: 10px;
+  gap: 15px;
 }
 
 html[data-shell="signature"] [data-vxs-github-check] [data-part="box"] {
@@ -438,6 +440,7 @@ html[data-shell="signature"] [data-vxs-github-check]:focus-within [data-part="bo
 }
 
 html[data-shell="signature"] [data-vxs-github-check] [data-part="label"] {
+  display: block;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
@@ -483,7 +486,7 @@ html[data-shell="signature"] .vxs-github-run [data-part="task"] {
 }
 
 html[data-shell="signature"] .vxs-github-run textarea[data-part="field"] {
-  padding: 6px 10px;
+  padding: 7px 10px 5px;
   resize: none;
   font: 400 13px/20px var(--vxs-font-ui);
 }
@@ -567,4 +570,30 @@ html[data-shell="signature"] .vxs-github-run [data-component="vxs-button"][data-
   html[data-shell="signature"] [data-vxs-github-check] [data-part="box"] {
     transition: none;
   }
+}
+
+/* "Run with" is a 48 px row on the board, not the 56 px of a row with a description. */
+html[data-shell="signature"] [data-vxs-github] [data-section="vxs.settings.github.setup"] [data-vxs-settings="row"] {
+  min-height: 48px;
+  padding: 10px 0;
+}
+
+/* The board draws a primary button that cannot be pressed as a faint fill, not a faded light one. */
+html[data-shell="signature"]
+  :is([data-vxs-github], .vxs-github-run)
+  [data-component="vxs-button"][data-kind="primary"]:disabled {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--vxs-text-disabled);
+  opacity: 1;
+}
+
+/* The board gives a check in the run dialog a 21 px line. */
+html[data-shell="signature"] .vxs-github-run [data-vxs-github-check] {
+  min-height: 21px;
+}
+
+/* The board draws this footer's line as an inset shadow, so it adds no height. */
+html[data-shell="signature"] .vxs-github-run [data-vxs="dialog-footer"] {
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
 }

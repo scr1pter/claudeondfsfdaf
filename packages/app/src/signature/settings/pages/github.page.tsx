@@ -407,7 +407,9 @@ function Check(props: {
       <Checkbox.Input data-part="input" />
       <Checkbox.Control data-part="box">
         <Checkbox.Indicator>
-          <VxsIcon name="check" size={10} />
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+            <path d="M5.5 12.5l4 4 9-9" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
         </Checkbox.Indicator>
       </Checkbox.Control>
       <div data-part="words">

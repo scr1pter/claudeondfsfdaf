@@ -73,6 +73,7 @@ export function WorkflowSections() {
           <VxsDialog
             open
             width={440}
+            class="vxs-stop-work"
             onOpenChange={(open: boolean) => {
               if (!open) setAsk(undefined)
             }}
@@ -210,6 +211,7 @@ function Playbooks() {
         </div>
         <VxsButton
           kind="ghost"
+          size={24}
           disabled={list.entries.loading || Boolean(list.busy())}
           onClick={() => void list.refetch()}
         >
