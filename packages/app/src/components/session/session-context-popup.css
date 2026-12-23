@@ -1,8 +1,8 @@
 /* The context pop-up's surface. What is inside it is session-context-card.css. */
 
 .vector-context-popup {
-  /* Over the page and under its own menus: SelectV2 opens at 60 and tooltips above that. */
-  z-index: 50;
+  /* Over the editor, which covers the session at 140, and under its own menu (150), the launchers and the dialogs. */
+  z-index: 145;
   display: flex;
   box-sizing: border-box;
   width: min(360px, calc(100vw - 32px));

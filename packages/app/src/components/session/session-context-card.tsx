@@ -222,6 +222,8 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
                 <span id={setting}>{language.t("context.parts.limit")}</span>
                 <SelectV2
                   appearance="inline"
+                  // Over the pop-up it is in, session-context-popup.css.
+                  overlayZIndex={150}
                   aria-labelledby={setting}
                   options={choices()}
                   current={choices().find((choice) => choice.value === props.info.compact.limit)}
