@@ -11,6 +11,7 @@ import { batch, createEffect, createMemo, createRenderEffect, createSignal, on, 
 import { createStore, reconcile } from "solid-js/store"
 import type { ImageAttachmentPart } from "@/context/prompt"
 import { usePermission } from "@/context/permission"
+import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
@@ -37,7 +38,8 @@ import { uuid } from "@/utils/uuid"
 import type { VxsKey } from "../../i18n"
 import type { PanelContext } from "../../registry/context"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
-import { askCopies, browserControl, setHeld, setTakenOver } from "./control-store"
+import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOver, surface } from "./control-store"
+import { addLink, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { createDevServers } from "./use-dev-servers"
 
@@ -75,11 +77,13 @@ export function createBrowserController(input: {
   const permission = usePermission()
   const prompt = usePrompt()
   const dialog = useDialog()
+  const platform = usePlatform()
   const t = input.ctx.t
   const api = input.watching ? undefined : browserAgentApi()
   const sessionID = input.ctx.session?.id
   const storageKey = `${PREVIEW_URL_STORAGE_PREFIX}${input.sessionKey}`
 
+  let disposed = false
   const [state, setState] = createStore({
     tabs: [] as BrowserAgentTab[],
     /** A blank "New tab" of the panel's own is in front. The desktop has no such tab, and Vector's page goes on. */
@@ -116,9 +120,7 @@ export function createBrowserController(input: {
       : undefined,
   )
   const handoff = createMemo((): QuestionRequest | undefined =>
-    sessionID
-      ? sync().data.question[sessionID]?.find((item) => item.questions[0]?.header === HANDOFF)
-      : undefined,
+    sessionID ? sync().data.question[sessionID]?.find((item) => item.questions[0]?.header === HANDOFF) : undefined,
   )
   const takenOver = () => {
     const under = browserControl(input.sessionKey).takenOver
@@ -148,7 +150,12 @@ export function createBrowserController(input: {
     phase() === "driving" && !!(input.watching ? browserControl(input.sessionKey).held : agentTab()?.private)
   const drivingFront = () => phase() === "driving" && !blank() && !held()
   if (!input.watching)
-    createEffect(on(() => !!agentTab()?.private, (now) => setHeld(input.sessionKey, now)))
+    createEffect(
+      on(
+        () => !!agentTab()?.private,
+        (now) => setHeld(input.sessionKey, now),
+      ),
+    )
 
   // ---- Steps ----
   // Kept by id too: the session's parts change many times a second while Vector writes.
@@ -192,7 +199,10 @@ export function createBrowserController(input: {
         tone: "waiting" as const,
         step: t("vxs.browser.pill.step", { n: steps().length + 1 }),
         text: host
-          ? t(ask()?.permission === "browser_external" ? "vxs.browser.pill.waitingOpen" : "vxs.browser.pill.waitingUse", { host })
+          ? t(
+              ask()?.permission === "browser_external" ? "vxs.browser.pill.waitingOpen" : "vxs.browser.pill.waitingUse",
+              { host },
+            )
           : t("vxs.browser.run.waiting"),
       }
     }
@@ -242,22 +252,28 @@ export function createBrowserController(input: {
       description: typeof error === "string" ? error : error ? formatServerError(error) : undefined,
     })
 
-  const go = async (url: string, external: boolean, told: boolean) => {
+  /** Opens an address in front: in place of the page there, or in a tab of its own (a blank tab always becomes one). */
+  const go = async (url: string, external: boolean, told: boolean, own = false) => {
     // No page can be shown here without the desktop app, so a server's row opens it where it can be seen.
-    if (!api) return void globalThis.window?.open(url, "_blank", "noopener")
-    const beside = state.blank && open().length > 0
+    if (!api) {
+      globalThis.window?.open(url, "_blank", "noopener")
+      return
+    }
+    const beside = (own || state.blank) && open().length > 0
     batch(() => {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
       setState({ blank: false, loading: true })
     })
     save(storageKey, url)
     requestAnimationFrame(syncBounds)
-    await send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external })
+    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external })
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
+        return report
       })
       .catch((error: unknown) => {
         if (told) failed("vxs.browser.openFailed", error)
+        return undefined
       })
       .finally(() => setState("loading", false))
   }
@@ -293,6 +309,33 @@ export function createBrowserController(input: {
   }
   // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
   const mine = async () => phase() !== "driving" || (await takeOver())
+
+  // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
+  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
+  const follow = async (url: string) => {
+    const free = await mine()
+    if (!free || disposed) return platform.openLink(url)
+    batch(() => {
+      setState("covers", "film", false)
+      setState("film", -1)
+    })
+    const before = open().map((tab) => tab.id)
+    // Not waited for: a site that hangs must not hold the next link.
+    void go(url, true, false, true).then((report) => {
+      if (report?.ok) return
+      // Its tab is there and in front, on a page that did not load: said here, not opened a second time.
+      if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id)))
+        return failed("vxs.browser.openFailed", report.error)
+      platform.openLink(url)
+    })
+  }
+  // One after the other: a second click must not open its page while the first is still stopping the run.
+  let line = Promise.resolve()
+  createEffect(() => {
+    // Until the desktop has said which pages are open, a link would replace the one in front.
+    if (!api || !(state.attached || state.blank)) return
+    takeLinks(input.contextId).forEach((url) => (line = line.then(() => follow(url))))
+  })
 
   const [giving, setGiving] = createSignal(false)
   const giveBack = async () => {
@@ -375,7 +418,6 @@ export function createBrowserController(input: {
   // The app that is running opens on its own: the page this session showed last, then the one dev server that answers.
   // Only this computer's own pages: another site opens when the user or Vector asks for it. Each address is opened once,
   // so a page that was closed, or that the desktop refused, stays closed.
-  let disposed = false
   const opened = new Set<string>()
   const openOnce = (url: string) => {
     if (open().length > 0 || disposed || opened.has(url)) return
@@ -423,12 +465,23 @@ export function createBrowserController(input: {
     if (!api) return
     openPanels.set(input.contextId, (openPanels.get(input.contextId) ?? 0) + 1)
     void attachPage().then(detect)
+    const heard = new Set<string>()
+    onCleanup(
+      onCopyAsks(input.contextId, (act) => {
+        // Only the copy the asker belongs to: a second main window may show this session's page too.
+        if (act.do !== "link" || !(surface() === "browser" || browserRuns(input.sessionKey))) return
+        if (Date.now() > act.until) return
+        askCopies(input.contextId, { do: "linked", id: act.id })
+        if (heard.has(act.id)) return
+        heard.add(act.id)
+        addLink(input.contextId, act.url, () => platform.openLink(act.url))
+      }),
+    )
     const stopPage = api.onBrowserAgentPageEvent?.((event) => {
       if (event.contextId !== input.contextId) return
       batch(() => {
         setState({ back: event.canGoBack, forward: event.canGoForward, loading: event.loading })
-        if (event.url)
-          setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.loading }))
+        if (event.url) setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.loading }))
       })
       if (event.url) save(storageKey, event.url)
       requestAnimationFrame(syncBounds)
