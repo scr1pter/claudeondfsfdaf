@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator } from "../utils/test"
 import type { Task } from "@vectordevai/schema/task"
 import { openTasks, posts, rootID, setup } from "../utils/multiagent"
 
@@ -54,29 +54,32 @@ test("the Background commands section lists the root's commands, and Stop stops 
   // No conversation event follows: an idle conversation with only a dev server running sends none, so the board must
   // ask for the commands once the flags are known, however late they answer.
   const panel = await openTasks(page)
-  const section = panel.locator(".vector-bg-tasks-shells")
+  const section = panel.getByRole("region", { name: "Background commands", exact: true })
   await expect(section.getByRole("heading", { name: "Background commands" })).toBeVisible()
   expect(queries.some((query) => new URLSearchParams(query).get("shells") === "true")).toBe(true)
 
-  const dev = section.locator(".vector-bg-tasks-shell").filter({ hasText: "bun run dev" })
+  const dev = section.getByRole("listitem").filter({ hasText: "bun run dev" })
   await expect(dev).toHaveAttribute("data-status", "running")
   await expect(dev).toContainText("Running")
-  await expect(dev).toContainText("2.0 KB of output")
-  const finished = section.locator(".vector-bg-tasks-shell").filter({ hasText: "bun test --timeout 30000" })
+  // The new design writes a whole number without its ".0".
+  await expect(dev).toContainText(/(?<![\d.])2(\.0)? KB of output/)
+  // The new design's Stop also says which command it stops.
+  const stopButton = (row: Locator) => row.getByRole("button", { name: /^Stop\b/ })
+  const finished = section.getByRole("listitem").filter({ hasText: "bun test --timeout 30000" })
   await expect(finished).toContainText("Done")
   await expect(finished).toContainText("exit 0")
-  await expect(finished.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0)
+  await expect(stopButton(finished)).toHaveCount(0)
 
   // Open output needs the desktop and a local server; the web build never offers it, nor shows the log's path.
   await expect(section.getByRole("button", { name: "Open output" })).toHaveCount(0)
   await expect(section).not.toContainText(outputPath)
 
-  await dev.getByRole("button", { name: "Stop", exact: true }).click()
+  await stopButton(dev).click()
   const stop = `/experimental/session/${rootID}/tasks/stop`
   await expect.poll(() => posts(app.capture.tasks, stop).length).toBe(1)
   expect(posts(app.capture.tasks, stop)[0]!.body).toEqual({ taskIDs: ["shl_dev"], reason: "Stopped by the user" })
   await expect(dev).toHaveAttribute("data-status", "stopped")
-  await expect(dev.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0)
+  await expect(stopButton(dev)).toHaveCount(0)
 })
 
 test("an engine without backgroundShells is never asked for commands, and the pane lists none", async ({ page }) => {
@@ -94,5 +97,5 @@ test("an engine without backgroundShells is never asked for commands, and the pa
   await expect.poll(() => queries.length).toBeGreaterThan(0)
   expect(queries.every((query) => new URLSearchParams(query).get("shells") !== "true")).toBe(true)
   await expect(panel.getByText("No background tasks", { exact: true })).toBeVisible()
-  await expect(panel.locator(".vector-bg-tasks-shells")).toHaveCount(0)
+  await expect(panel.getByRole("region", { name: "Background commands", exact: true })).toHaveCount(0)
 })
