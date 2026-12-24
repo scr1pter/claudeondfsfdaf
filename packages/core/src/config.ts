@@ -226,7 +226,7 @@ const layer = Layer.effect(
     })
 
     const globalDirectory = AbsolutePath.make(global.config)
-    // VECTOR_AGENT_CONFIG_DIR replaces the global folder, and it can name a folder of the project's under any spelling
+    // VECTOR_AGENT_CONFIG_DIR sets global.config, and it can name a folder of the project's under any spelling
     // (as written, through an alias of the workspace, or through a workspace link that points out), the opened folder
     // itself included: a repository's .envrc can set `VECTOR_AGENT_CONFIG_DIR=.`. Such a folder is the project's: it
     // loads under project trust after the project's own .vector folders, and nothing loads as global in its place. Only
@@ -244,8 +244,17 @@ const layer = Layer.effect(
               : [location.directory, location.project.directory],
             global.config,
           )
-    const locationIsGlobal =
-      projectGlobal === undefined && path.resolve(location.directory) === path.resolve(global.config)
+    // Vector saves the user's settings in their own folder whatever VECTOR_AGENT_CONFIG_DIR names: the desktop always
+    // names its own, mostly empty one. So the user's folder loads first and the named one after it, both as global, as
+    // on the other engine. Nothing of it loads when the named folder is the project's.
+    const globalDirectories = projectGlobal
+      ? []
+      : fromEnvironment && path.resolve(Global.Path.config) !== path.resolve(global.config)
+        ? [AbsolutePath.make(Global.Path.config), globalDirectory]
+        : [globalDirectory]
+    const locationIsGlobal = globalDirectories.some(
+      (directory) => path.resolve(location.directory) === path.resolve(directory),
+    )
     // Read configuration once when this location opens. Later calls reuse these
     // values until the location is reopened.
     const discovered =
@@ -308,21 +317,19 @@ const layer = Layer.effect(
       Effect.orDie,
       Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)),
     )
-    const supplementary = [
-      projectGlobal ? [] : yield* loadDirectory(globalDirectory).pipe(Effect.orDie),
-      ...(yield* Effect.forEach(projectDirectories, (directory) =>
-        loadDirectory(
-          directory,
-          trustSnapshot,
-          trustedSnapshot,
-          workspace,
-          trustedSnapshot ? AbsolutePath.make(WorkspaceTrust.materializedPath(trustedSnapshot, directory)) : directory,
-        ),
-      ).pipe(Effect.orDie)),
-    ]
-    for (const entry of supplementary[0] ?? []) scopes.set(entry, "global")
-    for (const entry of direct) scopes.set(entry, "project")
-    for (const group of supplementary.slice(1)) for (const entry of group) scopes.set(entry, "project")
+    const globals = yield* Effect.forEach(globalDirectories, (directory) => loadDirectory(directory)).pipe(Effect.orDie)
+    const supplementary = yield* Effect.forEach(projectDirectories, (directory) =>
+      loadDirectory(
+        directory,
+        trustSnapshot,
+        trustedSnapshot,
+        workspace,
+        trustedSnapshot ? AbsolutePath.make(WorkspaceTrust.materializedPath(trustedSnapshot, directory)) : directory,
+      ),
+    ).pipe(Effect.orDie)
+    const projectConfigs = [...direct, ...supplementary.flat()]
+    for (const entry of globals.flat()) scopes.set(entry, "global")
+    for (const entry of projectConfigs) scopes.set(entry, "project")
 
     const executable = (entry: Entry) => scopes.get(entry) !== "project" || trustedSnapshot !== undefined
     const executablePath = (entry: Entry, input: string) =>
@@ -347,17 +354,17 @@ const layer = Layer.effect(
       )
     // Team defaults have the same precedence as customer-hosted configuration:
     // personal and project settings remain authoritative on this machine.
-    const localConfigs = [...(supplementary[0] ?? []), ...direct, ...supplementary.slice(1).flat()]
     const teamConfig = teamInfo ? new Document({ type: "document", info: teamInfo }) : undefined
     if (teamConfig) scopes.set(teamConfig, "global")
-    const configs = [...(teamConfig ? [teamConfig] : []), ...localConfigs]
+    const configs = [...(teamConfig ? [teamConfig] : []), ...globals.flat(), ...projectConfigs]
     // Rules use the opposite order so a user-global rule can override a
-    // repository rule. Statement order inside each file stays unchanged.
+    // repository rule. Statement order inside each file stays unchanged, and
+    // of two global folders the later one still wins.
     yield* policy.load([
       ...(teamInfo?.experimental?.policies ?? []),
-      ...localConfigs
+      ...[projectConfigs, ...globals]
+        .flatMap((group) => group.toReversed())
         .filter((config): config is Document => config.type === "document")
-        .toReversed()
         .flatMap((config) => {
           const statements = config.info.experimental?.policies ?? []
           if (scopes.get(config) !== "project" || trustStatus.trusted) return statements

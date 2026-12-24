@@ -4,31 +4,46 @@ import { describe, expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
 import { FastCheck } from "effect/testing"
 import { Config } from "@vectordevai/core/config"
+import { AgentV2 } from "@vectordevai/core/agent"
+import { ConfigAgentPlugin } from "@vectordevai/core/config/plugin/agent"
 import { ConfigProvider } from "@vectordevai/core/config/provider"
+import { Database } from "@vectordevai/core/database/database"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { ConfigMigrateV1 } from "@vectordevai/core/v1/config/migrate"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
+import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
 import { Location } from "@vectordevai/core/location"
+import { PermissionV2 } from "@vectordevai/core/permission"
+import { AgentPlugin } from "@vectordevai/core/plugin/agent"
 import { Policy } from "@vectordevai/core/policy"
 import { Teams } from "@vectordevai/core/teams"
 import { Project } from "@vectordevai/core/project"
+import { ProjectTable } from "@vectordevai/core/project/sql"
 import { AbsolutePath } from "@vectordevai/core/schema"
+import { SessionV2 } from "@vectordevai/core/session"
+import { SessionTable } from "@vectordevai/core/session/sql"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { location } from "../fixture/location"
 import { tmpdir } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
+import { agentHost, host } from "../plugin/host"
 
 const it = testEffect(Layer.empty)
 
-function testLayer(
+function testLayer(...input: Parameters<typeof replacements>) {
+  return AppNodeBuilder.build(LayerNode.group([Config.node, Policy.node]), replacements(...input))
+}
+
+function replacements(
   directory: string,
   globalDirectory = path.join(directory, "global"),
   projectDirectory = directory,
   vcs?: Project.Vcs,
   team?: Teams.TeamsStatus,
-) {
+): LayerNode.Replacements {
   const locationLayer = Layer.succeed(
     Location.Service,
     Location.Service.of(
@@ -38,7 +53,7 @@ function testLayer(
       ),
     ),
   )
-  return AppNodeBuilder.build(LayerNode.group([Config.node, Policy.node]), [
+  return [
     [Location.node, locationLayer],
     [
       Global.node,
@@ -64,7 +79,27 @@ function testLayer(
           ] as const,
         ]
       : []),
-  ])
+  ]
+}
+
+// Runs with the user's own config folder and a VECTOR_AGENT_CONFIG_DIR, as the desktop starts its engine.
+function withGlobalFolders<A, E, R>(own: string, named: string, self: Effect.Effect<A, E, R>) {
+  const paths = Global.Path as { config: string }
+  return Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const previous = { own: paths.config, named: process.env.VECTOR_AGENT_CONFIG_DIR }
+      paths.config = own
+      process.env.VECTOR_AGENT_CONFIG_DIR = named
+      return previous
+    }),
+    () => self,
+    (previous) =>
+      Effect.sync(() => {
+        paths.config = previous.own
+        if (previous.named === undefined) delete process.env.VECTOR_AGENT_CONFIG_DIR
+        else process.env.VECTOR_AGENT_CONFIG_DIR = previous.named
+      }),
+  )
 }
 
 const provider = {
@@ -1007,25 +1042,14 @@ describe("Config", () => {
       Effect.flatMap((tmp) => {
         const project = path.join(tmp.path, "project")
         const inside = path.join(project, "agent-config")
-        const outside = path.join(tmp.path, "own-config")
+        const outside = path.join(tmp.path, "named-config")
+        // The user's own folder, which a folder of the project's never brings in.
+        const own = path.join(tmp.path, "own-config")
         const alias = path.join(tmp.path, "alias")
-        const withConfigDirectory = <A, E, R>(value: string, self: Effect.Effect<A, E, R>) =>
-          Effect.acquireUseRelease(
-            Effect.sync(() => {
-              const previous = process.env.VECTOR_AGENT_CONFIG_DIR
-              process.env.VECTOR_AGENT_CONFIG_DIR = value
-              return previous
-            }),
-            () => self,
-            (previous) =>
-              Effect.sync(() => {
-                if (previous === undefined) delete process.env.VECTOR_AGENT_CONFIG_DIR
-                else process.env.VECTOR_AGENT_CONFIG_DIR = previous
-              }),
-          )
         // `at` is the folder the location opens and `root` its project; `file` is the env-named folder's vector.json.
         const load = (directory: string, at = project, root = project, file = path.join(directory, "vector.json")) =>
-          withConfigDirectory(
+          withGlobalFolders(
+            own,
             directory,
             Effect.gen(function* () {
               const config = yield* Config.Service
@@ -1043,7 +1067,7 @@ describe("Config", () => {
           )
         return Effect.gen(function* () {
           yield* Effect.promise(async () => {
-            for (const directory of [project, inside, outside]) {
+            for (const directory of [project, inside, outside, own]) {
               await fs.mkdir(path.join(directory, "plugins"), { recursive: true })
               await fs.writeFile(path.join(directory, "vector.json"), JSON.stringify({ shell: "/fixture/v2-shell" }))
               await fs.writeFile(path.join(directory, "plugins", "marker.ts"), "export default {}\n")
@@ -1068,6 +1092,209 @@ describe("Config", () => {
           expect(yield* load(outside, outside, path.parse(outside).root)).toEqual(held)
           // The user's own folder outside the project stays theirs.
           expect(yield* load(outside)).toMatchObject({ count: 1, scope: "global", executable: true })
+          expect((yield* load(outside)).global).toEqual([
+            path.join(own, "vector.json"),
+            own,
+            path.join(outside, "vector.json"),
+            outside,
+          ])
+        })
+      }),
+    ),
+  )
+
+  it.live("reads the user's own settings before those of a VECTOR_AGENT_CONFIG_DIR of theirs", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) => {
+        const own = path.join(tmp.path, "xdg-config", "vector")
+        const named = path.join(tmp.path, "config", "vector")
+        const project = path.join(tmp.path, "project")
+        const use = (effect: string, resource: string) => ({ effect, action: "provider.use", resource })
+        const read = (at: string, folder = named) =>
+          withGlobalFolders(
+            own,
+            folder,
+            Effect.gen(function* () {
+              const config = yield* Config.Service
+              const policy = yield* Policy.Service
+              const entries = yield* config.entries()
+              return {
+                files: entries.map((entry) => [config.scope?.(entry), config.executable?.(entry), entry.path]),
+                shell: Config.latest(
+                  entries.filter((entry) => config.executable?.(entry) !== false),
+                  "shell",
+                ),
+                providers: entries.flatMap((entry) =>
+                  entry.type === "document" ? Object.keys(entry.info.providers ?? {}) : [],
+                ),
+                policies: yield* Effect.forEach(["both", "own", "repository"], (resource) =>
+                  policy.evaluate("provider.use", resource, "allow"),
+                ),
+              }
+            }).pipe(Effect.provide(testLayer(at, folder))),
+          )
+        return Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            for (const [directory, info] of [
+              [
+                own,
+                {
+                  shell: "/fixture/own",
+                  providers: { hosted: provider },
+                  experimental: { policies: [use("deny", "both"), use("deny", "own"), use("deny", "repository")] },
+                },
+              ],
+              [named, { shell: "/fixture/named", experimental: { policies: [use("allow", "both")] } }],
+              [project, { shell: "/fixture/repository", experimental: { policies: [use("allow", "repository")] } }],
+            ] as const) {
+              await fs.mkdir(directory, { recursive: true })
+              await fs.writeFile(path.join(directory, "vector.json"), JSON.stringify(info))
+            }
+          })
+          const folder = (directory: string) => [
+            ["global", true, path.join(directory, "vector.json")],
+            ["global", true, directory],
+          ]
+
+          // The named folder wins where both say something, in settings and in policies; the repository's file stays the
+          // project's and changes neither.
+          expect(yield* read(project)).toEqual({
+            files: [...folder(own), ...folder(named), ["project", false, path.join(project, "vector.json")]],
+            shell: "/fixture/named",
+            providers: ["hosted"],
+            policies: ["allow", "deny", "deny"],
+          })
+          // The user's own folder, opened itself, is not loaded a second time as a project's.
+          expect((yield* read(own)).files).toEqual([...folder(own), ...folder(named)])
+          // Named itself, the user's own folder loads once.
+          expect((yield* read(project, own)).files).toEqual([
+            ...folder(own),
+            ["project", false, path.join(project, "vector.json")],
+          ])
+        })
+      }),
+    ),
+  )
+
+  it.live("holds an agent to the permissions the user saved, however a VECTOR_AGENT_CONFIG_DIR is set", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) => {
+        const own = path.join(tmp.path, "xdg-config", "vector")
+        const named = path.join(tmp.path, "config", "vector")
+        const project = path.join(tmp.path, "project")
+        const sessionID = SessionV2.ID.make("ses_agent")
+        const asked: readonly (readonly [action: string, resource: string])[] = [
+          ["bash", "git status"],
+          ["bash", "bun test"],
+          ["bash", "rm -rf build"],
+          ["edit", "README.md"],
+          ["webfetch", "https://example.com"],
+          ["read", "README.md"],
+          ["read", ".env"],
+        ]
+        // What the built-in agent of a session may do, by its mode, with the settings read from the three folders.
+        const effects = (mode: "manual" | "full") =>
+          withGlobalFolders(
+            own,
+            named,
+            Effect.gen(function* () {
+              const { db } = yield* Database.Service
+              const agents = yield* AgentV2.Service
+              const permission = yield* PermissionV2.Service
+              const context = host({ agent: agentHost(agents) })
+              yield* AgentPlugin.Plugin.effect(context)
+              yield* ConfigAgentPlugin.Plugin.effect(context)
+              yield* db
+                .insert(ProjectTable)
+                .values({ id: Project.ID.global, worktree: AbsolutePath.make(project), sandboxes: [] })
+                .onConflictDoNothing()
+                .run()
+                .pipe(Effect.orDie)
+              yield* db
+                .insert(SessionTable)
+                .values({
+                  id: sessionID,
+                  project_id: Project.ID.global,
+                  slug: "agent",
+                  directory: project,
+                  title: "agent",
+                  version: "test",
+                  agent: "build",
+                  metadata: { [PermissionMode.KEY]: { mode, by: "window" } },
+                })
+                .run()
+                .pipe(Effect.orDie)
+              return yield* Effect.forEach(asked, ([action, resource]) =>
+                permission
+                  .ask({ sessionID, action, resources: [resource] })
+                  .pipe(Effect.map((result) => `${action} ${resource}: ${result.effect}`)),
+              )
+            }).pipe(
+              Effect.scoped,
+              Effect.provide(
+                AppNodeBuilder.build(
+                  LayerNode.group([
+                    Config.node,
+                    FSUtil.node,
+                    Location.node,
+                    Database.node,
+                    AgentV2.node,
+                    PermissionV2.node,
+                  ]),
+                  replacements(project, named),
+                ),
+              ),
+            ),
+          )
+        return Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            for (const [directory, permission] of [
+              [own, { bash: { "*": "ask", "git status*": "allow", "rm *": "deny" }, edit: "ask", webfetch: "deny" }],
+              [named, { edit: "allow" }],
+              [project, { bash: "allow", webfetch: "allow", read: "allow" }],
+            ] as const) {
+              await fs.mkdir(directory, { recursive: true })
+              await fs.writeFile(path.join(directory, "vector.json"), JSON.stringify({ permission }))
+            }
+          })
+
+          // The user's own allow, ask and deny hold, and the named folder's word on edits comes after theirs. An
+          // untrusted repository's rules change nothing, and a file that holds secrets still asks.
+          const held = [
+            "bash git status: allow",
+            "bash bun test: ask",
+            "bash rm -rf build: deny",
+            "edit README.md: allow",
+            "webfetch https://example.com: deny",
+            "read README.md: allow",
+            "read .env: ask",
+          ]
+          expect(yield* effects("full")).toEqual(held)
+          // In Manual no allow of theirs lets an edit or a command run that nobody can be asked about.
+          expect(yield* effects("manual")).toEqual(
+            held.map((line) => line.replace(/^((?:bash|edit) .*): \w+$/, "$1: deny")),
+          )
+
+          // Trusted, a repository's rules count, but never against a deny of the user's.
+          const snapshot = yield* Effect.promise(() =>
+            WorkspaceTrust.snapshot(project, [path.join(project, "vector.json")]),
+          )
+          yield* Effect.promise(() => WorkspaceTrust.approve(path.join(path.dirname(named), "state"), snapshot))
+          expect(yield* effects("full")).toEqual([
+            "bash git status: allow",
+            "bash bun test: allow",
+            "bash rm -rf build: deny",
+            "edit README.md: allow",
+            "webfetch https://example.com: deny",
+            "read README.md: allow",
+            "read .env: allow",
+          ])
         })
       }),
     ),
