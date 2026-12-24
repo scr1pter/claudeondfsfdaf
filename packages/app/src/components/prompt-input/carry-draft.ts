@@ -33,6 +33,8 @@ export async function draftSession<T extends { id: string; directory: string }>(
     await Promise.all([from.ready.promise, to.ready.promise])
     from.context.items().forEach(to.context.add)
     to.set(from.current(), from.cursor())
+    // A command for the terminal stays one.
+    to.setShell(from.shell())
     movePastes(from.capture(), to.capture())
     return session
   }

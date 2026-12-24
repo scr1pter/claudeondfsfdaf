@@ -1216,6 +1216,63 @@ test("the first message makes one worktree, however often it is sent; after a fa
   expect(sent.created).toEqual([made])
 })
 
+for (const ready of [true, false])
+  test(`the first message in a new worktree ${ready ? "goes out as soon as the worktree is ready" : "says at once that the worktree could not be made"}`, async ({
+    page,
+  }) => {
+    const headers = { "access-control-allow-origin": "*" }
+    const made = `${HOME}/vector-worktrees/calm-river`
+    const report = {
+      directory: made,
+      payload: ready
+        ? { type: "worktree.ready", properties: { name: "calm-river", branch: "calm-river" } }
+        : { type: "worktree.failed", properties: { message: "The disk is full" } },
+    }
+    const engine = { reports: false }
+    const sent = await open(
+      page,
+      {},
+      {
+        before: async () => {
+          await page.route(/\/experimental\/worktree(?:\?|$)/, (route) =>
+            route.request().method() === "POST"
+              ? route.fulfill({ json: { name: "calm-river", directory: made }, headers })
+              : route.fallback(),
+          )
+          // What the engine tells every window, whatever screen is open.
+          await page.route(/\/global\/event(?:\?|$)/, (route) =>
+            route.fulfill({
+              headers: { ...headers, "content-type": "text/event-stream" },
+              body: `retry: 200\n\n${engine.reports ? `data: ${JSON.stringify(report)}\n\n` : ": ok\n\n"}`,
+            }),
+          )
+        },
+      },
+    )
+    await chip(page, "branch").click()
+    await page.getByRole("menu").getByRole("menuitemradio", { name: "New worktree…" }).click()
+    await editor(page).click()
+    await page.keyboard.type("Warn when a finding has no evidence")
+    await page.keyboard.press("Enter")
+    await expect(page).toHaveURL(/ses_new/)
+    expect(sent.created).toEqual([made])
+    // Its files are still being written: the message waits.
+    await page.waitForTimeout(1_000)
+    expect(sent.prompts).toEqual([])
+    engine.reports = true
+    if (ready) {
+      await expect.poll(() => sent.prompts.length).toBe(1)
+      expect(new URL(sent.prompts[0]!.url).searchParams.get("directory")).toBe(made)
+      expect(sent.prompts[0]!.body).toContain("Warn when a finding has no evidence")
+      return
+    }
+    await expect(page.getByText("The disk is full").first()).toBeVisible()
+    await expect(page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()).toHaveText(
+      "Warn when a finding has no evidence",
+    )
+    expect(sent.prompts).toEqual([])
+  })
+
 test("a draft moved to another repository during a failed start does not take the worktree that was made", async ({
   page,
 }) => {
@@ -1538,6 +1595,57 @@ for (const on of [true, false]) {
     await expect(model).toContainText("Codium Auto")
   })
 }
+
+for (const on of [true, false])
+  test(`${on ? "" : "in today's design, "}a terminal command typed but not sent is still one after a visit to another session and a restart`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1360, height: 860 })
+    const setup = base()
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await seedSignature(page, { on, storage: setup.storage })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    const ran: string[] = []
+    await page.route(/\/session\/[^/]+\/(?:shell|prompt_async)(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      const url = new URL(route.request().url())
+      const body = route.request().postData() ?? ""
+      ran.push(
+        `${url.pathname.split("/").at(-1)} ${["npm publish", "Say hello"].find((words) => body.includes(words))}`,
+      )
+      await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
+    })
+    // Within the window, as the browser's Back does.
+    const go = (path: string) =>
+      page.evaluate((to) => {
+        history.pushState({}, "", to)
+        dispatchEvent(new PopStateEvent("popstate"))
+      }, path)
+    const first = page.url()
+    await box.click()
+    await page.keyboard.type("!npm publish")
+    await expect(box).toHaveText("npm publish")
+    await go(first.replace("ses_warn", "ses_installer"))
+    await expect(page).toHaveURL(/ses_installer/)
+    await expect(page.locator("main").getByText("Shorten Windows installer progress copy").first()).toBeVisible()
+    // The other session's box is a message box.
+    await expect(box).toHaveText("")
+    await box.click()
+    await page.keyboard.type("Say hello")
+    await expect(box).toHaveText("Say hello")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => ran).toEqual(["prompt_async Say hello"])
+    await go(first)
+    await expect(page).toHaveURL(first)
+    await expect(box).toHaveText("npm publish")
+    await page.reload()
+    await expect(box).toHaveText("npm publish")
+    await box.click()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => ran).toEqual(["prompt_async Say hello", "shell npm publish"])
+  })
 
 test("a message waiting for its models is sent once after switching session and back", async ({ page }) => {
   const held = Promise.withResolvers<void>()

@@ -849,8 +849,9 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
-/** Whether what is typed into this box now goes to the terminal. */
-export const terminalBox = (box: object) => !!shown.get(box)?.some((mode) => mode() === "shell")
+/** Whether what this box holds, or what is typed into it now, goes to the terminal. */
+export const terminalBox = (box: { shell: () => boolean }) =>
+  box.shell() || !!shown.get(box)?.some((mode) => mode() === "shell")
 // Boxes still shown after their first message went out, with what gives their session the words written there since.
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
@@ -1235,19 +1236,20 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       box.context.items().forEach(next.context.add)
     }
     // Saved with the session at once: Vector can be closed before its page is drawn, and the draft's own copy goes.
-    if (input.mode() !== "shell") copy()
+    if (input.mode() !== "shell" && !box.shell()) copy()
     return (terminal: boolean) => {
       started.delete(box)
       // The session's box would send a terminal command as a message.
-      if (terminal && box.dirty()) input.addToHistory(box.current(), "shell")
-      if (terminal) next.reset()
-      if (!terminal) {
+      const command = terminal || box.shell()
+      if (command && box.dirty()) input.addToHistory(box.current(), "shell")
+      if (command) next.reset()
+      if (!command) {
         copy()
         restorePastes(next, "", drafts.get(box))
       }
       drafts.delete(box)
       box.reset()
-      return !terminal
+      return !command
     }
   }
 
@@ -1811,8 +1813,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // This box has started its session: what is in it now, or written there later, belongs to that one.
     const follow = (terminal = false) => {
       if (!first) return
-      const pass = (shell: boolean) => {
+      const pass = (left: boolean) => {
         started.delete(target)
+        const shell = left || target.shell()
         const words = target.current()
         const there = submission.target()
         const command =
