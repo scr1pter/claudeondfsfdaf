@@ -1471,17 +1471,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return true
   }
 
-  let cloudAsked = false
+  const [cloudAsked, setCloudAsked] = createSignal(false)
   /** Runs `open` once zero data retention allows the cloud computer, if this is still the conversation it was asked in. */
   const whenCloudOpen = async (open: () => void) => {
-    if (cloudAsked) return
-    cloudAsked = true
+    if (cloudAsked()) return
+    setCloudAsked(true)
     const target = prompt.capture()
     const here = () => !computerDisposed && prompt.capture() === target
     const shut = await cloudShut(() => {
       if (here()) void whenCloudOpen(open)
     })
-    cloudAsked = false
+    setCloudAsked(false)
     if (!shut && here()) open()
   }
 
@@ -1546,12 +1546,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const cloudGone = () =>
     cloudPlace.shown() ? false : !!showToast({ title: language.t("vxs.composer.host.cloud.gone"), variant: "error" })
   // Send of a draft for the cloud computer. It never runs here, whatever is not known or not allowed.
-  const [cloudWaits, setCloudWaits] = createSignal(false)
+  const [cloudWaits, setCloudWaits] = createSignal<string>()
   const sendToCloud = () => {
     // The job is a task in words; as one, a terminal command would come out as a message.
     if (store.mode === "shell")
       return void showToast({ title: language.t("vxs.composer.host.cloud.shell"), variant: "error" })
-    if (!planRead()) return void setCloudWaits(true)
+    if (!planRead()) return void setCloudWaits(search.draftId)
     if (cloudGone()) return
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
@@ -1562,19 +1562,28 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
   createEffect(() => {
-    if (!cloudWaits() || (cloudPlace.chosen() && !planRead())) return
+    const draft = cloudWaits()
+    const left = draft !== search.draftId
+    if (!draft || (!left && cloudPlace.chosen() && !planRead())) return
     untrack(() => {
-      setCloudWaits(false)
+      setCloudWaits(undefined)
+      if (left)
+        return void showToast({
+          title: language.t("prompt.toast.promptSendFailed.title"),
+          description: "You went to another page before it was sent. It is still in its message box.",
+        })
       if (cloudPlace.chosen() && !send.blank()) sendToCloud()
     })
   })
   // The conversation such a draft made: its words stand in the box, and nothing goes out before Start in the form.
-  let cloudOpening = false
+  const [cloudOpening, setCloudOpening] = createSignal(false)
   createEffect(() => {
     const sessionID = props.controls.session.id
-    if (!sessionID || !cloudSession(sessionID) || !planRead() || !prompt.ready() || cloudOpening) return
+    if (!sessionID || !cloudSession(sessionID) || !planRead() || !prompt.ready()) return
+    // Another conversation's check, or a /cloud, is still running in this composer: this one comes after it.
+    if (cloudOpening() || cloudAsked()) return
     untrack(async () => {
-      cloudOpening = true
+      setCloudOpening(true)
       const target = prompt.capture()
       const words = { sent: target.current() }
       if (!cloudGone())
@@ -1585,9 +1594,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           },
           (cut) => cloudTook(target, words.sent, cut),
         )
-      cloudOpening = false
       // Left meanwhile, the form is still to open when the conversation is.
       if (!computerDisposed && prompt.capture() === target) setCloudSession(sessionID, false)
+      setCloudOpening(false)
     })
   })
 
@@ -2282,7 +2291,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const waitingFirst = () => !!waiting()
   const sending = () =>
     waitingFirst() ||
-    cloudWaits() ||
+    !!cloudWaits() ||
     cloudSession(props.controls.session.id) ||
     (!!props.keptSettings && !props.needs) ||
     submission.sending?.() === true

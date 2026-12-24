@@ -1191,7 +1191,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // The session's box would send a terminal command as a message.
       if (terminal) input.addToHistory(box.current(), "shell")
       if (!terminal) {
-        next.set(box.current(), box.cursor())
+        next.set(box.current(), promptWords(box.current()).length)
         box.context.items().forEach(next.context.add)
         restorePastes(next, "", drafts.get(box))
       }
