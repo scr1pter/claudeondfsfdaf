@@ -105,7 +105,7 @@ const NAMES: Record<string, string> = {
   "plans-catalog": "Vector Codium plans",
   "provider-policy": "Sign-in options",
   "vector-account": "Vector account",
-  teams: "Teams",
+  teams: "Organization",
   "usage-checkin": "Usage counts",
   "crash-reports": "Crash reports",
   telemetry: "Your OpenTelemetry tracing",
@@ -154,7 +154,7 @@ const KEPT_OFF: Record<string, string> = {
   everywhere:
     "Jobs for this computer come from vectordev.ai and report back to it, so this computer takes none while Vector Local is on.",
   "external-agents":
-    "Claude Code, Codex and Cursor make their own connections, usually to their makers' cloud models, and Vector Local does not see them. Vector does not start them while Vector Local is on.",
+    "External agents make their own connections, usually to their makers' cloud models, and Vector Local does not see them. Vector does not start them while Vector Local is on.",
   "help-assistant":
     "The help assistant sends your question to vectordev.ai, so it is off while Vector Local is on. The Vector docs answer most questions without it.",
 }

@@ -876,16 +876,17 @@ test("the Panels menu still counts the changed files once the panel is closed ag
   const changes = page.locator('[data-vxs-tool="changes"]')
   await changes.click()
   await expect(panel.locator('[data-vxs-part="panel-strip"] [data-slot="count"]')).toHaveText(/^\d+$/)
-  const count = await panel.locator('[data-vxs-part="panel-strip"] [data-slot="count"]').innerText()
   await panel.getByRole("button", { name: "Close panel" }).click()
   await expect(panel).toHaveAttribute("aria-hidden", "true")
   await page.locator('[data-vxs-tool="panels"]').click()
+  // The header's number, whatever the panel lists.
   await expect(
     page
       .locator("[data-vxs-panels-menu]")
       .getByRole("menuitemradio", { name: "Changes" })
       .locator('[data-slot="count"]'),
-  ).toHaveText(count)
+  ).toHaveText("4")
+  await expect(changes).toContainText("4")
 })
 
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {

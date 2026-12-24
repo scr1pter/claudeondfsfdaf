@@ -93,3 +93,14 @@ test("a pane that fails leaves the chat", async ({ page }) => {
   await again(page).click()
   await expect(door(page, "pane:plan")).toBeVisible()
 })
+
+test("the Browser pane failing leaves the panel its tabs and its way out", async ({ page }) => {
+  await open(page, { panes: ["preview"], broken: { "pane:preview": "update" } })
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitemradio", { name: /^More/ }).click()
+  await expect(door(page, "pane:preview")).toBeVisible()
+  await breakNow(page)
+  await expect(page.getByText("This pane could not be shown.")).toBeVisible()
+  await page.getByRole("button", { name: "Close panel" }).click()
+  await expect(page.locator("#review-panel")).toHaveAttribute("inert", "")
+})

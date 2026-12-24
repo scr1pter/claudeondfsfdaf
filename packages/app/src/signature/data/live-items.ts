@@ -17,6 +17,7 @@ import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/sessio
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
+import { placeHref } from "../registry/places"
 import { orderLive, summarizeLive, type LiveSource, type LiveState } from "./live-order"
 import { signatureSample } from "./sample"
 
@@ -150,6 +151,12 @@ export function useLiveItems() {
       state: item.state,
       kind: item.kind,
       session: item.session,
+      href:
+        item.kind === "scope"
+          ? placeHref("vectorscope")
+          : item.kind === "cloud" || !item.session
+            ? placeHref("agent-dashboard")
+            : sessionHref(ServerConnection.key(serverSDK().server), item.session),
       created: Date.now() - item.age * 60_000,
       updated: Date.now() - item.ago * 60_000,
     }),

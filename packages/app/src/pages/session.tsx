@@ -149,6 +149,7 @@ import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "
 import { extractPromptFromParts, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { createSessionOwnership } from "./session/session-ownership"
 import { createSessionLineage } from "./session/session-lineage"
@@ -2357,6 +2358,8 @@ export default function Page() {
     mutationFn: async (input: { sessionID: string; messageID: string; from: () => Origin }) => {
       const from = input.from()
       const { client, target, box, files } = from
+      // So would one that waits to go out.
+      stopWaits(input.sessionID)
       // A copy: the store writes the next mark into the same object.
       const last = structuredClone(unwrap(target.session.get(input.sessionID)?.revert))
       await runPromptRollbackMutation({
@@ -2383,6 +2386,7 @@ export default function Page() {
       const from = input.from()
       const { client, target, box, files } = from
       const { sessionID, next } = input
+      stopWaits(sessionID)
       const last = structuredClone(unwrap(target.session.get(sessionID)?.revert))
 
       await runPromptRollbackMutation({
@@ -2592,7 +2596,7 @@ export default function Page() {
             ref={(el) => {
               inputRef = el
             }}
-            chat={timeline.arriving}
+            chat={timeline.chat}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
             onNewSessionWorktreeMade={(directory, from) => {
@@ -2834,7 +2838,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
-            chat={timeline.arriving}
+            chat={timeline.chat}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

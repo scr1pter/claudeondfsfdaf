@@ -23,6 +23,7 @@ async function open(
     mode?: Mode
     inset?: boolean
     route?: "session" | "new-session" | "home"
+    path?: string
     before?: () => Promise<unknown>
   } = {},
 ) {
@@ -37,7 +38,7 @@ async function open(
       ...(input.inset ? { [FRAME_KEY]: "inset" } : {}),
     },
   })
-  await page.goto(setup.paths[input.route ?? "session"])
+  await page.goto(input.path ?? setup.paths[input.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
@@ -212,6 +213,35 @@ test("a bar above the stage is painted, flush and inset", async ({ page }) => {
   await page.evaluate(() => document.documentElement.setAttribute("data-vxs-window", "inset"))
   const inset = await seen(page, [middle])
   expectColour(inset.points[0], flush.points[0])
+})
+
+test("over Settings, a bar that comes late starts at the navigation's edge, also after the window got narrow", async ({
+  page,
+}) => {
+  await open(page, {
+    path: "/place/settings",
+    before: () =>
+      page.route(/\/config\/prompt-trust(?:\?|$)/, async (route) => {
+        await new Promise((done) => setTimeout(done, 2_000))
+        await route.fulfill({
+          status: 200,
+          headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+          contentType: "application/json",
+          body: JSON.stringify({ held: ["/Users/you/.vector/AGENTS.md"], files: [] }),
+        })
+      }),
+  })
+  const bar = page.locator('[data-component="prompt-trust-banner"]')
+  const place = async () => {
+    const box = (await bar.boundingBox())!
+    return [box.x, box.x + box.width]
+  }
+  await expect(bar).toBeVisible()
+  await expect.poll(place).toEqual([383, 1360])
+  await page.setViewportSize({ width: 700, height: 860 })
+  await expect.poll(place).toEqual([52, 700])
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await expect.poll(place).toEqual([383, 1360])
 })
 
 test.describe("where translucency would hurt, the sidebar is solid under a material too", () => {

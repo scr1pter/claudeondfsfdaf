@@ -7,6 +7,7 @@ import { useGlobal } from "@/context/global"
 import { usePrompt } from "@/context/prompt"
 import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 
 export type PlanSession = { id: string; directory: string }
@@ -45,6 +46,7 @@ export function planWaits(metadata: Record<string, unknown> | undefined, working
 /** `finished`: read a finished plan's older messages too. The pane does; every visit to its session need not. */
 export function usePlan(session: Accessor<PlanSession | undefined>, options: { finished: boolean }): UsePlan {
   const sync = useSync()
+  const serverSync = useServerSync()
   const global = useGlobal()
   const server = useServerSDK()
   const prompt = usePrompt()
@@ -122,7 +124,9 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
     loading: createMemo(() => {
       const id = session()?.id
       if (!id) return false
-      if (!messages()) return true
+      // A message another window or a helper writes can be here before the conversation was read. The plan is not in it,
+      // which says nothing about the plan yet.
+      if (!messages() || !serverSync().session.whole(id)) return true
       return !!missing() && !failed() && sync().session.history.more(id)
     }),
     failed,
