@@ -241,9 +241,10 @@ export function createFollowupDrain(input: {
     const gate = { ...env.gate(head), sending: false }
     if (manual !== undefined) {
       if (gate.child) return "held"
-      // Send now and Retry are the user resuming the queue: the pause, the failure and the last run's ending go.
-      // Unless it was stopped meanwhile: that pause stays.
-      await update(session, (current) => (stop.aborted ? KEEP : (retry(current, gate.lastRun.id) ?? KEEP)))
+      // Send now and Retry are the user resuming the queue: the pause, the failure and the last run's ending go. How a
+      // run that still works will end, nobody has seen yet. Unless it was stopped meanwhile: that pause stays.
+      const seen = gate.busy ? undefined : gate.lastRun.id
+      await update(session, (current) => (stop.aborted ? KEEP : (retry(current, seen) ?? KEEP)))
       return stop.aborted ? "held" : deliver(head, stop)
     }
     const next = nextToSend(queue, gate)

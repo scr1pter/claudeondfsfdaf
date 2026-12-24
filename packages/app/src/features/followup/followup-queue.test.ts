@@ -594,6 +594,35 @@ describe("follow-up drainer", () => {
     drain.dispose()
   })
 
+  test("Send now accepts no ending of the run it joins: a spend stop still holds what waits behind it", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const run = { working: true }
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        gate: () => ({
+          busy: run.working,
+          blocked: false,
+          child: false,
+          lastRun: { id: "msg_run", ended: run.working ? "ok" : "budget" },
+        }),
+        send: (entry, id) => fake.sendQueued(entry, id),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    await add(store, queue.queuedItem(draft("second"), "item_2"))
+    expect(await drain.send(SESSION, "item_1")).toBe(true)
+    run.working = false
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(fake.prompts).toHaveLength(1)
+    expect((await store.read(SERVER, SESSION))?.paused?.reason).toBe("budget")
+    // Once that ending is seen, Send now accepts it.
+    expect(await drain.send(SESSION, "item_2")).toBe(true)
+    drain.dispose()
+  })
+
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()

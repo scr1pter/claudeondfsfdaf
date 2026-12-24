@@ -2314,7 +2314,8 @@ export default function Page() {
 
   const resumeFollowups = async (sessionID: string) => {
     const server = followupServer()
-    const run = lastRun()?.id
+    // How a run that still works will end, nobody has seen yet.
+    const run = busy(sessionID) ? undefined : lastRun()?.id
     if (await settle(sessionID)) await followups.resume(server, sessionID, run)
   }
 
