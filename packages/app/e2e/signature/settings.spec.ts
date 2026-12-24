@@ -3,7 +3,7 @@
 // Needs a development server: the account rows come from sample data, and rows without a page file show only there.
 // Run: bunx playwright test e2e/signature/settings.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, { settingsSample, type SettingsBoard } from "../tools/signature-scenarios/settings"
 import { seedSignature } from "./flag"
 
@@ -11,10 +11,20 @@ const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
 async function open(
   page: Page,
-  input: { on?: boolean; settings?: string; board?: SettingsBoard; width?: number; sidebar?: number } = {},
+  input: {
+    on?: boolean
+    settings?: string
+    board?: SettingsBoard
+    width?: number
+    sidebar?: number
+    events?: () => unknown[]
+  } = {},
 ) {
   const board = input.board ?? "general"
-  const setup = scenario({ settings: input.settings ?? "general", board })
+  const inner = scenario({ settings: input.settings ?? "general", board })
+  const setup = input.events
+    ? { ...inner, mock: { ...inner.mock, events: () => [...(inner.mock.events?.() ?? []), ...input.events!()] } }
+    : inner
   await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
@@ -107,6 +117,42 @@ test("Escape clears a search first, then closes; Close goes back past every Sett
   await root(page).getByRole("button", { name: "Close settings" }).click()
   await expect(root(page)).toHaveCount(0)
   await expect(page).toHaveURL(session)
+})
+
+test("Close leads back past every Settings page when a session's tab went meanwhile, and Back opens none of them", async ({
+  page,
+}) => {
+  const events: unknown[] = []
+  await open(page, { events: () => events.splice(0) })
+  await page.keyboard.press("Escape")
+  await expect(root(page)).toHaveCount(0)
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  const gone = new URL(page.url()).pathname.split("/").at(-1)!
+  await sidebar.getByText("Shorten Windows installer progress copy").click()
+  await expect(page).not.toHaveURL(new RegExp(gone))
+  const session = page.url()
+
+  await page.keyboard.press("F9")
+  for (const [name, path] of [
+    ["Notifications", "notifications"],
+    ["Appearance", "appearance"],
+    ["Keyboard shortcuts", "shortcuts"],
+  ] as const) {
+    await row(page, name).click()
+    await expect(page).toHaveURL(new RegExp(`${path}$`))
+  }
+  events.push({
+    directory: projects[0]!.directory,
+    payload: { type: "session.deleted", properties: { info: { id: gone, directory: projects[0]!.directory } } },
+  })
+  await expect(sidebar.getByText("Warn on review model evidence")).toHaveCount(0)
+
+  await root(page).getByRole("button", { name: "Close settings" }).click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(page).toHaveURL(session)
+  await sidebar.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(page).not.toHaveURL(session)
+  await expect(page).not.toHaveURL(/\/place\/settings/)
 })
 
 test("narrow stages: Default models has the icon rail, other pages below 744 px", async ({ page }) => {

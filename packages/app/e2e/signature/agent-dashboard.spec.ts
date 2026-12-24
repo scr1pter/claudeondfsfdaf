@@ -536,6 +536,17 @@ test.describe("opening and closing", () => {
     await expect(page).toHaveURL(/\/session\/ses_warn/)
   })
 
+  test("Escape empties the search first, then closes the dashboard", async ({ page }) => {
+    await open(page)
+    const search = dashboard(page).getByRole("searchbox", { name: "Search agents" })
+    await search.fill("installer")
+    await page.keyboard.press("Escape")
+    await expect(search).toHaveValue("")
+    await expect(dashboard(page)).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page).toHaveURL(/\/session\/ses_warn/)
+  })
+
   test("opened by its address or after a reload it lists the agents of every task, and they can be acted on", async ({
     page,
   }) => {
