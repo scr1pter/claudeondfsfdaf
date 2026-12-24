@@ -39,6 +39,7 @@ test("the Stop shortcut's setting in today's dialog opens only while it still be
   const seen: string[] = []
   const dialog = {
     active: undefined,
+    hold: () => {},
     close: () => {},
     show: async () => void seen.push("today"),
     push: async () => {},
