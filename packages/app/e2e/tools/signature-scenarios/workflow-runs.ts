@@ -397,7 +397,8 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         resume: (id: string) => act("resume", id, { status: "running", currentStep: "Running again" }),
         merge: async (id: string, _force?: boolean, expected?: unknown) => {
           await note("run.merge.expected", expected)
-          return act("merge", id, { status: "merged", currentStep: "Merged" })
+          const summary = "Merged 2 changed files into the repository. Not merged and too large to copy: data/big.db."
+          return act("merge", id, { status: "merged", currentStep: "Merged", summary })
         },
         mergeSelection: (id: string, selection: unknown) =>
           act("mergeSelection", id, { status: "merged", currentStep: "Merged" }, { id, selection }),

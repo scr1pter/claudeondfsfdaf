@@ -49,6 +49,10 @@ export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: (
       <Show when={reason()}>
         <p data-part="reason">{reason()}</p>
       </Show>
+      {/* Names the files that a merge could not take along, and where they are; the message at the time is gone soon. */}
+      <Show when={props.run.status === "merged" && props.run.summary}>
+        <p data-part="outcome">{props.run.summary}</p>
+      </Show>
       <p data-part="objective">{props.run.objective}</p>
       <div
         role="progressbar"
