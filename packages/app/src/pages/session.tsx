@@ -41,6 +41,7 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useSignature } from "@/signature/flag"
 import { handFocus } from "@/signature/frame/hand-focus"
 import { setPanelFacts } from "@/signature/session/panel-slots"
@@ -1533,6 +1534,12 @@ export default function Page() {
     )
   }
 
+  // Changes that are read now take the button's place, and the keyboard goes on in them.
+  const retryChanges = () =>
+    void vcsQuery.refetch().then((read) => {
+      if (read.data && !read.data.problem) setTree("asked", {})
+    })
+
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
     if ((store.changes === "git" || store.changes === "branch") && !reviewReady()) {
@@ -1544,7 +1551,19 @@ export default function Page() {
     }
     // A folder that Vector did not read says so before anything about a plan.
     const problem = reviewProblem()
-    if (problem) return <SessionReviewEmptyChangesV2 problem={problem} />
+    if (problem)
+      return (
+        <SessionReviewEmptyChangesV2
+          problem={problem}
+          action={
+            <Show when={signature()}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+                {language.t("vxs.review.tryAgain")}
+              </VxsButton>
+            </Show>
+          }
+        />
+      )
     return (
       <PlanChanges sessionID={params.id}>
         <SessionReviewEmptyChangesV2 />
@@ -1617,6 +1636,9 @@ export default function Page() {
     onModeChange: (mode: ChangeMode) => setStore("changes", mode),
     get empty() {
       return reviewEmptyV2()
+    },
+    get unread() {
+      return !!reviewProblem()
     },
     get footer() {
       return reviewFooterV2()

@@ -28,6 +28,8 @@ export type ReviewPanelV2Props = {
   onModeChange?: (mode: SessionReviewChangeMode) => void
   empty?: JSX.Element
   footer?: JSX.Element
+  /** The changes could not be read; `empty` says why. */
+  unread?: boolean
   diffs: () => ReviewDiff[]
   diffsReady: () => boolean
   activeFile?: string
@@ -145,6 +147,7 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
       list={
         <SessionReviewListV2
           signature={signature()}
+          unread={signature() && props.unread}
           diffs={diffs()}
           files={filteredFiles()}
           mode={props.mode}
