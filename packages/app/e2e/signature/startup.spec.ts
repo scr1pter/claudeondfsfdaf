@@ -68,16 +68,20 @@ test("a server that does not answer is named, and the app opens once it does", a
 })
 
 test("the desktop's own engine goes by the name of the computer", async ({ page }) => {
-  // The desktop gives its engine ten seconds.
-  await open(page, "", { engine: "down" })
-  await expect(page.getByRole("alert")).toHaveText("Could not reach This Mac", { timeout: 20_000 })
+  // The desktop gives its engine ten seconds, from the first time it asks: how long the page took to load is not in it.
+  const asked = page.waitForRequest(/127\.0\.0\.1:4096\/global\/health/)
+  await open(page, "", { engine: "down", clock: true })
+  await asked
+  await expect(screen(page, "unreachable")).toHaveCount(0)
+  await page.clock.fastForward(10_000)
+  await expect(page.getByRole("alert")).toHaveText("Could not reach This Mac")
   await expect(page.getByRole("group", { name: "Other servers" }).getByRole("button")).toHaveText(["build-box"])
 })
 
 test("another server is picked from the keyboard: it is tried first, and named only when it fails too", async ({
   page,
 }) => {
-  const servers = await open(page, "web=1", { engine: "down", other: "silent" })
+  const servers = await open(page, "web=1", { engine: "down", other: "silent", clock: true })
   await expect(screen(page, "unreachable")).toBeVisible()
   await page.keyboard.press("Tab")
   await expect(button(page, "Switch to build-box")).toBeFocused()
@@ -86,7 +90,8 @@ test("another server is picked from the keyboard: it is tried first, and named o
   await expect(screen(page, "unreachable")).toHaveCount(0)
 
   // It never answers, so after ten seconds it is the one that could not be reached.
-  await expect(page.getByRole("alert")).toHaveText("Could not reach build-box", { timeout: 20_000 })
+  await page.clock.fastForward(10_000)
+  await expect(page.getByRole("alert")).toHaveText("Could not reach build-box")
   // The page is back, and so is the keyboard's place in it.
   await expect(button(page, "Switch to Office server")).toBeFocused()
 
@@ -424,12 +429,14 @@ test("in a small window the error page scrolls and nothing sticks out", async ({
   expect(await screen(page, "crash").evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
 })
 
-test("a session that fails shows the error page in its own panel; the sidebar stays", async ({ page }) => {
+/** The app itself, at a session whose own record the engine cannot read. Its messages and the list are fine. */
+async function openDamaged(page: Page, id?: string) {
   const setup = scenario()
+  const damaged = id ?? setup.sessionID
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await page.route(new RegExp(`/session/${setup.sessionID}(?:\\?|$)`), (route) =>
+  await page.route(new RegExp(`/session/${damaged}(?:\\?|$)`), (route) =>
     route.request().resourceType() === "document"
       ? route.fallback()
       : route.fulfill({
@@ -440,8 +447,17 @@ test("a session that fails shows the error page in its own panel; the sidebar st
         }),
   )
   await seedSignature(page, { storage: setup.storage })
-  await page.goto(setup.paths.session)
-  await expect(screen(page, "crash")).toBeVisible({ timeout: 30_000 })
+  const failed = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === `/session/${damaged}` && response.status() === 500,
+  )
+  await page.goto(setup.paths.session.replace(setup.sessionID, damaged))
+  await failed
+}
+
+test("a session that fails shows the error page in its own panel; the sidebar stays", async ({ page }) => {
+  // One the list does not have: nothing else tells what it is.
+  await openDamaged(page, "ses_lost")
+  await expect(screen(page, "crash")).toBeVisible()
   await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveValue(/The session file is damaged\./)
   await expect(page.locator("[data-vxs-sidebar]")).toBeVisible()
   const sidebar = (await page.locator("[data-vxs-sidebar]").boundingBox())!
@@ -450,6 +466,15 @@ test("a session that fails shows the error page in its own panel; the sidebar st
   expect(panel.x + panel.width).toBeLessThanOrEqual(1360)
   // The web build offers what it has: no logs and no updater.
   await expect(screen(page, "crash").locator('[data-part="actions"]').getByRole("button")).toHaveText(["Restart"])
+})
+
+test("a session the list has opens whole although its own read fails", async ({ page }) => {
+  await openDamaged(page)
+  // Its name comes from the list, its messages from their own read: nothing is missing, so there is no error to show.
+  await expect(page.locator("[data-vxs-header]")).toContainText("Warn on review model evidence")
+  await expect(page.getByText("Findings now carry an evidence state")).toBeVisible()
+  await expect(page.locator('[data-component="prompt-input"]')).toBeEditable()
+  await expect(anyScreen(page)).toHaveCount(0)
 })
 
 /** The fixture at a session the engine cannot give: the error page in the panel, on the desktop. */
