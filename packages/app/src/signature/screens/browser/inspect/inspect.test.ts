@@ -191,6 +191,17 @@ describe("the drawer's rows", () => {
     expect(again.rows()).toEqual(lines.rows())
   })
 
+  test("a sign that turns while npm starts is gone once the line is drawn over", () => {
+    // npm goes back to the first column and wipes the line, with no return.
+    const wipe = "\u001b[1G\u001b[0K"
+    const output = `\r\n> dev\r\n⠙${wipe}⠹${wipe}ready\r\n${wipe}⠸${wipe}\r\nGET / 200\r\n`
+    const shown = (lines: ReturnType<typeof read>) => lines.rows().map((row) => row.message)
+    expect(shown(read(output))).toEqual(["> dev", "ready", "GET / 200"])
+    const pieces = createServerLines("web")
+    Array.from(output, (char) => pieces.add(char))
+    expect(pieces.rows()).toEqual(read(output).rows())
+  })
+
   test("a secret that goes on over lines is masked on each of them, and what comes after is not", () => {
     const shown = (output: string) =>
       read(output)

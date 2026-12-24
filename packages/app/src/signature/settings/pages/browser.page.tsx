@@ -5,8 +5,6 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createMemo, createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
-import { nothingRunning } from "@/components/settings-v2/subagent-switches"
-import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
@@ -41,8 +39,8 @@ import {
   type Site,
   type SiteAccess,
 } from "./browser-model"
+import { useAskedSave, useBrowserCheck } from "./browser-check"
 import { LocalServers } from "./browser-servers"
-import { useStopWorkQuestion } from "./stop-work"
 
 function BrowserPage() {
   const ctx = useFrameContext()
@@ -58,22 +56,6 @@ function BrowserPage() {
       </Suspense>
     </SettingsPage>
   )
-}
-
-/** Saving reloads the engine, which stops what is running, so ask first as the Agents and Playbooks pages do. */
-function useAskedSave() {
-  const language = useLanguage()
-  const work = useRunningWork({ settled: true })
-  const question = useStopWorkQuestion()
-  return {
-    confirm: (title: string, apply: () => void) => {
-      void work.currentWork().then((current) => {
-        if (nothingRunning(current)) return apply()
-        question.ask({ title, work: current, confirm: language.t("vxs.settings.playbooks.confirm"), onConfirm: apply })
-      })
-    },
-    dialog: question.dialog,
-  }
 }
 
 function Access() {
@@ -366,52 +348,17 @@ function Links() {
   )
 }
 
-/** The engine adds the instruction to check pages only while this is on (session/prompt.ts). */
 function Checks() {
   const ctx = useFrameContext()
   const platform = usePlatform()
-  const language = useLanguage()
-  const serverSync = useServerSync()
-  const asked = useAskedSave()
-  const config = () => serverSync().globalConfig()
-  const on = () => !!config()?.experimental?.browser_check
-  const usable = () => {
-    const permission = config()?.permission
-    return (
-      !!config() &&
-      !config()?.locked?.includes("experimental") &&
-      browserOn(typeof permission === "object" && permission ? (permission as BrowserRules) : {})
-    )
-  }
+  const check = useBrowserCheck()
   return (
     <Show when={platform.browserProfile || desktopBrowser()}>
       <SettingsSection title="vxs.settings.browser.checks" description={ctx.t("vxs.settings.browser.checks.text")}>
         <SettingsRow title={ctx.t("vxs.settings.browser.check")} description={ctx.t("vxs.settings.browser.check.text")}>
-          {(row) => (
-            <SettingsSwitch
-              {...row}
-              checked={on()}
-              disabled={!usable()}
-              onChange={(value) =>
-                asked.confirm(
-                  ctx.t("vxs.settings.browser.checks"),
-                  () =>
-                    void serverSync()
-                      .updateConfig({ experimental: { browser_check: value } })
-                      .then(() => announce(ctx.t("vxs.settings.browser.saved")))
-                      .catch((error: unknown) =>
-                        showVxsToast({
-                          title: ctx.t("vxs.settings.browser.failed"),
-                          description: formatServerError(error, language.t),
-                          dismissLabel: language.t("common.dismiss"),
-                        }),
-                      ),
-                )
-              }
-            />
-          )}
+          {(row) => <SettingsSwitch {...row} checked={check.on()} disabled={!check.usable()} onChange={check.set} />}
         </SettingsRow>
-        {asked.dialog()}
+        {check.dialog()}
       </SettingsSection>
     </Show>
   )
