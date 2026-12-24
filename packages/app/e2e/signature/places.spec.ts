@@ -1,7 +1,7 @@
 // One rule for every place (places/escape.ts): Escape closes it as its Close button does, when nothing in it took the
 // key first, and the focus goes back to where it was.
 // Run: bunx playwright test e2e/signature/places.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import artifacts from "../tools/signature-scenarios/artifacts"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
@@ -11,6 +11,7 @@ const place = (page: Page, id: string) => page.locator(`[data-vxs-place="${id}"]
 const verb = (page: Page, name: string) =>
   page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: new RegExp(`^${name}`) })
 const close = (page: Page, name: string) => page.getByRole("button", { name: `Close ${name}` })
+const leaveSettings = (page: Page) => place(page, "settings").getByRole("button", { name: "Back to Vector" })
 const composer = (page: Page) => page.locator('[data-component="prompt-input"]')
 const row = (page: Page) => list(page).getByRole("button", { name: /Warn on review/ })
 
@@ -195,7 +196,7 @@ test("in Settings a search is emptied first, and a longer text is kept wherever 
   await expect(door).toBeFocused()
 })
 
-/** A session's chat that does not come before the test says so, so the way to that session is slow. */
+/** A session's chat that does not come before the test says so. */
 async function hold(page: Page, session: string) {
   const chat = Promise.withResolvers<void>()
   await page.route(new RegExp(`:4096/session/${session}/message`), async (route) => {
@@ -212,6 +213,35 @@ async function slow(page: Page) {
   await expect(verb(page, "Vectorscope")).toBeVisible({ timeout: 30_000 })
   return { from, arrive }
 }
+/**
+ * Presses `control`, and Escape or another button of the sidebar as soon as that is there. A session waits 150 ms at
+ * most for its chat, so presses from outside the page could come after the way back. Says whether the place still stood
+ * at the second press: if not, nothing was tested.
+ */
+const quickly = (control: Locator, id: string, next: { key: string } | { door: string }) =>
+  control.evaluate(
+    async (element, input) => {
+      const stands = () => !!document.querySelector(`[data-vxs-place="${input.id}"]`)
+      ;(element as HTMLElement).click()
+      await Promise.resolve()
+      if ("key" in input.next) {
+        const still = stands()
+        const at = document.activeElement ?? document.body
+        at.dispatchEvent(new KeyboardEvent("keydown", { key: input.next.key, bubbles: true, cancelable: true }))
+        return still
+      }
+      const name = input.next.door
+      const door = () =>
+        [...document.querySelectorAll<HTMLElement>("[data-vxs-sidebar] button")].find(
+          (button) => button.getAttribute("aria-label") === name || button.textContent?.trim() === name,
+        )
+      while (!door() && stands()) await new Promise(requestAnimationFrame)
+      const still = stands()
+      door()?.click()
+      return still
+    },
+    { id, next },
+  )
 
 for (const [id, name] of [
   ["vectorscope", "Vectorscope"],
@@ -219,29 +249,30 @@ for (const [id, name] of [
 ] as const)
   test(`${name}: Back, and then Escape before the session is there, goes no page further`, async ({ page }) => {
     const { from, arrive } = await slow(page)
-    const door = page.locator("[data-vxs-sidebar]").getByRole("button", { name: new RegExp(`^${name}`) })
-    await door.click()
+    const sidebar = page.locator("[data-vxs-sidebar]")
+    await sidebar.getByRole("button", { name: new RegExp(`^${name}`) }).click()
     await expect(place(page, id)).toBeVisible()
-    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
-    await expect(place(page, id)).toBeVisible()
-    await page.keyboard.press("Escape")
-    await page.waitForTimeout(700)
-    // Still on its way, or nothing was tested here.
-    await expect(place(page, id)).toHaveCount(1)
-    arrive()
+    const back = id === "settings" ? leaveSettings(page) : sidebar.getByRole("button", { name: "Back", exact: true })
+    expect(await quickly(back, id, { key: "Escape" })).toBe(true)
+    // There while its chat is still on its way, and longer than a step back is waited for it goes nowhere else.
     await expect(place(page, id)).toHaveCount(0)
+    await page.waitForTimeout(700)
+    expect(page.url()).toBe(from)
+    arrive()
+    await expect(composer(page)).toBeVisible()
     expect(page.url()).toBe(from)
   })
 
 test("another session that was clicked opens, also when Escape is pressed before it is there", async ({ page }) => {
   await open(page, { review: true })
   const arrive = await hold(page, "ses_installer")
-  await page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first().click()
-  await page.keyboard.press("Escape")
-  await page.waitForTimeout(700)
-  await expect(place(page, "vectorscope")).toHaveCount(1)
-  arrive()
+  const session = page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first()
+  expect(await quickly(session, "vectorscope", { key: "Escape" })).toBe(true)
   await expect(place(page, "vectorscope")).toHaveCount(0)
+  await page.waitForTimeout(700)
+  await expect(page).toHaveURL(/ses_installer$/)
+  arrive()
+  await expect(composer(page)).toBeVisible()
   await expect(page).toHaveURL(/ses_installer$/)
 })
 
@@ -254,15 +285,13 @@ test("Settings opened again while the way back is slow: it stays, and closes to 
   await door.click()
   await settings.getByRole("button", { name: "Notifications", exact: true }).click()
   await expect(page).toHaveURL(/notifications$/)
-  await settings.getByRole("button", { name: "Close settings" }).click()
-  await door.click()
-  await page.waitForTimeout(1_000)
-  // The router lands on the last address asked for once the session it left has answered.
-  arrive()
-  await expect(settings.getByRole("button", { name: "Close settings" })).toBeVisible()
-  await page.waitForTimeout(700)
+  expect(await quickly(leaveSettings(page), "settings", { door: "Settings" })).toBe(true)
   await expect(page).toHaveURL(/\/place\/settings$/)
-  await settings.getByRole("button", { name: "Close settings" }).click()
+  await expect(leaveSettings(page)).toBeVisible()
+  await page.waitForTimeout(700)
+  arrive()
+  await expect(page).toHaveURL(/\/place\/settings$/)
+  await leaveSettings(page).click()
   await expect(settings).toHaveCount(0)
   expect(page.url()).toBe(from)
 })
