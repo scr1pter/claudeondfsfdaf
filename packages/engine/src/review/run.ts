@@ -1111,6 +1111,25 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
           steps: 0,
         } satisfies Asked<T>
       }
+      // The wait above, or for a free slot before it, can outlast the review. A session opened now would never see the
+      // diff, and its finalizer would still be paid for.
+      if (input.stopSignal?.aborted || previewTimedOut || Date.now() >= deadline) {
+        observe({
+          type: "attempt",
+          ...observedPass,
+          phase: "turn",
+          admitted: false,
+          stop: "timeout",
+          estimateUsd: 0,
+        })
+        return {
+          ...identity,
+          status: "stopped",
+          stop: "timeout",
+          detail: "timeout",
+          steps: 0,
+        } satisfies Asked<T>
+      }
       // A helper session: it stays out of session lists, and the review reports what it spent.
       const session = yield* sessions.create({
         ...passSession(spec),

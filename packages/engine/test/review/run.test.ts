@@ -6738,6 +6738,76 @@ describe("VS-28 single-class lens sessions (SF-25)", () => {
       }),
     TIMEOUT,
   )
+
+  // One step a pass, so the concurrency lens ends without a finalizer once its reply is billed. It is held before that,
+  // and the lenses that take the places of review and security wait for its share, until the review is over.
+  for (const over of ["the deadline", "Stop"] as const)
+    it.instance(
+      `opens no session for a pass whose wait for budget outlasts ${over}`,
+      () =>
+        Effect.gen(function* () {
+          const { llm, directory } = yield* useServer(PRICE)
+          // The first review loads the instance, so the short deadline below is not spent on that.
+          yield* llm.pushMatch(REVIEW, reply().tool("StructuredOutput", report()))
+          expect((yield* Review.run(input(directory))).specialists[0]).toMatchObject({ name: "review", status: "ok" })
+          yield* llm.reset
+          const passes = yield* followPasses({ held: "concurrency" })
+          const billed = Promise.withResolvers<void>()
+          yield* llm.respond((hit) =>
+            passes.sessions.get(hit.session ?? "") === "concurrency"
+              ? reply()
+                  .tool("read", { filePath: path.join(directory, "src/list.ts") })
+                  .usage({ input: 50_000, output: 100 })
+              : reply().tool("StructuredOutput", report()).usage({ input: 0, output: 0 }).wait(billed.promise),
+          )
+          const controller = new AbortController()
+          const waiting = new Set<string>()
+          if (over === "the deadline") setTimeout(passes.goOn, 5_500)
+          const outcome = yield* Review.run(
+            input(directory, {
+              files,
+              anchors: files,
+              model: priced,
+              stopSignal: controller.signal,
+              // 0.50 is billed for the lens and it keeps 0.54 for another request, so nothing else fits beside it.
+              config: config({
+                ...settings,
+                security: "always",
+                maxSteps: 1,
+                maxCostUsd: 1.05,
+                ...(over === "the deadline" ? { timeoutMinutes: 5 / 60 } : {}),
+              }),
+              observe(event) {
+                passes.observe(event)
+                if (event.type === "settle" && event.lens === "concurrency") billed.resolve()
+                if (event.type !== "pass" || (event.lens !== "resource" && event.lens !== "access")) return
+                waiting.add(event.lens)
+                if (over === "the deadline" || waiting.size < 2) return
+                setTimeout(() => controller.abort(), 250)
+                setTimeout(passes.goOn, 500)
+              },
+            }),
+          ).pipe(Effect.ensuring(Effect.sync(() => billed.resolve())))
+          expect(waiting.size).toBe(2)
+          expect([...passes.sessions.values()].sort()).toEqual(["concurrency", "review", "security"])
+          expect(yield* modelRequests(llm)).toHaveLength(3)
+          expect(outcome.specialists.slice(0, 2)).toEqual([
+            { name: "review", status: "ok", steps: 1 },
+            { name: "security", status: "ok", steps: 1 },
+          ])
+          expect(outcome.specialists.slice(3)).toEqual(
+            (["resource", "access", "data-integrity"] as const).map((lens) => ({
+              name: "lens",
+              lens,
+              status: "stopped",
+              steps: 0,
+              detail: "timeout",
+            })),
+          )
+          expect(mostHeld(passes.spend)).toBeLessThanOrEqual(1.05)
+        }),
+      TIMEOUT,
+    )
 })
 
 describe("SF-26 local review context", () => {
