@@ -44,6 +44,8 @@ export type WorkspaceActions = {
   /** Takes a finished workspace off the list. */
   remove(id: string): Promise<void>
   pullRequest(id: string): Promise<void>
+  /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
+  branch(id: string): Promise<string | undefined>
   /** The main working tree's own diff, to set beside the agent's. Reads only. */
   mainDiff(id: string): Promise<string>
   /** The unsent message to an agent that runs on the person's own tools. */
@@ -218,6 +220,7 @@ const empty: ShellBridge = {
     discard: idle,
     remove: idle,
     pullRequest: idle,
+    branch: async () => undefined,
     mainDiff: async () => "",
     draft: () => "",
     setDraft: noop,

@@ -20,10 +20,19 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
   }
   const others = createMemo(() => runModelNames(form().runModels()))
   const alone = () => form().onlyModel.get() || !form().runModels().length
+  const codium = () => model.current()?.provider.id === ModelPlanStatus.PROVIDER_ID
+  // A run on a Codium model may still give its tasks to models on the person's own keys, which they pay for.
+  const keys = () =>
+    !codium() ||
+    (!form().onlyModel.get() &&
+      form()
+        .runModels()
+        .some((item) => item.providerID !== ModelPlanStatus.PROVIDER_ID))
   const routed = () => {
     if (form().onlyModel.get()) return ctx.t("vxs.launcher.run.only.on", { name: name() })
-    if (!others().more) return ctx.t("vxs.launcher.run.only.off", { names: others().names })
+    if (!others().more) return ctx.t("vxs.launcher.run.only.off", { name: name(), names: others().names })
     return ctx.t("vxs.launcher.run.only.offMore", {
+      name: name(),
       names: others().names,
       count: others().more,
       providers: others().providers,
@@ -121,11 +130,11 @@ export function LauncherRun(props: { mount: HTMLElement | undefined }) {
           />
         </div>
       </Show>
-      <Show
-        when={model.current()?.provider.id === ModelPlanStatus.PROVIDER_ID}
-        fallback={<p data-part="note">{ctx.t("vxs.launcher.run.usageKeys")}</p>}
-      >
+      <Show when={codium()}>
         <p data-part="note">{ctx.t("vxs.launcher.run.usage")}</p>
+      </Show>
+      <Show when={keys()}>
+        <p data-part="note">{ctx.t("vxs.launcher.run.usageKeys")}</p>
       </Show>
     </>
   )

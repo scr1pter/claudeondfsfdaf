@@ -117,6 +117,52 @@ test("Merge all asks once more, and a double click is not an answer", async ({ p
   expect(await calls(page)).toEqual([`merge ${SWARM_AGENT}`])
 })
 
+test("an agent whose helper still works in the background is not finished, and Stop reaches the helper", async ({
+  page,
+}) => {
+  // The status as the engine tells it when the review opens: the agent's own session is idle, the one it started is not.
+  await open(page, { agent: { agentSessionId: "ses_recheck" } })
+  await page.route(/\/session\/status/, (route) =>
+    route.fulfill({ json: { ses_swarm2: { type: "busy" } }, headers: { "access-control-allow-origin": "*" } }),
+  )
+  const aborted: string[] = []
+  await page.route(/\/session\/[^/]+\/abort/, (route) => {
+    aborted.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } })
+  })
+  const sheet = await fromDrawer(page)
+  await expect(sheet.locator(".vxs-rv-status")).toHaveText("Working")
+  await expect(sheet.locator("[data-vector-merge-action]")).toHaveCount(0)
+  await sheet.getByRole("button", { name: /^Stop/ }).click()
+  await expect.poll(() => aborted).toContain("/session/ses_swarm2/abort")
+})
+
+test("the question before Merge all names the branch it goes into, and another checkout asks again", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined } })
+  const checkout = { branch: "main" }
+  await page.route(/\/vcs(?:\?|$)/, (route) =>
+    route.fulfill({ json: checkout, headers: { "access-control-allow-origin": "*" } }),
+  )
+  await button(sheet, "Merge all").click()
+  await expect(sheet.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  checkout.branch = "feature"
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm merge").click()
+  await expect(sheet.getByRole("alert")).toContainText("Another branch is checked out now")
+  expect(await calls(page)).toEqual([])
+  await button(sheet, "Merge all").click()
+  await expect(sheet.getByText("Merges into feature of vector, the branch checked out now.")).toBeVisible()
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm merge").click()
+  await expect.poll(() => calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
+test("a run's worker says that its merge does not reach the repository", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await button(sheet, "Merge all").click()
+  await expect(sheet.getByText("Merges into the run’s own copy, not into your repository.")).toBeVisible()
+})
+
 test("Merge all by keyboard: a held Enter key arms it and no more, and an unanswered question goes away", async ({
   page,
 }) => {

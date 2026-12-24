@@ -52,6 +52,7 @@ export const workflowReview = {
   "vxs.review.mode.agent": "Agent tree",
   "vxs.review.mode.main": "Main",
   "vxs.review.mode.split": "Side-by-side",
+  "vxs.review.refreshingMain": "Refreshing…",
   "vxs.review.refreshMain": "Refresh main",
   "vxs.review.mainNone":
     "Vector sees no changes in the main working tree. New files that are not text do not show here.",
@@ -103,6 +104,11 @@ export const workflowReview = {
   "vxs.review.failed": "That did not finish. Look at the changes, then try again.",
   "vxs.review.missing": "Vector cannot find this agent right now, so nothing was changed.",
   "vxs.review.missingNow": "Vector cannot find this agent right now. This is the last review it had.",
+  "vxs.review.into": "Merges into {{branch}} of {{repository}}, the branch checked out now.",
+  "vxs.review.intoNoBranch": "Merges into {{repository}} as it is now.",
+  "vxs.review.intoRun": "Merges into the run’s own copy, not into your repository. The run itself brings its work there.",
+  "vxs.review.branchChanged":
+    "Another branch is checked out now than when you looked, so nothing was merged. Merge again to see which.",
   "vxs.review.alreadyClosed": "This agent's changes were already merged or discarded.",
   "vxs.review.runClosed": "This run is no longer waiting for review, so nothing was merged.",
   "vxs.review.stillWorking": "This agent is working again, so nothing was changed. Wait for it to finish, or stop it.",

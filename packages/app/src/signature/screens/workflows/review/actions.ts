@@ -76,6 +76,19 @@ async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (chang
   if (!holds(record)) return warning(step === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
 }
 
+const BRANCH_MS = 3_000
+/** The branch a merge goes into; none when there is no Git, or when it could not be read. */
+export type Target = { branch?: string }
+export const readTarget = (bridge: { workspaces: Pick<ShellBridge["workspaces"], "branch"> }, id: string) =>
+  Promise.race([
+    bridge.workspaces.branch(id).then(
+      (branch): Target => ({ branch }),
+      (): Target => ({}),
+    ),
+    // An engine that does not answer must not hold the merge back: the sentence then names the repository alone.
+    new Promise<Target>((resolve) => setTimeout(() => resolve({}), BRANCH_MS)),
+  ])
+
 type Worked = (record: ParallelWorkspaceRecord) => boolean
 
 /** One failed list empties the bridge's records until the next one: an outcome is looked for that long. */
@@ -94,10 +107,12 @@ function perform(
   holds: (changes: Changes) => boolean,
   act: () => Promise<void>,
   worked: Worked,
+  into?: Target,
 ) {
   return exclusively(id, step, async () => {
     const stopped = await check(bridge, id, step, holds)
     if (stopped) return stopped
+    if (into && (await readTarget(bridge, id)).branch !== into.branch) return warning("vxs.review.branchChanged")
     bridge.workspaces.clearError()
     await act()
     // Taken over at once: it is shared with the other surfaces and with the list, so the agent's own record comes first.
@@ -111,7 +126,7 @@ function perform(
 }
 
 /** Each takes the changes that were on screen when the person confirmed. All return true when it worked. */
-export const mergeAll = (bridge: Bridge, id: string, shown: Changes) =>
+export const mergeAll = (bridge: Bridge, id: string, shown: Changes, into?: Target) =>
   perform(
     bridge,
     id,
@@ -119,6 +134,7 @@ export const mergeAll = (bridge: Bridge, id: string, shown: Changes) =>
     (current) => sameChanges(current, shown),
     () => bridge.workspaces.merge(id),
     (record) => record.mergeState === "merged",
+    into,
   )
 
 export const openPullRequest = (bridge: Bridge, id: string, shown: Changes) =>
@@ -142,7 +158,13 @@ export const discardAll = (bridge: Bridge, id: string, shown: Changes) =>
   )
 
 /** `keys` name the approved parts by their content (model.ts); every one must still be there. */
-export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelection, keys: string[]) =>
+export const mergeApproved = (
+  bridge: Bridge,
+  id: string,
+  selection: MergeSelection,
+  keys: string[],
+  into?: Target,
+) =>
   perform(
     bridge,
     id,
@@ -151,6 +173,7 @@ export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelect
     () => bridge.workspaces.mergeSelection(id, selection),
     // A blocked one comes back as a record with its reason; one that threw leaves the record, and the parts, as is.
     (record) => isClosed(record) || (!record.error && selectionGone(record, keys)),
+    into,
   )
 
 /**

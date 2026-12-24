@@ -28,6 +28,7 @@ import {
   pendingStep,
   report,
   reviewNote,
+  readTarget,
   reviewRecord,
   setReviewNote,
   watchReview,
@@ -140,6 +141,21 @@ function Review(props: {
       .list()
       .find((item) => item.id === props.record.model && item.provider.id === props.record.provider)?.name ??
     props.record.model
+  // Where a merge goes, named before it happens. Read again for each question, as a checkout elsewhere changes it.
+  const [target, setTarget] = createSignal<{ id: string; branch?: string }>()
+  const readBranch = async () => {
+    const owner = id()
+    const read = await readTarget(ctx.bridge, owner)
+    if (owner === id()) setTarget({ id: owner, ...read })
+  }
+  createEffect(on(id, () => void readBranch()))
+  const named = () => (target()?.id === id() ? target() : undefined)
+  const goesTo = () => {
+    if (props.record.swarmRole === "worker") return t("vxs.review.intoRun")
+    const repository = props.record.sourcePath.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
+    const branch = named()?.branch
+    return branch ? t("vxs.review.into", { branch, repository }) : t("vxs.review.intoNoBranch", { repository })
+  }
   const files = (count: number) => t(count === 1 ? "vxs.review.fileOne" : "vxs.review.fileMany", { count })
 
   // Confirming: the second press counts only for the same action, agent and diff as the first.
@@ -167,7 +183,7 @@ function Review(props: {
       timers = [setTimeout(disarm, CONFIRM_MS)]
     }),
   )
-  const act = { merge: mergeAll, pullRequest: openPullRequest, discard: discardAll }
+  const act = { pullRequest: openPullRequest, discard: discardAll }
   const confirm = (next: Confirmed) => {
     if (withdrawn === next) return disarm()
     const current = armed()
@@ -177,18 +193,31 @@ function Review(props: {
       const note = reviewNote(id())
       if (!note || !("key" in note) || note.key !== "vxs.review.changed") setReviewNote(id())
       setArmed({ step: next, id: id(), shown: changes() })
-      timers = [setTimeout(() => (ready = true), SECOND_PRESS_MS), setTimeout(disarm, CONFIRM_MS)]
+      const question = armed()
+      const wait = () => {
+        timers = [setTimeout(() => (ready = true), SECOND_PRESS_MS), setTimeout(disarm, CONFIRM_MS)]
+      }
+      if (next !== "merge") return wait()
+      // Its answer counts from when the branch is named.
+      setTarget(undefined)
+      void readBranch().then(() => armed() === question && wait())
       return
     }
     if (!ready) return
     disarm()
-    void act[next](ctx.bridge, current.id, current.shown).then(keepFocus)
+    const done =
+      next === "merge"
+        ? mergeAll(ctx.bridge, current.id, current.shown, named())
+        : act[next](ctx.bridge, current.id, current.shown)
+    void done.then(keepFocus)
   }
   const mergeSelected = async () => {
     const owner = id()
     const chosen = approvals.chosen()
     disarm()
-    if (await mergeApproved(ctx.bridge, owner, chosen.selection, chosen.keys)) approvals.forget(owner, chosen.keys)
+    if (await mergeApproved(ctx.bridge, owner, chosen.selection, chosen.keys, named()))
+      approvals.forget(owner, chosen.keys)
+    void readBranch()
     keepFocus()
   }
   // The pressed button may be gone: the keyboard then stays in the sheet, so Escape and Tab still work.
@@ -208,7 +237,7 @@ function Review(props: {
   let asked = 0
   const readMain = async () => {
     const turn = ++asked
-    setMain((value) => ({ state: value.diff ? "ready" : "loading", diff: value.diff }))
+    setMain((value) => ({ state: "loading", diff: value.diff }))
     // Without the agent the bridge has no folder to read, and answers as if nothing had changed there.
     if (props.missing) return setMain({ state: "failed", diff: "" })
     const next = await ctx.bridge.workspaces.mainDiff(id()).then(
@@ -376,7 +405,7 @@ function Review(props: {
           </div>
           <Show when={mode() !== "agent"}>
             <VxsButton kind="ghost" size={24} class="vxs-rv-refresh" onClick={() => void readMain()}>
-              {t("vxs.review.refreshMain")}
+              {t(main().state === "loading" ? "vxs.review.refreshingMain" : "vxs.review.refreshMain")}
             </VxsButton>
           </Show>
         </div>
@@ -392,6 +421,7 @@ function Review(props: {
               <ActionButton
                 size={24}
                 class="vxs-rv-merge-approved"
+                title={named() && goesTo()}
                 off={locked() || !approvals.count().approved}
                 press={() => void mergeSelected()}
               >
@@ -428,13 +458,21 @@ function Review(props: {
       <ReviewNoteLine
         id={id()}
         fallback={
-          <Show when={props.missing}>
+          <Show
+            when={props.missing}
+          >
             <div class="vxs-rv-note" data-tone="warning" role="status">
               {t("vxs.review.missingNow")}
             </div>
           </Show>
         }
       />
+
+      <Show when={armed()?.step === "merge" && named()}>
+        <div class="vxs-rv-note" role="status">
+          {goesTo()}
+        </div>
+      </Show>
 
       <footer class="vxs-rv-foot">
         <Show

@@ -86,6 +86,7 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     records: [start],
     error: "",
     refreshError: "",
+    branch: "main" as string | undefined,
     /** A list that fails while an action runs: its error is shared, and the records are gone until the next list. */
     pollFails: false,
     /** What an action answers: a changed record, or an error the bridge keeps. */
@@ -115,6 +116,7 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
       if (state.refreshError) state.error = state.refreshError
       if (!state.refreshError) update(disk)
     },
+    branch: async () => state.branch,
     merge: (id: string) => act(`merge ${id}`),
     mergeSelection: (id: string, selection: MergeSelection) => act(`selection ${id} ${JSON.stringify(selection)}`),
     pullRequest: (id: string) => act(`pullRequest ${id}`),
@@ -366,6 +368,17 @@ describe("Merge all, Open PR and Discard", () => {
       expect(fake.calls).toEqual(["refresh"])
       expect(keyOf(agent.id)).toBe(key)
     }
+  })
+
+  test("a merge stops when another branch is checked out than the one named", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    fake.state.answer = merged
+    fake.state.branch = "feature"
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "main" })).toBe(false)
+    expect(fake.calls).toEqual(["refresh"])
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "feature" })).toBe(true)
   })
 
   test("without a current state nothing merges, but a broken workspace can be discarded", async () => {

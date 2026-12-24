@@ -12,7 +12,7 @@ import {
   untrack,
   type ParentProps,
 } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, produce } from "solid-js/store"
 import { useLocation, useNavigate } from "@solidjs/router"
 import { DebugBar } from "@/components/debug-bar"
 import { Titlebar } from "@/components/titlebar"
@@ -1298,6 +1298,8 @@ export default function NewLayout(props: ParentProps) {
     return { sourcePath: "", parentSessionId }
   }
 
+  /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
+  let launchedDraft = false
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) =>
     materializeParallelWorkspaceParent({
       scope,
@@ -1316,6 +1318,7 @@ export default function NewLayout(props: ParentProps) {
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
+        else launchedDraft = signature()
       },
     })
 
@@ -1580,14 +1583,54 @@ export default function NewLayout(props: ParentProps) {
     return record.status
   }
 
+  const asking = (sessionID: string) =>
+    !!serverSync().session.data.permission[sessionID]?.length || !!serverSync().session.data.question[sessionID]?.length
+  /** The agent's own session and every one it started, also in the background, that is at work or waiting. */
+  const liveSessions = (record: ParallelWorkspaceRecord) => {
+    const root = record.agentSessionId
+    if (!root) return []
+    const data = serverSync().session.data
+    const belongs = (id: string | undefined, seen: string[] = []): boolean => {
+      if (!id || seen.includes(id)) return false
+      return id === root || belongs(serverSync().session.get(id)?.parentID, [...seen, id])
+    }
+    return [...new Set([data.session_status, data.permission, data.question].flatMap((all) => Object.keys(all)))]
+      .filter((id) => data.session_working(id) || asking(id))
+      .filter((id) => belongs(id))
+  }
   // An agent that was done can be sent more work in its own chat. That goes to the engine alone, so its record still
   // says "needs review": what the redesign offers for it (merge, discard, pull request) must know better.
   const bridgeRecords = createMemo<ParallelWorkspaceRecord[]>(() =>
     parallelRecords().map((record) => {
-      const live = record.mergeState === "none" ? liveAgentStatus(record) : record.status
-      return live === "running" || live === "waiting for approval" ? { ...record, live } : record
+      if (record.mergeState !== "none") return record
+      const live = liveSessions(record)
+      if (live.some((id) => asking(id))) return { ...record, live: "waiting for approval" }
+      if (!live.length || isParallelWorkspaceRunning(record)) return record
+      return { ...record, live: "running" }
     }),
   )
+  /** What the engine itself says is at work in the agent's folder: after a reload nothing else has said so yet. */
+  const readAgentSessions = async (record: ParallelWorkspaceRecord | undefined) => {
+    if (!record?.agentSessionId) return
+    const session = serverSync().session
+    const statuses = await serverSDK()
+      .createClient({ directory: record.isolatedPath, throwOnError: true })
+      .session.status()
+      .then((result) => result.data ?? {})
+      // The desktop asks again before it merges.
+      .catch(() => undefined)
+    if (!statuses) return
+    await Promise.all(Object.keys(statuses).map((id) => session.resolve(id).catch(() => undefined)))
+    session.set(
+      "session_status",
+      produce((draft) => {
+        Object.keys(draft)
+          .filter((id) => !statuses[id] && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath))
+          .forEach((id) => delete draft[id])
+        Object.assign(draft, statuses)
+      }),
+    )
+  }
 
   const agentTabRecords = createMemo(() =>
     parallelRecords()
@@ -2620,7 +2663,7 @@ export default function NewLayout(props: ParentProps) {
         modelPool: parallelModelOptions()
           .filter(
             (option) =>
-              !swarmOnlyModel() ||
+              !(signature() && swarmOnlyModel()) ||
               (option.providerID === parallelProvider() && option.modelID === parallelModel()),
           )
           .map((option) => ({
@@ -2657,6 +2700,31 @@ export default function NewLayout(props: ParentProps) {
     if (parallelBusy() || !parallelPrompt().trim()) return false
     if (parallelLaunchMode() === "swarm") return parallelModelOptions().length > 0
     return parallelCompareRuntimes() ? readyComparisonRuntimes().length >= 2 : parallelRuntimeReady()
+  }
+  // The desktop starts every agent on this computer, with its own engine and keys, whatever server this window shows.
+  const launchElsewhere = () => {
+    const local =
+      platform.platform === "desktop"
+        ? Boolean(server.current && ServerConnection.builtin(server.current))
+        : server.isLocal()
+    if (local) return
+    return `Separate agents run only on this computer; this session is on ${server.name || "another server"}.`
+  }
+  let launchingAgents = false
+  /** The redesign's Launch: once at a time, never for another server's session, and a late failure is still said. */
+  const launchFromSignature = async () => {
+    if (launchingAgents) return
+    const elsewhere = launchElsewhere()
+    if (elsewhere) {
+      setParallelError(elsewhere)
+      return
+    }
+    launchingAgents = true
+    await submitParallelLaunch().finally(() => (launchingAgents = false))
+    // It closes before the agent starts, and nothing else shows why that failed.
+    if (surfaces.launcher.open() || !parallelError()) return
+    showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
+    setParallelError("")
   }
   const submitParallelLaunch = () => (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
 
@@ -3926,7 +3994,8 @@ export default function NewLayout(props: ParentProps) {
     }
     setBrowserAgentOpen(false)
     setParallelOpen(false)
-    surfaces.launcher.hide()
+    if (!launchedDraft) surfaces.launcher.hide()
+    launchedDraft = false
     if (launcherAfterNavigation) {
       launcherAfterNavigation = false
       if (taskRoute()) setTimeout(() => surfaces.launcher.show())
@@ -4520,16 +4589,27 @@ export default function NewLayout(props: ParentProps) {
         setParallelSelectedID(id)
         setSwarmSelectedID(undefined)
       },
-      refresh: refreshParallelWorkspace,
+      refresh: async (id) => {
+        await Promise.all([
+          refreshParallelWorkspace(id),
+          readAgentSessions(parallelRecords().find((record) => record.id === id)),
+        ])
+      },
       stop: async (id) => {
-        const working = bridgeRecords().find((record) => record.id === id)
+        const record = parallelRecords().find((item) => item.id === id)
+        // The desktop stops only the turn it started itself. One sent in the agent's own chat is the engine's to stop,
+        // and so is what the agent left working in the background.
+        const own = record && isParallelWorkspaceRunning(record) ? record.agentSessionId : undefined
+        const others = record ? liveSessions(record).filter((sessionID) => sessionID !== own) : []
+        const client = record && serverSDK().createClient({ directory: record.isolatedPath, throwOnError: true })
         await stopParallelWorkspace(id)
-        // The desktop stops only what it started itself: a turn sent in the agent's own chat is the engine's to stop.
-        if (!working?.live || !working.agentSessionId || isParallelWorkspaceRunning(working)) return
-        await serverSDK()
-          .createClient({ directory: working.isolatedPath, throwOnError: true })
-          .session.abort({ sessionID: working.agentSessionId })
-          .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error)))
+        await Promise.all(
+          others.map((sessionID) =>
+            client?.session
+              .abort({ sessionID })
+              .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error))),
+          ),
+        )
       },
       merge: (id, message) =>
         onWorkspace(id, (record) => mergeParallelWorkspace(record, false, message ? { message } : undefined)),
@@ -4538,6 +4618,14 @@ export default function NewLayout(props: ParentProps) {
       discard: (id) => onWorkspace(id, discardParallelWorkspace),
       remove: (id) => onWorkspace(id, removeParallelWorkspace),
       pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
+      branch: async (id) => {
+        const record = parallelRecords().find((item) => item.id === id)
+        if (!record) return undefined
+        return serverSDK()
+          .createClient({ directory: record.sourcePath, throwOnError: true })
+          .vcs.get()
+          .then((result) => result.data?.branch || undefined)
+      },
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
         return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
@@ -4614,7 +4702,7 @@ export default function NewLayout(props: ParentProps) {
       total: launchTotal,
       cores: machineCores,
       canLaunch: launchReady,
-      launch: submitParallelLaunch,
+      launch: launchFromSignature,
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
@@ -4660,7 +4748,13 @@ export default function NewLayout(props: ParentProps) {
       find: () => openDoor("palette", {}, command.show),
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,
-      review: openAgentReviewByID,
+      review: (id) => {
+        // A worker is reviewed with its run: alone, its work would go into the run's hidden copy.
+        const owner = parallelRecords().find((record) => record.id === id)?.swarmRunId
+        const run = swarmRuns().find((item) => item.id === owner)
+        if (run) return openSwarmRun(run)
+        openAgentReviewByID(id)
+      },
       workspace: openAgentByID,
       run: (id) => {
         const run = swarmRuns().find((item) => item.id === id)
