@@ -116,6 +116,8 @@ bun e2e/tools/signature-controls-all.ts --shard 1/4 --url http://127.0.0.1:3219 
 bun e2e/tools/signature-controls-all.ts --join "$OUT/part1" "$OUT/part2" "$OUT/part3" "$OUT/part4" --out "$OUT/joined"
 ```
 
+`--frame only` does just Chat's first screen, with the sidebar, the header and all they open; `--frame skip` does everything else and takes that screen as done. Two runs then stand side by side, and the boards' own findings come first. `--side 2` does two boards at a time. Each state has a process of its own, and one that stands still for two minutes is ended and started again.
+
 `joined/report.md` has every fault once, with the states that show it, and names the states that nobody checked (then the exit code is 2). Lists are compared in every state; a control that another state of the board or Chat's own screen shows too is used once. The same command goes on where it stopped. After a change to the app, take a new folder.
 
 **A difference you want** goes in the board's states file, with its reason. It is then printed as wanted and no longer fails:

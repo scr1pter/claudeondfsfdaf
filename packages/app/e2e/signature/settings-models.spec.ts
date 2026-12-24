@@ -268,15 +268,12 @@ test("View usage opens the Usage page", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Usage & streak" })).toBeVisible()
 })
 
-// Vector Local has no page in the frame yet, so the door opens today's tab.
-for (const [name, tab] of [
-  ["Vector Local", "Vector Local"],
-  ["Add server", "Vector Local"],
-] as const) {
-  test(`${name} opens the ${tab} settings`, async ({ page }) => {
+for (const name of ["Vector Local", "Add server"]) {
+  test(`${name} opens the Vector Local page`, async ({ page }) => {
     await open(page)
     await button(page, name).click()
-    await expect(page.getByRole("dialog").getByRole("tab", { name: tab, selected: true })).toBeVisible()
+    await expect(page).toHaveURL(/\/place\/settings\/local$/)
+    await expect(page.locator('[data-vxs-settings="content"] h1')).toHaveText("Vector Local")
   })
 }
 
