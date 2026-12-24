@@ -102,6 +102,37 @@ export const controls = [
     name: "Clear search",
     reason: "Today's picker has it, and nothing today's screen can do may get lost.",
   },
+  {
+    problem: "dead",
+    role: "button",
+    name: "Sign in to Vector",
+    state: "account=keys",
+    reason:
+      "It asks the desktop app to sign in, and a web build has no account bridge. e2e/signature/models.spec.ts has it.",
+  },
+  ...["Vector Codium", "Free models inside of Vector", "Your API key", "Custom provider", "Vector Local"].map(
+    (name) => ({
+      problem: "extra",
+      role: "switch",
+      name: `${name}: show all in the picker`,
+      state: "view=manage",
+      reason: "Today's dialog has a switch for each provider.",
+    }),
+  ),
+  {
+    problem: "extra",
+    role: "button",
+    name: "Connect a provider…",
+    state: "view=manage",
+    reason: "Today's dialog has it.",
+  },
+  {
+    problem: "dead",
+    role: "button",
+    name: "Don't send",
+    state: "view=training",
+    reason: "Closing the question and keeping the message is its job.",
+  },
 ]
 
 export default states

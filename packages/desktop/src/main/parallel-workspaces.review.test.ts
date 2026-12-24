@@ -232,6 +232,33 @@ describe("the review names everything a merge brings over (188)", () => {
     expect(await mainWorkingTreeDiff(join(sourcePath, "web"))).toContain("+package main")
   })
 
+  test("a main working tree that git cannot read is not reported as clean", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    await writeFile(join(sourcePath, "ok.ts"), "export const a = 1\n")
+    expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const a = 1")
+    const index = await readFile(join(sourcePath, ".git", "index"))
+    await writeFile(join(sourcePath, ".git", "index"), "broken")
+    await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow()
+    await writeFile(join(sourcePath, ".git", "index"), index)
+    // Git calls this "not a git repository", and so does it a folder without one.
+    await writeFile(join(sourcePath, ".git", "HEAD"), "broken")
+    await mkdir(join(sourcePath, "web"))
+    await expect(mainWorkingTreeDiff(join(sourcePath, "web"))).rejects.toThrow("could not read")
+    await expect(mainWorkingTreeDiff(join(sourcePath, "gone"))).rejects.toThrow("could not read")
+  })
+
+  test("a folder without git has no main diff, and one before its first commit shows what is there", async () => {
+    await mkdir(sourcePath, { recursive: true })
+    await writeFile(join(sourcePath, "staged.ts"), "export const staged = 1\n")
+    await writeFile(join(sourcePath, "new.ts"), "export const fresh = 1\n")
+    expect(await mainWorkingTreeDiff(sourcePath)).toBe("")
+    await runGit(["init", "-q"], sourcePath)
+    await runGit(["add", "staged.ts"], sourcePath)
+    const diff = await mainWorkingTreeDiff(sourcePath)
+    expect(diff).toContain("+export const staged = 1")
+    expect(diff).toContain("+export const fresh = 1")
+  })
+
   const checked = (script: string) =>
     repository({ "ok.ts": "export {}\n", "package.json": JSON.stringify({ scripts: { typecheck: script } }) })
 

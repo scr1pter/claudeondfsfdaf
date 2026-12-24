@@ -148,12 +148,22 @@ const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<L
     },
   },
   {
-    from: "the message box",
-    takes: true,
+    // The box stays under the question, and so does the sentence.
+    from: "a half-written message",
+    takes: false,
     focus: async (page) => {
       const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
       await box.click()
       await page.keyboard.type("Half a sen")
+      return box
+    },
+  },
+  {
+    from: "an empty message box",
+    takes: true,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
       return box
     },
   },
@@ -182,12 +192,12 @@ for (const { from, takes, focus } of arrivals)
     if (takes) return expect(option).toBeFocused()
     if (from === "an open menu") {
       // The menu hides the page from a screen reader, so the question waits until it closes.
-      await expect(page.getByRole("status").filter({ hasText: "Should the list include" })).toHaveCount(0)
+      await expect(page.locator('[role="alert"]').filter({ hasText: "Should the list include" })).toHaveCount(0)
       await expect(place).toBeFocused()
       await page.keyboard.press("Escape")
     }
     // It is said once the card has looked at the focus, so nothing takes it later.
-    await expect(page.locator('[data-component="session-question-dock"] [role="status"].sr-only')).toContainText(
+    await expect(page.locator('[data-component="session-prompt-dock"] [role="alert"]')).toContainText(
       "Should the list include",
     )
     await expect(from === "an open menu" ? page.getByRole("button", { name: "More options" }) : place).toBeFocused()

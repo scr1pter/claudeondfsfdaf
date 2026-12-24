@@ -98,9 +98,7 @@ test("surfaces a blocked subagent alongside running siblings and opens its quest
   await panel.getByRole("button", { name: `Respond to ${taskDescription}`, exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/server/.+/session/${childID}$`))
   await expectSessionTitle(page, childTitle)
-  await expect(page.locator('[data-component="dock-prompt"][data-kind="question"]')).toContainText(
-    "Which module should I inspect?",
-  )
+  await expect(page.locator('[data-component="session-question-dock"]')).toContainText("Which module should I inspect?")
 })
 
 test("manages a background subagent without leaving the parent or replacing its draft", async ({ page }) => {
