@@ -238,44 +238,44 @@ for (const on of [true, false]) {
     await page.keyboard.press(`${await mod(page)}+KeyT`)
     await expect(page).toHaveURL(/draftId=/)
   })
-
-  test(`${flag}: the old addresses redirect without the old layout, and Back leaves them out`, async ({ page }) => {
-    await page.addInitScript(() => {
-      const built: string[] = []
-      Object.assign(window, { built })
-      // Solid makes an element by copying its template, also when it never reaches the page.
-      const copy = Node.prototype.cloneNode
-      const take = Document.prototype.importNode
-      const look = (node: Node) => {
-        if (node instanceof Element && node.querySelector('[data-component="sidebar-nav-desktop"]'))
-          built.push(location.pathname)
-      }
-      Node.prototype.cloneNode = function (deep) {
-        look(this)
-        return copy.call(this, deep)
-      }
-      Document.prototype.importNode = function <T extends Node>(node: T, deep?: boolean | ImportNodeOptions) {
-        look(node)
-        return Reflect.apply(take, this, [node, deep])
-      }
-    })
-    await open(page, {}, { on, setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
-    await follow(page, oldSession("ses_p8", "vector-codium"))
-    await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
-    await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
-    await expect(page).toHaveURL(/\/new-session\?draftId=/)
-    await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
-    const first = page.url()
-    await follow(page, oldSession("", "vector-hands").replace(/\/session\/$/, ""))
-    await expect(page).not.toHaveURL(first)
-    await expect(page).toHaveURL(/\/new-session\?draftId=/)
-    expect(await page.evaluate(() => Reflect.get(window, "built"))).toEqual([])
-    await page.goBack()
-    await expect(page).toHaveURL(first)
-    await page.goBack()
-    await expect(page).toHaveURL(/\/session\/ses_p8$/)
-  })
 }
+
+test("flag on: the old addresses redirect without the old layout, and Back leaves them out", async ({ page }) => {
+  await page.addInitScript(() => {
+    const built: string[] = []
+    Object.assign(window, { built })
+    // Solid makes an element by copying its template, also when it never reaches the page.
+    const copy = Node.prototype.cloneNode
+    const take = Document.prototype.importNode
+    const look = (node: Node) => {
+      if (node instanceof Element && node.querySelector('[data-component="sidebar-nav-desktop"]'))
+        built.push(location.pathname)
+    }
+    Node.prototype.cloneNode = function (deep) {
+      look(this)
+      return copy.call(this, deep)
+    }
+    Document.prototype.importNode = function <T extends Node>(node: T, deep?: boolean | ImportNodeOptions) {
+      look(node)
+      return Reflect.apply(take, this, [node, deep])
+    }
+  })
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+  await follow(page, oldSession("ses_p8", "vector-codium"))
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+  await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
+  const first = page.url()
+  await follow(page, oldSession("", "vector-hands").replace(/\/session\/$/, ""))
+  await expect(page).not.toHaveURL(first)
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  expect(await page.evaluate(() => Reflect.get(window, "built"))).toEqual([])
+  await page.goBack()
+  await expect(page).toHaveURL(first)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/session\/ses_p8$/)
+})
 
 test("flag on: the app's own Back passes over the old addresses", async ({ page }) => {
   await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })

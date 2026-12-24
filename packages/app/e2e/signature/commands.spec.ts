@@ -634,7 +634,8 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
     await expect(settings).toBeVisible({ timeout: 1_000 })
   }).toPass()
   await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
-  await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
+  // Today's own command for its sidebar. "Toggle sidebar" is the old layout's, which the shell no longer builds.
+  await expect(settings.getByText(/^(Hide|Show) Vector sidebar$/)).toBeVisible()
   await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
   // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.
