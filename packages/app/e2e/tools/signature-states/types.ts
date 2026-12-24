@@ -52,6 +52,8 @@ export type BoardStates = {
   viewport: Viewport
   /** Every tweak's default value, as the board's data-props gives it (strings). */
   defaults: Record<string, string>
+  /** Values the board always gets, where the version the app follows is not the board's own default. */
+  always?: Record<string, string>
   /** Applied to every state first. */
   base: StatePatch
   /** tweak -> value -> patch, for the values the gate checks. A value missing here is not part of the gate. */
@@ -66,8 +68,10 @@ export type State = {
   /** `Chat:default`, or `Chat:sidebar=rail,view=new` (tweaks sorted, defaults left out). */
   id: string
   board: string
-  /** The tweak values that differ from the default. The board is shot with these. */
+  /** The tweak values that differ from the default. */
   props: Record<string, string>
+  /** What the board is shot with: `props`, and the values it always gets. */
+  drawn: Record<string, string>
   viewport: Viewport
   route: Route
   scenario: string
@@ -124,6 +128,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     id: stateId(def.board, props),
     board: def.board,
     props,
+    drawn: { ...def.always, ...props },
     viewport: def.viewport,
     route: "session",
     scenario: "base",
