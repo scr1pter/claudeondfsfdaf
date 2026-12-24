@@ -24,10 +24,10 @@ export function computerPermissionDetails(request: {
   const name = computerLabel(fields && Reflect.get(fields, "appName"), 256)
   const app = Computer.quoted(name) ?? "this app"
   const kind = request.permission === "computer_app" ? "app" : "sensitive"
-  const label = computerLabel(request.metadata.targetName, 40) || "this control"
+  const label = Computer.quoted(computerLabel(request.metadata.targetName, 40)) ?? "“this control”"
   const action = typeof request.metadata.action === "string" ? request.metadata.action : ""
   const verbs: Record<string, string> = {
-    click: `click “${label}” in ${app}`,
+    click: `click ${label} in ${app}`,
     type: `type in ${app}`,
     key: `press a key in ${app}`,
     drag: `drag in ${app}`,

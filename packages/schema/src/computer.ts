@@ -98,7 +98,9 @@ export function clean(text: string, max: number): string {
 // What a quoted label turns into spaces, and what it drops: together they cover all that `Safe` refuses, and every
 // character that is there but cannot be seen.
 const BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g
-const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffb]/gu
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cs}\u2800\u{1d159}]/gu
+// Everything that looks like a double quotation mark, two single ones side by side included.
+const QUOTES = /[“”„‟ʺ˝ˮ˶״″‶❝❞〃〝〞〟＂]|[‘’‛ʹʼˈ′‵＇'`´]{2,}/g
 
 /**
  * A label or a name that another program chose, as it stands in one of Vector's own sentences: in quotes it cannot
@@ -108,9 +110,10 @@ export function quoted(text: string | undefined) {
   const label = text
     ?.replace(BREAKS, " ")
     .replace(INVISIBLE, "")
-    .replace(/[“”]/g, '"')
+    .replace(QUOTES, '"')
     .replace(/\s+/g, " ")
-    .trim()
+    // A mark with no letter before it would be drawn over Vector's own quotation mark.
+    .replace(/^[ \p{M}]+/u, "")
     // Cut by UTF-16 units, as the schema bounds labels, without leaving half of a surrogate pair.
     .slice(0, LIMITS.labelChars)
     .replace(/[\ud800-\udbff]$/, "")

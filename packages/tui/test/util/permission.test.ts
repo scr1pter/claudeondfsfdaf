@@ -172,6 +172,14 @@ test("computer labels remove terminal controls, bidi and zero-width characters a
   expect(details?.title).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/)
 })
 
+test("a control's label cannot close its quotation marks and go on as Vector", () => {
+  const title = (targetName: string) =>
+    computerPermissionDetails({ permission: "computer_sensitive", metadata: { ...sensitiveMetadata, targetName } })
+      ?.title
+  expect(title("OK” in “Calculator")).toBe(`${Hands.NAME} wants to click “OK" in "Calculator” in “Mail”`)
+  expect(title("\u3164")).toBe(`${Hands.NAME} wants to click “this control” in “Mail”`)
+})
+
 test("missing computer metadata never falls back to machine pattern keys", () => {
   for (const target of [undefined, [], "app:macos:com.apple.mail"]) {
     const request = {

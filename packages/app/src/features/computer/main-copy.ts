@@ -56,8 +56,9 @@ export function resumeWhenDone() {
   return "Resume when you’re done"
 }
 
+/** The Signature banner draws a wait as a question, whole, so the app's name is quoted as in one. */
 export function waitingForTyping(input: { app: string }) {
-  return `Waiting while you type in ${input.app}`
+  return `Waiting while you type in ${Computer.quoted(input.app) ?? "the app"}`
 }
 
 export function foregroundFallback(input: { app: string }) {

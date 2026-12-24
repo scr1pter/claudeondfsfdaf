@@ -133,6 +133,15 @@ describe("computer ask display contract", () => {
     expect(appAsk({ ...app, target: { ...app.target, appName: "\u3164" } })).toBeUndefined()
   })
 
+  test("a control's label cannot close its quotation marks and go on as Vector", () => {
+    expect(sensitiveAsk({ ...sensitive, targetName: "OK” in “Calculator" })?.title).toBe(
+      `${Hands.NAME} wants to click “OK" in "Calculator” in “Notes”`,
+    )
+    expect(sensitiveAsk({ ...sensitive, targetName: "\u3164" })?.title).toBe(
+      `${Hands.NAME} wants to click “this control” in “Notes”`,
+    )
+  })
+
   test("own-build and local warnings remain attributed; icons cannot request a remote resource", () => {
     const model = appAsk({
       ...app,

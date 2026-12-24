@@ -101,7 +101,8 @@ export function computerAsk(
   return {
     kind: "sensitive",
     title: t(sensitiveTitle(metadata), {
-      label: safeLabel(metadata.targetName, 40) || t("computer.ask.target.control"),
+      // The sentence has its own quotation marks around the label, so only what is between them goes in.
+      label: Computer.quoted(metadata.targetName)?.slice(1, -1) ?? t("computer.ask.target.control"),
     }),
     body: "",
     publisher: { verified: false },

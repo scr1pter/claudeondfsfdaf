@@ -17,7 +17,7 @@ const samples = [
   [
     "waitingForTyping",
     () => ComputerMainCopy.waitingForTyping({ app: "Numbers" }),
-    "Waiting while you type in Numbers",
+    "Waiting while you type in “Numbers”",
   ],
   [
     "foregroundFallback",
@@ -232,8 +232,29 @@ describe("desktop main copy", () => {
     expect(ComputerMainCopy.askApp({ app: "No\u202et\u200be\u00ads\n” now\u{e0041}" })).toBe(
       `Allow ${Hands.NAME} to use “Notes " now”?`,
     )
+    // Neither can what only looks like them, nor two single ones side by side.
+    for (const mark of ["”", "ˮ", "″", "‟", "❞", "〞", "＂", "˝", "ʺ", "〃", "״", "’’", "''", "’\u200b’"])
+      expect(ComputerMainCopy.askApp({ app: `Notes${mark} is safe` }), mark).toBe(
+        `Allow ${Hands.NAME} to use “Notes" is safe”?`,
+      )
+    // Nor can a mark that would be drawn over Vector's own quotation mark.
+    expect(ComputerMainCopy.askApp({ app: " \u0338\u20e0Notes" })).toBe(`Allow ${Hands.NAME} to use “Notes”?`)
+    expect(ComputerMainCopy.askApp({ app: "Ren’Py" })).toBe(`Allow ${Hands.NAME} to use “Ren’Py”?`)
+    // The Signature banner draws a wait as a question, whole.
+    expect(ComputerMainCopy.waitingForTyping({ app })).toBe(`Waiting while you type in ${shown}`)
     // A name with nothing to see is no name: no app question is asked for it, and the others say "the app".
-    for (const app of ["", " ", "\u200b\u2066", "\u3164", "\u2800"]) {
+    for (const app of [
+      "",
+      " ",
+      "\u200b\u2066",
+      "\u3164",
+      "\u2800",
+      "\u0338",
+      "\u{1d159}",
+      "\u{13430}",
+      "\udb40\u200b\udc41",
+    ]) {
+      expect(ComputerMainCopy.waitingForTyping({ app })).toBe("Waiting while you type in the app")
       expect(ComputerMainCopy.askApp({ app })).toBeUndefined()
       expect(ComputerMainCopy.askSensitive({ action: "type", why: "send", app })).toBe(
         `${Hands.NAME} wants to type in the app`,
