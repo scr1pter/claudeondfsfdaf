@@ -13,7 +13,7 @@ import { useSidePanelState } from "@/signature/header/panels-button"
 import { Action, usePlanLimits } from "./plan-action"
 import { usePlanActions } from "./plan-actions"
 import { plural, showPlan, useOpenPlan } from "./plan-shown"
-import { usePlanTidy } from "./use-plan-drafts"
+import { planUnsaved, usePlanTidy } from "./use-plan-drafts"
 import { usePlan } from "./use-plan"
 
 // Under this window width the pane does not open by itself; the dock offers it.
@@ -120,7 +120,11 @@ export function PlanDock(props: {
             kind="primary"
             action="approve"
             size={24}
-            off={limits.offline() ?? limits.noModel()}
+            off={
+              limits.offline() ??
+              limits.noModel() ??
+              (planUnsaved(props.sessionID) ? language.t("vxs.plan.footer.unsaved") : undefined)
+            }
             busy={actions.pending()}
             tip={actions.mode() === "full" ? language.t("vxs.plan.footer.fullTip") : undefined}
             onPress={() => void approve()}

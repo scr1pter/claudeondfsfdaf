@@ -34,6 +34,13 @@ const copy = (step: SessionPlan.Step): SessionPlan.Step => ({
   substeps: step.substeps.map((item) => ({ ...item })),
 })
 
+/** Whether an edit of this session's plan holds changes that are not saved: the plan without them must not run. */
+export function planUnsaved(session: string | undefined) {
+  const edit = session ? edits[session] : undefined
+  if (!edit) return false
+  return !sameSteps(edit.base.steps, edit.steps) || Object.values(edit.paths).some((path) => !!path?.text.trim())
+}
+
 /**
  * Keeps what waits for the plan true to the plan, wherever it changes: a plan that is gone takes its drafts and
  * comments along, and a new version renumbers the comments and drops those whose step it no longer has.

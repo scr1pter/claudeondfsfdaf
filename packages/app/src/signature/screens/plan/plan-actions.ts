@@ -11,6 +11,7 @@ import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { showToast } from "@/utils/toast"
 import type { PlanSession, UsePlan } from "./use-plan"
+import { planUnsaved } from "./use-plan-drafts"
 
 // The mode chosen for a version, shared by the pane and the dock. Every new version starts at Manual again.
 const [chosen, setChosen] = createSignal<{ version: string; mode: SessionPlan.Mode }>()
@@ -87,7 +88,7 @@ export function usePlanActions(plan: UsePlan) {
         const session = plan.session()
         const held = plan.view().plan
         const target = composer()
-        if (!session || !held || !target || plan.view().state !== "ready") return false
+        if (!session || !held || !target || plan.view().state !== "ready" || planUnsaved(session.id)) return false
         const value = mode()
         const notes = comments()
         const draft = prompt.capture()
