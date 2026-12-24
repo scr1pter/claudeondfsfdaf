@@ -494,7 +494,8 @@ test("a second click opens the pull request, once", async ({ page }) => {
   expect(await asked(page, "pullRequest")).toEqual([])
   await secondThought(page)
   await pane(page).getByRole("button", { name: "Confirm GitHub PR" }).click()
-  await expect.poll(() => asked(page, "pullRequest")).toEqual([[boardRecord.id]])
+  // With the diff that was on the screen, so that nothing newer goes out unseen.
+  await expect.poll(() => asked(page, "pullRequest")).toEqual([[boardRecord.id, { diff: boardRecord.diff }]])
   await expect(page.getByText("Pull request ready")).toBeVisible()
   await expect(pane(page).getByText("View PR")).toBeVisible()
   await expect(session(page)).toBeVisible()
