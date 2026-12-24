@@ -27,6 +27,7 @@ import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipe
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import {
   createMemo,
+  createSignal,
   createUniqueId,
   For,
   onCleanup,
@@ -209,6 +210,11 @@ export function SettingsSelect<T extends string>(
     options: readonly SettingsOption<T>[]
     onChange: (value: T) => void
     disabled?: boolean
+    /**
+     * A save runs: the menu does not open. The button is not disabled, which would drop the focus it has, or gets back
+     * from the menu that is still closing.
+     */
+    busy?: boolean
     /** The menu's least width; the boards use 160 to 260. */
     menuWidth?: number
     /** Shown when no option has the value. */
@@ -219,12 +225,14 @@ export function SettingsSelect<T extends string>(
   const name = () => ("aria-label" in props ? props["aria-label"] : undefined)
   const value = () =>
     props.options.find((option) => option.value === props.value)?.label ?? props.placeholder ?? props.value
+  const [open, setOpen] = createSignal(false)
   return (
-    <VxsMenu placement="bottom-end">
+    <VxsMenu placement="bottom-end" open={open()} onOpenChange={(next: boolean) => setOpen(next && !props.busy)}>
       <VxsMenuTrigger
         type="button"
         data-vxs-settings="select"
         disabled={props.disabled}
+        aria-disabled={props.busy || undefined}
         aria-label={name() ? `${name()}, ${value()}` : undefined}
         aria-labelledby={name() ? undefined : `${props["aria-labelledby"]} ${id}`}
         aria-describedby={props["aria-describedby"]}

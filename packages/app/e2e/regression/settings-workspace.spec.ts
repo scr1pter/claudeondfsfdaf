@@ -179,7 +179,8 @@ test.describe("the new design", () => {
     for (const removed of ["Project rules", "Editor", "Chat", "Voice", "Personalization"])
       await expect(settingsRows(settings, removed)).toHaveCount(0)
     await search.fill("memory")
-    await expect(settingsRows(settings)).toHaveText(["Memory"])
+    // Vector Local has the model for Memory search.
+    await expect(settingsRows(settings)).toHaveText(["Memory", "Vector Local"])
     await search.fill("appearance")
     await expect(settingsRows(settings)).toHaveText(["Appearance"])
     await settingsRows(settings, "Appearance").click()
@@ -195,7 +196,7 @@ test.describe("the new design", () => {
 
     await search.fill("notifications")
     const notifications = await settingsAt(page, "Notifications")
-    await expect(notifications.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible()
+    await expect(notifications.getByRole("heading", { name: "Alerts", exact: true })).toBeVisible()
     await closeSettings(page)
     await openSettings(page)
     await search.fill("update")
