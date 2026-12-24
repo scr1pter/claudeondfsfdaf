@@ -678,6 +678,7 @@ test("only a server started here can be restarted, and it starts again in a new 
 test("closing the drawer keeps the pick, its note and the frozen page", async ({ page }) => {
   await open(page)
   await pickPro(page)
+  await expect(note(page).getByRole("textbox")).toBeFocused()
   await page.keyboard.type("Too tight")
   await button(page, "Collapse the drawer").click()
   await expect(note(page).getByRole("textbox")).toHaveValue("Too tight")
