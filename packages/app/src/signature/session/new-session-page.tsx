@@ -31,6 +31,7 @@ import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
 import { lacksSize, modelReady } from "@/features/local/local-model"
+import { useLocalStatus } from "@/features/local/use-local"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -189,7 +190,11 @@ export function SignatureNewSessionPage(props: {
   }
   const hostModels = async () => {
     const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
-    void dialog.show(() => <DialogLocalSetup />)
+    // This page's own server, which need not be the one selected in the app.
+    void dialog.show(() => {
+      const reader = useLocalStatus({ sdk: serverSDK })
+      return <DialogLocalSetup reader={reader} />
+    })
   }
 
   // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a

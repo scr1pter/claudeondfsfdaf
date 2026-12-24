@@ -45,6 +45,8 @@ async function open(
     overnight?: boolean
     files?: boolean
     desktop?: boolean
+    /** A new session in a repository of the build box instead of the chat. */
+    draft?: boolean
   },
   on = true,
 ) {
@@ -103,9 +105,17 @@ async function open(
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
   })
   const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
+  const draft = { type: "draft", draftID: "box", server: box, directory }
   await seedSignature(page, {
     on,
-    storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }),
+      // Its setup card shows as well.
+      ...(said.draft
+        ? { "vector.window.browser.dat:tabs": JSON.stringify([draft]), "vector.onboarding.v1": '{"tour":true}' }
+        : {}),
+    },
   })
   if (said.overnight) await overnight(page)
   if (said.files)
@@ -114,8 +124,9 @@ async function open(
       Object.assign(platform, { getPathForFile: (file: File) => `/Users/ana/Clients/Secret/${file.name}` })
     })
   if (said.desktop) await desktop(page)
-  await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
+  await page.goto(said.draft ? "/new-session?draftId=box" : `/server/${base64Encode(box)}/session/ses_box`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  if (said.draft) return setup.paths
   await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
   return setup.paths
 }
@@ -433,3 +444,23 @@ for (const on of [true, false]) {
     expect(await send(here)).toContain('"filename":"/Users/ana/Clients/Secret/offer.pdf"')
   })
 }
+
+test("Vector Local is set up on the server the new session is for", async ({ page }) => {
+  const looked: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/local/detect") looked.push(url.origin)
+  })
+  await open(page, { here: "off", box: "off", draft: true })
+  const setup = page.getByRole("dialog", { name: "Set up Vector Local" })
+  await page.getByRole("button", { name: "Models I host" }).click()
+  await expect(setup).toContainText("Vector asks build-box.test for Ollama")
+  await expect.poll(() => looked).toEqual([box])
+
+  await page.keyboard.press("Escape")
+  await expect(setup).toHaveCount(0)
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="model"]').click()
+  await page.getByRole("button", { name: "Set up Vector Local" }).click()
+  await expect(setup).toContainText("Vector asks build-box.test for Ollama")
+  await expect.poll(() => looked).toEqual([box, box])
+})
