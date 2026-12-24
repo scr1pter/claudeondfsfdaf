@@ -1,4 +1,5 @@
 import type { Project, UserMessage } from "@vectordevai/sdk/v2"
+import { useDialogContext } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
 import {
@@ -428,6 +429,7 @@ function CommitDialog(props: {
   check: (message: string) => Promise<CommitCheck>
 }) {
   const dialog = useDialog()
+  const dialogContext = useDialogContext()
   const [message, setMessage] = createSignal(props.defaultMessage)
   const [checking, setChecking] = createSignal(false)
   // What the posting check said about the message as it stands; editing the message checks it again.
@@ -435,12 +437,17 @@ function CommitDialog(props: {
   const valid = () => message().trim().length > 0 && !checking()
   const warning = () => (warned()?.message === message().trim() ? warned()?.warning : undefined)
 
+  const closed = new AbortController()
+  onCleanup(() => closed.abort())
+
   const submit = async () => {
     if (!valid()) return
     const value = message().trim()
     if (!warning()) {
       setChecking(true)
       const result = await props.check(value)
+      // Closed while the check ran: that is a no.
+      if (closed.signal.aborted || !dialogContext.isOpen()) return
       setChecking(false)
       if (result.status !== "clean") {
         setWarned({ message: value, warning: commitWarning(result) })
