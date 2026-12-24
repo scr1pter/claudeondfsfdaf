@@ -2673,7 +2673,8 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   if (!app.controls.length && !board?.controls.length)
     throw nothing("no control in this region, on the board or in the app")
   if (input.names?.length && !chosen.length) throw nothing(`no control with ${input.names.join(" or ")} in its name`)
-  // The same control: its role, name and state, what it is in the code, and what brought it up.
+  // The same control: its role, name and state, and what it is in the code. In a menu or dialog also what brought it
+  // up: "Rename" of a session and "Rename" of a workspace can look the same from here.
   const sameAs = (item: { control: Listed; from?: string }) =>
     [
       item.control.role,
@@ -2681,7 +2682,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       item.control.kind,
       item.control.path.replace(/:\d+/g, ""),
       item.control.chosen,
-      item.from ?? "",
+      item.control.layer ? (item.from ?? "") : "",
     ].join("|")
   if (input.listOnly && input.before)
     for (const control of chosen) if (!control.disabled) input.before.set(sameAs({ control }), input.id)
@@ -2704,7 +2705,9 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       input.before
         ? list.filter((item) => {
             const place = input.before!.get(sameAs(item))
-            if (place === undefined || place === input.id || item.control.disabled) return true
+            if (place === undefined || item.control.disabled) return true
+            // On the page itself, and there before the button was used too: that button only drew it again.
+            if (place === input.id && (!item.from || item.control.layer)) return true
             again.set(place, (again.get(place) ?? 0) + 1)
             return false
           })
@@ -2798,7 +2801,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       }
       wave = first(next)
     }
-    for (const [place, count] of again) notes.push(`${count} controls were used in ${place}: not again here.`)
+    for (const [place, count] of again) notes.push(`${count} controls were used in ${place === input.id ? "this state already" : place}: not again here.`)
     if (screens.length)
       notes.push(
         `${screens.length} controls go to another address. The screens there were not followed, check them on their own boards: ${screens.join(", ")}`,
