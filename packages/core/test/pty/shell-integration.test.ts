@@ -271,6 +271,17 @@ describe("shell integration", () => {
     }),
   )
 
+  withBash("a failure names the folder it ran in without the secret in its path", () =>
+    Effect.gen(function* () {
+      const terminal = yield* open(bash!, SHELLS.bash.files)
+      yield* waitFor("the first prompt", () => terminal.prompts() > 0)
+      yield* terminal.run(`mkdir ghp_${"a1".repeat(18)}; cd ghp_*; false`)
+      yield* terminal.run("ls /no-such-folder")
+      const failure = yield* waitFor("the failure", () => terminal.failures.at(-1))
+      expect(failure.cwd).toBe(path.join(terminal.home, "[redacted]"))
+    }),
+  )
+
   withBash("a dismissed failure is gone for everyone, and an older id dismisses nothing", () =>
     Effect.gen(function* () {
       const terminal = yield* open(bash!, SHELLS.bash.files)

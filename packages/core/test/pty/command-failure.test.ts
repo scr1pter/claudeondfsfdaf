@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { CommandFailure } from "@vectordevai/core/pty/command-failure"
+import { CommandSecrets } from "@vectordevai/core/pty/command-secrets"
 
 const size = { cols: 80, rows: 24 }
 const output = (raw: string, env: Record<string, string | undefined> = {}) => CommandFailure.output(raw, size, env)
@@ -474,6 +475,15 @@ describe("the output of a failed command", () => {
     const shown = [hex, id, integrity.slice(20, 60), "swordfish"]
     expect(given.filter((text) => shown.some((value) => output(text).output.includes(value)))).toEqual([])
     expect(output(`GET /hooks/${id} 500`, { HOOK_SECRET: id }).output).toBe("GET /hooks/[redacted] 500")
+  })
+
+  test("the folder it ran in is given with what looks like a secret masked", () => {
+    expect(CommandSecrets.folder("/work/ghp_abcdefghijklmnopqrstuvwxyz0123456789/app", {})).toBe("/work/[redacted]/app")
+    expect(CommandSecrets.folder("/work/swordfish-harbour/app", { DEPLOY_TOKEN: "swordfish-harbour" })).toBe(
+      "/work/[redacted]/app",
+    )
+    const folder = "/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/token-service"
+    expect(CommandSecrets.folder(folder, {})).toBe(folder)
   })
 
   test("masks the headers curl -v prints", () => {
