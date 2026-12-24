@@ -9,6 +9,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { BRANCH_PATTERN, HEAD_SHA_PATTERN, JOB_ID_PATTERN, isRepositoryName } from "@vectordevai/schema/everywhere"
 import { execGit } from "./git"
 import { parseGithubRemote } from "./github-api"
+import { policyNow } from "./local-policy"
 
 // The allowlist, flags and environment are shared with the engine's unattended checkout (EV-12).
 export { GIT_HARDENING, runnerGitEnvironment, safeRepositoryConfig } from "@vectordevai/core/everywhere/git"
@@ -43,7 +44,7 @@ function mapsRepository(config: string, repository: string) {
  * commits, so the network log tells it from a fetch (GET). Nothing is decided with Vector Local off.
  */
 function localBlocks(remote: string, method: "GET" | "POST") {
-  if (!Egress.policy().enabled) return false
+  if (!policyNow().enabled) return false
   if (!URL.canParse(remote)) return true
   return Egress.decide({ source: "git-remote", url: `${new URL(remote).origin}/`, method }).decision !== "allow"
 }
@@ -141,9 +142,9 @@ export function createEverywhereGit(input: {
       return false
     }
   }
-  // With Vector Local on, as `git add -A` stages but without looking inside a repository in the worktree.
+  // As `git add -A` stages, but without looking inside a repository in the worktree: a job's commands always run in the
+  // offline sandbox, with Vector Local off too, and one of them may have made a submodule's folder its own repository.
   const stageAll = async (directory: string) => {
-    if (!Egress.policy().enabled) return void (await run(["add", "-A", "--", "."], directory))
     // A listing names every file in a large repository, which `add` never prints.
     const list = async (args: readonly string[]) =>
       Buffer.from(await run(args, directory, false, { maxBuffer: 256 * 1024 * 1024, bytes: true }), "latin1")
@@ -195,7 +196,7 @@ export function createEverywhereGit(input: {
     async commit(snapshot: GitSnapshot, directory: string, message: string) {
       if (!await unchanged(snapshot, directory) || !input.identity.name.trim() || !input.identity.email.trim() || /[\r\n\0]/.test(input.identity.name + input.identity.email)) return undefined
       // With nothing to commit git looks inside the repositories in this one. The runner commits only what it staged.
-      await run(["-c", `user.name=${input.identity.name}`, "-c", `user.email=${input.identity.email}`, "commit", "--no-verify", ...(Egress.policy().enabled ? ["--allow-empty"] : []), "-m", message], directory)
+      await run(["-c", `user.name=${input.identity.name}`, "-c", `user.email=${input.identity.email}`, "commit", "--no-verify", "--allow-empty", "-m", message], directory)
       return (await run(["rev-parse", "HEAD"], directory)).trim()
     },
     async push(snapshot: GitSnapshot, directory: string, branch: string) {
