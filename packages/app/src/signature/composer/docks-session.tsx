@@ -28,13 +28,10 @@ import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/co
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { createTodoSummary, type SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
 import { closeSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
-import { keepKeyboard } from "./keep-keyboard"
+import { giveToBox, keepKeyboard, WAIT_MS } from "./keep-keyboard"
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
-
-/** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
-const WAIT_MS = 700
 
 /** Two presses this close, in pixels, are on one spot. A finger's two taps are further apart than a mouse's clicks. */
 const SPOT = { mouse: 8, finger: 40 }
@@ -214,8 +211,7 @@ export function SignatureAsk(props: {
   onCleanup(() => {
     clearTimeout(timer)
     const active = document.activeElement
-    if (root.contains(active) || (held && (!active || active === document.body)))
-      editor()?.focus({ preventScroll: true })
+    if (root.contains(active) || (held && (!active || active === document.body))) giveToBox(editor())
   })
 
   return (

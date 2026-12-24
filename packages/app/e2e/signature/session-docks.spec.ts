@@ -1414,6 +1414,39 @@ for (const item of [
     await expect(app.editor).toBeFocused()
   })
 
+for (const item of [
+  { button: "Not now", options: { header: true, tried: true }, words: "Fix the crash on start" },
+  { button: "Remove from queue", options: { ...busy, queue: "waiting" as const }, words: "Half a sentence" },
+  { button: "Allow once", options: { ...busy, ask: commandAsk }, words: "Half a sentence" },
+  { button: /^Restore message: Rename/, options: { header: true, revert: true } },
+])
+  test(`a second Enter right after ${item.button} sends nothing, and one after another key does`, async ({ page }) => {
+    const app = await open(page, item.options)
+    const sent = () => app.posts.filter((post) => post.path.endsWith("/prompt_async"))
+    if (item.words) {
+      await app.editor.click()
+      await page.keyboard.type(item.words)
+    }
+    if (item.options.ask) await armed(page, commandAsk.patterns[0]!)
+    await page
+      .locator('[data-component="session-composer-region"]')
+      .getByRole("button", { name: item.button })
+      .first()
+      .focus()
+    await page.keyboard.press("Enter")
+    if (item.options.ask) app.answered("per_tool")
+    await expect(app.editor).toBeFocused()
+    await expect(app.editor).toHaveText(/\S/)
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(sent()).toEqual([])
+    if (item.words) await expect(app.editor).toHaveText(item.words)
+    await page.keyboard.type("!")
+    await page.keyboard.press("Enter")
+    await expect(app.editor).toHaveText("")
+  })
+
 test("a click on a dock's button leaves the message box alone, so a phone's keyboard stays away", async ({ page }) => {
   const app = await open(page, { header: true, interrupted: true })
   const dock = page.getByRole("region", { name: "Stopped subagents" })

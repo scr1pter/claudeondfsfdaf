@@ -1,5 +1,25 @@
 import { onCleanup } from "solid-js"
 
+/** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
+export const WAIT_MS = 700
+
+/**
+ * Puts the focus on the message box. An Enter or Space right after it was the second press for the button that had the
+ * focus, so it must not send what is half written there. The next other key, or the wait, ends that.
+ */
+export function giveToBox(box: HTMLElement | null | undefined) {
+  if (!box) return
+  box.focus({ preventScroll: true })
+  const heard = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" && event.key !== " ") return done()
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  const done = () => box.removeEventListener("keydown", heard, { capture: true })
+  box.addEventListener("keydown", heard, { capture: true })
+  setTimeout(done, WAIT_MS)
+}
+
 /**
  * The `ref` of what stands above the message box or in its place. A button there often goes with what it did, or turns
  * off while that is under way, and the focus with it, so the next Tab would start at the top of the window. The message
@@ -15,9 +35,11 @@ export function keepKeyboard(root: HTMLElement) {
     requestAnimationFrame(() => {
       const active = document.activeElement
       if (active && active !== document.body && active !== from) return
-      Array.from(document.querySelectorAll<HTMLElement>('[data-component="prompt-input"]'))
-        .find((box) => box.checkVisibility())
-        ?.focus({ preventScroll: true })
+      giveToBox(
+        Array.from(document.querySelectorAll<HTMLElement>('[data-component="prompt-input"]')).find((box) =>
+          box.checkVisibility(),
+        ),
+      )
     })
   }
   const listen = (event: MouseEvent) => {
@@ -26,6 +48,13 @@ export function keepKeyboard(root: HTMLElement) {
     pressed = button && event.detail === 0 && button === document.activeElement ? button : undefined
   }
   root.addEventListener("click", listen, { capture: true })
+  // The person went on elsewhere and the button is still there: when it goes later, that is not their doing.
+  root.addEventListener("focusout", () =>
+    queueMicrotask(() => {
+      if (pressed?.isConnected && !pressed.matches(":disabled") && pressed !== document.activeElement)
+        pressed = undefined
+    }),
+  )
   const gone = new MutationObserver(() => {
     if (pressed && (!pressed.isConnected || pressed.matches(":disabled"))) handOver()
   })
