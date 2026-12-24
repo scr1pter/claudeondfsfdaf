@@ -9,6 +9,7 @@ import { Egress } from "./egress"
 import { EgressAttribution } from "./attribution"
 import { EgressGuard } from "./guard"
 import { LocalErrors } from "./errors"
+import { LocalIdentity } from "./identity"
 import { ModelSlots } from "./model-slots"
 import { LocalPolicy } from "./policy"
 import { LlamaCppServer } from "./servers/llamacpp"
@@ -315,18 +316,12 @@ export async function spki(origin: string, timeout = IDENTIFY_TIMEOUT.remote): P
   })
 }
 
-export const Change = Schema.Literals(["kind", "version", "models", "spki"])
-export type Change = typeof Change.Type
+export const Change = LocalIdentity.Change
+export type Change = LocalIdentity.Change
 
 /** What differs between the identity a server was added with and the one it has now. */
 export function changes(pin: Pin, server: Server): readonly Change[] {
-  const differs: Record<Change, boolean> = {
-    kind: pin.kind !== server.pin.kind,
-    version: pin.version !== undefined && pin.version !== server.pin.version,
-    models: pin.models !== undefined && pin.models !== server.pin.models,
-    spki: (pin.spki ?? null) !== (server.pin.spki ?? null),
-  }
-  return Change.literals.filter((change) => differs[change])
+  return LocalIdentity.changes(pin, server.pin)
 }
 
 /** The warning when a server's identity changed: "gpu-box:8000 now answers as a different server. …" */
