@@ -2123,6 +2123,34 @@ it.effect("automatic publication requires account consent for future updates", (
   }),
 )
 
+it.effect("the consent to share future sessions automatically can be read and taken back", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    expect(yield* service.automatic()).toEqual({ agreed: false })
+    const info = yield* service.publish({ ...publish(session.sessionID), remember: true })
+    expect(yield* service.automatic()).toEqual({ agreed: true })
+    // Another publication without it, and removing the copy it was given with, leave it as it is.
+    yield* service.unshare(session.sessionID)
+    yield* service.publish(publish(session.sessionID))
+    expect(yield* service.automatic()).toEqual({ agreed: true })
+
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    expect(yield* service.automatic()).toEqual({ agreed: false })
+    const sent = remote.requests.length
+    expect(yield* service.auto(yield* setup)).toBeUndefined()
+    expect(remote.requests).toHaveLength(sent)
+    // What is public already stays until it is removed.
+    expect(remote.snapshots.size).toBe(1)
+    expect(remote.snapshots.has(info.id)).toBe(false)
+    // It can be given again.
+    yield* service.unshare(session.sessionID)
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    expect(yield* service.automatic()).toEqual({ agreed: true })
+  }),
+)
+
 it.effect("zero data retention keeps a held conversation off Vector's servers, live updates included", () =>
   Effect.gen(function* () {
     const shares = yield* PublicSessionShare.Service

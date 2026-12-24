@@ -9098,6 +9098,10 @@ export type PublicSessionArchive = {
   messages: Array<PublicSessionMessage>
 }
 
+export type PublicSessionAutomatic = {
+  agreed: boolean
+}
+
 export type WorkspaceEventConnectionStatus = {
   workspaceID: string
   status: "connected" | "connecting" | "disconnected" | "error"
@@ -21907,6 +21911,83 @@ export type SessionShareFlushResponses = {
 }
 
 export type SessionShareFlushResponse = SessionShareFlushResponses[keyof SessionShareFlushResponses]
+
+export type SessionShareAutomaticStopData = {
+  body?: never
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{id}/share/automatic"
+}
+
+export type SessionShareAutomaticStopErrors = {
+  /**
+   * PublicSessionError | InvalidRequestError
+   */
+  400: PublicSessionError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionShareAutomaticStopError = SessionShareAutomaticStopErrors[keyof SessionShareAutomaticStopErrors]
+
+export type SessionShareAutomaticStopResponses = {
+  /**
+   * PublicSession.Automatic
+   */
+  200: PublicSessionAutomatic
+}
+
+export type SessionShareAutomaticStopResponse =
+  SessionShareAutomaticStopResponses[keyof SessionShareAutomaticStopResponses]
+
+export type SessionShareAutomaticData = {
+  body?: never
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{id}/share/automatic"
+}
+
+export type SessionShareAutomaticErrors = {
+  /**
+   * PublicSessionError | InvalidRequestError
+   */
+  400: PublicSessionError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionShareAutomaticError = SessionShareAutomaticErrors[keyof SessionShareAutomaticErrors]
+
+export type SessionShareAutomaticResponses = {
+  /**
+   * PublicSession.Automatic
+   */
+  200: PublicSessionAutomatic
+}
+
+export type SessionShareAutomaticResponse = SessionShareAutomaticResponses[keyof SessionShareAutomaticResponses]
 
 export type SessionSummarizeData = {
   body?: {
