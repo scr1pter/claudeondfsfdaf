@@ -108,6 +108,9 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - What you type right after New session arrives in the new message box.
 - A click on a session shows its page at once, also while its messages are slow to arrive, and a message sent meanwhile goes out with its files and comments.
 - Search finds the free automatic model by the name it is shown with.
+- A comment on a plan is no longer lost when another message arrives while the conversation is still opening. (both)
+- An undone message no longer replaces a terminal command in the message box; the up arrow brings it back. (both)
+- The Panels menu and the header say the same number of changed files.
 
 ## Limits to name
 
