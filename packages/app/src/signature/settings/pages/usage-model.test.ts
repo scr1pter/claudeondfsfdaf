@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { normalizeUsageSummary } from "@/utils/usage-summary"
-import { ACTIVITY_WEEKS, activityWeeks, dayLevel, runLength } from "./usage-model"
+import { ACTIVITY_WEEKS, activeInMap, activityWeeks, dayLevel, runLength } from "./usage-model"
 
 const now = new Date(2026, 10, 11, 9)
 const day = (date: string, tasks: number, tokens = 0, codium = 0) => ({ date, tasks, tokens, codium, cost: 0 })
@@ -14,6 +14,10 @@ const find = (view: "daily" | "weekly" | "cumulative", date: string) =>
     .find((item) => item.date === date)!
 
 describe("the Usage page's activity map", () => {
+  test("says only the days it draws, not every day ever recorded", () => {
+    expect(activeInMap(summary, now)).toBe(3)
+  })
+
   test("ends with this week, starts each week on Monday and marks the days to come", () => {
     const weeks = activityWeeks(summary, "daily", now)
     expect(weeks).toHaveLength(ACTIVITY_WEEKS)

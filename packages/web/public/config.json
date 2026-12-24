@@ -2258,6 +2258,10 @@
               },
               "description": "Tools that should only be available to primary agents."
             },
+            "browser_check": {
+              "type": "boolean",
+              "description": "After editing a web page, have the agent open it on the local development server in Vector's browser and check it for errors before it calls the work done (default: false). A repository cannot turn it on."
+            },
             "continue_loop_on_deny": {
               "type": "boolean",
               "description": "Continue the agent loop when a tool call is denied"

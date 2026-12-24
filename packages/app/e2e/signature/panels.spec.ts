@@ -104,11 +104,11 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
       .locator('[data-vxs-panels-menu] [role="menuitemradio"] [data-part="glyph"]')
       .evaluateAll((nodes) => nodes.map((node) => node.innerHTML))
   const drawn = await glyphs()
-  expect(drawn).toHaveLength(4)
+  expect(drawn).toHaveLength(5)
   await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
   await expect(strip(page)).toHaveAttribute("data-kind", "panes")
   // The strip's chip draws that glyph too.
-  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[3])
+  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[4])
 
   const add = strip(page).getByRole("button", { name: "Open a panel" })
   await add.focus()
@@ -120,7 +120,7 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   await expect(menu).toHaveAttribute("data-vxs-panel-surface", "")
   expect(await glyphs()).toEqual(drawn)
   const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
-  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Artifacts/, /^Context/, /^Hide side panel/])
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Plan/, /^Artifacts/, /^Context/, /^Hide side panel/])
   await expect(rows.first()).toBeFocused()
   await page.keyboard.press("End")
   await expect(rows.last()).toBeFocused()

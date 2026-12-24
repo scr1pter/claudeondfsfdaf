@@ -28,7 +28,11 @@ export type View = {
 }
 
 type Message = {
-  readonly info: { readonly id: string; readonly role: "user" | "assistant"; readonly time: { readonly created: number } }
+  readonly info: {
+    readonly id: string
+    readonly role: "user" | "assistant"
+    readonly time: { readonly created: number }
+  }
   readonly parts: readonly Part[]
 }
 // Only what the fold reads, so both the engine's messages and the client's own message types fit.
@@ -139,9 +143,17 @@ export function done(view: Pick<View, "plan" | "status">) {
 }
 
 export function summary(view: View): SessionPlan.Summary | undefined {
-  if (view.state === "drafting" && view.request)
-    return { state: "drafting", steps: 0, files: 0, done: 0, messageID: view.request }
   const held = view.versions.at(-1)
+  if (view.state === "drafting" && view.request)
+    return {
+      state: "drafting",
+      // The plan that still waits when no new one comes: the turn answered in words, or was stopped.
+      ...(view.plan && !view.approved ? { version: view.plan.version } : {}),
+      steps: 0,
+      files: 0,
+      done: 0,
+      messageID: held?.messageID ?? view.request,
+    }
   if (!view.plan || !held || view.state === "empty" || view.state === "drafting") return undefined
   return {
     // An idle session tells its reader that a running plan has stopped.
@@ -163,12 +175,18 @@ export function markdown(plan: SessionPlan.Plan) {
       `${index + 1}. **${line(step.title)}**`,
       ...(step.description ? [indent(step.description)] : []),
       ...(step.files.length
-        ? [indent(`Files: ${step.files.map((file) => `\`${line(file.path)}\`${file.isNew ? " (new)" : ""}`).join(", ")}`)]
+        ? [
+            indent(
+              `Files: ${step.files.map((file) => `\`${line(file.path)}\`${file.isNew ? " (new)" : ""}`).join(", ")}`,
+            ),
+          ]
         : []),
       ...step.substeps.map((item) => indent(`- ${item.command ? `\`${line(item.text)}\`` : line(item.text)}`)),
     ].join("\n"),
   )
-  return [`# ${line(plan.title)}`, ...(plan.goal ? ["## Goal", plan.goal] : []), "## Steps", ...steps].join("\n\n") + "\n"
+  return (
+    [`# ${line(plan.title)}`, ...(plan.goal ? ["## Goal", plan.goal] : []), "## Steps", ...steps].join("\n\n") + "\n"
+  )
 }
 
 /** One sentence for the conversation. Steps are named by the numbers the person saw before the edit. */
@@ -251,9 +269,7 @@ function written(state: Run, plan: SessionPlan.Plan, from: { messageID: string; 
 }
 
 function stepped(state: Run, metadata: unknown): Run {
-  const value = Option.getOrUndefined(
-    SessionPlan.decodeProgress(isRecord(metadata) ? metadata.planStep : undefined),
-  )
+  const value = Option.getOrUndefined(SessionPlan.decodeProgress(isRecord(metadata) ? metadata.planStep : undefined))
   const approved = state.approved ?? state.typed
   if (!value || !approved || !state.plan || state.plan.version !== value.version) return state
   if (!state.plan.steps.some((step) => step.id === value.step)) return state

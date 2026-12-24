@@ -6,11 +6,13 @@ import type { Session } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { usePermission } from "@/context/permission"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { roots } from "@/pages/layout/helpers"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { isInternalSession } from "@/utils/internal-sessions"
-import { legacySessionHref } from "@/utils/session-route"
+import { sessionHref } from "@/utils/session-route"
 import { orderLive, summarizeLive, type LiveSource, type LiveState } from "./live-order"
 import { signatureSample } from "./sample"
 
@@ -29,6 +31,7 @@ export function useLiveItems() {
   const layout = useLayout()
   const serverSync = useServerSync()
   const permission = usePermission()
+  const serverSDK = useServerSDK()
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
@@ -56,7 +59,8 @@ export function useLiveItems() {
     state: input.state,
     created: input.session.time.created,
     updated: input.session.time.updated ?? input.session.time.created,
-    href: legacySessionHref(input.session.directory, input.session.id),
+    // The header of another server's session lists that server's.
+    href: sessionHref(ServerConnection.key(serverSDK().server), input.session.id),
     session: input.session.id,
   })
   const sessions = createMemo(() => {

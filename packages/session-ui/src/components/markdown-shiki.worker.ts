@@ -29,6 +29,10 @@ const queue = createLatestWorkerQueue<Extract<MarkdownWorkerRequest, { type: "hi
 self.onmessage = (event: MessageEvent<MarkdownWorkerRequest>) => {
   if (event.data.type === "init") {
     highlighter ??= createHighlighter({ themes: [event.data.theme], langs: [] })
+    void highlighter.then(
+      () => post({ type: "ready" }),
+      () => undefined,
+    )
     return
   }
   if (event.data.type === "dispose") {
@@ -44,8 +48,10 @@ async function highlight(request: Extract<MarkdownWorkerRequest, { type: "highli
     const instance = await highlighter
     if (!instance) throw new Error("Shiki worker is not initialized")
     const language = request.language in bundledLanguages ? request.language : "text"
-    if (!instance.getLoadedLanguages().includes(language))
-      await instance.loadLanguage(bundledLanguages[language as BundledLanguage])
+    if (!instance.getLoadedLanguages().includes(language)) {
+      post({ type: "loading" })
+      await instance.loadLanguage(bundledLanguages[language as BundledLanguage]).finally(() => post({ type: "ready" }))
+    }
 
     if (request.complete) {
       const result = instance.codeToTokens(request.text, { lang: language as BundledLanguage, theme: "Vector" })

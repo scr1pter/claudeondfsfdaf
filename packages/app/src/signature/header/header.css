@@ -584,7 +584,7 @@ html[data-shell="signature"] [data-vxs-part="ring"]:active {
   background: var(--vxs-row-pressed);
 }
 html[data-shell="signature"] [data-vxs-part="ring-track"] {
-  stroke: var(--vxs-hairline-strong);
+  stroke: var(--vxs-track);
 }
 html[data-shell="signature"] [data-vxs-part="ring-value"] {
   stroke: var(--vxs-text-3);

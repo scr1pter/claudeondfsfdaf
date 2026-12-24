@@ -11,6 +11,7 @@ import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { SignatureWorkLine } from "@/signature/composer/docks"
+import { openDoor } from "@/signature/frame/doors"
 import { useFrameContext } from "@/signature/frame/frame-context"
 import { useSidePanelState } from "@/signature/header/panels-button"
 import { panelCommand } from "@/signature/registry/panels"
@@ -159,6 +160,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               data-slot="watch"
               aria-pressed={paned(run.session) ? shown() : undefined}
               title={tip()}
+              onKeyDown={onePress}
               onClick={() => {
                 if (shown()) return layout.view().reviewPanel.close()
                 if (!beside(run.session)) void actions.watch(run.session, control() ? "control" : "view")
@@ -185,6 +187,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               size={24}
               kind="ghost"
               title={language.t("vxs.cloud.files.tip")}
+              onKeyDown={onePress}
               onClick={() => void actions.files(run.session.id)}
               {...waiting()}
             >
@@ -322,7 +325,12 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             type="button"
             data-slot="jobs"
             title={language.t("vxs.cloud.jobs.tip")}
-            onClick={() => dialog.show(() => <DialogHostedJobs computer={props.computer} />)}
+            onKeyDown={onePress}
+            onClick={() =>
+              openDoor("cloud-jobs", { computer: props.computer }, () =>
+                dialog.show(() => <DialogHostedJobs computer={props.computer} />),
+              )
+            }
           >
             {language.t("vxs.cloud.jobs")}
           </button>

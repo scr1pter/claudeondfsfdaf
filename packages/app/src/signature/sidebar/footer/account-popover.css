@@ -55,7 +55,7 @@ html[data-shell="signature"] [data-vxs-account-popover] [role="meter"] {
   margin-bottom: 6px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--vxs-hairline-strong);
+  background: var(--vxs-track);
 }
 
 html[data-shell="signature"] [data-vxs-account-popover] [role="meter"] > div {
@@ -105,7 +105,7 @@ html[data-shell="signature"] [data-vxs-account-popover] [data-part="days"] > spa
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--vxs-hairline-strong);
+  background: var(--vxs-track);
 }
 
 html[data-shell="signature"] [data-vxs-account-popover] [data-part="days"] > [data-active] {

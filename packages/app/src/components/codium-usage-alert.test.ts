@@ -4,7 +4,7 @@ import { resetPhoneAlerts, sendPhoneAlert, type PhoneAlert } from "@/context/pho
 import type { Platform } from "@/context/platform"
 import type { QuietHours } from "@/context/settings"
 import { codiumChanged, codiumTurnEnded, type VectorAccountPlatform } from "@/vector-account"
-import { sendUsageAlert, watchUsageAlerts } from "./codium-usage-alert"
+import { onUsageAlert, sendUsageAlert, watchUsageAlerts } from "./codium-usage-alert"
 import { usageShare } from "./settings-v2/codium-usage-model"
 
 type Plan = NonNullable<ModelPlanStatus.Status["plan"]>
@@ -62,7 +62,7 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
     options?: { force?: boolean }
     delivered: boolean
   }[] = []
-  const sent = { periods: new Set<string>(), phone: new Set<string>() }
+  const sent = { periods: new Set<string>(), phone: new Set<string>(), shown: new Set<string>() }
   const choices = { quiet: null as QuietHours | null }
   const platform = {
     notify: async (title: string, description?: string, href?: string, options?: { force?: boolean }) => {
@@ -245,6 +245,31 @@ describe("the Codium 80% usage alert", () => {
     expect(phoneFirst.phone).toHaveLength(1)
     expect(phoneFirst.desktop).toHaveLength(0)
   })
+
+  test("the Signature shell hears of it once a period, with the same switch and threshold", async () => {
+    const heard = { times: 0 }
+    const stop = onUsageAlert(() => void heard.times++)
+    const card = app([true, true])
+    await card.read(status(0.21))
+    await card.read(status(0.19), off)
+    // Beside this computer's notification, so not for someone who only has the phone alert on.
+    await app().read(status(0.19), { desktop: false, phone: true })
+    expect(heard.times).toBe(0)
+    // Said once, while the notification that failed is tried again.
+    await card.read(status(0.19))
+    await card.read(status(0.18))
+    await card.read(status(0.17))
+    expect(heard.times).toBe(1)
+    expect(card.desktop).toHaveLength(3)
+    // The next billing period, and another account.
+    await card.read(status(0.1, { renewsAt: 1_802_600_000_000 }))
+    expect(heard.times).toBe(2)
+    await card.read(status(0.1), both, "account-b")
+    expect(heard.times).toBe(3)
+    stop()
+    await card.read(status(0.1), both, "account-c")
+    expect(heard.times).toBe(3)
+  })
 })
 
 /**
@@ -285,7 +310,7 @@ function watched(switches: { desktop: boolean; phone: boolean }, read: () => Mod
         alert,
         noon,
       ),
-    sent: { periods: new Set<string>(), phone: new Set<string>() },
+    sent: { periods: new Set<string>(), phone: new Set<string>(), shown: new Set<string>() },
     schedule: (callback, ms) => {
       timers.push({ callback, ms })
       return timers.length as unknown as ReturnType<typeof setTimeout>
@@ -351,6 +376,20 @@ describe("the 80% usage alert without Settings open", () => {
     expect(app.desktop).toEqual([])
     expect(app.phone).toEqual([])
     app.stop()
+  })
+
+  test("the Signature shell hears of what the app's own check finds, with Settings closed", async () => {
+    const heard = { times: 0 }
+    const stop = onUsageAlert(() => void heard.times++)
+    const app = watched(both, () => status(0.1, {}, { listed: ["alerts"], entitlements: { rank: 3 } }))
+    codiumTurnEnded()
+    await app.elapse()
+    codiumTurnEnded()
+    await app.elapse()
+    expect(app.desktop).toHaveLength(1)
+    expect(heard.times).toBe(1)
+    app.stop()
+    stop()
   })
 
   test("below 80% used it reads and sends nothing", async () => {

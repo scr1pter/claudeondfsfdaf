@@ -22,6 +22,8 @@ import { useServerSync } from "@/context/server-sync"
 import type { ServerConnection } from "@/context/server"
 import { showToast } from "@/utils/toast"
 import type { ServerScope } from "@/utils/server-scope"
+import { useSignature } from "@/signature/flag"
+import { TrustQuestion } from "@/signature/screens/onboarding/trust-question"
 
 /**
  * A project's own vector.json and .vector settings (agents, commands, plugins, MCP servers) can run code, so the
@@ -226,6 +228,7 @@ function DialogProjectTrust(props: {
 }) {
   const dialog = useDialog()
   const language = useLanguage()
+  const signature = useSignature()
   const [pending, setPending] = createSignal(false)
   const copy = () => DIALOG_COPY[props.folder ? "workspace" : "repository"][props.changed ? "changed" : "ask"]
   // Escape can close the dialog while the approval is still saving; closing again then would close whatever is on top.
@@ -244,6 +247,21 @@ function DialogProjectTrust(props: {
       if (trusted && state.open) dialog.close()
     })
   }
+
+  if (signature())
+    return (
+      <TrustQuestion
+        title={language.t(copy().title)}
+        description={language.t(copy().description, { name: props.name })}
+        folder={props.folder}
+        later={language.t(props.folder ? "project.trust.dialog.workspace.later" : "project.trust.dialog.later")}
+        notNow={language.t("project.trust.dialog.notNow")}
+        trust={language.t(props.folder ? "project.trust.dialog.workspace.trust" : "project.trust.dialog.trust")}
+        pending={pending()}
+        onNotNow={() => dialog.close()}
+        onTrust={trust}
+      />
+    )
 
   return (
     <DialogV2 fit class="vector-project-trust-dialog">

@@ -27,6 +27,8 @@ export type PanelDefinition = {
   /** How wide the side panel opens when this is the first pane in it (px, the board's). Default PANEL_WIDTH. */
   width?: number
   badge?(ctx: PanelContext): PanelBadge | undefined
+  /** Runs once while the session's side panel is mounted, the pane open or not: keeps what `badge` reads. */
+  hold?(ctx: PanelContext): void
   /** Runs after the pane opens from a key, the palette, "/" or code (no source). */
   onCommand?(ctx: PanelContext, source?: CommandSource): void
   canOpen(ctx: PanelContext): boolean
