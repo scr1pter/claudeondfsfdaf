@@ -1,5 +1,6 @@
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -9,12 +10,13 @@ import {
   newSession,
   openProject,
   openSettings,
+  pickOption,
   sendPrompt,
   test,
   transcript,
   waitForReply,
 } from "../helpers"
-import { chooseSetting, messageText, openSessionID, sessionMessages, submitButton } from "./support"
+import { messageText, openSessionID, sessionMessages, submitButton } from "./support"
 
 // Feature 2: follow-ups while Vector works. Steer (the default) joins a message to the running turn at its next step;
 // Queue holds it until the turn ends; Alt+Enter does the other for one message.
@@ -80,9 +82,7 @@ test("Alt+Enter while a turn runs queues: the message waits in the dock and goes
   await follow(page, "Then list the open questions", "Alt+Enter")
   await expect(dock(page)).toBeVisible()
   await expect(dock(page)).toHaveAttribute("aria-label", "1 queued message")
-  await expect(dock(page).locator('[data-component="session-followup-row"]')).toHaveText(
-    /Then list the open questions/,
-  )
+  await expect(dock(page).locator('[data-component="session-followup-row"]')).toHaveText(/Then list the open questions/)
   // Queued, not sent: the transcript does not show it while the turn runs.
   await expect(userBubble(page, "Then list the open questions")).toHaveCount(0)
 
@@ -111,11 +111,11 @@ test("with Queue chosen in Settings, Enter queues; Delete drops a queued message
   // Suspect: SelectRow in app/src/components/settings-v2/parts/page.tsx renders SelectV2 without a mount inside the
   // dialog or an overlay z-index (SelectV2 portals to body by default); computer.tsx passes
   // mount=closest('[data-slot="dialog-content"]') and vectorscope.tsx passes portalMount and overlayZIndex.
-  test.fail(true, "bug: Settings select lists close at once or open under the Settings dialog")
   await model.queue({ tools: [readme()], hold: 10_000 }, { text: "Answered the steered follow-up." })
   await openProject(page)
+  test.fail(!(await signature(page)), "bug: Settings select lists close at once or open under the Settings dialog")
   const settings = await openSettings(page, "General")
-  await chooseSetting(settings, "Follow-up behavior", "Queue")
+  await pickOption(settings, "Follow-up behavior", "Queue")
   await page.keyboard.press("Escape")
   await expect(settings).toBeHidden()
 

@@ -1,10 +1,10 @@
-import type { EgressEvent, LocalSource, VectorClient } from "@vectordevai/sdk/v2/client"
-import { For, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import type { LocalSource, VectorClient } from "@vectordevai/sdk/v2/client"
+import { For, Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogBody, DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
-import { GUEST, LOG_TITLE, exportName, logDescription, logRows, refusal, type LogFilter } from "./local-model"
-import { message } from "./allow-dialog"
+import { GUEST, LOG_TITLE, logDescription } from "./local-model"
+import { shortID, useEgressLog } from "./use-egress-log"
 import "./local.css"
 
 // The network log, "What Vector sent" (section 8.5): one row per request Vector decided while Vector Local was on,
@@ -39,65 +39,20 @@ export function EgressLog(props: {
   sessionTitle?: (id: string) => string | undefined
 }) {
   const dialog = useDialog()
-  const [filter, setFilter] = createSignal<LogFilter>({ result: "all", session: props.session, text: "" })
-  const [version, setVersion] = createSignal(0)
-  const [notice, setNotice] = createSignal("")
-  const [error, setError] = createSignal("")
-  const [events] = createResource(
-    () => version() + 1,
-    () =>
-      props.client.local.egress
-        .list({}, { throwOnError: false })
-        .then((result) => ({ data: result.data, status: result.response?.status, error: result.error }))
-        .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
-  )
-  const guest = () => events.latest?.status === 401 || events.latest?.status === 403
-  const all = (): readonly EgressEvent[] => events.latest?.data ?? []
-  const rows = createMemo(() => logRows(all(), { filter: filter(), sources: props.sources }))
-  const refresh = () => setVersion((value) => value + 1)
-  // Read again every five seconds while the log is open, so a running session's requests appear.
-  const timer = setInterval(refresh, 5_000)
-  onCleanup(() => clearInterval(timer))
-
-  const download = async (format: "csv" | "jsonl") => {
-    setError("")
-    const result = await props.client.local.egress
-      .export(
-        { format, ...(filter().session ? { session: filter().session } : {}) },
-        { throwOnError: false, parseAs: "text" },
-      )
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    if (result.error || typeof result.data !== "string") return setError(message(refusal(result.error)))
-    const url = URL.createObjectURL(
-      new Blob([result.data], { type: format === "csv" ? "text/csv" : "application/x-ndjson" }),
-    )
-    const link = document.createElement("a")
-    link.href = url
-    link.download = exportName(format)
-    link.click()
-    URL.revokeObjectURL(url)
-    setNotice(`Exported as ${link.download}.`)
-  }
+  const log = useEgressLog(props)
+  const filter = log.filter
+  const setFilter = log.setFilter
+  const events = log.events
+  const all = log.all
+  const rows = log.rows
+  const notice = log.notice
+  const error = log.error
 
   const clear = () =>
-    void dialog.push(() => (
-      <DialogClearLog
-        onClear={async () => {
-          const result = await props.client.local.egress
-            .clear({}, { throwOnError: false })
-            .catch((cause: unknown) => ({ error: cause, data: undefined }))
-          if (result.data !== true) {
-            setError(message(refusal(result.error)))
-            return
-          }
-          setNotice("The network log is erased.")
-          refresh()
-        }}
-      />
-    ))
+    void dialog.push(() => <DialogClearLog onClear={log.clear} />)
 
   return (
-    <Show when={!guest()} fallback={<p data-slot="local-note">{GUEST}</p>}>
+    <Show when={!log.guest()} fallback={<p data-slot="local-note">{GUEST}</p>}>
       <div data-component="local-log">
         <div data-slot="local-log-toolbar">
           <div role="group" aria-label="Result" data-slot="local-segmented">
@@ -150,18 +105,18 @@ export function EgressLog(props: {
             }}
           />
           <span data-slot="local-spacer" />
-          <ButtonV2 size="small" variant="ghost" onClick={refresh}>
+          <ButtonV2 size="small" variant="ghost" onClick={log.refresh}>
             Refresh
           </ButtonV2>
           <ButtonV2
             size="small"
             variant="outline"
             data-action="local-log-export-csv"
-            onClick={() => void download("csv")}
+            onClick={() => void log.download("csv")}
           >
             Export CSV
           </ButtonV2>
-          <ButtonV2 size="small" variant="outline" onClick={() => void download("jsonl")}>
+          <ButtonV2 size="small" variant="outline" onClick={() => void log.download("jsonl")}>
             Export JSONL
           </ButtonV2>
           <ButtonV2 size="small" variant="ghost" data-action="local-log-clear" onClick={clear}>
@@ -267,8 +222,4 @@ function DialogClearLog(props: { onClear: () => Promise<void> }) {
       </DialogFooter>
     </DialogV2>
   )
-}
-
-function shortID(id: string) {
-  return id.length > 10 ? `…${id.slice(-6)}` : id
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test } from "../utils/test"
 import { createServer } from "node:http"
 import { mockVectorServer } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
