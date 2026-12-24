@@ -29,6 +29,7 @@ import { FileLock } from "./file-lock"
 import { editPatterns } from "./external-directory"
 import { uncertain } from "./shell/uncertain"
 import { UNREAD } from "./shell/unread"
+import { plainOptions } from "./shell/plain-options"
 
 import * as Truncate from "./truncate"
 import { Plugin } from "@/plugin"
@@ -45,6 +46,7 @@ import { ComputerCommand } from "@vectordevai/core/util/computer-command"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSession } from "@/computer/session"
+import { Agent } from "@/agent/agent"
 import { PlanShell } from "@/session/plan-shell"
 import { Session } from "@/session/session"
 import { UnattendedShell } from "@/session/unattended-shell"
@@ -2149,7 +2151,14 @@ export const ShellPermission = Effect.gen(function* () {
           // "always" counts is decided below, the same in every mode.
           const guessed =
             !words && !ps && kind !== "cmd" && uncertain(tree.rootNode) && ctx.manual ? yield* ctx.manual() : false
-          if (input.unread || guessed) unread(scan, input.command)
+          // The rules of the read-only agents read the text of a command, so its options have to be written as they run.
+          const hidden =
+            Agent.readOnly(ctx.agent) &&
+            !plainOptions(
+              tree.rootNode,
+              commands(tree.rootNode).map((node) => parts(node).map((item) => item.text)),
+            )
+          if (input.unread || guessed || hidden) unread(scan, input.command)
           if (scan.reaches || input.unread || !words) scan.exact = `${input.unread ? UNREAD : ""}${line}`
           // An "always" for the whole line is saved with the text its question shows, so with the folder it runs in.
           const [shown] = PermissionPolicy.asked({

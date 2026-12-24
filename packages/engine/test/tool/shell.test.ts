@@ -2551,6 +2551,103 @@ describe("tool.shell read-only allowlist", () => {
       ),
     )
 
+    // The rules compare the text of a command, and the shell makes other words of some text first.
+    for (const item of shells.filter((item) => !PS.has(item.label) && Shell.name(item.shell) !== "cmd"))
+      it.live(`lets a read-only agent run a command only with options written plainly [${item.label}]`, () =>
+        withShell(
+          item,
+          Effect.gen(function* () {
+            const tmp = yield* tmpdirScoped({ git: true })
+            yield* Effect.promise(async () => {
+              await Bun.write(path.join(tmp, "a.txt"), "a")
+              await Bun.write(path.join(tmp, "b.txt"), "b")
+              await Bun.$`git add -A && git -c user.name=x -c user.email=x@example.invalid commit -qm one`
+                .cwd(tmp)
+                .quiet()
+              await Bun.write(path.join(tmp, "a.txt"), "c")
+            })
+            yield* runIn(
+              tmp,
+              Effect.gen(function* () {
+                const ruleset = (yield* Agent.Service.use((svc) => svc.get("explore"))).permission
+                const runs = Effect.fnUntraced(function* (command: string) {
+                  const exit = yield* run(
+                    { command },
+                    {
+                      ...ctx,
+                      agent: "explore",
+                      ask: (request) =>
+                        Effect.sync(() => {
+                          const rules = request.patterns.map((text) =>
+                            Permission.evaluate(request.permission, text, ruleset),
+                          )
+                          if (rules.some((rule) => rule.action !== "allow"))
+                            throw new PermissionV1.DeniedError({ ruleset })
+                        }),
+                    },
+                  ).pipe(Effect.exit)
+                  return [
+                    command,
+                    Exit.isSuccess(exit),
+                    yield* Effect.promise(() => Bun.file(path.join(tmp, "out")).exists()),
+                  ]
+                })
+                for (const command of [
+                  ...["git diff", "git log -1", "git show"].flatMap((git) =>
+                    [
+                      "--out''put=out",
+                      '--out"put"=out',
+                      "--out\\put=out",
+                      "\\--output=out",
+                      '"--output"=out',
+                      "--{out,}put=out",
+                      "--outpu{t,}=out",
+                      "$'--\\x6futput=out'",
+                      '$"--output=out"',
+                    ].map((option) => `${git} ${option}`),
+                  ),
+                  "git diff --no''-index a.txt b.txt",
+                  "git diff --no-{index,x} a.txt b.txt",
+                  "git diff --ext''-diff",
+                  "for x in --out''put=out; do git log -1 $x; done",
+                  "for x in --output=out; do git log -1 $x; done",
+                  "git log -1 ${x:---out}put=out",
+                  "git log -1 x$IFS''--output=out",
+                  "git log -1 x$IFS--out''put=out",
+                  "git log -1 2>/dev/null --out''put=out",
+                  "git log -1 --out\\\nput=out",
+                  "git log -1 <<END --out''put=out\nEND",
+                  "git log -1 $(git log -1 --format=%s)",
+                  "git log *",
+                  "git diff''tool -y",
+                  "for PATH in bin; do git log; done",
+                  "for path in bin; do git log; done",
+                  "for x in '$(date)'; do git log ${x@P}; done",
+                ])
+                  expect(yield* runs(command)).toEqual([command, false, false])
+                for (const command of [
+                  "git show HEAD~0",
+                  "git log --oneline \\\n  --stat",
+                  "git log -1 -- *.txt",
+                  "for c in HEAD HEAD~0; do git show --stat $c; done",
+                  "git show HEAD^0 --stat",
+                  "git diff HEAD@{0}",
+                  "git log -1 -- '*.ts'",
+                  "git log --format='%h %s'",
+                  'git log --format="%h %s" --since="2 weeks ago"',
+                  "git log -S'a(b)' --grep='x|y'",
+                  "git log -5 2>/dev/null",
+                  "git show HEAD:a.txt",
+                  "git status && git diff # what changed",
+                  'for f in a.txt b.txt; do git log -1 -- "$f"; done',
+                ])
+                  expect(yield* runs(command)).toEqual([command, true, false])
+              }),
+            )
+          }),
+        ),
+      )
+
     // Inside a git work tree git diff still compares two whole files once one of them lies outside the work tree git
     // starts in, so the explore agent's own rules must deny each of these before .env reaches it.
     it.live(`denies the explore agent git diff of whole files in a git project [${item.label}]`, () =>
