@@ -121,6 +121,7 @@ import {
   SignatureDropOverlay,
   SignatureResearchChips,
 } from "@/signature/composer/box-rows"
+import { SignatureDocuments } from "@/signature/screens/brain/in-session"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
 import { SignatureWhere } from "@/signature/composer/where-chips"
@@ -2824,13 +2825,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   }}
                 />
                 <SignatureAttachments
-                  attachments={imageAttachments()}
+                  attachments={imageAttachments().filter((item) => !documentKind(item))}
                   onOpen={(attachment) =>
                     dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                   }
                   onRemove={removeAttachment}
                 />
-                {rememberChips()}
+                <SignatureDocuments
+                  attachments={imageAttachments()}
+                  onMode={(id, remember) => updateAttachment(id, { remember })}
+                  onRemove={removeAttachment}
+                  paste={pasted() ? { ...pasted()!, lines: pasted()!.text.split(/\r?\n/).length } : undefined}
+                  onPasteKeep={() => void keepPasted()}
+                  onPasteDismiss={() => setPasted(undefined)}
+                />
               </>
             }
             input={fileAttachmentInput()}
