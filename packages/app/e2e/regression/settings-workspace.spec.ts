@@ -36,10 +36,8 @@ async function open(page: Page) {
     )
   }, directory)
 
-  const sessionPath = `/${base64Encode(directory)}/session/${sessionID}`
-  await page.goto(sessionPath)
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, "Settings workspace regression")
-  return sessionPath
 }
 
 test.describe("the old design", () => {
@@ -145,7 +143,7 @@ test.describe("the new design", () => {
   test.use({ design: "new" })
 
   test("Settings is searchable and returns to the active task", async ({ page }) => {
-    const sessionPath = await open(page)
+    await open(page)
     const settings = await openSettings(page)
     // Settings takes the whole window beside the sidebar, which stays. A development build has its meters below it.
     const sidebar = page.getByRole("navigation", { name: "Vector sidebar", exact: true })
@@ -178,8 +176,9 @@ test.describe("the new design", () => {
     // Appearance is a page again in the new design; the other removed pages stay gone.
     for (const removed of ["Project rules", "Editor", "Chat", "Voice", "Personalization"])
       await expect(settingsRows(settings, removed)).toHaveCount(0)
+    // The new search also reads the sections of each page: Vector Local has the memory search, GitHub the memory import.
     await search.fill("memory")
-    await expect(settingsRows(settings)).toHaveText(["Memory"])
+    await expect(settingsRows(settings)).toHaveText(["Memory", "Vector Local", "GitHub"])
     await search.fill("appearance")
     await expect(settingsRows(settings)).toHaveText(["Appearance"])
     await settingsRows(settings, "Appearance").click()
@@ -195,16 +194,19 @@ test.describe("the new design", () => {
 
     await search.fill("notifications")
     const notifications = await settingsAt(page, "Notifications")
-    await expect(notifications.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible()
+    await expect(selected).toHaveText("Notifications")
+    // The page of that row is headed "Alerts".
+    await expect(notifications.getByRole("heading", { level: 1 })).toHaveText("Alerts")
     await closeSettings(page)
     await openSettings(page)
     await search.fill("update")
-    await expect(settingsRows(settings)).toHaveText(["Updates & about"])
+    // Vector Local has the updates it holds back.
+    await expect(settingsRows(settings)).toHaveText(["Vector Local", "Updates & about"])
     const about = await settingsAt(page, "Updates & about")
-    await expect(about.getByRole("heading", { name: "Updates & about", exact: true })).toBeVisible()
+    await expect(about.getByRole("heading", { name: "Updates & about", exact: true, level: 1 })).toBeVisible()
 
     await closeSettings(page)
-    await expect(page).toHaveURL(new RegExp(`${sessionPath}$`))
+    await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
     await expectSessionTitle(page, "Settings workspace regression")
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
     // The web build has no updater, so there is no Update beside the gear.

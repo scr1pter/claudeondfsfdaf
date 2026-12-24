@@ -14,6 +14,7 @@ const SIMPLE = {
   math: 4_000,
   code: 30_000,
   fences: 600,
+  cells: 5_000,
 }
 const HOPELESS = 50_000_000
 // The parser looks for another ` to the end of its line, also past what a dot stops at (U+2028).
@@ -31,6 +32,10 @@ const FORMULA = /\\\([^\n]*?(?:(?<!\\)\\\)|(?=\n|(?![\s\S])))/g
 const MACRO = /\\(?:[gex]?def|(?:future)?let|(?:re)?newcommand|providecommand)/
 // HTML can start here, also as the text of an item or a quote, and a fence inside HTML is no fence.
 const HTML_LINE = /^[\s>*+\-\d.)[\]x]*</i
+// The name of a link's address can go on over lines, also over one that looks like a fence.
+const NAME = /^[\s>*+\-\d.)]*(?:\[[ x]\]\s+)?\[(?!(?:\\.|[^[\]\\])*\](?!:))/i
+// The line under a table's head, wherever it stands: each row after it gets as many cells.
+const COLUMNS = /^[\s>*+\d.)|:-]*\|[\s|:-]*$/
 const MARK = /[[\]*_`~$<>&|:@(\\!]|[-+.)]\s|www/gi
 
 /**
@@ -46,8 +51,9 @@ export function looksSimple(text: string) {
   if (lines.some((line) => /(?:>\s{0,3}){20}/.test(line))) return false
   const found = measure(lines, true)
   // Where a line that looks like a fence may not be one, code counts as text, and all between two `$$` as a formula.
-  const total = found.doubt || found.open || (found.shifted && found.within) ? measure(lines, false) : found
-  const math = total.math + (total === found ? 0 : Math.max(0, text.lastIndexOf("$$") - text.indexOf("$$")))
+  const sure = !found.doubt && !found.open && !(found.shifted && found.within) && !(found.named && text.includes("]:"))
+  const total = sure ? found : measure(lines, false)
+  const math = total.math + (sure ? 0 : between(text))
   if (total.tags && (/\s{100}/.test(text) || /(?:style|span)\s*=/i.test(text))) return false
   if (math > SIMPLE.math || (math && MACRO.test(text))) return false
   return (
@@ -58,7 +64,8 @@ export function looksSimple(text: string) {
     total.run <= SIMPLE.run &&
     (total.spans <= SIMPLE.spans || !total.bracket) &&
     total.code <= SIMPLE.code &&
-    total.fences <= SIMPLE.fences
+    total.fences <= SIMPLE.fences &&
+    total.cells <= SIMPLE.cells
   )
 }
 
@@ -89,6 +96,7 @@ function measure(lines: string[], skipCode: boolean) {
     work: 0,
     code: 0,
     fences: 0,
+    cells: 0,
     run: 0,
     // Runs of several backticks after a `[` double the parser's time with each one. In the whole text, as this must
     // not depend on where a paragraph ends.
@@ -98,6 +106,7 @@ function measure(lines: string[], skipCode: boolean) {
     doubt: false,
     // Fences that stand a little to the right, and others in items: either alone is clear, but not which ends which.
     shifted: false,
+    named: false,
     within: false,
   }
   const part = { length: 0, marks: 0 }
@@ -110,7 +119,7 @@ function measure(lines: string[], skipCode: boolean) {
   }
   // Where the text of each open list item starts.
   const items: number[] = []
-  const state = { fence: "", indent: 0, blank: true, table: false, before: "" }
+  const state = { fence: "", indent: 0, blank: true, table: false, columns: 0, before: "" }
   for (const line of lines) {
     const fence = FENCE.exec(line)
     const inside = !!state.fence
@@ -130,6 +139,7 @@ function measure(lines: string[], skipCode: boolean) {
     }
     const blank = /^ *$/.test(line)
     if (!inside) {
+      total.named ||= NAME.test(line)
       total.within ||= !fence && ITEM_FENCE.test(line)
       total.doubt ||= HTML_LINE.test(line) || line.includes("]:")
       // A formula of its own stands between two lines of `$$`, the first after an empty line. In any other place, or
@@ -152,6 +162,9 @@ function measure(lines: string[], skipCode: boolean) {
     if (NO_ROW.test(line)) state.table = false
     const table = !blank && !state.table && DELIMITER.test(line) && cells(line) === cells(state.before)
     if (table) state.table = true
+    if (blank) state.columns = 0
+    total.cells += state.columns
+    if (COLUMNS.test(line)) state.columns = Math.max(state.columns, line.split("|").length)
     part.length += line.length + 1
     part.marks += line.match(MARK)?.length ?? 0
     // The parser never takes a line that can be a fence into a paragraph, nor one that stands at the start of the open
@@ -178,8 +191,18 @@ function formulas(line: string) {
   return (line.match(FORMULA) ?? []).reduce((sum, formula) => sum + formula.length + 4 + empties(formula), 0)
 }
 
+/** Some characters stand for many parts: a cell, an arrow of a diagram, a small raised sign. */
 function empties(formula: string) {
-  return 10 * (formula.match(/&/g)?.length ?? 0)
+  return (formula.match(/[&@]/g)?.length ?? 0) * 10 + (formula.match(/['^_]|[^\0-\x7f]/g)?.length ?? 0) * 2
+}
+
+/** The longest that formulas between `$$` can be. An answer that is being written gets the last one closed at its end. */
+function between(text: string) {
+  const marks = text.split("$$")
+  if (marks.length === 1) return 0
+  const end = marks.length % 2 && !text.includes("$$$") ? text.lastIndexOf("$$") : text.length
+  const part = text.slice(text.indexOf("$$"), end)
+  return part.length + empties(part)
 }
 
 /** Whether this line starts a paragraph of its own although no empty line comes before it. */

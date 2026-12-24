@@ -3437,11 +3437,16 @@ async function stillFromMerge(record: ParallelWorkspaceRecord, files: string[]) 
   const git = Boolean(await gitRoot(record.sourcePath))
   const uncommitted = git ? await changedPaths(record.sourcePath, "HEAD").catch(() => undefined) : undefined
   if (git && !uncommitted) return []
-  const open = new Set(uncommitted ? [...uncommitted.tracked, ...uncommitted.untracked] : files)
+  const open = new Set(
+    uncommitted
+      ? [...uncommitted.tracked, ...uncommitted.untracked]
+      : files.map((file) => file.split(SEPARATOR).join("/")),
+  )
   const same = await Promise.all(
     files.map(
       async (file) =>
-        open.has(file) &&
+        // Git names files with "/", also on Windows.
+        open.has(file.split(SEPARATOR).join("/")) &&
         (await entryHash(await inside(record.sourcePath, file))) ===
           (await entryHash(await inside(record.isolatedPath, file))),
     ),
@@ -3538,6 +3543,8 @@ async function mergeGitWorktree(
   if (check && !check.clean) throw new MergeConflict(`Merge conflict detected.\n${check.detail}`)
   // Every path the patch writes, both sides of a rename included.
   const patched = pending ? paths.tracked : []
+  // Git looks for links in its index only, and would write through one made since.
+  await requireNoLinks(record, [...patched, ...untracked])
   await recordMergeStarted(record, checkpointPath, [...new Set([...patched, ...untracked])], patched)
   if (pending) {
     const applied = await runGit(["apply", "--3way", "-"], record.sourcePath, {
@@ -3783,7 +3790,9 @@ const GENERATED = new Set([
 ])
 
 // Inside a folder that git ignores, "build" can be a person's own word.
-const PROGRAMS_ONLY = new Set([...GENERATED].filter((name) => !/^(dist|build|out|target|coverage|vendor|obj)$/.test(name)))
+const PROGRAMS_ONLY = new Set(
+  [...GENERATED].filter((name) => !/^(dist|build|out|target|coverage|vendor|obj)$/.test(name)),
+)
 
 const LEFT_BEHIND_BYTES = 20 * 1024 * 1024
 
@@ -3884,10 +3893,7 @@ async function ignoredBySubmodules(folder: string): Promise<string[]> {
     const path = join(folder, module)
     // One that was never fetched is an empty folder, where git would answer for the repository around it.
     if (!(await lstat(join(path, ".git")).catch(() => undefined))) continue
-    const ignored = await runGit(
-      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
-      path,
-    )
+    const ignored = await runGit(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], path)
     const inner = [...ignored.stdout.split("\0").filter(Boolean), ...(await ignoredBySubmodules(path))]
     found.push(...inner.map((file) => `${module}/${file}`))
   }
@@ -3932,7 +3938,7 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
       ? `Not merged, because git ignores them or they were not in the review: ${names(kept)}. They are kept in ${join(dirname(checkpointPath), "left-behind")}.`
       : "",
     lost.length
-      ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. Removing this agent from the list deletes it.`
+      ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. ${record.swarmRole === "coordinator" ? "Delete that folder yourself when you no longer need them" : "Removing this agent from the list deletes it"}.`
       : "",
   ]
     .filter(Boolean)
@@ -4031,12 +4037,7 @@ export function mergeParallelWorkspace(...args: Parameters<typeof mergeWork>) {
   return settle(args[0], "merged", () => mergeWork(...args))
 }
 
-async function mergeWork(
-  id: string,
-  force = false,
-  commit?: { message: string },
-  expected?: ExpectedMerge,
-) {
+async function mergeWork(id: string, force = false, commit?: { message: string }, expected?: ExpectedMerge) {
   const refreshed = await refreshParallelWorkspace(id)
   if (refreshed.mergeState === "merged") return refreshed
   if (refreshed.mergeState === "discarded") throw new Error("Discarded workspaces cannot be merged.")
@@ -4179,9 +4180,7 @@ const finishingMerges = new Set<string>()
 // closed, and committing everything in it would sweep those changes in.
 async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
   finishingMerges.add(record.id)
-  const kept = record.checkpointPath
-    ? await keepLeftBehind(record, record.checkpointPath)
-    : { note: "", cleared: true }
+  const kept = record.checkpointPath ? await keepLeftBehind(record, record.checkpointPath) : { note: "", cleared: true }
   const leftBehind = kept.note
   if (kept.cleared) await cleanupIsolation(record)
   const skipped = record.pendingCommit
@@ -4370,11 +4369,17 @@ async function mergeSelectedGitChanges(
     if (!sourceCheck.clean) throw new Error(`Selected changes conflict with the repository.\n${sourceCheck.detail}`)
   }
 
-  const approved = new Set([
-    ...(selection.files ?? []),
-    ...parseUnifiedDiff(selectedPatch).flatMap((file) => [file.path, ...renamedFrom(file.headers)]),
-  ])
-  const patched = paths.tracked.filter((file) => approved.has(file))
+  const written = new Set(
+    parseUnifiedDiff(selectedPatch).flatMap((file) => [
+      unquoted(file.path).replace(/^b\//, ""),
+      ...renamedFrom(file.headers),
+    ]),
+  )
+  const patched = paths.tracked.filter((file) => written.has(file))
+  // Every file the patch writes needs its copy in the checkpoint and the look at links.
+  if (patched.length !== written.size)
+    throw new Error("Vector cannot merge a part here, because of a file name it cannot read. Merge everything instead.")
+  await requireNoLinks(record, [...patched, ...selectedUntracked])
   await recordMergeStarted(record, checkpointPath, [...new Set([...patched, ...selectedUntracked])], patched)
   if (selectedPatch.trim()) {
     const applied = await runGit(["apply", "--3way", "-"], record.sourcePath, {
@@ -4414,7 +4419,20 @@ async function mergeSelectedGitChanges(
 }
 
 function renamedFrom(headers: string[]) {
-  return headers.filter((line) => line.startsWith("rename from ")).map((line) => line.slice("rename from ".length))
+  return headers
+    .filter((line) => line.startsWith("rename from "))
+    .map((line) => unquoted(line.slice("rename from ".length)))
+}
+
+// Git puts a name with a quote, a backslash or a control character in quotes in a patch, written as in C.
+function unquoted(name: string) {
+  if (!name.startsWith('"')) return name
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" }
+  return name
+    .slice(1, -1)
+    .replace(/\\([0-7]{3}|.)/g, (_, code: string) =>
+      code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : (escapes[code] ?? code),
+    )
 }
 
 async function mergeSelectedCopyChanges(
