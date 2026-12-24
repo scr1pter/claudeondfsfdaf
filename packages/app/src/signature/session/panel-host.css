@@ -189,6 +189,15 @@ html[data-shell="signature"]
   color: var(--vxs-text-2);
 }
 
+/* The row's own light and the pill's add up. */
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs="menu-item"][data-highlighted]
+  [data-vxs-part="pane-badge"]
+  [data-slot="count"] {
+  color: var(--vxs-text-row);
+}
+
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {
   animation: none !important;
 }

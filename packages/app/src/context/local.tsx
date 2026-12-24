@@ -276,9 +276,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     }
 
     const currentSelection = () => {
-      // Until the project's list is there nothing can be checked against it: the saved choice stays, and nothing else
-      // takes its place.
-      if (!sync().data.provider_ready) {
+      // Until the project's list is there, or when it could not be read, nothing can be checked against it: the saved
+      // choice stays, and nothing else takes its place.
+      if (!sync().data.provider_loaded) {
         const saved = scope()?.model ?? agent.current()?.model
         return saved && resolveSelection(saved)
       }

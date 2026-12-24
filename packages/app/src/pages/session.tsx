@@ -99,7 +99,7 @@ import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
 import { BrowserStage } from "@/signature/screens/browser/browser-stage"
-import { askCopies, browserRuns, chatInCard, surface } from "@/signature/screens/browser/control-store"
+import { askCopies, browserRuns, chatInCard, onCopyAsks, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -1617,6 +1617,26 @@ export default function Page() {
     return true
   }
 
+  /** Review and "Open diff" on a turn's Edited card: the list of changes, or the file whose button was pressed. */
+  const reviewFromChat = (path?: string) => {
+    if (!signature()) return openReviewPanel()
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    openReviewPanel()
+    tabs().setActive("review")
+    if (path) return focusReviewDiff(path)
+    setTree({ activeDiff: undefined, pendingDiff: undefined })
+  }
+  // The chat card has no side panel: the window it floats in opens the file.
+  createEffect(() => {
+    const key = sessionKey()
+    if (!signature() || surface()) return
+    onCleanup(
+      onCopyAsks(key, (act) => {
+        if (act.do === "pane" && act.pane === "review" && browserRuns(key)) reviewFromChat(act.file)
+      }),
+    )
+  })
+
   const focusReviewDiff = (path: string) => {
     openReviewPanel()
     view().review.openPath(path)
@@ -2135,7 +2155,14 @@ export default function Page() {
 
   const revert = (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
-    return revertMutation.mutateAsync(input)
+    const focused = document.activeElement !== document.body
+    return revertMutation.mutateAsync(input).finally(() => {
+      if (!signature() || !focused) return
+      // The button goes with the turn it took back; the keyboard follows the message into the box.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) inputRef?.focus()
+      })
+    })
   }
 
   const restore = (id: string) => {
@@ -2373,7 +2400,7 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={(file) => (file ? focusReviewDiff(file) : openReviewPanel())}
+                  onReviewChanges={reviewFromChat}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}

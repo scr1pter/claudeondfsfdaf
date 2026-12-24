@@ -469,8 +469,8 @@ async function highlightCodeBlocks(html: string): Promise<string> {
       await highlighter.loadLanguage(language as BundledLanguage)
     }
 
-    const highlighted = await colourCode(code, language, (lang) =>
-      highlighter.codeToHtml(code, { lang, theme: "Vector", tabindex: false }),
+    const highlighted = await colourCode(code, language, (lang, part = code) =>
+      highlighter.codeToHtml(part, { lang, theme: "Vector", tabindex: false }),
     )
     result = result.replace(fullMatch, () => highlighted)
   }
@@ -509,8 +509,8 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
           if (!highlighter.getLoadedLanguages().includes(lang)) {
             await highlighter.loadLanguage(lang as BundledLanguage)
           }
-          return colourCode(code, lang || "text", (name) =>
-            highlighter.codeToHtml(code, { lang: name, theme: "Vector", tabindex: false }),
+          return colourCode(code, lang || "text", (name, part = code) =>
+            highlighter.codeToHtml(part, { lang: name, theme: "Vector", tabindex: false }),
           )
         },
       }),

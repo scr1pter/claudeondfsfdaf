@@ -93,7 +93,9 @@ test("shows the conversation, the edited files and the check, and copies a messa
   await shell.locator("summary").click()
   await expect(shell.locator('[data-slot="output"]')).toContainText("14 pass · 0 fail · 22s")
   await shell.getByRole("button", { name: "Copy output" }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("$ bun test installer\n14 pass · 0 fail · 22s")
+  // Windows gives lines back with its own line ends.
+  const copied = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")
+  expect(copied).toBe("$ bun test installer\n14 pass · 0 fail · 22s")
 
   await page.getByRole("button", { name: "Copy message" }).click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.taskPrompt)
@@ -814,6 +816,59 @@ test("Back to an agent's page from an agent of another task keeps the page and w
   await expect(box(page)).toBeFocused()
   await expect(box(page)).toHaveValue("typed while the lists are read again")
 })
+
+type Desktop = "lacks the calls" | "never answers" | "fails" | "counts no revisions"
+/** Another desktop than the scenario's, from the first moment on. */
+const desktop = (kind: Desktop) => (page: Page) =>
+  page.addInitScript((kind) => {
+    const api = (window as unknown as { api: { parallelWorkspaces: Record<string, unknown> } }).api
+    const fake = (window as unknown as { agentSession: Fake & { reads?: number } }).agentSession
+    const answer = async () => {
+      fake.reads = (fake.reads ?? 0) + 1
+      if (kind === "never answers") return new Promise(() => {})
+      if (kind === "fails") throw new Error("The workspaces could not be read")
+      return { ...structuredClone(fake.record), revision: undefined }
+    }
+    api.parallelWorkspaces =
+      kind === "lacks the calls" ? {} : { list: async () => [await answer()].flat(), refresh: answer }
+  }, kind)
+
+for (const kind of ["lacks the calls", "never answers", "fails", "counts no revisions"] as const)
+  test(`opened by its address with a desktop that ${kind}, no page hangs`, async ({ page }) => {
+    const broken: string[] = []
+    page.on("pageerror", (error) => broken.push(error.message))
+    await open(page, {}, { path: PLACE, route: desktop(kind) })
+    for (const path of [PLACE, scenario().paths.session, "/place/agent-dashboard"]) {
+      // A page that hangs never leaves the launch screen.
+      await page.goto(path)
+      await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+      if (path === "/place/agent-dashboard") {
+        await expect(page.locator('[data-vxs-agents="root"]')).toBeVisible()
+        continue
+      }
+      if (kind === "counts no revisions") {
+        await expect(session(page)).toBeVisible()
+        const reads = () =>
+          page.evaluate(() => (window as unknown as { agentSession: { reads: number } }).agentSession.reads)
+        const before = await reads()
+        await page.waitForTimeout(3000)
+        // Only the poll of an agent at rest, never one read for each answer.
+        expect((await reads()) - before).toBeLessThan(6)
+        continue
+      }
+      const card = page.locator('[data-vxs-agent="opening"]')
+      const said = {
+        "lacks the calls": "Isolated agents activate once Vector connects to this workspace.",
+        "never answers": "Opening",
+        fails: "The workspaces could not be read",
+      }[kind]
+      await expect(card).toContainText(said)
+      await expect(card.getByRole("button", { name: "Retry" })).toBeEnabled()
+      await card.getByRole("button").first().click()
+      await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
+    }
+    expect(broken).toEqual([])
+  })
 
 test("a merged agent opened from its task's link stays open to be read", async ({ page }) => {
   await open(page, { record: { status: "merged", mergeState: "merged" } })

@@ -15,6 +15,8 @@ import {
   workerName,
   type Phrase,
 } from "./model"
+import { otherTarget, readTarget, type Target } from "../review/actions"
+import { intoLabel } from "../review/labels"
 import { onePress } from "../review/parts"
 import { FailedGlyph, Keyed, RunGlyph, useRunAction } from "./parts"
 
@@ -130,8 +132,12 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   const [armed, setArmed] = createSignal<"discard" | "merge">()
   let timer: ReturnType<typeof setTimeout> | undefined
   let since = 0
+  const [target, setTarget] = createSignal<Target>()
+  let asked = 0
   const disarm = () => {
     clearTimeout(timer)
+    asked++
+    setTarget(undefined)
     setArmed(undefined)
   }
   onCleanup(() => clearTimeout(timer))
@@ -161,14 +167,31 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
     if (busy() || (name === "discard" && occupied())) return
     if (armed() === name) {
       if (Date.now() - since < SECOND_PRESS) return
-      disarm()
       run()
+      disarm()
       return
     }
     disarm()
     setArmed(name)
-    since = Date.now()
-    timer = setTimeout(disarm, CONFIRM)
+    const wait = () => {
+      since = Date.now()
+      timer = setTimeout(disarm, CONFIRM)
+    }
+    if (name === "discard") return wait()
+    // The answer counts from when the branch is named.
+    since = Infinity
+    const question = asked
+    void readTarget(branch).then((read) => {
+      if (question !== asked) return
+      setTarget(read)
+      wait()
+    })
+  }
+  const branch = () => runs().branch(props.run.id)
+  const merge = async (id: string, into: Target | undefined) => {
+    const other = await otherTarget(() => runs().branch(id), into)
+    if (other) return ctx.t(other)
+    await runs().merge(id)
   }
   const discardLabel = () => {
     if (action.now() === "discard") return ctx.t("vxs.runs.discarding")
@@ -180,55 +203,69 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   }
 
   return (
-    <div data-part="run-actions">
-      <Show when={runWorking(props.run)}>
-        <VxsButton
-          kind="danger"
-          aria-disabled={busy()}
-          aria-busy={stopping()}
-          onClick={() => !busy() && void action.act("stop", runs().stop)}
-        >
-          {ctx.t(stopping() ? "vxs.runs.stopping" : "vxs.runs.stop")}
-        </VxsButton>
+    <>
+      <Show when={armed() === "merge" && target()}>
+        {(into) => (
+          <p data-part="into" role="status">
+            {intoLabel(ctx.t, props.run.sourcePath, into().branch)}
+          </p>
+        )}
       </Show>
-      <Show when={runResumable(props.run)}>
-        <VxsButton
-          aria-disabled={busy() || occupied()}
-          aria-busy={action.now() === "resume"}
-          onClick={() => !busy() && !occupied() && void action.act("resume", runs().resume)}
-        >
-          {ctx.t(action.now() === "resume" ? "vxs.runs.resuming" : "vxs.runs.resume")}
-        </VxsButton>
-      </Show>
-      <span data-part="space" />
-      <Show when={occupied()}>
-        <span data-part="occupied" role="status">
-          {ctx.t("vxs.runs.occupied")}
-        </span>
-      </Show>
-      <VxsButton
-        kind={armed() === "discard" ? "danger" : "ghost"}
-        aria-disabled={busy() || occupied()}
-        aria-busy={action.now() === "discard"}
-        onKeyDown={onePress}
-        onClick={() => twice("discard", () => void action.act("discard", runs().discard).then(props.onGone))}
-      >
-        {discardLabel()}
-      </VxsButton>
-      <Show when={runWorking(props.run) || review()}>
-        <span title={ctx.t(review() ? "vxs.runs.mergeTip" : "vxs.runs.mergeWait")}>
+      <div data-part="run-actions">
+        <Show when={runWorking(props.run)}>
           <VxsButton
-            kind="primary"
-            disabled={!review()}
-            aria-disabled={busy() || !review()}
-            aria-busy={action.now() === "merge"}
-            onKeyDown={onePress}
-            onClick={() => twice("merge", () => void action.act("merge", runs().merge))}
+            kind="danger"
+            aria-disabled={busy()}
+            aria-busy={stopping()}
+            onClick={() => !busy() && void action.act("stop", runs().stop)}
           >
-            {mergeLabel()}
+            {ctx.t(stopping() ? "vxs.runs.stopping" : "vxs.runs.stop")}
           </VxsButton>
-        </span>
-      </Show>
-    </div>
+        </Show>
+        <Show when={runResumable(props.run)}>
+          <VxsButton
+            aria-disabled={busy() || occupied()}
+            aria-busy={action.now() === "resume"}
+            onClick={() => !busy() && !occupied() && void action.act("resume", runs().resume)}
+          >
+            {ctx.t(action.now() === "resume" ? "vxs.runs.resuming" : "vxs.runs.resume")}
+          </VxsButton>
+        </Show>
+        <span data-part="space" />
+        <Show when={occupied()}>
+          <span data-part="occupied" role="status">
+            {ctx.t("vxs.runs.occupied")}
+          </span>
+        </Show>
+        <VxsButton
+          kind={armed() === "discard" ? "danger" : "ghost"}
+          aria-disabled={busy() || occupied()}
+          aria-busy={action.now() === "discard"}
+          onKeyDown={onePress}
+          onClick={() => twice("discard", () => void action.act("discard", runs().discard).then(props.onGone))}
+        >
+          {discardLabel()}
+        </VxsButton>
+        <Show when={runWorking(props.run) || review()}>
+          <span title={ctx.t(review() ? "vxs.runs.mergeTip" : "vxs.runs.mergeWait")}>
+            <VxsButton
+              kind="primary"
+              disabled={!review()}
+              aria-disabled={busy() || !review()}
+              aria-busy={action.now() === "merge"}
+              onKeyDown={onePress}
+              onClick={() =>
+                twice("merge", () => {
+                  const into = target()
+                  void action.act("merge", (id) => merge(id, into))
+                })
+              }
+            >
+              {mergeLabel()}
+            </VxsButton>
+          </span>
+        </Show>
+      </div>
+    </>
   )
 }

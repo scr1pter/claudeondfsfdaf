@@ -26,7 +26,8 @@ export const PlanAgentStage = Schema.Struct({
   model: optional(Schema.String),
   effort: optional(Schema.String),
   isolation: optional(Schema.String),
-  verify: optional(Schema.Struct({ agent: Schema.String, maxRounds: PositiveInt })),
+  /** `model` only when the checker runs on another one than the stage. */
+  verify: optional(Schema.Struct({ agent: Schema.String, maxRounds: PositiveInt, model: optional(Schema.String) })),
 }).annotate({ identifier: "Workflow.PlanAgentStage" })
 export interface PlanAgentStage extends Schema.Schema.Type<typeof PlanAgentStage> {}
 

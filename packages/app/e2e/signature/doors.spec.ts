@@ -238,44 +238,65 @@ for (const on of [true, false]) {
     await page.keyboard.press(`${await mod(page)}+KeyT`)
     await expect(page).toHaveURL(/draftId=/)
   })
-
-  test(`${flag}: the old addresses redirect without the old layout, and Back leaves them out`, async ({ page }) => {
-    await page.addInitScript(() => {
-      const built: string[] = []
-      Object.assign(window, { built })
-      // Solid makes an element by copying its template, also when it never reaches the page.
-      const copy = Node.prototype.cloneNode
-      const take = Document.prototype.importNode
-      const look = (node: Node) => {
-        if (node instanceof Element && node.querySelector('[data-component="sidebar-nav-desktop"]'))
-          built.push(location.pathname)
-      }
-      Node.prototype.cloneNode = function (deep) {
-        look(this)
-        return copy.call(this, deep)
-      }
-      Document.prototype.importNode = function <T extends Node>(node: T, deep?: boolean | ImportNodeOptions) {
-        look(node)
-        return Reflect.apply(take, this, [node, deep])
-      }
-    })
-    await open(page, {}, { on, setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
-    await follow(page, oldSession("ses_p8", "vector-codium"))
-    await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
-    await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
-    await expect(page).toHaveURL(/\/new-session\?draftId=/)
-    await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
-    const first = page.url()
-    await follow(page, oldSession("", "vector-hands").replace(/\/session\/$/, ""))
-    await expect(page).not.toHaveURL(first)
-    await expect(page).toHaveURL(/\/new-session\?draftId=/)
-    expect(await page.evaluate(() => Reflect.get(window, "built"))).toEqual([])
-    await page.goBack()
-    await expect(page).toHaveURL(first)
-    await page.goBack()
-    await expect(page).toHaveURL(/\/session\/ses_p8$/)
-  })
 }
+
+test("flag on: the old addresses redirect without the old layout, and Back leaves them out", async ({ page }) => {
+  await page.addInitScript(() => {
+    const built: string[] = []
+    Object.assign(window, { built })
+    // Solid makes an element by copying its template, also when it never reaches the page.
+    const copy = Node.prototype.cloneNode
+    const take = Document.prototype.importNode
+    const look = (node: Node) => {
+      if (node instanceof Element && node.querySelector('[data-component="sidebar-nav-desktop"]'))
+        built.push(location.pathname)
+    }
+    Node.prototype.cloneNode = function (deep) {
+      look(this)
+      return copy.call(this, deep)
+    }
+    Document.prototype.importNode = function <T extends Node>(node: T, deep?: boolean | ImportNodeOptions) {
+      look(node)
+      return Reflect.apply(take, this, [node, deep])
+    }
+  })
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+  await follow(page, oldSession("ses_p8", "vector-codium"))
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+  await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
+  const first = page.url()
+  await follow(page, oldSession("", "vector-hands").replace(/\/session\/$/, ""))
+  await expect(page).not.toHaveURL(first)
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  expect(await page.evaluate(() => Reflect.get(window, "built"))).toEqual([])
+  await page.goBack()
+  await expect(page).toHaveURL(first)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/session\/ses_p8$/)
+})
+
+test("today's Shortcuts keeps what an old address put on it, also after the new design was tried", async ({ page }) => {
+  await open(page, {}, { on: false, setup: newSession(), path: oldSession("ses_p8", "vector-codium") })
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+  const catalog = () =>
+    page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
+  await expect.poll(catalog).toContain("Toggle sidebar")
+  await seedSignature(page, { on: true })
+  await page.reload()
+  await expect.poll(catalog).toContain("Agent or Editor")
+  await seedSignature(page, { on: false })
+  await page.reload()
+  const settings = page.locator(".settings-v2-workspace")
+  await expect(async () => {
+    await page.keyboard.press("Meta+Comma")
+    await expect(settings).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
+})
 
 test("flag on: the app's own Back passes over the old addresses", async ({ page }) => {
   await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
@@ -527,19 +548,20 @@ test("flag on: More counts the first steps as the card does", async ({ page }) =
   await expect(row).toContainText("2/3")
   await expect(row).toHaveAttribute("title", "Getting started · 2 of 3 first steps done")
   await row.click()
-  await expect(page.locator(".vprogress-title")).toHaveText("2 of 3 first steps")
+  await expect(page.locator('[data-vxs-dialog="getting-started"]')).toContainText("2 of 3 first steps.")
 })
 
 for (const on of [true, false])
-  test(`flag ${on ? "on" : "off"}: a first launch ${on ? "leaves today's checklist closed" : "opens the checklist"}`, async ({
+  test(`flag ${on ? "on" : "off"}: a first launch opens ${on ? "the redesign's" : "today's"} Getting started alone`, async ({
     page,
   }) => {
     await open(page, {}, { on, path: "/", storage: { "vector.onboarding.v1": "{}" } })
-    const checklist = page.getByRole("button", { name: "Close getting started" })
-    if (!on) return expect(checklist).toBeVisible()
-    // It opens 600 ms after the start.
+    const checklist = page.getByRole("button", { name: "Close getting started", exact: true })
+    const dialog = page.locator('[data-vxs-dialog="getting-started"]')
+    await expect(on ? dialog : checklist).toBeVisible()
+    // Both would come 600 ms after the start.
     await page.waitForTimeout(1_500)
-    await expect(checklist).toHaveCount(0)
+    await expect(on ? checklist : dialog).toHaveCount(0)
   })
 
 test("flag on: a shortcut the person recorded replaces the default one", async ({ page }) => {

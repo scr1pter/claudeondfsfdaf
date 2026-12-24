@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Prompt } from "@/context/prompt"
@@ -55,6 +56,7 @@ let search: { draftId?: string } = {}
 let selected = "/repo/worktree-a"
 let variant: string | undefined
 let workspaceError: Error | undefined
+let workspaceGate: Promise<void> | undefined
 let promptResetCount = 0
 let currentModel: { id: string; provider: { id: string } } | undefined
 let availableModels: Array<{ id: string; provider: { id: string } }> = []
@@ -130,6 +132,7 @@ const clientFor = (directory: string) => {
       list: async () => {
         await listing
         if (workspaceError) throw workspaceError
+        await workspaceGate
         return { data: [] }
       },
     },
@@ -411,6 +414,7 @@ beforeEach(() => {
   selected = "/repo/worktree-a"
   variant = undefined
   workspaceError = undefined
+  workspaceGate = undefined
   promptResetCount = 0
   currentModel = { id: "model", provider: { id: "provider" } }
   availableModels = [currentModel]
@@ -1672,13 +1676,10 @@ describe("queued follow-up submission", () => {
 })
 
 describe("workspace validation", () => {
-  test("does not submit into a missing project folder", async () => {
-    params = { id: "session-1" }
-    workspaceError = new Error("Project directory no longer exists")
-
-    const submit = createPromptSubmit({
+  const send = () =>
+    createPromptSubmit({
       prompt,
-      info: () => ({ id: "session-1" }),
+      info: () => ({ id: params.id! }),
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
@@ -1692,24 +1693,46 @@ describe("workspace validation", () => {
       setMode: () => undefined,
       setPopover: () => undefined,
       onSubmit: () => undefined,
-    })
+    }).handleSubmit({
+      preventDefault: () => undefined,
+    } as unknown as Event)
 
-    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+  test("does not submit into a missing project folder", async () => {
+    params = { id: "session-1" }
+    workspaceError = new Error("Project directory no longer exists")
+
+    await send()
 
     expect(optimistic).toHaveLength(0)
+  })
+
+  test("a message is not sent into the session opened while its folder is checked, and says so", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<void>()
+    workspaceGate = gate.promise
+    const sent = send()
+    await Bun.sleep(0)
+    params.id = "session-2"
+    gate.resolve()
+    await sent
+
+    expect(sentPrompts).toEqual([])
+    expect(optimistic).toHaveLength(0)
+    expect(toasts.map((item) => item.title)).toEqual(["prompt.toast.promptSendFailed.title"])
+    expect(toasts[0]?.description).toContain("still in its message box")
   })
 })
 
 describe("missing model", () => {
-  const submitWith = (connectProvider: () => void, id?: string) =>
+  const submitWith = (connectProvider: () => void, id?: string | (() => string), work?: { comments: () => number }) =>
     createPromptSubmit({
       prompt,
-      info: () => (id ? { id } : undefined),
+      info: () => (id ? { id: typeof id === "string" ? id : id() } : undefined),
       imageAttachments: () => [],
-      commentCount: () => 0,
+      commentCount: () => work?.comments() ?? 0,
       autoAccept: () => false,
       mode: () => "normal",
-      working: () => false,
+      working: () => !!work,
       editor: () => undefined,
       queueScroll: () => undefined,
       promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
@@ -1802,6 +1825,104 @@ describe("missing model", () => {
     await Promise.all([first, second])
     expect(toasts).toEqual([])
     expect(promptResetCount).toBe(1)
+    params = {}
+  })
+
+  const waitsForModels = (id: string) => {
+    currentModel = undefined
+    availableModels = []
+    providerReady = false
+    providerLoaded = false
+    params = { id }
+    const loaded = Promise.withResolvers<void>()
+    providersSettled = () => loaded.promise
+    const before = sentPrompts.length
+    return {
+      sent: () => sentPrompts.length - before,
+      finish: () => {
+        providerReady = true
+        providerLoaded = true
+        currentModel = { id: "own", provider: { id: "allowed" } }
+        availableModels = [currentModel]
+        loaded.resolve()
+      },
+    }
+  }
+  const enter = () => ({ preventDefault: () => undefined }) as unknown as Event
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+  test("sends a waiting message once after another session waited too", async () => {
+    const wait = waitsForModels("session-a")
+    let open = "session-a"
+    const submit = submitWith(
+      () => undefined,
+      () => open,
+    )
+    const sends = [submit.handleSubmit(enter())]
+    await settle()
+    open = "session-b"
+    params.id = open
+    sends.push(submit.handleSubmit(enter()))
+    await settle()
+    open = "session-a"
+    params.id = open
+    expect(submit.sending()).toBe(true)
+    sends.push(submit.handleSubmit(enter()))
+    await settle()
+    wait.finish()
+    await Promise.all(sends)
+    await settle()
+    expect(wait.sent()).toBe(1)
+    params = {}
+  })
+
+  test("a comment taken back during the wait does not stop the run", async () => {
+    const wait = waitsForModels("session-comment")
+    promptValue = [{ type: "text", content: "", start: 0, end: 0 }]
+    let comments = 1
+    const before = stops.length
+    const sent = submitWith(() => undefined, "session-comment", { comments: () => comments }).handleSubmit(enter())
+    await settle()
+    comments = 0
+    wait.finish()
+    await sent
+    await settle()
+    expect(stops.length - before).toBe(0)
+    expect(wait.sent()).toBe(0)
+    params = {}
+  })
+
+  test("a composer that left the page during the wait sends nothing", async () => {
+    const wait = waitsForModels("session-left")
+    const old = createRoot((dispose) => ({ dispose, submit: submitWith(() => undefined, "session-left") }))
+    const first = old.submit.handleSubmit(enter())
+    await settle()
+    old.dispose()
+    const second = submitWith(() => undefined, "session-left").handleSubmit(enter())
+    await settle()
+    wait.finish()
+    await Promise.all([first, second])
+    await settle()
+    expect(wait.sent()).toBe(1)
+    params = {}
+  })
+
+  test("sends the corrected words when Enter is pressed again during the wait", async () => {
+    const wait = waitsForModels("session-fix")
+    const submit = submitWith(() => undefined, "session-fix")
+    const first = submit.handleSubmit(enter())
+    await settle()
+    const words = promptValue
+    promptValue = [{ type: "text", content: "corrected", start: 0, end: 9 }]
+    expect(submit.sending()).toBe(false)
+    const second = submit.handleSubmit(enter())
+    await settle()
+    wait.finish()
+    await Promise.all([first, second])
+    await settle()
+    expect(wait.sent()).toBe(1)
+    expect(JSON.stringify(sentPrompts.at(-1))).toContain("corrected")
+    promptValue = words
     params = {}
   })
 
@@ -3601,7 +3722,8 @@ describe("the plan", () => {
     })
   const event = { preventDefault: () => undefined } as unknown as Event
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  const first = () => (sentPrompts.at(-1)?.input as unknown as { parts: { text: string; metadata?: object }[] }).parts[0]
+  const first = () =>
+    (sentPrompts.at(-1)?.input as unknown as { parts: { text: string; metadata?: object }[] }).parts[0]
 
   test("a message sent in Plan mode asks for a plan, only in the Signature shell", async () => {
     params = { id: "session-1" }

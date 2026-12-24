@@ -4,6 +4,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogBody, DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
 import { GUEST, LOG_TITLE, logDescription } from "./local-model"
+import { held } from "@/utils/resource"
 import { shortID, useEgressLog } from "./use-egress-log"
 import "./local.css"
 
@@ -137,7 +138,7 @@ export function EgressLog(props: {
           when={rows().length > 0}
           fallback={
             <p data-slot="local-muted">
-              {events.loading && !events.latest
+              {events.loading && !held(events)
                 ? "Reading the network log…"
                 : all().length
                   ? "No request matches these filters."

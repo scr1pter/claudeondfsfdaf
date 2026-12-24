@@ -29,8 +29,8 @@ export type BrowserAct =
   | { do: "drop"; dx: number; dy: number }
   | { do: "film"; index: number }
   | { do: "review" }
-  /** The chat card has no side panel: its Review and its Sources open in the window it floats in. */
-  | { do: "pane"; pane: string; sources?: OpenSources }
+  /** The chat card has no side panel: its Review (of one file, or of all) and its Sources open in the window it floats in. */
+  | { do: "pane"; pane: string; sources?: OpenSources; file?: string }
   /** Asked again until it is answered with `linked`. After `until` the asker has opened it elsewhere. */
   | { do: "link"; id: string; url: string; until: number }
   | { do: "linked"; id: string }
