@@ -3620,6 +3620,62 @@ describe("the projection hook (VS-21b)", () => {
       }),
     TIMEOUT,
   )
+
+  // ReviewEval gives a decision the number of the next attempt, as here. Both passes have read a file and are billed 0.30.
+  // Review's second request then waits for security, which is held before it asks for its own. Neither fits beside the
+  // other's finalizer, so both are lifted: security's first, and review's only once security's is reported.
+  it.instance(
+    "asks about a pass that waited only after the request it waited for is reported",
+    () =>
+      Effect.gen(function* () {
+        const { llm, directory } = yield* useServer(PRICE)
+        const securityBilled = Promise.withResolvers<void>()
+        const reviewAsks = Promise.withResolvers<void>()
+        const passes = yield* followPasses({
+          held: "security",
+          asking: (pass, turn) => {
+            if (pass === "review" && turn === 2) reviewAsks.resolve()
+          },
+        })
+        void reviewAsks.promise.then(() => setTimeout(passes.goOn, 250))
+        const read = () =>
+          reply()
+            .tool("read", { filePath: path.join(directory, "src/list.ts") })
+            .usage({ input: 30_000, output: 100 })
+        const answer = () => reply().tool("StructuredOutput", report()).usage({ input: 1_000, output: 100 })
+        yield* llm.pushMatch(REVIEW, read().wait(securityBilled.promise), answer())
+        yield* llm.pushMatch(SECURITY, read(), answer())
+        const attempts: string[] = []
+        const lifted: { pass: string; attempt: number }[] = []
+        const outcome = yield* Review.run(
+          input(directory, {
+            model: priced,
+            config: config({ security: "always", maxCostUsd: 1.4 }),
+            projection: {
+              overCap: (decision) => {
+                lifted.push({ pass: decision.pass, attempt: attempts.length + 1 })
+                return true
+              },
+            },
+            observe(event) {
+              passes.observe(event)
+              if (event.type === "attempt") attempts.push(event.pass)
+              if (event.type === "settle" && event.pass === "security") securityBilled.resolve()
+            },
+          }),
+        ).pipe(Effect.ensuring(Effect.sync(() => securityBilled.resolve())))
+        expect(lifted).toEqual([
+          { pass: "security", attempt: 3 },
+          { pass: "review", attempt: 4 },
+        ])
+        expect(attempts.slice(2)).toEqual(["security", "review"])
+        expect(outcome.specialists).toEqual([
+          { name: "review", status: "ok", steps: 2 },
+          { name: "security", status: "ok", steps: 2 },
+        ])
+      }),
+    TIMEOUT,
+  )
 })
 
 // VS-23b (SF-11): the route rules (core privacy.ts) at Review.run's admission. A loopback server is the only route a

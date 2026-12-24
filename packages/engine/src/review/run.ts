@@ -796,22 +796,20 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     }
   }
 
-  // The only place a share changes, or goes when there is no amount. A waiting pass asks again, and may reserve, inside
-  // doneUnsafe itself, so the new amount is stored first: woken against the old one, two passes would both be admitted
-  // to the same remainder. Returns the signal of the next change, which that pass may already have completed.
+  // The only place a share changes, or goes when there is no amount. A woken pass asks again, and may reserve, inside
+  // doneUnsafe itself. So passes are woken only after the code that changed the share is done: the new amount is stored
+  // by then, so no two are admitted to the same remainder, and the request it admitted is reported before the next one.
   const setShare = (pass: PassIdentity, amount?: Share) => {
     if (amount) reservations.set(passKey(pass), amount)
     if (!amount) reservations.delete(passKey(pass))
     const waiting = changed
-    const next = Deferred.makeUnsafe<void>()
-    changed = next
-    Deferred.doneUnsafe(waiting, Exit.void)
-    return next
+    changed = Deferred.makeUnsafe<void>()
+    queueMicrotask(() => Deferred.doneUnsafe(waiting, Exit.void))
   }
   // The pass keeps its share for now, so nobody waits for it any more.
   const decideShare = (pass: PassIdentity) => {
     const own = reservations.get(passKey(pass))
-    return own?.undecided ? setShare(pass, { ...own, undecided: false }) : changed
+    if (own?.undecided) setShare(pass, { ...own, undecided: false })
   }
   // Reservations are estimates, not billed spend. Replace this specialist's old reservation in one synchronous
   // operation: parallel specialists must not each spend the same remainder, including a pending finalization.
@@ -829,8 +827,11 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       amounts.reduce((total, amount) => total + (amount.turn + amount.finalize), 0)
     const over = state.spent + state.uncertain + sum(others) + turn + finalize - dollarLimit
     const undecided = others.filter((amount) => amount.undecided)
-    // A pass that waits is no longer one to wait for, so two passes never wait for each other.
-    if (over > 0 && sum(undecided) >= over) return Deferred.await(decideShare(pass))
+    if (over > 0 && sum(undecided) >= over) {
+      // A pass that waits is no longer one to wait for, so two passes never wait for each other.
+      decideShare(pass)
+      return Deferred.await(changed)
+    }
     if (over > 0 && !lift({ pass: pass.name, ...lensField(pass), estimateUsd: turn + finalize, ...at })) {
       // The refused pass goes on to its finalizer, or ends.
       const own = reservations.get(passKey(pass))
