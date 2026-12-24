@@ -30,7 +30,7 @@ function posts(request: Request) {
   return new RegExp(`/session/${WARN_ID}/(prompt_async|message)$`).test(new URL(request.url()).pathname)
 }
 
-async function open(page: Page, options: PlanOptions & { older?: () => number } = {}) {
+async function open(page: Page, options: PlanOptions & { older?: () => number; newest?: Promise<void> } = {}) {
   const setup = scenario(options)
   const queue: unknown[] = []
   const first = setup.mock.events?.() ?? []
@@ -56,12 +56,22 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
         ? route.fallback()
         : route.fulfill({ status: older(), headers: { "access-control-allow-origin": "*" }, json: {} }),
     )
+  const newest = new RegExp(`/session/${WARN_ID}/message\\?`)
+  const asked = options.newest && page.waitForRequest(newest)
+  if (options.newest)
+    await page.route(newest, async (route) => {
+      await options.newest
+      await route.fallback()
+    })
   await seedSignature(page, { storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await page.locator('[data-vxs-tool="panels"]').click()
-  await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
-  await expect(pane(page)).toBeVisible()
+  await asked
+  if (!asked) {
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+    await expect(pane(page)).toBeVisible()
+  }
 
   const push = (type: string, properties: Record<string, unknown>) =>
     queue.push({
@@ -495,6 +505,30 @@ test("a plan whose messages cannot be read says so, and Try again reads them", a
   await expect(pane(page).getByText(PLAN.steps[0]!.title, { exact: true })).toBeVisible()
   await expect(pane(page).getByRole("alert")).toHaveCount(0)
   await expect.poll(() => pane(page).evaluate((root) => root.contains(document.activeElement))).toBe(true)
+})
+
+test("an edited plan is still there when the conversation is opened again, with the comment that waits", async ({
+  page,
+}) => {
+  const [first, ...rest] = PLAN.steps
+  const edited = { ...PLAN, version: "edit_1", steps: [{ ...first!, title: "Mine" }, ...rest] }
+  await open(page, { edited, older: () => 200 })
+  await expect(pane(page).getByText("Mine", { exact: true })).toBeVisible()
+  await expect(footer(page).getByRole("button", { name: "Approve and run", exact: true })).toBeVisible()
+  await expect(chips(page)).toContainText("Plan · Step 3")
+  await expect(chips(page)).toContainText(NOTE)
+})
+
+test("a message that arrives before the conversation is read takes no comment away", async ({ page }) => {
+  const newest = Promise.withResolvers<void>()
+  const app = await open(page, { newest: newest.promise })
+  app.user("msg_2000_user", undefined)
+  await expect(page.getByText("A note", { exact: true })).toBeVisible()
+  await expect(chips(page)).toContainText(NOTE)
+  newest.resolve()
+  await expect(dockApprove(page)).toBeVisible()
+  await expect(chips(page)).toContainText("Plan · Step 3")
+  await expect(chips(page)).toContainText(NOTE)
 })
 
 test("while an edit has changes the dock cannot run the version before it, with the pane closed too", async ({

@@ -81,6 +81,7 @@ beforeAll(async () => {
     DialogV2: none,
   }))
   mock.module("@vectordevai/ui/v2/menu-v2", () => ({ MenuV2: { Item: none } }))
+  mock.module("@/signature/screens/onboarding/trust-question", () => ({ TrustQuestion: none }))
   ProjectTrustPrompt = (await import("./project-trust-prompt")).ProjectTrustPrompt
   ProjectTrustProvider = (await import("@/context/project-trust")).ProjectTrustProvider
 })

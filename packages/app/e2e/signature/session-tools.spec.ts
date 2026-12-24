@@ -733,6 +733,9 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   const field = terminals(page).getByRole("textbox", { name: "Rename" })
   await expect(field).toBeFocused()
   await field.fill("shell")
+  // The Enter that accepts a word of an input method is not the one that saves the name.
+  await field.dispatchEvent("keydown", { key: "Enter", isComposing: true })
+  await expect(field).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(terminalTabs(page).first()).toHaveText("shell")
 

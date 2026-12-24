@@ -70,6 +70,9 @@ export const sessionDialogs = {
 
   "vxs.dialogs.push.menu": "Push to GitHub…",
   "vxs.dialogs.push.menuGitlab": "Push to GitLab…",
+  "vxs.dialogs.push.elsewhere": "This session runs on {{server}}",
+  "vxs.dialogs.push.elsewhere.description":
+    "Vector can push only repositories on this computer. Push from a terminal on that server.",
   "vxs.dialogs.push.menu.description": "Commit your changes and push them to a repository on your account",
   "vxs.dialogs.push.github.title": "Push to GitHub",
   "vxs.dialogs.push.gitlab.title": "Push to GitLab",

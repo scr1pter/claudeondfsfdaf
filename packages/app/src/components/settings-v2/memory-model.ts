@@ -344,6 +344,17 @@ export function approvableImports(entries: readonly Pick<MemoryEntryView, "id" |
   return entries.filter((entry) => entry.origin === "import" && entry.status === "proposed" && !entry.hold)
 }
 
+export const NOT_UTF8 = "This file is not UTF-8 text. Save it as UTF-8, then import it."
+
+/** An import's text, or undefined when it is in another encoding: read loosely, it would come in with letters missing. */
+export function importText(bytes: BufferSource) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
 /** What the page says after an import. */
 export function importNotice(result: { entries: readonly unknown[]; known: number; refused: number; over: number }) {
   const count = result.entries.length

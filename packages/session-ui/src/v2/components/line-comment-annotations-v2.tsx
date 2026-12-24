@@ -191,7 +191,7 @@ export function createLineCommentControllerV2<T extends LineCommentShape>(props:
   const onLineSelected = (range: SelectedLineRange | null) => {
     if (!range) {
       note.select(null)
-      note.cancelDraft()
+      note.closeEmptyDraft()
       return
     }
 
@@ -200,7 +200,7 @@ export function createLineCommentControllerV2<T extends LineCommentShape>(props:
 
   const onLineSelectionEnd = (range: SelectedLineRange | null) => {
     if (!range) {
-      note.cancelDraft()
+      note.closeEmptyDraft()
       return
     }
 

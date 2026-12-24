@@ -261,6 +261,10 @@ describe("the review names everything a merge brings over (188)", () => {
     await runGit(["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "first"], sourcePath)
     await runGit(["switch", "-q", "--orphan", "empty"], sourcePath)
     expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const fresh = 1")
+    // Also when the names of other branches begin with its own.
+    await mkdir(join(sourcePath, ".git", "refs", "heads", "empty"))
+    expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const fresh = 1")
+    await rm(join(sourcePath, ".git", "refs", "heads", "empty"), { recursive: true })
     await writeFile(join(sourcePath, ".git", "refs", "heads", "empty"), "broken")
     await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow()
   })
@@ -269,6 +273,12 @@ describe("the review names everything a merge brings over (188)", () => {
     await mkdir(join(sourcePath, ".git"), { recursive: true })
     await mkdir(join(sourcePath, "web"))
     expect(await mainWorkingTreeDiff(join(sourcePath, "web"))).toBe("")
+  })
+
+  test("a .git link to a folder that is away is a repository git cannot read", async () => {
+    await mkdir(sourcePath, { recursive: true })
+    await symlink(join(sourcePath, "away"), join(sourcePath, ".git"), "junction")
+    await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow("Git could not read this repository.")
   })
 
   const checked = (script: string) =>
@@ -1587,7 +1597,7 @@ describe("a merge that stops half-way", () => {
     for (const [what, path] of [
       ["a new file", "new.ts"],
       ["a new file that git ignores", "notes/late.md"],
-      ["an edit to a file already copied", "notes/0.md"],
+      ["an edit to a file already copied", undefined],
     ] as const)
       test(`${what} during the copying keeps the folder after a ${way} merge`, async () => {
         await repository({ ".gitignore": "notes/\n", "b.txt": "before\n" })
@@ -1600,18 +1610,21 @@ describe("a merge that stops half-way", () => {
           way === "whole"
             ? mergeParallelWorkspace(record.id, true)
             : mergeParallelWorkspaceSelection(record.id, { files: ["b.txt"] })
-        const copied = () => {
+        // The first copy to appear: which of the files comes first is up to the disk.
+        const copied = async () => {
           const checkpoint = getParallelWorkspace(record.id)?.mergeCheckpointPath
-          return checkpoint ? join(checkpoint, "..", "left-behind", "notes", "0.md") : undefined
+          if (!checkpoint) return undefined
+          return (await readdir(join(checkpoint, "..", "left-behind", "notes")).catch(() => []))[0]
         }
-        while (!copied() || !(await exists(copied()!))) await Bun.sleep(1)
-        await writeFile(join(folder, path), "made or edited late\n")
+        while (!(await copied())) await Bun.sleep(1)
+        const late = path ?? join("notes", (await copied())!)
+        await writeFile(join(folder, late), "made or edited late\n")
         const merged = await merging
         expect(merged.mergeState).toBe("merged")
         expect(merged.finalSummary).toContain(
           "Something changed during the merge, so the agent's folder was not deleted",
         )
-        expect(await text(join(folder, path))).toBe("made or edited late\n")
+        expect(await text(join(folder, late))).toBe("made or edited late\n")
         expect(await text(join(sourcePath, "b.txt"))).toBe("agent\n")
         expect(listParallelWorkspaces().find((item) => item.id === record.id)?.folderKept).toBe(true)
       })

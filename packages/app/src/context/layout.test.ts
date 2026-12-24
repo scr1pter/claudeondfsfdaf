@@ -52,6 +52,18 @@ describe("pruneSessionKeys", () => {
     expect(drop.includes("k4")).toBe(false)
   })
 
+  test("drops the oldest of the keys not used since the app started", () => {
+    const drop = pruneSessionKeys({
+      keep: "new",
+      max: 3,
+      used: new Map([["new", 1]]),
+      view: ["old", "mid", "last", "new"],
+      tabs: ["mid"],
+    })
+
+    expect(drop).toEqual(["old"])
+  })
+
   test("does not prune without keep key", () => {
     const drop = pruneSessionKeys({
       keep: undefined,

@@ -40,6 +40,16 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The dot of the status button shows the true state. (both)
 - Imported sign-ins: sites always ask before Vector uses them; a site set to Ask or Blocked holds at once, also in running work. Cookies of the built-in browser are encrypted on disk. (both)
 - A paired phone names the kind of question about Vector Hands, and shows no text from the screen. (both)
+- Vector Hands asks before it sends, buys or deletes something, in every language Vector is offered in, and refuses a Windows app whose name it cannot read. Stop ends the whole task: nothing goes on until you write again. A phone can only say no to such a question. (both)
+- Undo keeps what changed since: a file that was edited after the undo stays as it is and is named, and "Use the old version" brings back one file at a time. (both)
+- Files that hold secrets (.env, keys) are asked about on every way to a model, also through links, prompt and skill files, commands of a repository, connected tools and the autocomplete of the editor. Reviews leave them out. (both)
+- The output of a failed command goes to Vector with its passwords and keys hidden. (both)
+- An answer in HTML stays inside its message. (both)
+- The message box keeps the words while the engine cannot say whether zero data retention is on. (both)
+- A memory file that changed on disk is not overwritten: Vector shows the conflict. Replacing a playbook you edited asks first. (both)
+- A list of what left this computer stands on the Zero data retention page too. (both)
+- Notices come one at a time, clear of the message box, and closing one gives the keyboard back.
+- The first press opens a two-step button, a held key or a double click never confirms it. (both)
 
 ## Faster or repaired
 
@@ -59,4 +69,6 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - With the home folder itself open on Linux, changes in Documents, Desktop and Downloads do not show live.
 - With Vector Local on: pushes do not push submodules, a reset does not fetch missing ones, `vector pr` does not work, and a repository that an agent made inside an opened folder is not used until its note is deleted.
 - Reviews of private code through a model gateway on this computer are refused.
+- With Vector Local on, Git and the GitHub command line of Vector reach only the servers on your list.
+- Files that Git ignores, and very large ones, are not covered by undo.
 - Going back to an older version: with zero data retention on it may refuse to start, saved browser sign-ins are lost, and settings of the new version are not read.

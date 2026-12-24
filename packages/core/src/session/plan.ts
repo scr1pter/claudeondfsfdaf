@@ -21,8 +21,8 @@ export type View = {
   approved?: { messageID: string; at: number; mode?: SessionPlan.Mode }
   /** Files changed by the edit tools since the approval, relative to `root`, first change first. */
   changed: string[]
-  /** Every version of this plan, oldest first, the current one last. */
-  versions: { version: string; messageID: string; at: number; plan: SessionPlan.Plan }[]
+  /** Every version of this plan, oldest first, the current one last. `edit`: the person's change of the one before. */
+  versions: { version: string; messageID: string; at: number; plan: SessionPlan.Plan; edit?: boolean }[]
   /** The newest plan request. */
   request?: string
 }
@@ -144,7 +144,8 @@ export function done(view: Pick<View, "plan" | "status">) {
 }
 
 export function summary(view: View): SessionPlan.Summary | undefined {
-  const held = view.versions.at(-1)
+  // An edit counts only on top of the plan it changed, so a reader needs the messages from the agent's own version on.
+  const held = view.versions.findLast((item) => !item.edit)
   if (view.state === "drafting" && view.request)
     return {
       state: "drafting",
@@ -239,7 +240,7 @@ function user(state: Run, message: Message): Run {
   if (op.op === "discard") return NOTHING
   if (op.op === "edit") {
     if (state.approved || state.plan?.version !== op.base || op.plan.version === op.base) return state
-    return written(state, op.plan, { messageID, at }, state.file)
+    return written(state, op.plan, { messageID, at, edit: true }, state.file)
   }
   if (op.op === "continue") return state.approved ? { ...state, drafting: false } : state
   if (!state.plan || state.plan.version !== op.version || state.approved) return state
@@ -264,7 +265,12 @@ function assistant(state: Run, message: Message, root: string | undefined): Run 
   }, state)
 }
 
-function written(state: Run, plan: SessionPlan.Plan, from: { messageID: string; at: number }, file?: string): Run {
+function written(
+  state: Run,
+  plan: SessionPlan.Plan,
+  from: { messageID: string; at: number; edit?: boolean },
+  file?: string,
+): Run {
   return {
     ...NOTHING,
     plan,

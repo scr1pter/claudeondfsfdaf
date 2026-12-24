@@ -22,6 +22,7 @@ import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
 import { BrainPaths } from "@vectordevai/core/brain/paths"
 import { Project } from "@vectordevai/core/project"
+import { heldReason } from "@vectordevai/core/review/holdback"
 import { fetchRef } from "@vectordevai/core/everywhere/git"
 import { HEAD_SHA_PATTERN, JOB_ID_PATTERN } from "@vectordevai/schema/everywhere"
 import { Git } from "@/git"
@@ -241,7 +242,8 @@ const layer: Layer.Layer<
 
     // Every instruction file goes to the model with the system prompt, and a repository can ship AGENTS.md as a link to
     // ../../.ssh/id_rsa. A file inside the project is read only where it really lands inside the project; one found
-    // above a directory that is not a git repository is the user's own.
+    // above a directory that is not a git repository is the user's own. A link to a .env or a key inside the project
+    // is not read either: an agent opens those only after asking.
     const landsInProject = Effect.fnUntraced(function* (file: string) {
       const ctx = yield* InstanceState.context
       if (!containsPath(file, ctx)) return true
@@ -251,7 +253,12 @@ const layer: Layer.Layer<
       )
       if (Option.isNone(resolved)) return true
       const target = resolved.value
+      const root = ctx.worktree === "/" ? ctx.directory : ctx.worktree
+      const guarded =
+        heldReason(path.relative(FSUtil.realpath(root), target)) !== undefined &&
+        heldReason(path.relative(root, file)) === undefined
       if (
+        !guarded &&
         containsPath(target, {
           ...ctx,
           directory: FSUtil.realpath(ctx.directory),
@@ -259,10 +266,12 @@ const layer: Layer.Layer<
         })
       )
         return true
-      yield* Effect.logWarning("not loading a project instruction file that links outside the project", {
-        file,
-        target,
-      })
+      yield* Effect.logWarning(
+        guarded
+          ? "not loading a project instruction file that links to a file that may hold secrets"
+          : "not loading a project instruction file that links outside the project",
+        { file, target },
+      )
       return false
     })
 

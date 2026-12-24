@@ -9,9 +9,12 @@ import { SessionV1 } from "@vectordevai/core/v1/session"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import type { Config } from "@/config/config"
+import { InstanceState } from "@/effect/instance-state"
 import { Permission } from "@/permission"
 import { ShellID } from "@/tool/shell/id"
+import { PlanFile } from "./plan-file"
 import type { Session } from "./session"
 import type { SessionID } from "./schema"
 
@@ -36,9 +39,9 @@ import type { SessionID } from "./schema"
  * with the key that set it, so an agent, a phone, a guest or another program with the server's password cannot. Every
  * other write of the metadata leaves the mark as it is (SessionMode.normalize).
  *
- * What may still go unasked in Manual: what the person's own global settings allow, and what they answered with
- * "Always allow". An allow from anywhere else (Vector's defaults, a repository, the session's own rules) becomes a
- * question, and a deny or an ask stays.
+ * What may still go unasked in Manual: what the person's own global settings allow, what they answered with "Always
+ * allow", and the plan agent's own plan file, as Plan is another mode of the message box. An allow from anywhere else
+ * (Vector's defaults, a repository, the session's own rules) becomes a question, and a deny or an ask stays.
  */
 
 /** The permissions every change to a file and every command is asked under, whichever tool makes it. */
@@ -76,9 +79,13 @@ export const rules = Effect.fn("Manual.rules")(function* (input: {
   const global = yield* input.config.getGlobal()
   const own = Permission.fromConfig({ ...global.permission })
   const agent = Permission.fromConfig({ ...global.agent?.[input.agent]?.permission })
+  // Plan mode's own agent writes its plan down, wherever it plans without the Plan pane's rules (PlanGuard).
+  const plans =
+    input.agent === "plan" && permission === "edit" ? PlanFile.patterns((yield* InstanceState.context).worktree) : []
   return [
     ...input.ruleset,
     ...allowed
+      .filter((pattern) => !plans.some((file) => Wildcard.match(pattern, file)))
       .filter((pattern) => Permission.evaluate(permission, pattern, own, agent).action !== "allow")
       .map((pattern) => ({
         permission,

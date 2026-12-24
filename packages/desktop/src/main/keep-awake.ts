@@ -136,7 +136,7 @@ export function startKeepAwake(input: {
   let live: AbortSignal | undefined
   let polling = false
   let doubting = false
-  // Prompts answered while the sessions in doubt are asked about, which that read may still list.
+  // Prompts answered while prompts are read, which that read may still list.
   const answeredMeanwhile = new Set<string>()
   let again = false
   // A read put off until `pollMs` after a read that did not list a session asking again.
@@ -188,6 +188,13 @@ export function startKeepAwake(input: {
     for (const entry of doubted) if (entry[1] === undefined) doubted.delete(entry[0])
   }
 
+  // Sessions that may drain, until a read of the drains tells. The V1 runner's sessions have such activity too (what a
+  // title cost), and one known to be busy, or in doubt by its location, stays what it is.
+  const doubtDrains = (ids: readonly string[]) =>
+    ids
+      .filter((sessionID) => !busy.has(sessionID) && !doubted.has(sessionID))
+      .forEach((sessionID) => doubted.set(sessionID, undefined))
+
   // A read that fails forgets the drains rather than holding the blocker on old news; the next read counts them again.
   // A read asked for while one is in flight runs after it, since the one in flight may have started too early to see a
   // drain that just began.
@@ -203,25 +210,38 @@ export function startKeepAwake(input: {
     asking.clear()
     // A session that asked for this read and is not in it, or asked for one that failed, asks again only once `pollMs`
     // has passed.
-    const settle = (ids: readonly string[]) => {
-      if (live !== signal) return
+    const settle = (read: { ids: readonly string[]; prompts: readonly { id: string; sessionID: string }[] }) => {
+      if (live !== signal) return doubtDrains(asked)
+      const ids = read.ids
       setDrains(ids)
+      read.prompts
+        .filter((request) => !answeredMeanwhile.has(request.id))
+        .forEach((request) => waiting.set(request.id, request.sessionID))
       const at = Date.now()
       for (const entry of unlisted) if (ids.includes(entry[0]) || at - entry[1] >= pollMs) unlisted.delete(entry[0])
       asked.filter((sessionID) => !ids.includes(sessionID)).forEach((sessionID) => unlisted.set(sessionID, at))
     }
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(SEED_TIMEOUT_MS)])
     void input.source
-      .drains(AbortSignal.any([signal, AbortSignal.timeout(SEED_TIMEOUT_MS)]))
+      .drains(limit)
+      .then(async (ids) => {
+        // One that was in doubt may wait on a prompt that no event of this connection announced.
+        const back = ids.filter((sessionID) => doubted.has(sessionID) && doubted.get(sessionID) === undefined)
+        const prompts = await Promise.allSettled(back.map((sessionID) => input.source.prompts(sessionID, limit)))
+        return { ids, prompts: prompts.flatMap((read) => (read.status === "fulfilled" ? read.value : [])) }
+      })
       .then(settle, () => {
-        if (live !== signal) return
+        if (live !== signal) return doubtDrains(asked)
         // Those known, with the prompts they wait on, and those whose activity asked for this read: a later read tells.
         const at = Date.now()
-        ;[...drains, ...asked].forEach((sessionID) => doubted.set(sessionID, undefined))
+        drains.forEach((sessionID) => doubted.set(sessionID, undefined))
         drains.clear()
+        doubtDrains(asked)
         asked.forEach((sessionID) => unlisted.set(sessionID, at))
       })
       .finally(() => {
         polling = false
+        if (!doubting) answeredMeanwhile.clear()
         apply()
         if (!again) return
         again = false
@@ -256,7 +276,7 @@ export function startKeepAwake(input: {
       }),
     ).finally(() => {
       doubting = false
-      answeredMeanwhile.clear()
+      if (!polling) answeredMeanwhile.clear()
       apply()
     })
   }
@@ -312,7 +332,7 @@ export function startKeepAwake(input: {
       const answered = Option.getOrUndefined(Schema.decodeUnknownOption(AnsweredProperties)(event.payload.properties))
       if (!answered) return
       waiting.delete(answered.requestID)
-      if (doubting) answeredMeanwhile.add(answered.requestID)
+      if (doubting || polling) answeredMeanwhile.add(answered.requestID)
       return
     }
     if (type !== "server.instance.disposed") return
@@ -323,7 +343,8 @@ export function startKeepAwake(input: {
     for (const entry of locations) if (entry[1].directory === disposed.directory) locations.delete(entry[0])
     for (const entry of busy) if (!locations.has(entry[1])) busy.delete(entry[0])
     for (const entry of doubted) if (entry[1] && !locations.has(entry[1])) doubted.delete(entry[0])
-    for (const entry of waiting) if (!busy.has(entry[1]) && !drains.has(entry[1])) waiting.delete(entry[0])
+    for (const entry of waiting)
+      if (!busy.has(entry[1]) && !drains.has(entry[1]) && !doubted.has(entry[1])) waiting.delete(entry[0])
   }
 
   // Events that arrive while the seed is in flight wait in the stream and apply after it, in order, so the newest
@@ -378,7 +399,7 @@ export function startKeepAwake(input: {
         .forEach((entry) => busy.set(entry[0], answer.value.key))
       answer.value.requests.forEach((request) => waiting.set(request.id, request.sessionID))
     })
-    if (drained.status === "rejected") return
+    if (drained.status === "rejected") return doubtDrains([...asking])
     drained.value.ids.forEach((sessionID) => drains.add(sessionID))
     drained.value.prompts
       .flatMap((read) => (read.status === "fulfilled" ? read.value : []))

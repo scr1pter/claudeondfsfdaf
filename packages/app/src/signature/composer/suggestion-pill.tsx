@@ -7,6 +7,7 @@ import type { JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { modelVariantLabel } from "@/context/model-variant"
 import type { TaskCategory } from "@/features/economics/economics-types"
+import { keepKeyboard } from "./keep-keyboard"
 
 function Pill(props: {
   kind: "delegate" | "model"
@@ -20,7 +21,7 @@ function Pill(props: {
 }) {
   const language = useLanguage()
   return (
-    <div role="status" data-vxs-composer="suggestion" data-kind={props.kind}>
+    <div ref={keepKeyboard} role="status" data-vxs-composer="suggestion" data-kind={props.kind}>
       <svg
         width="14"
         height="14"

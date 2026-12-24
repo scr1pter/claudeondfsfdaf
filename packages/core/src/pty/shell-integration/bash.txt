@@ -27,7 +27,13 @@ __vector_precmd() {
   {
     builtin local -
     builtin set +eux
-    builtin printf '\e]633;%s;D;%s\a' "$__vector_nonce" "$code" >|/dev/tty
+    if [[ $# == 0 && ${PROMPT_COMMAND-} != __vector_precmd* ]]; then
+      # Something was put before it since ("PROMPT_COMMAND=\"…; $PROMPT_COMMAND\"" in a file that was read again), and the
+      # status is that one's. It says nothing this time, and stands first from the next prompt on.
+      PROMPT_COMMAND="__vector_precmd; ${PROMPT_COMMAND-}"
+    else
+      builtin printf '\e]633;%s;D;%s\a' "$__vector_nonce" "$code" >|/dev/tty
+    fi
     __vector_arm
     __vector_last=$(HISTTIMEFORMAT= builtin history 1)
   } 2>/dev/null

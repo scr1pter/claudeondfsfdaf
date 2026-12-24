@@ -67,17 +67,18 @@ export function useAutomations(input: {
     // Every run happens on this computer's own engine, whichever server the app has selected. The repositories offered are
     // those of the server Home shows.
     const from = home.focusedServer()
-    if (from && !ServerConnection.local(from)) {
+    const servers = global.servers.list()
+    const here = servers.find(ServerConnection.builtin) ?? servers.find((server) => ServerConnection.local(server))
+    if (!here || (from && ServerConnection.key(from) !== ServerConnection.key(here))) {
       showToast({
         variant: "error",
         title: "Automations run only on this computer",
-        description: `Nothing was scheduled: this repository is on ${serverName(from)}. Choose one on this computer.`,
+        description: from
+          ? `Nothing was scheduled: this repository is on ${serverName(from)}. Switch to this computer, then choose one of its repositories.`
+          : "Nothing was scheduled.",
       })
       return false
     }
-    const servers = global.servers.list()
-    const here = servers.find(ServerConnection.builtin) ?? servers.find((server) => ServerConnection.local(server))
-    if (!here) return false
     const sync = global.ensureServerCtx(here).sync
     await models.ready.promise
     // The run happens in this project, whose own settings can close a provider the rest of the app offers.

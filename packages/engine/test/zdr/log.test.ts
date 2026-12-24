@@ -412,6 +412,8 @@ mcpIt.instance(
       // One it stopped before it reached the server is listed too.
       expect(lines("mcp-remote").length).toBeGreaterThanOrEqual(hits.length)
       expect(lines("mcp-remote")[0]).toMatchObject({ origin, decision: "allow", zdr: { rule: "web-allowed" } })
+      // The first request is the one that opens the connection: asking whether it may go is no request.
+      expect(lines("mcp-remote")[0]).toMatchObject({ method: "POST", bytes_out: expect.any(Number) })
     }),
   60_000,
 )
