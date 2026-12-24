@@ -2492,6 +2492,89 @@ describe("the first send of a draft", () => {
       expect(sentPrompts.length + queue.length).toBe(1)
     })
 
+  for (const text of ["fix this", "/review", "ls"])
+    test(`"${text}" stays in its box when another session is opened while the engine is told the mode`, async () => {
+      commands = [{ name: "review" }]
+      params = { id: "session-1" }
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      const box = written(text, [comment])
+      const seen: Array<string | undefined> = []
+      const over = {
+        prompt: box,
+        info: () => (params.id ? { id: params.id } : undefined),
+        mode: () => (text === "ls" ? ("shell" as const) : ("normal" as const)),
+        // The session opened meanwhile waits on a person: its queue, or its plan, would take the message.
+        queueWhileBlocked: () => params.id === "session-2",
+        onQueue: () => void seen.push(params.id),
+        // Clears the review comments of the session that is open.
+        onSubmit: () => void seen.push(params.id),
+      }
+      const sending = composer(over).handleSubmit(enter)
+      await until(() => settled.length === 1)
+      params.id = "session-2"
+      gate.resolve(true)
+      await sending
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(seen).toEqual([])
+      expect(sentPrompts.length + sentCommands.length + sentShell.length).toBe(0)
+      expect(box.text()).toBe(text)
+      expect(box.context.items()).toHaveLength(1)
+      expect(toasts.map((item) => item.description)).toEqual([
+        "You went to another page before it was sent. It is still in its message box.",
+      ])
+      // Back in its own session it goes out.
+      params.id = "session-1"
+      await composer(over).handleSubmit(enter)
+      await until(() => sentPrompts.length + sentCommands.length + sentShell.length === 1)
+      expect(seen).toEqual(["session-1"])
+    })
+
+  for (const mode of ["normal", "shell"] as const)
+    test(`a command stays in its box when another session is opened during the last question to the engine, ${mode}`, async () => {
+      commands = [{ name: "review" }]
+      params = { id: "session-1" }
+      const off = { enabled: false, held: false, sources: {} }
+      const last = Promise.withResolvers<typeof off>()
+      window.api = { vectorLocal: { status: () => (settled.length ? last.promise : Promise.resolve(off)) } }
+      try {
+        const box = written("/review")
+        const seen: Array<string | undefined> = []
+        const sending = composer({
+          prompt: box,
+          info: () => ({ id: "session-1" }),
+          mode: () => mode,
+          onSubmit: () => void seen.push(params.id),
+        }).handleSubmit(enter)
+        await until(() => settled.length === 1)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        params.id = "session-2"
+        last.resolve(off)
+        await sending
+        expect(seen).toEqual([])
+        expect(sentCommands.length + sentShell.length).toBe(0)
+        expect(box.text()).toBe("/review")
+      } finally {
+        delete window.api
+      }
+    })
+
+  test("a first message goes to the session made for it, also when another page is opened meanwhile", async () => {
+    search = { draftId: "draft-first" }
+    selected = "main"
+    const gate = Promise.withResolvers<boolean>()
+    modeTaken = gate.promise
+    const sending = composer().handleSubmit(enter)
+    await until(() => settled.length === 1)
+    search.draftId = undefined
+    params.id = "session-other"
+    gate.resolve(true)
+    await sending
+    await until(() => sentPrompts.length === 1)
+    expect(sentPrompts[0]?.input).toMatchObject({ sessionID: "session-1" })
+    expect(toasts).toEqual([])
+  })
+
   for (const mode of ["normal", "shell"] as const)
     test(`a second Enter in a session while a slow engine answers sends nothing twice, ${mode}`, async () => {
       params = { id: "session-1" }
