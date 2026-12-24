@@ -98,7 +98,20 @@ function serve(
     change: (setup: Scenario): Scenario => ({
       ...setup,
       storage: { ...setup.storage, ...options.storage },
-      mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...events.splice(0)] },
+      mock: {
+        ...setup.mock,
+        events: () => [...(setup.mock.events?.() ?? []), ...events.splice(0)],
+        // The boards' session that asks in this repository is not among `rows`. An engine never tells of a question in a
+        // session that its own list and count do not have.
+        permissions: () => {
+          const all = setup.mock.permissions
+          const asks = (typeof all === "function" ? all() : (all ?? [])) as { sessionID: string }[]
+          const boards = setup.mock.sessions as Info[]
+          return asks.filter(
+            (ask) => boards.find((item) => item.id === ask.sessionID)?.directory !== project.directory,
+          )
+        },
+      },
       setup: async (page, baseURL) => {
         await setup.setup?.(page, baseURL)
         await page.route(/\/session(?:\?|$)/, (route) => {
