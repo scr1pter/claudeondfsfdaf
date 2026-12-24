@@ -4,6 +4,7 @@ import {
   access,
   chmod,
   chown,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -212,11 +213,7 @@ function linkedFrom(path: string) {
 
 // A save that a crash cut short leaves its text beside the file, under the name `replace` or `writeOver` gave it.
 async function removeLeftovers(...files: string[]) {
-  await Promise.all(
-    [...new Set(files)].map(async (file) =>
-      Promise.all((await leftovers(file)).map((left) => rm(left, { force: true }))),
-    ),
-  )
+  await Promise.all([...new Set(files)].map(async (file) => Promise.all((await leftovers(file)).map(erase))))
 }
 
 async function leftovers(file: string) {
@@ -227,6 +224,17 @@ async function leftovers(file: string) {
     .map((name) => join(dirname(file), name))
 }
 
+// A folder that gives up no file still lets the file be emptied. Not one with another name or place, by a link: that is
+// the person's own, and an erase leaves it alone elsewhere too.
+async function erase(file: string) {
+  await rm(file, { force: true }).catch(async (error: NodeJS.ErrnoException) => {
+    if (!IRREPLACEABLE.has(error.code ?? "")) throw error
+    const info = await lstat(file)
+    if (!info.isFile() || info.nlink > 1) throw error
+    await put(file, new Uint8Array())
+  })
+}
+
 // Shown and saved only as the text it is: read loosely, a file in another encoding would lose its letters on a save.
 function decode(bytes: Buffer) {
   const content = bytes.toString("utf8")
@@ -235,14 +243,14 @@ function decode(bytes: Buffer) {
   return content
 }
 
-// Deletes the file rather than retaining an empty memory file. This is an
+// Deletes the file rather than retaining an empty memory file, wherever its folder allows it. This is an
 // application-level delete, not a promise of secure erasure from storage media
 // or backups.
 export function clearLocalMemory(): Promise<LocalMemoryState> {
   return change(async () => {
     const path = localMemoryPath()
     await removeLeftovers(path, await linkedFrom(path))
-    await rm(path, { force: true })
+    await erase(path)
     return read()
   })
 }
