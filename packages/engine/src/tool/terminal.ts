@@ -849,7 +849,8 @@ function submit(line: Line, strokes: readonly Stroke[], continuation?: string) {
 // The lines a run of strokes asks for in Manual, where a program may act on a key with no Enter: an editor, a yes-or-no
 // prompt. A program that reads them (no `continuation`: it is no shell) is asked about once, with all of them. At the
 // shell's prompt the lines they submit ask, and then what follows the last of them, which the program that line starts
-// may read. On Windows, where Vector cannot see who reads, so does what no Enter follows. ctrl-c only stops a program.
+// may read. On Windows, where Vector cannot see who reads, so do what no Enter follows and an Enter alone, which takes a
+// prompt's default answer. ctrl-c only stops a program.
 function inManual(line: Line, strokes: readonly Stroke[], continuation?: string) {
   const last = strokes.findLastIndex((stroke) => "key" in stroke && stroke.key === "enter")
   const from = continuation === undefined ? 0 : last === -1 && process.platform !== "win32" ? strokes.length : last + 1
@@ -857,8 +858,11 @@ function inManual(line: Line, strokes: readonly Stroke[], continuation?: string)
   const text = rest
     .map((stroke) => ("text" in stroke ? stroke.text : stroke.key === "enter" ? "\n" : `[${stroke.key}]`))
     .join("")
+  const entered = submit(line, strokes.slice(0, from), continuation).lines
   return [
-    ...submit(line, strokes.slice(0, from), continuation).lines,
+    ...(process.platform === "win32"
+      ? entered.map((item) => (item.text.trim() ? item : { ...item, text: "[enter]", exact: false }))
+      : entered),
     ...(rest.length > 0 ? [{ text: text.trim() ? text : "[enter]", exact: false }] : []),
   ]
 }

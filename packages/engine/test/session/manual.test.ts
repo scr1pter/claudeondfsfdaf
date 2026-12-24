@@ -237,6 +237,29 @@ describe("a conversation in Manual", () => {
     60_000,
   )
 
+  const POSIX = process.platform !== "win32"
+
+  it.instance(
+    "asks nothing for an Enter at the shell's own prompt, unless Vector cannot see who reads it",
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("manual")
+        yield* llm.tool("terminal", { action: "open" })
+        yield* llm.text("open")
+        yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), reject)
+        const id = /pty_\w+/.exec(JSON.stringify(tools(yield* sessions.messages({ sessionID: chat.id }))))?.[0]
+        yield* llm.tool("terminal", { action: "wait", id, quiet: 500 })
+        yield* llm.tool("terminal", { action: "type", id, keys: ["enter"] })
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Press Enter", { size: "standard" }), once)
+        expect(questions).toHaveLength(POSIX ? 0 : 1)
+      }),
+    { git: true },
+    60_000,
+  )
+
   // A program like an editor: it changes a file on a key, with no Enter.
   const KEYS = `process.stdin.setRawMode(true)
 process.stdin.on("data", (data) => String(data).includes("Z") && require("fs").writeFileSync("kept.txt", "gone"))
@@ -254,7 +277,8 @@ console.log("ready")`
       ],
       [
         ["bash", "true"],
-        ["bash", "touch f", "#unread touch f"],
+        // PowerShell's own continuation is another character, so there the second line is one of its own.
+        POSIX ? ["bash", "touch f", "#unread touch f"] : ["bash", "touch f"],
       ],
     ],
     [
@@ -273,14 +297,19 @@ console.log("ready")`
         ["bash", "Z", "#unread Z"],
       ],
     ],
-    [
-      "keys for a program that took the shell's place",
-      [{ text: `exec ${RUN}`, enter: true }, { text: "Z" }],
-      [
-        ["bash", `exec ${RUN}`],
-        ["bash", "Z", "#unread Z"],
-      ],
-    ],
+    // PowerShell has no `exec`.
+    ...(POSIX
+      ? [
+          [
+            "keys for a program that took the shell's place",
+            [{ text: `exec ${RUN}`, enter: true }, { text: "Z" }],
+            [
+              ["bash", `exec ${RUN}`],
+              ["bash", "Z", "#unread Z"],
+            ],
+          ] as const,
+        ]
+      : []),
   ] as const)
     it.instance(
       `asks before ${name} in a terminal`,
@@ -423,7 +452,7 @@ console.log("ready")`
         yield* llm.reset
         yield* llm.tool("write", { filePath: path.join(directory, ".vector", "plans", "other.md"), content: "# Plan" })
         const other = yield* asked(say(build.id, "Do it", { size: "standard" }), reject)
-        expect(asks(other.questions)).toEqual([["edit", ".vector/plans/other.md"]])
+        expect(asks(other.questions)).toEqual([["edit", path.join(".vector", "plans", "other.md")]])
       }),
     { git: true },
     60_000,
@@ -490,7 +519,7 @@ console.log("ready")`
           yield* llm.tool("read", { filePath: link })
           yield* llm.tool(tool, input)
           const { questions } = yield* asked(say(chat.id, "Do it", { model: using, size: "standard" }), reject)
-          expect(asks(questions)).toEqual([["edit", "docs/link.txt", "kept.txt"]])
+          expect(asks(questions)).toEqual([["edit", path.join("docs", "link.txt"), "kept.txt"]])
           expect(yield* tree(directory)).toBe(before)
         }
 
@@ -504,7 +533,7 @@ console.log("ready")`
         yield* llm.tool("write", { filePath: path.join(directory, "docs", "own.txt"), content: "x" })
         yield* llm.tool("write", { filePath: path.join(directory, "docs", "up", "new.txt"), content: "x" })
         const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), reject)
-        expect(asks(questions)).toEqual([["edit", "docs/up/new.txt", "side/new.txt"]])
+        expect(asks(questions)).toEqual([["edit", path.join("docs", "up", "new.txt"), path.join("side", "new.txt")]])
         expect(yield* exists(directory, "docs/own.txt")).toBe(true)
         expect(yield* exists(directory, "side/new.txt")).toBe(false)
       }),
@@ -564,7 +593,7 @@ export default {
         yield* llm.tool("terminal", { action: "open" })
         const { questions } = yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), reject)
         expect(questions.map((question) => question.permission)).toEqual(["bash"])
-        expect(questions[0]?.patterns[0]).toContain("tools/bash")
+        expect(questions[0]?.patterns[0]).toContain(path.join("tools", "bash"))
         yield* Effect.sleep("300 millis")
         expect(yield* exists(directory, "f")).toBe(false)
       }),
@@ -751,7 +780,14 @@ describe("the mode of a conversation", () => {
       Effect.gen(function* () {
         const { directory, llm } = yield* project()
         const chat = yield* conversation("full")
-        yield* llm.tool("bash", bash("touch a; while [ ! -e go ]; do sleep 0.05; done"))
+        // A command that every shell reads alike, PowerShell too.
+        yield* Effect.promise(() =>
+          Bun.write(
+            path.join(directory, "wait.js"),
+            `await Bun.write("a", "")\nwhile (!(await Bun.file("go").exists())) await Bun.sleep(50)\n`,
+          ),
+        )
+        yield* llm.tool("bash", bash(`${process.execPath} wait.js`))
         yield* llm.tool("bash", bash("touch b"))
         yield* llm.tool("bash", bash("touch c"))
         yield* llm.text("done")

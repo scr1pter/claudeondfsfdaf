@@ -952,6 +952,26 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  // The PowerShell grammar parses no blank line, which is what the terminal tool has scanned for a terminal it opens with
+  // no command. It runs nothing, so nothing is asked.
+  it.live("asks nothing for a blank line in PowerShell", () =>
+    Effect.gen(function* () {
+      for (const item of yield* scanShells("pwsh"))
+        for (const command of [" ", "\n"])
+          yield* withShell(
+            item,
+            Effect.gen(function* () {
+              const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+              yield* runIn(
+                yield* tmpdirScoped(),
+                run({ command }, { ...capture(requests), manual: () => Effect.succeed(true) }),
+              )
+              expect(requests).toEqual([])
+            }),
+          )
+    }),
+  )
+
   // Windows opens `.env` for `.ENV`, `.env ` and `.env.`, and a wildcard such as `.en?` opens whatever it matches, so
   // under PowerShell and cmd none of these may skip the read prompt that `.env` gets.
   it.live(
