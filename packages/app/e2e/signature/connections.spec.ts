@@ -81,7 +81,10 @@ async function open(page: Page, input: Setup = {}) {
       const path = new URL(route.request().url()).pathname
       return route.fulfill({
         json: answers[path] ?? (/(config|status)$/.test(path) ? {} : []),
-        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*, authorization, x-vector-directory" },
+        headers: {
+          "access-control-allow-origin": "*",
+          "access-control-allow-headers": "*, authorization, x-vector-directory",
+        },
       })
     })
   const mcp = await fakeServers(page, structuredClone(setup.mock.mcpStatus) as Record<string, { status: string }>)
