@@ -26,7 +26,7 @@ beforeAll(async () => {
     name: "signature branch chip Solid DOM fixture",
     setup(build) {
       build.onLoad(
-        { filter: /(?:composer\/(?:where-chips|chip-menu)|signature\/icon|recipes\/[a-z-]+)\.tsx$/ },
+        { filter: /(?:composer[\\/](?:where-chips|chip-menu)|signature[\\/]icon|recipes[\\/][a-z-]+)\.tsx$/ },
         async (args) => ({
           contents:
             babel.transformSync(await Bun.file(args.path).text(), {

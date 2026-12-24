@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace vector::computer {
 namespace {
@@ -197,7 +198,7 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
   struct Scope {
     std::optional<ServerSession> session; bool setup=false;
     uint64_t ticket=0,listener=0,context=0,created=0;
-    std::optional<UserInputChord> chord; std::optional<UserInputCursor> cursor;
+    std::optional<UserInputChord> chord; std::optional<UserInputCursor> cursor,anchor;
     std::optional<uint64_t> pulse,last_health; std::optional<UserInputEnvironment> environment;
     bool revoked=false,failed=false; std::optional<bool> reported; std::wstring reason;
   };
@@ -341,12 +342,19 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
           }
           const auto current=scope;
           if(!setup_event && current_locked(current) && value.observed_at_ms>=current->created) {
-            std::optional<double> dx,dy;
+            std::optional<double> dx,dy;const bool working=current->session->mode==L"foreground" && !current->session->paused;
             if(value.kind==UserInputKind::pointer || value.kind==UserInputKind::click || value.kind==UserInputKind::scroll) {
               if(value.cursor && valid_cursor(*value.cursor)) {
-                if(current->cursor && current->cursor->monitor==value.cursor->monitor && current->cursor->dpi_scale==value.cursor->dpi_scale){dx=(static_cast<double>(value.cursor->x)-static_cast<double>(current->cursor->x))/value.cursor->dpi_scale;dy=(static_cast<double>(value.cursor->y)-static_cast<double>(current->cursor->y))/value.cursor->dpi_scale;}
+                const bool measured=current->cursor && current->anchor && current->cursor->monitor==value.cursor->monitor && current->cursor->dpi_scale==value.cursor->dpi_scale;
+                if(measured) {
+                  const auto from=[&](const UserInputCursor& origin){return std::pair<double,double>{(static_cast<double>(value.cursor->x)-static_cast<double>(origin.x))/value.cursor->dpi_scale,(static_cast<double>(value.cursor->y)-static_cast<double>(origin.y))/value.cursor->dpi_scale};};
+                  // One step, or else the way since Vector last placed the pointer: a slow hand takes over too.
+                  const auto step=from(*current->cursor),way=from(*current->anchor);const auto moved=std::hypot(step.first,step.second)>=8?step:way;
+                  dx=moved.first;dy=moved.second;
+                }
+                if(!measured || !working || value.origin!=UserInputOrigin::hardware)current->anchor=value.cursor;
                 current->cursor=value.cursor;
-              }else current->cursor.reset();
+              }else {current->cursor.reset();current->anchor.reset();}
             }
             if(value.origin==UserInputOrigin::hardware) {
               uint32_t bits=0;for(size_t i=0;i<modifiers.size();++i)if(modifiers[i])bits|=1U<<(i/2);
@@ -354,7 +362,7 @@ struct UserInputService::State : std::enable_shared_from_this<UserInputService::
               const bool chord=down && current->chord && value.virtual_key==current->chord->key && bits==current->chord->modifiers;
               const bool escape=down && value.virtual_key==VK_ESCAPE && bits==0 && current->session->mode==L"foreground" && !current->session->paused && current->session->esc_stops;
               if(chord || escape){current->revoked=true;notices.push_back({Notice::stop,current,UserInputKind::pointer,{},{},false,chord?L"chord":L"esc"});}
-              else {const bool working=current->session->mode==L"foreground" && !current->session->paused;const bool takeover=working && (value.kind!=UserInputKind::pointer || !dx || !dy || std::hypot(*dx,*dy)>=8);
+              else {const bool takeover=working && (value.kind!=UserInputKind::pointer || !dx || !dy || std::hypot(*dx,*dy)>=8);
                 if(takeover)current->revoked=true;if(value.kind!=UserInputKind::pointer || !working || takeover)notices.push_back({Notice::physical,current,value.kind,dx,dy,takeover});}
               if(current->revoked && calibrated_locked()){retire=retire_locked();if(!setup_scope)setup_scope=make_scope_locked(true);}
             }

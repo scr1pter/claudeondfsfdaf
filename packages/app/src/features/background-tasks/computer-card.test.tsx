@@ -451,6 +451,12 @@ describe("Hands Tasks card", () => {
     view.push(state({ phase: "paused", pause: "input" }))
     expect(view.host.textContent).toContain("Paused — you have control")
     expect(view.button("Take over")).toBeUndefined()
+    // Moving towards Take over pauses the run, so a click that lands on Resume at once was not meant for it.
+    vi.advanceTimersByTime(1_499)
+    expect(view.button("Resume")!.disabled).toBe(true)
+    click(view.button("Resume"))
+    expect(view.commands()).toHaveLength(2)
+    vi.advanceTimersByTime(1)
     click(view.button("Resume"))
     expect(view.commands()).toEqual([
       { method: "command", command: "takeover" },
@@ -458,6 +464,22 @@ describe("Hands Tasks card", () => {
       { method: "command", command: "resume" },
     ])
     expect(contexts.aborts).toEqual([])
+  })
+
+  test("Resume starts over each time it takes the place of Take over, not on a card first shown during a pause", () => {
+    const view = mount()
+    view.push(state())
+    view.push(state({ phase: "paused", pause: "input" }))
+    vi.advanceTimersByTime(1_500)
+    expect(view.button("Resume")!.disabled).toBe(false)
+    view.push(state())
+    view.push(state({ phase: "paused", pause: "input" }))
+    expect(view.button("Resume")!.disabled).toBe(true)
+    vi.advanceTimersByTime(1_500)
+    expect(view.button("Resume")!.disabled).toBe(false)
+    const later = mount()
+    later.push(state({ phase: "paused", pause: "input" }))
+    expect(later.button("Resume")!.disabled).toBe(false)
   })
 
   test("a paused run that needs the mouse and keyboard check offers it in place of Resume, which it never presses", () => {
