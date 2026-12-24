@@ -258,6 +258,30 @@ test("flag on: sections open and close by click, and stay as they were left", as
   await expect(headOf(picker, "codium")).toHaveAttribute("aria-expanded", "false")
 })
 
+// Escape gives the focus back to the message box a few frames later, which must not shut a picker opened by then.
+for (const frames of [0, 1, 2])
+  test(`flag on: the picker opened again ${frames} frames after it left stays open`, async ({ page }) => {
+    await open(page)
+    await openPicker(page)
+    await page.evaluate((frames) => {
+      const later = (left: number) => {
+        if (left) return requestAnimationFrame(() => later(left - 1))
+        document.querySelector<HTMLElement>('[data-chip="model"]')!.click()
+      }
+      const seen = new MutationObserver(() => {
+        if (document.querySelector('[data-vxs-picker="popover"]')) return
+        seen.disconnect()
+        later(frames)
+      })
+      seen.observe(document.body, { childList: true, subtree: true })
+    }, frames)
+    await page.keyboard.press("Escape")
+    // Longer than the closing takes to hand the focus back.
+    await page.waitForTimeout(500)
+    await expect(pickerOf(page)).toBeVisible()
+    await expect(searchOf(pickerOf(page))).toBeFocused()
+  })
+
 test("flag on: a double click on a section never chooses the model that comes under the pointer", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)
@@ -890,12 +914,16 @@ for (const { repository, speed } of [
   })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
-  await open(page, { account: "free" })
+  // The ring and the longest mode beside it: the chat never gets so narrow that shorter chips need the last step.
+  await open(page, { account: "free" }, { left: 0.5 })
+  await page.locator('[data-chip="mode"]').click()
+  await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+  await expect(page.locator('[data-chip="mode"]')).toHaveText(/Full access/)
   const row = page.locator('[data-component="vxs-chip-row"]')
   const label = chipOf(page).locator('[data-slot="label"]')
   await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
   const steps = new Set<number>()
-  for (let width = 900; width >= 760; width -= 10) {
+  for (let width = 1000; width >= 760; width -= 10) {
     await page.setViewportSize({ width, height: 900 })
     // Two frames: the row's observer, then what it draws.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))

@@ -45,6 +45,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const zdr = useNotZdr(directory, { wait: false })
   const [own, setOwn] = createSignal(false)
   const [trigger, setTrigger] = createSignal<HTMLElement>()
+  const [content, setContent] = createSignal<HTMLElement>()
   // Kobalte places a popover on whole pixels; the chip can start between two, and the picker's edge follows the chip's.
   const [nudge, setNudge] = createSignal(0)
   // Above the box, as on the board, unless that leaves few rows and there is more room under the chip.
@@ -52,7 +53,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const open = () => props.open ?? own()
   const layer = createMemo(() => (open() ? layerOf(trigger()) : 0))
   // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
-  const after: { run?: () => void } = {}
+  // `returning` is the frame in which the message box takes the focus after that.
+  const after: { run?: () => void; returning?: boolean } = {}
   const change = (value: boolean) => {
     if (value) after.run = undefined
     setOwn(value)
@@ -103,6 +105,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
       <Popover.Portal mount={props.portalMount}>
         <VxsPopoverContent
           portal={false}
+          ref={setContent}
           data-vxs-picker="popover"
           // A dialog of today's takes Escape before anything in it: this leaves the key to a picker opened from there.
           data-dialog-keys="capture"
@@ -116,7 +119,19 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             // The focus is back on the trigger first, so whatever comes next has a place to return it to.
             const run = after.run
             after.run = undefined
-            if (run) requestAnimationFrame(run)
+            if (!run) return
+            requestAnimationFrame(() => {
+              if (open()) return
+              run()
+              after.returning = true
+              requestAnimationFrame(() => (after.returning = false))
+            })
+          }}
+          // Opened again meanwhile, the picker stays and keeps the focus.
+          onFocusOutside={(event: Event) => {
+            if (!after.returning) return
+            event.preventDefault()
+            requestAnimationFrame(() => content()?.querySelector("input")?.focus())
           }}
         >
           <ModelPickerBody
