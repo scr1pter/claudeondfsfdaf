@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/session-tools"
 import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
+import { typeBehind } from "./type-behind"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FEATURE = "packages/app/src/features/pull-requests"
@@ -874,6 +875,19 @@ test("both column edges resize with the arrow keys and by dragging", async ({ pa
   await drag("Resize the agent column", -40)
   await expect.poll(widths).toEqual([left! + 40, right! + 40])
 })
+
+for (const how of ["Enter", "click"] as const)
+  test(`letters typed right behind Rename on a terminal's tab are in its name, by ${how}`, async ({ page }) => {
+    await open(page, { busy: false, terminals: true })
+    await page.locator('[data-vxs-tool="terminal"]').click()
+    await expect(terminalTabs(page)).toHaveText(["zsh", "dev server", "testsexited 0"])
+    await settled(page)
+    await terminalTabs(page).nth(1).click({ button: "right" })
+    await typeBehind(page, page.getByRole("menuitem", { name: "Rename" }), how, "Pin Down it")
+    await expect(terminals(page).getByRole("textbox", { name: "Rename" })).toHaveValue("Pin Down it")
+    await page.keyboard.press("Enter")
+    await expect(terminalTabs(page).nth(1)).toHaveText("Pin Down it")
+  })
 
 test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", async ({ page }) => {
   await open(page, { busy: false, terminals: true })

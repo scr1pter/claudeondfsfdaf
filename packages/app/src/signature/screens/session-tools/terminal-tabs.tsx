@@ -106,8 +106,6 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
   const [renaming, setRenaming] = createSignal(false)
   const [menu, setMenu] = createSignal<{ x: number; y: number }>()
   let tab: HTMLButtonElement | undefined
-  // Rename was picked: the field takes the focus the closing menu would hand back.
-  let picked = false
   let renamedAt = 0
 
   const ended = () => {
@@ -181,7 +179,7 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
           value={props.pty.title}
           ref={(input) => {
             renamedAt = performance.now()
-            requestAnimationFrame(() => {
+            queueMicrotask(() => {
               input.focus()
               input.select()
             })
@@ -213,12 +211,11 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
           label={props.label}
           onCloseAutoFocus={(event: Event) => {
             event.preventDefault()
-            if (!picked) return tab?.focus()
-            picked = false
-            setRenaming(true)
+            // Rename was picked: its field has the focus by now.
+            if (!renaming()) tab?.focus()
           }}
         >
-          <VxsMenuItem shortcut="F2" onSelect={() => (picked = true)}>
+          <VxsMenuItem shortcut="F2" onSelect={() => setRenaming(true)}>
             {language.t("common.rename")}
           </VxsMenuItem>
           <VxsMenuItem onSelect={() => props.onClose()}>{language.t("common.close")}</VxsMenuItem>
