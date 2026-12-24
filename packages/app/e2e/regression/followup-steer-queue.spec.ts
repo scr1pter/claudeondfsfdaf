@@ -242,7 +242,9 @@ for (const how of ["the message's button", "/undo"])
 
     // Sending would make the undo final.
     const paused = followups(page).getByRole("status")
-    await expect(paused).toContainText("Queue paused: the last run was stopped")
+    // After a stop of the person's own the new design says no more than that.
+    if (await signature(page)) await expect(paused.getByText("Queue paused", { exact: true })).toBeVisible()
+    else await expect(paused).toContainText("Queue paused: the last run was stopped")
     expect(posts(app.capture.session, prompt)).toHaveLength(0)
     await paused.getByRole("button", { name: "Resume", exact: true }).click()
     await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)

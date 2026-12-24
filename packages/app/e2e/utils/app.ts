@@ -3,9 +3,6 @@
 
 import { expect, type Locator, type Page } from "@playwright/test"
 
-/** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
-const TODAYS = ["Memory"]
-
 /** Whether the page is in the new design. Ask once it shows something: the design is set while the app starts. */
 export async function signature(page: Page) {
   return (await page.locator('html[data-shell="signature"]').count()) > 0
@@ -38,8 +35,8 @@ export async function settingsAt(page: Page, tab?: string): Promise<Locator> {
     .filter({ has: page.getByText(tab, { exact: true }) })
   await row.click()
   const own = row.and(page.locator('[aria-current="page"]'))
-  await expect(TODAYS.includes(tab) ? dialog.or(own) : own).toBeVisible()
-  return (await dialog.isVisible()) ? dialog : place
+  await expect(own).toBeVisible()
+  return place
 }
 
 /** What opens the Settings pages, or the page named `tab`: the old design's tabs, the new design's rows. */
