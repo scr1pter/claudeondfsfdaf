@@ -2548,18 +2548,47 @@ const layer = Layer.effect(
     })
 
     /**
+     * The agent an approved plan runs on: the one its sender chose, whose rules then hold, or else the default one, but
+     * never one that cannot build. Undefined when the settings leave none.
+     */
+    const carrier = Effect.fnUntraced(function* (named: string | undefined) {
+      const able = (yield* agents.list()).filter(
+        (agent) => agent.mode !== "subagent" && agent.hidden !== true && PlanSummary.carries(agent.name),
+      )
+      const preferred = (yield* config.get()).default_agent
+      return [named, preferred, "build"]
+        .flatMap((name) => able.find((agent) => agent.name === name) ?? [])
+        .concat(able)
+        .at(0)?.name
+    })
+
+    /**
      * A prompt as Vector's Plan pane needs it, before anything is saved: the sender's marker checked and the plan it is
      * about written out for the agent. Every prompt passes here, so no other caller can set a marker either.
      */
     const planMessage = Effect.fnUntraced(function* (
       session: Session.Info,
-      input: PromptInput,
+      given: PromptInput,
       options: PromptOptions | undefined,
     ): Effect.fn.Return<
       { input: PromptInput; op?: SessionPlan.Op; copy?: Parameters<typeof PlanFile.write>[0] },
       InstanceType<typeof NamedError.Unknown>
     > {
       const root = !session.parentID && !session.internal
+      // Words that name no agent, as the phone sends them, would go to the agent that builds. While the person plans
+      // they are about the plan: approving it stays a press of its button.
+      const planning =
+        root && given.agent === undefined && Plan.spoken(given.parts) && (yield* plans(session))
+      const input: PromptInput = planning
+        ? {
+            ...given,
+            agent: "plan",
+            parts:
+              given.noReply === true || PlanMessage.carries(given.parts)
+                ? given.parts
+                : PlanMessage.mark(given.parts, { op: "request" }),
+          }
+        : given
       // The plan agent without its marker would be the unguarded one, so what cannot be read is not guessed at.
       if (root && input.agent === "plan" && PlanMessage.unreadable(input.parts))
         return yield* refusePlan(
@@ -2572,10 +2601,11 @@ const layer = Layer.effect(
         root &&
         !sent &&
         options?.planOwner === true &&
-        input.agent === "build" &&
+        input.agent !== undefined &&
         input.noReply !== true &&
         session.metadata?.[PlanSummary.METADATA_KEY] !== undefined &&
-        input.parts.some((part) => part.type === "text" && !part.synthetic)
+        input.parts.some((part) => part.type === "text" && !part.synthetic) &&
+        (yield* carrier(input.agent)) === input.agent
       // An ID a guest chooses could overwrite what is stored under it.
       const ids = new Set<string>([
         ...(input.messageID ? [input.messageID] : []),
@@ -2615,14 +2645,19 @@ const layer = Layer.effect(
       if (refused) return yield* refusePlan(session.id, refused)
       const text = PlanMessage.hidden(op, view)
       const name = PlanFile.named(view, messages)
-      const agent = PlanMessage.agentOf(op)
+      const agent = PlanMessage.plans(op) ? "plan" : yield* carrier(input.agent)
+      if (!agent)
+        return yield* refusePlan(
+          session.id,
+          "Every agent that could carry out this plan is switched off in the settings. Nothing was sent.",
+        )
       return {
         op,
         // An edit renews the copy the plan already has. Only plan_write can name a new one.
         ...(op.op === "edit" && name ? { copy: { plan: op.plan, name, instance } } : {}),
         input: {
           ...input,
-          ...(agent ? { agent } : {}),
+          agent,
           parts: [
             ...PlanMessage.mark(input.parts, op),
             ...(text ? [{ type: "text" as const, text, synthetic: true }] : []),
@@ -3540,7 +3575,7 @@ const layer = Layer.effect(
             !quick &&
             !session.parentID &&
             !session.internal &&
-            (planning === "plan" || (agentName === "build" && hasPlan(live, msgs)))
+            (planning === "plan" || (PlanSummary.carries(agentName) && hasPlan(live, msgs)))
               ? PlanSummary.offer({
                   agent: agentName,
                   session: live,
@@ -4613,13 +4648,12 @@ const layer = Layer.effect(
       const place = yield* instruction.place()
       // What the request touches seeds recall over code links: the files of the last messages and the working tree's
       // changes, read once for the request. Not while planning: git runs the filters a repository names for that.
-      const changed =
-        input.screenedRequest || input.planning
-          ? []
-          : yield* git.status(place.root).pipe(
-              Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
-              Effect.catchCause(() => Effect.succeed([] as string[])),
-            )
+      const changed = input.screenedRequest || input.planning
+        ? []
+        : yield* git.status(place.root).pipe(
+            Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
+            Effect.catchCause(() => Effect.succeed([] as string[])),
+          )
       const result = yield* knowledge.recall(place, {
         query,
         files: SessionMemory.files(message),

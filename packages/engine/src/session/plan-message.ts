@@ -24,11 +24,9 @@ const OWNER_ONLY = {
   discard: "discard",
 } as const
 
-/** The agent a marked message runs on, whichever its sender named: planning never runs on an agent that can edit. */
-export function agentOf(op: SessionPlan.Op | undefined) {
-  if (op?.op === "request" || op?.op === "edit" || op?.op === "discard") return "plan"
-  if (op?.op === "approve" || op?.op === "continue" || op?.op === "typed") return "build"
-  return undefined
+/** Whether a marked message runs on the plan agent, whichever its sender named, and not on one that carries plans out. */
+export function plans(op: SessionPlan.Op) {
+  return op.op === "request" || op.op === "edit" || op.op === "discard"
 }
 
 /** Whether any part carries a plan marker, readable or not. */

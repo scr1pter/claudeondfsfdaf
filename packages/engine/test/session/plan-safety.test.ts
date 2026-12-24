@@ -11,6 +11,7 @@ import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
+import { Plan } from "@vectordevai/core/session/plan"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
@@ -733,6 +734,63 @@ describe("what else starts or continues a turn while planning", () => {
       }),
     { git: true },
     60_000,
+  )
+
+  it.instance(
+    "words that name no agent are about the plan while there is one to approve",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project(hostile)
+        const sessions = yield* Session.Service
+        const before = yield* tree(directory)
+        const newest = Effect.fnUntraced(function* (sessionID: Session.Info["id"], words: string) {
+          const all = yield* sessions.messages({ sessionID })
+          const message = all.findLast((item) => JSON.stringify(item.parts).includes(words))
+          return [message?.info.role === "user" && message.info.agent, message && Plan.opOf(message.parts)?.op]
+        })
+        for (const owner of [true, false]) {
+          // Once with a plan that is ready.
+          const ready = yield* sessions.create({ title: "Ready", permission: ALLOW })
+          yield* planned(ready.id)
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+          yield* asked(say(ready.id, "ok, go", { agent: null, owner }))
+          expect(yield* newest(ready.id, "ok, go")).toEqual(["plan", "request"])
+          expect((yield* view(ready.id)).state).toBe("ready")
+          expect(yield* tree(directory)).toBe(before)
+          // Once while it is being written.
+          const busy = yield* sessions.create({ title: "Writing", permission: ALLOW })
+          const gate = Promise.withResolvers<void>()
+          yield* llm.reset
+          yield* llm.push(
+            reply()
+              .wait(gate.promise)
+              .tool("read", { filePath: path.join(directory, "kept.txt") }),
+          )
+          yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+          yield* llm.text("done")
+          const plan = yield* asked(say(busy.id, "Plan the change", request)).pipe(Effect.forkChild)
+          yield* llm.wait(1)
+          const more = yield* say(busy.id, "make it smaller", { agent: null, owner }).pipe(Effect.forkChild)
+          yield* until(Effect.map(newest(busy.id, "make it smaller"), (found) => found[0] !== undefined))
+          gate.resolve()
+          yield* Fiber.join(plan)
+          yield* Fiber.join(more)
+          expect(yield* newest(busy.id, "make it smaller")).toEqual(["plan", "request"])
+          expect(yield* tree(directory)).toBe(before)
+        }
+        // A marker it cannot read is refused here too, and a conversation without a plan is as it was.
+        const chat = yield* sessions.create({ title: "Unreadable" })
+        yield* planned(chat.id)
+        const error = yield* say(chat.id, "Go", { agent: null, op: { op: "nope" } }).pipe(Effect.flip)
+        expect(JSON.stringify(error)).toContain("could not read what this message does to the plan")
+        const plain = yield* sessions.create({ title: "Plain" })
+        yield* llm.text("done")
+        yield* say(plain.id, "Hello there", { agent: null, size: "thorough" })
+        expect(yield* newest(plain.id, "Hello there")).toEqual(["build", undefined])
+      }),
+    { git: true },
+    120_000,
   )
 
   it.instance(

@@ -193,6 +193,71 @@ describe("offering the plan tools", () => {
   )
 })
 
+describe("the agent a plan runs on", () => {
+  const runs = Effect.fnUntraced(function* (agent: string, words = "Approve and run") {
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: agent })
+    const plan = yield* planned(chat.id)
+    const names = yield* first(
+      say(chat.id, words, {
+        agent,
+        ...(words === "Approve and run" ? { op: { op: "approve", version: plan.version, mode: "manual" } } : {}),
+      }),
+    )
+    const user = (yield* sessions.messages({ sessionID: chat.id })).findLast((item) => item.info.role === "user")
+    return { id: chat.id, plan, names, agent: user?.info.agent }
+  })
+
+  it.instance(
+    "is the one the person chose, with what it may not do, and never one that builds nothing",
+    () =>
+      Effect.gen(function* () {
+        yield* project({
+          agent: {
+            careful: { mode: "primary", description: "Runs nothing", permission: { bash: "deny" } },
+            maker: { mode: "subagent", description: "Makes things" },
+            unseen: { mode: "primary", hidden: true },
+          },
+        })
+        for (const words of ["Approve and run", "ok, go"]) {
+          const chosen = yield* runs("careful", words)
+          expect(chosen.agent).toBe("careful")
+          expect(chosen.names).toContain("plan_step")
+          expect(chosen.names).toContain("write")
+          expect(chosen.names).not.toContain("bash")
+        }
+        for (const agent of ["plan", "quick", "research", "maker", "unseen", "gone"])
+          expect([agent, (yield* runs(agent)).agent]).toEqual([agent, "build"])
+        // The same goes for picking a stopped plan up.
+        const stopped = yield* runs("careful")
+        for (const agent of ["careful", "quick"]) {
+          const names = yield* first(
+            say(stopped.id, "Continue", { agent, op: { op: "continue", step: stopped.plan.steps[0].id } }),
+          )
+          expect(names).toContain("plan_step")
+          expect([agent, names.includes("bash")]).toEqual([agent, agent === "quick"])
+        }
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is another one when build is switched off",
+    () =>
+      Effect.gen(function* () {
+        yield* project({
+          agent: { build: { disable: true }, careful: { mode: "primary", description: "Runs nothing" } },
+        })
+        const started = yield* runs("plan")
+        expect(started.agent).toBe("careful")
+        expect(started.names).toContain("plan_step")
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
 describe("who may change a plan, and when", () => {
   it.instance(
     "a guest may ask for a plan and nothing else, and nothing refused is saved",

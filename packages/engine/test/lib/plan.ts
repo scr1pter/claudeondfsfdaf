@@ -235,7 +235,8 @@ export const say = Effect.fnUntraced(function* (
   value: string,
   input: {
     op?: unknown
-    agent?: string
+    /** null names none, as the phone does. */
+    agent?: string | null
     owner?: boolean
     noReply?: boolean
     model?: typeof model
@@ -246,7 +247,7 @@ export const say = Effect.fnUntraced(function* (
   return yield* prompt.prompt(
     {
       sessionID,
-      agent: input.agent ?? "build",
+      ...(input.agent === null ? {} : { agent: input.agent ?? "build" }),
       model: input.model ?? model,
       ...(input.noReply ? { noReply: true } : {}),
       ...(input.size ? { size: input.size } : {}),
