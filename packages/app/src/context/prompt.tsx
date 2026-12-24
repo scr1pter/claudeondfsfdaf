@@ -1,7 +1,7 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { useParams, useSearchParams } from "@solidjs/router"
-import { batch, createMemo, createRoot, getOwner, onCleanup, type Accessor } from "solid-js"
+import { batch, createMemo, createRoot, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
 import { Persist, persisted } from "@/utils/persist"
@@ -169,15 +169,7 @@ function isCommentItem(item: ContextItem | (ContextItem & { key: string })) {
   return item.type === "file" && !!item.comment?.trim()
 }
 
-function createPromptActions(
-  setStore: SetStoreFunction<{
-    prompt: Prompt
-    cursor?: number
-    context: {
-      items: (ContextItem & { key: string })[]
-    }
-  }>,
-) {
+function createPromptActions(setStore: SetStoreFunction<PromptStore>) {
   return {
     set(prompt: Prompt, cursorPosition?: number) {
       const next = clonePrompt(prompt)
@@ -190,6 +182,7 @@ function createPromptActions(
       batch(() => {
         setStore("prompt", clonePrompt(DEFAULT_PROMPT))
         setStore("cursor", 0)
+        setStore("shell", undefined)
       })
     },
   }
@@ -203,6 +196,8 @@ type PromptSession = ReturnType<typeof createPromptSession>
 type PromptStore = {
   prompt: Prompt
   cursor?: number
+  /** The words are a command for the terminal: kept with them, so they never come back as a message to a model. */
+  shell?: true
   context: {
     items: (ContextItem & { key: string })[]
   }
@@ -297,6 +292,14 @@ function createPromptStateValue(store: PromptStore, setStore: SetStoreFunction<P
           ...items.map((item) => ({ ...item, key: contextItemKey(item) })),
         ])
       },
+    },
+    /** What is typed here is for the terminal; also while the box is still empty. */
+    terminal: () => !!store.shell,
+    /** The words it holds are a command for the terminal. */
+    shell: () => !!store.shell && value.dirty(),
+    /** Every write goes to storage and to the other windows, so one that changes nothing is none. */
+    setShell: (shell: boolean) => {
+      if (untrack(() => !!store.shell) !== shell) setStore("shell", shell ? true : undefined)
     },
     set: actions.set,
     reset: actions.reset,
