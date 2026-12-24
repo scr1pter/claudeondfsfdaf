@@ -35,6 +35,36 @@ export function carried(locations: LocationServiceMap.Service["Service"], ref: L
   )
 }
 
+// Each wrapper made by `over`, and the folder's own service inside it.
+const wrapped = new WeakMap<Pty.Interface, Pty.Interface>()
+
+/**
+ * The folder's terminal service together with the terminals that outlived a reload: they are listed, and everything
+ * asked about one goes to the service that runs it. Use it wherever terminals are found, read, typed into or stopped.
+ */
+export function over(locations: LocationServiceMap.Service["Service"], ref: Location.Ref, pty: Pty.Interface) {
+  const runs = (id: PtyID) => carried(locations, ref).find((entry) => entry.id === id)?.pty ?? pty
+  const service: Pty.Interface = {
+    create: pty.create,
+    list: Effect.fnUntraced(function* () {
+      const kept = (yield* Effect.forEach(carried(locations, ref), (entry) =>
+        entry.pty.get(entry.id).pipe(Effect.option),
+      )).flatMap(Option.toArray)
+      // While a reload still waits, the folder's service lists a carried terminal itself.
+      return [...kept, ...(yield* pty.list()).filter((info) => !kept.some((other) => other.id === info.id))]
+    }),
+    get: (id) => Effect.suspend(() => runs(id).get(id)),
+    update: (id, input) => Effect.suspend(() => runs(id).update(id, input)),
+    remove: (id) => Effect.suspend(() => runs(id).remove(id)),
+    write: (id, data) => Effect.suspend(() => runs(id).write(id, data)),
+    attach: (id, input) => Effect.suspend(() => runs(id).attach(id, input)),
+    read: (id, input) => Effect.suspend(() => runs(id).read(id, input)),
+    reveal: (id, input) => Effect.suspend(() => runs(id).reveal(id, input)),
+  }
+  wrapped.set(service, pty)
+  return service
+}
+
 /**
  * Keeps a terminal's location services alive while the terminal runs. Terminals live in their location's services,
  * which core ends an hour after their last use (location-services.ts): a dev server the user is testing in the
@@ -49,7 +79,9 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
   id: PtyID,
   watch: Watch = {},
 ) {
-  const pty = yield* Pty.Service
+  const current = yield* Pty.Service
+  // A terminal is held by the service that runs it, never by a wrapper that would look itself up.
+  const pty = wrapped.get(current) ?? current
   // The release runs from the terminal's end callback, with the services (and clock) of the caller.
   const run = Effect.runForkWith(yield* Effect.context<never>())
   const scope = yield* Scope.make()

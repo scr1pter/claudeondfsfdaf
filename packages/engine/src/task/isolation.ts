@@ -44,6 +44,7 @@ import { Watcher } from "@vectordevai/core/filesystem/watcher"
 import { Location } from "@vectordevai/core/location"
 import { LocationServiceMap, locationServiceMapLayer } from "@vectordevai/core/location-services"
 import { Pty } from "@vectordevai/core/pty"
+import { PtyHold } from "@vectordevai/core/pty/hold"
 import { PtyProcess } from "@vectordevai/core/pty/process"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { InstanceRef } from "@/effect/instance-ref"
@@ -709,9 +710,10 @@ export const closeTerminalsIn = Effect.fn("TaskIsolation.closeTerminalsIn")(func
     Effect.gen(function* () {
       const ref = Location.Ref.make({ directory: AbsolutePath.make(directory) })
       // Getting a location nothing has used would start its services in that folder.
-      if (!(yield* RcMap.has(locations.rcMap, ref))) return []
+      // Terminals that outlived a reload keep running whether or not the folder has been used again.
+      if (!(yield* RcMap.has(locations.rcMap, ref)) && PtyHold.carried(locations, ref).length === 0) return []
       return yield* Effect.gen(function* () {
-        const pty = yield* Pty.Service
+        const pty = PtyHold.over(locations, ref, yield* Pty.Service)
         const terminals = (yield* pty.list()).filter(chosen)
         yield* Effect.forEach(
           terminals,
@@ -768,7 +770,11 @@ export const make = Effect.gen(function* () {
   const worktreePaths = Effect.fn("TaskIsolation.worktreePaths")(function* (cwd: string) {
     const queries = [["--git-dir"], ["--git-common-dir"], ["--show-toplevel"], ["--git-path", "index"]]
     const result = yield* run(cwd, ["rev-parse", ...queries.flat()])
-    const lines = result.text().trim().split("\n").map((line) => line.trim())
+    const lines = result
+      .text()
+      .trim()
+      .split("\n")
+      .map((line) => line.trim())
     // Git prints these paths verbatim. A path can contain a newline, so use individual reads when field boundaries
     // cannot be determined.
     const values =
@@ -3436,8 +3442,7 @@ export const complete = Effect.fn("TaskIsolation.complete")(function* (input: {
  * Session.remove runs this for every session it deletes, children first.
  */
 export const closeSessionTerminals =
-  (locations: LocationServiceMap.Service["Service"]) =>
-  (session: Pick<Session.Info, "id" | "directory">) => {
+  (locations: LocationServiceMap.Service["Service"]) => (session: Pick<Session.Info, "id" | "directory">) => {
     const place = TaskPlace.get(session.id)
     return closeTerminalsIn(
       [session.directory, ...(place ? [place.work.directory] : [])],
