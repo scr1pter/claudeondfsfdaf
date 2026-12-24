@@ -3053,6 +3053,7 @@ export type ExperimentalCapabilities = {
   codeReviewAfterTask?: boolean
   connections?: boolean
   zeroDataRetention?: boolean
+  permissionMode?: boolean
 }
 
 export type ToolListItem = {
@@ -5367,11 +5368,81 @@ export type Session5 = {
   }
 }
 
+export type Session6 = {
+  id: string
+  slug: string
+  projectID: string
+  workspaceID?: string
+  directory: string
+  path?: string
+  parentID?: string
+  internal?: string
+  summary?: {
+    additions: number
+    deletions: number
+    files: number
+    diffs?: Array<SnapshotFileDiff>
+  }
+  cost?: number
+  unpricedSteps?: number
+  codiumSteps?: number
+  tokensOwnOnly?: boolean
+  subagentTokensOwnOnly?: boolean
+  subagentCost?: number
+  subagentUnpricedSteps?: number
+  subagentCodiumSteps?: number
+  subagentTokens?: {
+    input: number
+    output: number
+    reasoning: number
+    cache: {
+      read: number
+      write: number
+    }
+  }
+  tokens?: {
+    input: number
+    output: number
+    reasoning: number
+    cache: {
+      read: number
+      write: number
+    }
+  }
+  share?: {
+    url: string
+  }
+  title: string
+  agent?: string
+  model?: {
+    id: string
+    providerID: string
+    variant?: string
+  }
+  version: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
+    updated: number
+    compacting?: number
+    archived?: number
+  }
+  permission?: PermissionRuleset
+  revert?: {
+    messageID: string
+    partID?: string
+    snapshot?: string
+    diff?: string
+  }
+}
+
 export type EffectHttpApiErrorInternalServerError = {
   _tag: "InternalServerError"
 }
 
-export type Session6 = {
+export type Session7 = {
   id: string
   slug: string
   projectID: string
@@ -5489,7 +5560,7 @@ export type SubtaskPartInput = {
   command?: string
 }
 
-export type Session7 = {
+export type Session8 = {
   id: string
   slug: string
   projectID: string
@@ -5559,7 +5630,7 @@ export type Session7 = {
   }
 }
 
-export type Session8 = {
+export type Session9 = {
   id: string
   slug: string
   projectID: string
@@ -21071,6 +21142,47 @@ export type SessionForkResponses = {
 
 export type SessionForkResponse = SessionForkResponses[keyof SessionForkResponses]
 
+export type SessionModeData = {
+  body?: {
+    mode: "manual" | "full"
+    key: string
+  }
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/mode"
+}
+
+export type SessionModeErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionModeError = SessionModeErrors[keyof SessionModeErrors]
+
+export type SessionModeResponses = {
+  /**
+   * Session in its new mode
+   */
+  200: Session6
+}
+
+export type SessionModeResponse = SessionModeResponses[keyof SessionModeResponses]
+
 export type SessionAbortData = {
   body?: never
   path: {
@@ -21188,7 +21300,7 @@ export type SessionUnshareResponses = {
   /**
    * Session without a public share
    */
-  200: Session6
+  200: Session7
 }
 
 export type SessionUnshareResponse = SessionUnshareResponses[keyof SessionUnshareResponses]
@@ -21570,7 +21682,7 @@ export type SessionRevertResponses = {
   /**
    * Updated session
    */
-  200: Session7
+  200: Session8
 }
 
 export type SessionRevertResponse = SessionRevertResponses[keyof SessionRevertResponses]
@@ -21612,7 +21724,7 @@ export type SessionUnrevertResponses = {
   /**
    * Updated session
    */
-  200: Session8
+  200: Session9
 }
 
 export type SessionUnrevertResponse = SessionUnrevertResponses[keyof SessionUnrevertResponses]

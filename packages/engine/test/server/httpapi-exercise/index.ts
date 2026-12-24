@@ -1641,6 +1641,10 @@ const scenarios: Scenario[] = [
       (body as { backgroundShells?: unknown }).backgroundShells === true,
       "capabilities should report that task lists, stop and wait reach background commands",
     )
+    check(
+      (body as { permissionMode?: unknown }).permissionMode === true,
+      "capabilities should report to the owner that a conversation's mode can be set",
+    )
   }),
   http.protected
     .post("/experimental/session/{sessionID}/background", "experimental.session.background")
@@ -2817,6 +2821,21 @@ const scenarios: Scenario[] = [
     }))
     .json(200, (body) => {
       check(body === true, "missing session abort should remain a no-op success")
+    }),
+  http.protected
+    .post("/session/{sessionID}/mode", "session.mode")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "Mode session" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/mode", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { mode: "manual", key: "k".repeat(64) },
+    }))
+    .json(200, (body, ctx) => {
+      object(body)
+      check(body.id === ctx.state.id, "the mode route should answer with the session")
+      check(stable(body.metadata).includes("manual"), "the session should carry its mode")
+      check(!stable(body).includes("k".repeat(64)), "the session must not carry the window's key")
     }),
   http.protected
     .post("/session/{sessionID}/init", "session.init")

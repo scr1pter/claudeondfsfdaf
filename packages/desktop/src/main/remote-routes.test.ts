@@ -163,6 +163,8 @@ describe("route allowlist", () => {
       ["POST", "/session/ses_1/fork"],
       ["POST", "/session/ses_1/init"],
       ["POST", "/session/ses_1/summarize"],
+      // A phone never sets the message box's mode: a turn it starts in a Manual conversation asks.
+      ["POST", "/session/ses_1/mode"],
       ["POST", "/session/ses_1/permissions/per_1"],
       ["PATCH", "/session/ses_1"],
       ["DELETE", "/session/ses_1"],

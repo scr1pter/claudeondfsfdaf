@@ -172,6 +172,11 @@ describe("server authentication", () => {
     expect(ServerAuth.identity({ username: "vector", password: Redacted.make("") }, config)).toBeUndefined()
   })
 
+  test("only the owner sets whether a conversation asks before edits and commands", () => {
+    expect(ServerAuth.isOwnerOnlyRoute("POST", "/session/:sessionID/mode")).toBe(true)
+    expect(ServerAuth.isOwnerOnlyRoute("POST", "/session/:sessionID/model")).toBe(false)
+  })
+
   test("Teams routes require the server owner", () => {
     expect(ServerAuth.isOwnerOnlyRoute("GET", "/experimental/console")).toBe(true)
     expect(ServerAuth.isOwnerOnlyRoute("GET", "/experimental/console/orgs")).toBe(true)

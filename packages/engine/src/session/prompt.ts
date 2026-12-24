@@ -94,6 +94,7 @@ import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { PlanFile } from "./plan-file"
 import { PlanGuard } from "./plan-guard"
 import { PlanShell } from "./plan-shell"
+import { Manual } from "./manual"
 import { PlanMessage } from "./plan-message"
 import { PlanSummary } from "./plan-summary"
 import { SessionMemory } from "./memory"
@@ -5058,8 +5059,8 @@ const layer = Layer.effect(
         Shell.acceptable((yield* config.get()).shell),
       )
       // A command from the user's own config (global, or a project they trusted) runs its snippets when they invoke
-      // it, without a prompt; only an explicit deny stops one. Snippets from an MCP prompt or a skill came from
-      // elsewhere and are asked for like any other shell command.
+      // it, without a prompt, except in Manual, where every command asks; only an explicit deny stops one. Snippets from
+      // an MCP prompt or a skill came from elsewhere and are asked for like any other shell command.
       const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
       const instance = yield* InstanceState.context
       const changes = planning
@@ -5075,6 +5076,9 @@ const layer = Layer.effect(
               ...ruleset.map((rule) => (rule.action === "ask" ? { ...rule, action: "allow" as const } : rule)),
             ]
           : ruleset
+      const manual = planning
+        ? Effect.succeed(false)
+        : Manual.mode(sessions, currentSession).pipe(Effect.map((mode) => mode === "manual"))
 
       // Shell snippets belong to the command template: an argument never creates a new snippet, and inside one each
       // argument is a quoted literal, so it cannot become shell syntax.
@@ -5097,10 +5101,22 @@ const layer = Layer.effect(
                   messages: [],
                   ...(planning ? { extra: { [PlanShell.EXTRA]: true } } : {}),
                   metadata: () => Effect.void,
+                  manual: () => manual,
                   ask: (request) =>
-                    permission
-                      .ask({ ...request, sessionID: input.sessionID, ruleset: snippetRuleset })
-                      .pipe(Effect.orDie),
+                    (planning || !Manual.ACTS.includes(request.permission)
+                      ? Effect.succeed(snippetRuleset)
+                      : Manual.rules({
+                          sessions,
+                          config,
+                          session: currentSession,
+                          agent: agent.name,
+                          request,
+                          ruleset: snippetRuleset,
+                        })
+                    ).pipe(
+                      Effect.flatMap((ruleset) => permission.ask({ ...request, sessionID: input.sessionID, ruleset })),
+                      Effect.orDie,
+                    ),
                 },
               )
               .pipe(Effect.map((result) => result.output)),
