@@ -838,6 +838,6 @@ export default defineSettingsPage({
     { section: "vxs.settings.account.codium", keywords: ["plan", "billing", "invoices", "subscription", "usage"] },
     { section: "vxs.settings.account.reports", keywords: ["bug", "report"] },
     { section: "vxs.settings.account.delete", keywords: ["delete", "remove"] },
-    { section: "vxs.settings.account.organization", keywords: ["organization"] },
+    { section: "vxs.settings.account.organization", keywords: ["settings from", "company"] },
   ],
 })

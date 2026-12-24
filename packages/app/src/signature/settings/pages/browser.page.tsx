@@ -409,9 +409,18 @@ export default defineSettingsPage({
   component: BrowserPage,
   search: [
     { section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] },
+    { section: "vxs.settings.browser.access", row: "vxs.settings.browser.use", keywords: ["allow", "turn off"] },
+    {
+      section: "vxs.settings.browser.access",
+      row: "vxs.settings.browser.new",
+      keywords: ["permission", "ask", "allow", "block"],
+    },
     { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data"] },
+    { section: "vxs.settings.browser.profile", row: "vxs.settings.browser.remember", keywords: ["cookies", "logins"] },
     { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
+    { section: "vxs.settings.browser.links", row: "vxs.settings.browser.open", keywords: ["default browser"] },
     { section: "vxs.settings.browser.checks", keywords: ["check", "verify", "errors", "page"] },
+    { section: "vxs.settings.browser.checks", row: "vxs.settings.browser.check", keywords: ["verify"] },
     { section: "vxs.settings.browser.servers", keywords: ["dev server", "localhost", "stop"] },
   ],
 })
