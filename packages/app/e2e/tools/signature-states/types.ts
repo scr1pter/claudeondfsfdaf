@@ -63,8 +63,10 @@ export type State = {
   /** `Chat:default`, or `Chat:sidebar=rail,view=new` (tweaks sorted, defaults left out). */
   id: string
   board: string
-  /** The tweak values that differ from the default. The board is shot with these. */
+  /** The tweak values that differ from the default. */
   props: Record<string, string>
+  /** What the board is shot with: these and the board's `always`. */
+  drawn: Record<string, string>
   viewport: Viewport
   route: Route
   scenario: string
@@ -121,6 +123,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     id: stateId(def.board, props),
     board: def.board,
     props,
+    drawn: { ...def.always, ...props },
     viewport: def.viewport,
     route: "session",
     scenario: "base",
