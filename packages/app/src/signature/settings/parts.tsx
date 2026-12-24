@@ -25,7 +25,17 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createMemo, createUniqueId, For, Show, type ComponentProps, type JSX, type ParentProps } from "solid-js"
+import {
+  createMemo,
+  createUniqueId,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  type ComponentProps,
+  type JSX,
+  type ParentProps,
+} from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
 
@@ -117,6 +127,8 @@ export type SettingsControlName =
   | { "aria-label": string; "aria-labelledby"?: undefined; "aria-describedby"?: string }
 
 type RowContent = {
+  /** What tests find the row by (`data-vxs-setting`), for example "general.follow-up". */
+  name?: string
   title: JSX.Element
   description?: JSX.Element
   /** The control, or a function that takes the row's label and returns the control. */
@@ -156,7 +168,7 @@ function useRow(props: RowContent) {
 export function SettingsRow(props: RowContent) {
   const row = useRow(props)
   return (
-    <div data-vxs-settings="row">
+    <div data-vxs-settings="row" data-vxs-setting={props.name ?? ""}>
       {row.text()}
       <div data-part="control">{row.control()}</div>
     </div>
@@ -230,6 +242,7 @@ export function SettingsSelect<T extends string>(
         aria-labelledby={props["aria-labelledby"]}
         style={{ "min-width": `${props.menuWidth ?? 220}px` }}
       >
+        <StartAtChecked />
         <VxsMenuRadioGroup
           value={props.value}
           onChange={(value: string) => {
@@ -252,6 +265,27 @@ export function SettingsSelect<T extends string>(
       </VxsMenuContent>
     </VxsMenu>
   )
+}
+
+/** In a menu: it opens at the checked row, with the focus on it, so the arrow keys go on from there. */
+function StartAtChecked() {
+  let mark: HTMLSpanElement | undefined
+  onMount(() => {
+    const wait = { timer: 0, frame: 0 }
+    // The menu gives the focus to itself or its first row in a timeout, and is measured before the next frame.
+    wait.timer = window.setTimeout(() => {
+      wait.frame = requestAnimationFrame(() => {
+        const row = mark?.closest('[role="menu"]')?.querySelector<HTMLElement>('[aria-checked="true"]')
+        row?.scrollIntoView({ block: "nearest" })
+        row?.focus({ preventScroll: true })
+      })
+    })
+    onCleanup(() => {
+      clearTimeout(wait.timer)
+      cancelAnimationFrame(wait.frame)
+    })
+  })
+  return <span ref={mark} hidden />
 }
 
 /** Two to four choices side by side. */
@@ -307,7 +341,12 @@ export function SettingsCardRow(
 ) {
   const row = useRow(props)
   return (
-    <div data-vxs-settings="card-row" data-height={props.height ?? 48} role="listitem">
+    <div
+      data-vxs-settings="card-row"
+      data-vxs-setting={props.name ?? ""}
+      data-height={props.height ?? 48}
+      role="listitem"
+    >
       <Show when={props.glyph}>
         {(glyph) => {
           const name = () => glyph() as unknown

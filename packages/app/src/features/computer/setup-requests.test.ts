@@ -3,7 +3,7 @@ import type { Computer } from "@vectordevai/schema/computer"
 import { createFakeComputer } from "./fake-platform"
 import { listenForSetup } from "./setup-requests"
 
-function fixture() {
+function fixture(said?: { shortcut: boolean }) {
   const states = new Set<(state: Computer.ComputerState) => void>()
   const requests = new Set<(request: Computer.SetupRequest) => void>()
   const seen: string[] = []
@@ -24,6 +24,7 @@ function fixture() {
       openShortcut: () => seen.push("shortcut"),
       shortcutTaken: () => seen.push("notice"),
     },
+    said,
   )
   const push = (patch: Partial<Computer.ComputerState>) => {
     for (const cb of [...states])
@@ -59,4 +60,15 @@ test("each request opens its own place, and a run without its Stop shortcut is s
   expect(f.seen).toEqual(["notice", "notice"])
   f.stop()
   expect(f.listeners()).toBe(0)
+})
+
+test("listening again for the same run does not say it again", () => {
+  const said = { shortcut: false }
+  const first = fixture(said)
+  first.push({ problem: "stop_shortcut" })
+  first.stop()
+  const second = fixture(said)
+  second.push({ problem: "stop_shortcut" })
+  expect([first.seen, second.seen]).toEqual([["notice"], []])
+  second.stop()
 })
