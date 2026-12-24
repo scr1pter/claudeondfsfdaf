@@ -356,6 +356,8 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-ic
   width: 16px;
   height: 16px;
   color: var(--vxs-needs);
+  /* The sign is drawn from a shared symbol: a rule for its path does not reach it, what it inherits does. */
+  stroke-width: 1.75;
 }
 /* The old shell's icon, with the line of this one's. */
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-icon"] path {
@@ -366,6 +368,18 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-ic
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-header-title"] {
   font: 500 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] {
+  margin-top: 6px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] strong {
+  font-weight: 600;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] + [data-slot="permission-hint"] {
+  color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-hint"] {
   margin-top: 4px;
