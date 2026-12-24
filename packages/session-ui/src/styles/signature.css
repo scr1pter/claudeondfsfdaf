@@ -854,6 +854,12 @@ html[data-shell="signature"]
   transition-duration: var(--vxs-dur-hover-in);
 }
 
+/* While its turn runs it looks as on the board, and answers no pointer. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-rewind"][aria-disabled="true"] {
+  background: transparent;
+  cursor: default;
+}
+
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] {
   display: flex;
   align-items: center;
@@ -1093,6 +1099,23 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-note"]::
   flex: 1;
   height: 1px;
   background: var(--vxs-hairline);
+}
+
+/* A subagent's session begins with who started it: a block of its own, before the first row. */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-started-by] {
+  box-sizing: border-box;
+  max-width: calc(var(--vxs-column, 720px) + 64px);
+  margin-inline: auto;
+  padding: 16px 32px 0;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-started-by] [data-component="vxs-note"] {
+  padding: 0;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-started-by] span {
+  min-width: 0;
+  text-align: center;
 }
 
 /* ---------- Turn error: the diagnostics block (BLEND 4.7) ---------- */

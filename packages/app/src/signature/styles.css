@@ -29,6 +29,7 @@
 @import "./screens/automations/automations.css";
 @import "./screens/session-tools/editor.css";
 @import "./screens/session-tools/terminal.css";
+@import "./screens/session-tools/not-found.css";
 @import "./screens/walkthrough/walkthrough.css";
 @import "./composer/model-picker/model-picker.css";
 @import "./composer/model-picker/models-more.css";

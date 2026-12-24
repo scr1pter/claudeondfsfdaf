@@ -269,6 +269,10 @@ export function MessageTimeline(props: {
   const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
   const getMsgParts = (msgId: string) => sync().data.part[msgId] ?? emptyParts
   const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
+  /** Signature: a subagent's session begins with who started it, once its beginning is loaded. */
+  const startedBy = createMemo(() =>
+    vxs() && !props.older && parent() ? language.t("vxs.child.startedBy", { title: parentTitle() }) : undefined,
+  )
   const childTaskDescription = createMemo(() => {
     const id = sessionID()
     if (!id) return
@@ -834,7 +838,8 @@ export function MessageTimeline(props: {
         <EditedFilesCard
           files={files()}
           partIDs={parts().map((part) => part.id)}
-          onUndo={workingTurn(row().userMessageID) ? undefined : undoTurn(row().userMessageID)}
+          onUndo={undoTurn(row().userMessageID)}
+          working={workingTurn(row().userMessageID)}
           onReview={props.onReviewChanges}
           onSizeChange={onSizeChange}
           {...fileOpen(row().group.key, settings.general.editToolPartsExpanded())}
@@ -1001,10 +1006,7 @@ export function MessageTimeline(props: {
               {(message) => (
                 <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
                   <div data-slot="session-turn-message-content" aria-live="off">
-                    <PlanMessage
-                      sessionID={message().sessionID}
-                      parts={getMsgParts(userMessageRow().userMessageID)}
-                    >
+                    <PlanMessage sessionID={message().sessionID} parts={getMsgParts(userMessageRow().userMessageID)}>
                       <Message
                         message={message()}
                         parts={getMsgParts(userMessageRow().userMessageID)}
@@ -1229,6 +1231,14 @@ export function MessageTimeline(props: {
           data-index={item().index}
           style={{ "min-height": ready() ? undefined : `${initialItem.size}px` }}
         >
+          {/* Part of the first row, so the list measures it. */}
+          <Show when={item().index === 0 && startedBy()}>
+            <div data-vxs-started-by>
+              <div role="note" data-component="vxs-note">
+                <span>{startedBy()}</span>
+              </div>
+            </div>
+          </Show>
           <TimelineRowView
             row={row()}
             onSizeChange={() => {

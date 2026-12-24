@@ -2811,6 +2811,16 @@ export function CodespaceWorkbench(props: {
   })
 
   let agentTimelineRef: HTMLDivElement | undefined
+  // A message is drawn at its full height only after the scroll below, so for a moment after the pane opens its end is
+  // kept in view as it grows. The user's first touch ends that.
+  let opening = false
+  let openingTimer: ReturnType<typeof setTimeout> | undefined
+  const settled = () => (opening = false)
+  onCleanup(() => clearTimeout(openingTimer))
+  const agentMessages = new ResizeObserver(() => {
+    if (opening && agentTimelineRef) agentTimelineRef.scrollTop = agentTimelineRef.scrollHeight
+  })
+  onCleanup(() => agentMessages.disconnect())
   createEffect(() => {
     const messages = editorMessages()
     const last = messages.at(-1)
@@ -3513,7 +3523,15 @@ export function CodespaceWorkbench(props: {
                                 </header>
 
                                 <div
-                                  ref={(element) => (agentTimelineRef = element)}
+                                  ref={(element) => {
+                                    agentTimelineRef = element
+                                    opening = true
+                                    clearTimeout(openingTimer)
+                                    openingTimer = setTimeout(settled, 3_000)
+                                  }}
+                                  onPointerDown={settled}
+                                  onWheel={settled}
+                                  onKeyDown={settled}
                                   class="vector-editor-agent-timeline flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
                                 >
                                   <Show when={editorMessages().length === 0}>
@@ -3525,6 +3543,7 @@ export function CodespaceWorkbench(props: {
                                   <For each={editorMessages()}>
                                     {(message) => (
                                       <div
+                                        ref={(element) => agentMessages.observe(element)}
                                         class="min-w-0"
                                         classList={{
                                           "rounded-[9px] border border-[#303030] bg-[#1b1b1b] px-3 py-2.5":
