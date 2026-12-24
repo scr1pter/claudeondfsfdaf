@@ -750,6 +750,10 @@ export type ParallelWorkspaceRecord = {
   provider: string
   model: string
   sourcePath: string
+  /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
+  openedPath?: string
+  /** The branch checked out when the workspace was made. Its pull request goes into it. */
+  sourceBranch?: string
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string

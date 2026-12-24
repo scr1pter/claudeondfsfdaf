@@ -28,7 +28,7 @@ import {
   runningAgentCount,
   UpdateActionContext,
 } from "@/components/updater-action"
-import { pathKey } from "@/utils/path-key"
+import { pathKey, sameFolder } from "@/utils/path-key"
 import { listSwarmWorkers } from "@/utils/swarm-workers"
 import { samePolledRecords, sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 import { Persist, persisted } from "@/utils/persist"
@@ -263,6 +263,10 @@ export type ParallelWorkspaceRecord = {
   provider: string
   model: string
   sourcePath: string
+  /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
+  openedPath?: string
+  /** The branch checked out when the workspace was made. Its pull request goes into it. */
+  sourceBranch?: string
   parentSessionId?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"
@@ -1154,7 +1158,8 @@ export default function NewLayout(props: ParentProps) {
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const returnSessionID = () =>
     onPlace() && !coveredWorkspace()
-      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
+      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) ||
+        undefined
       : undefined
   // The task a place covers. For an agent it is the session the agent works for, also before that session is loaded.
   const coveredSessionID = () =>
@@ -1328,7 +1333,8 @@ export default function NewLayout(props: ParentProps) {
         routedWorkspace?.sourcePath ||
         // Over a place the recent project is not the covered task's: none until that one is known.
         (onPlace() && taskOpen() ? (taskRepository() ?? "") : activeProjectPath()),
-      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
+      taskId:
+        routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
   const activeWorkspaceScope = () => ({
@@ -1433,7 +1439,9 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
+      target.closest(
+        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
+      ),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -1601,7 +1609,8 @@ export default function NewLayout(props: ParentProps) {
     scope: { sourcePath: string; parentSessionId?: string },
   ) => {
     const recordScope = scopeForParallelRecord(record)
-    if (scope.sourcePath && pathKey(recordScope.projectPath) !== pathKey(scope.sourcePath)) return false
+    const folders = [recordScope.projectPath, ...(record.openedPath ? [record.openedPath] : [])]
+    if (scope.sourcePath && !folders.some((folder) => sameFolder(folder, scope.sourcePath))) return false
     return recordScope.taskId === scope.parentSessionId
   }
 
@@ -2701,7 +2710,9 @@ export default function NewLayout(props: ParentProps) {
       const record = parallelRecords().find(
         (record) =>
           record.parentSessionId === detail.parentSessionID &&
-          record.sourcePath === detail.sourcePath &&
+          [record.sourcePath, record.openedPath].some(
+            (folder) => folder && sameFolder(folder, detail.sourcePath ?? ""),
+          ) &&
           (detail.taskID === `workspace:${record.id}` ||
             (record.swarmRunId && detail.taskID === `swarm:${record.swarmRunId}:${record.swarmTaskId}`)),
       )
@@ -2712,7 +2723,7 @@ export default function NewLayout(props: ParentProps) {
       const run = swarmRuns().find(
         (run) =>
           run.parentSessionId === detail.parentSessionID &&
-          run.sourcePath === detail.sourcePath &&
+          sameFolder(run.sourcePath, detail.sourcePath ?? "") &&
           (detail.taskID === `swarm:${run.id}` ||
             run.tasks.some((task) => detail.taskID === `swarm:${run.id}:${task.id}`)),
       )
@@ -3803,11 +3814,7 @@ export default function NewLayout(props: ParentProps) {
                   : undefined
             }
             sessionDirectory={
-              options?.sessionDirectory === false
-                ? undefined
-                : onPlace()
-                  ? taskDirectory()
-                  : activeSessionDirectory()
+              options?.sessionDirectory === false ? undefined : onPlace() ? taskDirectory() : activeSessionDirectory()
             }
           />
         ))

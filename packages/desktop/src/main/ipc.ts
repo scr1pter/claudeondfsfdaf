@@ -210,6 +210,7 @@ import {
   runParallelWorkspace,
   setParallelWorkspaceRuntimeModel,
   stopParallelWorkspace,
+  useWorkspaceEngine,
   type CreateParallelWorkspaceInput,
 } from "./parallel-workspaces"
 import {
@@ -308,6 +309,7 @@ export function registerIpcHandlers(deps: Deps) {
   initializeVectorAccount(deps.awaitInitialization)
   // Pull requests, reviews and commits Vector makes are checked against the owner's memory by the engine first.
   usePostingEngine(deps.awaitInitialization)
+  useWorkspaceEngine(deps.awaitInitialization)
   app.once("will-quit", initTaskRelay(deps.awaitInitialization))
   handle("vector-account-status", () => vectorAccount.status())
   handle("vector-account-start", () => vectorAccount.start())

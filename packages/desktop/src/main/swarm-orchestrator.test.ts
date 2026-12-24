@@ -47,8 +47,14 @@ mock.module("./store", () => ({
 const { discardSwarmRun, getSwarmRun, listSwarmRuns, resumeSwarmRun, stopSwarmRun, stopSwarmTask } = await import(
   "./swarm-orchestrator"
 )
-const { createParallelWorkspace, getParallelWorkspace, mergeParallelWorkspace, refreshParallelWorkspace, runGit } =
-  await import("./parallel-workspaces")
+const {
+  createParallelWorkspace,
+  getParallelWorkspace,
+  mergeParallelWorkspace,
+  refreshParallelWorkspace,
+  runGit,
+  useWorkspaceEngine,
+} = await import("./parallel-workspaces")
 // These tests stop a merge part-way by making a folder read-only. That stops a write only on POSIX, and not for root.
 const writeCanFail = process.platform !== "win32" && process.getuid?.() !== 0
 const inspectTask = {
@@ -105,6 +111,7 @@ describe("swarm lifecycle", () => {
         return new Response("Unexpected request", { status: 404 })
       },
     })
+    useWorkspaceEngine(async () => ({ url: server.url.href, username: null, password: null }))
   })
 
   afterEach(async () => {

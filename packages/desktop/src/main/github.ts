@@ -36,6 +36,8 @@ export type GithubPullRequestInput = {
   body?: string
   // The task the user typed, added to the body after Vector's own text: it is asked about, never changed.
   task?: string
+  // An agent's own checkout: the branch and commit its work began from, when that was, and its changes already staged.
+  into?: { branch: string; commit: string; since: string }
 }
 
 export type GithubPullRequestResult = { ok: boolean; url?: string; error?: string; log: string }
@@ -206,14 +208,19 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     return { ok: false, log: logs.join("\n"), error: "Vector could not determine the isolated workspace branch." }
   }
 
-  const add = await run("git", ["add", "-A"], { cwd: input.projectPath, timeoutMs: 60_000 })
-  record("git add -A", add)
-  if (add.failed)
-    return {
-      ok: false,
-      log: logs.join("\n"),
-      error: lastLines(add.stderr, 4) || "Git could not stage the workspace changes.",
-    }
+  const refused = input.into ? await wouldPublishMore(input.projectPath, input.into, record) : undefined
+  if (refused) return { ok: false, log: logs.join("\n"), error: refused }
+
+  if (!input.into) {
+    const add = await run("git", ["add", "-A"], { cwd: input.projectPath, timeoutMs: 60_000 })
+    record("git add -A", add)
+    if (add.failed)
+      return {
+        ok: false,
+        log: logs.join("\n"),
+        error: lastLines(add.stderr, 4) || "Git could not stage the workspace changes.",
+      }
+  }
 
   const staged = await run("git", ["diff", "--cached", "--quiet"], { cwd: input.projectPath })
   if (staged.failed) {
@@ -231,7 +238,8 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     }
   }
 
-  const push = await run("git", ["push", "-u", "origin", branch], {
+  // Only this branch: a person's own push.followTags would send their tags along.
+  const push = await run("git", ["push", "--no-follow-tags", "-u", "origin", branch], {
     cwd: input.projectPath,
     timeoutMs: 120_000,
   })
@@ -246,7 +254,10 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
 
   const existing = await viewPullRequestUrl(input.projectPath)
   if (existing) return { ok: true, url: existing, log: logs.join("\n") }
-  const args = ["pr", "create", "--title", title || "Vector agent workspace", "--body", body]
+  const args = [
+    ...["pr", "create", "--title", title || "Vector agent workspace", "--body", body],
+    ...(input.into ? ["--base", input.into.branch] : []),
+  ]
   const created = await run("gh", args, { cwd: input.projectPath, timeoutMs: 120_000 })
   record(`gh pr create --title "${title}"`, created)
   const url = `${created.stdout}\n${created.stderr}`.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/)?.[0]
@@ -257,6 +268,39 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     log: logs.join("\n"),
     error: lastLines(`${created.stdout}\n${created.stderr}`, 4) || "GitHub could not create the pull request.",
   }
+}
+
+// Pushing a branch publishes every commit on it that GitHub does not have, and a pull request without a base goes into
+// the repository's default branch. So before anything is committed or pushed: the branch the work goes into must be on
+// GitHub, and neither the commit the agent started from nor a branch it brought in may carry commits of the person's
+// that are not there yet. Returns why not.
+async function wouldPublishMore(
+  cwd: string,
+  into: NonNullable<GithubPullRequestInput["into"]>,
+  record: (label: string, result: RunResult) => void,
+) {
+  const git = async (args: string[]) => {
+    const result = await run("git", args, { cwd, timeoutMs: 60_000 })
+    record(`git ${args.join(" ")}`, result)
+    return result
+  }
+  const unread =
+    "Vector could not compare this work with GitHub, so nothing was pushed. Check your connection, then try again."
+  const reference = `refs/heads/${into.branch}`
+  const found = await git(["ls-remote", "--exit-code", "--heads", "origin", reference])
+  if (found.code === 2)
+    return `The branch ${into.branch} is not on GitHub, so this pull request has nothing to go into. Push ${into.branch} first, then open the pull request again.`
+  if (found.failed || (await git(["fetch", "--no-tags", "origin", reference])).failed) return unread
+  const base = await git(["log", "--format=%h %s", into.commit, "--not", "FETCH_HEAD"])
+  const brought = await git([
+    ...["log", "--format=%h %s", `--until=${into.since}`, "HEAD"],
+    ...["--not", into.commit, "FETCH_HEAD", "--remotes=origin"],
+  ])
+  if (base.failed || brought.failed) return unread
+  const commits = [...new Set(`${base.stdout}\n${brought.stdout}`.split("\n").filter(Boolean))]
+  if (!commits.length) return undefined
+  const more = commits.length > 8 ? `, and ${commits.length - 8} more` : ""
+  return `This pull request would also publish ${commits.length === 1 ? "a commit" : `${commits.length} commits`} of yours that ${commits.length === 1 ? "is" : "are"} not in ${into.branch} on GitHub: ${commits.slice(0, 8).join("; ")}${more}. Nothing was pushed. Push ${into.branch} yourself if everyone may see that, then open the pull request again.`
 }
 
 function remoteUrl(value: string): string | undefined {

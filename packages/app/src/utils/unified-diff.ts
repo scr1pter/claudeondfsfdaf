@@ -33,9 +33,16 @@ function stableId(value: string) {
 }
 
 function filePathFromBlock(lines: string[]) {
-  const target = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim()
+  const target = lines
+    .find((line) => line.startsWith("+++ "))
+    ?.slice(4)
+    .trim()
   if (target && target !== "/dev/null") return target.replace(/^b\//, "")
   const declaration = lines[0] ?? ""
+  // Both halves name the same file, unless it was renamed. Only so can a name with spaces be told apart.
+  const pair = declaration.replace(/^diff --(?:git|vector) /, "")
+  const half = (pair.length - 1) / 2
+  if (pair[half] === " " && pair.slice(2, half) === pair.slice(half + 3)) return pair.slice(2, half)
   const paths = declaration.match(/^diff --(?:git|vector)\s+(?:"?a\/)?(.+?)"?\s+(?:"?b\/)?(.+?)"?$/)
   return (paths?.[2] ?? paths?.[1] ?? "unknown").replace(/^b\//, "")
 }
@@ -71,6 +78,8 @@ export function parseReviewDiff(diff: string): ReviewDiffFile[] {
     })
     const wholeFileOnly = block.some(
       (line) =>
+        // A managed copy has no git to merge a part of a file with.
+        line.startsWith("diff --vector ") ||
         line.startsWith("new file mode ") ||
         line.startsWith("deleted file mode ") ||
         line === "--- /dev/null" ||

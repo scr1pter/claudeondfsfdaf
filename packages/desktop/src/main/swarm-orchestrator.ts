@@ -7,6 +7,7 @@ import { getStore } from "./store"
 import { createStoreCache } from "./store-cache"
 import { engineFailure } from "./engine-failure"
 import { taskBoardChanged } from "./task-board-events"
+import { sameProject } from "./project-path"
 import {
   createParallelWorkspace,
   discardParallelWorkspace,
@@ -219,7 +220,7 @@ export function listSwarmRuns(scope?: { sourcePath?: string; parentSessionId?: s
   if (changed) writeRuns(recovered)
   if (!scope) return recovered
   return recovered.filter((run) => {
-    if (scope.sourcePath && run.sourcePath !== scope.sourcePath) return false
+    if (scope.sourcePath && !sameProject(run.sourcePath, scope.sourcePath)) return false
     if ("parentSessionId" in scope && run.parentSessionId !== scope.parentSessionId) return false
     return true
   })
