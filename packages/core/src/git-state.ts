@@ -3,11 +3,13 @@ export * as GitState from "./git-state"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { WorkTree } from "./util/work-tree"
 
 /*
  * What Vector keeps in its state folder, where no command in Vector Local's sandbox may write, for the git it starts
- * outside that sandbox (git-guard.ts): which repository, or none, a folder held before a command ran there, and the
- * hooks folder that gives the owner's hooks back the environment git alone would give them.
+ * outside that sandbox (git-guard.ts): which repository, or none, a folder held before a command ran there, the projects
+ * commands could write, and the hooks folder that gives the owner's hooks back the environment git alone would give
+ * them.
  */
 
 const folder: { state?: string } = {}
@@ -22,8 +24,9 @@ const state = () => {
   return folder.state
 }
 
-const noteFile = (place: string) =>
-  path.join(state(), "repositories", `${createHash("sha256").update(place).digest("hex")}.json`)
+const named = (place: string) => createHash("sha256").update(place).digest("hex")
+
+const noteFile = (place: string) => path.join(state(), "repositories", `${named(place)}.json`)
 
 const noteText = (place: string, settings: string | undefined) =>
   `${JSON.stringify({ folder: place, settings: settings ?? null }, null, 2)}\n`
@@ -34,11 +37,41 @@ const noteText = (place: string, settings: string | undefined) =>
  */
 export function note(place: string, settings: string | undefined) {
   const file = noteFile(place)
-  if (fs.existsSync(file)) return
+  if (!fs.existsSync(file)) write(file, noteText(place, settings))
+}
+
+function write(file: string, text: string) {
   const draft = `${file}.${randomUUID()}`
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(draft, noteText(place, settings))
+  fs.writeFileSync(draft, text)
   fs.renameSync(draft, file)
+}
+
+// Read again only once the folder that holds the notes has changed: every program Vector starts by name asks.
+const known: { folder?: string; changed?: number; written: readonly string[] } = { written: [] }
+
+/** Notes that a command may write in `place`, a real path, which is all the file says. Throws where it cannot be kept. */
+export function noteWritten(place: string) {
+  const file = path.join(state(), "written", named(place))
+  if (fs.existsSync(file)) return
+  write(file, place)
+  known.folder = undefined
+}
+
+/** The projects a command could write, by real path, also before Vector was last started (outside-repository.ts). */
+export function written(): readonly string[] {
+  if (!folder.state) return []
+  const place = path.join(folder.state, "written")
+  const changed = WorkTree.stat(place)?.mtimeMs
+  if (changed === undefined) return []
+  if (known.folder === place && known.changed === changed) return known.written
+  known.written = fs
+    .readdirSync(place)
+    .filter((name) => !name.includes("."))
+    .map((name) => fs.readFileSync(path.join(place, name), "utf8"))
+  known.folder = place
+  known.changed = changed
+  return known.written
 }
 
 /** The note about `place`, a real path, where it says something else than `settings`: the file that holds it. */

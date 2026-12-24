@@ -1,16 +1,18 @@
 import { readdirSync } from "fs"
 import os from "os"
 import path from "path"
+import { GitState } from "../git-state"
 import { OpenFolders } from "../open-folders"
 import { SharedFolders } from "./shared-folders"
 import { WorkTree } from "./work-tree"
 
 /*
  * Which programs Vector may start by name outside any sandbox. A folder an agent may write is `cwd` with the checkout
- * around it and the one a linked checkout belongs to, and every folder Vector has open: a PATH folder in a repository
- * (an activated .venv/bin, node_modules/.bin) stays the project's to write under Vector Local's sandbox, and the next
- * program may start in another project or in an agent's own checkout. An agent may also put a link in one to a folder
- * outside, so what counts is every folder that decides what a path leads to (WorkTree.route), not only where it ends.
+ * around it and the one a linked checkout belongs to, every folder Vector has open, and every one a command in Vector
+ * Local's sandbox could write before (GitState.written): a PATH folder in a repository (an activated .venv/bin,
+ * node_modules/.bin) stays the project's to write there, and the next program may start in another project or in an
+ * agent's own checkout. An agent may also put a link in one to a folder outside, so what counts is every folder that
+ * decides what a path leads to (WorkTree.route), not only where it ends.
  *
  * The temporary folder and the package caches (SharedFolders) are open to every command too, so a program that lies in
  * one is not taken either. The sandbox keeps a PATH folder there, and each link on the way to it, as it is (engine
@@ -96,7 +98,7 @@ function agentFolders(cwd: string | undefined): readonly string[] {
   const home = WorkTree.real(process.env.VECTOR_TEST_HOME ?? os.homedir())
   return [
     ...(cwd === undefined ? [] : WorkTree.around(cwd)),
-    ...OpenFolders.all().filter((folder) => !WorkTree.within(home, folder)),
+    ...[...OpenFolders.all(), ...GitState.written()].filter((folder) => !WorkTree.within(home, folder)),
   ]
 }
 

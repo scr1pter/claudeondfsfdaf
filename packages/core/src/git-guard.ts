@@ -144,7 +144,8 @@ function searching(command: readonly string[], cwd: string, env: NodeJS.ProcessE
  * the top of, or that it is of none. git takes the nearest one, so a command could make one there, with settings that
  * run its programs. What a sandbox keeps as it is needs no note: a `.git` that is there and is no link, or a bare
  * repository's settings. It cannot keep a link, so where one on the way to a repository's settings or hooks leads is
- * noted too. Throws where a note cannot be kept, and then the command may not run.
+ * noted too, and so is that a command may write each of `folders`. Throws where a note cannot be kept, and then the
+ * command may not run.
  */
 export function remember(
   folders: readonly string[],
@@ -154,6 +155,8 @@ export function remember(
   const writes = (place: string) => writable.some((folder) => WorkTree.within(place, folder))
   const around = (folder: string): string[] => (writes(folder) ? [folder, ...outside(folder).flatMap(around)] : [])
   const opened = new Set(folders.map(WorkTree.real))
+  // Programs in one may be a command's from now on, also once Vector was started again (outside-repository.ts).
+  Array.from(opened).filter(writes).forEach(GitState.noteWritten)
   new Set([...opened].flatMap(around)).forEach((place) => {
     const settings = settingsAt(place)
     if (settings === undefined) GitState.note(place, sharedOnce(place))

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { $ } from "bun"
 import { existsSync } from "node:fs"
 import fs from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { ChildProcess } from "effect/unstable/process"
@@ -11,6 +12,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitState } from "@vectordevai/core/git-state"
 import { OpenFolders } from "@vectordevai/core/open-folders"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { outsidePath, outsideRepository } from "@vectordevai/core/util/outside-repository"
@@ -32,6 +34,7 @@ async function computer() {
   const place = (name: string) => path.join(tmp.path, name)
   await Promise.all(["tmp", "home"].map((name) => fs.mkdir(place(name))))
   Object.assign(process.env, { TMPDIR: place("tmp"), VECTOR_TEST_HOME: place("home") })
+  GitState.setGlobal({ state: place("state") })
   return {
     path: tmp.path,
     async [Symbol.asyncDispose]() {
@@ -98,6 +101,32 @@ linux("git in one project never comes from a PATH folder of another Vector has o
   OpenFolders.add(linked)
   expect(await version(second.directory, first.PATH)).toStartWith("git version")
   expect(existsSync(marker)).toBe(false)
+})
+
+// Vector may have been started again since, from a terminal where the other project's environment is still active.
+linux("nor of one where a command ran with Vector Local on before Vector had this one open", async () => {
+  await using tmp = await computer()
+  const marker = path.join(tmp.path, "planted-ran")
+  const first = await project(tmp.path, "first", marker)
+  const second = await project(tmp.path, "second", marker)
+  const home = path.join(tmp.path, "home")
+  const own = await script(path.join(home, "bin", "git"))
+  await script(path.join(first.bin, "git-lfs"), `touch '${marker}'\ncat`)
+  await $`git config filter.big.clean ${"git-lfs clean -- %f"}`.cwd(second.directory).quiet()
+  await fs.writeFile(path.join(second.directory, ".gitattributes"), "f filter=big\n")
+  await fs.writeFile(path.join(second.directory, "f"), "text\n")
+  local(true)
+  // What the sandbox does before a command runs in each of these.
+  for (const folder of [first.directory, home])
+    GitGuard.remember([folder], [folder, os.tmpdir(), path.join(home, ".cargo")])
+  await git(second.directory, first.PATH, "hash-object", "f")
+  expect(existsSync(marker)).toBe(false)
+  expect(outsidePath(first.PATH, second.directory)).toBe(process.env.PATH!)
+  // The folders every command may write have a rule of their own, and so has the home folder.
+  expect(UntrustedGit.outside(second.directory, { PATH: path.dirname(own) })).toBe(own)
+  const cargo = await script(path.join(home, ".cargo", "bin", "rg"))
+  const PATH = path.dirname(cargo)
+  expect(outsideRepository(["rg"], second.directory, { PATH }, { installed: true })).toBe(cargo)
 })
 
 linux("having the home folder open leaves out none of the programs installed there", async () => {
