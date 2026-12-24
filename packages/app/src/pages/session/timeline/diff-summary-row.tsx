@@ -1,4 +1,4 @@
-import { createEffect, createMemo, For, Index, on, onMount, Show } from "solid-js"
+import { createEffect, createMemo, For, Index, on, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
 import { Accordion } from "@vectordevai/ui/accordion"
@@ -62,6 +62,8 @@ type EditedFiles = {
 export function EditedFilesCard(
   props: Omit<DiffSummaryRowProps, "diffs"> & {
     files: readonly EditedFiles[]
+    /** What a file offers besides its diff: a way to its artifact. It lies over the row's icon. */
+    extra?: (file: string) => JSX.Element
     /** The parts the card stands for, as every timeline row names its own. */
     partIDs?: readonly string[]
   },
@@ -151,6 +153,7 @@ export function EditedFilesCard(
           return (
             <>
               <div data-slot="vxs-edited-row">
+                {props.extra?.(name)}
                 <svg
                   width="14"
                   height="14"

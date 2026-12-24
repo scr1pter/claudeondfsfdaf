@@ -81,6 +81,7 @@ import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
+import { EditedFileArtifact } from "@/signature/screens/artifacts/from-chat"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
 import { PlanMessage, PlanStopped } from "@/signature/screens/plan/plan-rows"
 import { useSessionActions } from "@/components/session/session-actions"
@@ -834,6 +835,7 @@ export function MessageTimeline(props: {
         <EditedFilesCard
           files={files()}
           partIDs={parts().map((part) => part.id)}
+          extra={(file) => <EditedFileArtifact parts={parts()} file={file} path={pathOf} />}
           onUndo={workingTurn(row().userMessageID) ? undefined : undoTurn(row().userMessageID)}
           onReview={props.onReviewChanges}
           onSizeChange={onSizeChange}
@@ -1001,10 +1003,7 @@ export function MessageTimeline(props: {
               {(message) => (
                 <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
                   <div data-slot="session-turn-message-content" aria-live="off">
-                    <PlanMessage
-                      sessionID={message().sessionID}
-                      parts={getMsgParts(userMessageRow().userMessageID)}
-                    >
+                    <PlanMessage sessionID={message().sessionID} parts={getMsgParts(userMessageRow().userMessageID)}>
                       <Message
                         message={message()}
                         parts={getMsgParts(userMessageRow().userMessageID)}
