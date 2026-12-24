@@ -34,6 +34,9 @@ export const settingsPlaybooks = {
   "vxs.settings.playbooks.installing": "Installing…",
   "vxs.settings.playbooks.replace": "Replace personal file",
   "vxs.settings.playbooks.replace.named": "Replace your personal file with {{name}}",
+  "vxs.settings.playbooks.replace.ask":
+    "This replaces {{file}} in your personal workflows folder. What you changed in it is lost.",
+  "vxs.settings.playbooks.replace.yes": "Replace it",
   "vxs.settings.playbooks.tools": "Connected tools",
   "vxs.settings.playbooks.tools.text": "Every tool the agent can reach, where it runs and where it sends code.",
   "vxs.settings.playbooks.tools.counts": "{{project}} · {{count}} tools · {{local}} run on this computer",
