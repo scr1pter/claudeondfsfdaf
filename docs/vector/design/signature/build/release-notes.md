@@ -53,6 +53,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Files that are not text are read-only in the editor; a byte order mark is kept. (both)
 - Very slow or hostile Markdown stays plain text. (both)
 - A question that Vector had to ask again is listed once when a chat is shared. (both)
+- The consent to share future sessions automatically can be taken back in the Share dialog. Copies that are public already stay until you remove them. (both)
 - The dot of the status button shows the true state. (both)
 - Imported sign-ins: sites always ask before Vector uses them; a site set to Ask or Blocked holds at once, also in running work. Cookies of the built-in browser are encrypted on disk. (both)
 - A paired phone names the kind of question about Vector Hands, and shows no text from the screen. (both)
@@ -101,6 +102,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The number on Changes counts what is left after an undo or a restore. (both)
 - A terminal command that was typed but not sent stays a terminal command, also after a restart. (both)
 - Erased memory leaves the disk too. (both)
+- An open edit of a plan and unfinished comments on it survive a reload.
+- Files a helper made leave the Artifacts list with the undo of the message that started it.
 - What is forgotten or erased is left out of earlier sessions, of their summaries and of later requests. (both)
 - The Memory page keeps what you are typing when a list changes, the engine cannot be reached or the page closes. A save of the memory file that was cut short is finished at the next start. (both)
 - After "Stop trusting", an open conversation no longer sends the instruction files a repository's settings name, nor memory the repository ships. (both)
