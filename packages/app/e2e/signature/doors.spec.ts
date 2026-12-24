@@ -527,7 +527,7 @@ test("flag on: More counts the first steps as the card does", async ({ page }) =
   await expect(row).toContainText("2/3")
   await expect(row).toHaveAttribute("title", "Getting started · 2 of 3 first steps done")
   await row.click()
-  await expect(page.locator(".vprogress-title")).toHaveText("2 of 3 first steps")
+  await expect(page.locator('[data-vxs-dialog="getting-started"]')).toContainText("2 of 3 first steps.")
 })
 
 for (const on of [true, false])
