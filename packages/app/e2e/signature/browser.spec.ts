@@ -413,6 +413,8 @@ test("a browser call in the chat says what was done, and opens to its picture", 
   const row = page
     .locator('[data-vector-session-conversation] [data-slot="collapsible-trigger"]')
     .filter({ hasText: "Clicked “Max” · localhost:4321/codium" })
+    .last()
+  await rows(page).first().locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(row).toHaveAttribute("aria-expanded", "false")
   expect(
     await row.locator('[data-slot="basic-tool-tool-subtitle"]').evaluate((node) => getComputedStyle(node).font),
@@ -1815,3 +1817,47 @@ for (const to of ["card", "window"] as const)
     await expect(message(chat)).toBeFocused()
     await expect(chips(page)).toHaveCount(0)
   })
+
+// ---- The chat's own row of what Vector did in the browser ----
+
+const rows = (page: Page) => page.locator('[data-vxs-part="browser-group"]')
+
+test("browser calls in a row are one row with its first pictures, which open at full size", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await expect(rows(page)).toHaveCount(2)
+  const first = rows(page).first()
+  await expect(first).toContainText("BrowserClicked “Max” · localhost:4321/codium5 steps")
+  await expect(rows(page).last()).toContainText("Typed into “Search docs” · vectordev.ai/docs/browser2 steps")
+  await expect(first.locator('[data-slot="shots"] button')).toHaveCount(4)
+  await first.getByRole("button", { name: "Step 2: Resized to 768 × 1024. Open the screenshot" }).click()
+  const film = page.getByRole("dialog", { name: "Screenshots" })
+  await expect(film).toContainText("Step 2 of 7")
+  await page.keyboard.press("Escape")
+  await expect(film).toHaveCount(0)
+  await expect(first.getByRole("button", { name: /^Step 2: / })).toBeFocused()
+  await first.getByRole("button", { name: "Show 2 more screenshots" }).click()
+  await expect(film).toContainText("Step 4 of 7")
+})
+
+test("a picture in the chat opens the browser when its panel is closed", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await browser(page).getByRole("button", { name: "Close browser", exact: true }).click()
+  await expect(browser(page)).toHaveCount(0)
+  await rows(page)
+    .last()
+    .getByRole("button", { name: /^Step 1: / })
+    .click()
+  await expect(page.getByRole("dialog", { name: "Screenshots" })).toContainText("Step 6 of 7")
+  await expect(browser(page)).toHaveCount(1)
+})
+
+test("the row says that Vector works, waits or stands still", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  const last = rows(page).last()
+  await expect(last).toContainText("Typing into “Search docs”")
+  await expect(last).not.toContainText("steps")
+  await expect(last.locator("[data-pending]")).toHaveCount(1)
+  await browser(page).getByRole("button", { name: "Take over" }).click()
+  await expect(last).toContainText("Paused · you have control")
+  await expect(rows(page).first()).toContainText("5 steps")
+})

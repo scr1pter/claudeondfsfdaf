@@ -29,6 +29,8 @@ export type BrowserAct =
   | { do: "drag"; dx: number; dy: number }
   | { do: "drop"; dx: number; dy: number }
   | { do: "film"; index: number }
+  /** The same, by the step's id: a picture pressed in the chat. */
+  | { do: "shot"; id: string }
   | { do: "review" }
   /** The chat card has no side panel: its Review (of one file, or of all) and its Sources open in the window it floats in. */
   | { do: "pane"; pane: string; sources?: OpenSources; file?: string }

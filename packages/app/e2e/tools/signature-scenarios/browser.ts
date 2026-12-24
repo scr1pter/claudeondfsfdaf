@@ -243,7 +243,11 @@ function transcript(state: BrowserState, interacting = false, edited = false) {
           assistant,
           "I’ll open the Codium page at 768 px, check the plan cards, then look up site permissions in the docs.",
         ),
-        ...tools,
+        ...tools.slice(0, 5),
+        ...(tools.length > 0
+          ? [text("prt_b4_said", assistant, "The Max and Ultra cards wrap their buttons at 768 px. Checking the docs next.")]
+          : []),
+        ...tools.slice(5),
         ...(state === "waiting" ? [pending] : []),
       ],
     },
