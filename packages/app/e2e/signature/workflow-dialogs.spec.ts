@@ -280,6 +280,31 @@ test("Escape closes the form and gives the message box its focus back", async ({
   await expect(composer(page)).toBeFocused()
 })
 
+test("what was typed for a workflow is there again after Escape and after Back, until it runs", async ({ page }) => {
+  const requests = await open(page)
+  await slash(page, "/workflow release")
+  const version = workflow(page).getByLabel("version (required)")
+  await version.fill("2.0.1")
+  await page.keyboard.press("Escape")
+  await expect(workflow(page)).toHaveCount(0)
+
+  await slash(page, "/workflow")
+  await workflow(page).locator('[data-workflow-name="deps"]').click()
+  await expect(workflow(page).getByText("This workflow has no inputs.")).toBeVisible()
+  await workflow(page).getByRole("button", { name: "Back" }).click()
+  await workflow(page).locator('[data-workflow-name="release"]').click()
+  await expect(version).toHaveValue("2.0.1")
+
+  await submit(page).click()
+  await expect(submit(page)).toHaveText("Run")
+  await expect(submit(page)).toBeEnabled()
+  await submit(page).click()
+  await expect(workflow(page)).toHaveCount(0)
+  expect(requests.at(-1)).toMatchObject({ action: "start", body: { name: "release", inputs: { version: "2.0.1" } } })
+  await slash(page, "/workflow release")
+  await expect(version).toHaveValue("")
+})
+
 test("a list that cannot be read says so, asks again once and recovers", async ({ page }) => {
   await open(page)
   await page.route(
