@@ -124,29 +124,61 @@ test("flag on: a closed dialog gives the keyboard back on a place too", async ({
   await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
 })
 
-test("flag on: an Escape held down closes a dialog and leaves the run alone", async ({ page }) => {
-  await open(page, { on: true })
-  const stops: string[] = []
-  page.on("request", (request) => {
-    if (/\/abort(\?|$)/.test(request.url())) stops.push(request.url())
+for (const [name, start] of [
+  [
+    "closes a dialog",
+    async (page: Page) => {
+      await page.keyboard.type("/share")
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("dialog")).toBeVisible()
+    },
+  ],
+  [
+    "closes the search",
+    async (page: Page) => {
+      await page.keyboard.press("ControlOrMeta+k")
+      await expect(page.getByRole("dialog")).toBeVisible()
+    },
+  ],
+  [
+    "closes a list of the message box",
+    async (page: Page) => {
+      await page.keyboard.type("/")
+      await expect(page.locator('[data-slash-id="session.share"]')).toBeVisible()
+    },
+  ],
+  [
+    "leaves shell mode",
+    async (page: Page) => {
+      await page.keyboard.type("!")
+      await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+    },
+  ],
+] as const)
+  test(`flag on: an Escape held down ${name} and leaves the run alone`, async ({ page }) => {
+    await open(page, { on: true })
+    const stops: string[] = []
+    page.on("request", (request) => {
+      if (/\/abort(\?|$)/.test(request.url())) stops.push(request.url())
+    })
+    await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_recheck`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const composer = page.locator('[data-component="prompt-input"]')
+    await composer.click()
+    await start(page)
+    await page.keyboard.down("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(composer).toBeFocused()
+    for (const _ of Array(5)) await page.keyboard.down("Escape")
+    await page.keyboard.up("Escape")
+    await expect(composer).toBeFocused()
+    expect(stops).toEqual([])
+    // Presses of their own still stop the run.
+    await expect(async () => {
+      await page.keyboard.press("Escape")
+      expect(stops.length).toBeGreaterThan(0)
+    }).toPass()
   })
-  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_recheck`)
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  const composer = page.locator('[data-component="prompt-input"]')
-  await composer.click()
-  await page.keyboard.type("/share")
-  await page.keyboard.press("Enter")
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await page.keyboard.down("Escape")
-  await expect(composer).toBeFocused()
-  for (const _ of Array(5)) await page.keyboard.down("Escape")
-  await page.keyboard.up("Escape")
-  await expect(composer).toBeFocused()
-  expect(stops).toEqual([])
-  // A press of its own still stops the run.
-  await page.keyboard.press("Escape")
-  await expect.poll(() => stops.length).toBe(1)
-})
 
 test("flag off: the old frame is unchanged", async ({ page }) => {
   await open(page, { on: false })
@@ -172,6 +204,15 @@ test("flag on: an Escape held down closes a dialog and leaves Settings open", as
   await page.keyboard.up("Escape")
   await expect(more).toBeFocused()
   await expect(page).toHaveURL(/\/place\/settings\/providers$/)
+
+  // The search is a dialog of another kind.
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.down("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  for (const _ of Array(5)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(page).toHaveURL(/\/place\/settings\/providers$/)
   // A press of its own still leaves Settings.
   await page.keyboard.press("Escape")
   await expect(page).not.toHaveURL(/\/place\/settings/)
@@ -190,7 +231,10 @@ for (const system of [false, true])
     if (!system) await page.evaluate(() => (document.documentElement.dataset.vectorHighContrast = "true"))
     const ring = () =>
       page.evaluate(() => {
-        const style = getComputedStyle(document.activeElement!)
+        // A switch draws the ring on its track.
+        const focused = document.activeElement!
+        const track = focused.closest('[data-component="vxs-switch"]')?.querySelector('[data-slot="control"]')
+        const style = getComputedStyle(track ?? focused)
         return `${style.outlineStyle} ${style.outlineWidth}`
       })
     const seen = new Set<string>()

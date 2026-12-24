@@ -278,7 +278,7 @@ html[data-shell="signature"] [data-vxs-local] [data-part="file"]:hover {
 }
 
 html[data-shell="signature"] [data-vxs-local] [data-part="file"]:focus-within {
-  outline: 2px solid var(--vxs-focus);
+  outline: var(--vxs-focus-width) solid var(--vxs-focus);
   outline-offset: 2px;
 }
 
@@ -545,7 +545,7 @@ html[data-shell="signature"] .vxs-local-log [data-part="what"] > button:hover {
 }
 
 html[data-shell="signature"] .vxs-local-log [data-part="what"] > button:focus-visible {
-  outline: 2px solid var(--vxs-focus);
+  outline: var(--vxs-focus-width) solid var(--vxs-focus);
   outline-offset: 2px;
 }
 
@@ -679,7 +679,7 @@ html[data-shell="signature"] .vxs-local-setup label > input {
 }
 
 html[data-shell="signature"] .vxs-local-setup label > input:focus-visible ~ [data-part="text"] {
-  outline: 2px solid var(--vxs-focus);
+  outline: var(--vxs-focus-width) solid var(--vxs-focus);
   outline-offset: 2px;
   border-radius: 4px;
 }
