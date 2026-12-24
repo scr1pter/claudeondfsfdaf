@@ -95,6 +95,8 @@ export type BrowserTab = {
   dialogs: BrowserAgentDialog[]
   /** Navigations of its main frame so far, so a command can tell whether it moved the page. */
   navigations: number
+  /** Pages that came to be here, an error page in place of one that did not load too. */
+  landings: number
   /** Whether the debugger holds every file chooser its page opens (interceptFileChoosers); it is not driven otherwise. */
   chooser: boolean
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
@@ -115,6 +117,8 @@ export type BrowserTab = {
   coming?: "hand" | "page"
   /** The agent did something in this page, and the user nothing since. */
   driven?: boolean
+  /** How often approvals had been taken back when it did. What it was allowed then does not count after another. */
+  drivenAt?: number
   /** Whether the page is told it is shown and focused while no Preview shows it (ensureDrawn). */
   emulated: boolean
   /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
@@ -185,6 +189,8 @@ type Turn = {
   /** Its call ended, its time ran out, or the user made its page private: it touches the page no more. */
   over: boolean
   begun?: boolean
+  /** Whose the page in front was before it, for an address that gives no page. */
+  before?: Pick<BrowserTab, "driven" | "drivenAt">
   /** Takes the browser for the agent's command, once nothing refuses it: from here the user's last gesture is spent. */
   begin: () => void
 }
@@ -445,8 +451,8 @@ function hardenSession(partition: Electron.Session) {
       context.tabs.filter((tab) => tab.view.webContents === contents).map((tab) => ({ context, tab })),
     )[0]
     if (!found) return
-    const shown = redactText(item.getURL())
-    found.tab.networkErrors = [...found.tab.networkErrors, { url: shown, error: DOWNLOADS_OFF }].slice(-50)
+    const url = listed(found.context, item.getURL(), found.tab.coming === "hand")
+    found.tab.networkErrors = [...found.tab.networkErrors, { url, error: DOWNLOADS_OFF }].slice(-50)
     pushAction("Cancelled a download", false, DOWNLOADS_OFF, undefined, found.context)
   })
   partition.webRequest.onSendHeaders((details) => {
@@ -816,6 +822,13 @@ function previewKey(
   if (input.type === "keyDown" && !input.isAutoRepeat) tellPreview(context, { type: "shortcut" })
 }
 
+// An address that gave no page, as the page that stays lists it. One the user went to themself is no part of that page:
+// where the agent was not let onto the site, only the site is listed.
+function listed(context: BrowserContext, url: string, hand: boolean) {
+  if (!hand || isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return redactText(url)
+  return browserOrigin(url) ?? "an address"
+}
+
 function wireTab(context: BrowserContext, tab: BrowserTab) {
   const contents = tab.view.webContents
   const blockNavigation = (url: string) => {
@@ -828,7 +841,9 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     const message = blocked(shown)
     // It can reach the agent with another page's report. A page the agent was not let onto and has not acted on says
     // there only which site it tried to go to.
-    const own = tab.driven || isAllowedBrowserNavigation(contents.getURL(), context.allowedExternalOrigins)
+    const own =
+      (tab.driven && tab.drivenAt === context.forgotten.length) ||
+      isAllowedBrowserNavigation(contents.getURL(), context.allowedExternalOrigins)
     if (!tab.private) context.blockedNavigationError = own ? message : blocked(site)
     tab.networkErrors = [...tab.networkErrors, { url: shown, error: message }].slice(-50)
     if (tab.private) return
@@ -928,17 +943,24 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     if (details.initiator !== undefined) return
     tab.again = tab.again === "soon" ? "now" : undefined
   })
-  contents.on("did-navigate", (_event, url) => {
-    // Its page is there now: what still loads is part of what the user sees.
+  // The page at this address is there now, and nothing of the one before it is left.
+  const land = (url: string) => {
+    // What still loads is part of what the user sees.
     tab.vectorsLoad = false
     // By its own address: another may already be on its way.
     tab.users = tab.coming !== undefined && !isLocalBrowserUrl(url)
     tab.consoleLogs = []
     tab.pageErrors = []
     tab.networkErrors = []
+    // That a page asked before it was left is told once it is, and quotes nothing of it.
+    tab.dialogs = tab.dialogs.filter((dialog) => dialog.type === "beforeunload")
     tab.own = undefined
     tab.navigations += 1
+    tab.landings += 1
     tab.title = contents.getTitle()
+  }
+  contents.on("did-navigate", (_event, url) => {
+    land(url)
     newDocument(tab.issues, contents.getURL())
     tellPreviewIssues(context, tab)
     emitPageEvent(context, tab)
@@ -985,8 +1007,11 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   })
   contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3) return
-    // A page that did not load took the place of the one before it, with that one's errors.
-    if (isMainFrame) newDocument(tab.issues, validatedURL)
+    // A page that did not load took the place of the one before it, with that one's errors. No did-navigate says so.
+    if (isMainFrame) {
+      land(validatedURL)
+      newDocument(tab.issues, validatedURL)
+    }
     const failure = requestIssue({ method: "GET", url: validatedURL, error: errorDescription || `error ${errorCode}` })
     const known = tab.issues.issues.some(
       (issue) => issue.kind === "request" && failure?.kind === "request" && issue.url === failure.url,
@@ -1005,6 +1030,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
 async function drainInjectedIssues(tab = activeTab(currentContext())) {
   // What a private page kept is dropped if the user has shared the page by the time it answers.
   const hidden = tab?.private
+  const landings = tab?.landings
   const contents = tab?.view.webContents
   if (!tab || !contents || contents.isDestroyed()) return
   try {
@@ -1012,7 +1038,8 @@ async function drainInjectedIssues(tab = activeTab(currentContext())) {
       `(() => { const issues = window.__vectorAgentIssues || []; const dialogs = window.__vectorAgentDialogs || []; window.__vectorAgentIssues = []; window.__vectorAgentDialogs = []; return { issues, dialogs }; })()`,
       true,
     )) as { issues?: unknown; dialogs?: unknown } | undefined
-    if (hidden && !tab.private) return
+    // Nor does it count for a page that took its place meanwhile.
+    if ((hidden && !tab.private) || tab.landings !== landings) return
     const issues = Array.isArray(drained?.issues) ? drained.issues : []
     if (issues.length) tab.pageErrors = [...tab.pageErrors, ...issues.map((item) => String(item))].slice(-40)
     // What the page's own world hands back is the page's to shape, so only what a dialog record holds is kept.
@@ -1218,6 +1245,7 @@ function createTab(context: BrowserContext) {
     inflight: new Map(),
     dialogs: [],
     navigations: 0,
+    landings: 0,
     chooser: false,
     emulated: false,
     issues: issueLog(),
@@ -1596,6 +1624,7 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   const tab = ensureTab()
   const contents = tab.view.webContents
   tab.own = undefined
+  const landings = tab.landings
   if (turn?.auto) tab.gestureAt = undefined
   if (user) {
     tab.gestureAt = Date.now()
@@ -1614,9 +1643,15 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
     // One Vector stopped is told as that, with what to do about it.
     if (!/ERR_ABORTED/i.test(message) && !context.blockedNavigationError) {
       const friendly = `Could not open ${target}: ${message}`
-      tab.networkErrors = [...tab.networkErrors, { url: redactText(target), error: redactText(friendly) }].slice(-50)
+      const url = listed(context, target, turn?.user === true)
+      const told = url === redactText(target) ? redactText(friendly) : `Could not open ${url}.`
+      tab.networkErrors = [...tab.networkErrors, { url, error: told }].slice(-50)
       throw new Error(friendly, { cause: error })
     }
+  } finally {
+    // An address that gave no page, such as a download, leaves the one in front as it was: the agent did nothing in it.
+    if (turn?.before && turn.tab === tab && tab.landings === landings)
+      Object.assign(tab, { ...turn.before, driven: tab.driven && turn.before.driven })
   }
   if (contextStorage.getStore()?.over) throw new Error(TURN_OVER)
   tab.title = contents.getTitle()
@@ -2369,9 +2404,10 @@ const DOM_INSPECT_SCRIPT = `(() => {
 })()`
 
 async function inspectDom(): Promise<BrowserAgentDom> {
-  const dom = await runScript<BrowserAgentDom>(DOM_INSPECT_SCRIPT)
   const tab = activeTab(currentContext())
-  if (tab) tab.title = dom.title
+  const landings = tab?.landings
+  const dom = await runScript<BrowserAgentDom>(DOM_INSPECT_SCRIPT)
+  if (tab && tab.landings === landings) tab.title = dom.title
   return dom
 }
 
@@ -2484,7 +2520,14 @@ export async function runBrowserAgent(
         automation.begin()
         // Vector does nothing on a private page, so what the user did there stays theirs.
         context.tabs.filter((tab) => !tab.private).forEach((tab) => (tab.gestureAt = undefined))
-        if (front && !front.private) Object.assign(front, { again: undefined, driven: agent || front.driven })
+        if (front && !front.private) {
+          turn.before = { driven: front.driven, drivenAt: front.drivenAt }
+          Object.assign(front, {
+            again: undefined,
+            driven: agent || front.driven,
+            drivenAt: agent ? context.forgotten.length : front.drivenAt,
+          })
+        }
         context.picking?.stop("agent")
       },
     }
@@ -2790,7 +2833,18 @@ async function runBrowserAgentInContext(
   const tab = activeTab(context)
   const contents = tab?.view.webContents
   const alive = Boolean(contents && !contents.isDestroyed())
-  let dom: BrowserAgentDom = {
+  // A private page is not even looked at for the agent's report.
+  const sealed = tab?.private === true && contextStorage.getStore()?.agent === true
+  const look = async () => {
+    if (!alive || !contents!.getURL() || sealed) return undefined
+    await drainInjectedIssues()
+    const landings = tab?.landings
+    // Mid-navigation inspection can fail; the next command retries.
+    const seen = await inspectDom().catch(() => undefined)
+    // Only of the page the report names: another may have taken its place while it answered.
+    return tab?.landings === landings ? seen : undefined
+  }
+  const dom: BrowserAgentDom = (await look()) ?? {
     title: tab?.title ?? "",
     description: "",
     textSample: "",
@@ -2801,16 +2855,6 @@ async function runBrowserAgentInContext(
     interactives: [],
     inputs: [],
   }
-  // A private page is not even looked at for the agent's report.
-  const sealed = tab?.private === true && contextStorage.getStore()?.agent === true
-  if (alive && contents!.getURL() && !sealed) {
-    await drainInjectedIssues()
-    try {
-      dom = await inspectDom()
-    } catch {
-      // Mid-navigation inspection can fail; the next command retries.
-    }
-  }
   // Dialogs are reported once, by the report after them.
   const dialogs = tab?.dialogs ?? []
   if (tab && !sealed) tab.dialogs = []
@@ -2818,7 +2862,8 @@ async function runBrowserAgentInContext(
   const pageErrors = tab?.pageErrors ?? []
   const networkErrors = tab?.networkErrors ?? []
 
-  const url = currentUrl() || input.url || ""
+  // Of the tab the rest is about: the user can bring another in front while the page answers.
+  const url = (alive && !contents!.isDestroyed() ? contents!.getURL() : "") || input.url || ""
   return {
     url,
     finalUrl: url,

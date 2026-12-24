@@ -605,6 +605,15 @@ describe("browser tool", () => {
           ),
         )
       expect((yield* read(readOnly, ["browser_interact https://docs.example.com"])).asked).toEqual([])
+      // Its tab is named in full too, whoever opened it, as looking at it asks nothing.
+      const picked = yield* run(
+        { action: "switch_tab", tab: "tab_1" },
+        undefined,
+        undefined,
+        ruled(["browser_interact https://docs.example.com"]),
+      ).pipe(Effect.provideService(Config.Service, yield* own(readOnly)))
+      expect(picked.result.title).toBe("switch tab — Shop")
+      expect(picked.result.output).toContain("URL: https://docs.example.com/page")
       // Without the person's own rule, their refusal to act, or their leave to open, it is asked about as before.
       const { "browser:read": _, ...without } = readOnly
       expect((yield* read(without)).asked).toEqual(["browser_interact"])
@@ -1001,6 +1010,8 @@ describe("browser tool", () => {
     observed: { title, url, text: "Prices", elements: [] },
     page: { html: "<p>Prices</p>", title, url, links: [], forms: [], truncated: false },
     network: [],
+    networkErrors: [{ url: `${url}#asked-for`, error: "failed" }],
+    dialogs: [{ type: "alert", message: `Dialog of ${title}`, url, at: "" }],
   })
   const MAIL = "https://mail.example.com/salary/7?thread=t0p"
   const beside = (active: "tab_1" | "tab_2" | undefined, front = "http://localhost:3000/") =>
@@ -1056,6 +1067,7 @@ describe("browser tool", () => {
           }
           // read, links, find and observe show their page alone.
           if (!done.result.output.includes("Tabs:")) continue
+          if (state.look !== shop) expect(done.result.output).toContain(" Mine — http://localhost:3000/\n")
           for (const line of LISTED) expect(done.result.output).toContain(line)
         }
     }),

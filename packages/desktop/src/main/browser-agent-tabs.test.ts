@@ -118,8 +118,16 @@ class FakeContents extends Emitter {
   setWindowOpenHandler(handler: Listener) {
     this.openHandler = handler
   }
+  /** Addresses that give no page: an error page comes instead, or the page there stays, as for a download. */
+  readonly gives = new Map<string, "error" | "nothing">()
   async loadURL(url: string) {
     this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url })
+    if (this.gives.get(url) === "nothing") throw new Error(`ERR_FAILED (-2) loading '${url}'`)
+    if (this.gives.get(url) === "error") {
+      Object.assign(this, { url, title: "" })
+      this.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", url, true)
+      throw new Error(`ERR_CONNECTION_REFUSED (-102) loading '${url}'`)
+    }
     const redirect = this.redirects.get(url)
     if (redirect) {
       const event = preventable({ url: redirect.url, isMainFrame: redirect.isMainFrame })
@@ -1980,6 +1988,182 @@ describe("navigation rules", () => {
     leaves(mine)
     expect((await wait()).error).toContain(`did not follow ${to}: `)
     await run({ contextId, command: "closeBrowser" })
+  })
+
+  // The user's own page, which the agent was not let onto, with something to tell in every place a report has for it.
+  const MAIL = "https://mail.example.org/salary?thread=7"
+  const theirs = async (contextId: string) => {
+    const { event } = panel()
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: MAIL, allowExternal: true }, event)
+    const page = latest().webContents
+    page.title = "Your salary"
+    page.emit("console-message", { level: "error", message: "salary", sourceId: MAIL, lineNumber: 1 })
+    page.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://mail.example.org/salary.png", false)
+    return { event, page }
+  }
+
+  // What a report tells the agent: the engine leaves `actions`, the panel's own list, out.
+  const told = (report: { actions: unknown }) => JSON.stringify({ ...report, actions: [] })
+
+  test("an address that does not answer leaves nothing of the page before it", async () => {
+    const contextId = "ses_refused"
+    const dead = "http://localhost:4999/"
+    for (const who of ["agent", "user"]) {
+      const { event, page } = await theirs(contextId)
+      page.gives.set(dead, "error")
+      const opened = await run({ contextId, command: "openUrl", url: dead }, who === "user" ? event : undefined)
+      expect(opened).toMatchObject({ ok: false, url: dead })
+      const next = await run({ contextId, command: "readLogs" })
+      for (const report of [opened, next]) expect(told(report)).not.toMatch(/salary/i)
+      expect(next.networkErrors?.map((item) => item.url)).toEqual([dead, dead])
+      await run({ contextId, command: "closeBrowser" }, event)
+    }
+  })
+
+  test("a report holds nothing of a page another took the place of while it answered", async () => {
+    const contextId = "ses_late"
+    const drained = { issues: ["Error: salary"], dialogs: [{ type: "alert", message: "Salary" }] }
+    // As the page hands over its errors, and as it is read.
+    for (const at of ["issues", "page"]) {
+      const { event, page } = await theirs(contextId)
+      page.executeJavaScript = async (code) => {
+        const issues = code.includes("const issues = window.__vectorAgentIssues")
+        if (page.url === MAIL && issues === (at === "issues")) {
+          page.title = "Mine"
+          page.commit("http://localhost:3000/")
+          return issues ? drained : { title: "Your salary", textSample: "Salary", interactives: [], inputs: [] }
+        }
+        return undefined
+      }
+      const report = await run({ contextId, command: "listTabs" })
+      expect(report).toMatchObject({ url: "http://localhost:3000/" })
+      expect(told(report)).not.toMatch(/salary/i)
+      await run({ contextId, command: "closeBrowser" }, event)
+    }
+  })
+
+  test("a report names the page it read, also when the user brings another in front meanwhile", async () => {
+    const contextId = "ses_switched"
+    const { event, page } = await theirs(contextId)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/" }, event)
+    await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
+    const answer = Promise.withResolvers<undefined>()
+    page.executeJavaScript = () => answer.promise
+    const listing = run({ contextId, command: "listTabs" })
+    await Bun.sleep(5)
+    const picked = run({ contextId, command: "switchTab", tabId: "tab_2" }, event)
+    await Bun.sleep(5)
+    answer.resolve(undefined)
+    await picked
+    expect(await listing).toMatchObject({ url: MAIL, activeTab: "tab_2" })
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("an address of the user's that gives no page is listed by its site on the page that stays", async () => {
+    const { event } = panel()
+    const contextId = "ses_no_page"
+    const file = "https://bank.example.com/salary-7.pdf?account=t0p"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    page.gives.set(file, "nothing")
+    const errors = async () => (await run({ contextId, command: "readLogs" })).networkErrors
+    const downloads = () =>
+      partitions
+        .get("persist:vector-browser")!
+        .emit("will-download", preventable({}), { getURL: () => file }, page)
+    await run({ contextId, command: "openUrl", url: file, allowExternal: true }, event)
+    downloads()
+    const site = "https://bank.example.com"
+    expect(await errors()).toEqual([
+      { url: site, error: `Could not open ${site}.` },
+      { url: site, error: agent.DOWNLOADS_OFF },
+    ])
+    // Once the agent asked for that site itself, it is told the whole address.
+    await run({ contextId, command: "clearLogs" })
+    await run({ contextId, command: "openUrl", url: file, allowExternal: true, settle: false })
+    downloads()
+    expect((await errors())?.map((item) => item.url)).toEqual([file, file])
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("an address of the agent's that gives no page leaves the user's page theirs", async () => {
+    const contextId = "ses_stays"
+    const { event, page } = await theirs(contextId)
+    const login = "https://login.example.org/salary?user=t0p"
+    await run({ contextId, command: "openTab", url: "https://login.example.org/", allowExternal: true }, event)
+    await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
+    page.gives.set("http://localhost:3000/report.csv", "nothing")
+    expect(await run({ contextId, command: "openUrl", url: "http://localhost:3000/report.csv" })).toMatchObject({
+      ok: false,
+      url: MAIL,
+    })
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/" })
+    const goes = (url: string) => {
+      const move = preventable({})
+      page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url, initiator: {} })
+      page.emit("will-navigate", move, url)
+      return !move.prevented()
+    }
+    // It may still go on to a site the user opened, and says no more than the site of one they did not.
+    expect(goes(login)).toBe(true)
+    expect(goes("https://other.example.org/salary")).toBe(false)
+    const report = await run({ contextId, command: "wait", milliseconds: 0 })
+    expect(report.error).toContain("did not follow https://other.example.org: ")
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("after an import, a page the agent acted in before says only which site it tried to go to", async () => {
+    const contextId = "ses_acted"
+    await run({ contextId, command: "openUrl", url: "https://my.example.com/", allowExternal: true })
+    const page = latest().webContents
+    const to = "https://login.example.org/?login_hint=someone"
+    const leaves = () => page.emit("will-navigate", preventable({}), to)
+    await run({ contextId, command: "press", key: "a" })
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/" })
+    leaves()
+    expect((await run({ contextId, command: "wait", milliseconds: 0 })).error).toContain(`did not follow ${to}: `)
+    agent.forgetApprovals((host) => host === "my.example.com")
+    leaves()
+    const report = await run({ contextId, command: "wait", milliseconds: 0 })
+    expect(report.error).toContain("did not follow https://login.example.org: ")
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a page is the user's or not by its own address, also when the next is on its way", async () => {
+    const contextId = "ses_own_address"
+    const { event, page } = await theirs(contextId)
+    await run({ contextId, command: "openTab", url: "https://login.example.org/", allowExternal: true }, event)
+    await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
+    // A page on this computer lands while the address already shows the one after it.
+    page.emit("did-navigate", {}, "http://localhost:3000/")
+    expect(page.url).toBe(MAIL)
+    const move = preventable({})
+    const later = (step: () => void) => {
+      jest.setSystemTime(Date.now() + 60_000)
+      step()
+      jest.setSystemTime()
+    }
+    const starts = () =>
+      page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: MAIL, initiator: {} })
+    later(() => {
+      starts()
+      page.emit("will-navigate", move, "https://login.example.org/next")
+    })
+    expect(move.prevented()).toBe(true)
+    // One the user goes to by hand stays theirs, also where a server on this computer sends them on to it.
+    page.emit("input-event", {}, { type: "mouseDown" })
+    starts()
+    page.emit("will-redirect", preventable({ url: "http://localhost:3000/hop", isMainFrame: true }))
+    page.commit(MAIL)
+    const next = preventable({})
+    later(() => {
+      starts()
+      page.emit("will-navigate", next, "https://login.example.org/next")
+    })
+    expect(next.prevented()).toBe(false)
+    await run({ contextId, command: "closeBrowser" }, event)
   })
 
   test("an import takes back what was allowed, and what was asked for before it reports nothing", async () => {
