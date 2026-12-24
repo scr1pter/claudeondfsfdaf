@@ -6,7 +6,7 @@ import * as http from "node:http"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Event } from "electron"
+import type { Event, MessageBoxOptions } from "electron"
 import { app, dialog, powerMonitor, powerSaveBlocker, session, webContents } from "electron"
 
 import { Deferred, Effect, Fiber } from "effect"
@@ -29,6 +29,7 @@ import {
   spawnLocalServer,
   type SidecarListener,
 } from "./server"
+import { atMost, createQuitQuestion, createShutdownNotice } from "./quit-question"
 import { setupAutoUpdater, showUpdaterDialog } from "./updater"
 import {
   getLastFocusedWindow,
@@ -37,6 +38,7 @@ import {
   isAppQuitting,
   isTrustedRendererUrl,
   registerRendererProtocol,
+  setLeavingHandler,
   setRelaunchHandler,
   setAppQuitting,
   setBackgroundColor,
@@ -252,13 +254,11 @@ const main = Effect.gen(function* () {
     setDesktopWorkBlocker(undefined)
     // Hands first releases input and closes its overlays, then stops its helper and bridge (INV-R3, INV-T3).
     const hands = computerLifecycle.stop()
-    sidecarsStopping = Promise.allSettled([
-      hands,
-      killSidecar(),
-      stopBrowserBridge(),
-      stopCloudBridge(),
-      wslServers.stopAll(),
-    ]).then(() => {})
+    // The engines end within six seconds; whatever hangs all the same must not keep Vector from quitting.
+    sidecarsStopping = atMost(
+      Promise.allSettled([hands, killSidecar(), stopBrowserBridge(), stopCloudBridge(), wslServers.stopAll()]),
+      15_000,
+    )
     return sidecarsStopping
   }
   const relaunch = () => {
@@ -357,29 +357,26 @@ const main = Effect.gen(function* () {
       everywhereWaiting: waitingForEverywhereJobs(),
     }
   }
-  let askingToQuit = false
+  const quitQuestion = createQuitQuestion({
+    ask: (signal) => askToQuit(workInProgress(workState()) ?? "Agents are working", signal),
+    focus: showMainWindow,
+    quit: () => {
+      setAppQuitting()
+      app.quit()
+    },
+    stay: () => {
+      clearQuitRequest()
+      void updateTray()
+      // Without a tray there is no other way back.
+      if (!trayReady && getMainWindows().length === 0) restoreMainWindows()
+    },
+  })
+  setLeavingHandler(quitQuestion.leave)
   app.on("before-quit", (event) => {
     // An update, a restart or the computer shutting down has already said that it is leaving.
-    const work = isAppQuitting() ? undefined : workInProgress(workState())
-    if (work) {
+    if (!isAppQuitting() && workInProgress(workState())) {
       event.preventDefault()
-      if (askingToQuit) return
-      askingToQuit = true
-      void askToQuit(work)
-        .then((quit) => {
-          if (quit) {
-            setAppQuitting()
-            app.quit()
-            return
-          }
-          clearQuitRequest()
-          void updateTray()
-          // Without a tray there is no other way back.
-          if (!trayReady && getMainWindows().length === 0) restoreMainWindows()
-        })
-        .finally(() => {
-          askingToQuit = false
-        })
+      void quitQuestion.open()
       return
     }
     quitting = true
@@ -397,6 +394,13 @@ const main = Effect.gen(function* () {
         })
       }
     }
+  })
+
+  // An outside page, such as a payment page, may ask to stay open; it cannot keep Vector from quitting.
+  app.on("web-contents-created", (_event, contents) => {
+    contents.on("will-prevent-unload", (event) => {
+      if (isAppQuitting()) event.preventDefault()
+    })
   })
 
   app.on("will-quit", () => {
@@ -484,13 +488,14 @@ const main = Effect.gen(function* () {
 
   yield* Effect.promise(() => app.whenReady())
   // Never hold up a computer that is shutting down with the question before quitting.
-  powerMonitor.on("shutdown", () => {
-    setAppQuitting()
-    // Another app can stop a shutdown or a log-out; Quit then asks about running agents again.
-    setTimeout(() => {
-      if (!quitting) setAppQuitting(false)
-    }, 60_000).unref()
-  })
+  powerMonitor.on(
+    "shutdown",
+    createShutdownNotice({
+      leaving: (now) => {
+        if (now || !quitting) setAppQuitting(now)
+      },
+    }),
+  )
   void clearOldAppCache(session.defaultSession, getStore(), (message, error) => logger.error(message, error))
   // Before any window or partition loads anything: one Vector Local dispatcher on every Chromium session.
   const chromium = installChromiumLocal({
@@ -911,9 +916,21 @@ async function askToTrustCertificates(waiting: readonly WaitingAuthority[]) {
   return answer.response === 0
 }
 
-/** Quitting ends the engine and with it every agent at work, so the person decides. */
-async function askToQuit(work: string) {
-  const answer = await dialog.showMessageBox({
+/** The main window, on screen and in front; opened again when none is. */
+function showMainWindow() {
+  const win = getMainWindow() ?? restoreMainWindows().at(0)
+  if (win?.isMinimized()) win.restore()
+  win?.show()
+  win?.focus()
+  return win
+}
+
+/**
+ * Quitting ends the engine and with it every agent at work, so the person decides. The question belongs to a window:
+ * without one it stops the whole main process on a Mac, where a log-out then waits for it, and may open out of sight.
+ */
+async function askToQuit(work: string, signal: AbortSignal) {
+  const options: MessageBoxOptions = {
     type: "question",
     title: "Vector",
     message: "Quit while agents are working?",
@@ -921,7 +938,10 @@ async function askToQuit(work: string) {
     buttons: ["Keep working", "Quit and stop the work"],
     defaultId: 0,
     cancelId: 0,
-  })
+    signal,
+  }
+  const win = showMainWindow()
+  const answer = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
   return answer.response === 1
 }
 

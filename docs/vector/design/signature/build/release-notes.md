@@ -12,7 +12,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Artifacts: every file and page Vector made, in one place.
 - What fills the context, at the ring beside the message box; what left this computer, with Vector Local; a failed command can be sent to Vector; elements can be picked in Preview; one edit can be undone. (both)
 - Quick tour, Getting started, Help and feedback. The Help assistant works only with an engine that reports zero data retention.
-- Vector can keep a running answer going when the last window closes.
+- Closing the window keeps running agents going, and Quit asks first. (both)
 - Notifications can be cleared and marked unread.
 
 ## Works differently

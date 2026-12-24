@@ -91,12 +91,18 @@ export function setRelaunchHandler(handler: () => void) {
   relaunchHandler = handler
 }
 
-const leaving = { now: false }
+const leaving = { now: false, told: () => {} }
 export const isAppQuitting = () => leaving.now
 
 export function setAppQuitting(quitting = true) {
   leaving.now = quitting
   registry.setQuitting(quitting)
+  if (quitting) leaving.told()
+}
+
+/** Called each time the app starts to leave, for whatever reason. */
+export function setLeavingHandler(handler: () => void) {
+  leaving.told = handler
 }
 
 export function setBackgroundColor(color: string) {
