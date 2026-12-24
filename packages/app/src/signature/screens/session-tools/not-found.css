@@ -1,81 +1,64 @@
-/* A session that is gone (U34A, SessionTools view=notfound): the words in the middle of an empty stage. */
-html[data-shell="signature"] [data-vxs-not-found] {
-  display: flex;
+/* SessionTools view=notfound (not-found.tsx). */
+html[data-shell="signature"] [data-vxs-session-missing] {
   flex: 1;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
   min-height: 0;
-  background: var(--vxs-main);
-  font: 400 12px/16px var(--vxs-font-ui);
-  letter-spacing: 0;
-}
-
-html[data-shell="signature"] [data-vxs-not-found],
-html[data-shell="signature"] [data-vxs-not-found] * {
-  text-rendering: auto;
-}
-
-/* The board's 168 below holds the words above the middle; a low window gives that room up first. */
-html[data-shell="signature"] [data-vxs-not-found] [data-slot="stage"] {
   display: flex;
-  flex: 1;
   flex-direction: column;
   align-items: center;
-  justify-content: safe center;
+  justify-content: center;
   gap: 16px;
+  padding: 0 24px 168px;
   box-sizing: border-box;
-  min-height: 0;
-  padding: 0 24px min(168px, 20vh);
-  overflow-y: auto;
+  overflow: auto;
   text-align: center;
+  font-family: var(--vxs-font-ui);
 }
 
-html[data-shell="signature"] [data-vxs-not-found] [data-slot="words"] {
+html[data-shell="signature"] [data-vxs-session-missing] > :is([data-slot="words"], [data-slot="where"]) {
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
 }
 
-html[data-shell="signature"] [data-vxs-not-found] h1 {
-  max-width: 448px;
+html[data-shell="signature"] [data-vxs-session-missing] > [data-slot="where"] {
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-session-missing] h1 {
   margin: 0;
+  max-width: 448px;
   font: 500 16px/24px var(--vxs-font-ui);
+  letter-spacing: normal;
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-not-found] p {
-  max-width: 448px;
+html[data-shell="signature"] [data-vxs-session-missing] p {
   margin: 0;
+  max-width: 448px;
   font: 400 13px/20px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-not-found] [data-slot="where"] {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
+html[data-shell="signature"] [data-vxs-session-missing] [data-slot="server"] {
   max-width: 100%;
   font: 400 11px/14px var(--vxs-font-ui);
   color: var(--vxs-text-3);
   overflow-wrap: anywhere;
 }
 
-html[data-shell="signature"] [data-vxs-not-found] code {
+html[data-shell="signature"] [data-vxs-session-missing] code {
   max-width: 100%;
-  box-sizing: border-box;
   padding: 2px 4px;
   border-radius: 4px;
   background: rgba(236, 235, 239, 0.08);
   font: 500 12px/16px var(--vxs-font-mono);
   color: var(--vxs-text-row);
   word-break: break-all;
+  user-select: text;
 }
 
-html[data-shell="signature"] [data-vxs-not-found] [data-slot="stage"] > [data-component="vxs-button"] {
-  gap: 6px;
-  padding: 0 10px 0 8px;
+html[data-shell="signature"] [data-vxs-session-missing] [data-component="vxs-button"] {
+  padding-left: 8px;
 }

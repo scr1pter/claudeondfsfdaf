@@ -226,3 +226,14 @@ for (const sidebar of [228, 460]) {
     await page.screenshot({ path: test.info().outputPath(`hands-${sidebar}.png`) })
   })
 }
+
+// Closing the recorder moves the rows under it up, so it must not close between the press and the release.
+test("a click while the shortcut is being recorded still does its work", async ({ page }) => {
+  await open(page)
+  await button(page, "Change").click()
+  await expect(root(page).locator("[data-part='recorder']")).toBeFocused()
+  const before = (await changes(page)).length
+  await root(page).getByRole("button", { name: "Remove Notes" }).click()
+  await expect(root(page).locator("[data-part='recorder']")).toHaveCount(0)
+  await expect.poll(async () => (await changes(page)).length).toBeGreaterThan(before)
+})

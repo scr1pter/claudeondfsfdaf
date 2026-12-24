@@ -4,6 +4,7 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { createMemo } from "solid-js"
 import { pickerRows, type PickerRow } from "@/components/settings-v2/zdr-model"
+import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { offInLocalProviders } from "@/features/local/local-model"
 import { DialogZdrAgreement } from "@/features/zdr/attest-dialog"
@@ -40,7 +41,8 @@ export function useOffInLocal(directory?: () => string | undefined) {
 
 /** The models zero data retention keeps out of the picker while it is on, each with why; none of them can be picked. */
 export function useNotZdr(directory?: () => string | undefined, options: { wait: boolean } = { wait: true }) {
-  const reader = useZdrStatus({ directory })
+  // Of the server this picker's chat runs on: agreeing would change another computer's setting otherwise.
+  const reader = useZdrStatus({ directory, sdk: useServerSDK() })
   const serverSync = useServerSync()
   const dialog = useDialog()
   return {

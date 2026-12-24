@@ -6,6 +6,7 @@ import { ToolRegistry, type ToolProps } from "@vectordevai/session-ui/message-pa
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ImagePreview } from "@vectordevai/ui/image-preview"
+import type { ToolPart } from "@vectordevai/sdk/v2/client"
 import { createMemo, Show, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useSDK } from "@/context/sdk"
@@ -29,6 +30,63 @@ export function registerArtifactRows() {
       },
     })
   }
+}
+
+/** The same button on a row of the Edited-files card, for a file the agent created there. */
+export function EditedFileArtifact(props: {
+  parts: readonly ToolPart[]
+  file: string
+  path: (file: string) => string
+}) {
+  const sdk = useSDK()
+  const ctx = useFrameContext()
+  const artifact = createMemo(() =>
+    SessionArtifacts.collect(
+      props.parts.flatMap((part) =>
+        part.state.status !== "completed"
+          ? []
+          : [
+              {
+                id: part.id,
+                messageID: part.messageID,
+                sessionID: part.sessionID,
+                tool: part.tool,
+                input: part.state.input,
+                metadata: part.state.metadata,
+                title: "",
+                at: 0,
+                image: false,
+              },
+            ],
+      ),
+      { root: sdk().directory },
+    ).find(
+      (item) => item.source.type === "file" && props.path(`${sdk().directory}/${item.source.path}`) === props.file,
+    ),
+  )
+  return (
+    <Show when={ctx.has("panels.open.artifacts") && artifact()}>
+      {(item) => (
+        <span data-vxs-part="chat-artifact" data-in-card>
+          <OpenButton onClick={() => openArtifact(ctx, item().id)} />
+        </span>
+      )}
+    </Show>
+  )
+}
+
+function OpenButton(props: { onClick: () => void }) {
+  const ctx = useFrameContext()
+  return (
+    <button
+      type="button"
+      aria-label={ctx.t("vxs.artifacts.fromChat")}
+      title={ctx.t("vxs.artifacts.fromChat")}
+      onClick={() => props.onClick()}
+    >
+      <VxsIcon name="artifact" size={14} />
+    </button>
+  )
 }
 
 function Row(props: ToolProps & { children: JSX.Element }) {
@@ -70,16 +128,7 @@ function Row(props: ToolProps & { children: JSX.Element }) {
     <div data-vxs-part="chat-artifact" ref={root}>
       {props.children}
       <Show when={props.status === "completed" && artifact()}>
-        {(item) => (
-          <button
-            type="button"
-            aria-label={ctx.t("vxs.artifacts.fromChat")}
-            title={ctx.t("vxs.artifacts.fromChat")}
-            onClick={() => open(item().id)}
-          >
-            <VxsIcon name="artifact" size={14} />
-          </button>
-        )}
+        {(item) => <OpenButton onClick={() => open(item().id)} />}
       </Show>
     </div>
   )

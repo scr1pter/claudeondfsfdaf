@@ -168,6 +168,7 @@ import {
 import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import { useServerSDK } from "@/context/server-sdk"
@@ -782,11 +783,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const suggest = createMemo(() => !hasUserPrompt())
 
-  // Vector Local as the engine holds it, for the pill, the Mode menu and the image check on send.
-  const localMode = useLocalStatus()
+  // Vector Local as this chat's engine holds it, for the pill, the Mode menu and the image check on send.
+  const serverSDK = useServerSDK()
+  const localMode = useLocalStatus({ sdk: serverSDK })
+  const cloudInLocal = useCloudInLocal()
   // Zero data retention as the engine holds it, for the chip, the banner and Send. A conversation that started under it
   // stays under it (its `vector.zdr` metadata) after it is turned off.
-  const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: useServerSDK() })
+  const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: serverSDK })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
@@ -1469,9 +1472,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     cloudAsked = true
     const target = prompt.capture()
     const here = () => !computerDisposed && prompt.capture() === target
-    const shut = await cloudShut(() => {
+    const again = () => {
       if (here()) void whenCloudOpen(open)
-    })
+    }
+    const shut = (await cloudShut(again)) || (await cloudInLocal(serverSDK(), again))
     cloudAsked = false
     if (!shut && here()) open()
   }
@@ -2166,16 +2170,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           ask: () =>
             new Promise<boolean>((resolve) =>
               dialog.show(
-                () => (
-                  <DialogFreeModelTraining
-                    model={model}
-                    onAccept={() => {
-                      resolve(true)
-                      dialog.close()
-                    }}
-                    onCancel={() => dialog.close()}
-                  />
-                ),
+                () => {
+                  // Also when another dialog takes its place, which closes nothing: the send must not wait for ever.
+                  onCleanup(() => resolve(false))
+                  return (
+                    <DialogFreeModelTraining
+                      model={model}
+                      onAccept={() => {
+                        resolve(true)
+                        dialog.close()
+                      }}
+                      onCancel={() => dialog.close()}
+                    />
+                  )
+                },
                 () => resolve(false),
               ),
             ),
@@ -2808,7 +2816,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
             send={{
               kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
-              disabled: sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              disabled:
+                (sending() && !send.stopping()) || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
               busy: sending(),
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
@@ -3238,7 +3247,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     data-action="prompt-submit"
                     type="submit"
                     disabled={
-                      sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())
+                      (sending() && !send.stopping()) ||
+                      (!working() && send.blank()) ||
+                      (!send.stopping() && !!zdrHeld())
                     }
                     aria-busy={sending() || undefined}
                     tabIndex={store.mode === "normal" ? undefined : -1}
@@ -3453,7 +3464,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       data-action="prompt-submit"
                       type="submit"
                       disabled={
-                        sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())
+                        (sending() && !send.stopping()) ||
+                        (!working() && send.blank()) ||
+                        (!send.stopping() && !!zdrHeld())
                       }
                       aria-busy={sending() || undefined}
                       tabIndex={store.mode === "normal" ? undefined : -1}
@@ -3647,9 +3660,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         )}
       </Show>
-      <Show when={unsized()}>
-        {(model) => <ContextSizeNote model={model().name} onSet={() => askSize(model())} />}
-      </Show>
+      <Show when={unsized()}>{(model) => <ContextSizeNote model={model().name} onSet={() => askSize(model())} />}</Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (
           <div data-component="free-model-training-notice" class="px-3 pt-2 text-12-regular" role="note">

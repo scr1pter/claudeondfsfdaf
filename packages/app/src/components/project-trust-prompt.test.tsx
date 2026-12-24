@@ -68,6 +68,7 @@ beforeAll(async () => {
   }))
   mock.module("@vectordevai/ui/context/dialog", () => ({
     useDialog: () => ({ active: false, show: (...args: unknown[]) => asked.push(args), close: () => {} }),
+    useLayersAbove: none,
   }))
   mock.module("@vectordevai/ui/v2/button-v2", () => ({ ButtonV2: none }))
   mock.module("@vectordevai/ui/v2/dialog-v2", () => ({

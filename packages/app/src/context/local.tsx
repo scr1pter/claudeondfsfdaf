@@ -81,7 +81,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const providers = useProviders(() => sdk().directory)
     const models = useModels()
     const language = useLanguage()
-    const zdr = useZdrStatus({ directory: () => sdk().directory })
+    const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: serverSDK })
 
     const id = createMemo(() => params.id || undefined)
     // Deep research is a mode of the composer, not an agent to pick: the research lead is left out by name.

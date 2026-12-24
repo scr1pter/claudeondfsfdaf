@@ -12,6 +12,8 @@
 @import "./composer/docks.css";
 @import "./composer/docks-session.css";
 @import "./composer/spend-stop.css";
+@import "./screens/vectorscope/vectorscope.css";
+@import "./screens/vectorscope/review/review.css";
 @import "./screens/session-dialogs/session-dialogs.css";
 @import "./screens/workflows/dialogs/dialogs.css";
 @import "./screens/connections/connections.css";
@@ -29,6 +31,7 @@
 @import "./screens/automations/automations.css";
 @import "./screens/session-tools/editor.css";
 @import "./screens/session-tools/terminal.css";
+@import "./screens/session-tools/not-found.css";
 @import "./screens/walkthrough/walkthrough.css";
 @import "./composer/model-picker/model-picker.css";
 @import "./composer/model-picker/models-more.css";
