@@ -1,32 +1,50 @@
 import { describe, expect, test } from "bun:test"
-import { keepLineEnds, lineEnd, lineFeeds, offsetOf } from "./line-ends"
+import { changeEnds, keepLineEnds, lineEnds, lineFeeds, offsetOf, withLineEnds } from "./line-ends"
+
+const mixed = "a\nb\r\nc\r\nd\ne\n"
 
 describe("line ends", () => {
-  test("the end most lines have, and none for one line", () => {
-    expect(lineEnd("a")).toBeUndefined()
-    expect(lineEnd("a\nb")).toBe("\n")
-    expect(lineEnd("a\r\nb\r\nc\n")).toBe("\r\n")
-    expect(lineEnd("a\r\nb\n")).toBe("\n")
+  test("the kind a new line gets: what most lines have, or what the file had, and never the computer's", () => {
+    expect(lineEnds("a")).toEqual({ each: undefined, most: "\n" })
+    expect(lineEnds("", "\r\n")).toEqual({ each: undefined, most: "\r\n" })
+    expect(lineEnds("a\nb", "\r\n")).toEqual({ each: undefined, most: "\n" })
+    expect(lineEnds("a\r\nb\r\n")).toEqual({ each: undefined, most: "\r\n" })
+    expect(lineEnds("a\rb\r")).toEqual({ each: undefined, most: "\r" })
+    expect(lineEnds("a\r\nb\r\nc\n")).toEqual({ each: ["\r\n", "\r\n", "\n"], most: "\r\n" })
   })
 
   test("nothing changed gives back the same text, whatever its ends", () => {
-    for (const text of ["", "a", "a\nb\n", "a\r\nb\r\n", "a\nb\r\nc\rd", "\r\n\n\r\n", "\r\r\n"])
-      expect(keepLineEnds(text, lineFeeds(text), lineEnd(text) ?? "\n")).toBe(text)
+    for (const text of ["", "a", "a\nb\n", "a\r\nb\r\n", "a\nb\r\nc\rd", "\r\n\n\r\n", "\r\r\n", "\r\r", mixed]) {
+      expect(withLineEnds(lineFeeds(text), lineEnds(text))).toBe(text)
+      expect(keepLineEnds(text, lineFeeds(text))).toBe(text)
+    }
   })
 
-  test("a changed, new or removed line leaves the others' ends", () => {
-    const mixed = "a\nb\r\nc\nd\r\n"
-    expect(keepLineEnds(mixed, "a\nbb\nc\nd\n", "\n")).toBe("a\nbb\r\nc\nd\r\n")
-    expect(keepLineEnds(mixed, "a\nb\nnew\nc\nd\n", "\r\n")).toBe("a\nb\r\nnew\r\nc\nd\r\n")
-    expect(keepLineEnds(mixed, "a\nc\nd\n", "\n")).toBe("a\nc\nd\r\n")
-    expect(keepLineEnds(mixed, "a\nb\nc\nd", "\n")).toBe("a\nb\r\nc\nd")
-    expect(keepLineEnds(mixed, "a\nb\nc\nd\ne\n", "\n")).toBe("a\nb\r\nc\nd\r\ne\n")
-    expect(keepLineEnds("x\nx\r\nx", "x\nx\nx\nx", "\n")).toBe("x\nx\r\nx\nx")
+  test("a line put in or taken out leaves the others' ends, also at two places at once", () => {
+    const ends = lineEnds(mixed)
+    expect(withLineEnds("a\nd\ne\n", changeEnds(ends, [{ at: 1, removed: 2, added: 0 }]))).toBe("a\nd\ne\n")
+    expect(
+      withLineEnds(
+        "x\na\nb\nc\nd\ny\ne\n",
+        changeEnds(ends, [
+          { at: 4, removed: 0, added: 1 },
+          { at: 0, removed: 0, added: 1 },
+        ]),
+      ),
+    ).toBe("x\na\nb\r\nc\r\nd\ny\ne\n")
+    // Backspace takes the end of the line above, Enter gives the new one to the first half.
+    expect(withLineEnds("ab\nc\nd\ne\n", changeEnds(ends, [{ at: 0, removed: 1, added: 0 }]))).toBe("ab\r\nc\r\nd\ne\n")
+    expect(withLineEnds("a\nb\n\nc\nd\ne\n", changeEnds(ends, [{ at: 1, removed: 0, added: 1 }]))).toBe(
+      "a\nb\n\r\nc\r\nd\ne\n",
+    )
   })
 
-  test("a text that was emptied gets the file's end back", () => {
-    expect(keepLineEnds("", "a\nb", "\r\n")).toBe("a\r\nb")
-    expect(keepLineEnds("", "a\nb", "\n")).toBe("a\nb")
+  test("a rewritten file keeps the ends of the lines that are still there", () => {
+    expect(keepLineEnds(mixed, "new\na\nb\nc\nd\nnew\ne\n")).toBe("new\na\nb\r\nc\r\nd\nnew\ne\n")
+    expect(keepLineEnds(mixed, "a\nB changed\nc\nd\ne\n")).toBe("a\nB changed\r\nc\r\nd\ne\n")
+    expect(keepLineEnds(mixed, "a\nc\nd\ne\n")).toBe("a\nc\r\nd\ne\n")
+    expect(keepLineEnds("a\nb\r\nc", "a\nb\nc\nd")).toBe("a\nb\r\nc\nd")
+    expect(keepLineEnds("a\r\nb\r\n", "a\nx\nb\n")).toBe("a\r\nx\r\nb\r\n")
   })
 
   test("a place counts the file's own ends", () => {

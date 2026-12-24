@@ -1,7 +1,7 @@
 import { createEffect, onCleanup, onMount, untrack } from "solid-js"
 import * as monaco from "monaco-editor"
 import { TYPING_ARM_MS, typingPlan, typingSteps } from "./agent-edit-intent"
-import { keepLineEnds, lineEnd, lineFeeds, offsetOf } from "./line-ends"
+import { changeEnds, lineEnds, lineFeeds, offsetOf, withLineEnds, type LineChange, type LineEnds } from "./line-ends"
 import { textMoves, type LineEdit } from "./text-moves"
 import { activeAttributions, ATTRIBUTION_TTL_MS, type AgentAttribution, type LineRange } from "./editor-attribution"
 import { useSettings } from "@/context/settings"
@@ -154,13 +154,77 @@ async function loadLocation(service: MonacoLanguageService, location: MonacoLang
   }
 }
 
-/** Each model's text as the file has it, with its own line ends, and the end a new line gets. */
-const written = new WeakMap<monaco.editor.ITextModel, { text: string; end: string }>()
+type Written = {
+  ends: LineEnds
+  /** The ends at each version of the text, so undo gives the lines it brings back the ends they had. */
+  past: Map<number, LineEnds>
+  /** How many ends `past` holds. */
+  size: number
+  /** The last version the ends were brought up to. */
+  version: number
+}
+/** `past` of a file with mixed line ends starts again after this many. */
+const PAST_ENDS = 4_000_000
+
+/** The line ends each model's file has: Monaco knows one kind for the whole of it. */
+const written = new WeakMap<monaco.editor.ITextModel, Written>()
 const plain = (model: monaco.editor.ITextModel) => model.getValue(monaco.editor.EndOfLinePreference.LF)
 
-/** The model stands for this text from outside. A file without a line end keeps the one it had, or gets "\n". */
+function keepEnds(model: monaco.editor.ITextModel, state: Written, ends: LineEnds) {
+  if (ends.each && ends.each !== state.ends.each) state.size += ends.each.length
+  if (state.size > PAST_ENDS) {
+    state.past.clear()
+    state.size = ends.each?.length ?? 0
+  }
+  state.ends = ends
+  state.past.set(model.getAlternativeVersionId(), ends)
+}
+
+/** The model stands for this text from outside, and has it already. */
 function given(model: monaco.editor.ITextModel, text: string) {
-  written.set(model, { text, end: lineEnd(text) ?? written.get(model)?.end ?? "\n" })
+  const state = written.get(model)
+  if (!state) return track(model, text)
+  if (fileText(model) === text) return
+  keepEnds(model, state, lineEnds(text, state.ends.most))
+}
+
+function track(model: monaco.editor.ITextModel, text: string) {
+  const state: Written = { ends: lineEnds(text), past: new Map(), size: 0, version: model.getVersionId() }
+  written.set(model, state)
+  keepEnds(model, state, state.ends)
+  model.onDidChangeContent((event) => follow(model, event))
+}
+
+/** Brings the ends up to a change. The editor can hear of one before the model's own listener, so both come here. */
+function follow(model: monaco.editor.ITextModel, event: monaco.editor.IModelContentChangedEvent) {
+  const state = written.get(model)
+  if (!state || state.version >= event.versionId) return
+  state.version = event.versionId
+  if (event.isFlush) return state.past.clear()
+  const before = event.isUndoing || event.isRedoing ? state.past.get(model.getAlternativeVersionId()) : undefined
+  keepEnds(model, state, before ?? changeEnds(state.ends, lineChanges(model, event.changes)))
+}
+
+/** The lines a change of the model took out and put in. */
+function lineChanges(model: monaco.editor.ITextModel, changes: monaco.editor.IModelContentChange[]) {
+  return changes
+    .toSorted((a, b) => a.rangeOffset - b.rangeOffset)
+    .reduce<{ list: LineChange[]; moved: number }>(
+      (all, change) => {
+        const lines = change.text.split(/\r\n|\r|\n/)
+        const line = change.range.startLineNumber
+        const removed = change.range.endLineNumber - line
+        const added = lines.length - 1
+        // Put in at the end of a line, the new lines come after that line's end, not before it.
+        const after =
+          added > 0 && removed === 0 && model.getLineLength(line + all.moved + added) === lines.at(-1)!.length
+        return {
+          list: [...all.list, { at: after ? line : line - 1, removed, added }],
+          moved: all.moved + added - removed,
+        }
+      },
+      { list: [], moved: 0 },
+    ).list
 }
 
 function openModel(uri: monaco.Uri, text: string) {
@@ -169,12 +233,9 @@ function openModel(uri: monaco.Uri, text: string) {
   return model
 }
 
-/** What to save: the model's text, with the line ends of the file on every line the user did not touch. */
+/** What to save: the model's text, with the file's own line end on every line. */
 function fileText(model: monaco.editor.ITextModel) {
-  const last = written.get(model) ?? { text: "", end: "\n" }
-  const text = keepLineEnds(last.text, plain(model), last.end)
-  written.set(model, { text, end: last.end })
-  return text
+  return withLineEnds(plain(model), written.get(model)?.ends ?? { each: undefined, most: "\n" })
 }
 
 /** Whole lines replaced, put in or taken out, as the edit Monaco takes. */
@@ -840,8 +901,10 @@ export function MonacoCodeEditor(props: {
     editor.onDidCompositionEnd(() => editor?.getDomNode()?.toggleAttribute("data-composing", false))
     // The user took the editor: land the rest of a replay at once.
     editor.onDidFocusEditorText(() => animation?.finish())
-    editor.onDidChangeModelContent(() => {
-      const uri = editor?.getModel()?.uri.toString()
+    editor.onDidChangeModelContent((event) => {
+      const changed = editor?.getModel()
+      if (changed) follow(changed, event)
+      const uri = changed?.uri.toString()
       if (uri) completionRequests.get(uri)?.abort()
       if (applyingExternal) return
       props.onChange(fileText(editor!.getModel()!))
@@ -887,11 +950,14 @@ export function MonacoCodeEditor(props: {
   const applyExternal = (model: monaco.editor.ITextModel, value: string) => {
     if (!editor) return
     if (follows() && value === shownFrom && plain(model) === shownText) return
-    // Only the line ends can differ, and the next save must have the new ones.
-    given(model, value)
     shownFrom = value
     shownText = lineFeeds(value)
-    if (plain(model) === shownText) return
+    // Only the line ends can differ, and the next save must have the new ones.
+    if (plain(model) === shownText) {
+      // The words were there, as when git writes other ends: undo must not bring the old ones back.
+      if (fileText(model) !== value) written.get(model)?.past.clear()
+      return given(model, value)
+    }
     const moves = textMoves(plain(model), shownText)
     const selections = editor.getSelections()
     const moved = selections?.map((selection) => {
@@ -916,6 +982,7 @@ export function MonacoCodeEditor(props: {
     )
     model.pushStackElement()
     applyingExternal = false
+    given(model, value)
     // Monaco keeps a caret's offset in a rewritten block, which can be another line.
     if (moved) editor.setSelections(moved)
     lookPainted = undefined
