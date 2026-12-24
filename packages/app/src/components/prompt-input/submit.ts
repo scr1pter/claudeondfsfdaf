@@ -2024,6 +2024,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         clearInput()
         const typed = args.join(" ")
         const spans = within(pasted, text.length - typed.length, typed.length)
+        // The engine runs a command on the model it or its agent names, but never moves a free choice off its model.
+        const agentModel = local.agent.list().find((item) => item.name === customCommand.agent)?.model
+        const named = isFreeModelSelection(routed.model)
+          ? undefined
+          : (customCommand.model ?? (agentModel && `${agentModel.providerID}/${agentModel.modelID}`))
+        const reader = named ? allModels.find((item) => `${item.provider.id}/${item.id}` === named) : routed.model
+        const seen = !!reader && routeModelForImages({ current: reader, available: [] }).model !== undefined
         client.session
           .command({
             sessionID: session.id,
@@ -2038,7 +2045,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             ...(judge ? { judge } : {}),
             ...(secondOpinion ? { secondOpinion } : {}),
             ...(codeReview ? { codeReview } : {}),
-            parts: (shots ? withShots(images) : images).map((attachment) => ({
+            parts: (seen ? withShots(images) : images).map((attachment) => ({
               id: Identifier.ascending("part"),
               type: "file" as const,
               mime: attachment.mime,
