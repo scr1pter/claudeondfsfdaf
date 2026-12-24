@@ -52,12 +52,19 @@ export function unsandboxedPermissionScope(request: Pick<PermissionRequest, "per
 
 /**
  * What a command ask shows: the whole line as it would run, and the folder where it is not the conversation's own. The
- * ask's patterns are only the parts the permission rules match, so they leave out what comes around them.
+ * ask's patterns are only the parts the permission rules match, so they leave out what comes around them. The engine's
+ * reason comes with a command that asks because the conversation used the computer.
  */
 export function commandPermissionScope(request: Pick<PermissionRequest, "permission" | "metadata">) {
   if (request.permission !== "bash") return
   const command = typeof request.metadata.command === "string" ? request.metadata.command.trim() : ""
   if (!command) return
   const workdir = typeof request.metadata.workdir === "string" ? request.metadata.workdir : undefined
-  return { command, workdir }
+  const reason = typeof request.metadata.reason === "string" ? request.metadata.reason.trim() || undefined : undefined
+  return { command, workdir, reason }
+}
+
+/** An ask's patterns as a person reads them: a command once, without the marker that makes the engine ask afresh. */
+export function shownPatterns(request: Pick<PermissionRequest, "permission" | "patterns">) {
+  return [...new Set(request.patterns.map((item) => PermissionPolicy.commandPattern(request.permission, item)))]
 }

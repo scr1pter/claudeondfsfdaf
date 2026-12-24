@@ -4,7 +4,8 @@ import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import type { BrowserController } from "./controller"
-import { cardKeys, onCopyAsks, runCard, setRunCard } from "./control-store"
+import { provideChat } from "../../composer/ask-on-screen"
+import { askCopies, cardKeys, onCopyAsks, runCard, setRunCard } from "./control-store"
 import { browserWindowApi } from "./desktop-window"
 import { NeedsGlyph, OrbitGlyph, PausedGlyph } from "./glyphs"
 import { RunCardParts } from "./run-card"
@@ -101,6 +102,12 @@ export function BrowserRunView(props: { browser: BrowserController }) {
       if (at?.width) void place?.({ route: location.pathname, bounds: at, focus: true }).catch(() => undefined)
     }
     cardKeys.take = take
+    // Review in the sidebar. The question is in the card's copy of the app, which needs the keyboard to be answered.
+    provideChat(() => {
+      setRunCard(key, { minimized: false, tab: "chat" })
+      take()
+      askCopies(key, { do: "review" })
+    })
     onCleanup(() => {
       if (cardKeys.take === take) cardKeys.take = undefined
     })

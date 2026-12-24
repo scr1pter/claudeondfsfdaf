@@ -36,6 +36,7 @@ export const connections = {
     "MCP servers are scoped to a repository so their tools cannot access unrelated files.",
   "vxs.connections.openRepository.plugins":
     "Plugins install as repository-scoped MCP servers so their tools cannot access unrelated files.",
+  "vxs.connections.openRepository.workflow": "A workflow runs in a session. Open one, then press Run again.",
   "vxs.connections.failed": "That did not work",
 
   "vxs.connections.head.tool": "Tool",

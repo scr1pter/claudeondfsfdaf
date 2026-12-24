@@ -1265,7 +1265,8 @@ test("Escape does not close the screen over a review cap that is being typed", a
 test("Run without a session open says what is missing and starts nothing later", async ({ page }) => {
   await open(page, { path: "/place/connections", idle: true })
   await tool(page, "workflow:release-checklist").getByRole("button", { name: /^Run/ }).click()
-  await expect(page.getByText("Main agent unavailable")).toBeVisible()
+  await expect(page.getByText("Open a repository first")).toBeVisible()
+  await expect(page.getByText("A workflow runs in a session. Open one, then press Run again.")).toBeVisible()
   await page.evaluate((event) => {
     const counts = Object.assign(window as unknown as { looks: number; opened: number }, { looks: 0, opened: 0 })
     window.addEventListener(event, () => counts.opened++)

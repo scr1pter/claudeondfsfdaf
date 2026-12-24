@@ -5,7 +5,7 @@
 // Escape presses the place's own Close button when nothing in the place took the key first (escape.ts).
 import { VxsRouteHeader, VxsRouteHeaderFrame } from "@vectordevai/ui/signature/recipes/route-header"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { Navigate, useParams } from "@solidjs/router"
+import { Navigate, useNavigate, useParams } from "@solidjs/router"
 import { onCleanup, onMount, Show, type ComponentProps } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useLanguage } from "@/context/language"
@@ -16,9 +16,11 @@ import { useShellSidebar } from "../frame/stores"
 import { LivePill } from "../header/live-popover"
 import { places } from "../registry/load.glob"
 import { onLeftoverEscape } from "./escape"
+import { PartBoundary } from "./part-boundary"
 
 export function PlaceOutlet() {
   const params = useParams<{ id: string; rest?: string }>()
+  const navigate = useNavigate()
   const settings = useSettings()
   const signature = useSignature()
   const language = useLanguage()
@@ -46,7 +48,13 @@ export function PlaceOutlet() {
                 />
               </Show>
               <div data-vxs-part="place-body">
-                <Dynamic component={def().component} id={def().id} rest={params.rest ?? ""} />
+                <PartBoundary
+                  kind="page"
+                  name={`${def().id}/${params.rest ?? ""}`}
+                  onLeave={def().cover ? () => navigate("/") : undefined}
+                >
+                  <Dynamic component={def().component} id={def().id} rest={params.rest ?? ""} />
+                </PartBoundary>
               </div>
             </div>
           </VxsRouteHeaderFrame.Provider>

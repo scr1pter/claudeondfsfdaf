@@ -41,7 +41,8 @@ test("actual qualified per-plan catalog reads can prove model capacity without s
 
 test("two-lab reviews do not require the optional third-lab panel models", async () => {
   const fake = codiumFakes()
-  const pairOnly = models.filter((model) => model.lab === "deepseek" || model.lab === "openai")
+  // Every plan's panel judge is Anthropic's; its triage and confirm models are not.
+  const pairOnly = models.filter((model) => model.lab !== "anthropic")
   expect(await reviewPairsServed(fake.fetcher, { models: pairOnly, qualify: accepted })).toBe(true)
   expect(await reviewPanelServed(fake.fetcher, { models: pairOnly, qualify: accepted })).toBe(false)
   const sameLab = models.map((model) => (model.id === floor ? { ...model, lab: "deepseek" as const } : model))

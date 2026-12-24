@@ -218,23 +218,27 @@ export function VxsToastRegion(props: {
   const pick = () => {
     const now = waiting.find((item) => item.id === untrack(front))
     const late = (item: Waiting) => !known.has(item.id)
-    const doing = now && !now.stays && waiting.find((item) => item.doing && late(item))
-    const read = !!now && !now.stays && !now.button && performance.now() - since >= READ
+    const doing = now && waiting.find((item) => item.doing && late(item))
+    const read = !!now && !now.stays && !now.button && document.hasFocus() && performance.now() - since >= READ
     const yields =
       now?.brief || read
         ? waiting.some(late)
         : now?.stays
-          ? waiting.some((item) => !item.stays && (!now.doing || late(item)))
+          ? waiting.some((item) => (now.doing ? late(item) : !item.stays || (item.doing && late(item))))
           : !!doing
     const keep = now && (held() || !yields)
     const next = keep
       ? now
-      : doing || (waiting.find((item) => !item.stays && item !== now) ?? waiting.find((item) => item.stays))
+      : doing ||
+        (waiting.find((item) => !item.stays && item !== now) ??
+          (now?.doing ? waiting.find(late) : undefined) ??
+          // The newest of those that stay, or a question would hide what is being done now.
+          waiting.findLast((item) => item.stays))
     // What has been read, or only said that something is done, is not shown again.
     if (now && (now.brief || read) && next && next !== now) toaster.dismiss(now.id)
     clearTimeout(later)
     // While it is held, the pointer or the keyboard that leaves it looks again.
-    if (next && !next.stays && !next.button && !read)
+    if (next && !next.stays && !next.button && !read && document.hasFocus())
       later = setTimeout(pick, READ - (next === now ? performance.now() - since : 0))
     if (next !== now) {
       known = new Set(waiting.map((item) => item.id))
@@ -245,14 +249,32 @@ export function VxsToastRegion(props: {
     setFront(next?.id)
     props.onShown?.(!!next)
   }
+  // Away from the window nothing is read: the time starts again when the person is back.
+  const onBack = () => {
+    since = performance.now()
+    pick()
+  }
+  window.addEventListener("focus", onBack)
+  onCleanup(() => window.removeEventListener("focus", onBack))
   // A toast that is taken away under the pointer or the focus sends no leaving event, and its region would hold the
   // time of every later toast. The keyboard goes back to where it was.
   const settle = () =>
     requestAnimationFrame(() => {
       if (!list) return
-      const back = from?.isConnected ? from : closed ? props.rest?.() : undefined
+      // What had the keyboard can be gone, or switched off since (Stop, once everything is stopped).
+      const places = [from, closed ? props.rest : undefined]
       closed = false
-      if (document.activeElement === document.body) back?.focus({ preventScroll: true })
+      // A button of the toast may have a place of its own for the keyboard, which it gives two frames after the press.
+      if (document.activeElement === document.body)
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            for (const place of places) {
+              if (document.activeElement !== document.body) return
+              const target = typeof place === "function" ? place() : place
+              target?.focus({ preventScroll: true })
+            }
+          }),
+        )
       if (document.activeElement === document.body || !list.contains(document.activeElement)) from = undefined
       // Away from the window the time stands still, until the person is back.
       if (held() || !document.hasFocus()) return
@@ -301,7 +323,14 @@ export function VxsToastRegion(props: {
               })
             }}
             onClick={(event: MouseEvent) => {
-              if (event.target instanceof Element && event.target.closest('[data-vxs="toast-close"]')) closed = true
+              if (event.target instanceof Element && event.target.closest('[data-vxs="toast"] button')) closed = true
+            }}
+            // Heard after the toast itself, which Escape has closed: the key does not close the page under it too.
+            onKeyDown={(event: KeyboardEvent) => {
+              if (event.key !== "Escape" || !(event.target instanceof Element)) return
+              if (!event.target.closest('[data-vxs="toast"]')) return
+              closed = true
+              event.preventDefault()
             }}
             onPointerLeave={() => {
               if (!settling) queueMicrotask(pick)

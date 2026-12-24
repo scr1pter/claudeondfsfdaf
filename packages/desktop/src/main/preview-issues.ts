@@ -1,6 +1,6 @@
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PreviewReport } from "@vectordevai/core/preview-report"
-import { redactText } from "./security-redaction"
+import { redactPicked } from "./security-redaction"
 
 // The errors a tab's page has shown since it loaded, for Preview's toolbar: what it logged as an error, what it threw,
 // and its requests that failed or got no answer. It is the user's list, apart from the logs the agent's own reports
@@ -84,7 +84,8 @@ export function address(raw: string) {
 /** A page's text with secrets masked, then cut: cut first, a token across the cut would keep its start, unmasked. */
 export function clean(value: string, most: number) {
   // Of a text of any length, enough to mask the part that is kept.
-  return redactText(value.slice(0, most * 4).replace(ADDRESS, bare)).slice(0, most)
+  const read = Math.max(8_000, most * 4)
+  return redactPicked(value.slice(0, read).replace(ADDRESS, bare), most, value.length > read)
 }
 
 // An address in a text, up to where the text goes on. A signed link's parameters have names of every kind, so masking

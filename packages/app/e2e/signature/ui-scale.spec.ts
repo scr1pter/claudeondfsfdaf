@@ -132,3 +132,33 @@ for (const scale of [1, 1.35])
     near(inside, 100)
     near(against, 100)
   })
+
+for (const scale of [0.85, 1.25, 1.5]) {
+  test(`at ${scale * 100} % Settings fills the window, its navigation in the scale's own size`, async ({ page }) => {
+    await open(page, scale)
+    await page.goto("/place/settings/general")
+    const root = page.locator('[data-vxs-settings="root"]')
+    const nav = root.locator('[data-vxs-settings="nav"]')
+    await expect(nav).toBeVisible()
+    // The window as wide as the page sees it (search-index.tsx): the whole navigation, a narrower one, and the rail.
+    for (const [seen, wide] of [
+      [1100, 383],
+      [800, 240],
+      [700, 52],
+    ] as const) {
+      const width = Math.round(seen * scale)
+      await page.setViewportSize({ width, height: 900 })
+      await expect.poll(async () => Math.abs((await box(nav)).width - wide * scale)).toBeLessThanOrEqual(2)
+      const all = await box(root)
+      near(all.x, 0)
+      near(all.right, width, 2)
+      // A development server draws a strip of numbers, 21 px of the page's, under everything.
+      expect(all.bottom).toBeGreaterThanOrEqual(900 - 21 * scale - 2)
+      expect(all.bottom).toBeLessThanOrEqual(901)
+      near((await box(nav)).bottom, all.bottom)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+      ).toBe(true)
+    }
+  })
+}

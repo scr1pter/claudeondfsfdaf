@@ -22,6 +22,7 @@ import {
 import { useCommand } from "@/context/command"
 import { composerActions } from "../../commands/composer-actions"
 import type { IconName } from "../../commands/slash-catalogue"
+import { showAsk } from "../../composer/ask-on-screen"
 import type { PaletteArtifact } from "../../data/artifacts"
 import { useFrameContext } from "../../frame/frame-context"
 import { refreshSettingsFacts } from "../../settings/facts"
@@ -150,7 +151,7 @@ export function Palette(props: { scope?: Scope; close(): void }) {
       return row.option?.onSelect?.("palette")
     }
     if (row.kind === "file") return sessionFiles()?.open(row.path)
-    if (row.kind === "session") return ctx.navigate(row.href!)
+    if (row.kind === "session") return row.state === "needs" && showAsk(row.href) ? undefined : ctx.navigate(row.href!)
     if (row.kind === "artifact") return row.artifact.open()
     ctx.bridge.open.settings(row.rest)
   }

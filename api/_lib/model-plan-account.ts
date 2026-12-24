@@ -2017,6 +2017,7 @@ async function readyKey(id: string, key: AccountKey, end: number, fetcher: typeo
     pool: key.hash,
     baseMicro: pool.creditsMicro + pool.carryMicro - usage,
     totalMicro: pool.creditsMicro + pool.carryMicro,
+    soldMicro: usdToMicro(key.credits) + carryPotential(key.carry),
     subscription: key.subscription,
     start: key.start,
     end,

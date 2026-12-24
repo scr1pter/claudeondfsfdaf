@@ -22,7 +22,11 @@ type Shared = {
   held?: boolean
 }
 /** Each window's own: a browser in its own window is not the main window's full view. */
-type Control = Shared & { view?: BrowserViewMode }
+type Control = Shared & {
+  view?: BrowserViewMode
+  /** How the page stood beside the chat, which leaving the full view brings back. */
+  side?: Exclude<BrowserViewMode, "run">
+}
 
 /** What one copy asks of the others: the card is dragged in its own page, and the window it floats in moves it. */
 export type BrowserAct =
@@ -37,7 +41,7 @@ export type BrowserAct =
   /** Asked again until it is answered with `linked`. After `until` the asker has opened it elsewhere. */
   | { do: "link"; id: string; url: string; until: number }
   | { do: "linked"; id: string }
-  /** A file for the message, and the keyboard to it, asked again until `handed` (to-chat.ts). */
+  /** A file for the message, and the keyboard to it, asked again until `handed` (hand-over.ts). */
   | { do: "attach"; id: string; until: number; to: "card" | "window"; part: ImageAttachmentPart }
   | { do: "write"; id: string; until: number; to: "card" | "window" }
   | { do: "handed"; id: string }
@@ -130,7 +134,8 @@ const share = (key: string, change: Shared) => {
 export const setTakenOver = (key: string, messageID: string | undefined) => share(key, { takenOver: messageID })
 export const setHeld = (key: string, held: boolean) => share(key, { held })
 export const setBrowserView = (key: string, view: BrowserViewMode) =>
-  setSessions(key, (current) => ({ ...current, view }))
+  setSessions(key, (current) => ({ ...current, view, ...(view === "run" ? {} : { side: view }) }))
+export const sideView = (key: string) => browserControl(key).side ?? "beside"
 /** The full view is up: the page has the stage and the chat floats over it. */
 export const browserRuns = (key: string) => browserControl(key).view === "run"
 
