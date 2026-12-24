@@ -580,6 +580,8 @@ test.describe("a question that comes by itself", () => {
   test("waits until the bug report is closed, whose text goes on and stays", async ({ page }) => {
     const answer = await late(page)
     await fromHelp(page, "Send feedback")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await expect(feedback(page).getByRole("textbox")).toBeFocused()
     await page.keyboard.type("The panel ")
     await answer()
     await alone(page, feedback(page))
