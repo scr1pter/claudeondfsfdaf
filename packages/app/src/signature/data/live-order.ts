@@ -12,8 +12,8 @@ export type LiveSource = {
   created: number
   /** Last activity (ms). The row's time counts from it. */
   updated: number
-  /** Where a click goes. */
-  href?: string
+  /** Where a click goes. Every row is a button, so every item has one. */
+  href: string
   /** The session it stands for, when the sidebar tree has it: its row and helpers are then drawn in Live, not there. */
   session?: string
 }
