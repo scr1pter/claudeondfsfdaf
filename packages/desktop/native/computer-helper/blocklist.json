@@ -685,7 +685,8 @@
       ],
       "windows": {
         "binary": [
-          "KeePassXC.exe"
+          "KeePassXC.exe",
+          "KeePassXC"
         ]
       }
     },

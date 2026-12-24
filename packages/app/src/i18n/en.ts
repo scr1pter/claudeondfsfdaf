@@ -1752,6 +1752,7 @@ export const dict = {
   "computer.ask.reason.runCode": "This runs code in {{repo}}.",
   "computer.ask.reason.runCodeApp": "This runs code in {{app}}.",
   "computer.ask.reason.disruptive": "This quits an app or logs you out.",
+  "computer.ask.reason.unclear": "Vector can't tell what this does. It may send or submit something.",
   "computer.ask.reason.provider": "{{provider}} flagged this step: {{message}}",
   "computer.ask.reason.sensitiveDomain": "Watch this step closely.",
   "computer.ask.reason.flaggedScreen":
@@ -1894,6 +1895,7 @@ export const dict = {
   "computer.blocked.user": "{{app}} is blocked in Settings › {{name}}.",
   "computer.blocked.company": "Your company doesn't allow {{name}} to use {{app}}.",
   "computer.blocked.denied": "The user said no to {{app}} for this conversation.",
+  "computer.blocked.unknown": "Vector can't tell which app this is, so {{name}} can't use it.",
 
   "computer.action.notNow": "Not now",
   "computer.action.setUp": "Set up",

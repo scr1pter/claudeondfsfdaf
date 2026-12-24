@@ -5,7 +5,7 @@
 // signature/screens/cloud-computer/cloud.css.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { showToastV2 } from "@vectordevai/ui/v2/toast-v2"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -84,7 +84,7 @@ export function useHostedToasts(actions: HostedActions, refusals: boolean) {
     on(actions.news, (notice) => {
       if (!notice || (notice.error && !refusals)) return
       if (!notice.error && (notice.about === "takeover" || notice.about === "release")) return
-      showToastV2({
+      showVxsToast({
         title: typeset(notice.text),
         ...(notice.detail ? { description: notice.detail } : {}),
         icon: <CloudGlyph />,
@@ -202,8 +202,10 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               size={24}
               kind={armed() ? "danger" : "ghost"}
               title={language.t(armed() ? "vxs.cloud.stopNow.tip" : "vxs.cloud.stop.tip")}
-              onClick={() => {
+              onClick={(event: MouseEvent) => {
                 if (!armed()) return actions.setConfirming(run.session.id)
+                // The second click of a double click is no answer: nobody has read the question yet.
+                if (event.detail > 1) return
                 void actions.stop(run.session).then(() => keepKeyboard(messageBox()))
               }}
               onKeyDown={onePress}
@@ -294,8 +296,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                               kind={starting() ? "primary" : "ghost"}
                               disabled={busy()}
                               onKeyDown={onePress}
-                              onClick={() => {
+                              onClick={(event: MouseEvent) => {
                                 if (!starting()) return actions.setConfirming(`start-${item.computer}`)
+                                if (event.detail > 1) return
                                 void actions.startDownload(item.computer).then(() => keepKeyboard(messageBox()))
                               }}
                             >
@@ -310,8 +313,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                     size={24}
                     kind="ghost"
                     onKeyDown={onePress}
-                    onClick={() => {
+                    onClick={(event: MouseEvent) => {
                       if (confirming()) return actions.setConfirming(undefined)
+                      if (event.detail > 1) return
                       hideKeptOffer(view().until)
                       keepKeyboard(messageBox())
                     }}

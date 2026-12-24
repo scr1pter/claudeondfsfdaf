@@ -28,6 +28,8 @@ export type LaneSession = {
   readonly aborted: boolean
   /** Its last turn came to its end. */
   readonly finished: boolean
+  /** Only its latest messages are here yet, so what it read cannot be counted. */
+  readonly partial?: boolean
 }
 
 export type Lane = {
@@ -38,6 +40,7 @@ export type Lane = {
   readonly state: "queued" | "reading" | "searching" | "done" | "stopped" | "halted" | "failed"
   readonly host?: string
   readonly subquestion: string
+  /** 0 also while it is not known. */
   readonly sources: number
 }
 
@@ -201,7 +204,7 @@ export function researcherLanes(
         state,
         ...(host ? { host } : {}),
         subquestion: task.subquestion,
-        sources: sourcesRead(own?.parts ?? []),
+        sources: own?.partial ? 0 : sourcesRead(own?.parts ?? []),
       }
     })
 }

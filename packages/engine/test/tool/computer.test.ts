@@ -2795,6 +2795,8 @@ toolTests.instance("Stop at a check-in cancels the task before the next input", 
       desktop.questionAnswers.push("Stop")
       const result = yield* execute({ action: "click", ref: "ui_1" }, { extra: nativeExtra() })
       expect(result.output).toContain("The user stopped Vector Hands.")
+      // The processor ends the turn on this, so the model gets no further step to take the computer again with.
+      expect(result.metadata.ended).toBe(true)
       expect(result.metadata.native).toEqual({
         provider: "openai",
         acknowledgedSafetyChecks: [],
@@ -2802,6 +2804,18 @@ toolTests.instance("Stop at a check-in cancels the task before the next input", 
       })
       expect(bridge.commands()).not.toContain("act")
       expect(bridge.commands()).toContain("cancel")
+    }),
+  ),
+)
+
+toolTests.instance("a stop another conversation caused does not end this one's turn", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      desktop.handle = ({ body }) =>
+        body.command === "acquire" ? { ok: false, code: "stopped", error: "The user stopped Vector Hands." } : undefined
+      const result = yield* execute({ action: "screenshot", app: "Notes" })
+      expect(result.metadata.code).toBe("stopped")
+      expect(result.metadata.ended).toBeUndefined()
     }),
   ),
 )
@@ -3070,6 +3084,7 @@ toolTests.instance("Stop during handoff cancels the task without ending the hand
       desktop.questionAnswers.push("Stop")
       const result = yield* execute({ action: "handoff", app: "Notes", reason: "Finish signing in" })
       expect(result.output).toContain("The user stopped Vector Hands.")
+      expect(result.metadata.ended).toBe(true)
       expect(bridge.calls().flatMap((call) => (call.body.command === "handoff" ? [call.body.phase] : []))).toEqual([
         "start",
       ])

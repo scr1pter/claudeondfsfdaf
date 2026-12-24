@@ -1,5 +1,4 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { showToast } from "@vectordevai/ui/toast"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "@vectordevai/ui/v2/dialog-v2"
 import { DividerV2 } from "@vectordevai/ui/v2/divider-v2"
@@ -10,6 +9,7 @@ import { createMemo, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
+import { showPlainToast } from "@/utils/toast"
 import { useWslAddServerProbes } from "./add-server-probes"
 import { useWslServers } from "./context"
 import { addServerViewModel, type AddServerText } from "./settings-model"
@@ -456,7 +456,7 @@ function DialogWslSetup(props: {
 
 function requestError(language: ReturnType<typeof useLanguage>, err: unknown) {
   console.error("WSL servers request failed", err instanceof Error ? (err.stack ?? err.message) : String(err))
-  showToast({
+  showPlainToast({
     variant: "error",
     title: language.t("common.requestFailed"),
     description: err instanceof Error ? err.message : String(err),

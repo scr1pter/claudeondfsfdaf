@@ -80,7 +80,15 @@ mock.module("./store", () => ({
   }),
   removeStoreFile() {},
 }))
-const { createBrowserWindow, createMainWindow, setPinchZoomEnabled, updateTitlebar } = await import("./windows")
+const {
+  createBrowserWindow,
+  createMainWindow,
+  isAppQuitting,
+  restoreMainWindows,
+  setAppQuitting,
+  setPinchZoomEnabled,
+  updateTitlebar,
+} = await import("./windows")
 afterAll(() => mock.restore())
 
 const url = "oc://renderer/index.html"
@@ -150,4 +158,19 @@ test("on Windows, zoom changes the overlay of a window that has one, and leaves 
   } finally {
     Object.defineProperty(process, "platform", platform)
   }
+})
+
+test("started again while it quits, Vector opens no window; an install that is refused lets it again", () => {
+  FakeWindow.getAllWindows().forEach((window) => window.close())
+  setAppQuitting()
+  expect(isAppQuitting()).toBe(true)
+  expect(restoreMainWindows()).toEqual([])
+  expect(FakeWindow.getAllWindows()).toEqual([])
+  setAppQuitting(false)
+  expect(restoreMainWindows().length).toBeGreaterThan(0)
+  FakeWindow.getAllWindows().forEach((window) => window.close())
+})
+
+test("the agent's browsers are told by Vector itself that it quits", async () => {
+  expect(await Bun.file(new URL("./index.ts", import.meta.url)).text()).toContain("  setLeaving(isAppQuitting)\n")
 })
