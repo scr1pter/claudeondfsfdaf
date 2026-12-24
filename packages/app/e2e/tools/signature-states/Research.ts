@@ -44,8 +44,14 @@ const states: BoardStates = {
       report: {
         scenarioOptions: { phase: "report" },
         actions: [
+          // The board's strip has the run's Sources beside Artifacts.
+          { do: "click", selector: '[data-vxs-tool="panels"]' },
+          { do: "click", selector: '[data-vxs-panels-menu] [role="menuitemradio"]:has-text("Sources")' },
+          { do: "wait", selector: '[data-vxs-research="sources"] [data-slot="entry"]' },
           { do: "click", selector: '[data-vxs-research="report-card"] button:has-text("Open")' },
-          { do: "wait", selector: '[data-vxs-research="article"]' },
+          { do: "wait", selector: '[data-vxs-screen="artifacts"] [data-vxs-research="article"]' },
+          // Off the button in the chat, where the click left the pointer.
+          { do: "hover", selector: '[data-vxs-part="panel-strip-rest"]' },
         ],
       },
     },

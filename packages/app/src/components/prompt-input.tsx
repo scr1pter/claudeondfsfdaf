@@ -121,6 +121,7 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
+import { SignatureZdrCard, zdrNote } from "@/signature/composer/zdr"
 import { AT_ROWS, atOptionID, slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
 import {
@@ -802,8 +803,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
       void dialog.show(() => <DialogSettings section="zdr" />)
     })
-  const useZdrModel = (model: { providerID: string; modelID: string }) =>
+  const zdrChosen = { at: -Infinity }
+  const useZdrModel = (model: { providerID: string; modelID: string }) => {
+    zdrChosen.at = performance.now()
     props.controls.model.selection.set({ providerID: model.providerID, modelID: model.modelID })
+  }
   const zdrSend = () => {
     const status = zdr.status()
     if (!status) return undefined
@@ -1536,6 +1540,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Signature: a typed "/command" does what picking its row does, and never reaches the model as plain words.
   const submitDraft = (event: Event, options?: { alternate?: boolean }) => {
     if (!signature()) return sendDraft(event, options)
+    // "Use {model}" frees Send, and the box takes the focus and the card's place: the second half of a double press or
+    // a double click on it must not send the draft.
+    if (!send.stopping() && performance.now() - zdrChosen.at < 500) return event.preventDefault()
     const sent = slashSend({
       text: delegationPromptText(),
       mode: store.mode,
@@ -2722,6 +2729,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               missing: !props.controls.model.selection.current(),
               onConnect: needsModel() ? props.connect : undefined,
               title: modelChipTitle(),
+              note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
               providerID: props.controls.model.selection.current()?.provider?.id,
               selection: props.controls.model.selection,
@@ -3523,12 +3531,27 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       </Switch>
       <Show when={zdrHeld()}>
         {(message) => (
-          <ZdrBanner
-            message={message()}
-            ready={readyNow(zdr.status(), selectedKey())}
-            onUse={useZdrModel}
-            onSettings={() => openZdrSettings()}
-          />
+          <Show
+            when={signature()}
+            fallback={
+              <ZdrBanner
+                message={message()}
+                ready={readyNow(zdr.status(), selectedKey())}
+                onUse={useZdrModel}
+                onSettings={() => openZdrSettings()}
+              />
+            }
+          >
+            <SignatureZdrCard
+              message={message()}
+              ready={readyNow(zdr.status(), selectedKey())}
+              onUse={(model) => {
+                useZdrModel(model)
+                restoreFocus()
+              }}
+              onSettings={() => openZdrSettings()}
+            />
+          </Show>
         )}
       </Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>

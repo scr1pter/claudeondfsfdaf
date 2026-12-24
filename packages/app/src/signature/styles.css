@@ -15,6 +15,7 @@
 @import "../features/research/signature.css";
 @import "./screens/agents/session/session.css";
 @import "./screens/agents/agents.css";
+@import "./composer/zdr.css";
 @import "./screens/cloud-computer/cloud.css";
 @import "./screens/automations/automations.css";
 @import "./screens/session-tools/editor.css";
