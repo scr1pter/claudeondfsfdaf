@@ -1412,6 +1412,21 @@ describe.skipIf(!linux)("review fix checks, commit and push (VS-12b)", () => {
         // for this one call, which the steps before the dependencies need.
         const only = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-fix-path-")))
         yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(only, { recursive: true, force: true })))
+        // Vector takes no program from the temporary folder, which every command may write, so that is another one than
+        // these stand-ins for installed programs lie in.
+        yield* Effect.promise(() => fs.mkdir(path.join(only, "tmp")))
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = process.env.TMPDIR
+            process.env.TMPDIR = path.join(only, "tmp")
+            return before
+          }),
+          (before) =>
+            Effect.sync(() => {
+              if (before === undefined) delete process.env.TMPDIR
+              else process.env.TMPDIR = before
+            }),
+        )
         yield* Effect.promise(() => fs.symlink(Bun.which("git") ?? "/usr/bin/git", path.join(only, "git")))
         const saved = process.env.PATH
         yield* Effect.sync(() => {
@@ -1426,8 +1441,8 @@ describe.skipIf(!linux)("review fix checks, commit and push (VS-12b)", () => {
         )
         // Cargo and Go: what they build from must be in the checkout, since a check sees no package cache, module cache
         // or network. Programs that only fail stand for the toolchains, beside Git (the steps before need it); none runs.
-        const tools = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-fix-tools-")))
-        yield* Effect.addFinalizer(() => Effect.promise(() => fs.rm(tools, { recursive: true, force: true })))
+        const tools = path.join(only, "tools")
+        yield* Effect.promise(() => fs.mkdir(tools))
         const plain = path.join(tools, "plain")
         const proxied = path.join(tools, "proxied")
         for (const folder of [plain, proxied]) {
