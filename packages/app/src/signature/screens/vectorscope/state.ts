@@ -48,6 +48,8 @@ import { failedRun, finishedRun, type VectorscopeRun } from "./runs"
 import { createRunsStore } from "./runs-store"
 
 export const PLACE = "vectorscope"
+/** What follows it in the address when the running review is asked for. */
+const RUNNING = "running"
 const RULES_PATH = ".vector/RULES.md"
 
 /** Waits for something the next turns bring, and goes on without it after two seconds. */
@@ -698,10 +700,21 @@ export function createVectorscope(ctx: FrameContext) {
         kind: "scope",
         created: started(),
         updated: started(),
-        href: placeHref(PLACE),
+        href: placeHref(PLACE, RUNNING),
       },
     ]
   }
+
+  // The row leads to the review, not to whatever page was on screen last.
+  createEffect(
+    on(
+      () => {
+        const at = parsePlacePath(ctx.pathname())
+        return onScreen() && at?.id === PLACE && at.rest === RUNNING
+      },
+      (asked) => asked && model.reviewRun() && showRunning(),
+    ),
+  )
 
   const running = () => model.reviewRun()?.subject
   const localRunner = () => Boolean(review().factoryLocal && review().localReview)

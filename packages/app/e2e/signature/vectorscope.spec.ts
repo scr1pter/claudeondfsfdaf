@@ -96,12 +96,33 @@ test("a running review holds the other rows, not the Automatic reviews page, and
     .click()
   await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
 
-  // Away from the screen the review is in Live, and its row leads back.
+  // Away from the screen the review is in Live, and its row leads back to it, whatever page was left open.
+  await list(page)
+    .getByRole("button", { name: /^Automatic reviews/ })
+    .click()
   await page.keyboard.press("Escape")
   await expect(screen(page)).toHaveCount(0)
   await page.locator('[data-vxs-part="live"]').getByText("Vectorscope review · Your changes").click()
   await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
+
+  // Settings takes the whole window; its own Live list leads there too, and the keyboard goes along.
   await page.keyboard.press("Escape")
+  await expect(screen(page)).toHaveCount(0)
+  await page.keyboard.press("Meta+Comma")
+  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  await page.keyboard.press("Meta+Shift+L")
+  await page
+    .locator("[data-vxs-live-popover]")
+    .getByRole("button", { name: /Vectorscope review · Your changes/ })
+    .press("Enter")
+  await expect(page.locator("[data-vxs-live-popover]")).toHaveCount(0)
+  await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
+  await expect.poll(() => screen(page).evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  // Escape goes back the way the person came.
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
   answer.open()
   await expect(page.locator('[data-vxs-part="live"]').getByText("Vectorscope review · Your changes")).toHaveCount(0, {
     timeout: 20_000,
