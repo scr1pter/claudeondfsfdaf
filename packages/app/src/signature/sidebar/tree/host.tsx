@@ -22,6 +22,7 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
   const ctx = useFrameContext()
   const first = useFirstRun()
   const [head, setHead] = createSignal<HTMLElement>()
+  const [view, setView] = createSignal(false)
   const tip = () =>
     [
       props.host.name,
@@ -68,7 +69,16 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
 
   return (
     <div role="group" data-vxs-part="tree-host" aria-label={props.host.name}>
-      <div data-vxs-part="tree-host-head" ref={setHead}>
+      {/* A right click and the menu key open View here, as they open the menu of a repository and of a row. */}
+      <div
+        data-vxs-part="tree-host-head"
+        ref={setHead}
+        onContextMenu={(event) => {
+          if (props.host.note) return
+          event.preventDefault()
+          setView(true)
+        }}
+      >
         <Show
           when={props.tree.switcher()}
           fallback={
@@ -89,7 +99,14 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         </Show>
         {/* What both menus do is for sessions and repositories, and the app only knows a count of a cloud computer's jobs. */}
         <Show when={!props.host.note}>
-          <ViewMenu tree={props.tree} host={props.host.key} remote={props.host.kind === "server"} anchor={head} />
+          <ViewMenu
+            tree={props.tree}
+            host={props.host.key}
+            remote={props.host.kind === "server"}
+            anchor={head}
+            open={view()}
+            onOpenChange={setView}
+          />
           <HostAddMenu host={props.host.name} anchor={head} />
         </Show>
       </div>
@@ -230,6 +247,12 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
             data-open={open() ? "" : undefined}
             onPointerEnter={() => setArmed(true)}
             onFocusIn={() => setArmed(true)}
+            onContextMenu={(event) => {
+              if (!props.group.project) return
+              event.preventDefault()
+              setArmed(true)
+              setOpen(true)
+            }}
           >
             <button
               ref={setButton}

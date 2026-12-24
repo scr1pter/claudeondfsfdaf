@@ -775,6 +775,8 @@ test("a session unarchived elsewhere before Archive's answer arrives stays open 
   await page.waitForTimeout(500)
   await expect(page).toHaveURL(new RegExp(WARN_ID))
   await expect(row(page, WARN_ID)).toHaveCount(1)
+  // It is not archived, so nothing says that it is. Counted at once: a notice goes by itself.
+  expect(await page.getByText("Archived. View › Show archived lists it.").count()).toBe(0)
   // The next Archive counts like any other.
   server.state.hold = false
   await row(page, WARN_ID).hover()
