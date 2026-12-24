@@ -29,6 +29,8 @@
 @import "./screens/session-tools/terminal.css";
 @import "./screens/walkthrough/walkthrough.css";
 @import "./composer/model-picker/model-picker.css";
+@import "./composer/model-picker/models-more.css";
+@import "./settings/settings.css";
 @import "./settings/permissions.css";
 @import "./settings/zdr.css";
 @import "./screens/dialogs/dialogs.css";
