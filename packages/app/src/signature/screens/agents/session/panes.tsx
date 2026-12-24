@@ -145,7 +145,7 @@ export function ChangesPane(props: {
           <VxsButton
             kind="ghost"
             size={24}
-            disabled={props.host.finish.busy(props.record.id)}
+            disabled={props.host.finish.stepping(props.record.id)}
             onClick={() => confirm("discard", () => props.host.finish.discard(props.record))}
           >
             {label("discard", language.t("vxs.agentSession.discard.confirm"), language.t("vxs.agentSession.discard"))}

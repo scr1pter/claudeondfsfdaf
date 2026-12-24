@@ -919,6 +919,27 @@ test.describe("one thing at a time with an agent's work", () => {
     await expect.poll(async () => (await asked(page, "discard")).length).toBe(1)
   })
 
+  test("a desktop that lacks the call leaves the buttons usable", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await page.evaluate(() => {
+      const api = (window as unknown as { api: { parallelWorkspaces: Record<string, unknown> } }).api.parallelWorkspaces
+      delete api.discard
+      delete api.merge
+    })
+    for (const [first, second] of [
+      ["Discard", "Confirm discard"],
+      ["Merge all", "Confirm merge"],
+    ] as const) {
+      await foot(page, first).click()
+      await secondThought(page)
+      await foot(page, second).click()
+      await expect(session(page).locator('[data-slot="chat"]').getByRole("alert")).toBeVisible()
+      await expect(foot(page, "Discard")).toBeEnabled()
+      await expect(foot(page, "Merge all")).toBeEnabled()
+    }
+  })
+
   test("while the agent works again its approved parts cannot be merged", async ({ page }) => {
     await open(page, {}, { view: "changes" })
     await readOnOpen(page)
@@ -931,6 +952,49 @@ test.describe("one thing at a time with an agent's work", () => {
     await expect(foot(page, "Discard")).toHaveCount(0)
     await expect(approved).toBeDisabled()
   })
+})
+
+test("with another server open, the agent's page asks this computer about its files", async ({ page }) => {
+  // https: the app's security policy allows plain http to this computer only.
+  const box = "https://build-box.test"
+  const asked: string[] = []
+  const serve = async (page: Page) => {
+    await page.route(`${box}/**`, (route) => {
+      const url = new URL(route.request().url())
+      asked.push(
+        `${url.pathname} ${url.searchParams.get("directory") ?? route.request().headers()["x-vector-directory"] ?? ""}`,
+      )
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+      if (url.pathname.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+      const answers: Record<string, unknown> = {
+        "/global/health": { healthy: true, version: "2.0.0" },
+        "/global/config": {},
+        "/config": {},
+        "/session/status": {},
+        "/provider/auth": {},
+        "/mcp": {},
+        "/provider": { all: [], connected: [], default: {} },
+      }
+      return route.fulfill({ json: answers[url.pathname] ?? [], headers })
+    })
+    await page.addInitScript((box) => {
+      const key = "vector.global.dat:server"
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), list: [box] }))
+      localStorage.setItem("vector.settings.dat:defaultServerUrl", box)
+    }, box)
+  }
+  const local: string[] = []
+  page.on("request", (request) => {
+    const said = decodeURIComponent(request.url() + (request.headers()["x-vector-directory"] ?? ""))
+    if (!request.url().startsWith(box) && said.includes(WORKTREE)) local.push(said)
+  })
+  await open(page, {}, { path: PLACE, route: serve })
+  await expect(session(page)).toBeVisible({ timeout: 30_000 })
+  await expect(session(page).locator('[data-vxs-part="header-status"]')).toBeVisible()
+  await expect.poll(() => local.length).toBeGreaterThan(0)
+  // The other server is really the one that is open.
+  await expect.poll(() => asked.length).toBeGreaterThan(0)
+  expect(asked.map(decodeURIComponent).filter((path) => path.includes(WORKTREE))).toEqual([])
 })
 
 test.describe("the main working tree in Changes", () => {
@@ -958,6 +1022,28 @@ test.describe("the main working tree in Changes", () => {
     await expect(pane(page).getByText("Loading main working tree…")).toBeVisible()
     await expect(box(page)).toBeVisible()
     await letGo(page)
+  })
+
+  test("git is asked once, however often the agents' records move on", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await page.evaluate(() => {
+      const view = window as unknown as {
+        asked: number
+        api: { parallelWorkspaces: Record<string, unknown> }
+        agentSession: { record: { revision: number } }
+      }
+      view.asked = 0
+      setInterval(() => (view.agentSession.record.revision += 1), 500)
+      view.api.parallelWorkspaces.mainDiff = async () => {
+        view.asked += 1
+        await new Promise((resolve) => setTimeout(resolve, 4_000))
+        return ""
+      }
+    })
+    await pane(page).getByRole("button", { name: "Main", exact: true }).click()
+    await expect(pane(page).getByText("Main working tree is clean.")).toBeVisible()
+    expect(await page.evaluate(() => (window as unknown as { asked: number }).asked)).toBe(1)
   })
 
   test("a diff that could not be read is not called clean", async ({ page }) => {

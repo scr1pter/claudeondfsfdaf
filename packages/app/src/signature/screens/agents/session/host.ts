@@ -21,7 +21,9 @@ export type InstalledAgentHost = {
   read(id: string): Promise<boolean>
   /** The same as an action of the person's, so the last `problem` goes. */
   refresh(id: string): Promise<boolean>
+  /** The server on this computer, where the agent's copy is: not always the one that is open in the window. */
   server(): ServerConnection.Key
+  connection(): ServerConnection.Any | undefined
   /** The folder the agent works in. */
   directory(record: AgentRecord): string
   /** The view the address names, and the way to change it. */
@@ -47,8 +49,10 @@ export type InstalledAgentHost = {
     openPullRequest(record: AgentRecord): void
     discard(record: AgentRecord): void
     merge(record: AgentRecord): void
-    /** Something is being done with this agent's work, so nothing else may be. */
+    /** No merge or pull request may start now: one is on its way, for this agent or another. */
     busy(id: string): boolean
+    /** Something is being done with this agent's own work. */
+    stepping(id: string): boolean
     merging(id: string): boolean
   }
   /** Two clicks for what can't be undone: the first arms `key` for a few seconds, the second runs. */
