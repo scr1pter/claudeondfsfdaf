@@ -21,15 +21,15 @@ In installed Chrome, a development build, one browser on a quiet machine, a fres
 the comparison counts. An earlier version of this table said streaming had become faster: part of that came from a
 server that still gave out an old file.
 
-| Text | Before | After |
-| --- | --- | --- |
-| Answer of 9 KB while it streams, window's work, three runs | 1.8, 1.6, 1.7 s | 1.8, 1.6, 1.7 s |
-| Answer of 6.5 KB with many small blocks while it streams | 2.9 s | 3.0 s |
-| Long code while it streams | 1.0 s | 1.1 s |
-| Answer of 80 KB while it streams | 4.0 s, longest stall 0.9 s | 3.9 s, longest stall 0.6 s |
-| 34 hostile texts, finished and growing, longest stall | seconds to never | 0.75 s |
-| A good long message beside hostile ones | never, or 17 s | about 2 s |
-| A finished answer of 95 KB beside two that grow | | 2.8 s |
+| Text                                                       | Before                     | After                      |
+| ---------------------------------------------------------- | -------------------------- | -------------------------- |
+| Answer of 9 KB while it streams, window's work, three runs | 1.8, 1.6, 1.7 s            | 1.8, 1.6, 1.7 s            |
+| Answer of 6.5 KB with many small blocks while it streams   | 2.9 s                      | 3.0 s                      |
+| Long code while it streams                                 | 1.0 s                      | 1.1 s                      |
+| Answer of 80 KB while it streams                           | 4.0 s, longest stall 0.9 s | 3.9 s, longest stall 0.6 s |
+| 34 hostile texts, finished and growing, longest stall      | seconds to never           | 0.75 s                     |
+| A good long message beside hostile ones                    | never, or 17 s             | about 2 s                  |
+| A finished answer of 95 KB beside two that grow            |                            | 2.8 s                      |
 
 Five ordinary texts (16 KB, 60 KB, HTML, long code, 300 small blocks) give the same HTML as before, byte for byte, and
 the same picture, pixel for pixel.
