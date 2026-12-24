@@ -120,9 +120,12 @@ import {
   useServer,
   validatedRouteProjectPath,
   serverName,
+  resolveRouteServer,
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
 import { useTabs } from "@/context/tabs"
+import { carryPrompt } from "@/context/prompt"
+import { promoteDraftChoice } from "@/context/local"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -372,7 +375,7 @@ type ParallelWorkspaceApi = {
     expected?: { diff?: string; branch?: string },
   ) => Promise<ParallelWorkspaceRecord>
   discard: (id: string) => Promise<ParallelWorkspaceRecord>
-  remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
+  remove: (id: string, shown?: { question: string }) => Promise<ParallelWorkspaceRecord[]>
 }
 
 type SwarmRunStatus =
@@ -1292,17 +1295,18 @@ export default function NewLayout(props: ParentProps) {
   const dashboardAlone = () =>
     onPlace() && !taskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
   // The desktop looks only at folders of this computer; another server's are not here to look at.
-  const folderCheck = (key?: ServerConnection.Key) =>
-    signature() && server.scope(key) === ServerScope.local
+  const folderCheck = () =>
+    signature() && server.scope() === ServerScope.local
       ? (window as unknown as { api?: { pathExists?: (path: string) => Promise<boolean> } }).api?.pathExists
       : undefined
-  // A draft can be for another server than the one in use.
-  const draftServer = () => {
+  // A draft can be for another server than the one in use, whose engine is the one that Settings, Connected tools and
+  // Automations read and change: they get no folder then, rather than one of the other computer.
+  const draftElsewhere = () => {
     const draftID = activeDraftID()
-    return tabs.store.flatMap((tab) => (tab.type === "draft" && tab.draftID === draftID ? [tab.server] : []))[0]
+    return tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draftID && tab.server !== server.key)
   }
-  const presentRepository = createPresentFolder(taskRepository, () => folderCheck(draftServer()))
-  const presentLastRepository = createPresentFolder(server.projects.last, () => folderCheck())
+  const presentRepository = createPresentFolder(() => (draftElsewhere() ? undefined : taskRepository()), folderCheck)
+  const presentLastRepository = createPresentFolder(server.projects.last, folderCheck)
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
   const placeRepository = () => presentRepository() ?? (taskOpen() ? undefined : presentLastRepository())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
@@ -1351,14 +1355,25 @@ export default function NewLayout(props: ParentProps) {
     globalThis.localStorage?.setItem(LAST_ACTIVE_PROJECT_KEY, path)
   }
 
+  // The server of the task on screen, or of the one a place covers: its address or its draft names it. With neither, a
+  // task belongs where the agents work. `serverSDK()` is only the one selected in the app.
+  const taskServer = () => {
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const draftID = activeDraftID()
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    const key = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1]) ?? (draft ? draft.server : undefined)
+    if (!key) return agentEngine()
+    const connection = resolveRouteServer(global.servers.list(), key)
+    return connection ? global.ensureServerCtx(connection) : undefined
+  }
+
   const resolveTaskWorkspace = async () => {
     const requestedSessionID = activeTaskSessionID() || coveredSessionID() || ""
+    const sync = taskServer()?.sync
     const lineage = requestedSessionID
-      ? await agentEngine()
-          .sync.session.lineage.resolve(requestedSessionID)
-          .catch(() => undefined)
+      ? await sync?.session.lineage.resolve(requestedSessionID).catch(() => undefined)
       : undefined
-    const parentSessionId = lineage?.root.id ?? agentEngine().sync.session.get(requestedSessionID)?.id
+    const parentSessionId = lineage?.root.id ?? sync?.session.get(requestedSessionID)?.id
     const candidates = [
       routeContextProjectPath(),
       coveredWorkspace()?.repository,
@@ -1390,26 +1405,28 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
-  // The parent task belongs where its draft is, or else where the agents work: not always the server that is open.
-  const taskEngine = () => {
-    const id = signature() ? activeDraftID() : undefined
-    const draft = id ? tabs.store.find((tab) => tab.type === "draft" && tab.draftID === id) : undefined
-    const connection = draft && server.list.find((item) => ServerConnection.key(item) === draft.server)
-    return connection ? global.ensureServerCtx(connection) : agentEngine()
-  }
-  const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) =>
-    materializeParallelWorkspaceParent({
+  const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
+    const target = taskServer()
+    const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
+    return materializeParallelWorkspaceParent({
       scope,
       draftID: activeDraftID(),
       createSession: async (sourcePath) => {
-        const session = await taskEngine()
-          .sdk.createClient({ directory: sourcePath, throwOnError: true })
+        const session = await target?.sdk
+          .createClient({ directory: sourcePath, throwOnError: true })
           .session.create()
           .then((result) => result.data ?? undefined)
-        if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
+        if (!target || !session) throw new Error("Vector could not create the parent task for this agent workspace.")
+        // The draft was not sent. Its copy is deleted once it is this session.
+        if (draft?.type === "draft") {
+          const { movePastes } = await import("@/components/prompt-input/submit")
+          const carried = await carryPrompt(tabs, draft, session, target.sdk.scope)
+          movePastes(carried.from, carried.to)
+          promoteDraftChoice(draft.draftID, session.directory, session.id)
+        }
         return session
       },
-      rememberSession: (session) => taskEngine().sync.session.remember(session),
+      rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
         const draft = tabs.draft(draftID)
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
@@ -1418,6 +1435,7 @@ export default function NewLayout(props: ParentProps) {
         else launchedDraft = signature()
       },
     })
+  }
 
   createEffect(() => {
     const path = routeContextProjectPath() || routeProjectPath() || routeSessionDirectory() || activeDraftDirectory()
@@ -2916,14 +2934,9 @@ export default function NewLayout(props: ParentProps) {
     return `Separate agents run only on this computer; this session is on ${connection ? serverName(connection) : (key ?? "another server")}.`
   }
   let launchingAgents = false
-  /** The redesign's Launch: once at a time, never for another server's session, and a late failure is still said. */
+  /** The redesign's Launch: once at a time, and a late failure is still said. */
   const launchFromSignature = async () => {
     if (launchingAgents) return
-    const elsewhere = launchElsewhere()
-    if (elsewhere) {
-      setParallelError(elsewhere)
-      return
-    }
     launchingAgents = true
     await submitParallelLaunch().finally(() => (launchingAgents = false))
     // It closes before the agent starts, and nothing else shows why that failed.
@@ -2931,7 +2944,15 @@ export default function NewLayout(props: ParentProps) {
     showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
     setParallelError("")
   }
-  const submitParallelLaunch = () => (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
+  /** Never for another server's session. */
+  const submitParallelLaunch = async () => {
+    const elsewhere = launchElsewhere()
+    if (elsewhere) {
+      setParallelError(elsewhere)
+      return
+    }
+    await (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
+  }
 
   const openParallelWorkspace = async (record: ParallelWorkspaceRecord, view: ParallelWorkspaceView = "chat") => {
     setToolsOpen(false)
@@ -3515,14 +3536,23 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks()
   }
 
-  const removeParallelWorkspace = async (record: ParallelWorkspaceRecord) => {
+  // What the desktop last asked before it removes, for the drawer, which shows it only as a message.
+  let removalQuestion: { id: string; question: string } | undefined
+  const removeParallelWorkspace = async (
+    record: ParallelWorkspaceRecord,
+    question = removalQuestion?.id === record.id ? removalQuestion.question : undefined,
+  ) => {
     const api = parallelApi()
     if (!api?.remove) {
       reportDesktopOnlyParallel()
       return
     }
-    const removed = await api.remove(record.id).catch((error: unknown) => {
+    removalQuestion = undefined
+    const removed = await api.remove(record.id, question ? { question } : undefined).catch((error: unknown) => {
       const message = desktopWords(error)
+      // Today's drawer shows the name of the call too; the desktop wants its own sentence back.
+      const asked = message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "")
+      removalQuestion = { id: record.id, question: asked }
       setParallelError(message)
       showToast({ variant: "error", title: "Cannot remove workspace", description: message })
       return undefined
@@ -5020,7 +5050,7 @@ export default function NewLayout(props: ParentProps) {
       discard: (id) => onWorkspace(id, (record) => discardParallelWorkspace(record)),
       reviewing: surfaces.review.open,
       closeReview: surfaces.review.hide,
-      remove: (id) => onWorkspace(id, removeParallelWorkspace),
+      remove: (id, question) => onWorkspace(id, (record) => removeParallelWorkspace(record, question ?? "")),
       pullRequest: (id, expected) => onWorkspace(id, (record) => openWorkspacePullRequest(record, undefined, expected)),
       branch: (id) => checkedOutBranch(parallelRecords().find((record) => record.id === id)?.sourcePath),
       mainDiff: async (id) => {
@@ -5109,7 +5139,7 @@ export default function NewLayout(props: ParentProps) {
     repository: presentRepository,
     taskOpen,
     lastRepository: presentLastRepository,
-    sessionDirectory: taskDirectory,
+    sessionDirectory: () => (draftElsewhere() ? undefined : taskDirectory()),
     sessionDirectoryState: taskDirectoryState,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
     open: {
@@ -6075,8 +6105,8 @@ export default function NewLayout(props: ParentProps) {
               <Show when={pastMachineCores()}>
                 <p class="rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]">
                   This puts {launchTotal()} agents on a {machineCores()}-core computer. Vector will start them all;
-                  builds and tests will wait their turn for CPU, and every agent uses up the
-                  plan, key or account it runs on.
+                  builds and tests will wait their turn for CPU, and every agent uses up the plan, key or account it
+                  runs on.
                 </p>
               </Show>
 
