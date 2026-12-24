@@ -6,8 +6,8 @@
 // signing in, Vector Local, the checks, a new pull request, and the keyboard.
 // Run: bunx playwright test e2e/signature/vectorscope.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { projects, WARN_ID } from "../tools/signature-scenarios/base"
-import { calls, card, first, gate, list, open, runs, screen, second } from "./vectorscope-fixture"
+import { WARN_ID } from "../tools/signature-scenarios/base"
+import { calls, card, first, gate, inWorktree, list, open, runs, screen, second, WORKTREE } from "./vectorscope-fixture"
 
 test("opens from the sidebar, filters the pull requests, and Escape goes back", async ({ page }) => {
   const { from } = await open(page)
@@ -353,7 +353,7 @@ const folders = (page: Page) => {
   const asked: string[] = []
   page.on("request", (request) => {
     const url = new URL(request.url())
-    if (url.pathname.startsWith("/vcs/")) asked.push(url.searchParams.get("directory") ?? "")
+    if (/^\/(vcs|file)\//.test(url.pathname)) asked.push(url.searchParams.get("directory") ?? "")
   })
   return () => [...new Set(asked)]
 }
@@ -361,27 +361,7 @@ const folders = (page: Page) => {
 test("over a task in a worktree the screen shows the worktree's changes, and a review reads the same", async ({
   page,
 }) => {
-  const worktree = "/Users/you/vector-fix-limit"
-  await open(page, { reports: [first], noRuns: true }, undefined, {
-    change: (setup) => {
-      const rows = setup.mock.sessions as { id: string; directory: string }[]
-      rows.find((row) => row.id === WARN_ID)!.directory = worktree
-    },
-    before: () =>
-      page.route(/\/project(?:\?|$)/, (route) =>
-        route.fulfill({
-          json: projects.map((item, index) => ({
-            id: item.id,
-            worktree: item.directory,
-            vcs: "git",
-            name: item.name,
-            time: { created: 1, updated: 1 },
-            sandboxes: index ? [] : [worktree],
-          })),
-          headers: { "access-control-allow-origin": "*" },
-        }),
-      ),
-  })
+  await open(page, { reports: [first], noRuns: true }, undefined, inWorktree(page, WARN_ID))
   await expect(
     screen(page)
       .getByText(/^vector-fix-limit · /)
@@ -391,7 +371,7 @@ test("over a task in a worktree the screen shows the worktree's changes, and a r
   const asked = folders(page)
   await card(page).getByRole("button", { name: "Review my changes" }).click()
   await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
-  expect(asked()).toEqual([worktree])
+  expect(asked()).toEqual([WORKTREE])
 })
 
 test("over a draft for another server it names no repository of this computer, and asks it nothing", async ({

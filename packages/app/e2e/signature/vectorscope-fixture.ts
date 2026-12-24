@@ -1,6 +1,6 @@
 // What the two Vectorscope specs share: the screen opened from the sidebar, on fakes, and the places on it.
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario, NOW } from "../tools/signature-scenarios/base"
+import { installScenario, NOW, projects } from "../tools/signature-scenarios/base"
 import scenario, { RUNS_KEY, type VectorscopeOptions } from "../tools/signature-scenarios/vectorscope"
 import { seedSignature } from "./flag"
 
@@ -47,6 +47,29 @@ export async function open(
   await expect(screen(page)).toBeVisible()
   return { from }
 }
+
+export const WORKTREE = "/Users/you/vector-fix-limit"
+/** The session runs in a worktree of the open repository. */
+export const inWorktree = (page: Page, sessionID: string): More => ({
+  change: (setup) => {
+    const rows = setup.mock.sessions as { id: string; directory: string }[]
+    rows.find((row) => row.id === sessionID)!.directory = WORKTREE
+  },
+  before: () =>
+    page.route(/\/project(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: projects.map((item, index) => ({
+          id: item.id,
+          worktree: item.directory,
+          vcs: "git",
+          name: item.name,
+          time: { created: 1, updated: 1 },
+          sandboxes: index ? [] : [WORKTREE],
+        })),
+        headers: { "access-control-allow-origin": "*" },
+      }),
+    ),
+})
 
 export const screen = (page: Page) => page.getByRole("region", { name: "Vectorscope", exact: true }).first()
 export const list = (page: Page) => page.getByRole("region", { name: "Changes, pull requests and checks" })
