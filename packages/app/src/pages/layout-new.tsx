@@ -18,7 +18,7 @@ import { DebugBar } from "@/components/debug-bar"
 import { Titlebar } from "@/components/titlebar"
 import { PromptTrustBanner } from "@/components/prompt-trust-banner"
 import { useCommand } from "@/context/command"
-import { useLayout } from "@/context/layout"
+import { closeOldSidebar, useLayout } from "@/context/layout"
 import { usePlanMode } from "@/context/plan-mode"
 import { usePlatform } from "@/context/platform"
 import {
@@ -951,7 +951,7 @@ export default function NewLayout(props: ParentProps) {
   setNavigate(navigate)
 
   createEffect(() => setV2Toast(true))
-  createEffect(() => layout.sidebar.close())
+  createEffect(() => closeOldSidebar(layout))
   createEffect(() => globalThis.localStorage?.setItem(NAVIGATION_WIDTH_KEY, String(navigationWidth())))
 
   const resizeNavigation = (width: number) => {

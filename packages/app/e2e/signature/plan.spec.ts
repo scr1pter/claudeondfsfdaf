@@ -600,6 +600,15 @@ test("beside the open pane in a small window, Approve and run stays inside the n
   const button = (await approve.boundingBox())!
   expect(button.x).toBeGreaterThanOrEqual(column.x)
   expect(button.x + button.width).toBeLessThanOrEqual(column.x + column.width)
+  // Beside another pane the way to the plan stays too.
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(pane(page)).toHaveCount(0)
+  const way = (await readyDock(page).getByRole("button", { name: "Open plan", exact: true }).boundingBox())!
+  const beside = (await approve.boundingBox())!
+  expect(way.x).toBeGreaterThanOrEqual(column.x)
+  expect(beside.x).toBeGreaterThanOrEqual(way.x + way.width)
+  expect(beside.x + beside.width).toBeLessThanOrEqual(column.x + column.width)
+  await page.screenshot({ path: test.info().outputPath("dock.png") })
 })
 
 test("a stopped run is no session error, and any other error is", async ({ page }) => {
