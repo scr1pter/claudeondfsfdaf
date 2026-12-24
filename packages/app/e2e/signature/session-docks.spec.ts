@@ -278,6 +278,23 @@ test("a question minimizes to its text, and Escape dismisses it", async ({ page 
   await expect(app.editor).toBeFocused()
 })
 
+test("Dismiss by keyboard leaves the message box the focus, and a second Enter sends nothing", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  await app.editor.click()
+  await page.keyboard.type("not yet")
+  await armed(page, "1 of 2")
+  await dock.getByRole("button", { name: "Dismiss", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(app.answers).toEqual([{ path: `/question/${QUESTION_ID}/reject`, body: null }])
+  app.replied(QUESTION_ID)
+  await expect(app.editor).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(dock).toHaveCount(0)
+  await expect(app.editor).toHaveText("not yet")
+  expect(app.answers()).toHaveLength(1)
+})
+
 test("the shortcut goes on to the next question and then sends", async ({ page }) => {
   const app = await open(page, { ...busy, question: true })
   const dock = page.getByRole("region", { name: "Question from Vector" })

@@ -30,6 +30,12 @@ const STAND_INS: { file: string; from: string | RegExp; to: string }[] = [
   { file: "/src/signature/screens/connections/tool-sources.tsx", from: "import.meta.env.DEV", to: "true" },
   { file: "/src/signature/data/sample.ts", from: "import.meta.env.DEV", to: "true" },
   { file: "/src/signature/composer/ring.ts", from: "import.meta.env.DEV", to: "true" },
+  // changes-reader.spec.ts fills the small store the open file's diff is kept in.
+  {
+    file: "/session-ui/src/components/session-diff.ts",
+    from: /$/,
+    to: "\n;(globalThis as any).__sessionDiff = { resolveFileDiff }\n",
+  },
   // settings-remote.spec.ts tells the app its plan changed.
   { file: "/src/vector-account.ts", from: /$/, to: "\n;(globalThis as any).__codiumChanged = codiumChanged\n" },
 ]

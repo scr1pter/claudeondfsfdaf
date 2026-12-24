@@ -671,15 +671,13 @@ test.describe("the report", () => {
     await page.waitForTimeout(500)
     expect(page.context().pages()).toHaveLength(1)
     // A link leaves by the app's one way out, a window of its own that cannot reach back.
-    await page
-      .context()
-      .route("**/elsewhere", (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: "text/html",
-          body: `<title>Away</title><link rel="icon" href="data:,">`,
-        }),
-      )
+    await page.context().route("**/elsewhere", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: `<title>Away</title><link rel="icon" href="data:,">`,
+      }),
+    )
     const popup = page.waitForEvent("popup")
     await article.getByText("Away").click()
     const away = await popup
@@ -795,6 +793,44 @@ test.describe("the report", () => {
     await expect(card(page).getByRole("article")).toHaveCount(0)
   })
 
+  test("Save to repository leaves a file with the same name and other words alone", async ({ page }) => {
+    await open(page, { phase: "report" })
+    const json = (body: unknown) => ({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify(body),
+    })
+    await page.route(/\/memory\/research\/[^/]+\/export/, (route) =>
+      route.fulfill({ ...json(""), contentType: "text/markdown", body: "# A report" }),
+    )
+    // As the engine does: a file that is not there reads as empty.
+    const files = new Map<string, string>()
+    await page.route(/\/file\/content/, (route) =>
+      route.fulfill(
+        json({ type: "text", content: files.get(new URL(route.request().url()).searchParams.get("path") ?? "") ?? "" }),
+      ),
+    )
+    await page.route(/\/file\/write/, (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback()
+      const sent = route.request().postDataJSON() as { path: string; content: string }
+      files.set(sent.path, sent.content)
+      return route.fulfill(json(true))
+    })
+    const save = async (said: RegExp) => {
+      await expect(card(page).getByRole("button", { name: "Export" })).toBeEnabled()
+      await card(page).getByRole("button", { name: "Export" }).click()
+      await page.getByRole("menuitem", { name: "Save to repository", exact: true }).click()
+      await expect(page.getByText(said).last()).toBeVisible()
+    }
+    await save(/^Saved to \.vector\/research\/.*\.md$/)
+    const [first] = files.keys()
+    files.set(first!, "# A report\n\nMy own words.")
+    const second = first!.replace(/\.md$/, "-2.md")
+    await save(/-2\.md$/)
+    expect(Object.fromEntries(files)).toEqual({ [first!]: "# A report\n\nMy own words.", [second]: "# A report" })
+  })
+
   test("every row of Export does its job", async ({ page }) => {
     const sent = await open(page, { phase: "report", kept: false })
     const writes: unknown[] = []
@@ -804,6 +840,15 @@ test.describe("the report", () => {
         contentType: "text/markdown",
         headers: { "access-control-allow-origin": "*" },
         body: "# What people ask about Codium",
+      }),
+    )
+    // As the engine answers for a file that is not there.
+    await page.route(/\/file\/content/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({ type: "text", content: "" }),
       }),
     )
     await page.route(/\/file\/write/, (route) => {
@@ -872,15 +917,13 @@ test.describe("the report", () => {
       .getByRole("button", { name: /^Codium plans/ })
       .click()
     // Outside the desktop app the page opens in a tab. The address is answered here, so no test reaches a real site.
-    await page
-      .context()
-      .route("https://vectordev.ai/**", (route) =>
-        route.fulfill({
-          status: 200,
-          contentType: "text/html",
-          body: `<title>Codium plans</title><link rel="icon" href="data:,">`,
-        }),
-      )
+    await page.context().route("https://vectordev.ai/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: `<title>Codium plans</title><link rel="icon" href="data:,">`,
+      }),
+    )
     const popup = page.waitForEvent("popup")
     await sources(page).getByRole("button", { name: "Open in browser" }).click()
     await expect(await popup).toHaveURL("https://vectordev.ai/page-2")

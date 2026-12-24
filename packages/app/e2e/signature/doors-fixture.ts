@@ -14,6 +14,8 @@ export type DoorFixtures = {
   unbuilt?: string[]
   panes?: string[]
   toast?: boolean
+  /** Doors ("page:general") that fail: as they are first drawn, or on a later update, at the event "vector-e2e-break". */
+  broken?: Record<string, "draw" | "update">
   runs?: { total: number; running: number }
   /** An update waiting to be installed: a web build has no updater. The agents a restart stops are the app's own count. */
   update?: string
@@ -22,21 +24,31 @@ export type DoorFixtures = {
 /** The module with each registry's list extended by the page's stand-ins. */
 export function withDoorFixtures(
   code: string,
-  from = { toast: "@vectordevai/ui/signature/recipes/toast", facts: "../data/sidebar-facts" },
+  from = { toast: "@vectordevai/ui/signature/recipes/toast", facts: "../data/sidebar-facts", solid: "solid-js" },
 ) {
   return `import { showVxsToast } from "${from.toast}"
 import { provideSidebarFacts } from "${from.facts}"
+import { createMemo, createSignal } from "${from.solid}"
 ${code.replaceAll("fromModules(", "withFixtures(")}
 function withFixtures(kind, modules) {
   const wanted = JSON.parse(globalThis.localStorage?.getItem("${KEY}") ?? "{}")
   if (wanted.toast) globalThis.showVxsToast = showVxsToast
+  // globalThis.mended, set by the test, ends every failure.
+  const fail = (door) => {
+    if (!globalThis.mended) throw new Error("broken " + door)
+    return ""
+  }
   const box = (door) => (props) => {
+    if (wanted.broken?.[door] === "draw") fail(door)
     const node = document.createElement("div")
     node.dataset.door = door
     node.dataset.rest = props?.rest ?? ""
     node.dataset.props = JSON.stringify(Object.keys(props ?? {}))
     node.textContent = door
-    return node
+    if (wanted.broken?.[door] !== "update") return node
+    const [hit, setHit] = createSignal(false)
+    addEventListener("vector-e2e-break", () => setHit(true), { once: true })
+    return [node, createMemo(() => hit() && fail(door))]
   }
   const made = {
     place: (wanted.places ?? []).map((id) => ({
@@ -45,6 +57,8 @@ function withFixtures(kind, modules) {
       glyph: "globe",
       sidebarSelect: "none",
       header: "none",
+      // The real Settings has the whole window; its stand-in only where that matters.
+      cover: id === "settings" && wanted.broken ? "window" : undefined,
       component: box("place:" + id),
     })),
     overlay: (wanted.overlays ?? []).map((id) => ({ id, component: box("overlay:" + id) })),
@@ -92,13 +106,14 @@ export async function installDoorFixtures(page: Page, fixtures: DoorFixtures) {
     // addresses are taken from modules of the app that have them, or a second copy of the module would load.
     const address = async (module: string, name: string) => {
       const source = await route.fetch({ url: new URL(module, route.request().url()).href })
-      const found = new RegExp(`from "([^"]*/${name}\\.tsx?[^"]*)"`).exec(await source.text())?.[1]
+      const found = new RegExp(`from "([^"]*/${name}\\.[jt]sx?[^"]*)"`).exec(await source.text())?.[1]
       if (!found) throw new Error(`${module} does not import ${name}`)
       return found
     }
     const from = {
       toast: await address("/src/signature/frame/frame-root.tsx", "recipes/toast"),
       facts: await address("/src/signature/more/coordinated-runs.more.ts", "data/sidebar-facts"),
+      solid: await address("/src/signature/frame/frame-root.tsx", "solid-js"),
     }
     await route.fulfill({ response, body: withDoorFixtures(await response.text(), from) })
   })

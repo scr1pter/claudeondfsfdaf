@@ -35,7 +35,7 @@ type Stores = {
   sidebar: [SidebarState, SetStoreFunction<SidebarState>]
   pinned: [PinnedState, SetStoreFunction<PinnedState>]
   appearance: [AppearanceState, SetStoreFunction<AppearanceState>]
-  tree: [TreeState, SetStoreFunction<TreeState>]
+  tree: [TreeState, SetStoreFunction<TreeState>, ready: () => boolean]
   ready: () => boolean
 }
 
@@ -43,7 +43,7 @@ const fallback: Stores = {
   sidebar: createStore(defaultSidebarState()),
   pinned: createStore<PinnedState>({ keys: [] }),
   appearance: createStore<AppearanceState>({ translucent: true }),
-  tree: createStore(emptyTree()),
+  tree: [...createStore(emptyTree()), () => true],
   ready: () => true,
 }
 const [current, setCurrent] = createSignal<Stores>()
@@ -68,7 +68,7 @@ export function SignatureStores() {
     sidebar: [sidebar[0], sidebar[1]],
     pinned: [pinned[0], pinned[1]],
     appearance: [appearance[0], appearance[1]],
-    tree: [tree[0], tree[1]],
+    tree: [tree[0], tree[1], tree[3]],
     ready,
   })
   const measure = () =>
