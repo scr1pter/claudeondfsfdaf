@@ -81,6 +81,7 @@ function fakeEnv(overrides: Partial<DrainEnv> = {}): DrainEnv {
     gate: () => ({ busy: false, blocked: false, child: false, lastRun: { ended: "ok" } }),
     known: () => true,
     check: async () => true,
+    allowed: async () => true,
     send: async () => true,
     delivered: async () => false,
     notFound: (error, sessionID) => isLocalSessionNotFoundError(error, sessionID),
@@ -447,6 +448,39 @@ describe("follow-up drainer", () => {
     const said = drain.send(SESSION, "item_1")
     answer.resolve(true)
     expect(await said).toBe(true)
+    expect(fake.prompts).toHaveLength(1)
+  })
+
+  test("Stop or an undo while the last question waits keeps the message in the queue, until Resume", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const asked: ((allowed: boolean) => void)[] = []
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        allowed: () => new Promise((resolve) => asked.push(resolve)),
+        send: (entry, id) => fake.send(entry, id),
+      }),
+    })
+    await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+
+    const sending = drain.attempt(SESSION)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    // Both pause the queue.
+    await store.update(SERVER, SESSION, (current) => pause(current, "aborted", 1) ?? KEEP)
+    asked[0]!(true)
+    expect(await sending).toBe("held")
+    expect(fake.prompts).toEqual([])
+    expect((await store.read(SERVER, SESSION))?.items).toEqual([
+      expect.not.objectContaining({ claim: expect.anything() }),
+    ])
+
+    await store.update(SERVER, SESSION, (current) => resume(current) ?? KEEP)
+    const resumed = drain.attempt(SESSION)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    asked[1]!(true)
+    expect(await resumed).toBe("sent")
     expect(fake.prompts).toHaveLength(1)
   })
 

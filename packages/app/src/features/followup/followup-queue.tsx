@@ -86,6 +86,8 @@ export type DrainEnv = {
   known(item: FollowupItem): boolean
   /** Waits for that when the user sends the item; false, and the user told, when the engine could not say it. */
   check(item: FollowupItem): Promise<boolean>
+  /** The last question before the words leave: whether zero data retention still allows them. */
+  allowed(item: FollowupItem): Promise<boolean>
   /** sendFollowupDraft with this message ID. */
   send(item: FollowupItem, messageID: string): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
@@ -192,7 +194,9 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID)
+      // The answer can take seconds. Stop and an undo pause the queue meanwhile, which takes the message back.
+      const sent =
+        (await env.allowed(head)) && !(await store.read(server, session))?.paused && (await env.send(head, messageID))
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"
@@ -574,13 +578,11 @@ function ServerDrain() {
       })
       return false
     },
+    // The claim took time, and an engine that reloaded its settings meanwhile is being asked again.
+    allowed: async (item) => env.known(item) && (item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS))),
     async send(item, messageID) {
-      // The claim took time, and an engine that reloaded its settings meanwhile is being asked again.
-      if (!env.known(item)) return false
       const sync = directoryOf(item.sessionDirectory)
       if (!sync) throw new Error("The session's folder is not loaded")
-      // The last question before the words leave.
-      if (!item.shell && !(await zdr.confirm(ZDR_CONFIRM_MS))) return false
       return sendQueued({
         client: serverSDK().createClient({ directory: item.sessionDirectory, throwOnError: true }),
         scope: serverSDK().scope,
