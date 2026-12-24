@@ -21,6 +21,10 @@ export type ModelsOptions = ScenarioOptions & {
   limit?: boolean
   /** Zero data retention is on, and these models are not Ready under it. */
   zdr?: ZdrStatus["models"]
+  /** Zero data retention is off, and `zdr` is only what the engine would hold a chat to. */
+  zdrOff?: boolean
+  /** The open chat began under zero data retention. */
+  zdrStarted?: boolean
   /** Extra providers in the list, for the specs. */
   extra?: Record<string, unknown>[]
   /** U24B: the engine's own answers about Vector Local, which is on. Left out, the engine has none, as before. */
@@ -238,6 +242,11 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
   const cloud = [...(account === "codium" ? [codium()] : []), ...(account === "keys" ? [] : [free()]), key()]
   const providers = [...cloud, custom(), box(), here(), ...((options.extra ?? []) as { id: string }[])]
   const messages = inner.mock.pageMessages
+  // The scenario's routes serve these same rows, so the mark goes on the row itself.
+  if (options.zdrStarted)
+    Object.assign(inner.mock.sessions.find((row) => row.id === inner.sessionID)!, {
+      metadata: { "vector.zdr": { since: 1 } },
+    })
   const notifications = JSON.parse(inner.storage[NOTIFICATIONS] ?? '{"list":[]}') as { list: unknown[] }
   return {
     ...inner,
@@ -350,7 +359,7 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
       if (options.accepted !== undefined) await answerConsent(page, options.accepted)
       if (!options.zdr) return
       const status: ZdrStatus = {
-        enabled: true,
+        enabled: !options.zdrOff,
         web: false,
         attested: [],
         forced: false,
