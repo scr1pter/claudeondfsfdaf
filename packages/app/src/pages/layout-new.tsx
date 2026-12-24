@@ -1126,8 +1126,7 @@ export default function NewLayout(props: ParentProps) {
   const routeSessionDirectory = () => {
     const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
     if (!sessionID) return ""
-    // The session can be this computer's while another server is the open one.
-    return (serverSync().session.get(sessionID) ?? agentEngine().sync.session.get(sessionID))?.directory ?? ""
+    return serverSync().session.get(sessionID)?.directory ?? ""
   }
   // What an address says about the task it belongs to (`project`, `parentSession`). A place has none of its own: it
   // keeps the one of the agent, or the agent's workspace, that it covers.
@@ -1338,7 +1337,8 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const resolveTaskWorkspace = async () => {
-    const requestedSessionID = activeTaskSessionID() || coveredSessionID() || ""
+    const local = localTask()
+    const requestedSessionID = local?.taskId || activeTaskSessionID() || coveredSessionID() || ""
     const lineage = requestedSessionID
       ? await agentEngine()
           .sync.session.lineage.resolve(requestedSessionID)
@@ -1346,6 +1346,7 @@ export default function NewLayout(props: ParentProps) {
       : undefined
     const parentSessionId = lineage?.root.id ?? agentEngine().sync.session.get(requestedSessionID)?.id
     const candidates = [
+      local?.projectPath ?? "",
       routeContextProjectPath(),
       coveredWorkspace()?.repository,
       lineage?.root.directory,
@@ -1437,11 +1438,34 @@ export default function NewLayout(props: ParentProps) {
       }
     },
   )
+  // The open task when it is this computer's and the window's own server is another one, which knows nothing of it.
+  // Only for what belongs to the agents: the rest of the window asks its own server about its own repositories.
+  const localTask = () => {
+    const engine = agentEngine()
+    if (engine.key === server.key) return undefined
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const routed = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1])
+    if (routed && routed !== engine.key) return undefined
+    const id = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(path)?.[1]))
+    const session = id ? engine.sync.session.get(id) : undefined
+    const written = session?.metadata?.vector
+    // An isolated agent's own session: the desktop wrote into it which task and repository it works for.
+    const agent = written && typeof written === "object" && "kind" in written && written.kind === "parallel-agent"
+    const of = (key: "sourcePath" | "parentSessionId") => {
+      const value = agent ? (written as Record<string, unknown>)[key] : undefined
+      return typeof value === "string" ? value : undefined
+    }
+    const taskId = sessionIDFromRouteValue(contextSearch().get("parentSession") ?? of("parentSessionId")) || session?.id
+    if (!taskId) return undefined
+    return { taskId, projectPath: contextSearch().get("project") ?? of("sourcePath") ?? session?.directory ?? "" }
+  }
   const activeTaskScope = (): TaskScope => {
     const routedWorkspace = routedWorkspaceScope()
     // The page of one agent is about that agent's task, also when Back leads to it from another task.
     if (agentPlaceID() && routedWorkspace)
       return { projectPath: routedWorkspace.sourcePath, taskId: routedWorkspace.parentSessionId }
+    const local = localTask()
+    if (local?.projectPath) return local
     return {
       projectPath:
         routeContextProjectPath() ||
@@ -2180,7 +2204,7 @@ export default function NewLayout(props: ParentProps) {
       const record = selectedParallelWorkspace()
       if (!record) return undefined
       // An agent can work in the main tree itself, so the end of its turn asks again.
-      const running = isParallelWorkspaceRunning(record)
+      const running = isParallelWorkspaceRunning(record) || liveSessions(record).length > 0
       return { id: record.id, sourcePath: record.sourcePath, tick: mainDiffTick(), running }
     },
     undefined,
@@ -2476,7 +2500,7 @@ export default function NewLayout(props: ParentProps) {
     const targetIsTask = /\/session\/[^/?#]+/.test(target)
     if (
       !parallelWorkspaceComposerAvailable({
-        projectPath: onPlace() ? activeTaskScope().projectPath : activeProjectPath(),
+        projectPath: onPlace() || localTask() ? activeTaskScope().projectPath : activeProjectPath(),
         taskOpen: taskRoute(),
         draftOpen: taskDraftRoute() || (onPlace() && Boolean(activeDraftID())),
         returnTaskOpen: targetIsTask || Boolean(coveredSessionID()),
@@ -3064,17 +3088,17 @@ export default function NewLayout(props: ParentProps) {
   }
 
   const openMainAgent = async () => {
-    // An agent's task is on this computer. With another server open that one does not know it, so its record says.
+    // With another server open that one does not know an agent's task: the address or the agent's record says which.
     const engine = agentEngine()
-    const closing = engine.key === server.key ? undefined : activeAgentWorkspace()
+    const own = { sync: serverSync(), key: server.key }
+    const closing = engine.key === own.key ? undefined : activeAgentWorkspace()
     const parent =
-      closing &&
-      (routedWorkspaceScope()?.parentSessionId ??
-        swarmRuns().find((run) => run.id === closing.swarmRunId)?.parentSessionId ??
-        closing.parentSessionId)
+      localTask()?.taskId ??
+      (closing &&
+        (routedWorkspaceScope()?.parentSessionId ??
+          swarmRuns().find((run) => run.id === closing.swarmRunId)?.parentSessionId ??
+          closing.parentSessionId))
     const sessionID = parent || mainTaskSessionID()
-    const home = parent ? engine : { sync: serverSync(), key: server.key }
-    const projects = parent ? server.projects.forServer(engine.key) : server.projects
     if (!sessionID) {
       showToast({
         title: "Main agent unavailable",
@@ -3084,7 +3108,15 @@ export default function NewLayout(props: ParentProps) {
     }
     surfaces.review.hide()
     surfaces.runs.hide()
-    const resolved = await home.sync.session.lineage.resolve(sessionID).catch(() => undefined)
+    const find = (from: typeof own) =>
+      from.sync.session.lineage.resolve(sessionID).then(
+        (lineage) => ({ ...lineage, from }),
+        () => undefined,
+      )
+    // Today's design can have started the agent for a task on the other server.
+    const resolved = (parent ? await find(engine) : undefined) ?? (await find(own))
+    const home = resolved?.from ?? (parent ? engine : own)
+    const projects = home.key === own.key ? server.projects : server.projects.forServer(home.key)
     const projectPath = resolved?.root.directory || routeContextProjectPath() || (await resolveActiveProjectPath())
     if (projectPath) {
       projects.open(projectPath)
@@ -6061,8 +6093,8 @@ export default function NewLayout(props: ParentProps) {
               <Show when={pastMachineCores()}>
                 <p class="rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]">
                   This puts {launchTotal()} agents on a {machineCores()}-core computer. Vector will start them all;
-                  builds and tests will wait their turn for CPU, and every agent uses up the
-                  plan, key or account it runs on.
+                  builds and tests will wait their turn for CPU, and every agent uses up the plan, key or account it
+                  runs on.
                 </p>
               </Show>
 

@@ -1723,17 +1723,37 @@ export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
 }
 
 // A repository git cannot open, or a folder that is away, looks to git itself like no repository at all.
-async function inRepository(folder: string): Promise<boolean> {
-  if (!(await stat(folder).catch(() => undefined))) return true
-  if (await lstat(join(folder, ".git")).catch(() => undefined)) return true
-  return dirname(folder) !== folder && inRepository(dirname(folder))
+async function inRepository(sourcePath: string) {
+  const folder = await realpath(sourcePath).catch(() => undefined)
+  if (!folder) return true
+  const above = (path: string): string[] => (dirname(path) === path ? [path] : [path, ...above(dirname(path))])
+  const found = await Promise.all(
+    above(folder).map(async (path) => {
+      const git = join(path, ".git")
+      if ((await stat(git).catch(() => undefined))?.isFile()) return true
+      // Git goes past an empty folder of that name, and so does this.
+      return Boolean(
+        await lstat(join(git, "HEAD"))
+          .catch(() => lstat(join(git, "objects")))
+          .catch(() => undefined),
+      )
+    }),
+  )
+  return found.includes(true)
 }
 
-// Before the first commit there is no HEAD to compare with, only an empty tree.
+// Before a branch's first commit there is no HEAD to compare with, only an empty tree. A branch that is there but
+// cannot be read is damage, and stays an error.
 async function mainBase(root: string) {
   const head = await runGit(["rev-parse", "--verify", "--quiet", "HEAD"], root, { allowFailure: true })
   if (!head.failed) return "HEAD"
-  if ((await runGit(["rev-list", "--all", "-n", "1"], root)).stdout.trim()) return "HEAD"
+  const branch = (await runGit(["symbolic-ref", "--quiet", "HEAD"], root, { allowFailure: true })).stdout.trim()
+  if (!branch) return "HEAD"
+  const inside = async (name: string) =>
+    resolve(root, (await runGit(["rev-parse", "--git-path", name], root)).stdout.trim())
+  if (await lstat(await inside(branch)).catch(() => undefined)) return "HEAD"
+  const packed = await readFile(await inside("packed-refs"), "utf8").catch(() => "")
+  if (packed.split("\n").some((line) => line.endsWith(` ${branch}`))) return "HEAD"
   return (await runGit(["hash-object", "-t", "tree", "--stdin"], root, { input: "" })).stdout.trim()
 }
 
@@ -3078,8 +3098,10 @@ async function admitExternalFollowUp(
   }
 
   const controller = new AbortController()
-  // Asked again: a merge can have started while the questions above were answered.
+  // Asked again: a merge can have started, or even ended, while the questions above were answered.
   requireUnsettled(id)
+  if (readRecords().find((record) => record.id === id)?.mergeState !== "none")
+    throw new Error("Merged or discarded workspaces cannot be continued.")
   // Registered BEFORE any status write: listParallelWorkspaces rewrites a
   // running record it cannot find in these maps to "failed", and the renderer
   // polls that list every 1.5s.

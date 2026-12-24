@@ -251,6 +251,18 @@ describe("the review names everything a merge brings over (188)", () => {
     const diff = await mainWorkingTreeDiff(sourcePath)
     expect(diff).toContain("+export const staged = 1")
     expect(diff).toContain("+export const fresh = 1")
+    // The same on a branch without a commit in a repository that has others.
+    await runGit(["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "first"], sourcePath)
+    await runGit(["switch", "-q", "--orphan", "empty"], sourcePath)
+    expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const fresh = 1")
+    await writeFile(join(sourcePath, ".git", "refs", "heads", "empty"), "broken")
+    await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow()
+  })
+
+  test("an empty .git folder above is no damaged repository", async () => {
+    await mkdir(join(sourcePath, ".git"), { recursive: true })
+    await mkdir(join(sourcePath, "web"))
+    expect(await mainWorkingTreeDiff(join(sourcePath, "web"))).toBe("")
   })
 
   const checked = (script: string) =>
@@ -1777,8 +1789,7 @@ describe("a managed copy of a repository the person goes on working in", () => {
         expect((await mergeParallelWorkspaceSelection(record.id, { files: [part] }, true)).error).toContain(
           "docs is a link to another folder now",
         )
-      for (const name of [...odd, 'o"ld.txt'])
-        expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
+      for (const name of [...odd, 'o"ld.txt']) expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
       await rm(join(sourcePath, "docs"))
       await rename(join(sourcePath, "moved"), join(sourcePath, "docs"))
       const quoted = parts.find((part) => part.includes("uote"))!

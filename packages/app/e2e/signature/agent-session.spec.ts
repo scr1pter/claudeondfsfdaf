@@ -1067,6 +1067,24 @@ test("with another server open, a merged agent leads back to its task on this co
   await expect(page.getByText("Main agent unavailable")).toHaveCount(0)
 })
 
+test("with another server open, a merged Vector agent's own chat leads back to its task", async ({ page }) => {
+  const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+  const scope = new URLSearchParams({ project: boardRecord.sourcePath, parentSession: PARENT_ID })
+  await open(
+    page,
+    { record: { runtime: "vector", agentSessionId: "ses_packaging" } },
+    { path: `/server/${base64Encode(here)}/session/ses_packaging?${scope}`, route: otherServer([]) },
+  )
+  // The window has the agent's record once it offers the review of its work.
+  await expect(page.getByRole("button", { name: /Review/ }).first()).toBeVisible()
+  await page.waitForTimeout(2_000)
+  await page.evaluate(() => {
+    const record = (window as unknown as { agentSession: { record: Record<string, unknown> } }).agentSession.record
+    Object.assign(record, { mergeState: "merged", status: "merged", revision: Number(record.revision) + 1 })
+  })
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(here)}/session/${PARENT_ID}`))
+})
+
 test.describe("the main working tree in Changes", () => {
   const mainDiff = (page: Page, kind: "slow" | "fails" | "clean") =>
     page.evaluate((kind) => {
