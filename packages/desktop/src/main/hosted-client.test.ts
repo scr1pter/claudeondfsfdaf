@@ -33,12 +33,16 @@ function world(
   answer: (call: Call) => Response | Promise<Response>,
   token: string | null = TOKEN,
   held: (session: string | undefined) => Promise<ZdrCopy.Hold | undefined> = async () => undefined,
+  tokenRead: () => void = () => {},
 ) {
   const calls: Call[] = []
   const windows: LiveViewTarget[] = []
   const opened: string[] = []
   const client = createHostedClient({
-    token: async () => token ?? undefined,
+    token: async () => {
+      tokenRead()
+      return token ?? undefined
+    },
     held,
     site: SITE,
     fetch: async (url, init) => {
@@ -126,6 +130,22 @@ describe("requests", () => {
     const silent = world(() => Response.json({}), TOKEN, () => Promise.reject(new Error("The engine stopped.")))
     expect(await silent.client.request(start)).toMatchObject({ ok: false, code: "ZDR" })
     expect(silent.calls).toEqual([])
+    // Turned on while the token is read (a keychain that asks, a slow disk): the prompt still stays here.
+    for (const input of [start, queue]) {
+      const zdr = { on: false }
+      const late = world(
+        () => Response.json({}),
+        TOKEN,
+        async () => (zdr.on ? "on" : undefined),
+        () => void (zdr.on = true),
+      )
+      expect(await late.client.request(input)).toEqual({
+        ok: false,
+        code: "ZDR",
+        message: ZdrCopy.outside("cloud-computer", "on"),
+      })
+      expect(late.calls).toEqual([])
+    }
     // With it off the conversation's ID stops here.
     const off = world(() => Response.json({}))
     await off.client.request(start)

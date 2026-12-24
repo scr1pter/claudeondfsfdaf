@@ -35,8 +35,8 @@ import type { BrowserWindowConstructorOptions } from "electron"
 // Requests are Vector Local's `cloud-computer` source (blocked under Vector Local), and so is the live view window.
 //
 // `start` and `queue` carry the person's words, which no zero data retention agreement covers once they reach
-// vectordev.ai. The composer's button is off then, and here they are refused before the token is read or anything is
-// sent, whatever the screens showed.
+// vectordev.ai. The composer's button is off then, and here they are refused before the token is read and again right
+// before anything is sent, whatever the screens showed.
 
 export type HostedResult =
   | { ok: true; body: Record<string, unknown> }
@@ -87,19 +87,25 @@ export function createHostedClient(deps: Dependencies) {
       deps.fetch ? (target, options) => deps.fetch!(String(target), options ?? {}) : undefined,
     )
 
+  /** Why a conversation's words stay on this computer, asked now. An engine that cannot say holds them. */
+  async function refusal(session: unknown): Promise<HostedResult | undefined> {
+    const held = await deps.held(typeof session === "string" ? session : undefined).catch(() => "unknown" as const)
+    return held && { ok: false, code: "ZDR", message: ZdrCopy.outside("cloud-computer", held) }
+  }
+
   async function request(input: unknown): Promise<HostedResult> {
     const route = hostedRoute(input)
     if (!route) return { ok: false, message: "Vector could not send that to the cloud computer." }
     const { kind, session } = input as Record<string, unknown>
-    if (kind === "start" || kind === "queue") {
-      const held = await deps
-        .held(typeof session === "string" ? session : undefined)
-        .catch(() => "unknown" as const)
-      if (held) return { ok: false, code: "ZDR", message: ZdrCopy.outside("cloud-computer", held) }
-    }
+    const words = kind === "start" || kind === "queue"
+    const refused = words ? await refusal(session) : undefined
+    if (refused) return refused
     const secret = await deps.token().catch(() => undefined)
     if (!secret)
       return { ok: false, status: 401, code: "SIGN_IN", message: "Sign in to Vector to use your cloud computer." }
+    // Reading the token takes a moment, or a keychain's question: zero data retention may be on by now.
+    const late = words ? await refusal(session) : undefined
+    if (late) return late
     const response = await send(`${site}${route.path}`, {
       method: route.method,
       headers: {
