@@ -4359,7 +4359,9 @@ unixNoLLMServer(
         await symlink(".env", path.join(dir, "notes.txt"))
         await symlink(path.join("certs", "server.pem"), path.join(dir, "photo.bin"))
         await symlink("guide.md", path.join(dir, "readme.txt"))
+        await symlink(".npmrc", path.join(dir, "registry.txt"))
       })
+      yield* writeText(path.join(dir, ".npmrc"), "save-exact=true")
       const { prompt, sessions } = yield* boot()
       const permission = yield* Permission.Service
       const send = Effect.fnUntraced(function* (part: { mime: string; filename: string; url: string }) {
@@ -4431,6 +4433,10 @@ unixNoLLMServer(
       const ordinary = yield* mention("readme.txt")
       expect(ordinary.asked).toEqual([])
       expect(ordinary.text).toContain("ordinary-guide")
+      // An agent reads a repository's own settings without a question, so a link to them asks none either.
+      const settings = yield* mention("registry.txt")
+      expect(settings.asked).toEqual([])
+      expect(settings.text).toContain("save-exact=true")
     }),
   { trusted: true, git: true, config: cfg },
   90_000,
