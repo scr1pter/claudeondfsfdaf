@@ -68,7 +68,9 @@ export async function askHelp(input: {
   if (result.held) return keep(result.error ?? input.noAnswer)
   batch(() => {
     setConversation("busy", false)
-    if (!result.reply) return setConversation("error", result.error ?? input.noAnswer)
+    // The desktop's words for an outage end in an email address, which this design shows nowhere.
+    if (!result.reply)
+      return setConversation("error", result.error?.replace(/ Email \S+@\S+ [^.]*\.$/, "") ?? input.noAnswer)
     setConversation("turns", (items) => [...items, { role: "assistant" as const, content: result.reply! }])
   })
 }
