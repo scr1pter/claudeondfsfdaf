@@ -613,16 +613,18 @@ test("share: the expiry menu has its check before the label, and every label in 
     .click()
   const rows = page.getByRole("menu", { name: "Public copy expiry" }).getByRole("menuitemradio")
   await expect(rows).toHaveText(["1 day", "7 days", "30 days"])
-  const places = await rows.evaluateAll((all) =>
-    all.map((row) => {
-      const left = (part: string) =>
-        Math.round(
-          row.querySelector(`[data-part="${part}"]`)!.getBoundingClientRect().left - row.getBoundingClientRect().left,
-        )
-      return [left("check"), left("label")]
-    }),
-  )
-  expect(places).toEqual([
+  const places = () =>
+    rows.evaluateAll((all) =>
+      all.map((row) => {
+        const left = (part: string) =>
+          Math.round(
+            row.querySelector(`[data-part="${part}"]`)!.getBoundingClientRect().left - row.getBoundingClientRect().left,
+          )
+        return [left("check"), left("label")]
+      }),
+    )
+  // The menu is drawn a little smaller while it opens.
+  await expect.poll(places).toEqual([
     [10, 32],
     [10, 32],
     [10, 32],
