@@ -147,7 +147,10 @@ async function keyboardPick(page: Page, name: string, option: string | RegExp, s
   await page.keyboard.press("Home")
   await expect.poll(focused).toBe(0)
   const wanted = page.getByRole("menuitemradio", { name: option, exact: true })
-  const place = await wanted.evaluate((row) => [...document.querySelectorAll('[role="menuitemradio"]')].indexOf(row))
+  // In its own menu: the one before it may still be fading out, with rows of its own.
+  const place = await wanted.evaluate((row) =>
+    [...(row.closest('[role="menu"]')?.querySelectorAll('[role="menuitemradio"]') ?? [])].indexOf(row),
+  )
   for (const row of Array.from({ length: place }, (_, index) => index + 1)) {
     await page.keyboard.press("ArrowDown")
     await expect.poll(focused).toBe(row)
@@ -310,6 +313,17 @@ test("Appearance: every row changes the window and survive a reload", async ({ p
   await back()
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
   await expect(strip).toHaveCount(0)
+})
+
+test("Escape leaves Settings also while the menu of a pick is still fading out", async ({ page }) => {
+  await open(page, "appearance")
+  await page.addStyleTag({ content: '[role="menu"][data-closed] { animation-duration: 20s !important }' })
+  await select(page, "When the sidebar is hidden").press("Enter")
+  await page.getByRole("menuitemradio", { name: "Show a slim rail", exact: true }).press("Enter")
+  await expect(page.locator('[role="menu"][data-closed]')).toHaveCount(1)
+  await expect(page.locator('[role="menu"] :focus')).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
 })
 
 test("Browser: each choice is a permission rule that survives a reload", async ({ page }) => {
