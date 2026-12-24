@@ -556,6 +556,86 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
 })
 
 for (const on of [true, false])
+  for (const end of ["ready", "changed", "unreadable"] as const)
+    test(`flag ${on ? "on" : "off"}: Enter waits for a picture on its way (${end})`, async ({ page }) => {
+      const setup = scenario({})
+      // A model that takes pictures.
+      const provider = setup.mock.provider as { all: { models: Record<string, object> }[] }
+      for (const item of provider.all)
+        for (const id in item.models) item.models[id] = { ...item.models[id], modalities: { input: ["text", "image"] } }
+      if (!on) {
+        await page.setViewportSize({ width: 1520, height: 900 })
+        await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      }
+      // The browser reads the picture for as long as the test wants.
+      await page.addInitScript(() => {
+        const read = FileReader.prototype.readAsDataURL
+        const gate = Promise.withResolvers<void>()
+        Object.assign(window, { pictureRead: gate.resolve })
+        FileReader.prototype.readAsDataURL = function (blob) {
+          void gate.promise.then(() => read.call(this, blob))
+        }
+      })
+      if (on) await open(page, {}, setup)
+      if (!on) await page.goto(setup.paths.session)
+      const editor = page.locator('[data-component="prompt-input"]').first()
+      const send = page.locator('[data-action="prompt-submit"]').first()
+      // In the box: the message that went out shows the picture too.
+      const picture = page.getByRole("button", { name: /^Remove (attachment|panel\.png)$/ })
+      const kept = page.getByText("Your message was not sent", { exact: true })
+      const sent: string[] = []
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().includes("/prompt_async")) sent.push(request.postData() ?? "")
+      })
+      await editor.click()
+      await page.keyboard.type("What is wrong here?")
+      await editor.evaluate((box, broken) => {
+        const bytes = Uint8Array.from(
+          atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="),
+          (letter) => letter.charCodeAt(0),
+        )
+        const data = new DataTransfer()
+        data.items.add(
+          broken
+            ? new File([Uint8Array.of(0, 255, 1, 2)], "panel.bmp", { type: "image/bmp" })
+            : new File([bytes], "panel.png", { type: "image/png" }),
+        )
+        box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+        box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+      }, end === "unreadable")
+      if (end === "unreadable") {
+        await expect(kept).toBeVisible()
+        // One message says it all, with the reason.
+        await expect(page.getByText("The source image could not be decoded.", { exact: true })).toHaveCount(1)
+        await expect(page.getByText("Image couldn't be prepared", { exact: true })).toHaveCount(0)
+        await expect(editor).toHaveText("What is wrong here?")
+        await expect(send).toBeEnabled()
+        return expect(sent).toHaveLength(0)
+      }
+      await expect(send).toHaveAttribute("aria-busy", "true")
+      await expect(editor).toHaveText("What is wrong here?")
+      if (end === "changed") {
+        await page.keyboard.press("End")
+        await page.keyboard.type(" And there?")
+        await expect(kept).toBeVisible()
+        await expect(send).not.toHaveAttribute("aria-busy")
+      }
+      expect(sent).toHaveLength(0)
+      await page.evaluate(() => (window as unknown as { pictureRead: () => void }).pictureRead())
+      if (end === "changed") {
+        await expect(picture).toHaveCount(1)
+        await expect(editor).toHaveText("What is wrong here? And there?")
+        return expect(sent).toHaveLength(0)
+      }
+      await expect.poll(() => sent.length).toBe(1)
+      expect(sent[0]).toContain("What is wrong here?")
+      expect(sent[0]).toContain("data:image/png;base64,")
+      await expect(editor).toHaveText("")
+      await expect(picture).toHaveCount(0)
+      await expect(kept).toHaveCount(0)
+    })
+
+for (const on of [true, false])
   test(`flag ${on ? "on" : "off"}: a picture in the box stays there while a terminal command runs and the history is read`, async ({
     page,
   }) => {

@@ -19,7 +19,7 @@ import { CloseGlyph, LiveGlyph, RunningMark } from "./tree/glyphs"
 import { Keyed } from "./tree/keyed"
 import type { Tree } from "./tree/use-tree"
 
-export function RailLive(props: { tree: Tree; onReview: () => void }) {
+export function RailLive(props: { tree: Tree }) {
   const ctx = useFrameContext()
   const [open, setOpen] = createSignal(false)
   const [button, setButton] = createSignal<HTMLElement>()
@@ -29,9 +29,7 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
   const pick = (item: LiveItem) => {
     picked = item.review ? item.href : undefined
     setOpen(false)
-    if (item.href) return ctx.navigate(item.href)
-    // A review is no session: its row opens Vectorscope.
-    if (item.kind === "scope") props.onReview()
+    ctx.navigate(item.href)
   }
 
   // ⌘⇧L: the header's pill answers where there is one. Settings has no such header, and with nothing live no pill shows.

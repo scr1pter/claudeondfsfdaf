@@ -43,6 +43,7 @@ import {
   isHiddenProvider,
   matchRank,
   modelDisplayName,
+  pickerModelName,
   type PickerSection,
 } from "@/utils/provider-brand"
 import { useCodiumRing } from "../../data/codium-ring"
@@ -271,7 +272,7 @@ function CodiumSection(props: { lists: Lists; query: string; off: boolean }) {
   })
   const items = createMemo(() =>
     (props.lists.codium()?.items ?? []).filter(
-      (item) => matchRank(item, props.query.toLowerCase(), props.lists.now) !== undefined,
+      (item) => matchRank(item, props.query.toLowerCase(), props.lists.now, pickerModelName(item)) !== undefined,
     ),
   )
   // The plan a model starts at, as the engine's list says it. An older one names it only for a model the account does
@@ -419,7 +420,9 @@ function ProviderCard(props: { lists: Lists; section: PickerSection<Item>; query
   const [all, setAll] = createSignal(false)
   const off = () => props.lists.refused(props.section.items[0]!)
   const matches = createMemo(() =>
-    props.section.items.filter((item) => matchRank(item, props.query.toLowerCase(), props.lists.now) !== undefined),
+    props.section.items.filter(
+      (item) => matchRank(item, props.query.toLowerCase(), props.lists.now, pickerModelName(item)) !== undefined,
+    ),
   )
   // A search opens every provider with a match, as it does in the picker.
   const found = () => !!props.query && matches().length > 0
@@ -666,7 +669,7 @@ function JobMenu(props: {
   const groups = createMemo(() => {
     const term = query().trim().toLowerCase()
     const found = (item: Item, name: string) =>
-      matchRank(item, term, props.lists.now) !== undefined || name.toLowerCase().includes(term)
+      matchRank(item, term, props.lists.now, pickerModelName(item)) !== undefined || name.toLowerCase().includes(term)
     const codium = props.lists.codium()
     return [
       ...(codium ? [{ name: codium.label, items: codium.items }] : []),

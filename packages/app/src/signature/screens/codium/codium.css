@@ -444,7 +444,8 @@ html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"][r
 }
 
 /* It stands at the message box's model, which it changes: that chip shows as open too. */
-html[data-shell="signature"] [data-component="vxs-chip"][data-action="prompt-model"][data-other-open] {
+html[data-shell="signature"]
+  [data-component="vxs-chip"][data-chip="model"][data-chip][data-action="prompt-model"][data-other-open] {
   background: var(--vxs-row-pressed);
   color: var(--vxs-text);
 }

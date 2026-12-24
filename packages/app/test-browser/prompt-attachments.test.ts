@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
-import { createPromptAttachmentsCore } from "@/components/prompt-input/attachments"
+import { createPromptAttachmentsCore, filesComing } from "@/components/prompt-input/attachments"
 import { createPromptState } from "@/context/prompt"
 
 describe("prompt attachment session ownership", () => {
@@ -99,6 +99,46 @@ describe("prompt attachment session ownership", () => {
 
       expect(images(sessions.A)).toHaveLength(1)
       expect(images(sessions.B)).toHaveLength(0)
+      dispose()
+    })
+  })
+})
+
+describe("what a message waits for", () => {
+  const picture = (name: string) => new File([new Uint8Array(1024)], name, { type: "image/png" })
+  const setup = () => {
+    const sessions = { A: createPromptState(), B: createPromptState() }
+    const page = { session: "A" as "A" | "B" }
+    const attachments = createPromptAttachmentsCore({
+      capture: () => sessions[page.session].capture(),
+      editor: () => document.createElement("div"),
+    })
+    return { sessions, page, attachments, coming: () => filesComing(sessions[page.session].capture()) }
+  }
+
+  test("every file on its way into this box, and no other one's", async () => {
+    await createRoot(async (dispose) => {
+      const { sessions, page, attachments, coming } = setup()
+      expect(coming()).toBeUndefined()
+      void attachments.addAttachments([picture("a.png"), picture("b.png")])
+      page.session = "B"
+      expect(coming()).toBeUndefined()
+      page.session = "A"
+      expect(await coming()).toBe(true)
+      expect(images(sessions.A)).toHaveLength(2)
+      expect(coming()).toBeUndefined()
+      dispose()
+    })
+  })
+
+  test("a file that could not be added is told, and an empty clipboard is none", async () => {
+    await createRoot(async (dispose) => {
+      const { attachments, coming } = setup()
+      void attachments.addAttachments([picture("a.png"), new File([Uint8Array.of(0, 1, 2)], "a.bin")])
+      expect(await coming()).toBe(false)
+      void attachments.addClipboardAttachment(Promise.resolve(null))
+      expect(await coming()).toBe(true)
+      expect(coming()).toBeUndefined()
       dispose()
     })
   })

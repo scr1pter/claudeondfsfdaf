@@ -12,6 +12,7 @@ import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { stopComputer } from "@/features/computer/stop-computer"
+import { stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { readPlan, type PlanSession, type UsePlan } from "./use-plan"
 import { planUnsaved } from "./use-plan-drafts"
@@ -210,6 +211,7 @@ export function usePlanActions(plan: UsePlan) {
         const stop = () => {
           const box = composer()
           if (box) return box.stop()
+          stopWaits(session.id)
           stopComputer(platform, session.id)
           return client.session.abort({ sessionID: session.id }).then(
             () => true,

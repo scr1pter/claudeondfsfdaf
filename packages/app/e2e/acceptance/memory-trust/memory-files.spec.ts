@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
-import type { BrowserContext, Page } from "@playwright/test"
+import type { BrowserContext, Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   clearLocalMemory,
   localMemoryPath,
@@ -18,7 +19,8 @@ import {
   test,
   waitForReply,
 } from "../helpers"
-import { card, closeSettings, configDir, dataDir, holding, memoryPage } from "./support-b"
+import { card, closeSettings, configDir, dataDir, holding } from "./support-b"
+import { listed, openPanel, showScope, toSection } from "./panel"
 
 // The memory file (feature 58): MEMORY.md, which Settings > Memory > "Your memory file" opens, edits and erases in the
 // desktop app. The page is the app's own and the engine that reads the file is the run's own. The desktop's part is its
@@ -69,7 +71,7 @@ async function asDesktop(context: BrowserContext) {
     // Only the Memory page asks for it: the rest of the app stays the web build it is.
     Object.defineProperty(window, "api", {
       configurable: true,
-      get: () => (document.querySelector(".settings-memory") ? api : undefined),
+      get: () => (document.querySelector(".settings-memory, [data-vxs-brain]") ? api : undefined),
     })
   })
   await context.route("**/src/entry.tsx*", async (route) => {
@@ -86,23 +88,26 @@ async function openFile(page: Page, project: string) {
   return filePanel(page)
 }
 
-/** Settings > Memory > Every repository, at the memory file's card. */
+/** Settings > Memory, at the person's own memory, where the memory file's card is. */
 async function filePanel(page: Page) {
-  const panel = await memoryPage(page)
-  await everyRepository(panel)
+  const panel = await openPanel(page)
+  await showScope(panel, "personal")
   const own = card(panel, "Your memory file")
   await expect(own.getByText(file())).toBeVisible()
   return own
 }
 
-const everyRepository = (panel: ReturnType<typeof card>) =>
-  panel
-    .getByRole("tablist", { name: "Whose memory" })
-    .getByRole("tab", { name: "Every repository", exact: true })
-    .click()
+const box = (own: Locator) => own.getByRole("textbox", { name: /^(Memory \(Markdown\)|Edit local memory)$/ })
+const press = (own: Locator, name: string | RegExp) => own.getByRole("button", { name, exact: true }).click()
+const save = (own: Locator) => press(own, /^Save( memory)?$/)
 
-const box = (own: ReturnType<typeof card>) => own.getByRole("textbox", { name: "Memory (Markdown)" })
-const press = (own: ReturnType<typeof card>, name: string) => own.getByRole("button", { name, exact: true }).click()
+/** There is no file: today's card says so, the new design's offers to add one and has nothing to erase. */
+async function expectNone(own: Locator) {
+  await expect(own.getByRole("button", { name: "Add local memory", exact: true })).toBeVisible()
+  if (await signature(own.page()))
+    return expect(own.getByRole("button", { name: "Erase everything", exact: true })).toBeDisabled()
+  await expect(own.getByText("Nothing remembered yet.")).toBeVisible()
+}
 
 test.beforeEach(({ context }) => asDesktop(context))
 
@@ -112,7 +117,7 @@ test("what is written there is saved as typed, listed, sent with the next prompt
 }) => {
   const project = await newProject("memory-file")
   const own = await openFile(page, project)
-  await expect(own.getByText("Nothing remembered yet.")).toBeVisible()
+  await expectNone(own)
   await press(own, "Add local memory")
   const text = [
     "# About me",
@@ -122,14 +127,14 @@ test("what is written there is saved as typed, listed, sent with the next prompt
     "- Paths like ../../etc/passwd are examples",
   ].join("\n")
   await box(own).fill(text)
-  await press(own, "Save memory")
+  await save(own)
   await expect(own.getByText("5 entries")).toBeVisible()
   expect(await readFile(file(), "utf8")).toBe(text)
   expect((await stat(file())).mode & 0o777).toBe(0o600)
   // The list beside it reads the file again at once.
-  const list = page.locator(".settings-memory-list")
+  const list = listed(page.locator(".settings-memory, [data-vxs-brain]"))
   await expect(list.getByText("I live by the Ornithomimus calendar")).toBeVisible()
-  await own.getByText("Show everything Vector remembers").click()
+  await own.getByText(/^Show everything( Vector remembers)?$/).click()
   await expect(own.locator("pre")).toHaveText(text)
 
   await model.setDefault({ text: "Noted." })
@@ -140,9 +145,9 @@ test("what is written there is saved as typed, listed, sent with the next prompt
   expect(JSON.stringify(await model.chats())).toContain("Ornithomimus calendar")
 
   await filePanel(page)
-  await press(own, "Erase local memory")
+  await press(own, /^Erase (local memory|everything)$/)
   await press(own, "Erase everything")
-  await expect(own.getByText("Nothing remembered yet.")).toBeVisible()
+  await expectNone(own)
   await expect(list.getByText("I live by the Ornithomimus calendar")).toHaveCount(0)
   expect(await holding(configDir(), "Ornithomimus")).toEqual([])
   expect(await holding(dataDir(), "Ornithomimus")).toEqual([])
@@ -167,20 +172,21 @@ test("a file changed on disk, or in a second window, is never overwritten unseen
   const theirs = await filePanel(second)
   await press(theirs, "Edit local memory")
   await box(theirs).fill("- Use Bun and theirs")
-  await press(theirs, "Save memory")
+  await save(theirs)
   await expect(box(theirs)).toHaveCount(0)
   expect(await readFile(file(), "utf8")).toBe("- Use Bun and theirs")
 
-  await press(own, "Save memory")
+  await save(own)
   await expect(own.getByRole("alert")).toContainText("changed on disk since you opened it, so nothing was saved")
   await expect(box(own)).toHaveValue("- Use Bun and mine")
-  await own.getByText("Show everything Vector remembers").click()
+  // The new design shows what the file holds now by itself.
+  if (!(await signature(page))) await own.getByText("Show everything Vector remembers").click()
   await expect(own.locator("pre")).toHaveText("- Use Bun and theirs")
   expect(await readFile(file(), "utf8")).toBe("- Use Bun and theirs")
 
   // Taken knowingly: both texts together.
   await box(own).fill("- Use Bun and mine\n- Use Bun and theirs")
-  await press(own, "Save memory")
+  await save(own)
   await expect(box(own)).toHaveCount(0)
   expect(await readFile(file(), "utf8")).toBe("- Use Bun and mine\n- Use Bun and theirs")
 
@@ -188,10 +194,10 @@ test("a file changed on disk, or in a second window, is never overwritten unseen
   await press(own, "Edit local memory")
   await box(own).fill("- Mine again")
   await rm(file())
-  await press(own, "Save memory")
+  await save(own)
   await expect(own.getByRole("alert")).toContainText("changed on disk")
   await press(own, "Cancel")
-  await expect(own.getByText("Nothing remembered yet.")).toBeVisible()
+  await expectNone(own)
   expect(await holding(configDir(), "Mine again")).toEqual([])
 })
 
@@ -199,13 +205,13 @@ test("text not saved is still there after another tab, Settings closed, or an en
   await writeFile(file(), "- Use Bun\n")
   const project = await newProject("memory-file-unsaved")
   const own = await openFile(page, project)
-  const panel = page.locator(".settings-memory")
+  const panel = page.locator(".settings-memory, [data-vxs-brain]")
   await press(own, "Edit local memory")
   await box(own).fill("- Half a thou")
 
-  await panel.getByRole("tab", { name: "Documents", exact: true }).click()
+  await toSection(panel, "Documents")
   await expect(box(own)).toHaveCount(0)
-  await panel.getByRole("tab", { name: "Memory", exact: true }).click()
+  await toSection(panel, "Memory")
   await expect(box(own)).toHaveValue("- Half a thou")
 
   await closeSettings(page)
@@ -220,7 +226,7 @@ test("text not saved is still there after another tab, Settings closed, or an en
   await box(own).pressSequentially(" more")
   await expect(box(own)).toHaveValue("- Half a thought more")
   expect(await readFile(file(), "utf8")).toBe("- Use Bun\n")
-  await press(own, "Save memory")
+  await save(own)
   await expect(box(own)).toHaveCount(0)
   expect(await readFile(file(), "utf8")).toBe("- Half a thought more")
 
@@ -241,7 +247,7 @@ test("a save that cannot be made says why, keeps the text and leaves the disk as
 
   // A folder where the file belongs.
   await mkdir(file())
-  await press(own, "Save memory")
+  await save(own)
   await expect(own.getByRole("alert")).toContainText("Vector could not save local memory: EISDIR")
   await expect(own.getByRole("alert")).not.toContainText("remote method")
   await expect(box(own)).toHaveValue("- Mine")
@@ -249,7 +255,7 @@ test("a save that cannot be made says why, keeps the text and leaves the disk as
 
   // Nor is a device read without end, or replaced.
   await symlink("/dev/zero", file())
-  await press(own, "Save memory")
+  await save(own)
   await expect(own.getByRole("alert")).toContainText("MEMORY.md is not a file")
   expect((await stat(file())).isCharacterDevice()).toBe(true)
   await rm(file())
@@ -257,14 +263,14 @@ test("a save that cannot be made says why, keeps the text and leaves the disk as
   // Another encoding is not read as text, nor lost to a save.
   const latin = Buffer.from("- Caf\xe9\n", "latin1")
   await writeFile(file(), latin)
-  await press(own, "Save memory")
+  await save(own)
   await expect(own.getByRole("alert")).toContainText("not UTF-8 text")
   expect((await readFile(file())).equals(latin)).toBe(true)
   await rm(file())
 
   // Its folder gone altogether is made again.
   await rm(configDir(), { recursive: true })
-  await press(own, "Save memory")
+  await save(own)
   await expect(box(own)).toHaveCount(0)
   expect(await readFile(file(), "utf8")).toBe("- Mine")
 })
@@ -282,7 +288,7 @@ test("a large file, a linked one and Windows line ends come through a save whole
   await press(own, "Edit local memory")
   await box(own).press("ControlOrMeta+End")
   await box(own).pressSequentially("- The last line")
-  await press(own, "Save memory")
+  await save(own)
   await expect(box(own)).toHaveCount(0)
   expect((await readFile(real, "utf8")) === [...lines, "- The last line"].join("\r\n")).toBe(true)
 
