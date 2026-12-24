@@ -304,13 +304,28 @@ function offInLocal(
 
 // The lane a model's requests take in a server's line. The session processor names the user's turn and its
 // subagents, and a title or a name is brief; any other request, such as a summary or a generated agent, is a helper.
-const lanes = new WeakMap<Model, { readonly priority: ModelSlots.Priority; readonly brief?: boolean }>()
+const lanes = new WeakMap<
+  Model,
+  {
+    readonly priority: ModelSlots.Priority
+    readonly brief?: boolean
+    readonly waits?: (waiting: boolean) => void
+  }
+>()
 
-/** A copy of `model` whose requests to a model server someone hosts wait in line as `priority`. */
-export function withPriority(model: Model, priority: ModelSlots.Priority): Model {
+/**
+ * A copy of `model` whose requests to a model server someone hosts wait in line as `priority`. `waits` hears when one
+ * has to wait and when its wait is over (ModelSlots.Request).
+ */
+export function withPriority(model: Model, priority: ModelSlots.Priority, waits?: (waiting: boolean) => void): Model {
   const copy = { ...model }
-  lanes.set(copy, { priority })
+  lanes.set(copy, { priority, waits })
   return copy
+}
+
+/** Who hears of the waits of `model`'s requests, when withPriority named one. */
+export function waitsOf(model: Model) {
+  return lanes.get(model)?.waits
 }
 
 /** The lane `model`'s requests wait in at a server's line: a helper unless the session processor named it. */
@@ -399,6 +414,7 @@ function fitted(
     readonly origin: string
     readonly permits: number | undefined
     readonly priority: ModelSlots.Priority
+    readonly waits?: (waiting: boolean) => void
     readonly context: number
     /** The most the reply may take, or undefined to leave the caller's limit. */
     readonly ceiling: number | undefined
@@ -409,6 +425,7 @@ function fitted(
       origin: input.origin,
       permits: input.permits,
       priority: input.priority,
+      waits: input.waits,
       signal: options.abortSignal,
     })
   const clamp = (options: LanguageModelV3CallOptions) => {
@@ -1627,9 +1644,17 @@ export interface Interface {
   }) => Effect.Effect<{ providerID: ProviderV2.ID; modelID: ModelV2.ID }, ModelNotFoundError>
   readonly codiumUnits?: (steps: readonly CodiumAuto.Usage[]) => Effect.Effect<number | undefined>
   readonly codiumEstimate?: (modelID: ModelV2.ID, promptTokens: number) => Effect.Effect<string, ModelNotFoundError>
-  readonly playbookModel?: (role: CodiumAuto.Role, promptTokens: number) => Effect.Effect<{
-    readonly providerID: ProviderV2.ID; readonly modelID: ModelV2.ID; readonly estimate?: string
-  }, ModelNotFoundError>
+  readonly playbookModel?: (
+    role: CodiumAuto.Role,
+    promptTokens: number,
+  ) => Effect.Effect<
+    {
+      readonly providerID: ProviderV2.ID
+      readonly modelID: ModelV2.ID
+      readonly estimate?: string
+    },
+    ModelNotFoundError
+  >
   readonly defaultModel: () => Effect.Effect<{ providerID: ProviderV2.ID; modelID: ModelV2.ID }, DefaultModelError>
   /** The model a saved choice names today: renamed providers map to their new ID, retired ones give undefined. */
   readonly savedModel: (model: {
@@ -3189,6 +3214,7 @@ const layer = Layer.effect(
         origin: at.origin,
         permits: at.permits,
         priority: priorityOf(model),
+        waits: waitsOf(model),
         context: at.hosted ? model.limit.context : 0,
         ceiling: at.hosted ? hostedCeiling(model, lanes.get(model)?.brief === true) : undefined,
       })
@@ -3481,12 +3507,29 @@ const layer = Layer.effect(
       return yield* Effect.tryPromise({
         try: async () => {
           const response = await ModelPlans.plansCatalog(`${ModelPlans.API_URL}/estimate`, {
-            method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
-            headers: { ...ModelPlans.clientHeaders(), Authorization: `Bearer ${token}`, "content-type": "application/json" },
-            body: JSON.stringify({ model: chosen.id, inputTokens: promptTokens, outputTokens: Math.min(chosen.maxOutputTokens, 8192), requests: 1 }),
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.timeout(10_000),
+            headers: {
+              ...ModelPlans.clientHeaders(),
+              Authorization: `Bearer ${token}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              model: chosen.id,
+              inputTokens: promptTokens,
+              outputTokens: Math.min(chosen.maxOutputTokens, 8192),
+              requests: 1,
+            }),
           })
-          const value = response.ok ? await response.json() as { share?: unknown } : undefined
-          if (!value || typeof value.share !== "string" || !["under 1%", "1–2%", "2–5%", "5–10%", "10–20%", "20–40%", "over 40%", "more than your month"].includes(value.share))
+          const value = response.ok ? ((await response.json()) as { share?: unknown }) : undefined
+          if (
+            !value ||
+            typeof value.share !== "string" ||
+            !["under 1%", "1–2%", "2–5%", "5–10%", "10–20%", "20–40%", "over 40%", "more than your month"].includes(
+              value.share,
+            )
+          )
             throw new Error("The model's usage estimate is unavailable.")
           return value.share
         },
@@ -3620,19 +3663,27 @@ const layer = Layer.effect(
       getBrainModel,
       codiumAuto,
       codiumEstimate,
-      codiumUnits: (steps) => Effect.gen(function* () {
-        if (steps.some((step) => step.providerID !== planID)) return undefined
-        return CodiumAuto.units(yield* modelPlans.catalog(yield* freeCredentials.get("vector")), steps)
-      }),
-      playbookModel: (role, promptTokens) => Effect.gen(function* () {
-        const token = yield* freeCredentials.get("vector")
-        const current = yield* modelPlans.catalog(token, { wait: true })
-        const chosen = CodiumAuto.role(current, role)
-        if (!chosen) return yield* new ModelNotFoundError({ providerID: planID, modelID: ModelV2.ID.make(role), codium: "unavailable" })
-        yield* getModel(planID, ModelV2.ID.make(chosen.id))
-        const estimate = role === "ceiling" ? yield* codiumEstimate(ModelV2.ID.make(chosen.id), promptTokens) : undefined
-        return { providerID: planID, modelID: ModelV2.ID.make(chosen.id), ...(estimate ? { estimate } : {}) }
-      }),
+      codiumUnits: (steps) =>
+        Effect.gen(function* () {
+          if (steps.some((step) => step.providerID !== planID)) return undefined
+          return CodiumAuto.units(yield* modelPlans.catalog(yield* freeCredentials.get("vector")), steps)
+        }),
+      playbookModel: (role, promptTokens) =>
+        Effect.gen(function* () {
+          const token = yield* freeCredentials.get("vector")
+          const current = yield* modelPlans.catalog(token, { wait: true })
+          const chosen = CodiumAuto.role(current, role)
+          if (!chosen)
+            return yield* new ModelNotFoundError({
+              providerID: planID,
+              modelID: ModelV2.ID.make(role),
+              codium: "unavailable",
+            })
+          yield* getModel(planID, ModelV2.ID.make(chosen.id))
+          const estimate =
+            role === "ceiling" ? yield* codiumEstimate(ModelV2.ID.make(chosen.id), promptTokens) : undefined
+          return { providerID: planID, modelID: ModelV2.ID.make(chosen.id), ...(estimate ? { estimate } : {}) }
+        }),
       defaultModel,
       savedModel,
       freeSignIn,

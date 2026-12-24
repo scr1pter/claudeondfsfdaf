@@ -730,6 +730,8 @@ test("beside the open pane in a small window, Approve and run stays inside the n
   const button = (await approve.boundingBox())!
   expect(button.x).toBeGreaterThanOrEqual(column.x)
   expect(button.x + button.width).toBeLessThanOrEqual(column.x + column.width)
+  // The panel gives way before the chat gets too narrow to read.
+  expect(column.width).toBeGreaterThanOrEqual(290)
   // Beside another pane the way to the plan stays too.
   await page.locator('[data-vxs-tool="changes"]').click()
   await expect(pane(page)).toHaveCount(0)
@@ -773,4 +775,10 @@ test("nothing can move the session page behind its closed terminal", async ({ pa
   const before = await header.boundingBox()
   await terminal.evaluate((node) => node.querySelector('[data-vxs-part="terminal"]')?.scrollIntoView({ block: "end" }))
   expect(await header.boundingBox()).toEqual(before)
+})
+
+test("the chat has one scrollbar, which takes no room, so its text does not move when it comes", async ({ page }) => {
+  await open(page)
+  const list = page.locator("[data-vector-session-conversation] .scroll-view__viewport").first()
+  await expect(list).toHaveCSS("scrollbar-width", "none")
 })

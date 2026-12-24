@@ -332,6 +332,35 @@ test.describe("the menu of an agent", () => {
     expect(await removed(page)).toEqual(["pw_packaging"])
   })
 
+  test("a merged agent has a menu only while its folder is still there, with Remove alone", async ({ page }) => {
+    await open(page)
+    const merge = (folderKept?: boolean) =>
+      page.evaluate((folderKept) => {
+        const fake = (window as unknown as { agentDashboard: Fake }).agentDashboard
+        fake.records = fake.records.map((item) =>
+          item.id === "pw_packaging"
+            ? { ...item, revision: item.revision + 1, status: "merged", mergeState: "merged", folderKept }
+            : item,
+        )
+      }, folderKept)
+    await merge()
+    await expect(card(page, "pw_packaging")).toHaveCount(1)
+    await expect(actions(page, "pw_packaging")).toHaveCount(0)
+    await merge(true)
+    await expect(actions(page, "pw_packaging")).toHaveCount(1)
+    await setFake(page, { ask: "1 file that git ignores is deleted too: big.db. Remove it again to go on." })
+    await card(page, "pw_packaging").hover()
+    await actions(page, "pw_packaging").click()
+    expect(await page.getByRole("menuitem").allInnerTexts()).toEqual(["Remove…"])
+    await page.getByRole("menuitem", { name: "Remove…" }).click()
+    const remove = question(page).getByRole("button", { name: "Remove", exact: true })
+    await remove.click()
+    await expect(question(page)).toContainText("deleted too: big.db.")
+    await page.waitForTimeout(500)
+    await remove.click()
+    await expect(card(page, "pw_packaging")).toHaveCount(0)
+  })
+
   test("files that would go are named in the dialog, and only a new press after that removes", async ({ page }) => {
     await open(page)
     await setFake(page, { ask: "1 file that git ignores is deleted too: run.log. Remove it again to go on." })
