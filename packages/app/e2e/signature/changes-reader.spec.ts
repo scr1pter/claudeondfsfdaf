@@ -196,10 +196,12 @@ test("flag on: the bar after the last change opens what its tooltip says", async
 
 test("flag on: Open in editor shows the file in a tab of its own", async ({ page }) => {
   await open(page, true)
-  await page.getByRole("button", { name: "Open in editor" }).click()
+  await page.getByRole("button", { name: "Open in editor" }).press("Enter")
   await expect(
     page.locator('[data-component="file"], [data-mode]').filter({ hasText: AI_REVIEW }).first(),
   ).toBeVisible()
+  // The button went with the reader: the keyboard goes on in the file.
+  await expect(page.locator('#review-panel [role="tabpanel"] [role="region"]:focus')).toBeVisible()
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
@@ -572,4 +574,28 @@ test("a change to the open file itself is drawn, with its comments", async ({ pa
   await expect(draft(page)).toBeFocused()
   await page.keyboard.type("comment")
   await expect(draft(page)).toHaveValue("Half a comment")
+})
+
+test("flag on: a comment's chip shows the comment when the list on show does not hold its file", async ({ page }) => {
+  await open(page, true)
+  await slot(page, "back").click()
+  await slot(page, "file-row").filter({ hasText: "config.ts" }).click()
+  await page.getByRole("button", { name: "Open the diff of config.ts" }).click()
+  await expect(slot(page, "file-name").last()).toHaveText("config.ts")
+  const add = page.locator("#review-panel").getByRole("button", { name: "Comment", exact: true })
+  await expect(async () => {
+    await page.locator("#review-panel [data-line]").first().hover()
+    await page.locator("#review-panel [data-line]").nth(1).hover()
+    await add.click({ timeout: 1_000 })
+  }).toPass()
+  await page.locator('[data-slot="line-comment-v2-textarea"]').fill("Name the unit.")
+  await page.locator('[data-slot="line-comment-v2-footer-actions"]').getByRole("button", { name: "Comment" }).click()
+  await slot(page, "back").click()
+  await page.locator(".session-review-v2-mode").click()
+  await page.getByRole("option", { name: "Last turn changes" }).click()
+  await expect(slot(page, "file-row")).toHaveCount(1)
+
+  await page.getByRole("button", { name: "Go to comment in config.ts" }).click()
+  await expect(slot(page, "file-name").last()).toHaveText("config.ts")
+  await expect(page.locator('[data-slot="line-comment-v2-text"]', { hasText: "Name the unit." })).toBeInViewport()
 })
