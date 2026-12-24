@@ -108,9 +108,19 @@ type Install = { plan: Plan | null; jobs: Job[]; queue: string; share?: string; 
 /** Runs in the page, after cloud.ts's stand-in. */
 function fakeCodium(options: Install) {
   const page = window as unknown as CodiumWindow & {
-    __hostedPlatform: { hosted: Record<string, unknown>; vectorAccount: Record<string, unknown> }
+    __hostedPlatform: {
+      hosted: Record<string, unknown>
+      vectorAccount: Record<string, unknown>
+      usageAlerts?: Record<string, unknown>
+    }
   }
   const { hosted, vectorAccount } = page.__hostedPlatform
+  // Which alerts went, as the main process keeps it for all windows.
+  const alerted = new Set<string>()
+  page.__hostedPlatform.usageAlerts = {
+    claim: async (key: string) => !alerted.has(key) && !!alerted.add(key),
+    release: async (key: string) => void alerted.delete(key),
+  }
   const service = hosted.request as (input: HostedCall) => Promise<{ ok: boolean; body?: Record<string, unknown> }>
   const accounts = new Set<(status: unknown) => void>()
   const signedIn = { authenticated: true, pending: false, email: "you", name: "You" }
@@ -332,14 +342,12 @@ function outside(options: CodiumOptions, inner: Scenario): Scenario {
   }
 }
 
-/** Exactly as tall as what the board draws here. The heading of a table is the one part with an odd height. */
+/** Exactly as tall as what the board draws here. */
 const ANSWER = [
   "Findings now carry an evidence state: checked, missing or stale.",
-  [
-    "- Evidence older than the head commit now reads “Evidence may be stale”.",
-    "- Vectorscope re-checked · no open findings",
-  ].join("\n"),
-  ["| Files | Lines |", "| - | - |"].join("\n"),
+  "Evidence older than the head commit now reads “Evidence may be stale”.",
+  "---",
+  "- Vectorscope re-checked · no open findings",
 ].join("\n\n")
 const LEFT_OUT = ["prt_a_read", "prt_a_shell", "prt_a_text2"]
 
