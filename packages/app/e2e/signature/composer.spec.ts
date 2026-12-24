@@ -434,6 +434,27 @@ test("flag on: the @ list tells a screen reader which row is active, and that no
   expect(await editor.getAttribute("aria-activedescendant")).toBeNull()
 })
 
+test("flag on: a click on a file in the text puts the letters typed next beside it", async ({ page }) => {
+  await open(page, {}, searchScenario())
+  const editor = page.locator('[data-component="prompt-input"]')
+  const chip = editor.locator('[data-type="file"]')
+  await editor.click()
+  await page.keyboard.type("@model")
+  await expect(page.getByRole("listbox", { name: "Agents and files" }).getByRole("option")).toHaveCount(3)
+  await page.keyboard.press("Enter")
+  await expect(chip).toHaveCount(1)
+  const file = await chip.innerText()
+  const width = (await chip.boundingBox())!.width
+  await page.keyboard.type("end")
+  await chip.click({ position: { x: width / 2, y: 8 } })
+  await page.keyboard.type("behind ")
+  await expect(editor).toContainText(new RegExp(`${file}\\s*behind\\s+end`))
+  await chip.click({ position: { x: 1, y: 8 } })
+  await page.keyboard.type("before ")
+  await expect(editor).toContainText(new RegExp(`before\\s+${file}\\s*behind\\s+end`))
+  await expect(chip).toHaveText(file)
+})
+
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
   await open(page, {}, searchScenario())
   const editor = page.locator('[data-component="prompt-input"]')

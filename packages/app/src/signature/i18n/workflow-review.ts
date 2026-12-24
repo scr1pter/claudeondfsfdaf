@@ -110,6 +110,10 @@ export const workflowReview = {
     "Merges into the run’s own copy, not into your repository. The run itself brings its work there.",
   "vxs.review.branchChanged": "Another branch is checked out now than when you looked, so nothing was merged.",
   "vxs.review.branchUnread": "Vector could not read which branch is checked out, so nothing was merged. Try again.",
+  "vxs.review.inPlace":
+    "This agent worked in your repository itself. Its changes are already there, so there is nothing to merge or discard.",
+  "vxs.review.done": "Done",
+  "vxs.review.doneTip": "Takes the agent off the list. Its changes stay in your repository.",
   "vxs.review.alreadyClosed": "This agent's changes were already merged or discarded.",
   "vxs.review.runClosed": "This run is no longer waiting for review, so nothing was merged.",
   "vxs.review.stillWorking": "This agent is working again, so nothing was changed. Wait for it to finish, or stop it.",
