@@ -63,7 +63,8 @@ const client = {
   },
 }
 
-const marked = (id: string, mode?: PermissionMode.Mode, by = "", parentID?: string) =>
+/** `by` names the window that set the mode. Full access that names none is a mark nobody can read. */
+const marked = (id: string, mode?: PermissionMode.Mode, by = "a window", parentID?: string) =>
   ({
     id,
     parentID,
@@ -165,7 +166,11 @@ beforeEach(() => {
   setInfo(store.reconcile({}))
   setHeld(store.reconcile({}))
 })
-afterEach(() => disposers.splice(0).forEach((dispose) => dispose()))
+afterEach(() => {
+  // A test that fails before it gives the timers back would stop every test after it.
+  jest.useRealTimers()
+  disposers.splice(0).forEach((dispose) => dispose())
+})
 
 describe("the mode of the message box", () => {
   test("is told with every choice, before the first message too, then with every message, and by one key", async () => {
