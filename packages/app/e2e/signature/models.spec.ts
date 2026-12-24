@@ -385,6 +385,53 @@ test("flag on: signed in without a plan, See plans stands for Codium and free mo
   await expectPlans(page, () => picker.getByRole("button", { name: "See Codium plans" }).click())
 })
 
+test("flag on: signed out, Sign in starts the sign-in by mouse and by keyboard, and says so when it can't", async ({
+  page,
+}) => {
+  // The desktop's account bridge, which a web build does not have: the first sign-in can't start, the second can.
+  await page.addInitScript(() => {
+    const bridge = { starts: 0 }
+    const signedOut = { authenticated: false, pending: false }
+    const account = {
+      status: async () => signedOut,
+      start: async () => {
+        bridge.starts++
+        if (bridge.starts === 1) throw new Error("The browser did not open.")
+        return { ...signedOut, pending: true }
+      },
+      onChange: () => () => undefined,
+    }
+    Object.assign(window, { bridge })
+    Object.defineProperty(Object.prototype, "vectorAccount", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? account : undefined
+      },
+      set(value) {
+        Object.defineProperty(this, "vectorAccount", { configurable: true, enumerable: true, writable: true, value })
+      },
+    })
+  })
+  await open(page, { account: "keys" })
+  const starts = () => page.evaluate(() => (window as unknown as { bridge: { starts: number } }).bridge.starts)
+  const picker = await openPicker(page)
+  const signIn = picker.getByRole("button", { name: "Sign in to Vector", exact: true })
+  await expect(picker).toContainText("Sign in to Vector to use free models.")
+  await signIn.click()
+  await expect(picker).toHaveCount(0)
+  await expect(page.getByText("Couldn’t start signing in", { exact: true })).toBeVisible()
+  expect(await starts()).toBe(1)
+
+  await openPicker(page)
+  await expect(async () => {
+    await page.keyboard.press("ArrowUp")
+    expect(await active(picker)).toBe("action:sign-in")
+  }).toPass({ intervals: [20] })
+  await page.keyboard.press("Enter")
+  await expect(picker).toHaveCount(0)
+  await expect.poll(starts).toBe(2)
+})
+
 test("flag on: a limit that has been reset is not shown", async ({ page }) => {
   await open(page, { account: "free" })
   const picker = await openPicker(page)
