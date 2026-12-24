@@ -537,6 +537,70 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
   await expect(box.locator('[data-action="prompt-submit"]')).toBeDisabled()
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a picture in the box stays there while a terminal command runs and the history is read`, async ({
+    page,
+  }) => {
+    const setup = scenario({})
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    const send = page.locator('[data-action="prompt-submit"]').first()
+    const picture = page.locator(on ? '[data-slot="tile"]' : 'img[alt="panel.png"]')
+    const attach = () =>
+      page
+        .locator('input[type="file"]')
+        .first()
+        .setInputFiles({
+          name: "panel.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            "base64",
+          ),
+        })
+    await attach()
+    await expect(picture).toHaveCount(1)
+    await editor.click()
+    await page.keyboard.type("!")
+    await expect(send).toBeDisabled()
+    await page.keyboard.type("npm test")
+    const ran = page.waitForRequest((request) => /\/session\/[^/]+\/shell$/.test(new URL(request.url()).pathname))
+    await page.keyboard.press("Enter")
+    expect((await ran).postDataJSON()).toMatchObject({ command: "npm test" })
+    await expect(editor).toHaveText("")
+    await expect(picture).toHaveCount(1)
+
+    // A command from the history takes the place of the words only.
+    await page.keyboard.type("!")
+    await page.keyboard.press("ArrowUp")
+    await expect(editor).toHaveText("npm test")
+    await page.keyboard.press("End")
+    await page.keyboard.type("s")
+    await expect(editor).toHaveText("npm tests")
+    await expect(picture).toHaveCount(1)
+
+    // Up would put the last message in the place of a picture that waits.
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("ControlOrMeta+A")
+    await page.keyboard.type("Check the dates")
+    await page.getByRole("button", { name: /^Remove (attachment|panel\.png)$/ }).click()
+    await expect(picture).toHaveCount(0)
+    await editor.focus()
+    await page.keyboard.press("Enter")
+    await expect(editor).toHaveText("")
+    await attach()
+    await expect(picture).toHaveCount(1)
+    await editor.focus()
+    await page.keyboard.press("ArrowUp")
+    await expect(editor).toHaveText("")
+    await expect(picture).toHaveCount(1)
+  })
+
 test("flag on: a failed command and a page's errors are chips that open what will be sent, a document beside them one of its own", async ({
   page,
 }) => {
