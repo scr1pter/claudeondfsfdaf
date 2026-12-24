@@ -249,8 +249,10 @@ function decode(bytes: Buffer) {
 export function clearLocalMemory(): Promise<LocalMemoryState> {
   return change(async () => {
     const path = localMemoryPath()
-    await removeLeftovers(path, await linkedFrom(path))
+    const target = await linkedFrom(path)
+    // The file first: when that is refused, nothing was erased, and the page says so.
     await erase(path)
+    await removeLeftovers(path, target)
     return read()
   })
 }

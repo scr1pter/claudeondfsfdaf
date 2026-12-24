@@ -273,12 +273,17 @@ describe("local memory", () => {
         await chmod(real, 0o666)
         await chmod(elsewhere, 0o755)
         await symlink(real, localMemoryPath())
+        // What a crash left stays too: an erase that is refused took nothing.
+        const left = join(scratch, `MEMORY.md.${crypto.randomUUID()}.tmp`)
+        await writeFile(left, "- Half a secret")
+        await chmod(left, 0o666)
         await chmod(scratch, 0o555)
         const run = apart("clear()", { wrap: user })
         await chmod(scratch, 0o755)
         expect(run.exitCode).toBe(3)
         expect(run.stderr.toString()).toContain("EACCES")
         expect(await readFile(real, "utf8")).toBe("- Use Bun\n")
+        expect(await readFile(left, "utf8")).toBe("- Half a secret")
       } finally {
         await rm(elsewhere, { recursive: true, force: true })
       }

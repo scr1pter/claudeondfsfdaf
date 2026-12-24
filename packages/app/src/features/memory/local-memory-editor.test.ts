@@ -287,6 +287,55 @@ describe("createLocalMemoryEditor", () => {
       },
     ))
 
+  test("an erase that took nothing says that the file is still used, and why it failed", () =>
+    withEditor(
+      {
+        read: async () => stored("- Use Bun"),
+        write: async (content) => stored(content),
+        clear: async () => {
+          throw new Error("Error invoking remote method 'local-memory-clear': Error: EACCES: permission denied")
+        },
+      },
+      async (editor) => {
+        await editor.refresh()
+        editor.setConfirming(true)
+        await editor.clear()
+        expect(editor.error()).toBe(
+          "Nothing was erased, so Vector still uses what this file says. " +
+            "Vector could not erase local memory: EACCES: permission denied",
+        )
+        expect(editor.confirming()).toBe(true)
+        expect(editor.busy()).toBe(false)
+      },
+    ))
+
+  // The file is gone, emptied or in a state nobody can read: that it is still used is not known, so it is not said.
+  test.each([
+    ["removed", async () => empty()],
+    ["emptied", async () => stored("")],
+    ["unreadable", () => Promise.reject(new Error("EISDIR"))],
+  ] as const)("an erase that failed after the file was %s says only why", (how, after) => {
+    const disk = { read: async () => stored("- Use Bun") as LocalMemoryState }
+    return withEditor(
+      {
+        read: () => disk.read(),
+        write: async (content) => stored(content),
+        clear: async () => {
+          disk.read = after
+          throw new Error("EIO: i/o error")
+        },
+      },
+      async (editor) => {
+        await editor.refresh()
+        editor.setConfirming(true)
+        await editor.clear()
+        expect(editor.error()).toBe("Vector could not erase local memory: EIO: i/o error")
+        // What the disk says now is shown, where it can be read.
+        expect(editor.state()?.content).toBe(how === "unreadable" ? "- Use Bun" : "")
+      },
+    )
+  })
+
   test("a file that could not be read is not saved over as if it were empty", () => {
     const expected: string[] = []
     return withEditor(
