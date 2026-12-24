@@ -2,7 +2,7 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
-import { For, Show, onMount, type JSX } from "solid-js"
+import { For, Show, onCleanup, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
@@ -232,8 +232,28 @@ export function SignatureChildNotice(props: {
     const id = child()?.parentID
     return stripSubagentSuffix(id ? sync().session.get(id)?.title : undefined)
   }
+  let root!: HTMLDivElement
+  // Back in the main session this notice is gone, and the focus with it: that session's message box takes it. An ask
+  // that waits there has taken it by then.
+  onCleanup(() => {
+    if (!root.contains(document.activeElement)) return
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return
+      document
+        .querySelector<HTMLElement>('[data-component="session-composer-region"] [data-component="prompt-input"]')
+        ?.focus({ preventScroll: true })
+    })
+  })
   return (
-    <div ref={props.ref} role="note" data-component="session-child-notice" data-vxs-composer="child">
+    <div
+      ref={(el) => {
+        root = el
+        props.ref(el)
+      }}
+      role="note"
+      data-component="session-child-notice"
+      data-vxs-composer="child"
+    >
       <span data-slot="text">{language.t("session.child.notice")}</span>
       <Show when={props.onTalk}>
         <VxsButton
