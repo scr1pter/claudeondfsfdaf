@@ -5,6 +5,7 @@ import {
   createSignal,
   mergeProps,
   on,
+  onMount,
   Show,
   splitProps,
   useContext,
@@ -169,6 +170,20 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
     let panel: HTMLElement | undefined
     // Opened again before it was gone: Kobalte gives a surface the focus only when it is made.
     createEffect(on(open, (value) => value && panel?.focus({ preventScroll: true }), { defer: true }))
+    // Kobalte gives its first focus in a timer after the surface is drawn, also when a row has the focus by then: Enter
+    // would act on another row. This timer comes before Kobalte's, and the one in it after them.
+    onMount(() =>
+      setTimeout(() => {
+        const row = document.activeElement
+        if (!(row instanceof HTMLElement) || row === panel || !panel?.contains(row)) return
+        const surface = panel
+        const keep = () => {
+          if (document.activeElement !== row) row.focus({ preventScroll: true })
+        }
+        surface.addEventListener("focusin", keep)
+        setTimeout(() => surface.removeEventListener("focusin", keep))
+      }),
+    )
     return (
       <NavContext.Provider value={nav}>
         <DropdownMenu.Content

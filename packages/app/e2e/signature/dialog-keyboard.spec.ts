@@ -109,9 +109,32 @@ test("a menu opened again while it closes has the keyboard", async ({ page }) =>
   await expect(menu.getByRole("menuitem").last()).toBeFocused()
 })
 
-test("one of today's dialogs opened by a shortcut above the review sheet has the keyboard until it closes", async ({
-  page,
-}) => {
+for (const by of ["Enter", "click"] as const)
+  test(`a row that has the focus while its menu still opens, by ${by}, is the one a key acts on`, async ({ page }) => {
+    await start(page, runsScenario({}))
+    // The last row takes the focus in the turn that draws it, before the menu gives its own first focus.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const row = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].at(-1)
+        if (!row) return
+        observer.disconnect()
+        row.focus()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
+    await add(page).focus()
+    if (by === "Enter") await page.keyboard.press("Enter")
+    if (by === "click") await add(page).click()
+    const rows = page.getByRole("menu").getByRole("menuitem")
+    // The menu's own first focus has come and gone by the time it stands still.
+    for (const _ of [1, 2, 3])
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))))
+    await expect(rows.last()).toBeFocused()
+    await page.keyboard.press("ArrowUp")
+    await expect(rows.nth(-2)).toBeFocused()
+  })
+
+test("a dialog opened by a shortcut above the review sheet has the keyboard until it closes", async ({ page }) => {
   const setup = reviewScenario({})
   await start(page, setup, { keybinds: { "session.fork": "mod+shift+y" } })
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
@@ -123,8 +146,8 @@ test("one of today's dialogs opened by a shortcut above the review sheet has the
   const name = await sheet.locator(":focus").textContent()
 
   await page.keyboard.press("ControlOrMeta+Shift+y")
-  const fork = page.getByRole("dialog", { name: "Fork from message", exact: true })
-  await types(page, fork, fork.getByRole("textbox"), "warn")
+  const fork = page.getByRole("dialog", { name: "Fork from a message", exact: true })
+  await types(page, fork, fork.getByRole("searchbox", { name: "Search messages" }), "warn")
   await page.keyboard.press("Escape")
   await expect(fork).toHaveCount(0)
   await expect(sheet).toBeVisible()

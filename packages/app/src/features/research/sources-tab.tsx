@@ -106,12 +106,9 @@ function LegacySources(props: ResearchSourcesProps) {
     if (!result) showToast({ title: "Could not ask for the report", variant: "error" })
   }
 
-  // Until the first answers are here the pane says so, and has nothing else. Later reads leave it as it is.
-  const opened = createMemo((before: boolean) => before || (!research.listing() && !research.loading()), false)
-
   return (
     <Show
-      when={opened()}
+      when={!research.first()}
       fallback={
         <div role="status" class="p-4 text-13-regular text-text-weak">
           Reading sources…
