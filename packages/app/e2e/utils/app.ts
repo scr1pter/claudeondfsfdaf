@@ -2,10 +2,9 @@
 // the page is in, so one spec runs in both. Prefer a plain role and name in the spec: most of the app needs no helper.
 
 import { expect, type Locator, type Page } from "@playwright/test"
-import { Hands } from "@vectordevai/schema/hands"
 
 /** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
-const TODAYS = ["Memory", "Vector Local", "Spend limits", Hands.NAME, "Environment & servers", "Repository trust"]
+const TODAYS = ["Memory", "Spend limits", "Environment & servers", "Repository trust"]
 
 /** Whether the page is in the new design. Ask once it shows something: the design is set while the app starts. */
 export async function signature(page: Page) {
