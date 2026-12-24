@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "../utils/test"
+import { signature } from "../utils/app"
 import { fixture } from "../performance/timeline/session-timeline-stress.fixture"
 import {
   installStressTasks,
@@ -107,9 +108,10 @@ test("tells an invited guest that the host decides instead of asking a question 
   expect(await storedAnswers(page)).not.toContain("dismissed")
 })
 
-test("asks again when another dialog replaced the question before it was answered", async ({ page }) => {
-  // Release notes after an update open on their own and replace whatever dialog is showing. The question they
-  // replace was never answered, so it must come back once they close, and nothing may be remembered for it.
+test("the release notes never take the question's answer: it stays, or is asked again", async ({ page }) => {
+  // Release notes after an update open on their own. In the old design they replace whatever dialog is showing; the
+  // question they replace was never answered, so it must come back once they close. In the new design they wait until
+  // it is answered. Nothing may be remembered for it in either.
   await page.addInitScript(() => localStorage.setItem("highlights.v1", JSON.stringify({ version: "0.0.1" })))
   const changelog = { release: () => {} }
   const held = new Promise<void>((resolve) => (changelog.release = resolve))
@@ -131,11 +133,19 @@ test("asks again when another dialog replaced the question before it was answere
 
   const question = page.getByRole("dialog", { name: "Trust this repository?" })
   await expect(question).toBeVisible()
+  const read = page.waitForResponse("https://vectordev.ai/changelog.json")
   changelog.release()
-  await expect(page.getByRole("dialog").filter({ hasText: "Something new" })).toBeVisible()
-  await expect(question).toHaveCount(0)
-
-  await page.keyboard.press("Escape")
+  const notes = page.getByRole("dialog").filter({ hasText: "Something new" })
+  const waits = await signature(page)
+  if (waits) {
+    await (await read).finished()
+    await page.waitForTimeout(1_000)
+  }
+  if (!waits) {
+    await expect(notes).toBeVisible()
+    await expect(question).toHaveCount(0)
+    await page.keyboard.press("Escape")
+  }
   await expect(question).toBeVisible()
   await expect(page.getByRole("dialog")).toHaveCount(1)
   expect(await storedAnswers(page)).not.toContain("dismissed")
@@ -144,6 +154,7 @@ test("asks again when another dialog replaced the question before it was answere
   await question.getByRole("button", { name: "Trust this repository" }).click()
   await expect(question).toHaveCount(0)
   expect(trust.approvals).toBe(1)
+  if (waits) await expect(notes).toBeVisible()
 })
 
 test("an engine reply without a trust status leaves the app working and asks nothing", async ({ page }) => {
