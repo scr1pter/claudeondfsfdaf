@@ -25,6 +25,7 @@ import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { isPassingError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
+import { askedSite } from "../../composer/asked-site"
 import { projectFolders } from "../../data/live-items"
 import { hostCounts, orderProjects, rowState, type TreeSession, type ViewOptions } from "./model"
 import type { TreeGroup, TreeHost } from "./use-tree"
@@ -314,7 +315,9 @@ export function useServerHosts(input: {
         asks: command
           ? language.t("vxs.tree.row.wants", { command: readable(command) })
           : ask
-            ? language.t("vxs.tree.row.permission")
+            ? askedSite(ask)
+              ? language.t("vxs.tree.row.wants.site", { host: askedSite(ask)! })
+              : language.t("vxs.tree.row.permission")
             : data.question[session.id]?.length
               ? language.t("vxs.tree.row.question")
               : undefined,

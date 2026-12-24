@@ -483,25 +483,27 @@ test("a selected free model that may train shows only its label, under the compo
   await expect(notice).toHaveText("May train on your prompts")
   await page.screenshot({ path: testInfo.outputPath("free-model-composer-notice.png") })
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  // Search shows both copies, whichever is current: each row is its name, the yellow label and its context size.
+  // Search shows both copies, whichever is current: each row is its name, the yellow label and its context size, which
+  // the new design keeps in the row's name and tip.
   await modelSearch(page).fill("maker")
-  const size = (await signature(page)) ? "128k" : "128K"
+  const on = await signature(page)
   for (const [key, name] of [
     ["vector:maker/coder:free", "Maker Coder"],
     ["openrouter:maker/coder:free", "Maker Coder (free)"],
   ]) {
     const row = page.locator(`[data-option-key="${key}"]`)
     await expect(row.getByText("May train on your prompts", { exact: true })).toBeVisible()
-    await expect(row.getByText(size, { exact: true })).toBeVisible()
-    await expect(row).toHaveText(`${name}May train on your prompts${size}`)
+    if (on) await expect(row).toHaveAccessibleName(/, 128k context, /)
+    if (!on) await expect(row.getByText("128K", { exact: true })).toBeVisible()
+    await expect(row).toHaveText(`${name}May train on your prompts${on ? "" : "128K"}`)
     await expect(row).not.toContainText("Vector itself never trains")
   }
   await expect(page.locator('[data-slot="model-row-training-detail"]')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath("free-model-training-notice.png") })
 })
 
-test("a message whose question another dialog replaced is not on its way for ever", async ({ page }) => {
-  // The release notes after an update open over whatever is there.
+test("a message is not on its way for ever when the release notes come over its question", async ({ page }) => {
+  // The release notes after an update replace whatever is there in the old design. In the new one they wait for it.
   const notes = Promise.withResolvers<void>()
   await page.addInitScript(() => localStorage.setItem("highlights.v1", JSON.stringify({ version: "0.0.1" })))
   await page.route("https://vectordev.ai/changelog.json", async (route) => {
@@ -524,7 +526,16 @@ test("a message whose question another dialog replaced is not on its way for eve
   await page.keyboard.press("Enter")
   await expect(question).toBeVisible()
   await expect(send).toHaveAttribute("aria-busy", "true")
+  const read = page.waitForResponse("https://vectordev.ai/changelog.json")
   notes.resolve()
+  if (await signature(page)) {
+    await (await read).finished()
+    await page.waitForTimeout(1_000)
+    await expect(question).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog").filter({ hasText: "News" })).toBeVisible()
+  }
   await expect(question).toHaveCount(0)
   await expect(send).not.toHaveAttribute("aria-busy")
   await expect(editor).toHaveText("Sort these files")

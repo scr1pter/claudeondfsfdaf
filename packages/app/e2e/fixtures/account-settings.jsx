@@ -196,6 +196,7 @@ state.finish = () => open.shift()?.()
 const held = []
 state.answer = () => held.splice(0).forEach((release) => release())
 
+const alerted = new Set()
 const platform = {
   platform: "desktop",
   version: "1.99.109",
@@ -203,6 +204,11 @@ const platform = {
   restart: async () => undefined,
   back: () => undefined,
   forward: () => undefined,
+  // Which alerts went, as the desktop's main process keeps it for all windows.
+  usageAlerts: {
+    claim: async (key) => !alerted.has(key) && !!alerted.add(key),
+    release: async (key) => void alerted.delete(key),
+  },
   notify: async (title, description) => {
     state.notifications.push({ title, description })
   },

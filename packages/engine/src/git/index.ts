@@ -184,11 +184,13 @@ const layer = Layer.effect(
           }),
           { maxOutputBytes: opts.maxOutputBytes },
         )
+        const unused =
+          result.exitCode === 0 ? undefined : GitGuard.unused(args, opts.cwd, { ...process.env, ...opts.env })
         return {
           exitCode: result.exitCode,
           text: () => result.stdout.toString("utf8"),
           stdout: result.stdout,
-          stderr: result.stderr,
+          stderr: unused ? Buffer.concat([result.stderr, Buffer.from(`${unused}\n`)]) : result.stderr,
           truncated: result.stdoutTruncated || result.stderrTruncated,
         } satisfies Result
       },
