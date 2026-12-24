@@ -145,7 +145,7 @@ test.describe("the new design", () => {
   test.use({ design: "new" })
 
   test("Settings is searchable and returns to the active task", async ({ page }) => {
-    const sessionPath = await open(page)
+    await open(page)
     const settings = await openSettings(page)
     // Settings takes the whole window beside the sidebar, which stays. A development build has its meters below it.
     const sidebar = page.getByRole("navigation", { name: "Vector sidebar", exact: true })
@@ -205,7 +205,8 @@ test.describe("the new design", () => {
     await expect(about.getByRole("heading", { name: "Updates & about", exact: true })).toBeVisible()
 
     await closeSettings(page)
-    await expect(page).toHaveURL(new RegExp(`${sessionPath}$`))
+    // The conversation under its server's address, as its tab has it.
+    await expect(page).toHaveURL(new RegExp(`/server/[^/]+/session/${sessionID}$`))
     await expectSessionTitle(page, "Settings workspace regression")
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
     // The web build has no updater, so there is no Update beside the gear.
@@ -225,7 +226,8 @@ test.describe("the new design", () => {
     await expect(settings).toBeVisible()
     await closeSettings(page)
     await expect(page).toHaveURL(/\/new-session\?/)
-    await page.goBack()
+    // The app's own Back: it goes past the Settings that were closed.
+    await sidebar.getByRole("button", { name: "Back", exact: true }).click()
     await expectSessionTitle(page, "Settings workspace regression")
     await page.keyboard.press(shortcut)
     await expect(settings).toBeVisible()
