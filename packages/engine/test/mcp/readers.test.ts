@@ -1,6 +1,7 @@
 import { afterEach, expect } from "bun:test"
 import path from "node:path"
 import { Effect, Layer } from "effect"
+import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -43,7 +44,7 @@ const entry = (file: string, ...tools: string[]) => ({
 })
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([MCP.node, Config.node, FSUtil.node])).pipe(
+  AppNodeBuilder.build(LayerNode.group([MCP.node, Config.node, FSUtil.node, CrossSpawnSpawner.node])).pipe(
     Layer.provideMerge(testInstanceStoreLayer),
   ),
 )
