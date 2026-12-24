@@ -90,9 +90,11 @@ export function useResearchReport(props: ToolProps) {
     const run = data()?.run
     if (!run) return
     const path = reportPath(run.question, run.created_at)
+    // Another repository can be opened before the export answers.
+    const from = sdk()
     void act(async () => {
       const content = await exported(run.id, "markdown")
-      await sdk().client.file.write({ directory: sdk().directory, path, content })
+      await from.client.file.write({ directory: from.directory, path, content })
     }, `Saved to ${path}`)
   }
 
