@@ -817,7 +817,7 @@ function RunControls(props: { browser: BrowserController }) {
             {t("vxs.browser.giveBack")}
           </button>
         </Match>
-        <Match when={props.browser.blank()}>
+        <Match when={props.browser.blank() && props.browser.vectorsPage()}>
           <button
             type="button"
             data-slot="plain"

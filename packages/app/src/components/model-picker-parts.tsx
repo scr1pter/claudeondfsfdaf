@@ -30,7 +30,7 @@ export function useOffInLocal(directory?: () => string | undefined) {
   return createMemo(() => {
     const dir = directory?.()
     const child = dir ? serverSync().child(dir)[0] : undefined
-    const catalog = child?.provider_ready ? child.provider : serverSync().data.provider
+    const catalog = child ? child.provider : serverSync().data.provider
     return offInLocalProviders(catalog.unavailable).map((item) => ({
       ...item,
       name: brandProviderName(item.id, catalog.all.get(item.id)?.name),

@@ -8,7 +8,10 @@ import { parseCommentNote, readCommentMetadata } from "@/utils/comment-note"
 import { budgetStopNotice, type BudgetStopNotice } from "@/components/budget-stop-copy"
 import { AssistantMessage, Part, SessionStatus, SnapshotFileDiff, UserMessage } from "@vectordevai/sdk/v2"
 import { groupParts, renderable, runOpen, type PartGroup } from "@vectordevai/session-ui/message-part"
+import { runningTool } from "@/pages/session/running-tool"
+import type { SessionReview } from "@/features/vectorscope/session-reviews-model"
 import { recallOf } from "@vectordevai/session-ui/knowledge-citations"
+import { editedFiles } from "./edited-files"
 import { TimelineRow, type SummaryDiff } from "./timeline-row"
 
 export { TimelineRow, type SummaryDiff } from "./timeline-row"
@@ -32,6 +35,7 @@ export type TimelineRowMap = {
     previousAssistantPart: boolean
   }
   Thinking: { userMessageID: string; reasoningHeading?: string }
+  Review: { userMessageID: string } & SessionReview
   Retry: { userMessageID: string }
   DiffSummary: { userMessageID: string; diffs: SummaryDiff[] }
   MemoryUsed: { userMessageID: string }
@@ -53,6 +57,8 @@ export namespace Timeline {
     showReasoning: boolean,
     status: SessionStatus["type"],
     isActive: boolean,
+    // The Signature design, with the Vectorscope reviews started during this turn, oldest first.
+    signature?: { reviews: readonly SessionReview[]; path: (file: string) => string },
   ) {
     const rows: TimelineRow.TimelineRow[] = []
 
@@ -79,22 +85,25 @@ export namespace Timeline {
     const assistantItems =
       interrupted && !compaction
         ? [
-            ...groupParts(assistantPartRefs.filter((ref) => ref.messageIndex <= interruptedMessageIndex)).map(
-              (group) => ({
-                type: "part" as const,
-                group,
-              }),
-            ),
+            ...groupParts(
+              assistantPartRefs.filter((ref) => ref.messageIndex <= interruptedMessageIndex),
+              false,
+              !!signature,
+            ).map((group) => ({
+              type: "part" as const,
+              group,
+            })),
             { type: "interrupted" as const },
             ...groupParts(
               assistantPartRefs.filter((ref) => ref.messageIndex > interruptedMessageIndex),
               working,
+              !!signature,
             ).map((group) => ({
               type: "part" as const,
               group,
             })),
           ]
-        : groupParts(assistantPartRefs, working).map((group) => ({ type: "part" as const, group }))
+        : groupParts(assistantPartRefs, working, !!signature).map((group) => ({ type: "part" as const, group }))
     if (previousUserMessage) rows.push(new TimelineRow.TurnGap({ userMessageID: userMessage.id }))
 
     if (comments.length > 0)
@@ -120,8 +129,18 @@ export namespace Timeline {
       )
     }
 
+    // A review stands where it started: above the first row whose work began after it, else under the whole turn.
+    const reviews = [...(signature?.reviews ?? [])]
+    const review = (item: SessionReview) => new TimelineRow.Review({ userMessageID: userMessage.id, ...item })
+    const startOf = reviews.length > 0 ? partStarts(assistantMessages, assistantPartRefs) : undefined
+
     let assistantGroupIndex = 0
     assistantItems.forEach((item) => {
+      if (startOf && item.type === "part") {
+        const first = item.group.type === "part" ? item.group.ref : item.group.refs[0]
+        const start = first && startOf.get(first.partID)
+        while (start !== undefined && reviews[0] && reviews[0].startedAt < start) rows.push(review(reviews.shift()!))
+      }
       if (item.type === "interrupted") {
         rows.push(
           new TimelineRow.TurnDivider({
@@ -142,7 +161,9 @@ export namespace Timeline {
       assistantGroupIndex += 1
     })
 
-    if (isActive && status === "busy" && !error && (showReasoning ? assistantPartRefs.length === 0 : true)) {
+    // Signature: the running tool's own row says what happens, so "Thinking" shows only while no tool runs.
+    const tool = signature && runningTool(assistantMessages.flatMap((message) => getMessageParts(message.id)))
+    if (isActive && status === "busy" && !error && !tool && (showReasoning ? assistantPartRefs.length === 0 : true)) {
       const heading = assistantMessages
         .flatMap((message) => getMessageParts(message.id))
         .map((part) => (part.type === "reasoning" && part.text ? reasoningHeading(part.text) : undefined))
@@ -166,7 +187,21 @@ export namespace Timeline {
         return result
       }, [])
       .reverse()
-    if (diffs.length > 0 && (status === "idle" || !isActive)) {
+    // Signature: a card inside the turn that already names every file is not repeated under it.
+    const shown =
+      !!signature &&
+      diffs.length > 0 &&
+      assistantItems.some((item) => {
+        if (item.type !== "part" || item.group.type !== "edits") return false
+        const files = new Set(
+          item.group.refs.flatMap((ref) => {
+            const part = assistantPartRefs.find((entry) => entry.part.id === ref.partID)?.part
+            return part?.type === "tool" ? editedFiles(part, signature.path).map((file) => file.file) : []
+          }),
+        )
+        return diffs.every((diff) => files.has(diff.file))
+      })
+    if (diffs.length > 0 && !shown && (status === "idle" || !isActive)) {
       rows.push(
         new TimelineRow.DiffSummary({
           userMessageID: userMessage.id,
@@ -178,6 +213,8 @@ export namespace Timeline {
     // What Vector brought in from memory, once the turn is done.
     if ((status === "idle" || !isActive) && userParts.some((part) => (recallOf(part)?.ids.length ?? 0) > 0))
       rows.push(new TimelineRow.MemoryUsed({ userMessageID: userMessage.id }))
+
+    rows.push(...reviews.map(review))
 
     if (error) {
       const data = error.data?.message
@@ -202,6 +239,25 @@ export namespace Timeline {
     }
 
     return rows
+  }
+
+  /** When each part began, as the engine stamps it; a part without a stamp began with its message. */
+  function partStarts(messages: AssistantMessage[], refs: { messageID: string; part: Part }[]) {
+    const created = new Map(messages.map((message) => [message.id, message.time.created] as const))
+    return new Map(
+      refs.map((ref) => {
+        const part = ref.part
+        const time =
+          part.type === "tool"
+            ? "time" in part.state
+              ? part.state.time.start
+              : undefined
+            : part.type === "text" || part.type === "reasoning"
+              ? part.time?.start
+              : undefined
+        return [part.id, time ?? created.get(ref.messageID) ?? 0] as const
+      }),
+    )
   }
 
   function isSummaryDiff(value: SnapshotFileDiff): value is SummaryDiff {

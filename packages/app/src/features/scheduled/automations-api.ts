@@ -7,7 +7,14 @@ export type AutomationRepository = { directory: string; name: string }
 // `directory` is where the session actually lives — a session in a sandbox is
 // not addressable from the repository worktree — while `repository` is the
 // worktree it is listed under.
-export type AutomationSession = { id: string; title: string; directory: string; repository: string }
+export type AutomationSession = {
+  id: string
+  title: string
+  directory: string
+  repository: string
+  /** It has sent under zero data retention, so the engine refuses every run in it, also once that is off. */
+  held?: boolean
+}
 
 // The desktop scheduler, as the renderer sees it over IPC. Structurally the
 // preload's AgentTeamsAPI-style `scheduledAgents` bridge; on the web build the
