@@ -13,6 +13,7 @@ import { menuButton } from "./menu-button"
  * taken it as the dialog goes, it returns to where it was: from a menu's row, to the button of that menu.
  *
  * It has the keyboard from the moment it opens. The control marked `data-vxs-focus` gets it, else the first one does.
+ * `data-vxs-focus="select"` also selects the text of a field, for a name that is typed anew.
  */
 
 export type VxsDialogProps = ParentProps<
@@ -59,10 +60,13 @@ export function VxsDialog(props: VxsDialogProps) {
       const first = content?.querySelector<HTMLElement>("[data-vxs-focus]")
       if (first) {
         event.preventDefault()
-        return first.focus()
+        first.focus()
+        if (first instanceof HTMLInputElement && first.dataset.vxsFocus === "select") first.select()
+        return
       }
-      // Kobalte chooses the first one a tick later. A key that comes before that is the dialog's too.
-      content?.focus({ preventScroll: true })
+      // Kobalte chooses the first one a tick later. A key that comes before that is the dialog's too, or goes to the
+      // field that the dialog itself has given the focus to.
+      if (!content?.contains(document.activeElement)) content?.focus({ preventScroll: true })
       if (!local.alert || !content?.querySelector("[data-vxs-safe]")) return
       event.preventDefault()
       // A tick later, as Kobalte does it: the Enter that asked must not press the safe answer too, and the focus trap
