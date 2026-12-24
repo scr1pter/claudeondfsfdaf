@@ -7,9 +7,10 @@ import { editedFiles, mergeEditedFiles } from "./edited-files"
 let Timeline: typeof import("./rows").Timeline
 
 beforeAll(async () => {
-  // Bun loads Solid's server build, where the router and the tooltips' popper cannot load, and the markdown worker URL
-  // is a Vite import. The rows use none of them.
+  // Bun loads Solid's server build, where the router and the tooltips' popper cannot load, and the markdown workers'
+  // URLs are Vite imports. The rows use none of them.
   mock.module("../../../../../session-ui/src/components/markdown-shiki.worker.ts?worker&url", () => ({ default: "" }))
+  mock.module("../../../../../session-ui/src/components/markdown-trial.worker.ts?worker&url", () => ({ default: "" }))
   mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "" }) }))
   mock.module("@vectordevai/ui/tooltip", () => ({ Tooltip: () => undefined, TooltipKeybind: () => undefined }))
   mock.module("@vectordevai/ui/v2/tooltip-v2", () => ({ TooltipV2: () => undefined }))

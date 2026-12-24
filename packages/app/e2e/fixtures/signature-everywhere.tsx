@@ -22,7 +22,6 @@ import { afterPaint, launchScreen } from "../../src/features/launch/launch-bridg
 import EverywherePage from "../../src/signature/settings/pages/everywhere"
 import "../../src/signature/settings/settings.css"
 import "../../src/index.css"
-import { yieldLaunchScreen } from "../../src/features/launch/launch-bridge"
 
 const params = new URLSearchParams(location.search)
 const saved = "everywhere-fixture"
@@ -99,9 +98,6 @@ function Fixture() {
     </main>
   )
 }
-
-// The build puts the launch screen on every page; as the app does, the page takes it down so it can be clicked.
-yieldLaunchScreen("app")
 
 render(
   () => (
