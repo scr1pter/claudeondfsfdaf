@@ -1,0 +1,272 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
+import type { PermissionConfig, PermissionRequest, Session, VectorClient } from "@vectordevai/sdk/v2/client"
+import { directoryAcceptKey } from "./permission-auto-respond"
+
+// The provider itself, over a small engine that keeps the modes as the real one does. Bun resolves Solid's server build,
+// whose stores and memos do not react, so the browser build is named.
+const browserSolid = "solid-js/dist/solid.js"
+const solid: typeof import("solid-js") = await import(browserSolid)
+mock.module("solid-js", () => solid)
+const browserStore = "solid-js/store/dist/store.js"
+const store: typeof import("solid-js/store") = await import(browserStore)
+mock.module("solid-js/store", () => store)
+
+const DIRECTORY = "/repo"
+const CHAT = "ses_chat"
+
+type Context = ReturnType<typeof import("./permission").usePermission>
+const mounted: { init?: () => Context } = {}
+const toasts: { title?: string; description?: string }[] = []
+
+const engine = {
+  sessions: {} as Record<string, Session>,
+  waiting: [] as PermissionRequest[],
+  /** Each mode the engine was told, and by which key. */
+  told: [] as { sessionID: string; directory?: string; mode: string; key: string }[],
+  answered: [] as string[],
+  capabilities: { permissionMode: true } as { permissionMode: boolean } | undefined,
+  read: true,
+  gate: undefined as Promise<void> | undefined,
+}
+const [config, setConfig] = solid.createSignal<{ permission?: PermissionConfig } | undefined>({})
+const [info, setInfo] = store.createStore<Record<string, Session | undefined>>({})
+const listeners = new Set<(event: unknown) => void>()
+
+const client = {
+  permission: {
+    list: async () => ({ data: engine.waiting }),
+    respond: async (input: { permissionID: string }) => void engine.answered.push(input.permissionID),
+  },
+  session: {
+    mode: async (input: { sessionID: string; directory?: string; mode: PermissionMode.Mode; key: string }) => {
+      await engine.gate
+      engine.told.push(input)
+      const session = engine.sessions[input.sessionID]!
+      const mark = PermissionMode.read(session)
+      if (mark?.mode === "manual" && input.mode === "full" && mark.by !== input.key)
+        return { data: undefined, error: { message: "refused" }, response: { status: 403 } }
+      const next = marked(session.id, input.mode, input.key, session.parentID)
+      engine.sessions[session.id] = next
+      return { data: next, response: { status: 200 } }
+    },
+  },
+}
+
+const marked = (id: string, mode?: PermissionMode.Mode, by = "", parentID?: string) =>
+  ({ id, parentID, metadata: mode ? { [PermissionMode.KEY]: { mode, by } } : undefined }) as unknown as Session
+const seed = (...sessions: Session[]) =>
+  sessions.forEach((session) => {
+    engine.sessions[session.id] = session
+    setInfo(session.id, session)
+  })
+const request = (id: string, sessionID = CHAT) =>
+  ({ id, sessionID, permission: "bash", patterns: ["git status"], always: [], metadata: {} }) as PermissionRequest
+
+beforeAll(async () => {
+  mock.module("@vectordevai/ui/context", () => ({
+    createSimpleContext: (input: { name: string; init: (props: object) => Context }) => {
+      if (input.name === "Permission") mounted.init = () => input.init({})
+      return { use: () => undefined, useOptional: () => undefined, provider: () => undefined }
+    },
+  }))
+  mock.module("@solidjs/router", () => ({ useParams: () => ({}) }))
+  mock.module("./platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  mock.module("./language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
+  mock.module("@/context/server-sdk", () => ({
+    useServerSDK: () => () => ({
+      scope: "local",
+      client,
+      event: {
+        listen: (listener: (event: unknown) => void) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      },
+    }),
+  }))
+  mock.module("./server-sync", () => ({
+    useServerSync: () => () => ({
+      child: () => [{ session: [], config: {} }],
+      globalConfig: config,
+      capabilities: () => engine.capabilities ?? { permissionMode: false },
+      capabilitiesState: () => (engine.read ? "read" : "unread"),
+      rereadCapabilities: async () => ({ data: engine.capabilities }),
+      session: {
+        peek: (id: string) => info[id],
+        resolve: async (id: string) => {
+          const session = engine.sessions[id]
+          if (!session) throw new Error("not found")
+          setInfo(id, session)
+          return session
+        },
+        remember: (session: Session) => setInfo(session.id, store.reconcile(session)),
+      },
+    }),
+  }))
+  await import("./permission")
+})
+
+const disposers: (() => void)[] = []
+const mount = () =>
+  solid.createRoot((dispose) => {
+    disposers.push(dispose)
+    return mounted.init!()
+  })
+const target = client as unknown as VectorClient
+const ask = (item: PermissionRequest) => {
+  listeners.forEach((listener) =>
+    listener({ name: DIRECTORY, details: { type: "permission.asked", properties: item } }),
+  )
+  return Bun.sleep(5)
+}
+
+const remembered = (autoAccept: Record<string, boolean>) =>
+  localStorage.setItem("vector.global.dat:permission", JSON.stringify({ autoAccept }))
+
+beforeEach(() => {
+  remembered({})
+  toasts.length = 0
+  engine.sessions = {}
+  engine.waiting = []
+  engine.told = []
+  engine.answered = []
+  engine.capabilities = { permissionMode: true }
+  engine.read = true
+  engine.gate = undefined
+  setConfig({})
+  setInfo(store.reconcile({}))
+})
+afterEach(() => disposers.splice(0).forEach((dispose) => dispose()))
+
+describe("the mode of the message box", () => {
+  test("is told with the first message, then with every change, and by one key", async () => {
+    seed(marked(CHAT))
+    const permission = mount()
+    // A choice before the first message is this window's own: nobody has sent into the conversation here.
+    expect(await permission.toggleAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(await permission.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(engine.told).toEqual([])
+
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    expect(await permission.enableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    expect(engine.told.map((item) => [item.sessionID, item.directory, item.mode])).toEqual([
+      [CHAT, DIRECTORY, "manual"],
+      [CHAT, DIRECTORY, "full"],
+    ])
+    expect(new Set(engine.told.map((item) => item.key)).size).toBe(1)
+  })
+
+  test("what the engine holds wins over this window's older setting, for helpers too", async () => {
+    seed(marked(CHAT, "manual", "someone"), marked("ses_helper", undefined, "", CHAT), marked("ses_full", "full"))
+    remembered({ [directoryAcceptKey(DIRECTORY)]: true })
+    const permission = mount()
+    expect(permission.isAutoAcceptingDirectory(DIRECTORY)).toBe(true)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    expect(permission.isAutoAccepting("ses_full", DIRECTORY)).toBe(true)
+    await ask(request("per_chat"))
+    await ask(request("per_helper", "ses_helper"))
+    await ask(request("per_full", "ses_full"))
+    expect(engine.answered).toEqual(["per_full"])
+  })
+
+  test("a helper of a conversation this window has not read waits for that conversation's mode", async () => {
+    engine.sessions = { [CHAT]: marked(CHAT, "manual"), ses_helper: marked("ses_helper", undefined, "", CHAT) }
+    remembered({ [directoryAcceptKey(DIRECTORY)]: true })
+    const permission = mount()
+    await ask(request("per_helper", "ses_helper"))
+    // One whose conversation cannot be read is left to the person as well.
+    await ask(request("per_gone", "ses_gone"))
+    expect(engine.answered).toEqual([])
+    expect(permission.autoResponds(request("per_helper", "ses_helper"), DIRECTORY)).toBe(false)
+    expect(permission.autoResponds(request("per_gone", "ses_gone"), DIRECTORY)).toBe(false)
+  })
+
+  test("Full access answers what waits, once the engine has taken it; Manual counts at once", async () => {
+    seed(marked(CHAT))
+    const permission = mount()
+    await permission.settle(CHAT, DIRECTORY, target)
+    engine.waiting = [request("per_waits")]
+    const gate = Promise.withResolvers<void>()
+    engine.gate = gate.promise
+    const full = permission.enableAutoAccept(CHAT, DIRECTORY)
+    // The box shows the choice; the question still waits.
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    await ask(request("per_early"))
+    expect(engine.answered).toEqual([])
+    gate.resolve()
+    expect(await full).toBe(true)
+    await Bun.sleep(5)
+    expect(engine.answered).toEqual(["per_waits"])
+
+    const back = Promise.withResolvers<void>()
+    engine.gate = back.promise
+    const manual = permission.disableAutoAccept(CHAT, DIRECTORY)
+    await ask(request("per_after"))
+    back.resolve()
+    expect(await manual).toBe(true)
+    expect(engine.answered).toEqual(["per_waits"])
+  })
+
+  test("the last of two quick choices stays", async () => {
+    seed(marked(CHAT))
+    const permission = mount()
+    await permission.settle(CHAT, DIRECTORY, target)
+    const full = permission.toggleAutoAccept(CHAT, DIRECTORY)
+    const manual = permission.toggleAutoAccept(CHAT, DIRECTORY)
+    await Promise.all([full, manual])
+    expect(engine.told.map((item) => item.mode)).toEqual(["manual", "full", "manual"])
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+  })
+
+  test("another window's Manual stays, and the person hears why", async () => {
+    seed(marked(CHAT, "manual", "another window"))
+    engine.waiting = [request("per_waits")]
+    const permission = mount()
+    expect(await permission.enableAutoAccept(CHAT, DIRECTORY)).toBe(false)
+    await Bun.sleep(5)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    expect(engine.answered).toEqual([])
+    expect(toasts).toEqual([
+      {
+        variant: "error",
+        title: "toast.permissions.mode.failed.title",
+        description: "toast.permissions.mode.refused.description",
+      } as (typeof toasts)[number],
+    ])
+  })
+
+  test("an engine that knows no modes is told nothing, and one that does not answer stops the message", async () => {
+    seed(marked(CHAT))
+    engine.capabilities = { permissionMode: false }
+    const permission = mount()
+    expect(permission.manualAsks()).toBe("rules")
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    engine.read = false
+    expect(permission.manualAsks()).toBe("mode")
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    expect(toasts).toEqual([])
+    engine.capabilities = undefined
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(false)
+    expect(engine.told).toEqual([])
+    expect(toasts).toHaveLength(1)
+  })
+
+  test("own settings that allow everything are Full access already, and nothing is told", async () => {
+    seed(marked(CHAT))
+    const permission = mount()
+    expect(permission.manualAsks()).toBe("mode")
+    setConfig({ permission: { "*": "allow" } })
+    expect(permission.manualAsks()).toBe("nothing")
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    expect(engine.told).toEqual([])
+    // Full access the person chose is told all the same.
+    await permission.enableAutoAccept(CHAT, DIRECTORY)
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    expect(engine.told.map((item) => item.mode)).toEqual(["full"])
+  })
+})

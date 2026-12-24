@@ -413,6 +413,9 @@ export const dict = {
     "Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, Computersteuerung und wiederholte Tool-Aufrufe fragen weiterhin nach.",
   "toast.permissions.autoaccept.off.title": "Automatische Akzeptanz von Berechtigungen gestoppt",
   "toast.permissions.autoaccept.off.description": "Berechtigungsanfragen erfordern eine Genehmigung",
+  "toast.permissions.mode.failed.title": "Vector konnte den Modus nicht ändern",
+  "toast.permissions.mode.refused.description":
+    "Diese Unterhaltung wurde in einem anderen Fenster oder auf einem anderen Computer auf Manual gestellt. Ändere den Modus dort oder beginne eine neue Unterhaltung.",
   "toast.model.none.title": "Kein Modell ausgewählt",
   "toast.model.none.description": "Verbinden Sie einen Anbieter, um diese Sitzung zusammenzufassen",
   "toast.file.loadFailed.title": "Datei konnte nicht geladen werden",
@@ -747,7 +750,7 @@ export const dict = {
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Berechtigungen konnten nicht aktualisiert werden",
   "settings.permissions.page.description":
-    "Die Regel jedes Werkzeugs für den Agenten {{agent}} in diesem Ordner, aus deinen Einstellungen und den Standards von Vector. Um eine Regel zu ändern, bearbeite permission in deiner Einstellungsdatei.",
+    "Die Regel jedes Werkzeugs für den Agenten {{agent}} in diesem Ordner, aus deinen Einstellungen und den Standards von Vector. Um eine Regel zu ändern, bearbeite permission in deiner Einstellungsdatei. In Manual fragt Vector außerdem vor jeder Änderung und jedem Befehl, den deine eigene Einstellungsdatei nicht erlaubt.",
   "settings.permissions.approved.title": "Immer erlaubt",
   "settings.permissions.approved.description":
     "Wofür du in diesem Ordner Immer erlauben gewählt hast. Es bleibt erlaubt, bis du Vector beendest. Entferne einen Eintrag, damit wieder gefragt wird.",

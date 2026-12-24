@@ -1,4 +1,5 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { canAutoAcceptPermission } from "./permission-policy"
 
 export function acceptKey(sessionID: string, directory?: string) {
@@ -40,14 +41,21 @@ export function sessionLineage(session: { id: string; parentID?: string }[], ses
   return ids
 }
 
+/**
+ * Whether auto-accept answers a request. The mode the engine holds for the conversation decides, where it holds one: in
+ * Manual no older setting of this window answers for the person.
+ */
 export function autoRespondsPermission(
   autoAccept: Record<string, boolean>,
-  session: { id: string; parentID?: string }[],
+  session: (PermissionMode.Node & { id: string; parentID?: string })[],
   permission: { sessionID: string; permission?: string; always?: string[]; patterns?: string[] },
   directory?: string,
 ) {
   if (!canAutoAcceptPermission(permission.permission, permission.always, permission.patterns)) return false
-  const value = sessionLineage(session, permission.sessionID)
+  const lineage = sessionLineage(session, permission.sessionID)
+  const mark = PermissionMode.of(lineage.flatMap((id) => session.find((item) => item.id === id) ?? []))
+  if (mark) return mark.mode === "full"
+  const value = lineage
     .map((id) => accepted(autoAccept, id, directory))
     .find((item): item is boolean => item !== undefined)
   return value ?? false

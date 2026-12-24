@@ -1958,9 +1958,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     accepting,
     toggleAccepting: () => {
       const id = props.controls.session.id
-      if (id) return permission.toggleAutoAccept(id, sdk().directory)
+      if (id) return void permission.toggleAutoAccept(id, sdk().directory)
       permission.toggleAutoAcceptDirectory(sdk().directory)
     },
+    asks: permission.manualAsks,
   })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
@@ -2744,10 +2745,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       <MenuV2.Content>
                         <div class="w-[266px] p-1" role="group" aria-label="Mode">
                           <div class="px-2 pb-1 pt-1 text-[11px] font-medium text-v2-text-text-faint">Mode</div>
-                          {access.options.map((mode) => (
+                          {access.options().map((mode) => (
                             <button
                               type="button"
-                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                              disabled={mode.disabled}
+                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06] disabled:pointer-events-none disabled:opacity-60"
                               onClick={() => {
                                 access.set(mode.id)
                                 setComposerModeMenuOpen(false)

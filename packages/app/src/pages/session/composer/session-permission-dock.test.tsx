@@ -322,6 +322,17 @@ describe("Hands permission dock", () => {
     expect(view.replies).toEqual(["once"])
   })
 
+  test("an edit's question shows its diff, or the command that writes the file, and others show neither", () => {
+    const patch = (metadata: Record<string, unknown>, permission = "edit") =>
+      mount({ ...app(), permission, patterns: ["notes.txt"], always: ["*"], metadata }).host.querySelector(
+        '[data-component="connect-permission-patch"]',
+      )?.textContent
+    expect(patch({ filepath: "notes.txt", diff: "-before\n+after" })).toBe("Changes to apply-before\n+after")
+    expect(patch({ command: "echo hi > notes.txt" })).toBe("Commandecho hi > notes.txt")
+    expect(patch({ filepath: "notes.txt" })).toBeUndefined()
+    expect(patch({ command: "echo hi", diff: "+x" }, "bash")).toBeUndefined()
+  })
+
   test("another tool's permission that shares the computer_ prefix keeps the ordinary dock", () => {
     // A plugin tool can ask any id, and an MCP server named "computer use" asks `computer_use_<tool>` with empty
     // metadata (mcp/catalog.ts toolName); the engine refuses a server named "computer" itself.

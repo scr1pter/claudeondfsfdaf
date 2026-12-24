@@ -404,6 +404,9 @@ export const dict = {
     "Solicitações de permissão são aprovadas automaticamente. Alterações em contas do Vector Cloud, ações sensíveis no navegador, uso do computador e chamadas de ferramenta repetidas continuam pedindo permissão.",
   "toast.permissions.autoaccept.off.title": "Parou de aceitar permissões automaticamente",
   "toast.permissions.autoaccept.off.description": "Solicitações de permissão exigirão aprovação",
+  "toast.permissions.mode.failed.title": "O Vector não conseguiu mudar o modo",
+  "toast.permissions.mode.refused.description":
+    "Esta conversa foi definida como Manual em outra janela ou em outro computador. Mude por lá ou comece uma nova conversa.",
   "toast.model.none.title": "Nenhum modelo selecionado",
   "toast.model.none.description": "Conecte um provedor para resumir esta sessão",
   "toast.file.loadFailed.title": "Falha ao carregar arquivo",
@@ -734,7 +737,7 @@ export const dict = {
   "settings.permissions.section.tools": "Ferramentas",
   "settings.permissions.toast.updateFailed.title": "Falha ao atualizar permissões",
   "settings.permissions.page.description":
-    "A regra de cada ferramenta para o agente {{agent}} nesta pasta, vinda das suas configurações e dos padrões do Vector. Para mudar uma regra, edite permission no seu arquivo de configurações.",
+    "A regra de cada ferramenta para o agente {{agent}} nesta pasta, vinda das suas configurações e dos padrões do Vector. Para mudar uma regra, edite permission no seu arquivo de configurações. Em Manual, o Vector também pergunta antes de cada edição e comando que o seu próprio arquivo de configurações não permite.",
   "settings.permissions.approved.title": "Permitido sempre",
   "settings.permissions.approved.description":
     "O que você respondeu com Permitir sempre nesta pasta. Fica permitido até você fechar o Vector. Remova um item para que volte a perguntar.",

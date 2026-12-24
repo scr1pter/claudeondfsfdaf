@@ -12,6 +12,9 @@ let queueEnabled: typeof import("./submit").queueEnabled
 const createdClients: string[] = []
 const createdSessions: string[] = []
 const enabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
+// Every time the engine was told the mode of the box, with how many messages had gone out by then.
+const settled: Array<{ sessionID: string; directory: string; sent: number }> = []
+let modeTaken: boolean | Promise<boolean> = true
 const optimistic: Array<{
   directory?: string
   sessionID?: string
@@ -236,6 +239,11 @@ beforeAll(async () => {
     usePermission: () => ({
       enableAutoAccept(sessionID: string, directory: string) {
         enabledAutoAccept.push({ sessionID, directory })
+        return Promise.resolve(true)
+      },
+      settle(sessionID: string, directory: string) {
+        settled.push({ sessionID, directory, sent: sentPrompts.length + sentShell.length + sentCommands.length })
+        return Promise.resolve(modeTaken)
       },
     }),
   }))
@@ -383,6 +391,8 @@ beforeEach(() => {
   createdClients.length = 0
   createdSessions.length = 0
   enabledAutoAccept.length = 0
+  settled.length = 0
+  modeTaken = true
   optimistic.length = 0
   optimisticSeeded.length = 0
   promoted.length = 0
@@ -488,6 +498,59 @@ describe("prompt submit worktree selection", () => {
     await submit.handleSubmit(event)
 
     expect(enabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/worktree-a" }])
+  })
+
+  test.each([
+    ["a message", "normal", undefined],
+    ["a command of the person's own", "shell", undefined],
+    ["a message for the queue", "normal", () => true],
+  ] as const)("tells the engine the mode before %s goes out, and sends nothing when it is refused", async (...row) => {
+    const [, mode, shouldQueue] = row
+    params = { id: "session-1" }
+    promptValue = typed("Make the change")
+    const queued: unknown[] = []
+    const send = () =>
+      createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => mode,
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        shouldQueue,
+        onQueue: (draft) => {
+          queued.push(draft)
+        },
+        onSubmit: () => undefined,
+      })
+        .handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+        .then(() => Bun.sleep(0))
+    const out = () => sentPrompts.length + sentShell.length + queued.length
+
+    modeTaken = false
+    const before = sentPrompts.length + sentShell.length + sentCommands.length
+    await send()
+    expect(out()).toBe(0)
+    // A second Enter while the engine is being told is the same message.
+    const taken = Promise.withResolvers<boolean>()
+    modeTaken = taken.promise
+    const twice = [send(), send()]
+    await Bun.sleep(0)
+    taken.resolve(true)
+    await Promise.all(twice)
+    expect(out()).toBe(1)
+    expect(settled).toEqual([
+      { sessionID: "session-1", directory: "/repo/main", sent: before },
+      { sessionID: "session-1", directory: "/repo/main", sent: before },
+    ])
   })
 
   test("promotes drafts using the selected project's server", async () => {
@@ -3245,6 +3308,7 @@ describe("the abort scope", () => {
     codeReviewAfterTask: false,
     connections: false,
     zeroDataRetention: false,
+    permissionMode: true,
   })
   const stopper = (input: {
     scope: "turn" | "all"

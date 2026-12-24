@@ -437,6 +437,9 @@ export const dict = {
     "Forespørsler om tillatelse godkjennes automatisk. Endringer i Vector Cloud-kontoer, sensitive nettleserhandlinger, datamaskinbruk og gjentatte verktøykall spør fortsatt.",
   "toast.permissions.autoaccept.off.title": "Stoppet automatisk akseptering av tillatelser",
   "toast.permissions.autoaccept.off.description": "Forespørsler om tillatelse vil kreve godkjenning",
+  "toast.permissions.mode.failed.title": "Vector kunne ikke endre modusen",
+  "toast.permissions.mode.refused.description":
+    "Denne samtalen ble satt til Manual i et annet vindu eller på en annen datamaskin. Endre den der, eller start en ny samtale.",
 
   "toast.model.none.title": "Ingen modell valgt",
   "toast.model.none.description": "Koble til en leverandør for å oppsummere denne sesjonen",
@@ -799,7 +802,7 @@ export const dict = {
   "settings.permissions.section.tools": "Verktøy",
   "settings.permissions.toast.updateFailed.title": "Kunne ikke oppdatere tillatelser",
   "settings.permissions.page.description":
-    "Hvert verktøys regel for agenten {{agent}} i denne mappen, fra innstillingene dine og Vectors standarder. For å endre en regel, rediger permission i innstillingsfilen din.",
+    "Hvert verktøys regel for agenten {{agent}} i denne mappen, fra innstillingene dine og Vectors standarder. For å endre en regel, rediger permission i innstillingsfilen din. I Manual spør Vector også før hver endring og kommando som din egen innstillingsfil ikke tillater.",
   "settings.permissions.approved.title": "Alltid tillatt",
   "settings.permissions.approved.description":
     "Det du svarte Tillat alltid på i denne mappen. Det forblir tillatt til du avslutter Vector. Fjern ett for å bli spurt igjen.",

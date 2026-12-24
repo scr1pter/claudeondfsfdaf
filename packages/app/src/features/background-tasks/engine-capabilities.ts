@@ -28,6 +28,8 @@ export const FLAGS = [
   "connections",
   // Settings › Zero data retention and the GET /zdr the composer and the model picker read.
   "zeroDataRetention",
+  // The engine asks by the message box's mode (Manual, Full access); on for the owner, who alone may set it.
+  "permissionMode",
 ] as const
 
 export type EngineFlag = (typeof FLAGS)[number]

@@ -627,6 +627,9 @@ export const dict = {
   "toast.permissions.autoaccept.on.description": `Permission requests are approved automatically. Vector Cloud account changes, sensitive browser actions, ${Hands.NAME} and repeated tool calls still ask.`,
   "toast.permissions.autoaccept.off.title": "Stopped auto-accepting permissions",
   "toast.permissions.autoaccept.off.description": "Permission requests will require approval",
+  "toast.permissions.mode.failed.title": "Vector could not change the mode",
+  "toast.permissions.mode.refused.description":
+    "This conversation was set to Manual in another window or on another computer. Change it there, or start a new conversation.",
 
   "toast.model.none.title": "No model selected",
   "toast.model.none.description": "Connect a provider to summarize this session",
@@ -1323,7 +1326,7 @@ export const dict = {
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Failed to update permissions",
   "settings.permissions.page.description":
-    "Each tool's rule for the {{agent}} agent in this folder, from your settings and Vector's defaults. To change a rule, edit permission in your settings file.",
+    "Each tool's rule for the {{agent}} agent in this folder, from your settings and Vector's defaults. To change a rule, edit permission in your settings file. In Manual, Vector also asks before every edit and command that your own settings file does not allow.",
   "settings.permissions.approved.title": "Allowed always",
   "settings.permissions.approved.description":
     "What you answered Allow always for in this folder. It stays allowed until Vector quits. Remove one to be asked again.",

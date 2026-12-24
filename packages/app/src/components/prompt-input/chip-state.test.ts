@@ -65,6 +65,30 @@ describe("access mode", () => {
     expect(state).toMatchObject({ plan: false, accepting: true })
   })
 
+  test("Manual promises a question only where the engine asks one", () => {
+    const { mode } = switches({ plan: false, accepting: false })
+    expect(mode.options()).toEqual([...COMPOSER_MODES])
+    const chip = (asks: "rules" | "nothing", plan = false) =>
+      createComposerMode({
+        plan: () => plan,
+        setPlan: () => undefined,
+        accepting: () => false,
+        toggleAccepting: () => undefined,
+        asks: () => asks,
+      })
+    const manual = (asks: "rules" | "nothing") => chip(asks).options()[0]!
+    for (const asks of ["rules", "nothing"] as const) {
+      expect(manual(asks).label).toBe("Manual")
+      expect(manual(asks).description).not.toBe(COMPOSER_MODES[0]!.description)
+      expect(chip(asks).options().slice(1)).toEqual(COMPOSER_MODES.slice(1))
+    }
+    // An engine that knows no modes still asks where the rules say so.
+    expect([chip("rules").value(), manual("rules").disabled]).toEqual(["manual", false])
+    // The person's own settings allow everything: that is Full access, whatever is chosen.
+    expect([chip("nothing").value(), manual("nothing").disabled]).toEqual(["full", true])
+    expect(chip("nothing", true).value()).toBe("plan")
+  })
+
   test("Manual turns both off and never toggles what is already off", () => {
     const { state, mode } = switches({ plan: false, accepting: false })
     mode.set("manual")
