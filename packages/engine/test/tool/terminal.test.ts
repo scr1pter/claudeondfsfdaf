@@ -1688,6 +1688,8 @@ describe("tool.terminal input safety", () => {
         "name=1",
         "export name=1",
         "unset name",
+        "integer name=1",
+        "wait -p name",
         "for name in a b; do npm test; done",
         "ls() { npm test; }",
         "alias ls=npm",

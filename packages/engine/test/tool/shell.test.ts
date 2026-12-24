@@ -3213,7 +3213,7 @@ describe("tool.shell what always-allow saves", () => {
   it.live("under cmd a saved answer counts only for a line of plain words", () =>
     inEach(["cmd"], () =>
       Effect.gen(function* () {
-        const lines = ["echo 'x & ver'", "echo 'a | ver'", "echo %PATH:~0,1%", "echo a^b"]
+        const lines = ["echo 'x & ver'", "echo 'a | ver'", "echo %PATH:~0,1%", "echo a^b", "cd.. && echo c"]
         const stopped: string[] = []
         for (const line of [...lines, 'echo "a b" & echo c', 'echo "a b" && echo c'])
           if (stops(yield* asks(line), saved)) stopped.push(line)

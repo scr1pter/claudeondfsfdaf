@@ -248,7 +248,8 @@ const CHANGES = new Set(
     ". source eval exec command builtin enable disable hash trap alias unalias autoload emulate zmodload",
     "export declare typeset local readonly let read mapfile readarray getopts print printf vared unset set shopt setopt",
     "unsetopt return using iex invoke-expression ipmo import-module sal set-alias nal new-alias sv set-variable sl",
-    "noglob nocorrect overlay",
+    "noglob nocorrect overlay wait integer float private bind complete compopt functions unfunction rehash unhash",
+    "zle bindkey zparseopts fc r path assoc ftype call nv new-variable clv clear-variable rv remove-variable",
     ...CWD,
   ].flatMap((words) => words.split(" ")),
 )
@@ -272,11 +273,13 @@ function asWritten(scan: Scan, text: string) {
 function plain(line: string, kind: ShellID.Kind = "bash") {
   if (/[^ -~]|[$`\\]/.test(line)) return false
   if (kind === "cmd" ? /['%;]/.test(line) : kind !== "bash" && /[@%:]/.test(line)) return false
+  // cmd also reads `cd..` and `cd/d x` as `cd`.
+  const name = kind === "cmd" ? /[ ./]/ : " "
   return line
     .replace(kind === "bash" || kind === "cmd" ? /'[^']*'|"[^"!]*"/g : STRINGS, ",")
     .split(/\|\||&&|[|;]/)
     .map((part) => part.trim())
-    .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(part.split(" ")[0].toLowerCase()))
+    .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(part.split(name)[0].toLowerCase()))
 }
 
 // PowerShell joins a string to the text around it, and shellWord does not, so there only a string that is a whole word
