@@ -359,8 +359,12 @@ test("the status legend opens beside its row, and only moves up as far as it has
   await page.getByRole("menuitem", { name: "Status legend" }).click()
   const legend = page.locator('[data-vxs-sidebar-menu="legend"]')
   await expect(legend).toBeVisible()
-  const box = () => legend.evaluate((element: HTMLElement) => element.offsetParent!.getBoundingClientRect().bottom)
-  await expect.poll(box).toBe(886)
+  const box = () =>
+    legend.evaluate((element: HTMLElement) => {
+      const at = element.offsetParent!.getBoundingClientRect()
+      return { left: at.left, bottom: at.bottom }
+    })
+  await expect.poll(box).toEqual({ left: 615, bottom: 886 })
 })
 
 test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", async ({ page }) => {
