@@ -176,20 +176,25 @@ test("Escape presses Close, which leaves once however often it is pressed, past 
   expect(asked).toEqual(["common.goBack", "common.goBack"])
 })
 
-test("Connections takes its next step only after the history has seen the last one arrive", async () => {
-  setReady(true)
-  while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
-  asked.splice(0)
-  for (const path of ["/session", "/place/connected/one", "/place/connected/two"]) loaded.history!.followHistory(path)
-  follows.on = true
-  const app = open("/place/connected/two")
-  await settle()
-  escape()
-  app.go("/place/connected/one")
-  await settle()
-  expect(asked).toEqual(["common.goBack", "common.goBack"])
-  expect(loaded.history!.historyPath()).toBe("/session")
-})
+// The first takes all its steps at once, so only the session arrives. The second goes page by page.
+for (const [place, arrives] of [
+  ["closing", "/session"],
+  ["connected", "/place/connected/one"],
+] as const)
+  test(`Close never counts a page it goes back past as a new one: ${place}`, async () => {
+    setReady(true)
+    while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
+    asked.splice(0)
+    for (const path of ["/session", `/place/${place}/one`, `/place/${place}/two`]) loaded.history!.followHistory(path)
+    follows.on = true
+    const app = open(`/place/${place}/two`)
+    await settle()
+    escape()
+    app.go(arrives)
+    await settle()
+    expect(asked).toEqual(["common.goBack", "common.goBack"])
+    expect(loaded.history!.historyPath()).toBe("/session")
+  })
 
 test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
   setReady(true)
