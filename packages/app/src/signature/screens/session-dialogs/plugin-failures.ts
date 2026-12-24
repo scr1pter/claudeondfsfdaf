@@ -1,5 +1,5 @@
-// Plugins that did not start. The engine reports each as an error without a session (packages/engine/src/plugin), which
-// today's notifications keep but show nowhere; the status popover lists them and says it once in a toast.
+// Plugins that did not start. The engine reports each as an error without a session (packages/engine/src/plugin). The
+// app's notifications say it in a toast and keep it (context/notification.tsx); the status popover lists it.
 import type { Notification } from "@/context/notification"
 
 export type PluginFailure = { plugin: string; message: string; time: number }

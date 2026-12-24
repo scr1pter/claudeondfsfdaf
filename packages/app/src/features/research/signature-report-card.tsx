@@ -186,7 +186,7 @@ export function SignatureReportCard(
                 size={24}
                 kind="danger"
                 disabled={report.busy()}
-                onClick={(event) => {
+                onClick={(event: MouseEvent) => {
                   if (event.detail > 1 || Date.now() - asked < SECOND_PRESS) return
                   setAsking(false)
                   setLeaving(true)

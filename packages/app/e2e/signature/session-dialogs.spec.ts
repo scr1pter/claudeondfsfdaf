@@ -898,7 +898,8 @@ for (const issue of [
 test("status: a plugin that did not start says so, in a toast and in its tab", async ({ page }) => {
   const message = "Failed to load plugin vector-notify@1.2.0: no default export"
   await open(page, { plugins: ["vector-notify@1.2.0", "vector-format"], pluginError: message })
-  await expect(page.getByText("A plugin did not start")).toBeVisible()
+  // Said once, by the app's notifications.
+  await expect(page.getByText(message)).toHaveCount(1)
   await expect(page.getByText(message)).toBeVisible()
   await page.locator('[data-vxs-part="header-status"]').click()
   const popover = page.locator("[data-vxs-status-popover]")
@@ -928,16 +929,18 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
         (range) => !(range as Range).startContainer.parentElement?.closest("[data-vector-session-conversation]"),
       ).length,
     }))
-  // The colours are there only while the bar is: as rules of every element they make each scroll step more work.
+  // The colours are there only while the bar is, and the text inherits them from the transcript: as rules of every
+  // element they make each scroll step more work.
   const colour = () =>
     page
-      .locator("[data-vxs-transcript]")
+      .locator("[data-message-id]")
       .first()
       .evaluate((element) =>
         ["vxs-find", "vxs-find-current"].map(
           (name) => getComputedStyle(element, `::highlight(${name})`).backgroundColor,
         ),
       )
+  await expect(page.locator("html")).toHaveAttribute("data-vxs-finding", "")
   expect(await colour()).toEqual(["rgba(214, 169, 92, 0.22)", "rgba(214, 169, 92, 0.45)"])
   const first = await lit()
   // The sidebar's "Warn on review model evidence" and the header's title are no matches.

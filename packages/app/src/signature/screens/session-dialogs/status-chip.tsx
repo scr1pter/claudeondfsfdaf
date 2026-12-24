@@ -6,7 +6,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { useMutation } from "@tanstack/solid-query"
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onMount, Show, Switch } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Match, onMount, Show, Switch } from "solid-js"
 import { listServersByHealth, useDefaultServerKey } from "@/components/status-servers"
 import { useSessionHeaderState } from "@/components/session/use-session-header-state"
 import { mcpIssue } from "@/components/status-dot"
@@ -23,13 +23,10 @@ import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 import { useHostName } from "../../composer/where-chips"
 import { LiveOrbit } from "../../header/live-popover"
-import { keepFocus } from "./frame"
+import { keepFocus } from "./focus"
 import { isPlugin, pluginFailures, type PluginFailure } from "./plugin-failures"
 
 type Tab = "servers" | "mcp" | "lsp" | "plugins"
-
-/** Failures already said in a toast, so another session of the same project does not say them again. */
-const told = new Set<string>()
 
 export function StatusChip() {
   const language = useLanguage()
@@ -47,14 +44,6 @@ export function StatusChip() {
   const label = () => (offline() ? language.t("vxs.dialogs.status.offline") : state.activity().label)
   const failures = createMemo(() =>
     pluginFailures(notification.session.all("global"), sdk().directory, performance.timeOrigin),
-  )
-  createEffect(() =>
-    failures().forEach((item) => {
-      const key = `${item.time} ${item.message}`
-      if (told.has(key)) return
-      told.add(key)
-      showToast({ variant: "error", title: language.t("vxs.dialogs.status.pluginFailed"), description: item.message })
-    }),
   )
   return (
     <VxsPopover open={open()} onOpenChange={setOpen} placement="bottom-start" gutter={7}>

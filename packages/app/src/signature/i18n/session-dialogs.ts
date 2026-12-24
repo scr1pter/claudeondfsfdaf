@@ -168,7 +168,6 @@ export const sessionDialogs = {
   "vxs.dialogs.status.ready": "Ready",
   "vxs.dialogs.status.offline": "Offline",
   "vxs.dialogs.status.lspError": "Error",
-  "vxs.dialogs.status.pluginFailed": "A plugin did not start",
 
   "vxs.dialogs.find.title": "Find in chat",
   "vxs.dialogs.find.previous": "Previous match",

@@ -9,32 +9,10 @@ import { VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { onCleanup, onMount, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { focusBack, keepFocus } from "./focus"
 
 /** Where the focus goes when what opened the dialog is gone: a menu row closes with its menu. */
 const OPENER = '[data-vxs-part="session-menu-trigger"]'
-
-/**
- * Keeps the keyboard inside a panel whose content changes. A control that goes away or is disabled while it has the
- * focus would leave it on the page behind: the panel holds it instead, and gives it back once the control can take it.
- */
-export function keepFocus(panel: HTMLElement) {
-  let last: HTMLElement | undefined
-  let held = false
-  makeEventListener(panel, "focusin", (event) => {
-    if (event.target === panel || !(event.target instanceof HTMLElement)) return
-    last = event.target
-    held = false
-  })
-  const changed = new MutationObserver(() => {
-    const active = document.activeElement
-    if (active && active !== document.body && !active.matches(":disabled") && !(held && active === panel)) return
-    const target = last?.isConnected && !last.matches(":disabled") ? last : panel
-    held = target === panel
-    target.focus({ preventScroll: true })
-  })
-  changed.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] })
-  onCleanup(() => changed.disconnect())
-}
 
 /**
  * A dialog is answered once. An Enter held down does not press the next question, nor the button that takes the place of
@@ -93,7 +71,7 @@ export function SessionDialog(
 ) {
   const language = useLanguage()
   const dialog = useDialogContext()
-  const before = document.activeElement
+  focusBack(() => document.querySelector<HTMLElement>(OPENER))
   // The menu this dialog was picked from is still closing. It takes the focus back twice, when the pointer leaves its
   // row and when it goes away, so typing would land nowhere.
   const menus = [...document.querySelectorAll('[role="menu"]')]
@@ -107,20 +85,6 @@ export function SessionDialog(
     }
     focused?.focus({ preventScroll: true })
   })
-  onCleanup(() =>
-    // After Kobalte's own restore, which knows only a trigger and leaves the focus on the page.
-    setTimeout(() => {
-      if (document.activeElement && document.activeElement !== document.body) return
-      const target =
-        before instanceof HTMLElement &&
-        before !== document.body &&
-        before.isConnected &&
-        !before.closest('[role="menu"]')
-          ? before
-          : document.querySelector<HTMLElement>(OPENER)
-      target?.focus({ preventScroll: true })
-    }),
-  )
   return (
     <Dialog.Content
       ref={(el: HTMLElement) =>
