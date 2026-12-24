@@ -614,7 +614,7 @@ function InlineEdit(props: { view: CodeEditorView }) {
           onInput={(event) => inline().type(event.currentTarget.value)}
           onKeyDown={(event) => {
             event.stopPropagation()
-            if (event.key !== "Escape") return
+            if (event.key !== "Escape" || event.isComposing) return
             event.preventDefault()
             inline().escape()
           }}

@@ -3421,7 +3421,7 @@ export function CodespaceWorkbench(props: {
                                       onInput={(event) => setInlineEditInput(event.currentTarget.value)}
                                       onKeyDown={(event) => {
                                         event.stopPropagation()
-                                        if (event.key === "Escape") {
+                                        if (event.key === "Escape" && !event.isComposing) {
                                           event.preventDefault()
                                           escapeInlineEdit()
                                         }

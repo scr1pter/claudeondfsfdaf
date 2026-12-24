@@ -363,6 +363,12 @@ test("typing marks the file unsaved; Edit with Vector opens on its shortcut and 
   await expect(editor(page).getByRole("button", { name: "Edit", exact: true })).toBeDisabled()
   await field.fill("Say hello twice")
   await expect(editor(page).getByRole("button", { name: "Edit", exact: true })).toBeEnabled()
+  // Escape that drops an input method's suggestion is not one for the box.
+  const session = await page.context().newCDPSession(page)
+  await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+  await page.keyboard.press("Escape")
+  await expect(field).toBeFocused()
+  await session.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 })
   await page.keyboard.press("Escape")
   await expect(field).toHaveCount(0)
   await expect.poll(() => codeFocused(page)).toBe(true)
@@ -917,6 +923,33 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await expect(messageBox(page)).toBeFocused()
   await expect(terminals(page)).toHaveAttribute("aria-hidden", "true")
 })
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: keys that end an input method's word do not end the rename of a terminal`, async ({
+    page,
+  }) => {
+    await open(page, { on, busy: false, terminals: true })
+    await page.keyboard.press("Control+Backquote")
+    await expect(terminals(page)).toHaveAttribute("aria-hidden", "false")
+    // A terminal that has just opened takes the focus.
+    await expect(terminals(page).locator("textarea")).toBeFocused()
+    const tab = terminals(page).getByRole("tab").nth(1)
+    await tab.getByText("dev server").dblclick()
+    const field = terminals(page).locator('input:not([type="file"])')
+    await expect(field).toBeFocused()
+    const session = await page.context().newCDPSession(page)
+    for (const key of ["Enter", "Escape"]) {
+      await field.fill("")
+      await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+      await expect(field).toHaveValue("にほ")
+      await page.keyboard.press(key)
+      await expect(field).toBeFocused()
+      await session.send("Input.insertText", { text: "日本" })
+      await expect(field).toHaveValue("日本")
+    }
+    await page.keyboard.press("Enter")
+    await expect(tab).toContainText("日本")
+  })
 
 test("switching between Agent and Editor leaves the keyboard where it was, terminal open or not", async ({ page }) => {
   const typed: string[] = []
