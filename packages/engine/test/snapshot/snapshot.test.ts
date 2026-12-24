@@ -2029,7 +2029,7 @@ it.instance(
 
 const treeOf = Effect.fnUntraced(function* (dir: string, hash: string) {
   const gitdir = yield* shadowGitdirFor(dir)
-  return (yield* gitOutput(gitdir!, ["ls-tree", "-r", "--name-only", hash])).split("\n").filter(Boolean)
+  return (yield* gitOutput(gitdir!, ["ls-tree", "-r", "--name-only", hash]))!.split("\n").filter(Boolean)
 })
 
 // The undo takes the ignore rule back with the rest, so a plain copy of the folder made after it would hold the file. No
@@ -2047,7 +2047,7 @@ it.instance(
     expect(yield* exists(`${dir}/.gitignore`)).toBe(false)
     expect(yield* readText(`${dir}/secret.txt`)).toBe("a key")
     expect(undo.uncovered).toBeUndefined()
-    expect(yield* treeOf(dir, undo.after)).toEqual([])
+    expect(yield* treeOf(dir, undo.after!)).toEqual([])
     yield* snapshot.restore(undo)
     expect(yield* readText(`${dir}/secret.txt`)).toBe("a key")
     expect(yield* readText(`${dir}/notes.txt`)).toBe("notes")
@@ -2091,7 +2091,7 @@ it.instance(
     )
     expect(yield* readText(`${dir}/data.bin`)).toBe("small now")
     yield* write(`${dir}/data.bin`, large)
-    expect(yield* treeOf(dir, undo.after)).toEqual(["data.bin"])
+    expect(yield* treeOf(dir, undo.after!)).toEqual(["data.bin"])
     yield* snapshot.restore(undo)
     expect((yield* readText(`${dir}/data.bin`)).length).toBe(large.length)
     expect(yield* readText(`${dir}/a.txt`)).toBe("made")
@@ -2148,7 +2148,7 @@ it.instance(
     )
     // The stored text of one file is gone for a while.
     const gitdir = (yield* shadowGitdirFor(dir))!
-    const blob = yield* gitOutput(gitdir, ["rev-parse", `${undo.snapshot}:b.txt`])
+    const blob = (yield* gitOutput(gitdir, ["rev-parse", `${undo.snapshot}:b.txt`]))!
     const object = path.join(gitdir, "objects", blob.slice(0, 2), blob.slice(2))
     yield* real(() => fs.rename(object, `${object}.away`))
     const failed = yield* Effect.flip(snapshot.restore(undo))

@@ -84,7 +84,7 @@ interface GitResult {
 export interface Undone {
   readonly snapshot?: string
   readonly after?: string
-  readonly kept?: readonly string[]
+  readonly kept?: string[]
   readonly uncovered?: boolean
 }
 

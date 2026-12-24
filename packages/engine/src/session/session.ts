@@ -96,7 +96,7 @@ export function fromRow(row: SessionRow): Info {
         partID: row.revert.partID ? PartID.make(row.revert.partID) : undefined,
         snapshot: row.revert.snapshot,
         after: row.revert.after,
-        kept: row.revert.kept,
+        kept: row.revert.kept && [...row.revert.kept],
         uncovered: row.revert.uncovered,
         diff: row.revert.diff,
       }
