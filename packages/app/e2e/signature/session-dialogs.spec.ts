@@ -699,6 +699,33 @@ test("push: both hosts are in the palette, and GitLab gets the choice made", asy
   expect((await seen(page)).pushed).toMatchObject([{ repo: { pathWithNamespace: "you/vector-hands" } }])
 })
 
+test("push: the chosen repository stays on show, above the others, while a search hides it", async ({ page }) => {
+  await open(page, { github: { state: "repos" }, gitlab: true })
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  for (const host of ["GitHub", "GitLab"]) {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await palette.getByRole("combobox").fill(`Push to ${host}…`)
+    await palette.getByRole("option", { name: `Push to ${host}…` }).click()
+    const push = dialog(page, "push")
+    const names = push.locator('[data-part="repo-name"]')
+    const chosen = push.getByRole("radio", { checked: true })
+    const search = push.getByRole("searchbox")
+    await expect(names).toHaveText(["you/vector", "you/vectordev.ai", "you/vector-hands"])
+    await names.nth(1).click()
+    await search.fill("hands")
+    await expect(names).toHaveText(["you/vectordev.ai", "you/vector-hands"])
+    await expect(chosen).toContainText("you/vectordev.ai")
+    await search.press("ArrowDown")
+    await expect(chosen).toContainText("you/vector-hands")
+    await expect(names).toHaveText(["you/vector-hands"])
+    await search.fill("")
+    await expect(names).toHaveText(["you/vector", "you/vectordev.ai", "you/vector-hands"])
+    await page.keyboard.press("Escape")
+    await expect(push).toHaveCount(0)
+  }
+})
+
 test("push: an account without repositories makes a private one", async ({ page }) => {
   await open(page, { github: { state: "empty" } })
   await pick(page, "Push to GitHub…")
