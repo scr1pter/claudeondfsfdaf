@@ -3,6 +3,7 @@
 // written before there is a project waits for one. Then the first run's card, the offline notice, the branch menu, the
 // terminal, a small window and a long project name.
 // Run: bunx playwright test e2e/signature/new-session.spec.ts (CI only).
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { expect, test, type Page, type Route } from "@playwright/test"
 import base, { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { HOME, LONG, type NewSessionOptions } from "../tools/signature-scenarios/new-session"
@@ -639,6 +640,75 @@ test("access taken back after a send that failed stays taken back on the way bac
   expect(tries).toBe(1)
 })
 
+for (const [access, left] of [
+  ["Full access", false],
+  ["Manual", false],
+  ["Full access", true],
+  ["Manual", true],
+] as const)
+  test(`${access} chosen before the repository goes with the draft into the session the Editor makes${left ? ", also when its page is left meanwhile" : ""}`, async ({
+    page,
+  }) => {
+    // The folder's own setting is the other one.
+    const folder = `${base64Encode(`${HOME}/vector-codium`)}/*`
+    await open(
+      page,
+      { home: true },
+      {
+        storage: { "vector.global.dat:permission": JSON.stringify({ autoAccept: { [folder]: access === "Manual" } }) },
+        // An engine that keeps each session's mode, which every page of its server reads.
+        before: () =>
+          page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
+            route.fulfill({ json: { permissionMode: true }, headers: { "access-control-allow-origin": "*" } }),
+          ),
+      },
+    )
+    const told: string[] = []
+    page.on("request", (request) => {
+      if (request.method() !== "OPTIONS" && /\/session\/ses_new\/mode/.test(request.url()))
+        told.push(request.postDataJSON().mode)
+    })
+    const failing = { on: true, asked: 0 }
+    const gate = Promise.withResolvers<void>()
+    await page.route(/\/session(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      failing.asked++
+      if (!failing.on && left) await gate.promise
+      if (!failing.on) return route.fallback()
+      failing.on = false
+      return route.fulfill({
+        status: 500,
+        json: { name: "UnknownError", data: { message: "No" } },
+        headers: { "access-control-allow-origin": "*" },
+      })
+    })
+    const mode = page.locator('[data-chip="mode"]:visible').first()
+    await mode.click()
+    await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+    if (access === "Manual") {
+      await mode.click()
+      await page.getByRole("menuitemradio", { name: /^Manual/ }).click()
+    }
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(picker(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type("codium")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => failing.on).toBe(false)
+    await expect(mode).toHaveAccessibleName(new RegExp(access))
+    await page.locator('[data-vxs-part="mode-switch"]').getByRole("button", { name: "Editor" }).click()
+    if (left) {
+      await expect.poll(() => failing.asked).toBe(2)
+      await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+      await expect(page).toHaveURL(/\/place\/settings/)
+      gate.resolve()
+    }
+    await expect(page).toHaveURL(/ses_new/)
+    await expect(mode).toHaveAccessibleName(new RegExp(access))
+    if (left) await expect.poll(() => told).toEqual([access === "Manual" ? "manual" : "full"])
+  })
+
 test("a message that waited keeps its model, effort and speed", async ({ page }) => {
   const sent = await open(page, { home: true })
   await chip(page, "model").click()
@@ -765,6 +835,59 @@ test("the waiting message goes out after the project's trust question, not befor
   await later.click()
   await expect.poll(() => sent.prompts.length).toBe(1)
   expect(sent.created).toEqual([`${HOME}/vector-codium`])
+})
+
+test("the keyboard moves through every level of Effort, and the branches' menu keeps it when the list arrives", async ({
+  page,
+}) => {
+  // The list comes when the menu is open and its first row has the focus, with another branch before the current one.
+  const list = Promise.withResolvers<void>()
+  await open(
+    page,
+    {},
+    {
+      before: () =>
+        page.route(/\/vcs\/branches(?:\?|$)/, async (route) => {
+          await list.promise
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify({
+              branches: ["scope-evidence", "main", "codium"].map((name) => ({ name, current: name === "main" })),
+            }),
+          })
+        }),
+    },
+  )
+  await expect(editor(page)).toBeFocused()
+  await chip(page, "effort").focus()
+  await page.keyboard.press("Enter")
+  const levels = page.getByRole("dialog", { name: "Effort" }).getByRole("radio")
+  await expect(page.getByRole("radio", { name: "Balanced", exact: true })).toBeFocused()
+  for (const [key, name] of [
+    ["ArrowLeft", "Default"],
+    ["ArrowLeft", "Light"],
+    ["ArrowRight", "Default"],
+    ["ArrowRight", "Balanced"],
+    ["ArrowRight", "Extra"],
+    ["ArrowRight", "Max"],
+  ] as const) {
+    await page.keyboard.press(key)
+    await expect(levels.and(page.getByRole("radio", { name, exact: true }))).toBeFocused()
+    await expect(chip(page, "effort")).toHaveText(name)
+  }
+  await page.keyboard.press("Escape")
+  await expect(chip(page, "effort")).toBeFocused()
+
+  await chip(page, "branch").focus()
+  await page.keyboard.press("Enter")
+  const rows = page.getByRole("menuitemradio")
+  await expect(rows.and(page.locator(":focus"))).toHaveText("main")
+  await expect(rows.filter({ hasText: "scope-evidence" })).toHaveCount(0)
+  list.resolve()
+  await expect(rows.filter({ hasText: "scope-evidence" })).toBeVisible()
+  await expect(rows.and(page.locator(":focus"))).toHaveText("main")
 })
 
 test("a project chosen without Send leaves the message in the composer", async ({ page }) => {

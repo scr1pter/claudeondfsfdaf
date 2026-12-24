@@ -548,8 +548,8 @@ export function files(message: SessionV1.WithParts) {
 }
 
 /**
- * The memory a part recalled: every entry's id, and which of them are the user's personal memory. Personal lines are
- * not saved with the part, so each request fills them in again while personal memory is allowed.
+ * The memory a part recalled: every entry's id, and which of them are the user's personal memory. What the entries say
+ * is not saved with the part (sessions from before hold the repository's lines), so each request fills it in again.
  */
 export function recall(part: SessionV1.Part) {
   if (part.type !== "text" || !part.synthetic) return undefined
@@ -566,6 +566,17 @@ export function recall(part: SessionV1.Part) {
     /** How the owner reviews, for a Vectorscope reviewer: rendered as its own fenced block. */
     review: "review" in value && value.review === true,
   }
+}
+
+/** The kind of each repository entry recalled, which the timeline names: `- [m3k2a7] lesson (src): …` is a lesson. */
+export function kinds(shared: string | undefined) {
+  const found = [...(shared ?? "").matchAll(/^- \[([a-z0-9]+)\] ([a-z-]+)/gm)]
+  return found.length ? { kinds: Object.fromEntries(found.map((match) => [match[1], match[2]])) } : {}
+}
+
+/** The message without the memory recalled into it, for a request that must not repeat what may since be forgotten. */
+export function withoutRecall(message: SessionV1.WithParts): SessionV1.WithParts {
+  return { ...message, parts: message.parts.filter((part) => !recall(part)) }
 }
 
 /**

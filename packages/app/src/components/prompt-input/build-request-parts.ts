@@ -251,7 +251,8 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       type: "file",
       mime: attachment.mime,
       url: attachment.dataUrl,
-      filename: (input.paths ? attachment.sourcePath : undefined) ?? attachment.filename,
+      // A message taken back holds the whole path as its file's name.
+      filename: input.paths ? (attachment.sourcePath ?? attachment.filename) : getFilename(attachment.filename),
     } satisfies PromptRequestPart
     const mode = modeFor(attachment)
     return mode ? [file, marker(Identifier.ascending("part"), file.id, mode) satisfies PromptRequestPart] : [file]

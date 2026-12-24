@@ -33,7 +33,33 @@ const local = (state: Local) => ({
   sources: LocalSources.SOURCES.map((source) => ({ ...source, hosts: [...source.hosts], where: [...source.where] })),
 })
 
-/** This computer is selected in the app; a chat of the build box is on screen. */
+/** What an engine says it sent under Vector Local. */
+const counters = {
+  requests: 0,
+  helper_requests: 0,
+  model_calls: {},
+  pages: 0,
+  hosts: 0,
+  searches: 0,
+  carried: { personal: 0, documents: 0, repository: 0 },
+  blocked: {},
+}
+
+/** What an engine under zero data retention answers. */
+const retention = {
+  enabled: true,
+  web: false,
+  attested: [],
+  forced: false,
+  locked: false,
+  held: [],
+  problems: [],
+  unreadable: [],
+  legacy: [],
+  review: { privacy: "standard", attested: [] },
+}
+
+/** This computer is selected in the app and a chat of the build box is on screen; with `chat`, the other way round. */
 async function open(
   page: Page,
   said: {
@@ -44,6 +70,7 @@ async function open(
     agreed?: unknown[]
     overnight?: boolean
     files?: boolean
+    chat?: "here"
     desktop?: boolean
     /** A new session in a repository of the build box instead of the chat. */
     draft?: boolean
@@ -71,6 +98,7 @@ async function open(
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await page.route(/127\.0\.0\.1:4096\/local(?:\?|$)/, (route) => say(route, said.here))
+  await page.route(`${here}/local/egress/summary{,?*}`, (route) => route.fulfill({ json: counters, headers }))
   await page.route(`${box}/**`, (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/global/health" && said.box === "gone") return route.fulfill({ status: 502, body: "", headers })
@@ -88,19 +116,11 @@ async function open(
       "/provider/auth": {},
       "/mcp": {},
       "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
-      "/local/egress/summary": {
-        requests: 0,
-        helper_requests: 0,
-        model_calls: {},
-        pages: 0,
-        hosts: 0,
-        searches: 0,
-        carried: { personal: 0, documents: 0, repository: 0 },
-        blocked: {},
-      },
+      "/local/egress/summary": counters,
       "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
-      "/provider": said.files ? setup.mock.provider : { all: [], connected: [], default: {} },
+      // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time.
+      "/provider": setup.mock.provider,
     }
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
   })
@@ -110,6 +130,7 @@ async function open(
     on,
     storage: {
       ...setup.storage,
+      ...(said.chat ? { "vector.settings.dat:defaultServerUrl": box } : {}),
       "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }),
       // Its setup card shows as well.
       ...(said.draft
@@ -124,10 +145,15 @@ async function open(
       Object.assign(platform, { getPathForFile: (file: File) => `/Users/ana/Clients/Secret/${file.name}` })
     })
   if (said.desktop) await desktop(page)
-  await page.goto(said.draft ? "/new-session?draftId=box" : `/server/${base64Encode(box)}/session/ses_box`)
+  await page.goto(
+    said.draft
+      ? "/new-session?draftId=box"
+      : said.chat
+        ? `/server/${base64Encode(here)}/session/${setup.paths.session.split("/").pop()}`
+        : `/server/${base64Encode(box)}/session/ses_box`,
+  )
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  if (said.draft) return setup.paths
-  await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+  if (!said.chat && !said.draft) await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
   return setup.paths
 }
 
@@ -352,6 +378,37 @@ for (const on of [true, false]) {
     expect(await sent(page)).toEqual([])
   })
 
+  test(`${design}, a box closed over an answer Vector cannot read does not say that the job was not started`, async ({
+    page,
+  }) => {
+    await open(page, { here: "off", box: "off" }, on)
+    await ask(page)
+    await expect(start(page)).toBeVisible()
+    await page.evaluate(() => {
+      const hosted = (
+        window as unknown as { __hostedPlatform: { hosted: { request(input: object): Promise<object> } } }
+      ).__hostedPlatform.hosted
+      const request = hosted.request
+      const held = Promise.withResolvers<void>()
+      Object.assign(window, { __answer: held.resolve })
+      hosted.request = async (input) => {
+        const answer = await request(input)
+        if ((input as { kind: string }).kind !== "start") return answer
+        await held.promise
+        return { ok: true, body: { session: "?" } }
+      }
+    })
+    await start(page).click()
+    await expect.poll(() => sent(page)).toEqual([words])
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await page.evaluate(() => (window as unknown as { __answer(): void }).__answer())
+    // Today's design says nothing of an answer it cannot read, as before.
+    if (on) await expect(page.getByText("Vector could not tell whether the job started")).toBeVisible()
+    if (!on) await page.waitForTimeout(500)
+    await expect(page.getByText("The job was not started")).toHaveCount(0)
+  })
+
   test(`${design}, a job for the morning asks the chat's engine too`, async ({ page }) => {
     const said: { here: Local; box: Local; overnight: boolean } = { here: "off", box: "off", overnight: true }
     await open(page, said, on)
@@ -377,20 +434,7 @@ for (const on of [true, false]) {
       status: "needs-agreement",
       refusal: "unattested-provider",
     }
-    const zdr = {
-      enabled: true,
-      web: false,
-      attested: [],
-      forced: false,
-      locked: false,
-      held: [],
-      problems: [],
-      unreadable: [],
-      legacy: [],
-      review: { privacy: "standard", attested: [] },
-      models: [model],
-    }
-    await open(page, { here: "off", box: "off", zdr, agreed }, on)
+    await open(page, { here: "off", box: "off", zdr: { ...retention, models: [model] }, agreed }, on)
     await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
     await page
       .getByText(/Not zero data retention/)
@@ -402,9 +446,7 @@ for (const on of [true, false]) {
     await expect.poll(() => agreed.length).toBe(1)
   })
 
-  test(`${design}, Settings of another server's chat never opens the page of the server in use`, async ({
-    page,
-  }) => {
+  test(`${design}, Settings of another server's chat never opens the page of the server in use`, async ({ page }) => {
     await open(page, { here: "off", box: "on" }, on)
     await pill(page).click()
     const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
@@ -413,11 +455,71 @@ for (const on of [true, false]) {
       await expect(page).toHaveURL(/\/place\/settings\/local/)
       return expect(page.getByText("On build-box.test, the server of the session you came from.")).toBeVisible()
     }
-    await expect(page.getByText("This setting belongs to build-box.test")).toBeVisible()
+    await expect(page.getByText("build-box.test has its own setting")).toBeVisible()
     await expect(page.locator('[data-vxs-settings], .settings-v2-workspace, [data-component="dialog-v2"]')).toHaveCount(
       0,
     )
     expect(page.url()).toContain("/session/ses_box")
+  })
+
+  test(`${design}, Settings of this computer's chat says so while another server is selected`, async ({ page }) => {
+    await open(page, { here: "on", box: "off", chat: "here" }, on)
+    await pill(page).click()
+    const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
+    await settings.click()
+    // The new design's Settings works on the session's own server and says which one that is.
+    if (on) {
+      await expect(page).toHaveURL(/\/place\/settings\/local/)
+      return expect(page.getByText(/the server of the session you came from/)).toBeVisible()
+    }
+    await expect(page.getByText(/^This (computer|Mac) has its own setting$/)).toBeVisible()
+    await expect(page.getByText(/selected in the app: build-box.test/)).toBeVisible()
+    expect(page.url()).toContain(base64Encode(here))
+  })
+
+  test(`${design}, Settings beside zero data retention names the chat's server`, async ({ page }) => {
+    const auto = { providerID: "vector-plan", modelID: "vector/codium-auto", name: "Codium Auto" }
+    const zdr = { ...retention, models: [{ ...auto, status: "needs-agreement", refusal: "codium-unaccepted" }] }
+    await open(page, { here: "off", box: "off", zdr, files: true }, on)
+    await page.locator('[data-action="zdr-settings"]:visible').first().click()
+    if (on) {
+      await expect(page).toHaveURL(/\/place\/settings\/zdr/)
+      return expect(page.getByText("On build-box.test, the server of the session you came from.")).toBeVisible()
+    }
+    await expect(page.getByText("build-box.test has its own setting")).toBeVisible()
+    expect(page.url()).toContain("/session/ses_box")
+  })
+
+  test(`${design}, only this computer's own engine is asked how many pages a PDF here has`, async ({ page }) => {
+    const own = await open(page, { here: "off", box: "off", files: true }, on)
+    // The desktop app's own engine is not an address of the list; the web build's entry is told it has one.
+    await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text())
+        .replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
+        .replace(/(const server = \{\s*)type: "http",/, '$1type: "sidecar", variant: "base",')
+      if (!body.includes('variant: "base"')) throw new Error("entry.tsx no longer declares its server object")
+      return route.fulfill({ response, body })
+    })
+    await page.reload()
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const asked: string[] = []
+    page.on("request", (request) => {
+      if (request.url().includes("/documents/probe")) asked.push(new URL(request.url()).origin)
+    })
+    const file = { name: "offer.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 offer") }
+    const attach = async () => {
+      await expect(editor(page)).toBeVisible()
+      await page.locator('input[type="file"]').first().setInputFiles(file)
+      await expect(page.getByText("offer.pdf").first()).toBeVisible()
+    }
+    await attach()
+    await page.waitForTimeout(500)
+    expect(asked).toEqual([])
+    await page.goto(`/server/${base64Encode("sidecar")}/session/${own.session.split("/").pop()}`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await attach()
+    await expect.poll(() => asked).toEqual([here])
   })
 
   test(`${design}, a file goes to another server by its name, without this computer's path`, async ({ page }) => {
@@ -444,6 +546,58 @@ for (const on of [true, false]) {
     expect(await send(here)).toContain('"filename":"/Users/ana/Clients/Secret/offer.pdf"')
   })
 }
+
+test("Push acts on this computer's folders only: a chat of another server has no way to it", async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: string[] = []
+    const host = (name: string) => ({
+      auth: { status: async () => (calls.push(`${name} status`), { configured: true, authenticated: false }) },
+      detect: async () => (calls.push(`${name} detect`), { ghInstalled: true, authenticated: false }),
+      publish: async () => (calls.push(`${name} publish`), { ok: true }),
+      pushOauth: async () => (calls.push(`${name} pushOauth`), { ok: true }),
+    })
+    const target = window as unknown as { api?: object; pushCalls: string[] }
+    target.pushCalls = calls
+    const github = host("github")
+    const gitlab = host("gitlab")
+    // The scenario sets its own desktop calls, before or after this.
+    const held = { api: { ...target.api, github, gitlab } }
+    Object.defineProperty(window, "api", {
+      configurable: true,
+      get: () => held.api,
+      set: (next: object) => (held.api = { ...next, github, gitlab }),
+    })
+  })
+  const calls = () => page.evaluate(() => (window as unknown as { pushCalls: string[] }).pushCalls)
+  const menu = page.locator('[data-vxs-part="session-menu-trigger"]')
+  const search = page.getByRole("dialog", { name: "Search" })
+  const offered = async () => {
+    // The scenario is a Mac.
+    await page.keyboard.press("Meta+k")
+    await search.getByRole("combobox").fill("Push to Git")
+    // The list has answered once it has something to say of these words.
+    await page.waitForTimeout(500)
+    const count = await search.getByRole("option", { name: /^Push to Git(Hub|Lab)…/ }).count()
+    await page.keyboard.press("Escape")
+    await expect(search).toHaveCount(0)
+    return count
+  }
+  const paths = await open(page, { here: "off", box: "off" })
+  await menu.click()
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Push to GitHub…" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  expect(await offered()).toBe(0)
+  expect(await calls()).toEqual([])
+
+  // The other way round: this computer's own chat keeps both.
+  await page.goto(paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  expect(await offered()).toBe(2)
+  await menu.click()
+  await page.getByRole("menuitem", { name: "Push to GitHub…" }).click()
+  await expect(page.locator('[data-vxs-session-dialog="push"]')).toBeVisible()
+})
 
 test("Vector Local is set up on the server the new session is for", async ({ page }) => {
   const looked: string[] = []

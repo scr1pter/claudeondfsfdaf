@@ -129,7 +129,9 @@ export function createCustomProvider(
     setSearch({ skipped: applied.skipped })
   }
 
+  // Its buttons stay in reach while it looks: one that is switched off lets go of the keyboard.
   const find = async () => {
+    if (search.status === "looking") return
     setSearch({ status: "looking", servers: [], message: undefined })
     const servers = await detect().catch(() => undefined)
     if (!servers) return setSearch({ status: "failed", message: "Vector could not look for servers. Try again." })
@@ -142,7 +144,7 @@ export function createCustomProvider(
   }
 
   const identifyTyped = async () => {
-    if (!form.baseURL.trim()) return
+    if (!form.baseURL.trim() || search.status === "looking") return
     setSearch({ status: "looking", message: undefined })
     const server = await identify({ url: form.baseURL.trim(), headers: identifyHeaders(form) }).catch(() => undefined)
     if (!server) return setSearch({ status: "failed", message: "Nothing Vector recognises answered at this address." })
@@ -168,8 +170,17 @@ export function createCustomProvider(
     )
   }
 
+  /** Beside a row that goes: the next one's Remove, or its first field when it is the only one left. */
+  const focusRow = (row: string) =>
+    requestAnimationFrame(() => {
+      const next = document.querySelector(`[role="dialog"] [data-row="${row}"]`)
+      const remove = next?.querySelector<HTMLElement>("[data-remove-row]:enabled")
+      ;(remove ?? next?.querySelector<HTMLElement>("input"))?.focus()
+    })
+
   const removeModel = (index: number) => {
     if (form.models.length <= 1) return
+    focusRow((form.models[index + 1] ?? form.models[index - 1]).row)
     setForm(
       "models",
       produce((rows) => {
@@ -189,6 +200,7 @@ export function createCustomProvider(
 
   const removeHeader = (index: number) => {
     if (form.headers.length <= 1) return
+    focusRow((form.headers[index + 1] ?? form.headers[index - 1]).row)
     setForm(
       "headers",
       produce((rows) => {
@@ -390,7 +402,7 @@ export function DialogCustomProvider(props: Props) {
               size="small"
               variant="secondary"
               class="self-start"
-              disabled={search.status === "looking"}
+              aria-disabled={search.status === "looking" || undefined}
               onClick={find}
             >
               {search.status === "looking" ? `Looking ${place()}…` : `Find servers ${place()}`}
@@ -454,7 +466,8 @@ export function DialogCustomProvider(props: Props) {
                   type="button"
                   size="small"
                   variant="ghost"
-                  disabled={search.status === "looking" || !form.baseURL.trim()}
+                  disabled={!form.baseURL.trim()}
+                  aria-disabled={search.status === "looking" || undefined}
                   onClick={identifyTyped}
                 >
                   Identify
@@ -532,6 +545,7 @@ export function DialogCustomProvider(props: Props) {
                       icon="trash"
                       variant="ghost"
                       class="mt-1.5"
+                      data-remove-row
                       onClick={() => removeModel(i())}
                       disabled={form.models.length <= 1}
                       aria-label={language.t("provider.custom.models.remove")}
@@ -610,6 +624,7 @@ export function DialogCustomProvider(props: Props) {
                     icon="trash"
                     variant="ghost"
                     class="mt-1.5"
+                    data-remove-row
                     onClick={() => removeHeader(i())}
                     disabled={form.headers.length <= 1}
                     aria-label={language.t("provider.custom.headers.remove")}

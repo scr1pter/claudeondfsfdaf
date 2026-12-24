@@ -6,6 +6,7 @@
 // kept, and what stays after a reload.
 // Run: bunx playwright test e2e/signature/vectorscope-review.spec.ts (CI only).
 import { expect, test } from "@playwright/test"
+import { RUNS_KEY } from "../tools/signature-scenarios/vectorscope"
 import { HEAD } from "../tools/signature-scenarios/vectorscope-review"
 import {
   active,
@@ -15,6 +16,7 @@ import {
   dismiss,
   finding,
   gate,
+  inWorktree,
   list,
   open,
   openReview,
@@ -356,3 +358,47 @@ for (const width of [760, 1520])
       await page.getByRole("button", { name: "Close Vectorscope" }).click()
       await expect(screen(page)).toHaveCount(0)
     })
+
+test("a fix that waits for the one before it is written where it was pressed, whatever is opened meanwhile", async ({
+  page,
+}) => {
+  const worktree = inWorktree(page, "ses_recheck")
+  await open(page, { review: true }, undefined, {
+    ...worktree,
+    change: (setup) => {
+      worktree.change!(setup)
+      // The second finding of the kept run gets a fix of its own, on a line of the same file.
+      const kept = JSON.parse(setup.storage![RUNS_KEY]!, (_, value) => {
+        if (value?.id === "f2") return { ...value, verified: true }
+        if (!value?.outcome?.fixes?.f1 || !value.code?.f2) return value
+        const f2 = { ...value.outcome.fixes.f1, line: 97, endLine: 97, before: [value.code.f2.lines[3]] }
+        const fixes = { ...value.outcome.fixes, f2: { ...f2, after: ["  // the second fix"] } }
+        return { ...value, outcome: { ...value.outcome, fixes } }
+      })
+      setup.storage![RUNS_KEY] = JSON.stringify(kept)
+    },
+  })
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
+  await expect(review(page)).toBeVisible()
+  const first = gate()
+  const written: string[] = []
+  await page.route(/\/file\/write(?:\?|$)/, async (route) => {
+    written.push(new URL(route.request().url()).searchParams.get("directory") ?? "")
+    await first.until()
+    return route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } })
+  })
+  await crash(page).getByRole("button", { name: "Apply fix" }).click()
+  await first.asked
+  await tone(page).getByRole("button", { name: "Apply fix" }).click()
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Recheck keyboard focus/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/\/session\/ses_recheck/)
+  first.open()
+  await expect.poll(() => written).toHaveLength(2)
+  expect(written).toEqual(["/Users/you/vector", "/Users/you/vector"])
+})

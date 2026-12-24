@@ -23,7 +23,7 @@ export function LocalMemoryPanel(props: {
 
   onMount(() => {
     void editor.refresh()
-    editor.resume()
+    void editor.resume()
   })
   onCleanup(editor.leave)
 

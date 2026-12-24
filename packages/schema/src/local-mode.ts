@@ -239,7 +239,7 @@ export const Event = Schema.Struct({
 }).annotate({ identifier: "EgressEvent" })
 export type Event = typeof Event.Type
 
-// The network log's counters for one root session, or for the whole process. A helper session (a Vectorscope reviewer,
+// The network log's counters for one session, or for the whole process. A helper session (a Vectorscope reviewer,
 // `brain.learn`) rolls up into the session that launched it, and `helper_requests` says how many of these it made.
 export const Summary = Schema.Struct({
   requests: NonNegativeInt,

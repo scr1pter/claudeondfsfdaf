@@ -330,6 +330,26 @@ describe("Hands permission dock", () => {
     expect(view.replies).toEqual(["once"])
   })
 
+  test("a read of a link says which file it leads to", () => {
+    const ask = { ...app("link"), permission: "read", patterns: ["notes.txt", ".env"], always: ["*"] }
+    const hints = (metadata: PermissionRequest["metadata"]) =>
+      Array.from(
+        mount({ ...ask, metadata }).host.querySelectorAll('[data-slot="permission-hint"]'),
+        (hint) => hint.textContent,
+      )
+    expect(hints({ link: { name: "notes.txt", target: ".env" } })).toContain("notes.txt is a link to .env")
+    expect(hints({}).join()).not.toContain("is a link to")
+  })
+
+  test("a command's question shows the whole command and its folder, not the parts its rules match", () => {
+    const command = "cd lib && [[ 'a[$(touch f)]' -eq 0 ]] && ls"
+    const ask = { ...app(), permission: "bash", patterns: ["ls"], always: ["ls *"] }
+    const view = mount({ ...ask, metadata: { command, workdir: "src" } })
+    expect(view.host.querySelector("pre")?.textContent).toContain(command)
+    expect(view.host.textContent).toContain("src")
+    expect(view.host.querySelector('[data-slot="permission-patterns"]')).toBeNull()
+  })
+
   test("a browser action that asks every time shows what it would do in the engine's words", () => {
     const pattern = "https://shop.example.com:click:#buy"
     const ask = { ...app("buy"), permission: "browser_sensitive", patterns: [pattern], always: [] }

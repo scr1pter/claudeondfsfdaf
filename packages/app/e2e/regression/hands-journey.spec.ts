@@ -333,6 +333,8 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   await journey.question(handoff)
   const question = page.locator('[data-component="session-question-dock"]')
   await expect(question).toContainText("Your turn in “Numbers”: sign in. Press Continue when you're done.")
+  // In the new design a click counts once the question has stood for a moment.
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
   await question.getByRole("radio", { name: /^Continue/ }).click()
   await question.getByRole("button", { name: "Submit", exact: true }).click()
   await expect

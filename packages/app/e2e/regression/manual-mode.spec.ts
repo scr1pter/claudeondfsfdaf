@@ -67,7 +67,7 @@ async function rows(page: Page, on: boolean) {
   await chip(page).click()
   return on
     ? page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio")
-    : page.getByRole("group", { name: "Mode" }).getByRole("button")
+    : page.getByRole("group", { name: "Mode", exact: true }).getByRole("button")
 }
 
 for (const on of [true, false])
@@ -83,7 +83,8 @@ for (const on of [true, false])
       await expect(chip(page)).toContainText("Full access")
       await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full"])
       await send(page, "Two")
-      await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full", "prompt Two"])
+      // Told again with every message: another window may have changed it while this one heard nothing.
+      await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full", "mode full", "prompt Two"])
     })
 
     test("keeps the words when the engine does not take the mode", async ({ page }) => {

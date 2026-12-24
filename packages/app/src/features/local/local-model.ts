@@ -607,7 +607,8 @@ export function logRows(
     .filter((event) => {
       if (input.filter.result === "allowed" && event.decision !== "allow") return false
       if (input.filter.result === "blocked" && event.decision === "allow") return false
-      if (input.filter.session && (event.root_session_id ?? event.session_id) !== input.filter.session) return false
+      if (input.filter.session && ![event.root_session_id, event.session_id].includes(input.filter.session))
+        return false
       if (input.filter.setting && !EgressLine.decidedBy(event).includes(input.filter.setting)) return false
       if (!text) return true
       return [

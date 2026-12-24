@@ -284,7 +284,7 @@ export function createFollowupDrain(input: {
  */
 export function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
-  scope?: Parameters<typeof sendFollowupDraft>[0]["scope"]
+  scope: Parameters<typeof sendFollowupDraft>[0]["scope"]
   computer: Parameters<typeof sendFollowupDraft>[0]["computer"]
   sync: DirectorySync
   serverSync: ServerSync

@@ -34,7 +34,11 @@ export function createComputerNotify(input: {
   const key = (target: ComputerNotifyTarget) => JSON.stringify([target.directory, target.sessionID])
 
   function send(message: ComputerNotification, target: ComputerNotifyTarget, setup?: Computer.SetupRequest) {
-    if (state.closed || !input.enabled()) return
+    if (input.enabled()) show(message, target, setup)
+  }
+
+  function show(message: ComputerNotification, target: ComputerNotifyTarget, setup?: Computer.SetupRequest) {
+    if (state.closed) return
     const destination = { sessionID: target.sessionID, directory: target.directory }
     try {
       input.show(message, () => (setup ? input.setup(setup) : input.open(destination)))
@@ -114,6 +118,13 @@ export function createComputerNotify(input: {
       asked.clear()
       // A run that ended without its Done or Stopped flash lost its engine (D18 disconnect).
       ended(previous, next.phase === "done" || next.phase === "stopped" ? next.phase : "off", next.problem)
+    },
+    /**
+     * The engine did not take a Stop. Shown also with the notices of start and finish off: the banner may be another
+     * run's by now, and what the person stopped may still be working.
+     */
+    unheard(target: ComputerNotifyTarget) {
+      show({ title: Hands.NAME, body: ComputerMainCopy.notificationTurnRunning() }, target)
     },
     /** The next end of this conversation's run reads "couldn't finish", with a fixed reason. */
     fail(target: ComputerNotifyTarget, reason: Failure["reason"]) {

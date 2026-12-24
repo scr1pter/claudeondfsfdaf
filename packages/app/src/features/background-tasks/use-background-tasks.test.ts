@@ -80,6 +80,7 @@ beforeAll(async () => {
   mock.module("@/context/server-sdk", () => ({
     useServerSDK: () => () => ({ server: fixture.route, scope: "fixture", event: { listen: () => () => {} } }),
   }))
+  mock.module("@/context/permission", () => ({ usePermission: () => ({ settle: async () => true }) }))
   mock.module("@/context/server-sync", () => ({
     useServerSync: () => () => ({ capabilities: () => ({ backgroundShells: true }), reconnects: () => 0 }),
   }))

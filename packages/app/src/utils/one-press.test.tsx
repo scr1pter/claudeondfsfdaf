@@ -106,6 +106,10 @@ test("Forget in a report card forgets once its question was answered, not at a d
   // The last button of the row is now the one that forgets, at the place of the first.
   click(button("vxs.research.report.forget"), 2)
   expect(forgotten).toEqual([])
+  // Two quick single presses, as on a touch screen, do not answer the question either.
+  click(button("vxs.research.report.forget"), 1)
+  expect(forgotten).toEqual([])
+  await new Promise((resolve) => setTimeout(resolve, 450))
   click(button("vxs.research.report.forget"), 1)
   expect(forgotten).toEqual(["run_1"])
 })

@@ -844,7 +844,7 @@ html[data-shell="signature"] [data-vxs-part="rail-fill"] {
 html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
   position: fixed;
   top: 8px;
-  left: 78px;
+  left: calc(78px / var(--vxs-lights-zoom, 1));
   z-index: 50;
   display: flex;
   align-items: center;

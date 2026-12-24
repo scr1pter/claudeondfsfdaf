@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Hands } from "@vectordevai/schema/hands"
+import { selectionFromLines, type SelectedLineRange } from "@/context/file/types"
 import type { Prompt } from "@/context/prompt"
 import { buildRequestParts, typedMention, withSyntheticText } from "./build-request-parts"
 
@@ -294,7 +295,7 @@ describe("buildRequestParts", () => {
 
   test("tells this computer's own engine where an attached file lies, and any other server its name only", () => {
     const sourcePath = "C:\\Users\\Luke\\AppData\\Roaming\\ai.vector.desktop.beta\\vector.global.dat"
-    const sent = (paths?: boolean) =>
+    const sent = (paths?: boolean, takenBack = false) =>
       buildRequestParts({
         prompt: [],
         context: [],
@@ -302,8 +303,8 @@ describe("buildRequestParts", () => {
           {
             type: "image",
             id: "img_external",
-            filename: "vector.global.dat",
-            sourcePath,
+            // Undo and the history give a message back as this computer's engine kept it: the path is the name.
+            ...(takenBack ? { filename: sourcePath } : { filename: "vector.global.dat", sourcePath }),
             mime: "text/plain",
             dataUrl: "data:text/plain;base64,AAA",
           },
@@ -315,9 +316,13 @@ describe("buildRequestParts", () => {
         paths,
       })
 
-    expect(sent(true).requestParts.find((part) => part.type === "file")?.filename).toBe(sourcePath)
-    expect(sent(false).requestParts.find((part) => part.type === "file")?.filename).toBe("vector.global.dat")
-    expect(JSON.stringify(sent())).not.toContain("Luke")
+    for (const takenBack of [false, true]) {
+      const name = (paths?: boolean) =>
+        sent(paths, takenBack).requestParts.find((part) => part.type === "file")?.filename
+      expect(name(true)).toBe(sourcePath)
+      expect(name(false)).toBe("vector.global.dat")
+      expect(JSON.stringify(sent(undefined, takenBack))).not.toContain("Luke")
+    }
   })
 
   test("preserves reference aliases as directory file parts", () => {
@@ -684,6 +689,43 @@ describe("buildRequestParts", () => {
     expect(said).toEndWith(`\n\`\`\`\`diff\n${diff}\n\`\`\`\``)
     expect(file).toMatchObject({ type: "file", url: "file:///repo/src/a.ts?start=3&end=4" })
     expect(note).toMatchObject({ type: "text", text: expect.stringContaining("following comment regarding") })
+  })
+
+  test("a comment on the old side of a diff says its lines are numbered as before the change", () => {
+    const sent = (range: SelectedLineRange) => {
+      const parts = buildRequestParts({
+        prompt: [{ type: "text", content: "look", start: 0, end: 4 }],
+        context: [
+          {
+            key: "ctx:old",
+            type: "file",
+            path: "src/a.ts",
+            selection: selectionFromLines(range),
+            comment: "Why?",
+            preview: "the removed text",
+          },
+        ],
+        images: [],
+        text: "look",
+        messageID: "msg_old_side",
+        sessionID: "ses_old_side",
+        sessionDirectory: "/repo",
+      }).requestParts
+      return {
+        note: parts.flatMap((part) => (part.type === "text" && part.synthetic ? [part.text] : [])),
+        files: parts.flatMap((part) => (part.type === "file" ? [part.url] : [])),
+      }
+    }
+
+    const plain = "The user made the following comment regarding line 2 of src/a.ts: Why?"
+    expect(sent({ start: 2, end: 2 }).note).toEqual([plain])
+    expect(sent({ start: 2, end: 2, side: "additions" }).note).toEqual([plain])
+
+    const old = sent({ start: 4, end: 2, side: "deletions" })
+    expect(old.note).toEqual([
+      "The user made the following comment regarding lines 2 through 4 of src/a.ts as it was before the change, on the side of the diff that shows removed lines; what is attached is the file as it is now and can differ: Why?",
+    ])
+    expect(old.files).toEqual(["file:///repo/src/a.ts?start=2&end=4"])
   })
 
   test("adds instructions after the build without changing the ids already shown", () => {
