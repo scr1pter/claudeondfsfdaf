@@ -2412,14 +2412,14 @@ describe("tool.shell read-only allowlist", () => {
 describe("tool.shell what always-allow saves", () => {
   type Request = Omit<PermissionV1.Request, "id" | "sessionID" | "tool">
   // What a command asks before it would run, up to the shell's own question.
-  const asks = Effect.fn("ShellToolTest.asks")(function* (command: string) {
+  const asks = Effect.fn("ShellToolTest.asks")(function* (command: string, more: Partial<typeof ctx> = {}) {
     const requests: Request[] = []
     const ask = (request: Request) =>
       Effect.sync(() => {
         requests.push(request)
         if (request.permission === "bash") throw new Error("stop after permission")
       })
-    yield* fail({ command }, { ...ctx, ask })
+    yield* fail({ command }, { ...ctx, ...more, ask })
     return requests
   })
   const inEach = (
@@ -2726,6 +2726,25 @@ describe("tool.shell what always-allow saves", () => {
             const request = (yield* asks(command)).at(-1)!
             expect([name, command, request.always]).toEqual([name, command, [...always]])
           }
+        }),
+      ),
+    60_000,
+  )
+
+  it.live(
+    "in Manual a command of the shell itself, only as written",
+    () =>
+      inEach(["bash", "zsh"], () =>
+        Effect.gen(function* () {
+          const saved = Effect.fnUntraced(function* (command: string) {
+            const requests = yield* asks(command, { manual: () => Effect.succeed(true) })
+            expect(requests.map((request) => request.patterns)).toEqual([[command]])
+            return requests[0].always
+          })
+          expect(yield* saved("cd .")).toEqual(["cd ."])
+          expect(yield* saved("# note")).toEqual(["# note"])
+          expect(yield* saved("# note *")).toEqual([])
+          expect(yield* saved("#unread note")).toEqual([])
         }),
       ),
     60_000,

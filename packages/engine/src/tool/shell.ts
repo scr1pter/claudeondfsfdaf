@@ -1170,7 +1170,12 @@ const ask = Effect.fn("ShellTool.ask")(function* (
     const answer = yield* ctx.ask({
       permission: ShellID.ToolID,
       patterns: afterScreen ? afterScreenPatterns(patterns, input.command) : patterns,
-      always: afterScreen ? [] : bare ? patterns : Array.from(scan.always),
+      // The mark of what the scan could not read is the scan's own, so a comment that starts with it is not saved.
+      always: afterScreen
+        ? []
+        : bare
+          ? patterns.filter((item) => !/[*?]/.test(item) && !item.startsWith(UNREAD.trim()))
+          : Array.from(scan.always),
       metadata: {
         command: input.command,
         ...(scan.fed ? { fed: true } : {}),
