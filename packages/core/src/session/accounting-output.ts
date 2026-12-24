@@ -23,7 +23,7 @@ export const project = Effect.fn("SessionAccountingOutput.project")(function* <E
     event.type === SessionV1.Event.Updated.type &&
     data.info.time.archived === undefined &&
     !("unarchived" in data && data.unarchived)
-      ? row?.time_archived
+      ? (row?.time_archived ?? undefined)
       : undefined
   return {
     ...event,
@@ -31,7 +31,7 @@ export const project = Effect.fn("SessionAccountingOutput.project")(function* <E
       ...data,
       info: {
         ...data.info,
-        ...(archived ? { time: { ...data.info.time, archived } } : {}),
+        ...(archived === undefined ? {} : { time: { ...data.info.time, archived } }),
         ...(row
           ? {
               cost: row.cost,

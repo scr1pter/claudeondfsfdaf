@@ -917,6 +917,9 @@ describe("a session's archive time", () => {
       expect(yield* heard(archive)).toBe(5)
       yield* update("archived again", { archived: 6 })
       expect(yield* heard(unarchive)).toBeUndefined()
+
+      yield* update("archived at 0", { archived: 0 })
+      expect(yield* heard(yield* update("an agent's step"))).toBe(0)
     }),
   )
 
