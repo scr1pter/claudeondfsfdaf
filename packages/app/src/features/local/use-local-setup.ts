@@ -12,11 +12,19 @@ import { webChoices } from "@/components/settings-v2/local-model"
 import { useLocalChange, type Loosening } from "./allow-dialog"
 import {
   ROLES,
+  SIZE_INVALID,
   WEB_ACCESS,
+  aboutTokens,
   checksFor,
+  finite,
+  noTools,
+  parseSize,
   refusal,
   roleLocked,
   rolesPatch,
+  sizeMissing,
+  sizePatch,
+  sizeTooSmall,
   suggestAddedRoles,
   type Role,
 } from "./local-model"
@@ -54,6 +62,10 @@ export function useLocalSetup(props: {
     added: [] as LocalAddedServer[],
     roles: {} as Partial<Record<Role, string>>,
     checks: [] as Check[],
+    // Context sizes typed for models whose server gives none, by provider/model, and what Vector's agent needs on
+    // the main model, in tokens, once the engine has said.
+    sizes: {} as Record<string, string>,
+    needed: undefined as number | undefined,
     web: "ask" as Web,
     finishing: false,
     done: undefined as LocalStatus | undefined,
@@ -144,6 +156,79 @@ export function useLocalSetup(props: {
   const setRole = (role: Role, model: string) => {
     const roles = { ...state.roles, [role]: model || undefined }
     setState({ roles, checks: checksFor(roles) })
+    if (role === "agent") void measure()
+  }
+
+  // The models that need tools and a context size: each role's, except titles and summaries, which need neither.
+  const working = () => [...new Set(ROLES.flatMap((role) => (role.id === "small" ? [] : (state.roles[role.id] ?? []))))]
+  const served = (key: string) =>
+    state.added
+      .flatMap((item) => item.server.models.map((model) => ({ key: `${item.provider}/${model.id}`, model })))
+      .find((item) => item.key === key)?.model
+  const modelName = (key: string) => key.slice(key.indexOf("/") + 1)
+  // The context the server gives, or the one a check found once the model was loaded.
+  const found = (key: string) =>
+    finite(state.checks.find((item) => item.model === key && item.result?.context)?.result?.context) ??
+    finite(served(key)?.context)
+  /** The models setup asks a context size for: the ones a role uses whose server gives none. */
+  const unsized = () => working().filter((key) => served(key) && !found(key))
+
+  /** Why a model's context would have the first message refused, or undefined. */
+  const sizeProblem = (key: string) => {
+    const typed = state.sizes[key]?.trim()
+    if (!found(key) && typed && !parseSize(typed)) return SIZE_INVALID
+    const size = found(key) ?? parseSize(typed)
+    // Only the main agent's need is measured: it is what a first message goes to.
+    if (key !== state.roles.agent || !size || !state.needed || size >= state.needed) return undefined
+    return sizeTooSmall(modelName(key), size, state.needed)
+  }
+  /** Why Vector Local cannot be said to be ready yet: a first message would be refused. */
+  const blocked = () => {
+    const missing = unsized().find((key) => !state.sizes[key]?.trim())
+    if (missing) return sizeMissing(modelName(missing))
+    return working()
+      .map(sizeProblem)
+      .find((problem) => problem !== undefined)
+  }
+  /** What will not work, when a model in use calls no tools. */
+  const toolless = () => {
+    const used = working().length
+      ? working()
+      : state.added.flatMap((item) => item.models.map((model) => `${item.provider}/${model}`))
+    const without = used.filter(
+      (key) =>
+        served(key)?.tools === false ||
+        state.checks.some((item) => item.model === key && item.result?.result === "no-tools"),
+    )
+    return without.length ? noTools(without.map(modelName)) : undefined
+  }
+
+  const measure = async () => {
+    const current = client()
+    const model = state.roles.agent
+    if (!current || !model) return setState("needed", undefined)
+    const result = await current.local.requirement({ model }, { throwOnError: false }).catch(() => undefined)
+    if (result?.data && state.roles.agent === model) setState("needed", aboutTokens(Number(result.data.tokens)))
+  }
+
+  const typedSizes = () =>
+    Object.fromEntries(
+      unsized().flatMap((key) => {
+        const size = parseSize(state.sizes[key])
+        return size ? [[key, size] as const] : []
+      }),
+    )
+  // Sizes are saved on leaving Roles, so Check models measures the models as a session will find them.
+  const saveSizes = async () => {
+    const current = client()
+    const patch = sizePatch(typedSizes())
+    if (!current || Object.keys(patch).length === 0) return true
+    const saved = await current.global.config
+      .update({ config: patch }, { throwOnError: false })
+      .catch((cause: unknown) => ({ error: cause, data: undefined }))
+    if (!saved.error) return true
+    say(`Vector could not save the context size: ${refusalText(saved.error)}`)
+    return false
   }
 
   const check = async (index: number, confirmed = false) => {
@@ -168,6 +253,12 @@ export function useLocalSetup(props: {
     const current = client()
     if (!current) return
     setState({ finishing: true, error: "", notice: "" })
+    if (enable) await measure()
+    const problem = enable ? blocked() : undefined
+    if (problem) {
+      setState("finishing", false)
+      return say(problem)
+    }
     // Vector Local first, so a change the owner declines or the engine refuses leaves the roles as they were too.
     const changed = enable ? await local.change(current, { enabled: true, web: state.web }) : undefined
     if (changed?.type === "cancelled") {
@@ -179,7 +270,7 @@ export function useLocalSetup(props: {
       return say(changed.message)
     }
     if (changed) reader.set(changed.status)
-    const patch = rolesPatch(unlocked(state.roles))
+    const patch = { ...rolesPatch(unlocked(state.roles)), ...sizePatch(typedSizes()) }
     if (Object.keys(patch).length > 0) {
       const saved = await current.global.config
         .update({ config: patch }, { throwOnError: false })
@@ -213,7 +304,16 @@ export function useLocalSetup(props: {
     const current = status()
     return current ? webChoices(current) : WEB_ACCESS.map((option) => ({ ...option, disabled: false }))
   }
-  const next = () => setStep((value) => Math.min(value + 1, STEPS.length - 1))
+  const advance = () => {
+    setStep((value) => Math.min(value + 1, STEPS.length - 1))
+    // On Roles the field says when a size is too small, so the need is read on arrival.
+    if (step() === 2) void measure()
+  }
+  const next = () => {
+    say("")
+    if (step() !== 2 || Object.keys(typedSizes()).length === 0) return advance()
+    void saveSizes().then((saved) => saved && advance())
+  }
   const back = () => setStep((value) => Math.max(value - 1, 0))
 
   return {
@@ -230,6 +330,10 @@ export function useLocalSetup(props: {
     check,
     checkAll,
     finish,
+    unsized,
+    sizeProblem,
+    blocked,
+    toolless,
     models,
     locked,
     webOptions,

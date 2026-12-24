@@ -166,6 +166,7 @@ export const settingsLocal = {
   "vxs.settings.local.setup.images": "Images",
   "vxs.settings.local.setup.yes": "Yes",
   "vxs.settings.local.setup.no": "No",
+  "vxs.settings.local.setup.size": "Context size of {{model}} (tokens)",
   "vxs.settings.local.setup.later": "Change a role later in Settings › Vector Local.",
   "vxs.settings.local.setup.check.text":
     "Check models sends each model two or three requests for every role it fills, with that role’s real tools. It runs only when you press it, and only against servers you host.",

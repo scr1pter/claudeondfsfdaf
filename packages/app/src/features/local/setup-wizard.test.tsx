@@ -165,3 +165,149 @@ test("Add stays busy while this computer's memory is read, so a second click add
   expect(adds).toEqual([server.baseURL])
   expect(root.querySelector('[data-model="qwen3:8b"]')).not.toBeNull()
 })
+
+// A wizard at its first step over an engine whose one server answers with `models`, recording what it saves and turns
+// on. Vector's agent needs 18,400 tokens there.
+function open(models: LocalServer["models"], check?: string) {
+  const saved: unknown[] = []
+  const changes: unknown[] = []
+  const found = { ...server, models }
+  const added: LocalAddedServer = {
+    provider: "local-server",
+    models: models.map((model) => model.id),
+    server: found,
+    status: {} as LocalAddedServer["status"],
+  }
+  const client = {
+    local: {
+      detect: async () => ({ data: [found] }),
+      recommend: async () => ({ data: undefined }),
+      servers: { add: async () => ({ data: added }) },
+      requirement: async () => ({ data: { tokens: 18_400 } }),
+      check: async (input: { model: string }) => ({
+        data: { model: { model: input.model.split("/")[1], result: check, requests: 1, checked_at: 0 } },
+      }),
+      update: async (input: unknown) => {
+        changes.push(input)
+        return { data: { policy: { enabled: true, endpoints: [], web: "ask" } } }
+      },
+    },
+    global: {
+      config: {
+        update: async (input: { config: unknown }) => {
+          saved.push(input.config)
+          return { data: {} }
+        },
+      },
+    },
+  }
+  const reader = {
+    client: () => client,
+    status: () => undefined,
+    set: () => undefined,
+    remote: () => undefined,
+  } as unknown as LocalStatusReader
+  const root = document.createElement("div")
+  document.body.append(root)
+  cleanups.push(web.render(() => solid.createComponent(Setup, { reader }), root))
+  const button = (action: string) => root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)
+  const next = async (label: string) => {
+    await settle(() => button("local-setup-next") !== null)
+    button("local-setup-next")!.click()
+    await settle(() => root.querySelector(`[aria-label="${label}"]`) !== null)
+  }
+  const add = async () => {
+    await settle(() => button("local-setup-add")?.disabled === false)
+    button("local-setup-add")!.click()
+    await settle(() => root.querySelector('[aria-label="Models"]') !== null)
+  }
+  return { root, saved, changes, button, next, add }
+}
+
+const type = (input: HTMLInputElement, value: string) => {
+  input.value = value
+  input.dispatchEvent(new window.InputEvent("input", { bubbles: true }))
+}
+
+test("a server that gives no context size is asked for one, and Turn on waits until a message would be accepted", async () => {
+  const setup = open([{ id: "test-model" }])
+  await setup.add()
+  await setup.next("Roles")
+  const field = () => setup.root.querySelector<HTMLInputElement>('input[aria-label="Context size of test-model (tokens)"]')
+  expect(field()).not.toBeNull()
+
+  await setup.next("Check")
+  await setup.next("Web access")
+  await setup.next("Turn on")
+  expect(setup.button("local-setup-enable")!.disabled).toBe(true)
+  expect(setup.root.textContent).toContain("Enter the context size of test-model")
+
+  type(field()!, "4096")
+  await settle(() => setup.root.textContent!.includes("needs about 19,000"))
+  expect(setup.button("local-setup-enable")!.disabled).toBe(true)
+
+  type(field()!, "32,768")
+  await settle(() => setup.button("local-setup-enable")!.disabled === false)
+  setup.button("local-setup-enable")!.click()
+  await settle(() => setup.root.querySelector('[data-component="local-setup-done"]') !== null)
+  expect(setup.saved).toHaveLength(1)
+  expect(setup.saved[0]).toMatchObject({
+    model: "local-server/test-model",
+    provider: { "local-server": { models: { "test-model": { limit: { context: 32_768, output: 8192 } } } } },
+  })
+})
+
+test("a size the server gives that is too small for Vector's agent keeps Turn on off", async () => {
+  const setup = open([{ id: "test-model", context: 4096, tools: true }])
+  await setup.add()
+  await setup.next("Roles")
+  await setup.next("Check")
+  await setup.next("Web access")
+  await setup.next("Turn on")
+  await settle(() => setup.button("local-setup-enable")!.disabled)
+  expect(setup.root.textContent).toContain("test-model has a context of 4,096 tokens")
+  expect(setup.root.querySelector('input[aria-label^="Context size"]')).toBeNull()
+})
+
+test("a model that calls no tools is said plainly to do no file or command work before the person goes on", async () => {
+  const setup = open([{ id: "test-model", context: 32_768 }], "no-tools")
+  await setup.add()
+  await setup.next("Roles")
+  await setup.next("Check")
+  expect(setup.root.querySelector('[data-component="local-no-tools"]')).toBeNull()
+  setup.button("local-check-models")!.click()
+  await settle(() => setup.root.querySelector('[data-component="local-no-tools"]') !== null)
+  expect(setup.root.textContent).toContain("no reading or changing files, and no running commands")
+})
+
+test("the examples' label shows only when there is an example under it", async () => {
+  const label = "Examples, October 2026. Check each model's licence."
+  const render = async (agent: unknown) => {
+    const recommendation = {
+      hardware: { summary: "16 GB", kind: "cpu", total: 16, usable: 8 },
+      tier: "small",
+      summary: "Too small for Vector's agent.",
+      label,
+      date: "",
+      roles: { agent },
+      alternatives: [],
+    } as unknown as LocalRecommendation
+    const reader = {
+      client: () => ({
+        local: { detect: async () => ({ data: [] }), recommend: async () => ({ data: recommendation }) },
+      }),
+      status: () => undefined,
+      set: () => undefined,
+      remote: () => undefined,
+    } as unknown as LocalStatusReader
+    const root = document.createElement("div")
+    document.body.append(root)
+    cleanups.push(web.render(() => solid.createComponent(Setup, { reader }), root))
+    await settle(() => root.textContent!.includes(recommendation.summary))
+    return root.textContent!
+  }
+  expect(await render(null)).not.toContain(label)
+  expect(
+    await render({ name: "qwen", serve: ["Ollama"], quantization: "Q4", memory_gb: 6, licence: "Apache" }),
+  ).toContain(label)
+})

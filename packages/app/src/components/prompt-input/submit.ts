@@ -875,6 +875,8 @@ type PromptSubmitInput = {
   switchModel?: () => void
   /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
   zdr?: () => ZdrSend | undefined
+  /** Whether the chosen model cannot be sent to for want of a context size; it asks for one when so. */
+  unsized?: () => boolean
 }
 
 export function createPromptSubmit(input: PromptSubmitInput) {
@@ -1322,6 +1324,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       showZdrRefusal(held, zdr, model)
       return
     }
+    if (mode !== "shell" && input.unsized?.()) return
 
     // Section 1.4: Hands never sends the screen to a model that may train on prompts, and the engine withholds its tool
     // there, so the pill would do nothing. Routing picks such a model only when it is the one selected.

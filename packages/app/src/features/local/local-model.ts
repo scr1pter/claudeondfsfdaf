@@ -15,6 +15,7 @@ import type {
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import type { LocalProbe } from "@vectordevai/core/local-mode/probe"
 import { LocalRecommend } from "@vectordevai/core/local-mode/recommend"
+import { defaultOutput } from "../../components/dialog-custom-provider-form"
 
 // Vector Local in the app, as data: the composer's pill, the session popover's counters, the network log's rows, the
 // "Off in Vector Local" labels and the Allow dialog's choices. Every view of Vector Local reads these, so the copy lives
@@ -801,6 +802,62 @@ export function checksFor(roles: Partial<Record<Role, string>>) {
     const model = roles[role.id]
     return model && role.check ? [{ model, role: role.check }] : []
   })
+}
+
+// ---- Context sizes ------------------------------------------------------------------------------------------------
+
+// Vector sends no message to a model on a server someone hosts until it knows the model's context size (the engine's
+// session/overflow.ts), so where a server gives none, setup and the composer ask the person for it.
+
+export const SIZE_HINT =
+  "Enter what your server runs it with: too large and long conversations fail there, too small and Vector compacts early or will not use the model."
+export const SIZE_INVALID = "Enter a whole number of tokens, such as 32768."
+
+/** A context size as typed, such as "32768" or "32,768", or undefined for anything else. */
+export function parseSize(text: string | undefined) {
+  const digits = text?.replaceAll(/[\s,]/g, "") ?? ""
+  if (!/^\d+$/.test(digits)) return undefined
+  const size = Number(digits)
+  return size > 0 && Number.isSafeInteger(size) ? size : undefined
+}
+
+/** Whether a model on a server someone hosts has no context size, so a message to it is refused. */
+export function lacksSize(model: { readonly limit: { readonly context: number; readonly input?: number } }) {
+  return !(model.limit.input || model.limit.context)
+}
+
+/** The engine's requirement as it says it to a person: up to the next thousand. */
+export function aboutTokens(tokens: number) {
+  return Math.ceil(tokens / 1_000) * 1_000
+}
+
+export function sizeTooSmall(model: string, size: number, needed: number) {
+  return `${model} has a context of ${size.toLocaleString("en-US")} tokens. Vector's agent needs about ${needed.toLocaleString("en-US")}. Raise the context size on the server or pick another model.`
+}
+
+export function sizeMissing(model: string) {
+  return `Enter the context size of ${model}: Vector cannot send it a message without one.`
+}
+
+/** The global config change that records each model's context size, with the reply limit Check models writes. */
+export function sizePatch(sizes: Readonly<Record<string, number>>): Config {
+  const providers = new Map<string, Record<string, { limit: { context: number; output: number } }>>()
+  Object.entries(sizes).forEach(([key, context]) => {
+    const slash = key.indexOf("/")
+    const id = key.slice(0, slash)
+    providers.set(id, {
+      ...providers.get(id),
+      [key.slice(slash + 1)]: { limit: { context, output: defaultOutput(context) } },
+    })
+  })
+  if (providers.size === 0) return {}
+  return { provider: Object.fromEntries([...providers].map(([id, models]) => [id, { models }])) }
+}
+
+/** What will not work with models that call no tools, said before setup goes on. */
+export function noTools(models: readonly string[]) {
+  const one = models.length === 1
+  return `${list(models)} ${one ? "does" : "do"} not call tools. Where Vector uses ${one ? "it" : "them"}, ${one ? "it" : "they"} can only answer in text: no reading or changing files, and no running commands. Pick a model that calls tools for that.`
 }
 
 export const CHECK_RESULT: Record<LocalModelCheck["result"], string> = {

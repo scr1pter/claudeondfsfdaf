@@ -126,7 +126,7 @@ import {
   type SlashRow,
 } from "@/signature/commands/slash-model"
 import { registerComposerActions } from "@/signature/commands/composer-actions"
-import { OFF_STATE, offInLocal } from "@/features/local/local-model"
+import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
@@ -161,6 +161,7 @@ import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
+import { ContextSizeNote, DialogContextSize } from "@/features/local/context-size"
 import { readyNow, refusalOf } from "@/components/settings-v2/zdr-model"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import "@/features/research/research.css"
@@ -788,6 +789,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
   const hosted = createMemo(() => props.controls.model.selection.hosted())
+  // A model on a model server with no context size gets no message: Send is off and the note leads to the field.
+  const unsized = createMemo(() => {
+    const model = props.controls.model.selection.current()
+    return store.mode !== "shell" && model && hosted() && lacksSize(model) ? model : undefined
+  })
+  const askSize = () => {
+    const model = unsized()
+    if (!model) return
+    const client = sdk().client
+    void dialog.show(() => (
+      <DialogContextSize
+        client={client}
+        model={{ providerID: model.provider.id, modelID: model.id, name: model.name }}
+      />
+    ))
+  }
   const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
   // The speed (Normal, Quick, Fast, Deep research) is per session; see createSpeed for what is remembered.
   const speed = createSpeed({
@@ -1512,6 +1529,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // cloud job.
     const held = sent.kind === "run" && sent.text ? zdrHeld() : undefined
     if (held) return void showZdrRefusal(held, zdrSend())
+    if (sent.kind === "run" && sent.text && unsized()) return askSize()
     if (sent.kind === "run")
       return runSlash(sent.row, sent.text, sent.text ? () => void sendDraft(event, options) : undefined)
     if (sent.why === "absent" && sent.trigger === "computeragent")
@@ -2045,6 +2063,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
       zdr: zdrSend,
+      unsized: () => {
+        if (!unsized()) return false
+        askSize()
+        return true
+      },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
         return freeModelTrainingGate({
@@ -2576,7 +2599,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
             send={{
               kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
-              disabled: sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              disabled: sending() || (!working() && send.blank()) || (!send.stopping() && !!(zdrHeld() || unsized())),
               busy: sending(),
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
@@ -3002,7 +3025,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    disabled={
+                      sending() || (!working() && send.blank()) || (!send.stopping() && !!(zdrHeld() || unsized()))
+                    }
                     aria-busy={sending() || undefined}
                     tabIndex={store.mode === "normal" ? undefined : -1}
                     icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
@@ -3212,7 +3237,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      disabled={
+                        sending() || (!working() && send.blank()) || (!send.stopping() && !!(zdrHeld() || unsized()))
+                      }
                       aria-busy={sending() || undefined}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
@@ -3393,6 +3420,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           />
         )}
       </Show>
+      <Show when={unsized()}>{(model) => <ContextSizeNote model={model().name} onSet={askSize} />}</Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (
           <div data-component="free-model-training-notice" class="px-3 pt-2 text-12-regular" role="note">

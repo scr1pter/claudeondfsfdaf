@@ -612,6 +612,41 @@ describe("prompt submit worktree selection", () => {
     ])
   })
 
+  test("sends nothing to a model with no context size, and keeps a shell command going", async () => {
+    params = { id: "session-1" }
+    const asked: string[] = []
+    const submit = (mode: "normal" | "shell") =>
+      createPromptSubmit({
+        prompt,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        mode: () => mode,
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: () => undefined,
+        setPopover: () => undefined,
+        onSubmit: () => undefined,
+        unsized: () => {
+          asked.push(mode)
+          return true
+        },
+      }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+
+    await submit("normal")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sentPrompts).toEqual([])
+    expect(promptResetCount).toBe(0)
+    await submit("shell")
+    expect(asked).toEqual(["normal"])
+    expect(sentShell).toHaveLength(1)
+  })
+
   test("routes explicit quick mode through the lightweight agent", async () => {
     params = { id: "session-1" }
     const submit = createPromptSubmit({
