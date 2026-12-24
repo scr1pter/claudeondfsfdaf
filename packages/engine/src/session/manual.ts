@@ -47,7 +47,11 @@ import type { SessionID } from "./schema"
 /** The permissions every change to a file and every command is asked under, whichever tool makes it. */
 export const ACTS = ["edit", ShellID.ToolID]
 
-/** The mode in force for a session now. One that is not stored (a tool run outside any conversation) is read as given. */
+/**
+ * The mode in force for a session now. One that is not stored (a tool run outside any conversation) is read as given.
+ * One whose lineage cannot be read (a failed database read is a defect) is in Manual, so the edit or the command asks
+ * instead of failing. An interrupted turn stays interrupted.
+ */
 export const mode = Effect.fn("Manual.mode")(function* (
   sessions: Pick<Session.Interface, "get">,
   session: Pick<Session.Info, "id" | "parentID" | "metadata" | "internal">,
@@ -58,6 +62,12 @@ export const mode = Effect.fn("Manual.mode")(function* (
         .get(id as SessionID)
         .pipe(Effect.catchTag("NotFoundError", () => Effect.succeed(id === session.id ? session : undefined))),
     session.id,
+  ).pipe(
+    Effect.catchDefect((defect) =>
+      Effect.logError("mode of the conversation could not be read; asking", { sessionID: session.id, defect }).pipe(
+        Effect.as(PermissionMode.LOCKED),
+      ),
+    ),
   )
   return mark?.mode
 })
