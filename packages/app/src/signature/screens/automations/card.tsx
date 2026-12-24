@@ -5,14 +5,13 @@ import { Dynamic } from "solid-js/web"
 import {
   automationTargetResults,
   describeMissedRuns,
-  describeRecurrence,
   type AutomationRecord,
   type AutomationTarget,
 } from "@/features/scheduled/schedule-model"
 import type { FrameContext } from "../../registry/context"
 import { DiamondGlyph, OrbitGlyph } from "../../sidebar/glyphs"
 import { DoneGlyph, FailedGlyph, NothingGlyph, PauseGlyph, PlayGlyph, WaitingGlyph } from "./glyphs"
-import { momentWords, nextWords, overdue, runTimeWords, standing } from "./model"
+import { momentWords, nextWords, overdue, runTimeWords, scheduleWords, standing } from "./model"
 
 const GLYPH = {
   none: WaitingGlyph,
@@ -57,7 +56,7 @@ export function AutomationCard(props: {
   const targets = createMemo(() => automationTargetResults(props.record))
   const meta = () =>
     [
-      props.record.recurrence ? describeRecurrence(props.record.recurrence) : props.ctx.t("vxs.automations.runsOnce"),
+      scheduleWords(props.record, props.now, props.ctx.t),
       nextWords(props.record, props.now, props.ctx.t),
       targets().length === 1
         ? props.ctx.t("vxs.automations.repository")

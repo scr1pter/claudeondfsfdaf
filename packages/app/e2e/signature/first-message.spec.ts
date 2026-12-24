@@ -31,15 +31,33 @@ const policy = {
   models: [],
 }
 
+/** With it on, the scenario's model has no agreement. */
+const held = [
+  {
+    providerID: "vector-plan",
+    modelID: "vector/codium-auto",
+    name: "Codium Auto",
+    status: "needs-agreement",
+    refusal: "codium-unaccepted",
+    why: "Codium has no agreement yet.",
+    fix: "Pick a model marked Ready.",
+  },
+]
+
 /** The page's own reads name the folder; the sidebar's, which stands outside the page, names none. */
 const ofPage = (url: string) => new URL(url).searchParams.has("directory")
 
 /**
  * A new session. With `late` its engine reloads its settings while the first message makes the session, so the page
  * reads zero data retention for the first time then: that read is answered after the session was made. With `late` or
- * `hold` the session's messages wait for the test; with `hold` the session itself does too. `refuse` fails the message.
+ * `hold` the session's messages wait for the test; with `hold` the session itself does too. `refuse` fails the message,
+ * `unread` every read of the session's messages. `retention`: the engine has zero data retention from the start, and it
+ * is off.
  */
-async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean }) {
+async function open(
+  page: Page,
+  input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean; unread?: boolean; retention?: boolean },
+) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
   const read = { started: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
@@ -53,7 +71,7 @@ async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boo
       ...setup,
       mock: {
         ...setup.mock,
-        capabilities: () => ({ zeroDataRetention: engine.reloaded }),
+        capabilities: () => ({ zeroDataRetention: !!input.retention || engine.reloaded }),
         eventRetry: 200,
         events: () => {
           if (!engine.reloaded || engine.told) return []
@@ -95,6 +113,12 @@ async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boo
     // The session's page is being made: only now may the late read end, and the messages come after it.
     read.answer.resolve()
     if (input.late || input.hold) await messages.promise
+    if (input.unread)
+      return route.fulfill({
+        status: 500,
+        headers: cors,
+        json: { name: "UnknownError", data: { message: "The engine is still writing." } },
+      })
     await route.fallback().catch(() => undefined)
   })
   const refused = Promise.withResolvers<void>()
@@ -176,7 +200,8 @@ for (const on of [true, false]) {
     made.resolve()
     await page.keyboard.type("after the day it was made, ", { delay: 30 })
     await expect(box(page)).toHaveText("Then name the file after the day it was made,")
-    await expect(page).toHaveURL(/\/new-session\?/)
+    // Without the session's messages today's design stays where it is; the new one is on the session's page already.
+    await expect(page).toHaveURL(on ? /\/session\/ses_new$/ : /\/new-session\?/)
     messages.resolve()
     await page.keyboard.type("and tell me what you did with the rest of it", { delay: 30 })
     await expectSession(page)
@@ -217,6 +242,97 @@ for (const on of [true, false]) {
   })
 }
 
+test("a new session whose messages cannot be read yet keeps the first message on screen", async ({ page }) => {
+  await open(page, { on: true, unread: true })
+  const read = page.waitForResponse((response) => /\/session\/ses_new\/message\?/.test(response.url()))
+  await send(page)
+  await read
+  await expectSession(page)
+  await page.waitForTimeout(500)
+  await expectSession(page)
+  await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveCount(0)
+  await expect(box(page)).toBeEditable()
+})
+
+test("words dictated while the first message goes out come to the session made of it", async ({ page }) => {
+  await page.addInitScript(() => {
+    MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    Object.assign(window, {
+      SpeechRecognition: undefined,
+      webkitSpeechRecognition: class {
+        onresult?: (event: unknown) => void
+        onend?: () => void
+        start() {
+          Object.assign(window, { listening: true })
+        }
+        stop() {
+          Object.assign(window, {
+            speak: () => {
+              this.onresult?.({ results: [Object.assign([{ transcript: "Then name the file" }], { isFinal: true })] })
+              this.onend?.()
+            },
+          })
+        }
+        abort() {}
+      },
+    })
+  })
+  const { made, messages } = await open(page, { on: true, hold: true })
+  await send(page)
+  await page.getByRole("button", { name: "Dictate prompt" }).click()
+  await page.waitForFunction(() => "listening" in window)
+  made.resolve()
+  messages.resolve()
+  await expectSession(page)
+  await page.waitForFunction(() => "speak" in window)
+  await page.evaluate(() => (window as unknown as { speak: () => void }).speak())
+  await expect(box(page)).toHaveText("Then name the file")
+})
+
+// The last question before the first message leaves is what zero data retention allows now.
+for (const answer of ["slow", "on", "missing"] as const)
+  test(`a first message keeps its words and its mode while zero data retention is ${answer}`, async ({ page }) => {
+    await open(page, { on: true, retention: true })
+    const sent: { agent?: string }[] = []
+    page.on("request", (request) => {
+      if (/\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()) && request.method() === "POST")
+        sent.push(request.postDataJSON())
+    })
+    const mode = page.locator('[data-action="prompt-mode"]')
+    await mode.click()
+    await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+    await expect(mode).toHaveAccessibleName("Mode: Plan")
+    await box(page).click()
+    const wait = Promise.withResolvers<void>()
+    const asked = Promise.withResolvers<void>()
+    await page.route(/\/zdr(?:\?|$)/, async (route) => {
+      asked.resolve()
+      if (answer === "missing") return
+      if (answer === "slow") await wait.promise
+      await route.fulfill(json({ ...policy, enabled: answer === "on", models: answer === "on" ? held : [] }))
+    })
+    await page.keyboard.type(TEXT)
+    await page.keyboard.press("Enter")
+    await asked.promise
+    // The session is there by then, with nothing in it: the words and the mode are in its own box.
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(mode).toHaveAccessibleName("Mode: Plan")
+    if (answer === "slow") {
+      await page.waitForTimeout(1_500)
+      expect(sent).toEqual([])
+      wait.resolve()
+      await expectSession(page)
+      await expect.poll(() => sent.map((body) => body.agent)).toEqual(["plan"])
+      await expect(box(page)).toHaveText("")
+      return
+    }
+    const why = answer === "on" ? "Zero data retention is on" : "Your message was not sent"
+    await expect(page.getByText(why, { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+    await expect(box(page)).toHaveText(TEXT)
+    await expect(mode).toHaveAccessibleName("Mode: Plan")
+    expect(sent).toEqual([])
+  })
+
 test("a half-written message outlives turning the design off, and on again at the next start", async ({ page }) => {
   await open(page, { on: true })
   const design = page.locator('html[data-shell="signature"]')
@@ -236,4 +352,16 @@ test("a half-written message outlives turning the design off, and on again at th
   await box(page).click()
   await page.keyboard.press("Enter")
   await expectSession(page)
+})
+
+test("the new design: Send pressed by keyboard leaves the focus in the box of the session it opens", async ({
+  page,
+}) => {
+  await open(page, { on: true })
+  await page.keyboard.type(TEXT)
+  await page.locator('[data-action="prompt-submit"]').press("Enter")
+  await page.keyboard.press("Enter")
+  await expectSession(page)
+  await expect(box(page)).toHaveText("")
+  await expect(box(page)).toBeFocused()
 })

@@ -43,10 +43,7 @@ export function SessionChips(props: { child: boolean }) {
   const state = useSessionHeaderState()
   return (
     <Show when={Boolean(state.session()?.parentID) === props.child}>
-      {/* A checkout that reports no branch has nothing to switch: the name alone, not a control. */}
-      <Show when={state.hasBranch()} fallback={<span data-vxs-part="branch-static">{state.branch()}</span>}>
-        <BranchChip branch={state.branch()} />
-      </Show>
+      <Show when={state.branch()}>{(branch) => <BranchChip branch={branch()} />}</Show>
       <StatusChip />
     </Show>
   )

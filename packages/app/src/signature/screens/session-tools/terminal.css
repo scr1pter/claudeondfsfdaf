@@ -131,3 +131,70 @@ html[data-shell="signature"] [data-vxs-part="terminal-drag"] {
   font: var(--vxs-type-picker-strong);
   color: var(--vxs-text);
 }
+
+/*
+ * A failed command (features/terminal-failure): the bar under the terminal. The board draws none, so it takes the
+ * terminal bar's parts: its ground, a hairline above, 24 px controls, and red for the exit code only.
+ */
+html[data-shell="signature"] #terminal-panel [data-component="terminal-failure-bar"] {
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 0;
+  padding: 0 6px 0 12px;
+  border-top: 1px solid var(--vxs-hairline);
+  background: var(--vxs-terminal);
+  font: var(--vxs-type-picker);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] #terminal-panel [data-component="terminal-failure-bar"] > [data-component="icon"],
+html[data-shell="signature"] #terminal-panel [data-slot="terminal-failure-code"] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] #terminal-panel [data-slot="terminal-failure-summary"] {
+  align-items: center;
+}
+
+html[data-shell="signature"] #terminal-panel [data-slot="terminal-failure-command"] {
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] #terminal-panel [data-slot="terminal-failure-code"] {
+  font: var(--vxs-type-chip);
+}
+
+html[data-shell="signature"] #terminal-panel [data-action="terminal-failure-send"] {
+  height: 24px;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] #terminal-panel [data-slot="terminal-failure-keybind"] {
+  font: var(--vxs-type-chip);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] #terminal-panel [data-action="terminal-failure-dismiss"] {
+  color: var(--vxs-icon);
+  cursor: default;
+}
+
+html[data-shell="signature"]
+  #terminal-panel
+  :is([data-action="terminal-failure-send"], [data-action="terminal-failure-dismiss"]):hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"]
+  #terminal-panel
+  :is([data-action="terminal-failure-send"], [data-action="terminal-failure-dismiss"]):focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 1px;
+}

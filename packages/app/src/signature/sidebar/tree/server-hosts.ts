@@ -10,6 +10,7 @@
 // two servers can have the same session. It has no `directory` and its repository no `project`: the row and repository
 // menus act on the current server, so they stay away from these.
 import { getFilename } from "@vectordevai/core/util/path"
+import { retry } from "@vectordevai/core/util/retry"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
 import { batch, createEffect, createMemo, createSignal, mapArray, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -21,6 +22,7 @@ import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/
 import { shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
+import { isPassingError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
 import { askedSite } from "../../composer/asked-site"
 import { projectFolders } from "../../data/live-items"
@@ -251,7 +253,7 @@ export function useServerHosts(input: {
           .filter((id) => !asked.has(id))
           .forEach((id) => {
             asked.add(id)
-            void session.resolve(id, { force: true }).catch(() => undefined)
+            void retry(() => session.resolve(id, { force: true }), { retryIf: isPassingError }).catch(() => undefined)
           })
       return count
     })
@@ -273,7 +275,10 @@ export function useServerHosts(input: {
   )
   const followed = createMemo(() => new Map(following().flat()))
 
-  /** A server's sessions as rows, and which of them its repositories list. `held`: the others that its list has. */
+  /**
+   * How a server's sessions become rows. `shown`: whether a repository lists a session. `row`: its row; `held` are the
+   * sessions of the same list, where the one above it is looked up first.
+   */
   const rows = (key: ServerConnection.Key, ctx: ServerCtx) => {
     const data = ctx.sync.session.data
     const marks = notification.ensureServerState(key).session
@@ -332,7 +337,7 @@ export function useServerHosts(input: {
       const conn = connection(key)
       if (!conn) return []
       const ctx = global.ensureServerCtx(conn)
-      const { shown, row } = rows(key, ctx)
+      const draw = rows(key, ctx)
       const groups = ctx.projects.list().map((project): TreeGroup => {
         const ids = projectFolders(project).map((directory) => onServer(key, pathKey(directory)))
         const held = ids.flatMap((id) => lists[id] ?? [])
@@ -344,7 +349,7 @@ export function useServerHosts(input: {
           expanded: input.expanded(id),
           // The server says that there are older ones, not how many.
           uncounted: ids.some((id) => lists[id]?.more && !opening().includes(id)),
-          sessions: held.flatMap((list) => list.sessions.filter(shown).map((session) => row(session, known))),
+          sessions: held.flatMap((list) => list.sessions.filter(draw.shown).map((session) => draw.row(session, known))),
         }
       })
       const sessions = groups.flatMap((group) => group.sessions)

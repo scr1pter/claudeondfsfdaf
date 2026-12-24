@@ -2,6 +2,7 @@ import { createMemo, createResource, createSignal } from "solid-js"
 import type { ToolProps } from "@vectordevai/session-ui/message-part"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
+import { readSignatureMirror } from "@/signature/flag"
 import { showToast } from "@/utils/toast"
 import { downloadResearch, type ReportFormat } from "./report-download"
 import { keepFormatChanges, ownerOnly, reportPath } from "./research-model"
@@ -57,7 +58,8 @@ export function useResearchReport(props: ToolProps) {
     )
     setBusy(false)
     if (!ok) return
-    showToast(ok)
+    // The boards say it in one line with a check. A path is kept in the card, which stays until it is read.
+    showToast({ ...ok, variant: typeof done === "string" && readSignatureMirror() ? "success" : undefined })
     setVersion((value) => value + 1)
   }
 

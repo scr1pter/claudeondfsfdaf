@@ -509,6 +509,26 @@ test("copy sends the review settings' agreements as they are", async ({ page }) 
   ])
 })
 
+test("the network log opens from the page, lists what was refused and is cleared by keyboard", async ({ page }) => {
+  await open(page, { state: "on" })
+  const button = content(page).getByRole("button", { name: "Open", exact: true })
+  await expect(content(page).getByText("What Vector sent and what was refused")).toBeVisible()
+  await button.press("Enter")
+  const log = dialog(page, "What Vector sent")
+  await expect(log).toContainText("while zero data retention was on")
+  await expect(log.getByRole("row").filter({ hasText: "models.example.com" })).toContainText("Blocked")
+  await log.getByRole("button", { name: "Clear" }).press("Enter")
+  await page
+    .getByRole("alertdialog", { name: "Erase the network log?" })
+    .getByRole("button", { name: "Erase" })
+    .press("Enter")
+  await expect(log.getByText("Nothing yet. The log records requests while zero data retention is on.")).toBeVisible()
+  await expect(log.getByRole("button", { name: "Clear" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(log).toHaveCount(0)
+  await expect(button).toBeFocused()
+})
+
 test("a narrow window does not spill sideways", async ({ page }) => {
   await open(page, { state: "held" })
   await page.setViewportSize({ width: 800, height: 900 })

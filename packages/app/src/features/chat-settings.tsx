@@ -38,7 +38,8 @@ export function useChatSettings() {
       part?.today ??
         (async () => {
           const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-          void dialog.show(() => <DialogSettings section={page} />)
+          // Pushed, so closing it gives the keyboard back to what opened it.
+          void dialog.push(() => <DialogSettings section={page} />)
         }),
     )
   }

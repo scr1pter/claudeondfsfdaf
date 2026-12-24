@@ -37,6 +37,8 @@ export type State = {
   status: "loading" | "partial" | "complete"
   /** The folder's own config was read, or could not be. */
   config_read?: boolean
+  /** Whether `session_status` was read, so that a session without one is known to be idle. */
+  status_read?: boolean
   agent: Agent[]
   command: Command[]
   reference: ReferenceInfo[]

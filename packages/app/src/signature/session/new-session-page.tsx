@@ -303,12 +303,15 @@ export function SignatureNewSessionPage(props: {
     opened: () => sdk().directory,
   })
 
-  // A git repository on no branch (a detached HEAD) still offers its other branches and a worktree.
+  // A git repository on no branch (a detached HEAD) still offers its other branches and a worktree. Never the engine's
+  // "global" project: every folder without git shares it with a repository that has no commit yet, so its `vcs` can be
+  // the other folder's. Such a repository has a branch, and is answered above.
   const branch = () => {
     if (!project()) return undefined
     if (props.branch) return props.branch
     const read = serverSync().child(props.root)[0].vcs
-    return read && sync().project?.vcs === "git" ? language.t("vxs.composer.branch.none") : undefined
+    const known = sync().project
+    return read && known?.id !== "global" && known?.vcs === "git" ? language.t("vxs.composer.branch.none") : undefined
   }
 
   const setup = createMemo(() => showsSetup(flags))

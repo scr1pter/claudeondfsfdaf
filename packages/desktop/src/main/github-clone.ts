@@ -8,10 +8,11 @@ import electron from "electron"
 import type { BrowserWindow, OpenDialogOptions } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { buildOauthPushHeader, parseGithubRemote } from "./github"
 import { apiHeaders, getGithubToken, logoutGithub } from "./github-auth"
-import { execGit, gitCommand } from "./git"
+import { connectRefusal, execGit, gitCommand } from "./git"
 import {
   outsideAgentPath,
   signalAgentProcess,
@@ -224,12 +225,15 @@ async function performClone(
   if (run.canceled) fail("canceled", MESSAGES.canceled)
   if (reused) return { ok: true, directory: target, reused: true, fullName }
 
+  const url = `https://github.com/${fullName}.git`
+  const blocked = await connectRefusal(["clone", "--", url], { cwd: parent, env: environment, file: git.path })
+  if (blocked) fail("failed", blocked)
   run.partial = await createPartial(context)
   // Least privilege: a repository GitHub reports as public clones without the token.
   const auth = token && lookup.private !== false ? await writeAuthConfig(run, token) : undefined
   if (run.canceled) fail("canceled", MESSAGES.canceled)
   const result = await runClone(runId, run, git.path, {
-    url: `https://github.com/${fullName}.git`,
+    url,
     target: run.partial,
     cwd: parent,
     env: gitCloneEnvironment(environment, auth, git.legacy),
@@ -862,7 +866,7 @@ export function parseCloneFolder(input: string): { ok: true; folder: string } | 
 // Optional: GitHub's answer gives the canonical name after a rename and whether the repository is public. Any answer
 // other than a clear "no access" lets git decide, so public repositories clone even when the API is unreachable.
 export async function lookupGithubRepository(repo: GithubCloneRepo, token?: string): Promise<GithubRepositoryLookup> {
-  const res = await fetch(`https://api.github.com/repos/${repo.owner}/${repo.name}`, {
+  const res = await Egress.fetch("github", `https://api.github.com/repos/${repo.owner}/${repo.name}`, {
     headers: token
       ? apiHeaders(token)
       : { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },

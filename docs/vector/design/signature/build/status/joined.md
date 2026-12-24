@@ -34,3 +34,69 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - merge: U43A the everywhere tests take their launch screen away, Settings' column holds at every scale
 - merge: U31A letters typed after Rename all arrive, two keyboard losses in More
 - merge: U22 the browser's Inspect panel, the last of the 56 parts
+- merge: U34C a fork opens on its session's own server, a refused command says why, a running command's row opens
+- test(app): another server's row names the command alone
+- merge: a player presses every control of the design boards and lists every screen
+- merge: U35 the launcher takes its models and its rules from this computer, where the agents run
+- merge: Codium's real model lists match the pricing page, and less money is held back per request
+- test(app): the servers' answers are looked up by address
+- merge: U19 the Tasks board screen by screen: a stopped or refused run keeps its card and says why
+- merge: U57 the Commands board screen by screen: the Hands pill is the board's chip
+- merge: U27/U28 the review's finding card in the conversation as the board draws it, with the Pull Requests panel's own buttons
+- test(app): the two fakes know the calls a saved report and the place chips make now
+- merge: U35 the Workflows board screen by screen: a resumed run says so, the launcher's search reads a row's second line
+- merge: Vector's own git runs nothing a repository brings, and nothing leaves this computer until zero data retention is known to be off
+- merge: the last reading's repairs: notices stay clear of questions and take their turn, Vectorscope keeps to the server in use
+- test(app): the workflow scenario's log is a list of lines
+- test(app): count only the answers to what the page asked
+- test(core,engine): the undo tests use names Windows has, and name what they take back
+- merge: Vector Hands finished: a Stop holds against what was sent before it, the Mac helper's lock is the measured one
+- merge: U31B the More board screen by screen: notices, menus and a pinned session of another server
+- merge: U29 the Brain board screen by screen
+- merge: U34C the SessionTools board screen by screen: the Hands window keeps its card after Stop, answered questions in one line
+- merge: U44 the Plan and Artifacts boards screen by screen, and the four holes in Plan mode
+- merge: U20 the Browser boards screen by screen, fitted together with Inspect: a steered message keeps the steps' count
+- test(engine): the network log test counts only its own lines
+- merge: U53 a click always gets its page, the model picker's first arrow key, and steadier browser tests
+- merge: U57 the Connections and Search boards screen by screen
+- test(app): the retention buttons' fake knows dialogs that lie above
+- merge: U34B the text's drawing as the boards', a chat step with nothing to open is no button
+- merge: U43A the second half of Settings-More screen by screen, one focus ring in every field
+- merge: U29 the Research board screen by screen
+- fix(vector): a command the company's policy sets counts as the company's, not the repository's
+- merge: U57 the header says Paused and Stopped for a run of Vector Hands
+- merge: check-hands a fresh attack on Vector Hands repaired, and the owner's check list
+- merge: U35 the workflow sheets' second level compared, notes only
+- merge: U14 dictated words go to the box they were spoken for, and the first message under slow zero data retention
+- merge: U19 asking the agent while a question waits stays in the conversation
+- merge: check-features the last of its list: undo notes, masking, focus after dialogs, folders without Git
+- merge: U07B/U16 the last part of the browser suite passes, on the packed app too
+- merge: U17 Settings keeps the keyboard's place on every page, and its screens follow the boards
+- merge: U24A the picker stays open on a click after Escape, finds Auto by its name, and leaves no ring
+- merge: U34C the keyboard stays when the queue moves on, in both designs
+- fix(app): a dialog opened from a menu gives the keyboard back to that menu's button on Windows too
+- merge: U33/U25 the agents' dashboard and the Changes board screen by screen
+- test(app): the local review's fake engine says whether zero data retention is on
+- merge: check-manual Manual asks in every place that writes or runs, from the phone too, and the box shows only what the engine took
+- merge: U17 the first half of Settings screen by screen, and the keyboard stays on every page of it
+- merge: check-features the desktop's own git, GitHub, GitLab, clone and publish ask Vector Local before they start
+- test(app): after a stop the queue says no more than its board does in the new design
+- merge: U27/U28 Vectorscope's boards screen by screen, with the board's own box for Ask the agent
+- merge: feature tests 1 the new design opens with Vector Local on
+- test(app): Settings opens over the whole window, without the sidebar
+- merge: U31B the sidebar's menus open by right click and menu key, and a pin stays under every server
+- fix(app): the app search of Vector Hands takes its words alone
+- merge: U44 a message given up with a plan stays in the box, and nothing is made before a plan's own commands
+- fix(desktop): say repository where Git or Node.js is missing
+- docs(design): the release notes' list names the phone, Vector Local's pushes and the sidebar's menus
+- merge: U31A the keyboard lands in the field a menu's row opens, and Automations as its board
+- fix(app): a menu with a name of its own gives the keyboard back to its button too
+- merge: U17 the Live list opens over full-screen Settings, and its tests say so
+- test(app): the Changes reader's test finds its module on Windows too
+- merge: U16 repositories can be put in order by dragging, and the narrow sidebar keeps the account's name
+- merge: U49/U32 the cloud's zero data retention rules, the models menus and the acceptance specs in both designs
+- merge: U33/U25 a comment's chip finds its file, and a file opened by key has the keyboard
+- fix(app): Escape closes a place also while a menu is still fading out
+- merge: U34B the message box keeps the keyboard after a send, and the Chat board screen by screen
+- fix(app): Ask the agent on a finding in the chat puts it in the message box, as the board does
+- test: twenty Windows machines share the browser tests

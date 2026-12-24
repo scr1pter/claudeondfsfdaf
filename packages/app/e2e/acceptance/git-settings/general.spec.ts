@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import {
   escapeSettings,
   expect,
@@ -20,8 +20,8 @@ import {
   textOf,
   waitForReply,
 } from "../helpers"
-import { settingsAt } from "../../utils/app"
-import { engineJSON, engineSend, promptBodies, savedSettings } from "./support"
+import { settingsAt, signature } from "../../utils/app"
+import { engineJSON, engineSend, promptBodies, savedSettings, toast } from "./support"
 
 // Feature 75: Settings > General. "While Vector works" (Follow-up behavior, Stop button), Crash diagnostics, Usage
 // counts (desktop only), Local data (Restore default settings), Verified completion (Automatic model routing,
@@ -32,6 +32,16 @@ import { engineJSON, engineSend, promptBodies, savedSettings } from "./support"
 async function generalPanel(page: Page) {
   const settings = await openSettings(page, "General")
   return settingsPanel(settings, "General")
+}
+
+/** What Settings says it did: a line on the page, or a notice in the new design. */
+const said = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text }).or(toast(page, text)).first()
+
+/** Restore default settings, which the new design asks about first. */
+async function restoreDefaults(panel: Locator) {
+  await panel.getByRole("button", { name: "Restore default settings" }).click()
+  if (!(await signature(panel.page()))) return
+  await panel.getByRole("group", { name: "Confirm restore" }).getByRole("button", { name: "Restore", exact: true }).click()
 }
 
 const diagnosticsKey = "vector.privacy.crash-diagnostics"
@@ -55,7 +65,7 @@ test("switches on General are kept after a reload, and Restore default settings 
 
   // Crash diagnostics: the page says so and the browser keeps the choice under its own key.
   await setSwitch(panel, "Share crash diagnostics", true)
-  await expect(page.getByRole("status").filter({ hasText: "Crash diagnostics enabled." })).toBeVisible()
+  await expect(said(page, "Crash diagnostics enabled.")).toBeVisible()
   expect(await page.evaluate((key) => localStorage.getItem(key), diagnosticsKey)).toBe("enabled")
 
   // Routing and the judge; the judge's scope row appears with it, on Large tasks.
@@ -86,8 +96,8 @@ test("switches on General are kept after a reload, and Restore default settings 
   await expect(settingsSwitch(reloaded, "LLM-as-a-judge")).toBeChecked()
 
   // Restore default settings.
-  await reloaded.getByRole("button", { name: "Restore default settings" }).click()
-  await expect(page.getByRole("status").filter({ hasText: "Vector preferences restored." })).toBeVisible()
+  await restoreDefaults(reloaded)
+  await expect(said(page, "Vector preferences restored.")).toBeVisible()
   await expect(settingsSwitch(reloaded, "Automatic model routing")).not.toBeChecked()
   await expect(settingsSwitch(reloaded, "LLM-as-a-judge")).not.toBeChecked()
   await expect(reloaded.getByText("Tasks the judge checks", { exact: true })).toHaveCount(0)
@@ -108,8 +118,8 @@ test("Restore default settings turns crash diagnostics back off", async ({ page 
   await openProject(page)
   const panel = await generalPanel(page)
   await setSwitch(panel, "Share crash diagnostics", true)
-  await panel.getByRole("button", { name: "Restore default settings" }).click()
-  await expect(page.getByRole("status").filter({ hasText: "Vector preferences restored." })).toBeVisible()
+  await restoreDefaults(panel)
+  await expect(said(page, "Vector preferences restored.")).toBeVisible()
   // Off is the default ("Disabled until you explicitly enable them"), so restoring the defaults turns it off.
   await expect(settingsSwitch(panel, "Share crash diagnostics")).not.toBeChecked()
   expect(await page.evaluate((key) => localStorage.getItem(key), diagnosticsKey)).not.toBe("enabled")
@@ -144,10 +154,10 @@ test("a list stays open, with the focus on its option, when its options come whi
   const panel = await generalPanel(page)
   const trigger = settingsRow(panel, "Terminal Shell").getByRole("button")
   await trigger.click()
-  const options = page.getByRole("option")
+  const options = page.getByRole("option").or(page.getByRole("menuitemradio"))
   await expect(options).toHaveText(["Auto (Default)"])
   gate.resolve()
-  await expect(page.getByRole("option", { name: "dash", exact: true })).toBeVisible()
+  await expect(options.filter({ hasText: /^dash$/ })).toBeVisible()
   // Longer than a list takes to close.
   await page.waitForTimeout(500)
   await expect(options.first()).toBeFocused()

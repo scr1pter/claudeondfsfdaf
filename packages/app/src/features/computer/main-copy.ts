@@ -70,8 +70,9 @@ export function queued(input: { count: number }) {
   return `+${input.count} waiting`
 }
 
-export function notificationStart() {
-  return `${Hands.BANNER}. Press Esc or Stop to stop it.`
+/** key is what stops it now, as the platform writes it: Esc in the foreground, otherwise the Stop shortcut. */
+export function notificationStart(input: { key: string }) {
+  return `${Hands.BANNER}. Press ${input.key} or Stop to stop it.`
 }
 
 export function notificationNeedsYou() {

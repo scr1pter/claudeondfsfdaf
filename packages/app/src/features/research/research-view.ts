@@ -416,6 +416,11 @@ export function runTitle(input: {
   return "Research run"
 }
 
+/** What the person wrote back to a plan. The engine keeps it only in what it tells the model (research-plan.ts). */
+export function planNote(output: string) {
+  return output.match(/^The user replied to the plan instead of starting it: "([\s\S]*)"\. Nothing was searched/)?.[1]
+}
+
 /** A report's title and its answer, the paragraph under it. */
 export function reportHead(markdown: string) {
   const blocks = markdown
