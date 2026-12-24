@@ -14,6 +14,8 @@ type Input = {
   sidebar?: number
   storage?: Record<string, string>
   events?: () => unknown[]
+  /** The conversation's messages come once it is done. */
+  read?: Promise<void>
 }
 
 async function load(page: Page, input: Input = {}) {
@@ -23,6 +25,11 @@ async function load(page: Page, input: Input = {}) {
     : inner
   await page.setViewportSize(input.size ?? { width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (input.read)
+    await page.route(/\/message\?/, async (route) => {
+      await input.read
+      await route.fallback()
+    })
   await seedSignature(page, {
     on: input.on ?? true,
     storage: {
@@ -100,6 +107,54 @@ test("the pane says how full the context is, what fills it and what the session 
   // The usage pill in the session's second row leads here too, and closes the pane when it is in front.
   await usage(page).click()
   await expect(pane(page)).toHaveCount(0)
+})
+
+test("until the conversation is read, the pane does not say that it is empty", async ({ page }) => {
+  const read = Promise.withResolvers<void>()
+  await openPane(page, { read: read.promise })
+  await expect(pane(page)).toContainText("Loading messages")
+  await expect(pane(page)).not.toContainText("Nothing to summarise yet.")
+  await expect(fact(page, "Messages")).toHaveText("—")
+  read.resolve()
+  await expect(fact(page, "Messages")).toHaveText(/^\d+\+?$/)
+  await expect(pane(page)).not.toContainText("Loading messages")
+})
+
+test("a subagent's page reads the conversation above it, also when one message of it came before", async ({ page }) => {
+  const ABOVE = "ses_recheck"
+  const reads: string[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === `/session/${ABOVE}/message`) reads.push(request.url())
+  })
+  const info = {
+    id: "msg_9_stray",
+    sessionID: ABOVE,
+    role: "user",
+    agent: "build",
+    model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    time: { created: NOW },
+  }
+  const event = (type: string, properties: unknown) => ({
+    directory: projects[0]!.directory,
+    payload: { type, properties },
+  })
+  const above = scenario().mock.sessions.find((session) => session.id === ABOVE)!
+  await load(page, {
+    // The new title comes after the message, so it says when that is here.
+    events: () => [
+      event("message.updated", { sessionID: ABOVE, info }),
+      event("session.updated", { sessionID: ABOVE, info: { ...above, title: "Its message is here" } }),
+    ],
+  })
+  await expect(page.getByText("Its message is here").first()).toBeVisible()
+  expect(reads).toHaveLength(0)
+  // In the app, without a new start: what the event brought stays.
+  await page.evaluate((route) => {
+    history.pushState(null, "", route)
+    dispatchEvent(new PopStateEvent("popstate"))
+  }, CHILD_ROUTE)
+  await expect(page).toHaveURL(/ses_swarm2/)
+  await expect.poll(() => reads.length).toBeGreaterThan(0)
 })
 
 test("with an engine that measures, the ring and the pane show its numbers", async ({ page }) => {

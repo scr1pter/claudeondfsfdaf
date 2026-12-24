@@ -73,6 +73,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
     const asked = (sync().data.message[props.request.sessionID] ?? []).find(
       (message) => message.id === props.request.tool?.messageID,
     )
+    if (!asked && !sync().session.whole(props.request.sessionID)) return undefined
     return asked && Billing.of(asked) ? undefined : props.data.estimate
   }
 
@@ -158,7 +159,16 @@ export function SignaturePlanCard(props: PlanCardProps) {
                         sites?.querySelector("input")?.focus()
                       }}
                     >
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
+                      <svg
+                        width="10"
+                        height="10"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.25"
+                        stroke-linecap="round"
+                        aria-hidden="true"
+                      >
                         <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
                       </svg>
                     </button>

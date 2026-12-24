@@ -126,6 +126,8 @@ function createReading() {
     format: createMemo(() => createSessionContextFormatter(language.intl())),
     providers: () => providers.all(),
     directory: () => sdk().directory,
+    /** The conversation is here. Until then, no message says nothing about it. */
+    read: () => !params.id || sync().session.whole(params.id),
     older: () => (params.id ? sync().session.history.more(params.id) : false),
     working: () => (params.id ? sync().data.session_working(params.id) : false),
     /** Replies came, and none says how large its request was. */
@@ -437,13 +439,15 @@ export function ContextPane() {
                   ? "vxs.context.compactBusy"
                   : reading.info()?.revert
                     ? "vxs.context.compactUndone"
-                    : reading.current().length === 0
-                      ? "vxs.context.compactEmpty"
-                      : failed()
-                        ? "vxs.context.compactFailed"
-                        : isSummary(reading.current().at(-1))
-                          ? "vxs.context.compactDone"
-                          : "vxs.context.compactNote",
+                    : !reading.read()
+                      ? "session.messages.loading"
+                      : reading.current().length === 0
+                        ? "vxs.context.compactEmpty"
+                        : failed()
+                          ? "vxs.context.compactFailed"
+                          : isSummary(reading.current().at(-1))
+                            ? "vxs.context.compactDone"
+                            : "vxs.context.compactNote",
               )}
             </span>
           </div>
@@ -454,7 +458,9 @@ export function ContextPane() {
               {
                 label: language.t("vxs.context.messages"),
                 // Only the newest messages of a long session are loaded.
-                value: `${reading.format().number(reading.messages().length)}${reading.older() ? "+" : ""}`,
+                value: reading.read()
+                  ? `${reading.format().number(reading.messages().length)}${reading.older() ? "+" : ""}`
+                  : reading.format().number(undefined),
               },
               { label: language.t("vxs.context.cost"), value: reading.cost().label },
             ]}

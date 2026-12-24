@@ -1,11 +1,13 @@
 // What the person is writing in the Plan pane and has not saved: an edit of the plan, or comments on its steps. Kept
 // per session outside the pane, so another pane, another session or a new version of the plan does not lose it.
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { Plan } from "@vectordevai/core/session/plan"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { batch, createEffect, createMemo, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
+import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
 import type { PlanActions } from "./plan-actions"
 import { addFile, finishEdit, moveStep, placeOf, sameSteps } from "./plan-model"
@@ -48,6 +50,22 @@ export function planUnsaved(session: string | undefined) {
 export function usePlanTidy(plan: UsePlan) {
   const waiting = usePlanComments(plan)
   const language = useLanguage()
+  // The notice goes with its button, so a copy that failed offers the words again.
+  const offer = (words: string) =>
+    showToast({
+      title: language.t("vxs.plan.edit.unsaved"),
+      persistent: true,
+      actions: [
+        {
+          label: language.t("vxs.plan.edit.unsaved.copy"),
+          onClick: () =>
+            void navigator.clipboard.writeText(words).then(
+              () => showToast({ title: language.t("vxs.plan.copied"), variant: "success" }),
+              () => offer(words),
+            ),
+        },
+      ],
+    })
   createEffect(() => {
     const session = plan.session()?.id
     if (!session || plan.loading() || plan.failed()) return
@@ -57,6 +75,18 @@ export function usePlanTidy(plan: UsePlan) {
     untrack(() =>
       batch(() => {
         const edit = edits[session]
+        // Approved in another window: this one does not approve over an edit. The words are the person's, so they can
+        // still have them.
+        if (edit && view.approved && planUnsaved(session)) {
+          const words = Plan.markdown({
+            ...edit.base,
+            steps: edit.steps.map((step) => {
+              const typed = edit.paths[step.id]?.text.trim()
+              return typed ? { ...step, files: [...step.files, { path: typed, isNew: false }] } : step
+            }),
+          })
+          offer(words)
+        }
         if (edit && (view.approved || !view.versions.some((item) => item.version === edit.base.version)))
           setEdits(session, undefined)
         if (!view.plan) {
@@ -194,6 +224,8 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
     problem: () => edit()?.problem,
     saving: actions.pending,
     newer: () => !!edit()?.newer && plan.view().plan?.version !== edit()?.base.version,
+    /** The newer version is the person's own, saved in another window. */
+    newerOwn: () => !!plan.view().versions.at(-1)?.edit,
     start() {
       const held = plan.view().plan
       if (!held) return
@@ -259,7 +291,8 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
         })
         return false
       }
-      if (!(await actions.save(held.base, result.plan))) return false
+      const changed = () => edits[session] && setEdits(session, "newer", true)
+      if (!(await actions.save(held.base, result.plan, changed))) return false
       // A comment on a step the person took out has nothing left to change. The others are renumbered by the tidy-up
       // once the new version is here.
       const kept = (step: string) => !!placeOf(result.plan.steps, step)

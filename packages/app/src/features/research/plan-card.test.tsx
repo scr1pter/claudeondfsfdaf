@@ -44,7 +44,9 @@ beforeAll(() => {
     question: { reply: async (input: { answers: string[][] }) => void answers.push(input.answers) },
   }
   mock.module("@/context/sdk", () => ({ useSDK: () => () => ({ client }) }))
-  mock.module("@/context/sync", () => ({ useSync: () => () => ({ data: { message: {} } }) }))
+  mock.module("@/context/sync", () => ({
+    useSync: () => () => ({ data: { message: {} }, session: { whole: () => true } }),
+  }))
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/signature/flag", () => ({
     useSignature: () => () => look.signature,
