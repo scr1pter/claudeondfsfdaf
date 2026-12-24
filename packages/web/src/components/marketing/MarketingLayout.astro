@@ -53,7 +53,8 @@ const canonical = new URL(Astro.url.pathname, Astro.site ?? "https://vectordev.a
               return Object.assign({}, event, { url: url.origin + url.pathname })
             })
           </script>
-          <script is:inline defer src="/_vercel/insights/script.js"></script>
+          {/* Vercel serves this file, so only a built site asks for it. */}
+          {import.meta.env.PROD && <script is:inline defer src="/_vercel/insights/script.js"></script>}
         </>
       )
     }

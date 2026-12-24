@@ -403,7 +403,7 @@ const shared: Swap[] = [
   ["Shorten Windows installer progress copy", "Shorten the checkout confirmation copy"],
   ["Fix Codium P8 CI", "Fix mobile build"],
   ["Reproduce Windows packaging limit", "Reproduce the slow checkout on 3G"],
-  ["Check Remote’s Sessions screen on iPhone", "Check the orders screen on a small iPhone"],
+  ["Check Remote’s Sessions screen on iPhone", "Check the orders screen on a small phone"],
   // The change the agent is making
   [
     "Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff.",

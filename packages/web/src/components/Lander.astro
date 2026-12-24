@@ -1,11 +1,11 @@
 ---
-// The home page. The app is the picture: seven of its screens play here, each with one idea and a line about it.
+// The home page. The app is the picture: seven of its screens play here, each one reason for the people it is made for.
 //
 // Everything sits on the app's own two columns. A window is 1520 wide and its sidebar takes 383 of that, so the words
 // stand where the sidebar would be, or over the window with their second line where its main part starts, and every
-// screen is drawn at the same size.
+// screen is drawn at the same size. The comparison near the end stands on the same columns.
 import type { BoardName } from "../boards/load"
-import { preview } from "../data/vector-releases"
+import { preview, release121 } from "../data/vector-releases"
 import { wordmarkCells, wordmarkWidth } from "../lib/wordmark"
 import BoardDemo from "./marketing/BoardDemo.astro"
 import MarketingNav from "./marketing/MarketingNav.astro"
@@ -15,7 +15,9 @@ import SiteFooter from "./marketing/SiteFooter.astro"
 type Scene = {
   id: string
   title: string
-  text: string
+  text: string | string[]
+  /** A small line in the row below the window. */
+  note?: string
   /** Where the words stand. */
   words: "left" | "right" | "over"
   board: BoardName
@@ -26,7 +28,7 @@ type Scene = {
 const scenes: Scene[] = [
   {
     id: "plan",
-    title: "Approve the plan",
+    title: "You stay the engineer",
     text: "Ask for a plan, and nothing changes until you say go.",
     words: "left",
     board: "Plan",
@@ -34,49 +36,112 @@ const scenes: Scene[] = [
     label: "Approving a plan before the work starts",
   },
   {
-    id: "changes",
-    title: "Read every change",
-    text: "Open a file where it is, or read it on its own.",
+    id: "research",
+    title: "Research while you run the company",
+    text: "Agents read the web and your documents, and every claim links to its source.",
+    note: "Deep research is a preview.",
     words: "right",
-    board: "Changes",
-    story: "read",
-    label: "Reading the files an agent changed",
+    board: "Research",
+    story: "report",
+    label: "Three researchers reading the web for one report",
   },
   {
-    id: "browser",
-    title: "A browser of its own",
-    text: "Vector opens your app and checks its own work. New sites wait for your yes.",
-    words: "over",
-    board: "Browser-A",
-    story: "allow",
-    label: "Vector checking a page in its own browser",
-  },
-  {
-    id: "review",
-    title: "A review before you merge",
-    text: "Vectorscope looks for bugs and suggests the fix.",
+    id: "memory",
+    title: "It remembers your codebase",
+    text: "Vector Brain learns each repository and can search your documents by meaning, on your computer.",
     words: "left",
-    board: "Vectorscope-Review",
-    story: "review",
-    label: "Vectorscope reviewing a pull request",
+    board: "Brain",
+    story: "remember",
+    label: "What Vector remembers about a repository",
   },
   {
     id: "agents",
-    title: "Many agents at once",
-    text: "One board shows who is working and who needs you.",
-    words: "right",
+    title: "A team without the headcount",
+    text: "Run agents side by side, each in its own copy of the repository.",
+    words: "over",
     board: "AgentDashboard",
     story: "agents",
     label: "Every agent on one board",
   },
   {
-    id: "memory",
-    title: "It learns as you work",
-    text: "Vector keeps what worked, and you can undo any of it.",
+    id: "review",
+    title: "Checked before you merge",
+    text: "Vectorscope reviews the code, and an LLM judge can check the work against your request.",
+    words: "right",
+    board: "Vectorscope-Review",
+    story: "review",
+    label: "Vectorscope reviewing a pull request",
+  },
+  {
+    id: "why",
+    title: "Your code stays yours. So does your money.",
+    text: [
+      "Run a model on your own computer, and no AI company sees your prompts.",
+      "The app is free. Bring your own keys, and you pay your provider and nothing to Vector.",
+    ],
     words: "left",
-    board: "Brain",
-    story: "learn",
-    label: "Approving what Vector learned",
+    board: "Models",
+    story: "private",
+    label: "Choosing a model on this computer",
+  },
+]
+
+// What the makers' own pages said on the date below. Change a cell only together with the date, after reading them again.
+const checked = "23 December 2026"
+const makers = ["Vector", "Claude Code", "Codex"]
+const compared: { what: string; cells: [string, string, string] }[] = [
+  {
+    what: "Models",
+    cells: [
+      "Anthropic, OpenAI, Google, Mistral, DeepSeek and many more, on your own keys",
+      "Claude. Anthropic does not support others.",
+      "OpenAI’s. Others through a settings file.",
+    ],
+  },
+  {
+    what: "Local models",
+    cells: [
+      "Vector Local, with a log of what was sent",
+      "Through Ollama. Anthropic does not support it.",
+      "Through Ollama or LM Studio",
+    ],
+  },
+  {
+    what: "Zero data retention",
+    cells: [
+      release121.shipped
+        ? "A mode that allows only your computer and providers you confirmed keep nothing"
+        : "In the next version, a mode that allows only your computer and providers you confirmed keep nothing",
+      "Enterprise and API accounts Anthropic approves",
+      "API accounts OpenAI approves",
+    ],
+  },
+  {
+    what: "Price",
+    cells: [
+      "Free app. You pay your provider by use.",
+      "$20 a month, $17 billed yearly, or pay by use",
+      "Free to start, then from $8 a month",
+    ],
+  },
+]
+const sources: { maker: string; pages: [string, string][] }[] = [
+  {
+    maker: "Claude Code",
+    pages: [
+      ["models", "https://code.claude.com/docs/en/llm-gateway"],
+      ["Ollama", "https://docs.ollama.com/integrations/claude-code"],
+      ["data retention", "https://code.claude.com/docs/en/zero-data-retention"],
+      ["price", "https://claude.com/pricing"],
+    ],
+  },
+  {
+    maker: "Codex",
+    pages: [
+      ["models", "https://learn.chatgpt.com/docs/config-file/config-advanced"],
+      ["data retention", "https://developers.openai.com/api/docs/guides/your-data"],
+      ["price", "https://learn.chatgpt.com/docs/pricing"],
+    ],
   },
 ]
 ---
@@ -87,7 +152,7 @@ const scenes: Scene[] = [
   <main>
     <section class="hero" aria-labelledby="hero-title">
       <div class="opening">
-        <Rain class="opening-rain" />
+        <Rain class="patch" />
         <svg
           class="wordmark"
           viewBox={`0 0 ${wordmarkWidth} 7`}
@@ -98,8 +163,8 @@ const scenes: Scene[] = [
         >
           {wordmarkCells.map((cell) => <rect x={cell.x} y={cell.y} width="1" height="1" />)}
         </svg>
-        <h1 id="hero-title">The self-evolving AI agentic harness</h1>
-        <p class="lead">An AI workspace for your code.</p>
+        <h1 id="hero-title">The devtool for solopreneurs and micro-startups</h1>
+        <p class="lead">Built for people who write code and work with agents. Not for vibe coding.</p>
         <div class="start">
           <a class="get" href="/login">Get Vector</a>
           <p class="note">Free with a Vector account, on macOS, Windows and Linux.</p>
@@ -115,18 +180,63 @@ const scenes: Scene[] = [
         <section id={scene.id} class:list={["scene", scene.words]} aria-labelledby={`${scene.id}-title`}>
           <div class="words">
             <h2 id={`${scene.id}-title`}>{scene.title}</h2>
-            <p>{scene.text}</p>
+            {[scene.text].flat().map((text) => (
+              <p>{text}</p>
+            ))}
           </div>
-          <BoardDemo board={scene.board} story={scene.story} label={scene.label} main={scene.words !== "over"} />
+          <BoardDemo board={scene.board} story={scene.story} label={scene.label} main={scene.words !== "over"}>
+            {scene.note && <p class="note">{scene.note}</p>}
+          </BoardDemo>
         </section>
       ))
     }
 
-    <section class="closing" aria-labelledby="closing-title">
-      <p class="privacy">
-        Your code lives on your computer, and Vector never trains on it. <a href="/legal/privacy">Privacy</a>
+    <section class="compare" aria-labelledby="compare-title">
+      <div class="words">
+        <h2 id="compare-title">Why not just Claude Code or Codex?</h2>
+        <p>
+          No Claude or ChatGPT plan you can buy by yourself comes with zero data retention. Both makers offer it only to
+          customers they approve.
+        </p>
+      </div>
+      <table role="table">
+        <thead role="rowgroup">
+          <tr role="row">
+            <td role="cell"></td>
+            {makers.map((maker) => <th scope="col" role="columnheader">{maker}</th>)}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {
+            compared.map((row) => (
+              <tr role="row">
+                <th scope="row" role="rowheader">{row.what}</th>
+                {row.cells.map((cell, index) => (
+                  <td role="cell" data-maker={makers[index]}>{cell}</td>
+                ))}
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+      <p class="note sources">
+        Checked on {checked}.
+        {
+          sources.map((source) => (
+            <span>
+              {source.maker}: {source.pages.map(([name, href], index) => (
+                <>{index > 0 && ", "}<a href={href}>{name}</a></>
+              ))}.
+            </span>
+          ))
+        }
       </p>
-      <h2 id="closing-title">Open your own repository</h2>
+    </section>
+
+    <section class="closing" aria-labelledby="closing-title">
+      <Rain class="patch" />
+      <h2 id="closing-title">The only engineering workspace you need</h2>
+      <p class="lead">Agents, editor, terminal, browser, code review and memory in one app.</p>
       <a class="get" href="/login">Get Vector</a>
     </section>
   </main>
@@ -147,6 +257,7 @@ const scenes: Scene[] = [
 
   .hero,
   .scene,
+  .compare,
   .closing {
     width: var(--site-grid);
     margin-inline: auto;
@@ -167,7 +278,8 @@ const scenes: Scene[] = [
     text-wrap: balance;
   }
 
-  h1 {
+  h1,
+  .closing h2 {
     font-size: clamp(32px, 3.6vw, 52px);
     line-height: 1.1;
   }
@@ -178,8 +290,7 @@ const scenes: Scene[] = [
   }
 
   .lead,
-  .words p,
-  .privacy {
+  .words p {
     color: rgba(245, 242, 248, 0.64);
     font-size: 18px;
     line-height: 1.5;
@@ -190,6 +301,7 @@ const scenes: Scene[] = [
     color: rgba(245, 242, 248, 0.5);
     font-size: 14px;
     line-height: 20px;
+    text-wrap: pretty;
   }
 
   .get {
@@ -211,24 +323,36 @@ const scenes: Scene[] = [
     background: #ece4ff;
   }
 
+  /* The falling characters, in the empty half beside the first and the last words. */
+  .opening,
+  .closing {
+    position: relative;
+  }
+
+  .home :global(.patch) {
+    display: none;
+  }
+
+  @media (min-width: 900px) {
+    .home :global(.patch) {
+      position: absolute;
+      top: 0;
+      right: 0;
+      display: block;
+      width: 19%;
+      height: calc(100% - 40px);
+      opacity: 0.6;
+      -webkit-mask-image: linear-gradient(to right, transparent, #000 70%), linear-gradient(transparent, #000 30%, #000 40%, transparent);
+      mask-image: linear-gradient(to right, transparent, #000 70%), linear-gradient(transparent, #000 30%, #000 40%, transparent);
+      -webkit-mask-composite: source-in;
+      mask-composite: intersect;
+    }
+  }
+
   /* ---- the first screen ---- */
 
   .opening {
-    position: relative;
     padding: 32px 0 40px;
-  }
-
-  .opening :global(.opening-rain) {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 34%;
-    height: calc(100% - 40px);
-    opacity: 0.4;
-    -webkit-mask-image: linear-gradient(to right, transparent, #000), linear-gradient(transparent, #000 30%, #000 50%, transparent);
-    mask-image: linear-gradient(to right, transparent, #000), linear-gradient(transparent, #000 30%, #000 50%, transparent);
-    -webkit-mask-composite: source-in;
-    mask-composite: intersect;
   }
 
   .wordmark {
@@ -255,7 +379,8 @@ const scenes: Scene[] = [
 
   /* ---- the rest ---- */
 
-  .scene {
+  .scene,
+  .compare {
     margin-top: var(--between);
   }
 
@@ -282,20 +407,28 @@ const scenes: Scene[] = [
       padding-left: 40px;
     }
 
-    .over .words,
     .over :global(.board-demo) {
       grid-column: 1 / -1;
     }
 
-    .over .words {
+    .over .words,
+    .compare .words {
+      grid-column: 1 / -1;
       display: grid;
-      grid-template-columns: subgrid;
+      grid-template-columns: minmax(0, 383fr) minmax(0, 1137fr);
       align-items: baseline;
       margin-bottom: 40px;
     }
 
-    .over .words p {
+    .over .words p,
+    .compare .words p {
+      max-width: 720px;
       margin: 0;
+    }
+
+    .over h2,
+    .compare h2 {
+      padding-right: 40px;
     }
   }
 
@@ -317,9 +450,119 @@ const scenes: Scene[] = [
     }
   }
 
+  /* ---- the comparison ---- */
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 16px;
+    line-height: 24px;
+    text-align: left;
+  }
+
+  th,
+  td {
+    padding: 20px 32px 20px 0;
+    vertical-align: top;
+    border-top: 1px solid var(--line);
+    font-weight: 400;
+    text-wrap: pretty;
+  }
+
+  thead th,
+  thead td {
+    padding-top: 0;
+    border-top: 0;
+    font-weight: 600;
+  }
+
+  td {
+    color: rgba(245, 242, 248, 0.64);
+  }
+
+  td:nth-child(2) {
+    color: var(--ink);
+  }
+
+  .sources {
+    margin-top: 20px;
+  }
+
+  .sources a {
+    color: inherit;
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: rgba(245, 242, 248, 0.25);
+    text-underline-offset: 0.2em;
+  }
+
+  .sources a:hover {
+    color: var(--ink);
+  }
+
+  @media (min-width: 1000px) {
+    thead td {
+      width: calc(383 / 1520 * 100%);
+    }
+
+    .sources {
+      margin-left: calc(383 / 1520 * 100%);
+    }
+  }
+
+  /* On a phone each row is its question, and under it who gives which answer. */
+  @media (max-width: 760px) {
+    table,
+    tbody,
+    tr,
+    tbody th,
+    tbody td {
+      display: block;
+    }
+
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    tr {
+      padding: 20px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    tbody th,
+    tbody td {
+      padding: 0;
+      border: 0;
+    }
+
+    tbody th {
+      font-weight: 600;
+    }
+
+    tbody td {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: 104px minmax(0, 1fr);
+    }
+
+    tbody td::before {
+      content: attr(data-maker);
+      color: rgba(245, 242, 248, 0.5);
+    }
+  }
+
   /* ---- the end ---- */
 
   .closing {
-    padding: var(--between) 0;
+    margin-block: var(--between);
+  }
+
+  .closing .get {
+    margin-top: 28px;
   }
 </style>

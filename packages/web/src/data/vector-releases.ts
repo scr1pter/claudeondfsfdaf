@@ -120,7 +120,7 @@ export const release121 = release121Copy(publishedDesktopVersion)
 // The line goes away on its own when publishedDesktopVersion above is the first release of Vector 2.
 export function previewCopy(published: string) {
   const [major = 0] = published.split(".").map(Number)
-  return major >= 2 ? undefined : "A look at the next version of Vector"
+  return major >= 2 ? undefined : "The screens on this page show the next version of Vector."
 }
 
 export const preview = previewCopy(publishedDesktopVersion)

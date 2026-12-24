@@ -68,6 +68,7 @@ export const boards: Record<BoardName, BoardScenes> = {
       // From one sentence to a reviewed change.
       prompt: {
         from: "new",
+        focus: "start",
         steps: [
           { at: 900, type: PROMPT, into: "main textarea" },
           { at: 5200, press: "Send" },
@@ -100,6 +101,8 @@ export const boards: Record<BoardName, BoardScenes> = {
     },
     focus: {
       chat: { x: 576, y: 0, width: 470, height: 900 },
+      // As wide as a new session's headline and the start of the box below it.
+      start: { x: 580, y: 0, width: 508, height: 900 },
       composer: { x: 700, y: 170, width: 500, height: 440 },
     },
   },
@@ -320,8 +323,9 @@ export const boards: Record<BoardName, BoardScenes> = {
         from: "picker",
         steps: [
           { at: 2200, press: "Vector Local" },
-          { at: 4200, press: "Qwen3 Coder 30B" },
-          { at: 6200, show: "sent" },
+          { at: 4200, press: "GPT OSS 20B" },
+          { at: 6000, look: 580 },
+          { at: 6400, show: "sent" },
         ],
       },
     },
