@@ -10,9 +10,7 @@ export function RestartDialog(props: { version: string; stopping: number; onClos
   return (
     <BoardDialog name="update" width={440} role="alertdialog" onClose={props.onClose}>
       <div data-part="question">
-        <Dialog.Title data-part="title">
-          {ctx.t("vxs.sidebar.update.confirm", { version: props.version })}
-        </Dialog.Title>
+        <Dialog.Title data-part="title">{ctx.t("vxs.sidebar.update.confirm", { version: props.version })}</Dialog.Title>
         <Dialog.Description as="p" data-part="description">
           {ctx.t(props.stopping === 1 ? "vxs.sidebar.update.stopsOne" : "vxs.sidebar.update.stopsMany", {
             count: props.stopping,

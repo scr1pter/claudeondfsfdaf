@@ -134,7 +134,7 @@ import {
   type SlashRow,
 } from "@/signature/commands/slash-model"
 import { registerComposerActions } from "@/signature/commands/composer-actions"
-import { OFF_STATE, offInLocal } from "@/features/local/local-model"
+import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
@@ -167,8 +167,10 @@ import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
+import { useServerSDK } from "@/context/server-sdk"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
+import { ContextSizeNote, DialogContextSize } from "@/features/local/context-size"
 import { readyNow, refusalOf } from "@/components/settings-v2/zdr-model"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import "@/features/research/research.css"
@@ -780,7 +782,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const localMode = useLocalStatus()
   // Zero data retention as the engine holds it, for the chip, the banner and Send. A conversation that started under it
   // stays under it (its `vector.zdr` metadata) after it is turned off.
-  const zdr = useZdrStatus({ directory: () => sdk().directory })
+  const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: useServerSDK() })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
@@ -823,6 +825,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
   const hosted = createMemo(() => props.controls.model.selection.hosted())
+  // A model on a model server with no context size gets no message (the quick lane aside): the note says so and leads
+  // to the field, and so does sending.
+  const lacking = (key?: { providerID: string; modelID: string }) => {
+    const selection = props.controls.model.selection
+    const model = key
+      ? selection.list().find((item) => item.provider.id === key.providerID && item.id === key.modelID)
+      : selection.current()
+    return model && selection.hosted(key) && lacksSize(model) ? model : undefined
+  }
+  const askSize = (model = lacking()) => {
+    if (!model) return
+    const client = sdk().client
+    void dialog.show(() => (
+      <DialogContextSize
+        client={client}
+        model={{ providerID: model.provider.id, modelID: model.id, name: model.name }}
+      />
+    ))
+  }
   const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
   // The speed (Normal, Quick, Fast, Deep research) is per session; see createSpeed for what is remembered.
   const speed = createSpeed({
@@ -833,6 +854,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     messages: (id) => sync().data.message?.[id] ?? [],
     shell: () => store.mode === "shell",
   })
+  // Quick answers with a hidden agent, which runs without a context size.
+  const unsized = createMemo(() => (store.mode !== "shell" && speed.value() !== "quick" ? lacking() : undefined))
   const [researchDepth, setResearchDepth] = createSignal<Depth>("auto")
   const [researchScope, setResearchScope] = createSignal<Research.Scope>("web+brain")
   const researchCap = createMemo(() =>
@@ -1402,15 +1425,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
    * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on.
    */
-  const cloudShut = async (again: () => void) => {
+  const cloudShut = async (again: () => void, sessionID = props.controls.session.id) => {
     const checking =
       zdr.known() === "read"
         ? undefined
         : showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
-    const read = await zdr.ensure(5_000)
+    await zdr.ensure(5_000)
     if (checking !== undefined) toaster.dismiss(checking)
     // Whether this conversation began under it is not known until the conversation itself is read.
-    if (!read || (props.controls.session.id && !info())) {
+    const session = sessionID ? sync().session.get(sessionID) : undefined
+    // Asked together with the status below, so nothing can change between the two.
+    if (zdr.known() !== "read" || (sessionID && !session)) {
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
@@ -1419,7 +1444,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       return true
     }
     const retention = zdr.status()
-    if (!(retention?.enabled || zdrSticky()) || retention?.web) return false
+    const sticky = session?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+    if (!(retention?.enabled || sticky) || retention?.web) return false
     showToast({
       title: language.t("vxs.commands.cloud.zdr"),
       variant: "error",
@@ -1446,18 +1472,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * Opens the box that starts a cloud job. It takes words of its own, so zero data retention is asked before it opens,
    * and again at Start. `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
    */
-  const showCloud = (text: string, started?: (cut: boolean) => void) =>
-    dialog.show(() => (
+  const showCloud = (text: string, started?: (cut: boolean) => void) => {
+    const sessionID = props.controls.session.id
+    return dialog.show(() => (
       <DialogRunOnCloudComputer
         computer={cloudComputer}
         prompt={text}
-        shut={cloudShut}
+        // The box may be gone by then (a question takes its place): this is still about the conversation it was in.
+        shut={(again) => cloudShut(again, sessionID)}
         onStarted={(cut) => {
           if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
           started?.(cut)
         }}
       />
     ))
+  }
 
   const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
@@ -2109,6 +2138,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
       zdr: zdrSend,
+      unsized: (key) => {
+        const model = lacking(key)
+        if (!model) return false
+        askSize(model)
+        return true
+      },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
         return freeModelTrainingGate({
@@ -3158,7 +3193,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    disabled={
+                      sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())
+                    }
                     aria-busy={sending() || undefined}
                     tabIndex={store.mode === "normal" ? undefined : -1}
                     icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
@@ -3371,7 +3408,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      disabled={
+                        sending() || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld())
+                      }
                       aria-busy={sending() || undefined}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
@@ -3563,6 +3602,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             />
           </Show>
         )}
+      </Show>
+      <Show when={unsized()}>
+        {(model) => <ContextSizeNote model={model().name} onSet={() => askSize(model())} />}
       </Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (

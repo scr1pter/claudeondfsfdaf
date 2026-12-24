@@ -99,7 +99,7 @@ import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
 import { BrowserStage } from "@/signature/screens/browser/browser-stage"
-import { askCopies, browserRuns, chatInCard, surface } from "@/signature/screens/browser/control-store"
+import { askCopies, browserRuns, chatInCard, onCopyAsks, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -589,6 +589,12 @@ export default function Page() {
   })
   const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
+  // How wide that column is drawn: what the separator between it and the panel says it is.
+  const [chatWidth, setChatWidth] = createSignal<number>()
+  createResizeObserver(
+    () => (signature() && desktopReviewOpen() ? conversationColumn : undefined),
+    () => setChatWidth(conversationColumn?.offsetWidth),
+  )
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
@@ -617,25 +623,28 @@ export default function Page() {
   // The widest a resize makes the conversation column.
   const chatMax = () =>
     typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)
-  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen, which a narrow window
-  // makes less than what is stored.
+  // The default width means "never dragged" (openingWidth), so a resize stops one pixel past it.
+  const resizeChat = (width: number) => layout.session.resize(width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen: a narrow window makes
+  // that less than what is stored, and until the first resize the panel decides it.
   const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
-    const current = Math.min(layout.session.width(), shown || layout.session.width())
+    const stored = layout.session.width()
+    const current = openingWidth() === undefined ? Math.min(stored, shown || stored) : shown || stored
     const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
     if (width === undefined) return
     event.preventDefault()
     event.stopPropagation()
     size.touch()
-    layout.session.resize(Math.min(chatMax(), Math.max(280, width)))
+    resizeChat(Math.min(chatMax(), Math.max(280, width)))
   }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
     tabindex: "0",
     "aria-valuemin": 280,
     "aria-valuemax": chatMax(),
-    "aria-valuenow": Math.min(chatMax(), layout.session.width()),
+    "aria-valuenow": Math.min(chatMax(), chatWidth() ?? layout.session.width()),
     onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
@@ -1608,6 +1617,26 @@ export default function Page() {
     return true
   }
 
+  /** Review and "Open diff" on a turn's Edited card: the list of changes, or the file whose button was pressed. */
+  const reviewFromChat = (path?: string) => {
+    if (!signature()) return openReviewPanel()
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    openReviewPanel()
+    tabs().setActive("review")
+    if (path) return focusReviewDiff(path)
+    setTree({ activeDiff: undefined, pendingDiff: undefined })
+  }
+  // The chat card has no side panel: the window it floats in opens the file.
+  createEffect(() => {
+    const key = sessionKey()
+    if (!signature() || surface()) return
+    onCleanup(
+      onCopyAsks(key, (act) => {
+        if (act.do === "pane" && act.pane === "review" && browserRuns(key)) reviewFromChat(act.file)
+      }),
+    )
+  })
+
   const focusReviewDiff = (path: string) => {
     openReviewPanel()
     view().review.openPath(path)
@@ -2126,7 +2155,14 @@ export default function Page() {
 
   const revert = (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
-    return revertMutation.mutateAsync(input)
+    const focused = document.activeElement !== document.body
+    return revertMutation.mutateAsync(input).finally(() => {
+      if (!signature() || !focused) return
+      // The button goes with the turn it took back; the keyboard follows the message into the box.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) inputRef?.focus()
+      })
+    })
   }
 
   const restore = (id: string) => {
@@ -2364,7 +2400,7 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={(file) => (file ? focusReviewDiff(file) : openReviewPanel())}
+                  onReviewChanges={reviewFromChat}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}
@@ -2471,8 +2507,8 @@ export default function Page() {
                   max={chatMax()}
                   onResize={(width) => {
                     size.touch()
-                    // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
-                    layout.session.resize(signature() && width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+                    if (signature()) return resizeChat(width)
+                    layout.session.resize(width)
                   }}
                 />
               </div>

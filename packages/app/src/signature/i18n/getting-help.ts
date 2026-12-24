@@ -23,8 +23,7 @@ export const gettingHelp = {
   "vxs.gettingStarted.project.done": "{{name}} is open.",
   "vxs.gettingStarted.project.open": "Open a folder…",
   "vxs.gettingStarted.task": "Try a safe first task",
-  "vxs.gettingStarted.task.detail":
-    "Ask Vector to look through this repository and explain it without changing files.",
+  "vxs.gettingStarted.task.detail": "Ask Vector to look through this repository and explain it without changing files.",
   "vxs.gettingStarted.task.done": "Vector finished a first task.",
   "vxs.gettingStarted.task.try": "Try it",
   "vxs.gettingStarted.task.tryTip": "Puts the first task in the message box",
@@ -33,8 +32,7 @@ export const gettingHelp = {
   "vxs.gettingStarted.tour": "Take the tour",
   "vxs.gettingStarted.tourTip": "Starts the quick tour",
   "vxs.gettingStarted.hide": "Hide Getting started",
-  "vxs.gettingStarted.hideTip":
-    "Removes Getting started from More. Help › Take the tour still replays the tour.",
+  "vxs.gettingStarted.hideTip": "Removes Getting started from More. Help › Take the tour still replays the tour.",
   "vxs.gettingStarted.hidden": "Getting started is hidden. Help › Take the tour still works.",
   "vxs.gettingStarted.where": "Where things are",
 

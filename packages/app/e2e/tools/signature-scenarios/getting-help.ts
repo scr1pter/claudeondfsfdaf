@@ -64,9 +64,13 @@ export default function scenario(options: Options = {}): Scenario {
       // The board's states open the More menu first and close it with Escape; the notes wait for that.
       if (options.notes) {
         await page.addInitScript(() => {
-          window.addEventListener("keydown", (event) => {
-            if (event.key === "Escape") document.documentElement.dataset.notesDue = ""
-          }, true)
+          window.addEventListener(
+            "keydown",
+            (event) => {
+              if (event.key === "Escape") document.documentElement.dataset.notesDue = ""
+            },
+            true,
+          )
         })
         await routeNotes(page, NOTES, () => page.waitForSelector("html[data-notes-due]"))
       }

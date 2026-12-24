@@ -3,6 +3,7 @@
 // event that came in while it was on its way, so what an event said wins. Kept apart from the hook so the rules run
 // without the app around them.
 import type { Session } from "@vectordevai/sdk/v2/client"
+import type { ServerSDK } from "@/context/server-sdk"
 import { isInternalSession } from "@/utils/internal-sessions"
 
 export type ReadSessions = Readonly<Record<string, Session>>
@@ -36,6 +37,21 @@ export async function readPages(
   return readPages(page, size, last.time.updated + (fresh ? 1 : 0), found)
 }
 
+/** Every root session of a folder, with the archived ones or without. */
+export const readRootSessions = (client: ServerSDK["client"], directory: string, archived: boolean) =>
+  readPages((cursor) =>
+    client.experimental.session.list({ directory, roots: true, archived, limit: READ_PAGE, cursor }).then((result) => {
+      if (!Array.isArray(result.data)) throw new Error("No session list")
+      return result.data
+    }),
+  )
+
+/** A repository's folders: its main one, then its extra worktrees. */
+export const foldersOf = (project: { worktree: string; sandboxes?: string[] }) => [
+  project.worktree,
+  ...(project.sandboxes ?? []),
+]
+
 /**
  * All root sessions of one folder came in, archived ones too. Keeps the archived ones, brings the others that are kept
  * up to date and drops what the server no longer has. `changed`: the sessions an event spoke of since the read began.
@@ -65,7 +81,10 @@ export function mergeOlder(
   changed: ReadonlySet<string>,
 ): ReadPatch {
   const fresh = rows.filter((row) => listed(row) && !row.time.archived && !changed.has(row.id))
-  return { ...dropActive(kept, (id) => id === directory, changed), ...Object.fromEntries(fresh.map((row) => [row.id, row])) }
+  return {
+    ...dropActive(kept, (id) => id === directory, changed),
+    ...Object.fromEntries(fresh.map((row) => [row.id, row])),
+  }
 }
 
 /** Lets go of the sessions kept that are not archived, in these folders. The app's own list and total stand for them. */
@@ -80,6 +99,14 @@ export function dropActive(
       .map((session) => [session.id, undefined]),
   )
 }
+
+/** Lets go of the archived ones, for when events may have been missed. */
+export const dropArchived = (kept: ReadSessions): ReadPatch =>
+  Object.fromEntries(
+    Object.values(kept)
+      .filter((session) => session.time.archived)
+      .map((session) => [session.id, undefined]),
+  )
 
 /** A `session.updated` event, from this window or another one: archived, back from the archive, renamed. */
 export function mergeUpdate(kept: ReadSessions, session: Session, unarchived?: boolean): ReadPatch {

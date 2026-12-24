@@ -51,12 +51,12 @@ const server = {
 
 // A model of a server added in Vector, as GET /provider sends it: the provider holds the base URL and the model's own
 // address is empty, so only the list's `hosted` says that its requests go to a server someone hosts.
-const hosted = (id: string, name: string) => ({
+const hosted = (id: string, name: string, context = 40960) => ({
   id,
   name,
   providerID: "ollama",
   api: { id, url: "", npm: "@ai-sdk/openai-compatible" },
-  limit: { context: 40960, output: 8192 },
+  limit: { context, output: 8192 },
   cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
   variants: {},
   capabilities: { toolcall: true, input: { text: true, image: false }, output: { text: true } },
@@ -74,6 +74,8 @@ async function setup(
     policy?: LocalMode.Policy
     locked?: string[]
     added?: boolean
+    /** The models' context as GET /provider lists it; 0 for a server that gave none. */
+    context?: number
     guest?: boolean
     onboarding?: boolean
     /** Envelopes on the global event stream, such as local.blocked. */
@@ -110,7 +112,10 @@ async function setup(
               name: "Ollama",
               source: "config",
               options: { baseURL: `${origin}/v1` },
-              models: { "qwen3:30b": hosted("qwen3:30b", "Qwen3 30B"), "qwen3:8b": hosted("qwen3:8b", "Qwen3 8B") },
+              models: {
+                "qwen3:30b": hosted("qwen3:30b", "Qwen3 30B", input.context),
+                "qwen3:8b": hosted("qwen3:8b", "Qwen3 8B", input.context),
+              },
             },
           ]
         : []),
@@ -181,6 +186,17 @@ async function setup(
     }
     return route.fulfill({ json: status() })
   })
+  await page.route(
+    /\/local\/requirement(?:\?|$)/,
+    owner(() => ({
+      model: "ollama/qwen3:30b",
+      tokens: 18400,
+      context: input.context ?? 40_960,
+      output: 0,
+      hosted: true,
+      tools: true,
+    })),
+  )
   await page.route(
     /\/local\/detect(?:\?|$)/,
     owner(() => [server]),
@@ -479,6 +495,33 @@ async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>
     executionMode: "normal",
   })
 }
+
+test("a connected model with no context size is said in the composer, which leads to the field", async ({ page }) => {
+  const state = await setup(page, { added: true, context: 0 })
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await expectSessionTitle(page, title)
+
+  const note = page.locator('[data-component="context-size-note"]')
+  await expect(note).toContainText("has no context size, so Vector cannot send it a message.")
+  // Sending leads to the field too, and nothing leaves.
+  await page.locator('[data-component="prompt-input"]').fill("List the files")
+  await page.locator('[data-action="prompt-submit"]').click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  expect(state.prompts).toEqual([])
+
+  await note.getByRole("button", { name: "Set context size" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("textbox").fill("4096")
+  await expect(dialog).toContainText("needs about 19,000")
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled()
+  await dialog.getByRole("textbox").fill("32768")
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect.poll(() => state.configs.length).toBe(1)
+  expect(JSON.stringify(state.configs[0])).toContain('"limit":{"context":32768,"output":8192}')
+  expect(state.prompts).toEqual([])
+})
 
 test("Getting started says free models are off while Vector Local is on, beside Models you host", async ({ page }) => {
   await setup(page, { onboarding: true, policy: policy({ enabled: true, web: "ask" }) })
