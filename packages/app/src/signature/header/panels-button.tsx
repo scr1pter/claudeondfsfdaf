@@ -14,7 +14,7 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { createMemo, For, Match, Show, Switch, type ComponentProps } from "solid-js"
-import { formatKeybind, useCommand } from "@/context/command"
+import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -22,7 +22,7 @@ import { useFrameContext } from "../frame/frame-context"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import { panelKey } from "../registry/panel-key"
-import type { PanelBadge, PanelDefinition } from "../registry/panels"
+import { panelKeyCommand, type PanelBadge, type PanelDefinition } from "../registry/panels"
 import { LiveOrbit } from "./live-popover"
 import { panelsActive, panelsMenu } from "./panels-menu"
 
@@ -77,7 +77,7 @@ export function useSidePanelState() {
 /** The Panels menu's rows in the user's words and keys, for the panes the registry offers this session. */
 export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; active?: string }) {
   const language = useLanguage()
-  const key = (shortcut?: string) => (shortcut ? formatKeybind(shortcut, language.t) : undefined)
+  const command = useCommand()
   const openable = createMemo(() => panels.openable(ctx))
   const rows = createMemo(() =>
     panelsMenu(openable(), state()).map((entry): PanelsMenuRow => {
@@ -86,14 +86,14 @@ export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; a
         return {
           type: "toggle",
           label: language.t(entry.open ? "vxs.header.panels.hide" : "vxs.header.panels.show"),
-          shortcut: key(PANELS_TOGGLE_KEYBIND),
+          shortcut: command.keybind("panels.toggle"),
         }
       return {
         type: "panel",
         id: entry.panel.id,
         label: ctx.t(entry.panel.label),
         glyph: entry.panel.glyph,
-        shortcut: key(entry.panel.shortcut),
+        shortcut: command.keybind(panelKeyCommand(entry.panel.id)),
         checked: entry.checked,
         badge: entry.panel.badge?.(ctx),
       }
@@ -227,7 +227,7 @@ export function PanelsButton() {
           data-vxs-tool="panels"
           aria-label={label()}
           aria-pressed={panelsActive(state())}
-          title={[label(), formatKeybind(PANELS_TOGGLE_KEYBIND, language.t)].filter(Boolean).join("  ")}
+          title={[label(), command.keybind("panels.toggle")].filter(Boolean).join("  ")}
         />
         <PanelsMenuContent
           label={label()}

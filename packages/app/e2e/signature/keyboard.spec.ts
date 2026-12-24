@@ -12,12 +12,13 @@ import tree from "../tools/signature-scenarios/sidebar"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
-async function open(page: Page, setup: Scenario, input: { on?: boolean; sidebar?: object; height?: number } = {}) {
+async function open(page: Page, setup: Scenario, input: { on?: boolean; sidebar?: object; height?: number; settings?: Record<string, unknown> } = {}) {
   await page.setViewportSize({ width: 1520, height: input.height ?? 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
     on: input.on ?? true,
+    settings: input.settings,
     storage: {
       ...setup.storage,
       "vector.global.dat:shell.sidebar": JSON.stringify(input.sidebar ?? { mode: "expanded" }),
@@ -287,4 +288,41 @@ test("the check boxes of the custom provider form never push the form out of its
   expect(await input.evaluate(pushed)).toBe(0)
   await page.keyboard.press("Space")
   await expect(input).toBeChecked()
+})
+
+test("every pane's shortcut is of one family, and opens its pane", async ({ page }) => {
+  await open(page, panels())
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform))
+  await page.locator('[data-vxs-tool="panels"]').click()
+  const row = page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Plan" })
+  await expect(row).toContainText(mac ? "⌥⌘3" : "Ctrl+Shift+3")
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
+  await page.keyboard.press(mac ? "Meta+Alt+3" : "Control+Shift+3")
+  await expect(page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name: "Plan" })).toBeVisible()
+})
+
+test("the Panels menu, its button and the pane tabs show the shortcuts the person recorded", async ({ page }) => {
+  await open(page, panels(), {
+    settings: {
+      keybinds: {
+        "panels.open.plan": "ctrl+shift+8",
+        "panels.toggle": "ctrl+shift+9",
+        "panels.open.artifacts": "none",
+        "review.toggle": "ctrl+shift+7",
+      },
+    },
+  })
+  const button = page.locator('[data-vxs-tool="panels"]')
+  await expect(button).toHaveAttribute("title", /9$/)
+  await button.click()
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const keys = (name: string) => menu.getByRole("menuitemradio", { name }).locator('[data-part="key"]')
+  await expect(keys("Plan")).toHaveText(/8$/)
+  await expect(keys("Changes")).toHaveText(/7$/)
+  await expect(keys("Artifacts")).toHaveCount(0)
+  await expect(menu.getByRole("menuitem").last()).toContainText("9")
+  await menu.getByRole("menuitemradio", { name: "Plan" }).click()
+  const tab = page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name: "Plan" })
+  await expect(tab).toHaveAttribute("title", /8$/)
 })
