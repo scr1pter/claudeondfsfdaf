@@ -46,7 +46,7 @@ export async function pullRequestTarget(project: string, hosts: readonly string[
   const head = (await at("origin", "push")) ?? remotes.find((remote) => remote.name === "origin")?.repository ?? base
   if (!base || !head)
     return {
-      refused: `Vector found no repository to open the pull request in, so nothing was pushed. None of this project's remotes leads to ${known.join(" or ")}, where the GitHub CLI is signed in. Sign in to its server with gh auth login --hostname, then try again.`,
+      refused: `Vector found no repository to open the pull request in, so nothing was pushed. None of this repository's remotes leads to ${known.join(" or ")}, where the GitHub CLI is signed in. Sign in to its server with gh auth login --hostname, then try again.`,
     }
   if (head.host !== base.host)
     return {

@@ -320,7 +320,7 @@ describe.skipIf(process.platform === "win32")("the GitHub CLI in a project", () 
     [
       "none of its remotes leads to a server with a sign-in",
       undefined,
-      "None of this project's remotes leads to github.com,",
+      "None of this repository's remotes leads to github.com,",
     ],
     [
       "GitHub does not show it",
