@@ -359,6 +359,30 @@ test("with no task open, the repository it names is the one a review reads", asy
   await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
 })
 
+// The start page is still making its new session then. The message box of that session used to end the whole app when it
+// went away half built. Not every visit meets that moment, so there are three.
+test("opened the moment the sidebar is there, it shows", async ({ page }) => {
+  await open(page, { noRuns: true })
+  await page.addInitScript(() => {
+    const seen = new MutationObserver(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-vxs-part="sidebar-verbs"] button')]
+      const row = rows.find((item) => item.textContent?.startsWith("Vectorscope"))
+      if (!row) return
+      seen.disconnect()
+      setTimeout(() => row.click())
+    })
+    addEventListener("DOMContentLoaded", () => seen.observe(document.body, { childList: true, subtree: true }))
+  })
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  for (const _ of [1, 2, 3]) {
+    await page.goto("/")
+    await expect(page).toHaveURL(/\/place\/vectorscope/, { timeout: 30_000 })
+    await expect(screen(page).getByText("vector · 3 open pull requests")).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
+
 /** The folders the engine is asked about files in, from now on. */
 const folders = (page: Page) => {
   const asked: string[] = []

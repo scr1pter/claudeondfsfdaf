@@ -61,9 +61,11 @@ import {
   ModePayload,
   PermissionResponsePayload,
   PromptPayload,
+  RevertChangedQuery,
   RevertPayload,
   ShellPayload,
   SummarizePayload,
+  UnrevertPayload,
   UpdatePayload,
 } from "../groups/session"
 import { ConflictError, InvalidRequestError, PermissionNotFoundError, notFound } from "../errors"
@@ -726,9 +728,28 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* SessionError.mapRevert(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
     })
 
-    const unrevert = Effect.fn("SessionHttpApi.unrevert")(function* (ctx: { params: { sessionID: SessionID } }) {
+    const revertChanged = Effect.fn("SessionHttpApi.revertChanged")(function* (ctx: {
+      params: { sessionID: SessionID }
+      query: typeof RevertChangedQuery.Type
+    }) {
       yield* requireSession(ctx.params.sessionID)
-      return yield* SessionError.mapRevert(revertSvc.unrevert({ sessionID: ctx.params.sessionID }))
+      return yield* SessionError.mapRevert(
+        revertSvc.changed({ sessionID: ctx.params.sessionID, messageID: ctx.query.messageID }),
+      )
+    })
+
+    const unrevertRaw = Effect.fn("SessionHttpApi.unrevertRaw")(function* (ctx: {
+      params: { sessionID: SessionID }
+      request: HttpServerRequest.HttpServerRequest
+    }) {
+      yield* requireSession(ctx.params.sessionID)
+      const body = yield* Effect.orDie(ctx.request.text)
+      const payload = body.trim().length
+        ? yield* Schema.decodeUnknownEffect(UnrevertPayload)(yield* tryParseJson(body)).pipe(
+            Effect.mapError(() => new HttpApiError.BadRequest({})),
+          )
+        : {}
+      return yield* SessionError.mapRevert(revertSvc.unrevert({ sessionID: ctx.params.sessionID, ...payload }))
     })
 
     const permissionRespond = Effect.fn("SessionHttpApi.permissionRespond")(function* (ctx: {
@@ -862,7 +883,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("command", command)
       .handle("shell", shell)
       .handle("revert", revert)
-      .handle("unrevert", unrevert)
+      .handle("revertChanged", revertChanged)
+      .handleRaw("unrevert", unrevertRaw)
       .handle("permissionRespond", permissionRespond)
       .handle("deleteMessage", deleteMessage)
       .handle("deletePart", deletePart)

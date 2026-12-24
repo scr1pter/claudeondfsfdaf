@@ -9,10 +9,11 @@ const helperID = "ses_helper_search"
 const helper = task({ id: helperID, title: "Search the parser tests", status: "running", background: true })
 
 async function stopped(page: Page) {
+  const turn = { type: "busy" }
   const app = await setup(page, {
     capabilities: { backgroundSubagents: true, sessionStop: true, taskResume: true },
     sessions: [child(helperID, "Search the parser tests (@general subagent)")],
-    status: { [rootID]: { type: "busy" }, [helperID]: { type: "busy" } },
+    status: () => ({ [rootID]: turn, [helperID]: { type: "busy" } }),
     messages: { [rootID]: [userMessage(rootID, "msg_0001_user", "Rewrite the parser")] },
     taskList: () => ({ tasks: [helper], truncated: false }),
     taskRoute: (request) =>
@@ -26,8 +27,12 @@ async function stopped(page: Page) {
   await expect(page.locator("html")).toHaveAttribute("data-shell", "signature")
   await expect(page.getByRole("button", { name: "Choose what to stop", exact: true })).toBeVisible()
   await submitButton(page).click()
+  // As the engine does: the turn is over, only the helper goes on.
+  turn.type = "idle"
+  await app.send("session.status", { sessionID: rootID, status: { type: "idle" } })
   const notice = toast(page, "Main turn stopped. 1 helper is still working.")
   await expect(notice).toBeVisible()
+  await expect(submitButton(page)).toBeDisabled()
   return notice
 }
 

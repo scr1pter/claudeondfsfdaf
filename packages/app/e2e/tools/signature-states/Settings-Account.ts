@@ -1,5 +1,5 @@
 // Settings-Account board states. U17 made this file with the default state (the frame and the navigation); U38B added
-// every other value. `shell` is always `route`. The account is a stand-in (signature-scenarios/account.ts).
+// every other value. `shell` is always `takeover`. The account is a stand-in (signature-scenarios/account.ts).
 
 import { openSettings, settingsSample } from "../signature-scenarios/settings"
 import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
@@ -29,7 +29,7 @@ const states: BoardStates = {
   defaults: {
     glass: "50",
     accent: "#9274EC",
-    shell: "route",
+    shell: "takeover",
     branches: "false",
     signedIn: "true",
     plans: "true",
@@ -40,6 +40,7 @@ const states: BoardStates = {
     delete: "false",
     organization: "none",
   },
+  always: { shell: "takeover" },
   base: {
     ...open,
     scenario: "account",

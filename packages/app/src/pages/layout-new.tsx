@@ -124,6 +124,7 @@ import {
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
 import { useTabs, type DraftTab } from "@/context/tabs"
+import { Worktree } from "@/utils/worktree"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -154,6 +155,7 @@ import { provideInstalledAgentHost } from "@/signature/screens/agents/session/ho
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { provideShellBridge, type Expected, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
+import { leaveCover, windowCovered } from "@/signature/frame/window-cover"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
 import { parsePlacePath, placeHref } from "@/signature/registry/places"
 import { otherRunModels } from "@/signature/screens/workflows/runs/model"
@@ -1054,7 +1056,11 @@ export default function NewLayout(props: ParentProps) {
       title: language.t("command.settings.open"),
       category: language.t("command.category.settings"),
       keybind: "mod+comma",
-      onSelect: () => openSettings(),
+      // Pressed again, the shortcut goes back from Settings.
+      onSelect: (source) => {
+        if (source === "keybind" && leaveCover()) return
+        openSettings()
+      },
     },
     {
       id: "vector.navigation.toggle",
@@ -1064,7 +1070,10 @@ export default function NewLayout(props: ParentProps) {
           ? "Hide Vector sidebar"
           : "Show Vector sidebar",
       category: "Vector",
-      onSelect: () => (signature() ? shellSidebar.toggle() : setNavigationVisible((visible) => !visible)),
+      disabled: signature() && windowCovered(),
+      // The app menu asks here even while it is disabled.
+      onSelect: () =>
+        signature() ? !windowCovered() && shellSidebar.toggle() : setNavigationVisible((visible) => !visible),
     },
     // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).
     ...(!signature() && import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
@@ -1447,11 +1456,28 @@ export default function NewLayout(props: ParentProps) {
             tabs,
             draft,
             scope: target.sdk.scope,
-            create: () =>
-              target.sdk
-                .createClient({ directory: sourcePath, throwOnError: true })
+            create: async () => {
+              // The tab's own fields change when the draft is moved or its chip is used while this is under way.
+              const place = { server: draft.server, directory: draft.directory }
+              const client = target.sdk.createClient({ directory: sourcePath, throwOnError: true })
+              // "New worktree", as the first message would start it (prompt-input/submit.ts). Only git has worktrees.
+              const project =
+                draft.worktree === "create" ? await client.project.current().then((result) => result.data) : undefined
+              const folder =
+                project?.vcs === "git" && project.id !== "global"
+                  ? await client.worktree.create({ directory: sourcePath }).then((result) => result.data?.directory)
+                  : sourcePath
+              if (!folder) throw new Error(language.t("common.requestFailed"))
+              if (folder !== sourcePath) {
+                Worktree.pending(target.sdk.scope, folder)
+                // Should the session not be made, the draft starts in this one the next time.
+                if (draft.worktree === "create") tabs.updateDraft(draft.draftID, { worktree: folder }, place)
+              }
+              return target.sdk
+                .createClient({ directory: folder, throwOnError: true })
                 .session.create()
-                .then((result) => result.data ?? undefined),
+                .then((result) => result.data ?? undefined)
+            },
           }))
         if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
@@ -1749,7 +1775,10 @@ export default function NewLayout(props: ParentProps) {
     const handleDelegateParallel = (event: Event) => {
       const missions = (event as CustomEvent<{ missions?: string[] }>).detail?.missions
       if (!missions?.length) return
-      setParallelPrompt(missions.join("\n---\n"))
+      // After what is written there already, and a task that is there is not added again.
+      const written = parallelPrompt().trim()
+      const tasks = written.split("\n---\n")
+      setParallelPrompt([written, ...missions.filter((task) => !tasks.includes(task))].filter(Boolean).join("\n---\n"))
       openParallelWorkspaces()
       surfaces.launcher.show()
     }
@@ -4409,6 +4438,8 @@ export default function NewLayout(props: ParentProps) {
 
   const replayTour = () => {
     surfaces.gettingStarted.hide()
+    // The tour shows the sidebar, the header and the message box, which Settings has off the screen.
+    leaveCover()
     openDoor("walkthrough", { source: "replay" }, () => {
       setTourStep(0)
       navigate("/")
