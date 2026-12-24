@@ -181,14 +181,15 @@ export function useSessionActions(
     const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
-    // What the events say of it until the answer is here: archived or not.
-    const told: boolean[] = []
+    const at = Date.now()
+    // What the events say of the archive until the answer is here. An agent's own update can be older than it is told.
+    const told: { archived?: number; back: boolean }[] = []
     const unlisten = serverSDK().event.listen((event) => {
       if (event.details.type !== "session.updated" || event.details.properties.info.id !== sessionID) return
-      told.push(!!event.details.properties.info.time.archived)
+      told.push({ archived: event.details.properties.info.time.archived, back: !!event.details.properties.unarchived })
     })
     const done = await sdk()
-      .client.session.update({ sessionID, time: { archived: Date.now() } }, { throwOnError: false })
+      .client.session.update({ sessionID, time: { archived: at } }, { throwOnError: false })
       .then((result) => {
         if (result.error) throw result.error
         return true
@@ -200,7 +201,8 @@ export function useSessionActions(
     unlisten()
     if (!done) return false
     // Another window has taken it out of the archive again, and the events have put it back in the list.
-    if (told.includes(true) && !told.at(-1)) return true
+    const ours = told.findIndex((item) => item.archived === at)
+    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return true
     const data = from.sync.data
     // On another server by now: the same id there is another session.
     if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)

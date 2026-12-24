@@ -22,6 +22,7 @@ const session = (id: string, title: string, ago = 9 * MINUTE) => ({
   version: "dev",
   time: { created: Date.now() - ago, updated: Date.now() - ago },
 })
+const shelve = (item: ReturnType<typeof session>) => ({ ...item, time: { ...item.time, archived: Date.now() } })
 const nightly = () => session("ses_box", "Sign the nightly build")
 /** Sessions from weeks ago, more than the first read brings. */
 const old = () =>
@@ -189,7 +190,6 @@ test("an archived session is listed there while it works or waits, and its helpe
   page,
   box,
 }) => {
-  const shelve = (item: ReturnType<typeof session>) => ({ ...item, time: { ...item.time, archived: Date.now() } })
   const works = shelve(session("ses_run", "Build the installer"))
   box.sessions = [
     nightly(),
@@ -216,6 +216,19 @@ test("an archived session is listed there while it works or waits, and its helpe
   tell("busy", works.id)
   await expect(row(page, box.name, "Build the installer, Running, Archived")).toBeVisible()
   await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+})
+
+test("a helper is no row there when its archived session is too old to be in the list", async ({ page, box }) => {
+  const parent = shelve(session("ses_far", "Far back", 300 * DAY))
+  box.sessions = [nightly(), ...old(), parent]
+  await open(page, [box])
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+  const helper = { ...session("ses_help", "Check the icons", 0), parentID: parent.id }
+  box.emit("session.created", { sessionID: helper.id, info: helper })
+  await expect.poll(() => box.read.filter((url) => url.startsWith(`/session/${parent.id}`)).length).toBe(1)
+  await expect(row(page, box.name, /^Check the icons/)).toHaveCount(0)
+  box.emit("session.status", { sessionID: helper.id, status: { type: "busy" } })
+  await expect(row(page, box.name, "Check the icons, Running")).toBeVisible()
 })
 
 test("what happens while a server is read is not undone by its older answers", async ({ page, box }) => {
