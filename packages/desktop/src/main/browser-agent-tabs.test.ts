@@ -1444,6 +1444,12 @@ describe("navigation rules", () => {
     starts()
     expect(redirected("https://my.example.com/")).toBe(false)
     expect((await wait()).error).toContain("did not follow")
+    // A tab the agent opens beside it leaves it alone.
+    agent.loadsAgain(page)
+    starts()
+    await run({ contextId, command: "switchTab", tabId: "tab_1" })
+    expect(await run({ contextId, command: "openTab", url: "http://localhost:3000/" })).toMatchObject({ ok: true })
+    expect(redirected("https://my.example.com/")).toBe(true)
     await run({ contextId, command: "closeBrowser" })
   })
 

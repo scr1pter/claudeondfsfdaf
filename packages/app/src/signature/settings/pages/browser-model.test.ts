@@ -85,7 +85,7 @@ describe("browser permission rules", () => {
 
   test("a first choice leaves a site refused that a rule for the whole browser refuses", () => {
     const rules = { "browser_*": { "*": "allow", "https://bank.example": "deny" } }
-    const list = { "*": "allow", "https://bank.example": "deny" }
+    const list = { "*": "allow", "https://bank.example": "deny" } as const
     expect(sitePatch(rules, "https://a.example", "use").browser_external).toEqual({
       ...list,
       "https://a.example": "allow",
@@ -95,6 +95,9 @@ describe("browser permission rules", () => {
       "https://bank.example": "allow",
     })
     expect(newSitesPatch(rules, "ask").browser_external).toEqual({ ...list, "*": "ask" })
+    // A looser rule for all sites does not stand over the choice for new ones; a stricter one stays.
+    const wide = { "browser_*": { "*": "ask", "https://*": "allow", "*bank*": "deny" } }
+    expect(newSitesPatch(wide, "ask").browser_external).toEqual({ "*": "ask", "*bank*": "deny" })
   })
 
   test("a site that asks while new sites do not is listed, and Remove is off", () => {

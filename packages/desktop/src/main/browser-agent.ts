@@ -2019,7 +2019,8 @@ export async function runBrowserAgent(
   const started: { tab?: BrowserTab } = {}
   const run = async () => {
     started.tab = activeTab(context)
-    if (started.tab && DRIVING_COMMANDS.has(command)) started.tab.again = undefined
+    // A new tab leaves the page in front as it is.
+    if (started.tab && command !== "openTab" && DRIVING_COMMANDS.has(command)) started.tab.again = undefined
     if (user && DRIVING_COMMANDS.has(command)) {
       context.intent.userInputAt = Date.now()
       // A page that is opened gets its own once its tab is there (openUrl).

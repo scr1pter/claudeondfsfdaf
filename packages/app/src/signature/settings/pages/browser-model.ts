@@ -66,10 +66,14 @@ export const newSitesWritable = (rules: BrowserRules) =>
   writable(rules, "browser_external") && writable(rules, "browser_interact")
 
 export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
-  const patch = (permission: Permission, value: Action) =>
-    typeof rules[permission] === "string"
-      ? value
-      : { ...Object.fromEntries(SiteRules.begin(rules, permission).start), "*": value }
+  const patch = (permission: Permission, value: Action): Action | Record<string, Action> => {
+    if (typeof rules[permission] === "string") return value
+    // The choice has to win over a looser rule for all sites, such as "https://*", under a wildcard permission.
+    const kept = SiteRules.begin(rules, permission).start.filter(
+      ([pattern, action]) => SiteRules.namedHost(pattern) || SiteRules.stricter(action, value),
+    )
+    return { "*": value, ...Object.fromEntries(kept.filter(([pattern]) => pattern !== "*")) }
+  }
   return {
     browser_external: patch("browser_external", NEW_SITES[choice][0]),
     browser_interact: patch("browser_interact", NEW_SITES[choice][1]),

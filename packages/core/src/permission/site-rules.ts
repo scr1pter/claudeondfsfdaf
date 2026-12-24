@@ -272,6 +272,7 @@ export const allows = (rules: Rules, site: string, parts: readonly string[]) =>
   })
 
 const STRICTNESS: Record<string, number> = { allow: 0, ask: 1, deny: 2 }
+export const stricter = (action: Action, than: Action) => STRICTNESS[action]! > STRICTNESS[than]!
 
 /**
  * What to write so that a choice for these patterns of a host holds, whatever the rules after them say. What the list
@@ -291,9 +292,7 @@ export function choose(rules: Rules, host: string | undefined, patterns: readonl
         .slice(last + 1)
         .some(
           (rule) =>
-            STRICTNESS[rule.action]! < STRICTNESS[action]! &&
-            !(host && within(host, rule.pattern)) &&
-            meets(rule.pattern, pattern),
+            stricter(action, rule.action) && !(host && within(host, rule.pattern)) && meets(rule.pattern, pattern),
         )
     })
     .map((pattern) => ({ pattern, action }))
