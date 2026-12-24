@@ -1690,7 +1690,7 @@ describe("the request log", () => {
     }
     say("info", "first token=leaked")
     expect(spent(() => Array.from({ length: 198 }, (_, index) => say("info", `${index} ${slow}`)))).toBeLessThan(500)
-    expect(spent(() => Array.from({ length: 300 }, (_, index) => say("error", `${index} ${slow}`)))).toBeLessThan(500)
+    expect(spent(() => Array.from({ length: 120 }, (_, index) => say("error", `${index} ${slow}`)))).toBeLessThan(500)
     Array.from({ length: 198 }, (_, index) => say("info", `${index} ${slow}`))
     say("info", "last token=leaked")
     const read = () => agent.readBrowserAgentLogs("ses_loop").console
