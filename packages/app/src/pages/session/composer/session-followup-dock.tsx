@@ -9,7 +9,7 @@ export function SessionFollowupDock(props: {
   /** `failed`: the item's send failed; the queue waits at it until Retry or Delete. */
   items: { id: string; text: string; failed?: boolean }[]
   sending?: string
-  /** Why the queue stopped sending (a spend stop, a Stop, an error), until Resume. */
+  /** Why the queue stopped sending (a spend stop, a Stop, an error), until Resume. Empty: no run was the reason. */
   paused?: string
   onSend: (id: string) => void
   onDelete: (id: string) => void
@@ -25,21 +25,21 @@ export function SessionFollowupDock(props: {
         { count: props.items.length },
       )}
     >
-      <Show when={props.paused}>
-        {(reason) => (
-          <div data-component="session-followup-paused" class="flex min-w-0 items-center" role="status">
-            <span class="min-w-0 flex-1 truncate text-12-regular text-text-weak">
-              {language.t("session.followupDock.paused", { reason: reason() })}
-            </span>
-            <Show when={props.onResume}>
-              {(resume) => (
-                <Button size="small" variant="ghost" class="shrink-0" onClick={() => resume()()}>
-                  {language.t("session.followupDock.resume")}
-                </Button>
-              )}
-            </Show>
-          </div>
-        )}
+      <Show when={props.paused !== undefined}>
+        <div data-component="session-followup-paused" class="flex min-w-0 items-center" role="status">
+          <span class="min-w-0 flex-1 truncate text-12-regular text-text-weak">
+            {props.paused
+              ? language.t("session.followupDock.paused", { reason: props.paused })
+              : language.t("vxs.composer.queue.paused")}
+          </span>
+          <Show when={props.onResume}>
+            {(resume) => (
+              <Button size="small" variant="ghost" class="shrink-0" onClick={() => resume()()}>
+                {language.t("session.followupDock.resume")}
+              </Button>
+            )}
+          </Show>
+        </div>
       </Show>
       <div class="overflow-y-auto overscroll-contain no-scrollbar" style={{ "max-height": "min(48vh, 1080px)" }}>
         <For each={props.items}>
