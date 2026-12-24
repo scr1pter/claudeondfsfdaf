@@ -706,10 +706,13 @@ test("push: an account without repositories makes a private one", async ({ page 
   await expect(push.getByText("No repositories yet — create one below.")).toBeVisible()
   await push.getByRole("radio", { name: "Create new repository" }).click()
   await push.getByRole("textbox", { name: "Repository name" }).fill("evidence")
+  await push.getByRole("textbox", { name: "Description" }).fill("Marks findings without evidence")
   await expect(push.getByRole("switch", { name: "Private repository" })).toBeChecked()
   await push.getByRole("button", { name: "Commit & push" }).click()
   await expect(push.getByText("Repository is up to date")).toBeVisible()
-  expect((await seen(page)).pushed[0]).toMatchObject({ createNew: { name: "evidence", private: true } })
+  expect((await seen(page)).pushed[0]).toMatchObject({
+    createNew: { name: "evidence", private: true, description: "Marks findings without evidence" },
+  })
 })
 
 test("push: signing in shows the code, and approving it opens the repositories", async ({ page }) => {
