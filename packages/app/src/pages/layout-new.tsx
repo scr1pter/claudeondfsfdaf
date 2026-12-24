@@ -1527,7 +1527,7 @@ export default function NewLayout(props: ParentProps) {
     if (!surfaces.vectorscope.open()) setReviewEvidenceAsked(false)
   })
   const [reviewModelEvidence] = createResource(
-    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? activeWorkspaceScope().sourcePath : undefined),
+    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? reviewFolder() : undefined),
     async (directory) => {
       const file = await Promise.resolve()
         .then(() =>
@@ -1558,6 +1558,17 @@ export default function NewLayout(props: ParentProps) {
     const covered = coveredWorkspace()
     if (covered) return covered.isolatedPath
     return activeSessionDirectory() || coveredDirectory() || undefined
+  }
+  /**
+   * The folder Vectorscope shows, reviews and writes its fixes to: the task's own, which for one in a worktree is not
+   * the repository. None over a draft for another server, whose folder the server in use does not have.
+   */
+  const reviewFolder = () => {
+    if (!signature()) return activeWorkspaceScope().sourcePath
+    if (draftElsewhere()) return ""
+    const directory = taskDirectory()
+    if (isUsableProjectPath(directory) && !isInternalProjectPath(directory)) return directory
+    return activeWorkspaceScope().sourcePath
   }
   const taskDirectoryState = () => {
     const covered = coveredWorkspace()
@@ -4916,7 +4927,7 @@ export default function NewLayout(props: ParentProps) {
               <Show when={serverSync().capabilities().vectorscopeRuns}>
                 <LocalReviewPanel
                   parentID={activeWorkspaceScope().parentSessionId}
-                  directory={activeWorkspaceScope().sourcePath}
+                  directory={reviewFolder()}
                 />
               </Show>
               <Show
@@ -4925,7 +4936,7 @@ export default function NewLayout(props: ParentProps) {
                   serverSync().globalConfig()?.experimental?.vectorscope === true
                 }
               >
-                <ReviewMemoryConnectedPanel directory={activeWorkspaceScope().sourcePath} />
+                <ReviewMemoryConnectedPanel directory={reviewFolder()} />
               </Show>
             </Suspense>
           )
@@ -4947,7 +4958,7 @@ export default function NewLayout(props: ParentProps) {
                 dismissed={input.dismissed()}
                 applied={input.applied()}
                 parentID={activeWorkspaceScope().parentSessionId}
-                directory={activeWorkspaceScope().sourcePath}
+                directory={reviewFolder()}
               />
             </Suspense>
           )
@@ -4956,7 +4967,7 @@ export default function NewLayout(props: ParentProps) {
     onReview: async (input) => {
       // The review runs on the user's own project, as the read-only review agent under read-only session
       // rules; another person's code is never opened as an instance.
-      const directory = activeWorkspaceScope().sourcePath
+      const directory = reviewFolder()
       if (!directory) throw new Error("Open a repository before running a review.")
       // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
       // and the panel shows it live either way.
@@ -4979,7 +4990,7 @@ export default function NewLayout(props: ParentProps) {
       ).finally(stop)
     },
     onChanges: () => {
-      const directory = activeWorkspaceScope().sourcePath
+      const directory = reviewFolder()
       return directory
         ? workingTreeChanges(serverSDK().createClient({ directory, throwOnError: true }), directory)
         : Promise.resolve(undefined)
@@ -4991,13 +5002,13 @@ export default function NewLayout(props: ParentProps) {
       return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
     },
     onApplyFix: (fix) => {
-      const directory = activeWorkspaceScope().sourcePath
+      const directory = reviewFolder()
       if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
       return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
     },
     onAskAgent: (text) =>
       askAgent(text, (prompt) => {
-        const directory = activeWorkspaceScope().sourcePath
+        const directory = reviewFolder()
         if (directory) tabs.newDraft({ server: server.key, directory }, prompt, { send: true })
       }),
   }
@@ -5165,6 +5176,7 @@ export default function NewLayout(props: ParentProps) {
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
+    reviewFolder: () => reviewFolder() || undefined,
     repository: presentRepository,
     taskOpen,
     lastRepository: presentLastRepository,

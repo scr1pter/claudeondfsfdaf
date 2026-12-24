@@ -161,6 +161,8 @@ export type ShellBridge = {
   conversations: { list: Accessor<TeamConversation[]>; refresh(): Promise<void> }
   /** What today's Pull Requests panel is given: running a review, reading changes, applying a fix, asking the agent. */
   review: Omit<ComponentProps<typeof PullRequests>, "open" | "onClose" | "projectPath">
+  /** The folder every one of these works in. A task in a worktree has its own; undefined when none is known. */
+  reviewFolder: Accessor<string | undefined>
   /**
    * The repository the open session or draft belongs to; undefined when none is open, while it is not known, and once
    * its folder is gone from this computer.
@@ -297,6 +299,7 @@ const empty: ShellBridge = {
   },
   conversations: { list: () => [], refresh: idle },
   review: { onReview: async () => undefined },
+  reviewFolder: () => undefined,
   repository: () => undefined,
   taskOpen: () => false,
   lastRepository: () => undefined,

@@ -4,22 +4,39 @@ import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario, { RUNS_KEY, type VectorscopeOptions } from "../tools/signature-scenarios/vectorscope"
 import { seedSignature } from "./flag"
 
-export async function open(page: Page, options: VectorscopeOptions = {}, size = { width: 1520, height: 900 }) {
+type More = {
+  /** The address the screen is opened over; without it the scenario's session. */
+  path?: string
+  storage?: Record<string, string>
+  /** Changes the scenario before the page has it. */
+  change?: (setup: ReturnType<typeof scenario>) => void
+  /** Runs last before the page loads: its routes come first. */
+  before?: () => Promise<unknown>
+}
+
+export async function open(
+  page: Page,
+  options: VectorscopeOptions = {},
+  size = { width: 1520, height: 900 },
+  more: More = {},
+) {
   const setup = scenario(options)
+  more.change?.(setup)
   await page.setViewportSize(size)
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   // The recent runs are a few minutes to a day old, so the page starts at the scenario's own time.
   await page.clock.install({ time: new Date(NOW) })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const { [RUNS_KEY]: kept, ...storage } = setup.storage
-  await seedSignature(page, { storage })
+  await seedSignature(page, { storage: { ...storage, ...more.storage } })
   // Only on the first load: what the app keeps of the runs is still there after a reload.
   if (kept)
     await page.addInitScript(
       (entry) => localStorage.getItem(entry.key) ?? localStorage.setItem(entry.key, entry.value),
       { key: RUNS_KEY, value: kept },
     )
-  await page.goto(setup.paths.session)
+  await more.before?.()
+  await page.goto(more.path ?? setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator('[data-vxs-part="sidebar-verbs"]')).toBeVisible()
   const from = page.url()
