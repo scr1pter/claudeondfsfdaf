@@ -67,6 +67,9 @@ import { SiteData } from "./site-data"
 import { StepsDrawer } from "./steps-drawer"
 import { toChat } from "./to-chat"
 
+/** What says that Vector has the page, with the button to take it over: over the page, or Inspect's own. */
+const RUN_BAR = '[data-vxs-part="browser-run"], [data-vxs-part="inspect-status"]'
+
 /** The pane shows one session's browser for its whole life, so a new session gets a new pane. */
 export function BrowserPane(props: { ctx: PanelContext }) {
   const layout = useSessionLayout()
@@ -156,7 +159,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   })
   // Taking over, giving back, stopping and closing a tab remove the button that was pressed: the focus goes to what
   // took its place, or to the front tab.
-  let pressed: Element | null = null
+  let pressed: HTMLButtonElement | null = null
   let inRun = false
   // In the capture phase: by the time the click has bubbled up, the button may be out of the page.
   onMount(() =>
@@ -164,7 +167,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       "click",
       (event) => {
         pressed = event.target instanceof Element ? event.target.closest("button") : null
-        inRun = !!pressed?.closest('[data-vxs-part="browser-run"]')
+        inRun = !!pressed?.closest(RUN_BAR)
       },
       { capture: true },
     ),
@@ -172,12 +175,13 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   createEffect(
     on(
       [browser.phase, browser.blank, () => browser.tabs().length, browser.giving],
-      () => {
+      (now, before) => {
+        // Give back is off while it goes, and stays where it was when no run started.
+        const back = inRun && !!before?.[3] && !now[3]
         const frame = requestAnimationFrame(() => {
-          if (!pressed || pressed.isConnected || document.activeElement !== document.body) return
-          const next = inRun
-            ? section?.querySelector<HTMLButtonElement>('[data-vxs-part="browser-run"] button')
-            : undefined
+          if (!pressed || document.activeElement !== document.body) return
+          if (pressed.isConnected) return back ? pressed.focus() : undefined
+          const next = inRun ? section?.querySelector(RUN_BAR)?.querySelector("button") : undefined
           // It takes the focus once it can be pressed: this runs again then.
           if (next?.disabled) return
           const target = next ?? section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
@@ -505,7 +509,13 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
           >
             <MoreGlyph />
           </VxsMenuTrigger>
-          <MoreMenu browser={props.browser} inspect={props.inspect} ctx={props.ctx} onData={() => setData(true)} onServers={() => setServers(true)} />
+          <MoreMenu
+            browser={props.browser}
+            inspect={props.inspect}
+            ctx={props.ctx}
+            onData={() => setData(true)}
+            onServers={() => setServers(true)}
+          />
         </VxsMenu>
         <SiteData browser={props.browser} anchor={more} open={data()} onOpenChange={setData} />
         <Show
@@ -597,7 +607,13 @@ function PageTab(props: { browser: BrowserController; tab: BrowserAgentTab; sele
   )
 }
 
-function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: PanelContext; onData(): void; onServers(): void }) {
+function MoreMenu(props: {
+  browser: BrowserController
+  inspect: Inspect
+  ctx: PanelContext
+  onData(): void
+  onServers(): void
+}) {
   const t = props.browser.t
   const url = () => props.browser.front()?.url ?? ""
   const external = () => {
