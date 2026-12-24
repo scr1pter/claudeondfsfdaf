@@ -16,6 +16,7 @@ import { readWorkflowAsk, reasonLine } from "@/features/background-tasks/workflo
 import { WorkflowPlanView } from "@/features/background-tasks/workflow-plan-view"
 import {
   commandPermissionScope,
+  shownPatterns,
   terminalPermissionScope,
   unsandboxedPermissionScope,
 } from "./terminal-permission-scope"
@@ -320,6 +321,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
               <pre class="text-12-regular text-text-base max-h-48 overflow-auto whitespace-pre-wrap break-words">
                 {scope().command}
               </pre>
+              <Show when={scope().reason}>{(reason) => <div data-slot="permission-hint">{reason()}</div>}</Show>
             </div>
           </div>
         )}
@@ -329,7 +331,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
-            <For each={props.request.patterns}>
+            <For each={shownPatterns(props.request)}>
               {(pattern) => <code class="text-12-regular text-text-base break-all">{pattern}</code>}
             </For>
           </div>

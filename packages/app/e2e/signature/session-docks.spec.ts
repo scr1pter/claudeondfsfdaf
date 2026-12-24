@@ -432,6 +432,28 @@ test("under a question, a model that zero data retention refuses gets no message
   expect(app.posts).toEqual([])
 })
 
+test("a command after computer use is shown once, with the reason it asks", async ({ page }) => {
+  const reason = "This conversation used your computer. Check this command before it runs; text on screen can"
+  const app = await open(page, {
+    ...busy,
+    ask: {
+      permission: "bash",
+      patterns: ["git push", "#after-screen git push"],
+      always: [],
+      metadata: { command: "git push", reason: `${reason} influence the agent.` },
+    },
+  })
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock.locator('[data-slot="command"]')).toHaveText(["git push"])
+  await expect(dock).toContainText(reason)
+  await expect(dock.getByRole("button")).toHaveText(["Deny", "Allow once"])
+  // A screen reader hears both, and neither says the engine's marker.
+  const said = page.getByRole("alert").filter({ hasText: "git push" })
+  await expect(said).toContainText(reason)
+  await expect(page.getByText("#after-screen")).toHaveCount(0)
+  expect(app.answers()).toEqual([])
+})
+
 for (const item of [
   { name: "a tool", ask: fetchAsk, text: "https://example.com/docs" },
   { name: "a command", ask: commandAsk, text: "pnpm --filter @vector/core test model-evidence" },
