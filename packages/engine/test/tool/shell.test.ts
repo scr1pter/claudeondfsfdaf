@@ -2831,6 +2831,44 @@ describe("tool.shell statements the scan cannot read", () => {
     }),
   )
 
+  // zsh writes over a file with `>!` as it does with `>|`; to bash the `!` is the file's name.
+  it.live("asks edit, and for its folder, for the file zsh's >! writes", () =>
+    Effect.gen(function* () {
+      for (const item of yield* standIns()) {
+        yield* withShell(
+          item,
+          Effect.gen(function* () {
+            const tmp = yield* tmpdirScoped({ git: true })
+            const outside = yield* tmpdirScoped()
+            const file = path.join(outside, "x").replaceAll("\\", "/")
+            yield* runIn(
+              tmp,
+              Effect.gen(function* () {
+                const zsh = item.label === "zsh"
+                for (const [command, written] of [
+                  ["echo a >! .env", ".env"],
+                  ["echo a >>! .env", ".env"],
+                  ["echo a &>! .env", ".env"],
+                  ["echo a >!.env", ".env"],
+                  [`echo a >! ${file}`, file],
+                ] as const) {
+                  const requests: Request[] = []
+                  yield* run({ command }, record(requests))
+                  const edits = requests.filter((r) => r.permission === "edit").flatMap((r) => r.patterns)
+                  expect({
+                    command,
+                    edits: edits.some((name) => path.resolve(tmp, name) === path.resolve(tmp, written)),
+                    folder: requests.some((r) => r.permission === "external_directory"),
+                  }).toEqual({ command, edits: zsh, folder: zsh && written === file })
+                }
+              }),
+            )
+          }),
+        )
+      }
+    }),
+  )
+
   it.live("leaves commands the scan reads in full as they were", () =>
     Effect.gen(function* () {
       for (const item of yield* standIns()) {

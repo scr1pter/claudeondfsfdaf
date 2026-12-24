@@ -323,14 +323,16 @@ const INPUTS = new Set(["/dev/stdin", "/dev/zero", "/dev/random", "/dev/urandom"
 
 // The files a statement's redirects write. A redirect target is never one of the command's arguments, so without
 // this `git status > src/index.ts` would be checked only as `git status`. `<>` opens its file for writing too.
-function redirects(node: Node, ps: boolean) {
+// zsh's `>!` writes over a file as `>|` does, but the grammar takes the `!` for the name or its first letter.
+function redirects(node: Node, ps: boolean, zsh = false) {
   const targets = ps
     ? psRedirects(node, false)
     : node.descendantsOfType("file_redirect").flatMap((item) => {
         const redirect = item && bashRedirect(item)
         if (!redirect || !(WRITES.has(redirect.operator) || redirect.operator === "<>")) return []
         if (redirect.operator === ">&" && /^(\d+|-)$/.test(redirect.target)) return []
-        return [redirect.target]
+        if (!zsh || !redirect.target.startsWith("!")) return [redirect.target]
+        return [redirect.target.slice(1) || (redirect.rest[0]?.text ?? "")]
       })
   return targets.filter((target) => target && !DEVICES.has(target.toLowerCase()))
 }
@@ -1883,7 +1885,7 @@ export const ShellPermission = Effect.gen(function* () {
     }
 
     // A target that cannot be resolved (`> "$OUT"`) is asked for as written, so a rule that denies edits denies it.
-    for (const target of redirects(root, ps)) {
+    for (const target of redirects(root, ps, Shell.name(shell) === "zsh")) {
       const resolved = yield* targetPath(target, cwd, ps, shell)
       if (resolved) scan.written.add(resolved)
       scan.writes.add(resolved ? path.relative(instance.worktree, resolved) : target)
