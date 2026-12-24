@@ -74,6 +74,9 @@ test("scope, type and text filters narrow the list, and Clear filter brings it b
   await expect(field).toBeFocused()
   await field.fill("tablet")
   await expect(rows(page)).toHaveCount(1)
+  // This Escape drops the word an input method is still composing, and nothing else.
+  await field.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true })
+  await expect(field).toHaveValue("tablet")
   await field.fill("no such thing")
   await expect(pane(page).getByText("No artifacts match")).toBeVisible()
   await pane(page).getByRole("button", { name: "Clear filter" }).click()
