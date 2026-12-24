@@ -488,3 +488,55 @@ for (const on of [true, false]) {
     expect(await send(here)).toContain('"filename":"/Users/ana/Clients/Secret/offer.pdf"')
   })
 }
+
+test("Push acts on this computer's folders only: a chat of another server has no way to it", async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: string[] = []
+    const host = (name: string) => ({
+      auth: { status: async () => (calls.push(`${name} status`), { configured: true, authenticated: false }) },
+      detect: async () => (calls.push(`${name} detect`), { ghInstalled: true, authenticated: false }),
+      publish: async () => (calls.push(`${name} publish`), { ok: true }),
+      pushOauth: async () => (calls.push(`${name} pushOauth`), { ok: true }),
+    })
+    const target = window as unknown as { api?: object; pushCalls: string[] }
+    target.pushCalls = calls
+    const github = host("github")
+    const gitlab = host("gitlab")
+    // The scenario sets its own desktop calls, before or after this.
+    const held = { api: { ...target.api, github, gitlab } }
+    Object.defineProperty(window, "api", {
+      configurable: true,
+      get: () => held.api,
+      set: (next: object) => (held.api = { ...next, github, gitlab }),
+    })
+  })
+  const calls = () => page.evaluate(() => (window as unknown as { pushCalls: string[] }).pushCalls)
+  const menu = page.locator('[data-vxs-part="session-menu-trigger"]')
+  const search = page.getByRole("dialog", { name: "Search" })
+  const offered = async () => {
+    // The scenario is a Mac.
+    await page.keyboard.press("Meta+k")
+    await search.getByRole("combobox").fill("Push to Git")
+    // The list has answered once it has something to say of these words.
+    await page.waitForTimeout(500)
+    const count = await search.getByRole("option", { name: /^Push to Git(Hub|Lab)…/ }).count()
+    await page.keyboard.press("Escape")
+    await expect(search).toHaveCount(0)
+    return count
+  }
+  const paths = await open(page, { here: "off", box: "off" })
+  await menu.click()
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Push to GitHub…" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  expect(await offered()).toBe(0)
+  expect(await calls()).toEqual([])
+
+  // The other way round: this computer's own chat keeps both.
+  await page.goto(paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  expect(await offered()).toBe(2)
+  await menu.click()
+  await page.getByRole("menuitem", { name: "Push to GitHub…" }).click()
+  await expect(page.locator('[data-vxs-session-dialog="push"]')).toBeVisible()
+})
