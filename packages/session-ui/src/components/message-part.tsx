@@ -1402,7 +1402,8 @@ export function UserMessageDisplay(props: {
                 icon="reset"
                 label={i18n.t("ui.message.revertMessage")}
                 useV2={props.useV2Actions}
-                disabled={!!busy()}
+                // Off, it would lose the keyboard before the message box can take it. A second press does nothing anyway.
+                disabled={!!busy() && !vxs()}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => {
                   event.stopPropagation()
