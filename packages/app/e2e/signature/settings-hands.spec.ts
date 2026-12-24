@@ -150,7 +150,10 @@ test("built-in blocks are fixed, defaults can be allowed, and an app is blocked 
   await button(page, "Block an app…").click()
   const search = root(page).getByRole("searchbox", { name: "Search apps" })
   await expect(search).toBeFocused()
+  // Every app is listed before anything is typed, as the board draws it.
+  await expect(button(page, "Block Mail")).toBeVisible()
   await search.fill("mu")
+  await expect(button(page, "Block Mail")).toHaveCount(0)
   await button(page, "Block Music").click()
   await expect(search).toHaveCount(0)
   await expect
@@ -159,7 +162,9 @@ test("built-in blocks are fixed, defaults can be allowed, and an app is blocked 
       method: "block",
       app: { key: "app:macos:com.apple.music", name: "Music" },
     })
-  await button(page, "Unblock Messages").click()
+  // The button goes with its row, and the keyboard stays in the section.
+  await button(page, "Unblock Messages").press("Enter")
+  await expect(page.locator('[data-section="vxs.settings.hands.blocked"] h2')).toBeFocused()
   await expect
     .poll(async () => (await changes(page)).at(-1))
     .toEqual({
