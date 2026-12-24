@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
+import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Prompt } from "@/context/prompt"
@@ -1794,6 +1795,21 @@ describe("missing model", () => {
     await settle()
     expect(stops.length - before).toBe(0)
     expect(wait.sent()).toBe(0)
+    params = {}
+  })
+
+  test("a composer that left the page during the wait sends nothing", async () => {
+    const wait = waitsForModels("session-left")
+    const old = createRoot((dispose) => ({ dispose, submit: submitWith(() => undefined, "session-left") }))
+    const first = old.submit.handleSubmit(enter())
+    await settle()
+    old.dispose()
+    const second = submitWith(() => undefined, "session-left").handleSubmit(enter())
+    await settle()
+    wait.finish()
+    await Promise.all([first, second])
+    await settle()
+    expect(wait.sent()).toBe(1)
     params = {}
   })
 

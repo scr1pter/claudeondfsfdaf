@@ -87,7 +87,7 @@ export function createPromptInputController(input: {
       tabs: layout.tabs(input.sessionKey),
       reviewPanel: view.reviewPanel,
     },
-    reload: () => Promise.all([agentsQuery.refetch(), serverSync().refreshProviders()]).then(() => undefined),
+    reload: () => Promise.all([agentsQuery.refetch(), serverSync().refreshProviders(sdk().directory)]).then(() => undefined),
     newLayoutDesigns: settings.general.newLayoutDesigns(),
   }))
 }

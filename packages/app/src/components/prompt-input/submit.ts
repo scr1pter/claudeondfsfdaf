@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, createSignal, type Accessor } from "solid-js"
+import { batch, createSignal, onCleanup, type Accessor } from "solid-js"
 import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
@@ -914,6 +914,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
   // or send.
   let gate: { prompt: Prompt; settled: boolean } | undefined
+  // Once this composer has left the page its message stays in the box, for the composer that opens there next.
+  const left = { gone: false }
+  onCleanup(() => (left.gone = true))
   // The message each place has waiting for its project's models. Enter on the same words is the same send; Enter on
   // corrected words takes the place of the first.
   const [modelWaits, setModelWaits] = createSignal<Readonly<Record<string, Prompt>>>({})
@@ -1250,7 +1253,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (modelWaits()[waiting] === currentPrompt) return
       setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
       await serverSync().providersSettled?.(destination.directory)
-      if (modelWaits()[waiting] !== currentPrompt) return
+      if (left.gone || modelWaits()[waiting] !== currentPrompt) return
       setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
       if (moved()) return
       // Edited while it waited: the composer now holds a newer draft than this message.
