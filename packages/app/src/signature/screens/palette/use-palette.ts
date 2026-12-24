@@ -5,6 +5,7 @@ import { useCommand } from "@/context/command"
 import { useGlobal } from "@/context/global"
 import { useLayout } from "@/context/layout"
 import { useServer } from "@/context/server"
+import { useServerSync } from "@/context/server-sync"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { getFilename } from "@vectordevai/core/util/path"
 import { composerActions } from "../../commands/composer-actions"
@@ -37,7 +38,7 @@ const MOST_SESSIONS = 500
 /** A repository that has not answered by then counts as one that cannot be read. */
 const PATIENCE = 20_000
 
-export type Scope = "all" | "files"
+export type Scope = "all" | "files" | "live"
 export type PaletteGroup = { id: string; label: VxsKey; rows: () => PaletteRow[] }
 
 export function usePalette(input: {
@@ -52,6 +53,7 @@ export function usePalette(input: {
   const global = useGlobal()
   const layout = useLayout()
   const server = useServer()
+  const serverSync = useServerSync()
   const sessionHref = useSessionHref()
   const text = () => input.query().trim()
 
@@ -70,7 +72,7 @@ export function usePalette(input: {
   createEffect(
     on([text, sessionFiles, input.scope], ([query, files, scope]) => {
       const turn = ++asked.last
-      if (!files || (!query && scope !== "files")) return void setFound(undefined)
+      if (!files || scope === "live" || (!query && scope !== "files")) return void setFound(undefined)
       void (query ? files.search(query) : files.root())
         .catch(() => [])
         .then((paths) => turn === asked.last && setFound({ query, paths }))
@@ -78,7 +80,7 @@ export function usePalette(input: {
   )
   const paths = createMemo(() => {
     const files = sessionFiles()
-    if (!files) return []
+    if (!files || input.scope() === "live") return []
     const answer = found()
     if (!text())
       return [
@@ -165,10 +167,49 @@ export function usePalette(input: {
     return [...new Map([...older, ...known].map((row) => [row.id, row])).values()]
   })
 
+  // Every item of the Live strip, in its order and with the state it has there. While they are shown each keeps its
+  // place: one that ended stays with its present state and a new one goes last, so Enter opens what was selected.
+  const live = createMemo((before: SessionRow[]) => {
+    if (input.scope() !== "live") return []
+    const known = new Map(sessions().map((row) => [row.id, row]))
+    const items = (input.tree()?.live.items() ?? []).map((item): SessionRow => {
+      const row = known.get(`session:${item.session}`)
+      return {
+        kind: "session",
+        id: `session:${item.key}`,
+        title: item.title || ctx.t("vxs.palette.untitled"),
+        project: row?.project ?? "",
+        state: item.state,
+        updated: item.updated,
+        cloud: row?.cloud ?? item.kind === "cloud",
+        href: row?.href ?? item.href,
+      }
+    })
+    const now = new Map(items.map((row) => [row.id, row]))
+    const shown = new Set(before.map((row) => row.id))
+    // The tree has an ended session, unless it is old, archived or deleted. A deleted one cannot be opened.
+    const ended = (row: SessionRow): SessionRow => {
+      const info = serverSync().session.get(row.id.slice("session:".length))
+      return { ...row, state: info?.time.archived ? "archived" : "done", href: info && row.href }
+    }
+    return [
+      ...before.map((row) => now.get(row.id) ?? known.get(row.id) ?? ended(row)),
+      ...items.filter((row) => !shown.has(row.id)),
+    ]
+  }, [])
+
   // Each group's rows on their own, and a row that did not change stays the same object, so a session that moves on
   // while the pointer is down does not take the row away.
   const all = () => input.scope() === "all"
   const list: PaletteGroup[] = [
+    {
+      id: "live",
+      label: "vxs.sidebar.live",
+      rows: () =>
+        input.scope() === "live"
+          ? live().filter((row) => `${row.title}\n${row.project}`.toLowerCase().includes(text().toLowerCase()))
+          : [],
+    },
     {
       id: "commands",
       label: "vxs.palette.group.commands",
@@ -203,7 +244,11 @@ export function usePalette(input: {
     /** Still asking, so "No results found" would be too early. */
     waiting: () =>
       (text() !== "" && input.scope() === "all" && (!stored() || artifactsLoading())) ||
-      (sessionFiles() !== undefined && (text() !== "" || input.scope() === "files") && found()?.query !== text()),
+      (input.scope() === "live" && !input.tree()) ||
+      (input.scope() !== "live" &&
+        sessionFiles() !== undefined &&
+        (text() !== "" || input.scope() === "files") &&
+        found()?.query !== text()),
     failed: () => text() !== "" && input.scope() === "all" && stored()?.failed === true,
   }
 }

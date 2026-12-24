@@ -11,12 +11,12 @@ import { DiamondGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "./
 import { shortcut } from "./keys"
 import { RailLive } from "./rail-live"
 import { GearGlyph, RunningMark, ShowSidebarGlyph } from "./tree/glyphs"
-import { useTree } from "./tree/use-tree"
 import { Keyed } from "./tree/keyed"
+import type { Tree } from "./tree/use-tree"
 
-export function SidebarRail() {
+export function SidebarRail(props: { tree: Tree }) {
   const ctx = useFrameContext()
-  const tree = useTree({ archived: false })
+  const tree = props.tree
   const account = useAccountRow().row
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {

@@ -113,7 +113,7 @@ export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anc
           </VxsMenuSubContent>
         </VxsMenuSub>
         <VxsMenuSeparator />
-        <VxsMenuItem title={ctx.t("vxs.tree.view.settingsTitle")} onSelect={() => ctx.bridge.open.settings()}>
+        <VxsMenuItem title={ctx.t("vxs.tree.view.settingsTitle")} onSelect={() => ctx.bridge.open.settings("servers")}>
           {ctx.t("vxs.tree.view.settings")}
         </VxsMenuItem>
         <Show when={props.remote}>

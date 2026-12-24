@@ -292,7 +292,16 @@ describe("commands", () => {
         .overrides()
         .map((def) => def.id)
         .sort(),
-    ).toEqual(["live.open", "session.new", "sidebar.toggle", "workspace.mode.toggle"])
+    ).toEqual([
+      "live.open",
+      "project.next",
+      "project.previous",
+      "session.new",
+      "session.next",
+      "session.previous",
+      "sidebar.toggle",
+      "workspace.mode.toggle",
+    ])
     for (const def of registry.list()) {
       expect(signature[def.title]).toBeString()
       expect(signature[def.group]).toBeString()

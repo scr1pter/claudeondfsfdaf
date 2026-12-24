@@ -11,8 +11,11 @@ import { useNavigate } from "@solidjs/router"
 import { createEffect, createSignal, on, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useLiveItems } from "../data/live-items"
+import { useFrameContext } from "../frame/frame-context"
 import { liveRequests } from "../frame/nav-order"
 import { useShellSidebar } from "../frame/stores"
+import { shortcut } from "../sidebar/keys"
+import { Keyed } from "../sidebar/tree/keyed"
 import { liveTip } from "./live-model"
 import { Keyed } from "../sidebar/tree/keyed"
 
@@ -51,6 +54,7 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
 }
 
 function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
+  const ctx = useFrameContext()
   const language = useLanguage()
   const navigate = useNavigate()
   const live = useLiveItems()
@@ -74,6 +78,11 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
     ),
   )
 
+  // The last item took the list with it: the next one must not bring it back by itself.
+  createEffect(() => {
+    if (!show()) setOpen(false)
+  })
+
   return (
     <Show when={show()}>
       <VxsPopover
@@ -89,7 +98,7 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
           data-component="vxs-header-control"
           data-vxs-part="live-pill"
           aria-label={aria()}
-          title={`${language.t("vxs.header.live")}  ⌘⇧L`}
+          title={`${language.t("vxs.header.live")}  ${shortcut(ctx, "⌘⇧L", "Ctrl+Shift+L")}`}
         >
           <span data-vxs-part="live-glyph" data-state="needs">
             <LiveDiamond size={10} />

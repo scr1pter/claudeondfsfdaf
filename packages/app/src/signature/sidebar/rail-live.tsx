@@ -9,13 +9,14 @@ import {
   VxsPopoverContent,
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
-import { createSignal, Show } from "solid-js"
+import { createEffect, createSignal, on, Show } from "solid-js"
 import type { LiveItem } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
+import { liveRequests } from "../frame/nav-order"
 import { DiamondGlyph } from "./glyphs"
 import { CloseGlyph, LiveGlyph, RunningMark } from "./tree/glyphs"
-import type { Tree } from "./tree/use-tree"
 import { Keyed } from "./tree/keyed"
+import type { Tree } from "./tree/use-tree"
 
 export function RailLive(props: { tree: Tree; onReview: () => void }) {
   const ctx = useFrameContext()
@@ -28,6 +29,17 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
     // A review is no session: its row opens Vectorscope.
     if (item.kind === "scope") props.onReview()
   }
+
+  // ⌘⇧L: the header's pill answers where there is one. Settings has no such header, and with nothing live no pill shows.
+  createEffect(
+    on(
+      liveRequests,
+      () => {
+        if (!document.querySelector('[data-vxs-part="live-pill"]')) setOpen(true)
+      },
+      { defer: true },
+    ),
+  )
 
   return (
     <VxsPopover
