@@ -14,6 +14,7 @@ import { useLanguage } from "@/context/language"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { useNotification } from "@/context/notification"
 import { usePermission } from "@/context/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { readable } from "@/context/permission-policy"
 import { usePlatform } from "@/context/platform"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
@@ -230,7 +231,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
       working: sync.session.data.session_working(session.id),
       asks: ask
         ? ask.permission === "bash" && ask.patterns?.[0]
-          ? language.t("vxs.tree.row.wants", { command: readable(ask.patterns[0]) })
+          ? language.t("vxs.tree.row.wants", { command: readable(PermissionPolicy.asked(ask)[0]) })
           : language.t("vxs.tree.row.permission")
         : question
           ? language.t("vxs.tree.row.question")

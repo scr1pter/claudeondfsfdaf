@@ -1187,7 +1187,7 @@ const ask = Effect.fn("ShellTool.ask")(function* (
   // A command with no pattern of its own (a comment, `cd` alone) asks only in Manual, where every command does.
   const bare = scan.patterns.size === 0 && input.command.trim() !== "" && ctx.manual ? yield* ctx.manual() : false
   if (scan.patterns.size > 0 || afterScreen || bare) {
-    const patterns = bare ? [input.command.trim()] : Array.from(scan.patterns)
+    const patterns = bare ? [trimmed(input.command)] : Array.from(scan.patterns)
     const answer = yield* ctx.ask({
       permission: ShellID.ToolID,
       patterns: afterScreen ? afterScreenPatterns(patterns, input.command) : patterns,

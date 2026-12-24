@@ -204,6 +204,21 @@ export function readable(text: string) {
   )
 }
 
+/**
+ * What a question is about, for a person to read: its patterns, or the whole command line where that counts as one
+ * (metadata.exact, the engine's tool/shell.ts). The rules are asked about each command of such a line, and those alone
+ * would not say all that runs. The marks the engine puts on a pattern stay: they say that a line needs a closer look.
+ */
+export function asked(request: {
+  readonly permission: string
+  readonly patterns: readonly string[]
+  readonly metadata?: Readonly<Record<string, unknown>>
+}): readonly string[] {
+  const line = SHELL_PERMISSIONS.has(request.permission) ? request.metadata?.exact : undefined
+  if (typeof line !== "string") return request.patterns
+  return [line, ...request.patterns.filter((item) => item.startsWith(AFTER_SCREEN_COMMAND_PREFIX))]
+}
+
 /** Whether an "always" allows a command by its name, with any arguments. It then still asks where one reaches further. */
 export function allowsByName(permission: string, always: readonly string[]) {
   return SHELL_PERMISSIONS.has(permission) && always.some((rule) => rule.endsWith(" *"))

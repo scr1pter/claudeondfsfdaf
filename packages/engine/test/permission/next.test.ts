@@ -1136,7 +1136,7 @@ it.instance(
         })
       const line = "cd src && npm test"
       const waiting = yield* command(["npm test"], [line], line).pipe(Effect.forkScoped)
-      expect((yield* waitForPending(1))[0].patterns).toEqual([line])
+      expect(PermissionPolicy.asked((yield* waitForPending(1))[0])).toEqual([line])
       const first = yield* command(["npm test", "cat a.txt"], ["npm test", "cat *", "echo a/;b"]).pipe(
         Effect.forkScoped,
       )
@@ -1148,7 +1148,7 @@ it.instance(
 
       // The one that waited, and others, each with parts that are saved or a text that is the same but for a slash.
       const [still] = yield* waitForPending(1)
-      expect(still.patterns).toEqual([line])
+      expect(PermissionPolicy.asked(still)).toEqual([line])
       for (const [patterns, exact] of [
         [["npm test"], "cd lib && npm test"],
         [["cat a.txt"], "cat a.txt &"],
@@ -1157,7 +1157,7 @@ it.instance(
       ] as const) {
         const asked = yield* command([...patterns], [], exact).pipe(Effect.forkScoped)
         const added = (yield* waitForPending(2)).find((item) => item.id !== still.id)!
-        expect(added.patterns).toEqual([exact])
+        expect(PermissionPolicy.asked(added)).toEqual([exact])
         yield* reply({ requestID: added.id, reply: "once" })
         yield* Fiber.join(asked)
       }
@@ -1176,7 +1176,7 @@ it.instance(
 )
 
 it.instance(
-  "ask - a whole command line after the screen was used keeps the mark that makes it ask",
+  "ask - a command line that counts as a whole is shown whole, with the mark of one after the screen was used",
   () =>
     Effect.gen(function* () {
       const line = "cd src && npm test"
@@ -1190,7 +1190,8 @@ it.instance(
         ruleset: [{ permission: "bash", pattern: "*", action: "allow" }],
       }).pipe(Effect.forkScoped)
       const [question] = yield* waitForPending(1)
-      expect(question.patterns).toEqual([line, marked])
+      expect(question.patterns).toEqual(["npm test", marked])
+      expect(PermissionPolicy.asked(question)).toEqual([line, marked])
       yield* reply({ requestID: question.id, reply: "once" })
       yield* Fiber.join(asked)
     }),

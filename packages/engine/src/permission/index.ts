@@ -85,7 +85,8 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
 }
 
 // The whole line of a command that is of more than plain words, runs in another folder or may read past this one
-// (metadata.exact, shell.ts). Only an "always" for the same line answers it, and the question shows that line.
+// (metadata.exact, shell.ts). Only an "always" for the same line answers it, and the question shows that line
+// (PermissionPolicy.asked).
 function whole(request: Pick<PermissionV1.Request, "permission" | "metadata">) {
   const line = request.permission === ShellID.ToolID ? request.metadata?.exact : undefined
   return typeof line === "string" ? line : undefined
@@ -158,7 +159,6 @@ const layer = Layer.effect(
       function* (input: Parameters<Interface["ask"]>[0]) {
         const { approved, pending } = yield* InstanceState.get(state)
         const { ruleset, written, ...request } = input
-        const line = whole(request)
         let needsAsk = PermissionPolicy.requiresApproval(request.permission, request.always, request.patterns)
         const asking: { pattern: string; named: boolean }[] = []
         const allowed = answered(request, approved)
@@ -192,15 +192,8 @@ const layer = Layer.effect(
           sessionID: request.sessionID,
           permission: request.permission,
           // A search reads many files at once: the question names those that need an answer, not the ones a rule allows.
-          // The rules were asked about each command of a line, but one that is answered as a whole is shown as a whole.
-          patterns: line
-            ? [
-                line,
-                ...request.patterns.filter((item) => item.startsWith(PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX)),
-              ]
-            : request.permission === "read" && asking.length > 0
-              ? asking.map((item) => item.pattern)
-              : request.patterns,
+          patterns:
+            request.permission === "read" && asking.length > 0 ? asking.map((item) => item.pattern) : request.patterns,
           // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer: a window
           // that loads then would show no request of the folder, and the agent would wait for good.
           metadata: JSON.parse(JSON.stringify(request.metadata ?? {})),

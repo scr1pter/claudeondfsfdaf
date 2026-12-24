@@ -17,6 +17,7 @@ import { SESSION_RECENT_LIMIT } from "@/context/global-sync/types"
 import { useGlobal, type ServerCtx } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { readable } from "@/context/permission-policy"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -282,7 +283,7 @@ export function useServerHosts(input: {
         !!data.question[session.id]?.length
       const row = (session: Session, held: Held): TreeSession => {
         const ask = data.permission[session.id]?.[0]
-        const command = ask?.permission === "bash" ? ask.patterns?.[0] : undefined
+        const command = ask?.permission === "bash" && ask.patterns ? PermissionPolicy.asked(ask)[0] : undefined
         const unseen = marks.unseen(session.id)
         const failure = unseen.find((item) => item.type === "error")
         const message = failure?.type === "error" ? failure.error?.data : undefined

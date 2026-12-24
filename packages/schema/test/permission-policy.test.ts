@@ -98,3 +98,16 @@ test("readable spells out what would hide or reorder text and leaves the rest", 
     "a\\u{202e}b\\u{2066}c\\u{200b}d\\u{200f}e\\u{0}f\\u{1b}g\\u{d}h\\u{2028}i\\u{3164}j\\u{e0041}k",
   )
 })
+
+test("a question shows the whole command line where that counts as one, and its patterns otherwise", () => {
+  const patterns = ["git status", "touch f"]
+  const line = "git status && touch f > g"
+  expect(PermissionPolicy.asked({ permission: "bash", patterns })).toEqual(patterns)
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: line } })).toEqual(patterns)
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { exact: line } })).toEqual([line])
+  expect(PermissionPolicy.asked({ permission: "edit", patterns: ["g"], metadata: { exact: line } })).toEqual(["g"])
+  const marked = `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git status`
+  expect(
+    PermissionPolicy.asked({ permission: "bash", patterns: ["git status", marked], metadata: { exact: line } }),
+  ).toEqual([line, marked])
+})

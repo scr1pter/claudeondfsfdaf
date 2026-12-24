@@ -386,6 +386,20 @@ describe("Hands permission dock", () => {
     expect(shown()).toBe(words)
   })
 
+  test("a command line that counts as a whole is shown whole, and so is what Allow always saves", () => {
+    const line = "git status && touch f > g"
+    const view = mount({
+      ...app(),
+      permission: "bash",
+      patterns: ["git status", "touch f"],
+      always: [line],
+      metadata: { command: line, exact: line },
+    })
+    expect([...view.host.querySelectorAll("code")].map((code) => code.textContent)).toEqual([line])
+    const words = view.button("Allow always").getAttribute("aria-describedby")!
+    expect(document.getElementById(words)?.textContent).toBe(`Allows exactly ${line} in acme until Vector quits.`)
+  })
+
   test("a tool without a description shows its name", () => {
     const tool = mount({ ...app(), permission: "notes_delete_all", patterns: ["*"], always: ["*"], metadata: {} })
     expect(tool.host.querySelector("code")?.textContent).toBe("notes_delete_all")

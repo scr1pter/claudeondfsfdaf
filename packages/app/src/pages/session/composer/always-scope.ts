@@ -14,13 +14,15 @@ const MAX_ITEMS = 5
  * less than it opens (a terminal's id, the platform's name) has a sentence of its own.
  */
 export function alwaysScope(
-  request: Pick<PermissionRequest, "permission" | "patterns" | "always">,
+  request: Pick<PermissionRequest, "permission" | "patterns" | "always"> & Partial<Pick<PermissionRequest, "metadata">>,
   repository: string,
   t: ReturnType<typeof useLanguage>["t"],
 ) {
   // A site is saved as itself and as all of its pages.
   const saved = request.always.filter((item) => !request.always.includes(`${item}/*`))
-  const rest = request.patterns.filter((item) => !request.always.some((rule) => Wildcard.match(item, rule)))
+  const rest = PermissionPolicy.asked(request).filter(
+    (item) => !request.always.some((rule) => Wildcard.match(item, rule)),
+  )
   const list = (items: string[]) => {
     const names = [...new Set(items)]
     if (names.length <= MAX_ITEMS) return names.join(", ")

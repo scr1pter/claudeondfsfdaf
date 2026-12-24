@@ -319,7 +319,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
-            <For each={props.request.patterns}>
+            <For each={PermissionPolicy.asked(props.request)}>
               {(pattern) => (
                 <code class="text-12-regular text-text-base break-all">
                   {/* A tool of an MCP server or a plugin asks for "*" and has no description here: its name says more. */}
