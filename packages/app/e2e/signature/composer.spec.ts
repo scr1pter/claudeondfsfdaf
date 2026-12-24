@@ -789,6 +789,31 @@ test("flag on: a click on a file in the text puts the letters typed next beside 
   await expect(chip).toHaveText(file)
 })
 
+test("flag on: after Stop the dictation pill says that it is transcribing, and stands still", async ({ page }) => {
+  await open(page)
+  // The desktop's own recorder with a silent microphone. Its question about the speech model is never answered.
+  await page.evaluate(() => {
+    MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    Object.assign(window, { api: { vectorLocal: { status: () => new Promise(() => {}) } } })
+  })
+  const box = page.locator('[data-vxs-composer="box"]')
+  await box.getByRole("button", { name: "Dictate prompt" }).click()
+  const recording = box.getByRole("group", { name: /^Dictating, 0:0[1-9]$/ })
+  await expect(recording).toBeVisible()
+  await expect(recording.getByRole("status")).toHaveText("")
+  await recording.getByRole("button", { name: "Stop dictation" }).click()
+  const pill = box.getByRole("group", { name: "Transcribing", exact: true })
+  await expect(pill).toBeVisible()
+  await expect(pill.getByRole("status")).toHaveText("Transcribing")
+  await expect(pill).toHaveText("Transcribing")
+  await expect(pill.getByRole("button", { name: "Stop dictation" })).toBeDisabled()
+  const looks = await pill.evaluate((el) => ({
+    height: (el as HTMLElement).offsetHeight,
+    wave: getComputedStyle(el.querySelector('[data-slot="wave"] > span')!).animationName,
+  }))
+  expect(looks).toEqual({ height: 28, wave: "none" })
+})
+
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
   await open(page, {}, searchScenario())
   const editor = page.locator('[data-component="prompt-input"]')

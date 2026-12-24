@@ -2990,7 +2990,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             mic={
               micAvailable() && !listening() && !transcribing() ? { onStart: () => void startVoiceInput() } : undefined
             }
-            dictation={listening() || transcribing() ? { onStop: () => dictation?.stop() } : undefined}
+            dictation={
+              listening() || transcribing()
+                ? { transcribing: transcribing(), onStop: () => dictation?.stop() }
+                : undefined
+            }
             stop={
               send.stopping() && helpers().count > 0
                 ? { helpers: helpers().count, onStop: (scope) => void abort(scope) }
