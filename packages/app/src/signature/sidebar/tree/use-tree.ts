@@ -30,6 +30,7 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import type { CloudHost } from "../../data/cloud-host"
@@ -452,6 +453,9 @@ export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {})
     return layout.projects.list().map((project): TreeGroup => {
       const [root] = sync.child(project.worktree, { bootstrap: false })
       const directories = [project.worktree, ...(project.sandboxes ?? [])]
+      // The engine may write a folder's path another way than the repository list does: a last slash, Windows' "\\".
+      const keys = new Set(directories.map(pathKey))
+      const main = pathKey(project.worktree)
       const sessions = directories.flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
         return (store.session ?? [])
@@ -459,22 +463,20 @@ export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {})
           .map((session) => entry(session, directory))
       })
       const held = new Set(sessions.map((item) => item.id))
-      const atWork = live
-        .unlisted()
-        .filter((session) => directories.includes(session.directory) && !held.has(session.id))
+      const atWork = live.unlisted().filter((session) => keys.has(pathKey(session.directory)) && !held.has(session.id))
       atWork.forEach((session) => held.add(session.id))
       // What the app holds wins: it follows every event.
       const own = [
         ...atWork,
         ...Object.values(read).filter(
           (session) =>
-            directories.includes(session.directory) &&
+            keys.has(pathKey(session.directory)) &&
             !held.has(session.id) &&
             (!session.time.archived || view().archived),
         ),
       ]
       const known = [...(root.session ?? []), ...own].filter(
-        (session) => !session.parentID && isActive(session) && session.directory === project.worktree,
+        (session) => !session.parentID && isActive(session) && pathKey(session.directory) === main,
       )
       return {
         key: project.worktree,

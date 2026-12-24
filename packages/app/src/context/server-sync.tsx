@@ -332,7 +332,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const spoken = [...changed].flatMap((id) => session.get(id) ?? [])
     const ids = [
       ...roots,
-      ...spoken.filter((item) => item.directory === directory && !item.parentID && !isInternalSession(item)),
+      ...spoken.filter((item) => directoryKey(item.directory) === key && !item.parentID && !isInternalSession(item)),
     ].flatMap((item) => (item.time.archived ? [] : [item.id]))
     active.set(key, new Set(ids))
     batch(() => {
