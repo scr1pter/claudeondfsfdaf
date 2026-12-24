@@ -523,6 +523,66 @@ describe("the mode of a conversation", () => {
     60_000,
   )
 
+  for (const [name, change] of [
+    ["under another conversation", (other: SessionID) => ({ parentID: other })],
+    ["among Vector's own runs", () => ({ internal: "swarm.planner" })],
+    ["among runs without a name", () => ({ internal: "" })],
+  ] as const)
+    it.instance(
+      `a replayed update cannot put a helper ${name}, where Manual would not reach it`,
+      () =>
+        Effect.gen(function* () {
+          yield* project()
+          const sessions = yield* Session.Service
+          const events = yield* EventV2Bridge.Service
+          const { db } = yield* Database.Service
+          const chat = yield* conversation("manual")
+          const child = yield* sessions.create({ parentID: chat.id, title: "Helper" })
+          const info = { ...child, title: "Renamed", ...change((yield* conversation(undefined)).id) }
+          yield* events.replay(
+            {
+              id: EventV2.ID.create(),
+              aggregateID: child.id,
+              seq: (yield* EventV2.latestSequence(db, child.id)) + 1,
+              type: `${SessionV1.Event.Updated.type}.1`,
+              data: JSON.parse(JSON.stringify({ sessionID: child.id, info })),
+            },
+            { strictOwner: true },
+          )
+          const after = yield* sessions.get(child.id)
+          expect(after).toMatchObject({ title: "Renamed", parentID: chat.id })
+          expect(after.internal).toBeUndefined()
+          expect(yield* modeOf(child.id)).toBe("manual")
+        }),
+      { git: true },
+      60_000,
+    )
+
+  it.instance(
+    "an update from before the mode was set tells every window the mode that stands",
+    () =>
+      Effect.gen(function* () {
+        yield* project()
+        const sessions = yield* Session.Service
+        const events = yield* EventV2Bridge.Service
+        const before = yield* conversation(undefined)
+        const mark = (yield* set(before.id, "manual")).metadata
+        const heard: unknown[] = []
+        const stop = yield* events.listen((event) =>
+          Effect.sync(() => {
+            if (event.type === SessionV1.Event.Updated.type)
+              heard.push((event.data as { info: Session.Info }).info.metadata)
+          }),
+        )
+        yield* Effect.addFinalizer(() => stop)
+        yield* events.publish(SessionV1.Event.Updated, { sessionID: before.id, info: { ...before, title: "Renamed" } })
+        expect(heard).toEqual([mark])
+        expect((yield* sessions.get(before.id)).metadata).toEqual(mark)
+      }),
+    { git: true },
+    60_000,
+  )
+
   it.instance(
     "no update brings one in, one of Vector's own runs has none, and one nobody can read is Manual",
     () =>
