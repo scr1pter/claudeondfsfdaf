@@ -13,6 +13,7 @@ import {
   readAgain,
   reviewNote,
   reviewRecord,
+  SECOND_PRESS_MS,
   setReviewNote,
   watchReview,
 } from "./actions"
@@ -298,6 +299,29 @@ describe("Merge all, Open PR and Discard", () => {
     const fake = fakeBridge(agent, { changedFiles: [...agent.changedFiles, "late.bin"] })
     expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
     expect(fake.calls).toEqual(["refresh"])
+  })
+
+  test("while the branch checked out cannot be read, only a question on screen is answered", async () => {
+    const agent = record({ sourceBranch: "feature" })
+    const fake = fakeBridge(agent)
+    // The desktop's own sentence (requireBranch in its parallel-workspaces.ts).
+    fake.state.fails =
+      "This work was to go into feature, but your repository is on main now. Nothing was merged. Switch back to feature, or merge again to put it into main."
+    const held: (string | undefined)[] = []
+    const workspaces: typeof fake.bridge.workspaces = {
+      ...fake.bridge.workspaces,
+      merge: (id, _open, expected) => {
+        held.push(expected?.branch)
+        return fake.bridge.workspaces.merge(id)
+      },
+    }
+    const press = () => mergeAll({ ...fake.bridge, workspaces }, agent.id, agent, { unread: true })
+    // The desktop may have asked before, in a window that is closed by now.
+    await press()
+    expect(held).toEqual(["feature"])
+    await Bun.sleep(SECOND_PRESS_MS + 50)
+    await press()
+    expect(held).toEqual(["feature", undefined])
   })
 
   test("a second press while the first is under way does nothing", async () => {
