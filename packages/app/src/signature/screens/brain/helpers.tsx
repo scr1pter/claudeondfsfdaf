@@ -140,7 +140,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     if (saved.state !== "saved") return brain.fail(t("vxs.brain.helpers.unsaved"))
     // The engine's own answer counts at once, so nothing goes on with the choice before it.
     brain.settle(saved.settings)
-    brain.say(t("vxs.brain.helpers.saved"))
+    brain.say(t("vxs.brain.helpers.saved"), true)
     brain.refresh()
   }
 

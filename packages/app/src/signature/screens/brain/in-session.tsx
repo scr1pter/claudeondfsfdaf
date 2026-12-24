@@ -268,13 +268,12 @@ function Learned(props: {
     >
       {(skill) => (
         <>
-          <p data-slot="text">
+          <p data-slot="text" title={typographic(skill().description)}>
             {language.t(
               awaits(props.entry) ? "vxs.brainSession.learned.skill.draft" : "vxs.brainSession.learned.skill.active",
             )}{" "}
             <code>{skill().name}</code>
           </p>
-          <p>{typographic(skill().description)}</p>
           <p>{language.t("vxs.brainSession.learned.skill.about")}</p>
           <Show when={said()}>{(text) => <Said text={text()} />}</Show>
           <div data-slot="actions">
@@ -367,7 +366,7 @@ export function SignatureDocuments(props: {
   attachments: ImageAttachmentPart[]
   onMode: (id: string, mode: ImageAttachmentPart["remember"]) => void
   onRemove: (id: string) => void
-  paste?: { name: string; lines: number; busy: boolean }
+  paste?: { name: string; lines: number; busy: boolean; kept?: boolean }
   onPasteKeep: () => void
   onPasteDismiss: () => void
 }) {
@@ -403,23 +402,35 @@ export function SignatureDocuments(props: {
                   { count: paste().lines },
                 )}
               </span>
-              <button
-                type="button"
-                data-slot="remember"
-                data-action="prompt-remember-paste"
-                title={typographic(PASTE_HINT)}
-                disabled={paste().busy}
-                // Let go at once: saving takes a while, and the offer leaves only then, with the button in it.
-                onClick={(event) =>
-                  handFocus(() => {
-                    event.currentTarget.blur()
-                    props.onPasteKeep()
-                  }, EDITOR)
+              <Show
+                when={!paste().kept}
+                fallback={
+                  <span data-slot="remember" data-on="" role="status">
+                    <svg {...STROKE} width="10" height="10" stroke-width="2.5">
+                      <path d="M5.5 12.5l4 4 9-9" />
+                    </svg>
+                    <span>{chipLabel("keep")}</span>
+                  </span>
                 }
               >
-                <Plus />
-                <span>{PASTE_CHIP}</span>
-              </button>
+                <button
+                  type="button"
+                  data-slot="remember"
+                  data-action="prompt-remember-paste"
+                  title={typographic(PASTE_HINT)}
+                  disabled={paste().busy}
+                  // Let go at once: saving takes a while, and the offer leaves only then, with the button in it.
+                  onClick={(event) =>
+                    handFocus(() => {
+                      event.currentTarget.blur()
+                      props.onPasteKeep()
+                    }, EDITOR)
+                  }
+                >
+                  <Plus />
+                  <span>{PASTE_CHIP}</span>
+                </button>
+              </Show>
               <Cross
                 label={language.t("vxs.brainSession.paste.dismiss")}
                 title={language.t("vxs.brainSession.paste.dismiss")}

@@ -2147,7 +2147,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   // Long pasted prose the composer offers to keep as a document, until the user keeps it, dismisses it or sends.
-  const [pasted, setPasted] = createSignal<{ text: string; name: string; busy: boolean }>()
+  const [pasted, setPasted] = createSignal<{ text: string; name: string; busy: boolean; kept?: boolean }>()
   const { addAttachment, addAttachments, removeAttachment, updateAttachment, handlePaste } = createPromptAttachments({
     prompt,
     editor: () => editorRef,
@@ -2221,12 +2221,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const keepPasted = async () => {
     const current = pasted()
-    if (!current || current.busy) return
+    if (!current || current.busy || current.kept) return
     setPasted({ ...current, busy: true })
     const sessionID = props.controls.session.id
     const result = await sdk()
       .client.memory.documents.text({ name: current.name, text: current.text, ...(sessionID ? { sessionID } : {}) })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
+    // The new design's chip stays, with a tick. Once it was put away or sent, the notice says it instead.
+    if (signature() && result.data && pasted()?.busy) {
+      setPasted({ ...current, busy: false, kept: true })
+      return
+    }
     // A newer paste has an offer of its own by now.
     setPasted((now) => (now?.busy ? undefined : now))
     if (result.data) {

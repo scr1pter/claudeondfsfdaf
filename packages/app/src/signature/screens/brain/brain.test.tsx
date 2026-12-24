@@ -38,7 +38,7 @@ const engine = (directory: string) => {
       update: call("update"),
       research: { get: call("research.get"), export: call("research.export") },
     },
-    file: { write: call("file.write") },
+    file: { read: call("file.read"), write: call("file.write") },
   }
 }
 const engines = new Map<string, ReturnType<typeof engine>>()
@@ -209,6 +209,10 @@ test("a report is saved into the repository it was saved from", async () => {
   await settle()
   setDirectory("/repositories/two")
   last("research.export").answer("# Caches")
+  await settle()
+  // The place is looked at first, in the same repository: nothing there reads as empty.
+  expect(last("file.read").directory).toBe("/repositories/one")
+  last("file.read").answer({ type: "text", content: "" })
   await settle()
   expect(last("file.write")).toMatchObject({
     directory: "/repositories/one",

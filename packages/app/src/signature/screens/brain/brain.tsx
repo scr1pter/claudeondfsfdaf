@@ -15,8 +15,11 @@ export type { ReadState } from "./read"
 export type Act = <T>(
   run: (client: VectorClient) => Promise<{ error?: unknown; data?: T }>,
   done: string | ((data: T | undefined) => string),
+  /** The page does not show what came of it, so the line says it for everyone to see. */
+  aloud?: boolean,
 ) => Promise<boolean>
-export type BrainStatus = { tone: "ok" | "error"; text: string }
+/** `quiet`: the page shows it already, so only a screen reader is told. */
+export type BrainStatus = { tone: "ok" | "error"; text: string; quiet?: boolean }
 
 declare global {
   interface Window {
@@ -45,7 +48,9 @@ export function createBrain() {
     const dir = directory()
     return global.ensureServerCtx(conn).sdk.createClient(dir ? { directory: dir } : {})
   })
-  const say = (text: string) => setStatus({ tone: "ok", text })
+  // An open document has its own place for what a change did, right above what was changed.
+  const [placed, setPlaced] = createSignal(false)
+  const say = (text: string, quiet = false) => setStatus({ tone: "ok", text, quiet })
   const fail = (text: string) => setStatus({ tone: "error", text })
   const refresh = () => {
     setVersion((value) => value + 1)
@@ -100,7 +105,7 @@ export function createBrain() {
 
   // Every change goes through the engine, which checks the user's edits as it checks the agent's. What it answers after
   // the person moved on to another server or repository is not said there.
-  const act: Act = async (run, done) => {
+  const act: Act = async (run, done, aloud) => {
     const current = client()
     if (!current) return false
     const here = place()
@@ -110,7 +115,7 @@ export function createBrain() {
       fail(errorMessage(result.error))
       return false
     }
-    say(typeof done === "string" ? done : done(result.data))
+    say(typeof done === "string" ? done : done(result.data), !aloud)
     refresh()
     return true
   }
@@ -127,6 +132,8 @@ export function createBrain() {
     version,
     refresh,
     status,
+    placed,
+    setPlaced,
     say,
     fail,
     clear: () => setStatus(undefined),
