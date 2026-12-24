@@ -218,6 +218,25 @@ test("Attach by the keyboard leaves the focus on the pick's number, which opens 
   await expect(note(page).getByRole("textbox")).toHaveValue("Once")
 })
 
+test("Element and Area change over by mouse and by key", async ({ page }) => {
+  await open(page)
+  await button(page, "Pick an element").click()
+  const surface = browser(page).getByRole("button", { name: /^Pick an area:/ })
+  await button(page, "Area").click()
+  await expect(surface).toBeFocused()
+  await button(page, "Element").press("Enter")
+  await expect(button(page, "Element")).toHaveAttribute("aria-pressed", "true")
+  await expect(surface).toHaveCount(0)
+  await expect(page.locator("#fake-native-view[data-picking]")).toBeVisible()
+  await button(page, "Area").click()
+  await button(page, "Element").click()
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await page.locator("#fake-native-view .plan-card.pro").click()
+  await expect(note(page)).toBeVisible()
+  await button(page, "Done").press("Enter")
+  await expect(button(page, "Pick an element")).toBeFocused()
+})
+
 test("a typed note outlives Done and another device", async ({ page }) => {
   const { prompts } = await open(page)
   await pickPro(page)
@@ -363,14 +382,27 @@ test("another device while picking starts over on the new page", async ({ page }
 })
 
 test("Vector's turn on the page has no picking, and its bar takes the page over", async ({ page }) => {
-  await open(page, { browser: "driving" })
+  const { prompts } = await open(page, { browser: "driving" })
   await expect(button(page, "Pick an element")).toBeDisabled()
   const bar = browser(page).locator('[data-vxs-part="inspect-status"]')
   await expect(bar.getByRole("status")).toHaveText("Vector is using this tab · Resizing to 375 × 812")
   await bar.getByRole("button", { name: "Take over" }).click()
   await expect(browser(page)).toHaveAttribute("data-phase", "control")
   await expect(button(page, "Pick an element")).toBeEnabled()
-  await expect(bar.getByRole("button", { name: "Give back" })).toBeVisible()
+  await bar.getByRole("button", { name: "Give back" }).press("Enter")
+  await expect.poll(() => prompts()).toMatchObject([[{ type: "text", text: "Continue from the page as it is now." }]])
+})
+
+test("Inspect's bar shows Vector's tab again and stops the run", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  const aborts: string[] = []
+  page.on("request", (request) => void (/\/abort$/.test(new URL(request.url()).pathname) && aborts.push(request.url())))
+  const bar = browser(page).locator('[data-vxs-part="inspect-status"]')
+  await button(page, "New tab").click()
+  await bar.getByRole("button", { name: "Show" }).press("Enter")
+  await expect(bar.getByRole("button", { name: "Take over" })).toBeVisible()
+  await bar.getByRole("button", { name: "Stop the run" }).press("Enter")
+  await expect.poll(() => aborts.length).toBe(1)
 })
 
 test("the drawer lists what the desktop read, clears it, and sends a row to the chat", async ({ page }) => {
