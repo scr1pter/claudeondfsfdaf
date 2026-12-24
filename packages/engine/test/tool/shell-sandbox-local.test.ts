@@ -156,12 +156,10 @@ describe("a repository a command makes where Vector works", () => {
         const next = yield* tool.execute({ command: "git log --format=%s" }, context())
         expect(next.output).toStartWith("planted\n")
         expect(next.output).not.toContain("Vector does not use")
-        yield* vcs.status()
-        yield* vcs.diff("git")
-        const refused = yield* vcs.commit({ message: "all" }).pipe(Effect.flip)
-        expect(refused.message).toStartWith(
-          `Vector did not run git here. The repository in ${folder} was made after a command first ran there`,
-        )
+        for (const asked of [vcs.status(), vcs.diff("git"), vcs.diffRaw(), vcs.commit({ message: "all" })])
+          expect((yield* Effect.flip(asked)).message).toStartWith(
+            `Vector did not run git here. The repository in ${folder} was made after a command first ran there`,
+          )
         expect(existsSync(marker)).toBe(false)
         rmSync(path.join(folder, ".git"), { recursive: true })
         expect(yield* vcs.commit({ message: "all" })).toMatchObject({ committed: true })
