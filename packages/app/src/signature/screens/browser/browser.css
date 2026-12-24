@@ -693,7 +693,7 @@ html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers])
 
 html[data-shell="signature"]
   :is([data-vxs-browser], [data-vxs-browser-servers])
-  [data-slot="play"]:not(:disabled):hover {
+  [data-slot="play"]:not([aria-disabled="true"]):hover {
   background: #474747;
 }
 
