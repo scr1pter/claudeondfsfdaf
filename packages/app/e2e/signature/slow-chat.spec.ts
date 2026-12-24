@@ -403,6 +403,28 @@ test.describe("a message sent before the chat arrived", () => {
     await expect(box(page)).toHaveText("Sent early or late")
   })
 
+  test("is not sent once the agent was stopped meanwhile, and says so", async ({ page }) => {
+    const { read, sent, tell } = await open(page, target.id, asking(target.id))
+    const stopped = page.waitForRequest((request) => new URL(request.url()).pathname === `/session/${target.id}/abort`)
+    tell("session.status", { sessionID: target.id, status: { type: "busy" } })
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Sent early")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Escape")
+    await stopped
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("Sent early")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(1)
+  })
+
   for (const change of [
     {
       what: "words that become a command",

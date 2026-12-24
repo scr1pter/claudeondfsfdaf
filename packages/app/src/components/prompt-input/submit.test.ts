@@ -3215,6 +3215,187 @@ describe("the first send of a draft", () => {
     expect(used).toEqual([])
     expect(selected).toBe("/repo/worktree-a")
   })
+
+  describe("a stop while a message waits to go out", () => {
+    const kept = {
+      title: "prompt.zdr.unknown.title",
+      description: "prompt.zdr.dropped.description",
+      variant: "error" as const,
+    }
+    const gone = () => sentPrompts.length + sentCommands.length + sentShell.length
+    const later = () => new Promise((resolve) => setTimeout(resolve, 5))
+    // A session of its own: a message another test leaves waiting would be stopped as well.
+    const here = { info: () => ({ id: "session-stopped" }), working: () => true }
+
+    beforeEach(() => {
+      params = { id: "session-stopped" }
+      commands = [{ name: "review" }]
+    })
+
+    for (const text of ["also check the tests", "/review", "ls"])
+      test(`"${text}" stays while the engine is told the mode, and the next Enter sends it once`, async () => {
+        const [first, second] = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()]
+        modeTaken = first.promise
+        const box = written(text)
+        const submit = composer({ ...here, prompt: box, mode: () => (text === "ls" ? "shell" : "normal") })
+        const sending = submit.handleSubmit(enter)
+        await until(() => settled.length === 1)
+        await submit.abort()
+        expect(stops.map((item) => item.route)).toEqual(["session.abort"])
+        // Said at once, and Send is free at once: the engine can take seconds more to answer.
+        expect(toasts).toEqual([kept])
+        expect(submit.sending()).toBe(false)
+        modeTaken = second.promise
+        const again = submit.handleSubmit(enter)
+        await until(() => settled.length === 2)
+        first.resolve(true)
+        await sending
+        await later()
+        expect(gone()).toBe(0)
+        expect(box.text()).toBe(text)
+        expect(submit.sending()).toBe(true)
+        second.resolve(true)
+        await again
+        await until(() => gone() === 1)
+        expect(box.text()).toBe("")
+        expect(toasts).toEqual([kept])
+      })
+
+    test("it stays during the last question about zero data retention", async () => {
+      const last = Promise.withResolvers<boolean>()
+      const asked: boolean[] = []
+      const box = written("also check the tests")
+      const submit = composer({
+        ...here,
+        prompt: box,
+        zdrGate: {
+          open: () => true,
+          wait: () => Promise.resolve(true),
+          done: () => undefined,
+          now: () => {
+            asked.push(true)
+            return last.promise
+          },
+        },
+      })
+      const sending = submit.handleSubmit(enter)
+      await until(() => asked.length === 1)
+      await submit.abort()
+      last.resolve(true)
+      await sending
+      await later()
+      expect(gone()).toBe(0)
+      expect(box.text()).toBe("also check the tests")
+      expect(toasts).toEqual([kept])
+    })
+
+    test("it stays while the models are read", async () => {
+      providerReady = false
+      const read = Promise.withResolvers<void>()
+      providersSettled = () => read.promise
+      const box = written("also check the tests")
+      const submit = composer({ ...here, prompt: box })
+      const sending = submit.handleSubmit(enter)
+      await later()
+      expect(submit.sending()).toBe(true)
+      await submit.abort()
+      expect(submit.sending()).toBe(false)
+      expect(toasts).toEqual([kept])
+      providerReady = true
+      read.resolve()
+      await sending
+      await later()
+      expect(gone()).toBe(0)
+      expect(box.text()).toBe("also check the tests")
+    })
+
+    test("a plan's own message does not go either, and its pane hears so", async () => {
+      const { planComposer } = await import("./plan-send")
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      const submit = composer({ ...here, prompt: written(""), signature: () => true })
+      const approved = planComposer("session-stopped")!.send({
+        sessionID: "session-stopped",
+        text: "a plan's button",
+        op: { op: "continue", step: "s3" },
+        context: [],
+      })
+      await until(() => settled.length === 1)
+      await submit.abort()
+      gate.resolve(true)
+      expect(await approved).toBe(false)
+      await later()
+      expect(gone()).toBe(0)
+      expect(toasts.map((item) => item.title)).toEqual([kept.title])
+    })
+
+    test("one pressed elsewhere counts too, also once the message's box has made room for a question", async () => {
+      const { stopWaits } = await import("@/utils/stop-signal")
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      const box = written("also check the tests")
+      const page = createRoot((close) => ({ submit: composer({ ...here, prompt: box }), close }))
+      const sending = page.submit.handleSubmit(enter)
+      await until(() => settled.length === 1)
+      page.close()
+      stopWaits("session-other")
+      expect(toasts).toEqual([])
+      stopWaits("session-stopped")
+      expect(toasts).toEqual([kept])
+      gate.resolve(true)
+      await sending
+      await later()
+      expect(gone()).toBe(0)
+      expect(box.text()).toBe("also check the tests")
+    })
+
+    test("what was pasted into it is still marked when it is sent again", async () => {
+      const { rememberPaste } = await import("./submit")
+      const email = "Hi team, please always send the signed invoice to accounts before Friday."
+      const [first, second] = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()]
+      modeTaken = first.promise
+      const box = written(email)
+      rememberPaste(box, email)
+      const submit = composer({ ...here, prompt: box })
+      const sending = submit.handleSubmit(enter)
+      await until(() => settled.length === 1)
+      await submit.abort()
+      modeTaken = second.promise
+      const again = submit.handleSubmit(enter)
+      await until(() => settled.length === 2)
+      first.resolve(true)
+      second.resolve(true)
+      await Promise.all([sending, again])
+      await until(() => sentPrompts.length === 1)
+      expect(JSON.stringify(sentPrompts[0]?.input.parts?.[0])).toContain("vector.pasted")
+    })
+
+    test("a message whose words left the box already comes back into it", async () => {
+      const map = Promise.withResolvers<undefined>()
+      const asked: string[] = []
+      window.api = {
+        prepareAgentTask: (_directory: string, text: string) => {
+          asked.push(text)
+          return map.promise
+        },
+      } as never
+      try {
+        const box = written("rewrite the parser so that it keeps the comments", [comment])
+        const submit = composer({ ...here, prompt: box, commentCount: () => box.context.items().length })
+        await submit.handleSubmit(enter)
+        await until(() => asked.length === 1)
+        expect(box.text()).toBe("")
+        await submit.abort()
+        map.resolve(undefined)
+        await until(() => box.text() === "rewrite the parser so that it keeps the comments")
+        expect(gone()).toBe(0)
+        expect(box.context.items().map((item) => item.commentID)).toEqual(["c1"])
+        expect(toasts).toEqual([kept])
+      } finally {
+        delete window.api
+      }
+    })
+  })
 })
 
 describe("may-train free model consent", () => {

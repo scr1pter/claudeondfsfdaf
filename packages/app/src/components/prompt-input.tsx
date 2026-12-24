@@ -163,6 +163,7 @@ import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
 import { modelVariantDescription, modelVariantLabel, visibleModelVariants } from "@/context/model-variant"
 import { pickerModelName } from "@/utils/provider-brand"
+import { stopSignal } from "@/utils/stop-signal"
 import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { detectParallelIntent } from "@/features/delegation/delegation"
 import { holdsHandoff } from "@/utils/composer-handoff"
@@ -1779,8 +1780,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setDraft(draft)
     restoreFocus()
     const own = prompt.current()
-    // Edited since: that is not the message that was sent.
-    void afterHands(send && (() => prompt.current() === own && send()))
+    const stop = props.controls.session.id ? stopSignal(props.controls.session.id) : undefined
+    // Edited since: that is not the message that was sent. Or its session was stopped.
+    void afterHands(send && (() => prompt.current() === own && !stop?.aborted && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
@@ -2599,6 +2601,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     event.preventDefault()
     if (!send.blank()) needs.open(keepSettings(chips))
   }
+
+  createEffect(() => {
+    const sessionID = early()?.sessionID
+    if (!sessionID) return
+    const stop = stopSignal(sessionID)
+    const stopped = () => {
+      setEarly(undefined)
+      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
+    }
+    stop.addEventListener("abort", stopped)
+    onCleanup(() => stop.removeEventListener("abort", stopped))
+  })
 
   createEffect(() => {
     const own = early()

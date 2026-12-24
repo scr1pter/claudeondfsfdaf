@@ -33,6 +33,7 @@ import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/sessio
 import { Identifier } from "@/utils/id"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
+import { stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import {
   adopt,
@@ -86,8 +87,8 @@ export type DrainEnv = {
   known(item: FollowupItem): boolean
   /** Waits for that when the user sends the item; false, and the user told, when the engine could not say it. */
   check(item: FollowupItem): Promise<boolean>
-  /** sendFollowupDraft with this message ID. */
-  send(item: FollowupItem, messageID: string): Promise<boolean>
+  /** sendFollowupDraft with this message ID; false, too, once `stop` says that the conversation was stopped. */
+  send(item: FollowupItem, messageID: string, stop: AbortSignal): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
   delivered(item: FollowupItem, messageID: string): Promise<boolean>
   notFound(error: unknown, sessionID: string): boolean
@@ -165,7 +166,7 @@ export function createFollowupDrain(input: {
     return "failed"
   }
 
-  const deliver = async (head: FollowupItem): Promise<DrainResult> => {
+  const deliver = async (head: FollowupItem, stop: AbortSignal): Promise<DrainResult> => {
     const session = head.sessionID
     let messageID: string
     if (head.claim) {
@@ -192,7 +193,7 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID)
+      const sent = await env.send(head, messageID, stop)
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"
@@ -207,6 +208,7 @@ export function createFollowupDrain(input: {
   }
 
   const step = async (session: string, manual: string | undefined): Promise<DrainResult> => {
+    const stop = stopSignal(session)
     const queue = await store.read(server, session)
     const head = manual === undefined ? queue?.items[0] : queue?.items.find((item) => item.id === manual)
     if (!queue || !head) return "empty"
@@ -227,11 +229,12 @@ export function createFollowupDrain(input: {
     if (manual !== undefined) {
       if (gate.child) return "held"
       // Send now and Retry are the user resuming the queue: the pause, the failure and the last run's ending go.
-      await update(session, (current) => retry(current, gate.lastRun.id) ?? KEEP)
-      return deliver(head)
+      // Unless it was stopped meanwhile: that pause stays.
+      await update(session, (current) => (stop.aborted ? KEEP : (retry(current, gate.lastRun.id) ?? KEEP)))
+      return stop.aborted ? "held" : deliver(head, stop)
     }
     const next = nextToSend(queue, gate)
-    if ("send" in next) return env.known(next.send) ? deliver(next.send) : "waiting"
+    if ("send" in next) return env.known(next.send) ? deliver(next.send, stop) : "waiting"
     if (next.hold === "ended") {
       const reason = next.reason
       await update(session, (current) => pause(current, reason, env.now()) ?? KEEP)
@@ -304,6 +307,7 @@ export function sendQueued(input: {
   serverSync: ServerSync
   item: FollowupItem
   messageID: string
+  stop?: AbortSignal
 }) {
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
@@ -315,6 +319,7 @@ export function sendQueued(input: {
     draft: input.item,
     messageID: input.messageID,
     optimisticBusy: !steering,
+    stop: input.stop,
   })
 }
 
@@ -574,7 +579,7 @@ function ServerDrain() {
       })
       return false
     },
-    async send(item, messageID) {
+    async send(item, messageID, stop) {
       // The claim took time, and an engine that reloaded its settings meanwhile is being asked again.
       if (!env.known(item)) return false
       const sync = directoryOf(item.sessionDirectory)
@@ -589,6 +594,7 @@ function ServerDrain() {
         serverSync: serverSync(),
         item,
         messageID,
+        stop,
       })
     },
     async delivered(item, messageID) {
