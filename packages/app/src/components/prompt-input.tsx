@@ -150,7 +150,7 @@ import {
   type SlashRow,
 } from "@/signature/commands/slash-model"
 import { registerComposerActions } from "@/signature/commands/composer-actions"
-import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
+import { OFF_STATE, lacksSize, modelsKeptOff, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
@@ -3005,7 +3005,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 ? currentModelName()
                 : language.t("vxs.composer.model.choose"),
               missing: !props.controls.model.selection.current(),
-              onConnect: needsModel() ? props.connect : undefined,
+              onConnect: needsModel() && !modelsKeptOff(sync().data.provider.unavailable) ? props.connect : undefined,
               title: modelChipTitle(),
               note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),

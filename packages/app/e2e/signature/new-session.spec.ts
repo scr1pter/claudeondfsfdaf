@@ -821,6 +821,30 @@ test("the first run shows the card, and every button in it leads somewhere", asy
   await expect(editor(page)).toBeVisible()
 })
 
+for (const [name, reason] of [
+  ["Vector Local", "off-in-local"],
+  ["zero data retention", "not-zdr"],
+]) {
+  test(`with every connected model kept off by ${name}, the model chip and Send open the picker`, async ({ page }) => {
+    const unavailable = [{ id: "anthropic", reason, message: "anthropic: off" }]
+    const answer = {
+      json: { all: [], connected: [], default: {}, unavailable },
+      headers: { "access-control-allow-origin": "*" },
+    }
+    await open(page, {}, { before: () => page.route(/\/provider(?:\?|$)/, (route) => route.fulfill(answer)) })
+    const models = page.getByRole("dialog", { name: "Choose model", exact: true })
+    await chip(page, "model").click()
+    await expect(models).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(models).toHaveCount(0)
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(models).toBeVisible()
+    await expect(editor(page)).toHaveText("Explain the release script")
+  })
+}
+
 test("a sign-in that fails in the browser says why; an account without models leads to a key", async ({ page }) => {
   await page.addInitScript(() => {
     const listeners = new Set<(status: unknown) => void>()

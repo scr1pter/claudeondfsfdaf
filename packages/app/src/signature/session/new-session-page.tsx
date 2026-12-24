@@ -30,7 +30,7 @@ import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHomes, useHo
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
-import { lacksSize, modelReady } from "@/features/local/local-model"
+import { lacksSize, modelReady, modelsKeptOff } from "@/features/local/local-model"
 import { useLocalStatus } from "@/features/local/use-local"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
@@ -92,8 +92,13 @@ export function SignatureNewSessionPage(props: {
   const offline = createOffline(() => serverSDK().server)
   const project = () => props.projects.selected()
   const home = useHomes()
-  // The providers have been read and none has a model a session can run on.
-  const noModels = createMemo(() => sync().data.provider_loaded && local.model.list().length === 0)
+  // The providers have been read and none is connected that has a model a session can run on.
+  const noModels = createMemo(
+    () =>
+      sync().data.provider_loaded &&
+      local.model.list().length === 0 &&
+      !modelsKeptOff(sync().data.provider.unavailable),
+  )
   const selection = withFirstEffort(local.model, noModels)
   const controls = () => ({ ...props.controls, model: { ...props.controls.model, selection } })
 
