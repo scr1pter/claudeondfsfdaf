@@ -1263,6 +1263,9 @@ async function toOwnWindow(page: Page, answers: boolean) {
         (window as unknown as { __heard: { type: string; key?: string; act?: { do: string; url: string } }[] }).__heard,
     )
   await expect.poll(async () => (await heard()).map((item) => item.type)).toContain("snapshot")
+  // The panel went, so the header's usage is under the pointer now, and its hint would lie over the chat.
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-vxs-part="usage-tip"]')).toHaveCount(0)
   return async () => (await heard()).filter((item) => item.act?.do === "link")
 }
 
