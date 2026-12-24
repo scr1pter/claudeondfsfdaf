@@ -308,7 +308,7 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ })
   const surfaces = [
     { says: "Report a bug", open: () => menu("Help", "Send feedback"), close: "Cancel" },
-    { says: "Vector Help", open: () => menu("Help", "Diagnostics"), close: "Close help" },
+    { says: "Help", open: () => menu("Help", "Diagnostics"), close: "Close help" },
     {
       says: "New isolated agent",
       // The composer's own way to the launcher. Nothing in the page is pressed or focused for it.
@@ -318,8 +318,6 @@ test("the view hides under every dialog, drawer and full screen of the app's own
           window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail }))
         }),
       close: "Close agent launcher",
-      // A dialog of the new design, in the middle of the window: the screen's middle lies under its shade.
-      dialog: true,
     },
     { says: "Vectorscope", open: () => verb.click(), close: "Close Vectorscope" },
   ]
@@ -327,14 +325,19 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
   for (const surface of surfaces) {
     await surface.open()
-    if (surface.dialog) await expect(page.getByRole("dialog", { name: surface.says })).toBeVisible()
-    // What a press in the middle of the screen would reach is the surface's.
-    if (!surface.dialog)
-      await expect
-        .poll(() =>
-          page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
-        )
-        .toContain(surface.says)
+    const shown = page
+      .getByRole("dialog", { name: surface.says })
+      .or(page.getByRole("complementary", { name: surface.says }))
+    await expect(shown).toBeVisible()
+    // What a press in the middle of the screen would reach is the surface's, or the shade's behind a dialog.
+    await expect
+      .poll(() =>
+        shown.evaluate((element, { x, y }) => {
+          const top = document.elementFromPoint(x, y)
+          return element.contains(top) || !!top?.closest('[data-vxs="scrim"]')
+        }, middle),
+      )
+      .toBe(true)
     await expect(view(page), surface.says).toHaveCount(0)
     await page.getByRole("button", { name: surface.close, exact: true }).click()
     await expect(view(page), `${surface.says}, closed`).toHaveCount(1)

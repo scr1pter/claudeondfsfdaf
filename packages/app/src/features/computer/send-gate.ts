@@ -97,45 +97,54 @@ export function marked(prompt: readonly { type: string }[]) {
 /**
  * Whether Hands is set up and on. Without `permissions` it reads only preferences, status and state, which never start
  * a helper probe, so the @ popover can read it as often as it opens. With it, it reads the permission view once more,
- * which on the desktop starts a fresh helper probe: only a send uses that.
+ * which on the desktop starts a fresh helper probe: only a send uses that. "consented" is for a pick: it reads the view
+ * only for someone set up, because only the view reports a taken Stop shortcut, and someone new needs the setup anyway.
  */
 export async function readiness(
   computer: Computer.ComputerPlatform | undefined,
-  options: { permissions?: boolean } = {},
+  options: { permissions?: boolean | "consented" } = {},
 ): Promise<Readiness> {
   if (!computer) return { ready: false, blocked: "computer.availability.desktop" }
   if (!computer.supported) return { ready: false, blocked: "computer.status.linux" }
   // A read that never answers, such as a hung helper probe, fails closed rather than holding a send or the queue.
   const limit = AbortSignal.timeout(LIMIT)
+  const probes = (settings: Computer.ResolvedComputerSettings) =>
+    options.permissions === "consented" ? setUp(settings) : options.permissions === true
+  const prefs = computer.prefs()
   const read = await Promise.race([
     Promise.all([
-      computer.prefs(),
+      prefs,
       computer.status(),
       computer.state(),
-      options.permissions ? computer.permissions() : undefined,
+      prefs.then((settings) => (probes(settings) ? computer.permissions() : undefined)),
     ]),
     new Promise<undefined>((resolve) => limit.addEventListener("abort", () => resolve(undefined), { once: true })),
   ]).catch(() => undefined)
   if (!read) return { ready: false, blocked: "computer.onboarding.checkFailed" }
   const [settings, status, state, permissions] = read
   const view = { settings, status, backend: state.backend, permissions }
-  const blocked = options.permissions
+  const probed = probes(settings)
+  const blocked = probed
     ? (ComputerOnboarding.setupBlocked(view, true) ?? ComputerOnboarding.probeBlocked(permissions))
     : ComputerOnboarding.blocked(view, true)
-  const enabled = settings.prefs.enabled === true
   if (blocked)
     return {
       ready: false,
       blocked,
-      ...(enabled && ComputerOnboarding.consented(settings.prefs.consentedAt) ? { only: ONLY.get(blocked) } : {}),
+      ...(setUp(settings) ? { only: ONLY.get(blocked) } : {}),
       policy: settings.policy,
     }
   return {
-    ready: options.permissions
-      ? enabled && ComputerOnboarding.canFinish(permissions, settings.prefs.consentedAt)
-      : enabled && ComputerOnboarding.consented(settings.prefs.consentedAt) && status.available === true,
+    ready:
+      setUp(settings) &&
+      (probed ? ComputerOnboarding.canFinish(permissions, settings.prefs.consentedAt) : status.available === true),
     policy: settings.policy,
   }
+}
+
+/** Agreed to and switched on, whatever may have been lost since. */
+function setUp(settings: Computer.ResolvedComputerSettings) {
+  return settings.prefs.enabled === true && ComputerOnboarding.consented(settings.prefs.consentedAt)
 }
 
 /**
@@ -170,21 +179,6 @@ export async function check(input: {
     )
   const key = await engine(input.client)
   if (key) return new Refusal(key, "engine")
-}
-
-/**
- * What to open for someone who picked Hands and is not ready: only the part to do again, or the whole setup. A read
- * without permissions cannot tell, so someone already set up is asked once more with them, as the setup itself would.
- * Someone new goes to the setup at once.
- */
-export async function setupTarget(
-  computer: Computer.ComputerPlatform | undefined,
-  known: Readiness,
-): Promise<SetupTarget> {
-  if (known.only) return known.only
-  const settings = await computer?.prefs().catch(() => undefined)
-  if (!settings?.prefs.enabled || !ComputerOnboarding.consented(settings.prefs.consentedAt)) return "setup"
-  return (await readiness(computer, { permissions: true })).only ?? "setup"
 }
 
 /**

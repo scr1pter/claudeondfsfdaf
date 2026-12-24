@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test"
 import { Wildcard } from "@/util/wildcard"
+import { match } from "@vectordevai/core/util/wildcard"
 
 test("match handles glob tokens", () => {
   expect(Wildcard.match("file1.txt", "file?.txt")).toBe(true)
@@ -25,6 +26,20 @@ test("match with trailing space+wildcard matches command with or without args", 
   expect(Wildcard.match("git status", "git *")).toBe(true)
   expect(Wildcard.match("git", "git *")).toBe(true)
   expect(Wildcard.match("git commit -m foo", "git *")).toBe(true)
+})
+
+test("a row of stars matches as one does, and is quick to say no", () => {
+  const started = performance.now()
+  const stars = "*".repeat(40)
+  for (const matches of [Wildcard.match, match]) {
+    expect(matches("https://a.example", `${stars}https://a.example`)).toBe(true)
+    expect(matches("https://some.other.example/with/a/longer/address", `${stars}https://a.example`)).toBe(false)
+    expect(matches("src/a/b.ts", "src/**")).toBe(true)
+    expect(matches("ls", "ls **")).toBe(false)
+    expect(matches("https://some.other.example/with/a/longer/address", `https://${"*?".repeat(30)}!`)).toBe(false)
+    expect(matches("https://some.other.example/with/a/longer/address", `https://${"*?".repeat(30)}s`)).toBe(true)
+  }
+  expect(performance.now() - started).toBeLessThan(500)
 })
 
 test("all picks the most specific pattern", () => {

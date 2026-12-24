@@ -145,7 +145,7 @@ export function PlanFooter(props: {
                 value={props.actions.mode()}
                 onChange={(value) => props.actions.setMode(value as SessionPlan.Mode)}
               >
-                <ModeRow value="manual" />
+                <ModeRow value="manual" rules={props.actions.manualAsks() !== "mode"} />
                 <ModeRow value="full" />
               </VxsMenuRadioGroup>
             </VxsMenuContent>
@@ -243,7 +243,8 @@ export function PlanFooter(props: {
   )
 }
 
-function ModeRow(props: { value: SessionPlan.Mode }) {
+/** `rules`: Manual asks only what the permission settings ask here. */
+function ModeRow(props: { value: SessionPlan.Mode; rules?: boolean }) {
   const ctx = useFrameContext()
   return (
     <VxsMenuRadioItem
@@ -257,7 +258,9 @@ function ModeRow(props: { value: SessionPlan.Mode }) {
       }
     >
       <span data-slot="name">{ctx.t(`vxs.plan.footer.${props.value}`)}</span>
-      <span data-slot="about">{ctx.t(`vxs.plan.footer.${props.value}About`)}</span>
+      <span data-slot="about">
+        {ctx.t(props.rules ? "vxs.plan.footer.manualRules" : `vxs.plan.footer.${props.value}About`)}
+      </span>
     </VxsMenuRadioItem>
   )
 }

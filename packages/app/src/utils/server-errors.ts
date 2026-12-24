@@ -56,7 +56,8 @@ export function formatWorkspaceFailure(message: string) {
   return `The repository folder is unavailable: ${path}. Reopen the repository from its existing folder.`
 }
 
-function unwrapNamedError(error: unknown): unknown {
+/** The error the engine answered with, which the client wraps in an Error of its own. */
+export function unwrapNamedError(error: unknown): unknown {
   if (error instanceof Error && error.cause && typeof error.cause === "object" && "body" in error.cause) {
     return (error.cause as Record<string, unknown>).body
   }

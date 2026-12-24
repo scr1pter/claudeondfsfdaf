@@ -329,6 +329,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector 已在你的浏览器中打开登录页面。批准后，浏览器会跳转到一个无法加载的页面，因为 Vector 的引擎运行在另一台计算机上。请从地址栏复制该页面的完整地址并粘贴到这里。",
   "mcp.signIn.field": "未能加载的页面地址",
+  "mcp.signIn.noBrowser": "Vector 无法打开浏览器。请在这台计算机上打开此链接以登录：{{url}}",
+  "mcp.signIn.open": "打开登录页面",
   "mcp.signIn.openAgain": "重新打开登录页面",
   "mcp.signIn.finish": "完成登录",
   "mcp.signIn.problem.invalid": "这不是网址。请粘贴浏览器地址栏中的完整地址。",
@@ -445,6 +447,9 @@ export const dict = {
     "权限请求将被自动批准。Vector Cloud 账户更改、敏感的浏览器操作、电脑操作和重复的工具调用仍会请求确认。",
   "toast.permissions.autoaccept.off.title": "已停止自动接受权限",
   "toast.permissions.autoaccept.off.description": "权限请求将需要批准",
+  "toast.permissions.mode.failed.title": "Vector 无法更改模式",
+  "toast.permissions.mode.refused.description":
+    "此对话已在另一个窗口或另一台电脑上设为 Manual。请在那里更改，或开始新的对话。",
   "toast.model.none.title": "未选择模型",
   "toast.model.none.description": "请先连接提供商以总结此会话",
   "toast.file.loadFailed.title": "加载文件失败",
@@ -802,7 +807,7 @@ export const dict = {
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新权限失败",
   "settings.permissions.page.description":
-    "此文件夹中 {{agent}} 智能体的每个工具规则，来自你的设置和 Vector 的默认值。要更改规则，请编辑设置文件中的 permission。",
+    "此文件夹中 {{agent}} 智能体的每个工具规则，来自你的设置和 Vector 的默认值。要更改规则，请编辑设置文件中的 permission。在 Manual 模式下，凡是你自己的设置文件未允许的编辑和命令，Vector 也会先询问。",
   "settings.permissions.approved.title": "始终允许",
   "settings.permissions.approved.description":
     "你在此文件夹中回答“始终允许”的项目。在你退出 Vector 之前它们一直被允许。移除某项后会再次询问。",

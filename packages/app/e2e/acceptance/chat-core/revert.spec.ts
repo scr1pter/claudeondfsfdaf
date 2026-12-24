@@ -8,6 +8,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   README,
   sendPrompt,
   test,
@@ -50,6 +51,7 @@ async function twoRequests(page: Page, model: { queue: (...replies: object[]) =>
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Create alpha.txt")
   await waitForReply(page, "Created alpha.txt.")
   await sendPrompt(page, "Rewrite the README line and create beta.txt")

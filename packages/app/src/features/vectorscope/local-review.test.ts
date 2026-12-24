@@ -201,6 +201,49 @@ describe("engine-owned local review controller", () => {
     f.controller.dispose()
   })
 
+  test("a review started here joins the existing runs, newest first, and its status there follows it", async () => {
+    const older = { ...summary({ ...info(), status: "completed", canStop: false }), runID: SessionID.make("ses_older") }
+    const f = fixture({ list: async () => ({ runs: [older] }) })
+    const listed = () => f.state().runs.map((run) => [run.runID, run.status])
+    await f.controller.check()
+    await f.controller.start("working-tree")
+    expect(listed()).toEqual([
+      [runID, "running"],
+      [older.runID, "completed"],
+    ])
+    await f.controller.refresh()
+    await f.controller.stop()
+    expect(listed()).toEqual([
+      [runID, "cancelled"],
+      [older.runID, "completed"],
+    ])
+    f.controller.dispose()
+  })
+
+  test("a run that Retry brought back is listed once when the engine's next page has it too", async () => {
+    const other = { ...request, requestID: "request_local_app_2" }
+    const newer = { ...summary(info(other, "completed")), runID: SessionID.make("ses_newer") }
+    const f = fixture({
+      start: async (value) => {
+        f.calls.start.push(value)
+        if (f.calls.start.length === 1) throw new Error("lost")
+        return info(value)
+      },
+    })
+    const listed = () => f.state().runs.map((run) => run.runID)
+    await f.controller.check()
+    await f.controller.start("working-tree")
+    expect(f.state().uncertain).toBe(true)
+    f.api.list = async (cursor) => (cursor ? { runs: [summary()] } : { runs: [newer], next: "ses_history_next" })
+    await f.controller.check()
+    await f.controller.retry()
+    expect(listed()).toEqual([runID, newer.runID])
+    await f.controller.check(true)
+    expect(f.state().error).toBe("")
+    expect(listed()).toEqual([newer.runID, runID])
+    f.controller.dispose()
+  })
+
   test("a late target proof after navigation cannot submit model work", async () => {
     const gate = Promise.withResolvers<ReviewRun.Target>(),
       f = fixture()

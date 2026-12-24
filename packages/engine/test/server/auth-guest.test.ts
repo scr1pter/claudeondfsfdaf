@@ -7,8 +7,9 @@ import path from "path"
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer, HttpServerRequest } from "effect/unstable/http"
-import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { ServerAuth } from "../../src/server/auth"
+import { PublicApi } from "../../src/server/routes/instance/httpapi/public"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
 import { allowsSession, allowsWorkspace, RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { EventPaths } from "../../src/server/routes/instance/httpapi/groups/event"
@@ -1306,6 +1307,23 @@ test("guests cannot plant or run the repository's git hooks", async () => {
     expect(await Bun.file(path.join(tmp.path, ".git", "config")).text()).not.toContain("touch")
     expect((await send(guest, "POST", "/file/write", { path: "notes.txt", content: "guest notes" })).status).toBe(200)
 
+    // Undoing a block follows the same rules, and names only a conversation the guest may open.
+    const block = { line: 1, before: "", after: "guest notes" }
+    const undone = (file: string, more?: { sessionID: string }) =>
+      send(guest, "POST", "/file/undo", { file, source: "git", block, ...more })
+    expect(await Promise.all([".git/config", ".GIT/config", "../x"].map(async (x) => (await undone(x)).status))).toEqual(
+      [400, 400, 400],
+    )
+    const restore = { id: crypto.randomUUID(), file: ".git/config" }
+    expect((await send(guest, "POST", "/file/undo/restore", restore)).status).toBe(400)
+    expect((await undone("notes.txt", { sessionID: "ses_of_the_owner" })).status).toBe(403)
+    const undo = await undone("notes.txt")
+    expect(undo.status).toBe(200)
+    expect(await Bun.file(path.join(tmp.path, "notes.txt")).exists()).toBe(false)
+    const { id } = (await undo.json()) as { id: string }
+    expect((await send(guest, "POST", "/file/undo/restore", { id, file: "notes.txt" })).status).toBe(200)
+    expect(await Bun.file(path.join(tmp.path, "notes.txt")).text()).toBe("guest notes")
+
     // A hook the repository already has, such as one a hook manager installed, runs on commit and branch switch.
     await fs.writeFile(path.join(tmp.path, ".git", "hooks", "pre-commit"), hook, { mode: 0o755 })
     await fs.writeFile(path.join(tmp.path, ".git", "hooks", "post-checkout"), hook, { mode: 0o755 })
@@ -1739,18 +1757,60 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
   const local = { endpoints: ["http://10.0.0.5:8000"], pins: { "http://10.0.0.5:8000": { kind: "vllm" } } }
   try {
     Flag.VECTOR_WORKSPACE_ID = "wrk_allowed"
-    const saved = await call("/global/config", { method: "PATCH", headers: owner, body: JSON.stringify({ local }) })
+    const permission = {
+      edit: "ask",
+      browser_external: { "*": "ask", "https://imported.test": "ask" },
+      "browser_*": { "https://*.imported.test": "deny" },
+      browser_sensitive: { "https://imported.test:click:*": "ask" },
+      "browser*": { "*imported.test*": "deny" },
+    }
+    const saved = await call("/global/config", {
+      method: "PATCH",
+      headers: owner,
+      body: JSON.stringify({ local, permission, agent: { build: { permission: permission } } }),
+    })
     expect(saved.status).toBe(200)
     const read = async (headers: Record<string, string>) => {
       const response = await call("/global/config", { headers })
       expect(response.status).toBe(200)
-      return (await response.json()) as { local?: unknown; $schema?: string }
+      return (await response.json()) as { local?: unknown; permission?: unknown; $schema?: string }
     }
     // The owner's Add server starts from this list; a guest, which cannot change it, never sees it.
     expect((await read(owner)).local).toEqual(local)
     const forGuest = await read(guest)
     expect(forGuest.local).toBeUndefined()
     expect(JSON.stringify(forGuest)).not.toContain("10.0.0.5")
+    // Nor the sites the owner decided on in Vector's browser: an imported sign-in is one of them.
+    expect((await read(owner)).permission).toEqual(permission)
+    expect(forGuest.permission).toEqual({ edit: "ask", "browser_*": {}, browser_sensitive: {}, "browser*": {} })
+    // The config says them once, and the lists of agents, each with all of them, do not say them again.
+    const text = async (route: string, headers: Record<string, string>) => {
+      const response = await call(route, { headers: { ...headers, "x-vector-workspace": "wrk_allowed" } })
+      expect([route, response.status]).toEqual([route, 200])
+      return response.text()
+    }
+    for (const [route, said] of Object.entries({
+      "/global/config": true,
+      "/config": true,
+      "/agent": false,
+      "/api/agent": false,
+    }))
+      expect([route, (await text(route, owner)).includes("imported.test")]).toEqual([route, said])
+    // No route a guest can read says their names. Not asked: streams, which never end, and routes for one named thing.
+    const routes = Object.entries(OpenApi.fromApi(PublicApi).paths).flatMap(([route, methods]) =>
+      methods.get && !route.includes("{") && !route.endsWith("/event") ? [route] : [],
+    )
+    expect(routes.length).toBeGreaterThan(50)
+    const answers = await Promise.all(
+      routes.map(async (route) => {
+        const response = await call(route, { headers: { ...guest, "x-vector-workspace": "wrk_allowed" } })
+        return { route, status: response.status, names: (await response.text()).includes("imported.test") }
+      }),
+    )
+    expect(answers.filter((answer) => answer.names)).toEqual([])
+    expect(answers.filter((answer) => answer.status === 200).map((answer) => answer.route)).toEqual(
+      expect.arrayContaining(["/global/config", "/config", "/agent", "/api/agent"]),
+    )
   } finally {
     Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
     const restore = () =>

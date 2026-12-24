@@ -147,6 +147,7 @@ export function useSessionActions(
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
 
+    from.sync.session.markDeleted(sessionID)
     const result = await sdk()
       .client.session.delete(
         { sessionID, acknowledgePublicShares: acknowledgePublicShares ? "true" : undefined },
@@ -166,10 +167,13 @@ export function useSessionActions(
         return false
       })
 
-    if (!result) return false
-    if (result !== true) return result
+    if (result !== true) {
+      from.sync.session.markDeleted(sessionID, false)
+      return result
+    }
 
     const removed = sessionTreeIDs(from.sync.data.session, sessionID)
+    for (const id of removed) from.sync.session.markDeleted(id)
     // On another server by now: the same id there is another session.
     if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(from, removed)
@@ -180,6 +184,7 @@ export function useSessionActions(
     const from = origin()
     const session = from.sync.session.get(sessionID)
     if (!session) return false
+    // Read first: the engine's event can take the session off the list before its answer comes.
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
     const at = Date.now()
     // What the events say of the archive until the answer is here. An agent's own update can be older than it is told.

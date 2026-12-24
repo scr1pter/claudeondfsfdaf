@@ -4,6 +4,7 @@ import {
   expect,
   newProject,
   openProject,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
@@ -106,6 +107,7 @@ test("a plugin without auth installs as a repository MCP server through npx, its
 
   await closeDialog(dialog)
   await model.tool("memory_echo", { text: word }, "The memory plugin answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Use the memory plugin with ${word}`)
   await waitForReply(page, "The memory plugin answered.")
   const [ask, after] = await model.chats()

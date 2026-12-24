@@ -61,6 +61,7 @@ import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { Hands } from "@vectordevai/schema/hands"
+import { findCovers } from "@vectordevai/session-ui/pierre/find-cover"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { supportsImageInput } from "@/utils/task-intelligence"
 import { ACCEPTED_FILE_TYPES, pickAttachmentFiles } from "./prompt-input/files"
@@ -907,14 +908,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           time: item.commentID ? (byID.get(`${item.path}\n${item.commentID}`)?.time ?? Date.now()) : Date.now(),
           origin: item.commentOrigin,
           preview: item.preview,
+          diff: item.diff,
         } satisfies PromptHistoryComment,
       ]
     })
   }
 
   const applyHistoryComments = (items: PromptHistoryComment[]) => {
+    const noted = items.filter((item) => !item.diff)
     comments.replace(
-      items.map((item) => ({
+      noted.map((item) => ({
         id: item.id,
         file: item.path,
         selection: { ...item.selection },
@@ -928,9 +931,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         path: item.path,
         selection: selectionFromLines(item.selection),
         comment: item.comment,
-        commentID: item.id,
+        commentID: item.diff ? undefined : item.id,
         commentOrigin: item.origin,
         preview: item.preview,
+        diff: item.diff,
       })),
     )
   }
@@ -1241,13 +1245,37 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
-    ? (target?: ComputerSendGate.SetupTarget) =>
+    ? (
+        target?: ComputerSendGate.SetupTarget,
+        options: Pick<NonNullable<Parameters<typeof openComputerSetup>[2]>, "active" | "next"> = {},
+      ) =>
         void openComputerSetup(dialog, computer, {
           target,
           active: () => !computerDisposed,
           onFinished: () => void mentionLookup?.refresh(),
+          ...options,
         })
     : undefined
+
+  let handsPicks = 0
+  /**
+   * After Hands was picked in the new design: opens only what is missing, while the draft stays, or runs `send`. What
+   * setup cannot fix keeps the row's sentence, and the send gate refuses with it.
+   */
+  const afterHands = (send?: () => void) => {
+    const pick = ++handsPicks
+    const target = prompt.capture()
+    const covers = findCovers()
+    // Another session may be open when the answer comes: neither setup nor the message belongs to it.
+    const here = () => !computerDisposed && prompt.capture() === target
+    // Only the newest pick opens setup, and never over what was opened since: it would replace a dialog and its words.
+    const free = () => here() && pick === handsPicks && findCovers().every((cover) => covers.includes(cover))
+    void ComputerSendGate.readiness(computer, { permissions: "consented" }).then((readiness) => {
+      if (!here()) return
+      if (!ComputerSendGate.needsSetup(readiness)) return send?.()
+      if (free()) setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
+    })
+  }
 
   const handleAtSelect = (option: AtOption | undefined) => {
     if (!option) return
@@ -1261,13 +1289,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         end: 0,
         ...(option.type === "app" ? { app: { key: option.key, name: option.name } } : {}),
       })
+      if (signature()) return afterHands()
       // A pill is a hint, never permission. When onboarding can make Hands ready, it opens and the draft stays; what it
       // cannot fix keeps the row's sentence, and the send gate refuses with it.
-      const target = prompt.capture()
-      void mentionLookup?.refresh().then(async (readiness) => {
-        if (!ComputerSendGate.needsSetup(readiness)) return
-        const step = await ComputerSendGate.setupTarget(computer, readiness)
-        if (!computerDisposed && prompt.capture() === target) setupComputer?.(step)
+      void mentionLookup?.refresh().then((readiness) => {
+        if (ComputerSendGate.needsSetup(readiness) && !computerDisposed) setupComputer?.()
       })
       return
     }
@@ -1510,21 +1536,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
     setDraft(draft)
     restoreFocus()
-    const target = prompt.capture()
     const own = prompt.current()
-    // A send checks the system's permissions too; picking the row never probes them.
-    const check = send ? ComputerSendGate.readiness(computer, { permissions: true }) : mentionLookup?.refresh()
-    void check?.then(async (readiness) => {
-      // Another session is open now: neither setup nor the message belongs to it.
-      if (computerDisposed || prompt.capture() !== target) return
-      if (ComputerSendGate.needsSetup(readiness)) {
-        const step = send ? (readiness.only ?? "setup") : await ComputerSendGate.setupTarget(computer, readiness)
-        if (computerDisposed || prompt.capture() !== target) return
-        return setupComputer?.(step)
-      }
-      // Edited since: that is not the message that was sent.
-      if (prompt.current() === own) send?.()
-    })
+    // Edited since: that is not the message that was sent.
+    afterHands(send && (() => prompt.current() === own && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
@@ -2051,12 +2065,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     accepting,
     toggleAccepting: () => {
       const id = props.controls.session.id
-      if (id) return permission.toggleAutoAccept(id, sdk().directory)
+      if (id) return void permission.toggleAutoAccept(id, sdk().directory)
       const next = !accepting()
       setAcceptOnce(undefined)
       if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
         permission.toggleAutoAcceptDirectory(sdk().directory)
     },
+    asks: permission.manualAsks,
   })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
@@ -2947,10 +2962,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       <MenuV2.Content>
                         <div class="w-[266px] p-1" role="group" aria-label="Mode">
                           <div class="px-2 pb-1 pt-1 text-[11px] font-medium text-v2-text-text-faint">Mode</div>
-                          {access.options.map((mode) => (
+                          {access.options().map((mode) => (
                             <button
                               type="button"
-                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                              disabled={mode.disabled}
+                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06] disabled:pointer-events-none disabled:opacity-60"
                               onClick={() => {
                                 access.set(mode.id)
                                 setComposerModeMenuOpen(false)
@@ -3144,7 +3160,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => openZdrSettings()}
+                      reader={zdr}
+                      sessionID={props.controls.session.id}
+                      sessionTitle={sessionTitle}
+                      onSettings={() => openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -3587,7 +3606,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => openZdrSettings()}
+                          reader={zdr}
+                          sessionID={props.controls.session.id}
+                          sessionTitle={sessionTitle}
+                          onSettings={() => openZdrSettings()}
                         />
                       </Show>
                     </Show>

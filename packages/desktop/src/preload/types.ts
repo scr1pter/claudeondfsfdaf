@@ -1,8 +1,10 @@
 import type { GithubAgentsAPI } from "../../../app/src/features/github-agents/agents-model"
+import type { ImportSigninsAPI } from "../../../app/src/features/browser-agent/import-signins"
 import type { RemoteReviewAsk } from "../../../app/src/context/remote-review-ask"
 import type { VectorAccountPlatform } from "@vectordevai/app/vector-account"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { WslServersPlatform } from "@vectordevai/app/wsl/types"
 import type { UpdaterState } from "@vectordevai/app/updater"
 import type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
@@ -442,6 +444,10 @@ export type FailureMemoryAPI = {
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
+/** What a main window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+/** What a page says about itself: the new design is on, and the person's "Translucent sidebar". */
+export type WindowDesign = { signature: boolean; translucent: boolean }
 export type MicrophonePermissionState = "not-determined" | "granted" | "denied" | "restricted" | "unknown"
 export type FatalRendererError = {
   error: string
@@ -542,6 +548,10 @@ export type BrowserAutomationRun = {
   page?: PageRead
   /** For observePage: the page's text and its controls, each with a ref handle clickRef takes. */
   observed?: Observed
+  /** inspectDom: how often what was allowed here had been taken back by then, as an import of sign-ins does. */
+  forgotten?: number
+  /** inspectDom: whether the page's site is on this computer, or was opened by the user or with their approval. */
+  approved?: boolean
   diagnostics?: {
     consoleCount: number
     runtimeErrorCount: number
@@ -660,6 +670,8 @@ export type BrowserAgentInput = {
     | "readLogs"
   url?: string
   allowExternal?: boolean
+  /** The panel opens this address by itself, such as a dev server it found: nothing the user did stands behind it. */
+  auto?: boolean
   /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
   focus?: boolean
   selector?: string
@@ -688,6 +700,8 @@ export type BrowserAgentInput = {
   button?: "left" | "right"
   /** A driving command runs only while the active tab's page still has this origin: the one the engine checked and asked about. */
   expectOrigin?: string
+  /** Runs only while nothing allowed for the page was taken back since: `forgotten` of the check that was asked about. */
+  expectForgotten?: number
   /** A click runs only while its target still has this name (clickTargetLabel): the one the engine judged. */
   expectLabel?: string
   /** A click runs only while its target still has these names apart (inspectDom's `target.names`, none as []). */
@@ -1088,6 +1102,11 @@ export type ElectronAPI = {
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
   onZoomFactorChanged: (cb: (factor: number) => void) => () => void
   setTitlebar: (theme: TitlebarTheme) => Promise<void>
+  /** The system material behind the sidebar (main/window-material.ts): the page says its design and hears what it got. */
+  windowMaterial: {
+    set: (design: WindowDesign) => Promise<void>
+    onChange: (cb: (material: WindowMaterial) => void) => () => void
+  }
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   runBrowserAgent: (input: BrowserAgentInput) => Promise<BrowserAutomationRun>
@@ -1096,6 +1115,9 @@ export type ElectronAPI = {
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
+  /** Preview's own tools for the page it shows: picking an element, and the page's errors. */
+  previewInspect: (input: PreviewReport.Input) => Promise<PreviewReport.Result>
+  onPreviewInspect: (cb: (event: PreviewReport.Event) => void) => () => void
   /** The browser in a window of its own, and the chat card over the page in the full view. */
   browserWindow: {
     open: (input: { contextId: string; route: string }) => Promise<void>
@@ -1322,6 +1344,8 @@ export type ElectronAPI = {
   }
   exportDebugLogs: () => Promise<string>
   recordFatalRendererError: (error: FatalRendererError) => Promise<void>
+  /** Sign-ins from Chrome for Vector's own browser, on a Mac. */
+  importSignins: ImportSigninsAPI
   /**
    * A PNG data URL of an HTML page drawn out of sight, with no network. `assets` are the files it names, by the path
    * they have from the page's own folder (no `..`). `{ ok: false }` when it cannot be drawn, without saying why.

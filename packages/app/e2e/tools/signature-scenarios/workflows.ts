@@ -49,6 +49,7 @@ const KEPT_OUT: ZdrStatus = {
   unreadable: [],
   legacy: [],
   review: { privacy: "standard", attested: [] },
+  log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
   models: [
     {
       providerID: "vector",

@@ -7,6 +7,7 @@ import { useServerSync } from "@/context/server-sync"
 import { brandProviderName } from "@/utils/provider-brand"
 import { DialogZdrAgreement, useZdrConfirm } from "@/features/zdr/attest-dialog"
 import { useZdrStatus, zdrChange } from "@/features/zdr/use-zdr"
+import { ZdrLogCard } from "@/features/zdr/zdr-log"
 import {
   DESCRIPTION,
   HELD,
@@ -169,6 +170,8 @@ export function SettingsZdrV2() {
                 </Switch>
               </div>
             </div>
+
+            <ZdrLogCard status={status()} client={reader.client()} />
 
             <Show when={legacyText(status())}>
               {(text) => (

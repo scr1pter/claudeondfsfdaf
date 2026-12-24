@@ -310,6 +310,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector abrió la página de inicio de sesión en tu navegador. Después de aprobar, el navegador irá a una página que no carga, porque el motor de Vector se ejecuta en otro equipo. Copia la dirección completa de esa página desde la barra de direcciones y pégala aquí.",
   "mcp.signIn.field": "Dirección de la página que no cargó",
+  "mcp.signIn.noBrowser":
+    "Vector no pudo abrir un navegador. Abre este enlace en este equipo para iniciar sesión: {{url}}",
+  "mcp.signIn.open": "Abrir la página de inicio de sesión",
   "mcp.signIn.openAgain": "Abrir de nuevo la página de inicio de sesión",
   "mcp.signIn.finish": "Terminar el inicio de sesión",
   "mcp.signIn.problem.invalid":
@@ -438,6 +441,9 @@ export const dict = {
     "Las solicitudes de permisos se aprueban automáticamente. Los cambios en cuentas de Vector Cloud, las acciones sensibles del navegador, el uso del ordenador y las llamadas repetidas a herramientas siguen pidiendo permiso.",
   "toast.permissions.autoaccept.off.title": "Se dejó de aceptar permisos automáticamente",
   "toast.permissions.autoaccept.off.description": "Las solicitudes de permisos requerirán aprobación",
+  "toast.permissions.mode.failed.title": "Vector no pudo cambiar el modo",
+  "toast.permissions.mode.refused.description":
+    "Esta conversación se puso en Manual en otra ventana o en otro ordenador. Cámbialo allí o empieza una conversación nueva.",
 
   "toast.model.none.title": "Ningún modelo seleccionado",
   "toast.model.none.description": "Conecta un proveedor para resumir esta sesión",
@@ -807,7 +813,7 @@ export const dict = {
   "settings.permissions.section.tools": "Herramientas",
   "settings.permissions.toast.updateFailed.title": "Fallo al actualizar permisos",
   "settings.permissions.page.description":
-    "La regla de cada herramienta para el agente {{agent}} en esta carpeta, según tu configuración y los valores predeterminados de Vector. Para cambiar una regla, edita permission en tu archivo de configuración.",
+    "La regla de cada herramienta para el agente {{agent}} en esta carpeta, según tu configuración y los valores predeterminados de Vector. Para cambiar una regla, edita permission en tu archivo de configuración. En Manual, Vector también pregunta antes de cada edición y cada comando que tu propio archivo de configuración no permita.",
   "settings.permissions.approved.title": "Permitido siempre",
   "settings.permissions.approved.description":
     "Lo que respondiste con Permitir siempre en esta carpeta. Sigue permitido hasta que cierres Vector. Quita uno para que vuelva a preguntar.",

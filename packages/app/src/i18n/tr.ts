@@ -316,6 +316,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector oturum açma sayfasını tarayıcınızda açtı. Onayladıktan sonra tarayıcı yüklenmeyen bir sayfaya gider, çünkü Vector'ın motoru başka bir bilgisayarda çalışıyor. Bu sayfanın tam adresini adres çubuğundan kopyalayıp buraya yapıştırın.",
   "mcp.signIn.field": "Yüklenmeyen sayfanın adresi",
+  "mcp.signIn.noBrowser": "Vector bir tarayıcı açamadı. Oturum açmak için bu bağlantıyı bu bilgisayarda açın: {{url}}",
+  "mcp.signIn.open": "Oturum açma sayfasını aç",
   "mcp.signIn.openAgain": "Oturum açma sayfasını yeniden aç",
   "mcp.signIn.finish": "Oturum açmayı bitir",
   "mcp.signIn.problem.invalid": "Bu bir web adresi değil. Tarayıcının adres çubuğundaki tam adresi yapıştırın.",
@@ -440,6 +442,9 @@ export const dict = {
     "İzin istekleri otomatik olarak onaylanır. Vector Cloud hesap değişiklikleri, hassas tarayıcı işlemleri, bilgisayar kullanımı ve tekrarlanan araç çağrıları yine onay ister.",
   "toast.permissions.autoaccept.off.title": "Otomatik kabul durduruldu",
   "toast.permissions.autoaccept.off.description": "Düzenleme ve yazma izinleri onay gerektirecek",
+  "toast.permissions.mode.failed.title": "Vector modu değiştiremedi",
+  "toast.permissions.mode.refused.description":
+    "Bu sohbet başka bir pencerede veya başka bir bilgisayarda Manual olarak ayarlandı. Modu oradan değiştirin veya yeni bir sohbet başlatın.",
 
   "toast.model.none.title": "Model seçilmedi",
   "toast.model.none.description": "Bu oturumu özetlemek için bir sağlayıcı bağlayın",
@@ -809,7 +814,7 @@ export const dict = {
   "settings.permissions.section.tools": "Araçlar",
   "settings.permissions.toast.updateFailed.title": "İzinler güncellenemedi",
   "settings.permissions.page.description":
-    "Bu klasörde {{agent}} ajanı için her aracın kuralı; ayarlarınızdan ve Vector varsayılanlarından gelir. Bir kuralı değiştirmek için ayar dosyanızdaki permission alanını düzenleyin.",
+    "Bu klasörde {{agent}} ajanı için her aracın kuralı; ayarlarınızdan ve Vector varsayılanlarından gelir. Bir kuralı değiştirmek için ayar dosyanızdaki permission alanını düzenleyin. Manual modunda Vector, kendi ayar dosyanızın izin vermediği her düzenleme ve komuttan önce de sorar.",
   "settings.permissions.approved.title": "Her zaman izinli",
   "settings.permissions.approved.description":
     "Bu klasörde Her zaman izin ver dediğiniz şeyler. Vector'dan çıkana kadar izinli kalır. Yeniden sorulması için birini kaldırın.",

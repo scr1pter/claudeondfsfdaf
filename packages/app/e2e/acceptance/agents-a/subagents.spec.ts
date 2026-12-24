@@ -1,4 +1,3 @@
-import { appendFileSync } from "node:fs"
 import {
   answers,
   expect,
@@ -163,23 +162,7 @@ test("a specialist subagent runs as that specialist with its own tools", async (
 test.describe("on an engine whose model takes several requests at once", () => {
   test.afterAll(() => restartEngine())
 
-  // Repro: send a prompt whose model reply calls task with background: false, and hold the subagent's first model reply
-  // (15s). While it is held, GET /experimental/session/<root>/tasks answers controls.background: true for it, and the
-  // app's own board fetches that answer, yet the task chip in the transcript never shows Move to background, so the
-  // user cannot free the main agent. app-task-lists.log in the test's results records each task list the app fetched.
   test("Move to background frees the main agent from a foreground subagent", async ({ page, model }) => {
-    test.fail(true, "bug: Move to background never appears for a running foreground subagent the engine offers to move")
-    // Every task list the app's board fetched, to tell a stale board from a bad merge.
-    const fetched = test.info().outputPath("app-task-lists.log")
-    page.on("response", (response) => {
-      if (!/\/experimental\/session\/[^/]+\/tasks\b/.test(response.url())) return
-      void response
-        .json()
-        .then((body: { tasks?: { title: string; status: string; controls: unknown }[] }) =>
-          appendFileSync(fetched, `${new Date().toISOString()} app ${JSON.stringify(body.tasks)}\n`),
-        )
-        .catch(() => undefined)
-    })
     await concurrentEngine()
     const project = await newProject("agents-promote")
     const ask = token("wait")
@@ -207,7 +190,6 @@ test.describe("on an engine whose model takes several requests at once", () => {
     // The engine offers the move for the running foreground subagent, and the chip shows it.
     const root = await rootSession(model)
     await expect.poll(async () => (await taskList(root, project)).tasks[0]?.controls.background ?? false).toBe(true)
-    appendFileSync(fetched, `${new Date().toISOString()} engine offers background to the test's own request\n`)
     const move = transcript(page).getByRole("button", { name: "Move to background", exact: true })
     await expect(move).toBeVisible()
     // While the subagent blocks it, the main agent has asked the model only once.
