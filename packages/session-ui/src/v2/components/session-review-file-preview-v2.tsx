@@ -114,7 +114,9 @@ function ReviewCommentMenuV2(props: {
         <MenuV2.Portal>
           <MenuV2.Content>
             <MenuV2.Item onSelect={props.onEdit}>{props.labels.editLabel}</MenuV2.Item>
-            <MenuV2.Item onSelect={props.onDelete}>{props.labels.deleteLabel}</MenuV2.Item>
+            <MenuV2.Item data-tone="danger" onSelect={props.onDelete}>
+              {props.labels.deleteLabel}
+            </MenuV2.Item>
           </MenuV2.Content>
         </MenuV2.Portal>
       </MenuV2>
@@ -512,6 +514,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
               <Show when={props.onExpandModeChange}>
                 <MenuV2.CheckboxItem
                   checked={expandUnchanged()}
+                  closeOnSelect={props.signature}
                   onChange={(checked) => props.onExpandModeChange?.(checked ? "expand" : "collapse")}
                 >
                   {i18n.t("ui.sessionReviewV2.showFullFile")}
@@ -521,6 +524,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
                 {/* Checked only when it shows: a persisted split stays unified below the width. */}
                 <MenuV2.CheckboxItem
                   checked={wide() && props.diffStyle === "split"}
+                  closeOnSelect={props.signature}
                   disabled={!wide()}
                   onChange={(checked) => props.onDiffStyleChange?.(checked ? "split" : "unified")}
                 >

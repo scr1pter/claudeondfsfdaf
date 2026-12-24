@@ -2,6 +2,12 @@
  * Signature frame (U07): stage, sidebar column, header row 1's box, the placeholder slots. FRAME 2, 3, 3.11, 3.12, 4.
  * Every selector starts with html[data-shell="signature"]; px and --vxs-* only.
  */
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel off the boards and
+   a paragraph with `code` in it a pixel taller. The boards use the default, for every element. */
+html[data-shell="signature"] * {
+  text-rendering: auto;
+}
+
 html[data-shell="signature"] [data-vxs-shell] {
   background: var(--vxs-main);
   color: var(--vxs-text);

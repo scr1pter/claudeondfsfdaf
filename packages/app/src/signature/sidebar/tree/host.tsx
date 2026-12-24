@@ -2,6 +2,7 @@
 // then its repositories (or label groups), each with its rows and "Show N more". The host row collapses its group
 // (Chat) and then shows the host's counts; with three hosts or more it opens the Hosts menu instead (More).
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
+import { useLayout } from "@/context/layout"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { dropRepeats } from "../../screens/codium/modal"
@@ -11,6 +12,7 @@ import { HostAddMenu } from "../menus/host-add"
 import { HostGlyph, HostsMenu } from "../menus/hosts"
 import { ProjectActions } from "../menus/project"
 import { ViewMenu } from "../menus/view"
+import { createProjectDrag, type ProjectDrag } from "./drag-project"
 import { focusRow } from "./focus"
 import { FoldGlyph, SwitchGlyph } from "./glyphs"
 import { Keyed } from "./keyed"
@@ -21,7 +23,25 @@ import type { Tree, TreeGroup, TreeHost } from "./use-tree"
 export function HostGroup(props: { tree: Tree; host: TreeHost }) {
   const ctx = useFrameContext()
   const first = useFirstRun()
+  const layout = useLayout()
   const [head, setHead] = createSignal<HTMLElement>()
+  const [view, setView] = createSignal(false)
+  const [root, setRoot] = createSignal<HTMLElement>()
+  const [moved, setMoved] = createSignal("")
+  const drag = createProjectDrag({
+    host: root,
+    keys: () => props.host.groups.map((group) => group.key),
+    // The list of the server in use is the one this window keeps the order of.
+    enabled: () =>
+      props.host.current &&
+      props.tree.view().sort === "manual" &&
+      props.host.groups.every((group) => group.project !== undefined),
+    move: (key, to) => {
+      const name = props.host.groups.find((group) => group.key === key)?.name ?? ""
+      layout.projects.move(key, to)
+      setMoved(ctx.t("vxs.tree.project.moved", { name, place: to + 1, count: props.host.groups.length }))
+    },
+  })
   const tip = () =>
     [
       props.host.name,
@@ -67,8 +87,17 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
   const sessions = createMemo(() => props.host.groups.flatMap((group) => group.sessions))
 
   return (
-    <div role="group" data-vxs-part="tree-host" aria-label={props.host.name}>
-      <div data-vxs-part="tree-host-head" ref={setHead}>
+    <div role="group" data-vxs-part="tree-host" aria-label={props.host.name} ref={setRoot}>
+      {/* A right click and the menu key open View here, as they open the menu of a repository and of a row. */}
+      <div
+        data-vxs-part="tree-host-head"
+        ref={setHead}
+        onContextMenu={(event) => {
+          if (props.host.note) return
+          event.preventDefault()
+          setView(true)
+        }}
+      >
         <Show
           when={props.tree.switcher()}
           fallback={
@@ -89,7 +118,14 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         </Show>
         {/* What both menus do is for sessions and repositories, and the app only knows a count of a cloud computer's jobs. */}
         <Show when={!props.host.note}>
-          <ViewMenu tree={props.tree} host={props.host.key} remote={props.host.kind === "server"} anchor={head} />
+          <ViewMenu
+            tree={props.tree}
+            host={props.host.key}
+            remote={props.host.kind === "server"}
+            anchor={head}
+            open={view()}
+            onOpenChange={setView}
+          />
           <HostAddMenu host={props.host.name} anchor={head} />
         </Show>
       </div>
@@ -110,12 +146,20 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
           when={grouped()}
           fallback={
             <Keyed each={props.host.groups} by={(group) => group.key}>
-              {(group) => <Group tree={props.tree} group={group()} />}
+              {(group) => <Group tree={props.tree} group={group()} drag={drag} />}
             </Keyed>
           }
         >
           <Sections tree={props.tree} sessions={sessions()} />
         </Show>
+      </Show>
+      <Show when={drag.lifted()}>
+        {(lifted) => <div aria-hidden="true" data-vxs-part="tree-drop" style={{ top: `${lifted().line}px` }} />}
+      </Show>
+      <Show when={drag.enabled()}>
+        <span data-vxs-part="tree-moved" role="status">
+          {moved()}
+        </span>
       </Show>
     </div>
   )
@@ -176,11 +220,12 @@ function InLive(props: { tree: Tree; sessions: string[] }) {
   )
 }
 
-function Group(props: { tree: Tree; group: TreeGroup }) {
+function Group(props: { tree: Tree; group: TreeGroup; drag: ProjectDrag }) {
   const ctx = useFrameContext()
   const [armed, setArmed] = createSignal(false)
   const [open, setOpen] = createSignal(false)
   const [button, setButton] = createSignal<HTMLElement>()
+  const lifted = () => (props.drag.lifted()?.key === props.group.key ? props.drag.lifted() : undefined)
   const list = createMemo(() => props.tree.list(props.group))
   const counts = createMemo(() => projectCounts(props.group.sessions))
   // "Show N more" goes once it is pressed: the keyboard is then on the first row it brought, or while older sessions are
@@ -228,8 +273,16 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
             data-vxs-part="tree-project"
             data-vxs-key={props.group.key}
             data-open={open() ? "" : undefined}
+            data-lifted={lifted() ? "" : undefined}
+            style={{ transform: lifted() ? `translateY(${lifted()!.y}px)` : undefined }}
             onPointerEnter={() => setArmed(true)}
             onFocusIn={() => setArmed(true)}
+            onContextMenu={(event) => {
+              if (!props.group.project) return
+              event.preventDefault()
+              setArmed(true)
+              setOpen(true)
+            }}
           >
             <button
               ref={setButton}
@@ -237,7 +290,12 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
               data-component="vxs-tree-project"
               aria-expanded={props.group.expanded}
               title={tip()}
-              onClick={() => props.tree.toggle(props.group)}
+              aria-keyshortcuts={props.drag.enabled() ? "Control+Shift+ArrowUp Control+Shift+ArrowDown" : undefined}
+              onPointerDown={(event) => props.drag.start(props.group.key, event)}
+              onKeyDown={(event) => props.drag.key(props.group.key, event)}
+              onClick={() => {
+                if (!props.drag.click()) props.tree.toggle(props.group)
+              }}
             >
               <span aria-hidden="true" data-slot="chevron">
                 <span data-slot="turn">

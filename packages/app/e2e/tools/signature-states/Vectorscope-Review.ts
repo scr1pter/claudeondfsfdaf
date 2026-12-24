@@ -110,7 +110,7 @@ export const controls = [
     problem: "different",
     name: "Ask the agent",
     reason:
-      "It sends the finding to the open task at once, as it does today, where the board opens a box of its own first. On a pull request it is off until the double-check confirmed the finding, and says so.",
+      "On a pull request it is off until the double-check confirmed the finding, as it is today, and says so. The box it opens has the finding, the message and Send; attaching, dictating and the chips are in the open task's own message box.",
   },
   {
     problem: "different",

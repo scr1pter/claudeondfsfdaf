@@ -934,6 +934,11 @@ type CommandInput = {
    * granting writes there. When writes is omitted, the normal shell sandbox policy applies.
    */
   writes?: "workspace"
+  /**
+   * A command of a plan that waits, which only reads: Vector makes no missing settings file, hooks or package folder to
+   * keep it out of, since making one would itself change the project. What is there is kept as for any command.
+   */
+  reads?: boolean
 }
 
 export function wrapCommand(input: CommandInput): Wrapped {
@@ -1038,7 +1043,7 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
         protect.some((entry) => containsOrSame(folder, entry)) &&
         !rewritable.some((entry) => containsOrSame(folder, entry)),
       env: person,
-      make: availability.mechanism === "bubblewrap",
+      make: availability.mechanism === "bubblewrap" && !input.reads,
     })
     // Package caches and temporary folders stay writable, and a PATH folder inside one (~/.cargo/bin, ~/.bun/bin, pnpm's
     // PNPM_HOME) holds what runs by name outside the sandbox later: git for the engine's snapshots, rg for grep, bwrap
@@ -1052,7 +1057,7 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
         )
     // Their subfolders stay writable: PATH looks only in the folder itself, and pnpm keeps its store inside PNPM_HOME.
     // Those pnpm makes on first use are made now, so a first install finds them to write in.
-    firstUseFolders(programs, home, [process.env, input.env])
+    if (!input.reads) firstUseFolders(programs, home, [process.env, input.env])
     const reopened = reopenedFolders(programs, [...protect, ...git.readonly, ...denyRead])
 
     if (availability.mechanism === "seatbelt") {

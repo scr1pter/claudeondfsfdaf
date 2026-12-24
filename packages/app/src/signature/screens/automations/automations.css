@@ -922,6 +922,15 @@ html[data-shell="signature"] [data-vxs-auto="menu"][data-vxs-auto] {
   scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
+/* The row that is chosen is the bright one, and only it gives room to the mark. */
+html[data-shell="signature"] [data-vxs-auto="menu"] [role="menuitemradio"][aria-checked="true"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-auto="menu"] [role="menuitemradio"][aria-checked="false"] [data-part="check"] {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html[data-shell="signature"] [data-vxs-auto="root"] * {
     animation: none;

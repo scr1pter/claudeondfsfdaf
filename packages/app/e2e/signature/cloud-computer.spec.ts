@@ -52,6 +52,7 @@ async function open(page: Page, options: CloudOptions = {}, seed: Seed = {}) {
 
 const bar = (page: Page) => page.locator('[data-vxs-cloud="bar"]')
 const pane = (page: Page) => page.locator('[data-vxs-cloud="pane"]')
+const cards = (page: Page) => page.locator('[data-component="vxs-tasks-cloud"]')
 const view = (page: Page) => page.locator("[data-native-view]")
 const screen = (page: Page) => pane(page).locator('[data-slot="screen"]')
 const messageBox = (page: Page) => page.locator('[data-component="prompt-input"]')
@@ -263,7 +264,7 @@ const TWO_RUNS: FakeRun[] = [
 for (const place of ["bar", "card"] as const) {
   test(`one computer's action holds up neither another one nor Stop, in the ${place}`, async ({ page }) => {
     await open(page, { runs: TWO_RUNS, linked: [RUN] }, { storage: TASKS })
-    const lines = place === "bar" ? bar(page) : page.locator('[data-component="vxs-tasks-cloud"]')
+    const lines = place === "bar" ? bar(page) : cards(page)
     const of = (title: string, name: string) =>
       lines.filter({ hasText: title }).getByRole("button", { name, exact: true })
     await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
@@ -287,6 +288,46 @@ for (const place of ["bar", "card"] as const) {
     expect((await calls(page, "stop")).map((call) => call.id)).toEqual([OTHER_RUN, RUN])
   })
 }
+
+/** The second click of a double click, on what stands there by then. */
+async function secondClick(page: Page, target: Locator) {
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+}
+for (const place of ["bar", "pane", "card"] as const) {
+  test(`a double click on Take over does not give the computer back, nor the other way round, in the ${place}`, async ({
+    page,
+  }) => {
+    await open(page, {}, place === "card" ? { storage: TASKS } : {})
+    if (place === "pane") await watch(page)
+    const where = place === "bar" ? bar(page) : place === "pane" ? pane(page) : cards(page)
+    const take = where.getByRole("button", { name: "Take over", exact: true })
+    const back = where.getByRole("button", { name: "Give back", exact: true })
+    await take.click()
+    await expect(back).toBeEnabled()
+    await secondClick(page, back)
+    await expect(back).toBeEnabled()
+    expect(await calls(page, "release")).toEqual([])
+    await back.click()
+    await expect(take).toBeEnabled()
+    await secondClick(page, take)
+    await expect(take).toBeEnabled()
+    expect(await calls(page, "release")).toHaveLength(1)
+    expect(await calls(page, "takeover")).toHaveLength(1)
+  })
+}
+
+test("a double click on Watch shows the screen, and does not hide it again", async ({ page }) => {
+  await open(page)
+  await button(page, "Watch").click()
+  await expect(button(page, "Watch")).toHaveAttribute("aria-pressed", "true")
+  await secondClick(page, button(page, "Watch"))
+  await expect(view(page)).toHaveCount(1)
+  await button(page, "Watch").click()
+  await expect(view(page)).toHaveCount(0)
+})
 
 test("Stop in the pane works while its files are being packed", async ({ page }) => {
   await open(page)
@@ -559,6 +600,9 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
   await installDoorFixtures(page, { overlays: ["walkthrough"], places: ["vectorscope"], toast: true })
   await open(page)
   await watch(page)
+  // Low enough for a toast at the bottom of the window to reach the screen.
+  await page.setViewportSize({ width: 1520, height: 560 })
+  await expect(view(page)).toHaveCount(1)
   await page.evaluate(() =>
     (window as unknown as { showVxsToast(input: Record<string, unknown>): void }).showVxsToast({
       title: "Saved",
@@ -628,6 +672,41 @@ test("a desktop without the pane keeps today's window", async ({ page }) => {
   await open(page, { pane: false })
   await button(page, "Watch").click()
   await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "view" }])
+})
+
+test("the place in the message box's row is the cloud computer while this chat's run goes on", async ({ page }) => {
+  await open(page)
+  const host = page.locator('[data-chip="host"]')
+  await expect(bar(page)).toBeVisible()
+  await expect(host).toHaveAccessibleName("Cloud computer")
+  // Where a message goes has not changed, so the menu still says this computer.
+  await host.click()
+  await expect(page.getByRole("menuitemradio", { name: "This Mac" })).toBeChecked()
+  await page.keyboard.press("Escape")
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect(host).toHaveAccessibleName("This Mac")
+})
+
+test("the place stays the cloud computer until the last of this chat's runs is over", async ({ page }) => {
+  await open(page, { runs: TWO_RUNS })
+  const host = page.locator('[data-chip="host"]')
+  const of = (title: string, name: string) =>
+    bar(page).filter({ hasText: title }).getByRole("button", { name, exact: true })
+  await expect(bar(page)).toHaveCount(2)
+  for (const title of [CLOUD_TITLE, "Nightly import"]) {
+    await expect(host).toHaveAccessibleName("Cloud computer")
+    await of(title, "Stop").click()
+    await of(title, "Stop now").click()
+    await expect(bar(page).filter({ hasText: title })).toHaveCount(0)
+  }
+  await expect(host).toHaveAccessibleName("This Mac")
+})
+
+test("a run of another chat leaves this chat's place as it is", async ({ page }) => {
+  await open(page, { linked: [] })
+  await expect(bar(page)).toBeVisible()
+  await expect(page.locator('[data-chip="host"]')).toHaveAccessibleName("This Mac")
 })
 
 test("a job started from this chat can open beside it", async ({ page }) => {

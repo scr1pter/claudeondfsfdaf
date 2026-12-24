@@ -11,13 +11,18 @@ export default definePanel({
   shortcut: "mod+shift+r",
   order: 10,
   width: 537,
+  chat: 600,
   // The header's own count, there before the panel was ever open.
   hold: (ctx) => {
     const files = useChangedFiles(() => ctx.session?.id)
     createEffect(() => setPanelFacts("changes", files() || undefined))
     onCleanup(() => setPanelFacts("changes", undefined))
   },
-  badge: () => (panelFacts.changes === undefined ? undefined : { text: String(panelFacts.changes) }),
+  // The chip counts what the list shows; the header keeps the working tree's count.
+  badge: () => {
+    const count = panelFacts.listed ?? panelFacts.changes
+    return count ? { text: String(count) } : undefined
+  },
   canOpen: (ctx) => !!ctx.session && panelFacts.review,
   render: () => <PanelSlot id="review" />,
 })

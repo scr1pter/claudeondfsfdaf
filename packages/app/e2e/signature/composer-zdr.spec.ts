@@ -318,7 +318,7 @@ for (const item of [
     await expect(tooltip.locator('[data-slot="zdr"]')).toHaveText(item.line ? [item.line] : [])
   })
 
-test("flag off: the network log gives the keyboard back to the badge", async ({ page }) => {
+test("flag off: the network log and Settings give the keyboard back to the badge", async ({ page }) => {
   await open(page, { signature: false, status: held })
   await page.route(/\/local\/egress(?:\?|$)/, (route) =>
     route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: [] }),
@@ -331,6 +331,14 @@ test("flag off: the network log gives the keyboard back to the badge", async ({ 
   await expect(log.getByText("Nothing yet.")).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(log).toHaveCount(0)
+  await expect(badge).toBeFocused()
+
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitem", { name: "Settings" }).press("Enter")
+  const settings = page.locator(".settings-v2-workspace")
+  await expect(settings).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
   await expect(badge).toBeFocused()
 })
 

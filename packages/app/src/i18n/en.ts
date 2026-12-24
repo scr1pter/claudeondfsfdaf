@@ -840,6 +840,8 @@ export const dict = {
     "This part of the file has changed since that turn, so it cannot be undone from here.",
   "session.review.block.refused.expired": "Vector no longer has the version from before.",
   "session.review.block.refused.unknown": "The file could not be changed.",
+  "session.review.block.unanswered.title": "No answer from Vector",
+  "session.review.block.unanswered": "The file may have been changed all the same. Look at it before you try again.",
   "session.review.loadingChanges": "Loading changes...",
   "session.review.empty": "No changes in this session yet",
   "session.review.noVcs": "No Git Version Control System detected, changes not displayed",
@@ -1682,7 +1684,7 @@ export const dict = {
   "computer.onboarding.description":
     "{{name}} lets Vector see and use apps on this computer to do what you ask. It asks before it uses each app, and again before anything you can't undo.",
   "computer.onboarding.indicators":
-    "While it works, the edges of your screen glow purple and a bar at the top says “Vector is using your computer”. Press Esc or Stop at any time.",
+    "While it works, the edges of your screen glow purple and a bar at the top says “Vector is using your computer”. Press {{shortcut}} or Stop at any time.",
   "computer.onboarding.screenPrivacy":
     "What it sees goes to the model you picked: whatever is on screen in the apps you allow. Other windows and notifications are blacked out.",
   "computer.onboarding.limits":

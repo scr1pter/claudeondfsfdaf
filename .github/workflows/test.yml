@@ -1031,7 +1031,8 @@ jobs:
       matrix:
         # One worker each. In run 51484442907 six Linux and nine Windows shards took 28 to 49 minutes, and Linux 5/6 hit
         # the 45-minute limit with tests left. All of them take about 250 and 370 minutes: 28 to 31 minutes a shard here.
-        # Sixteen Windows shards since 24 December 2026: of twelve, two with hardly a failure took 41 and 43 minutes.
+        # Twenty Windows shards since 24 December 2026: of twelve, two with hardly a failure took 41 and 43 minutes, and in
+        # run 51640677517 one of sixteen hit the limit with its last test under way.
         # Fourteen Linux shards since the same day: in run 51535352986 four of nine hit the limit with 20 to 40 tests left.
         # The limit stays as it is.
         settings:
@@ -1049,22 +1050,26 @@ jobs:
           - { name: linux, host: ubuntu-24.04, shard: 12, of: 14 }
           - { name: linux, host: ubuntu-24.04, shard: 13, of: 14 }
           - { name: linux, host: ubuntu-24.04, shard: 14, of: 14 }
-          - { name: windows, host: windows-latest, shard: 1, of: 16 }
-          - { name: windows, host: windows-latest, shard: 2, of: 16 }
-          - { name: windows, host: windows-latest, shard: 3, of: 16 }
-          - { name: windows, host: windows-latest, shard: 4, of: 16 }
-          - { name: windows, host: windows-latest, shard: 5, of: 16 }
-          - { name: windows, host: windows-latest, shard: 6, of: 16 }
-          - { name: windows, host: windows-latest, shard: 7, of: 16 }
-          - { name: windows, host: windows-latest, shard: 8, of: 16 }
-          - { name: windows, host: windows-latest, shard: 9, of: 16 }
-          - { name: windows, host: windows-latest, shard: 10, of: 16 }
-          - { name: windows, host: windows-latest, shard: 11, of: 16 }
-          - { name: windows, host: windows-latest, shard: 12, of: 16 }
-          - { name: windows, host: windows-latest, shard: 13, of: 16 }
-          - { name: windows, host: windows-latest, shard: 14, of: 16 }
-          - { name: windows, host: windows-latest, shard: 15, of: 16 }
-          - { name: windows, host: windows-latest, shard: 16, of: 16 }
+          - { name: windows, host: windows-latest, shard: 1, of: 20 }
+          - { name: windows, host: windows-latest, shard: 2, of: 20 }
+          - { name: windows, host: windows-latest, shard: 3, of: 20 }
+          - { name: windows, host: windows-latest, shard: 4, of: 20 }
+          - { name: windows, host: windows-latest, shard: 5, of: 20 }
+          - { name: windows, host: windows-latest, shard: 6, of: 20 }
+          - { name: windows, host: windows-latest, shard: 7, of: 20 }
+          - { name: windows, host: windows-latest, shard: 8, of: 20 }
+          - { name: windows, host: windows-latest, shard: 9, of: 20 }
+          - { name: windows, host: windows-latest, shard: 10, of: 20 }
+          - { name: windows, host: windows-latest, shard: 11, of: 20 }
+          - { name: windows, host: windows-latest, shard: 12, of: 20 }
+          - { name: windows, host: windows-latest, shard: 13, of: 20 }
+          - { name: windows, host: windows-latest, shard: 14, of: 20 }
+          - { name: windows, host: windows-latest, shard: 15, of: 20 }
+          - { name: windows, host: windows-latest, shard: 16, of: 20 }
+          - { name: windows, host: windows-latest, shard: 17, of: 20 }
+          - { name: windows, host: windows-latest, shard: 18, of: 20 }
+          - { name: windows, host: windows-latest, shard: 19, of: 20 }
+          - { name: windows, host: windows-latest, shard: 20, of: 20 }
     runs-on: ${{ matrix.settings.host }}
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers

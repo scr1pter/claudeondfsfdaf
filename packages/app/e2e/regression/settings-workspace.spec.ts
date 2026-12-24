@@ -145,28 +145,25 @@ test.describe("the new design", () => {
   test("Settings is searchable and returns to the active task", async ({ page }) => {
     await open(page)
     const settings = await openSettings(page)
-    // Settings takes the whole window beside the sidebar, which stays. A development build has its meters below it.
+    // Settings takes the whole window, and the sidebar makes room. A development build has its meters below it.
     const sidebar = page.getByRole("navigation", { name: "Vector sidebar", exact: true })
+    await expect(sidebar).toBeHidden()
     const meters = page.getByRole("complementary", { name: "Development performance diagnostics", exact: true })
     await expect
       .poll(async () => {
-        const left = await sidebar.evaluate((element) => element.getBoundingClientRect().right)
         const floor = (await meters.isVisible())
           ? await meters.evaluate((element) => element.getBoundingClientRect().top)
           : page.viewportSize()!.height
-        return settings.evaluate(
-          (element, { left, floor }) => {
-            const bounds = element.getBoundingClientRect()
-            return Math.max(
-              Math.abs(bounds.left - left),
-              Math.abs(bounds.top),
-              Math.abs(bounds.right - window.innerWidth),
-              floor - bounds.bottom,
-              bounds.bottom - window.innerHeight,
-            )
-          },
-          { left, floor },
-        )
+        return settings.evaluate((element, floor) => {
+          const bounds = element.getBoundingClientRect()
+          return Math.max(
+            Math.abs(bounds.left),
+            Math.abs(bounds.top),
+            Math.abs(bounds.right - window.innerWidth),
+            floor - bounds.bottom,
+            bounds.bottom - window.innerHeight,
+          )
+        }, floor)
       })
       .toBeLessThanOrEqual(1)
     const selected = settings.locator('[aria-current="page"]')

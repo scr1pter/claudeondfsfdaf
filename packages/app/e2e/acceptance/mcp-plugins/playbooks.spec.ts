@@ -25,6 +25,7 @@ import {
   vectorCli,
   writeFiles,
 } from "./support"
+import { signature } from "../../utils/app"
 
 // Feature 52, Vector Playbooks: checked saved workflows (`vector-<name>`) a signed-in account lists from vectordev.ai
 // and installs into the personal workflows folder, from Settings > Agents > Workflows or `vector playbooks`; once
@@ -65,11 +66,19 @@ const playbook = (title: string, marker: string) =>
     stages: [{ id: "read", agent: "explore", prompt: `Read the docs about {{inputs.topic}} ${marker}` }],
   })
 
+/** Vector Playbooks under Settings > Agents: a card there, and in the new design a page of their own. */
+const openPlaybooks = async (page: Page) => {
+  const settings = await openSettings(page, "Agents")
+  if (!(await signature(page))) return settings.locator('[data-component="settings-playbooks"]')
+  const link = settings.locator("[data-vxs-link-row]").filter({ hasText: "Workflow limits and Vector Playbooks" })
+  await link.getByRole("button", { name: "Open", exact: true }).click()
+  return settings.locator('[data-part="playbooks"]')
+}
+
 test("signed out, Settings > Agents shows Vector Playbooks and says to sign in", async ({ page }) => {
   const project = await newProject("playbooks-settings")
   await openProject(page, project)
-  const settings = await openSettings(page, "Agents")
-  const card = settings.locator('[data-component="settings-playbooks"]')
+  const card = await openPlaybooks(page)
   await expect(card).toContainText("Vector Playbooks")
   await expect(card.getByRole("alert")).toContainText(SIGN_IN)
   await card.getByRole("button", { name: "Refresh", exact: true }).click()
@@ -133,13 +142,12 @@ test("an installed Playbook starts with /workflow at once, as the install says",
   await openProject(page, project)
 
   // The owner installs one from Settings and one from the terminal.
-  const settings = await openSettings(page, "Agents")
-  const card = settings.locator('[data-component="settings-playbooks"]')
-  const row = card.locator(".settings-v2-row-modern").filter({ hasText: names.app })
+  const card = await openPlaybooks(page)
+  const row = card.locator(".settings-v2-row-modern, li").filter({ hasText: names.app })
   await expect(row).toContainText("Version 1.0.0")
   written.push(file(names.app), file(names.cli))
-  await row.getByRole("button", { name: "Install", exact: true }).click()
-  await expect(row.getByRole("button", { name: "Installed", exact: true })).toBeVisible()
+  await row.getByRole("button", { name: /^Install( vector-|$)/ }).click()
+  await expect(row.getByText("Installed", { exact: true })).toBeVisible()
   const installed = await vectorCli(["playbooks", names.cli], project, undefined, site.env)
   expect(installed.output).toContain(`Installed ${names.cli} 1.2.0. Start it with /workflow ${names.cli}.`)
   // The account's sign-in never goes to the download host.
@@ -231,8 +239,7 @@ test("signed in, the Playbooks listing needs vectordev.ai: unreachable, Settings
   await restartEngine({ env: { VECTOR_CLI_TOKEN: `acceptance-${token("token")}` } })
   const project = await newProject("playbooks-signed-in")
   await openProject(page, project)
-  const settings = await openSettings(page, "Agents")
-  const card = settings.locator('[data-component="settings-playbooks"]')
+  const card = await openPlaybooks(page)
   await expect(card.getByRole("alert")).toBeVisible()
   await expect(card.getByRole("alert")).not.toContainText(SIGN_IN)
   const listing = await engineGet("/experimental/workflow/playbooks")

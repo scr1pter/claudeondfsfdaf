@@ -11,6 +11,7 @@ import scenario, {
   type PlanOptions,
 } from "../tools/signature-scenarios/plan"
 import { seedSignature } from "./flag"
+import { answerRetention } from "./retention"
 
 const COMMENT = "Use the words ‘Evidence may be stale’."
 const KEY = "vector.plan"
@@ -718,6 +719,31 @@ test("drafting: the file waits for the plan, and Discard stops the writing first
   await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
   expect((await only(sent)).parts[0]?.metadata?.[KEY]).toEqual({ op: "discard" })
   expect(calls.filter((call) => call === "abort" || call === "message")).toEqual(["abort", "message"])
+})
+
+test("ready: Discard gives up a message that still waits to go out, and its words stay", async ({ page }) => {
+  const known = Promise.withResolvers<Record<string, never>>()
+  const sent = await open(page, {
+    comments: {},
+    tune: (mock) => (mock.capabilities = { ...mock.capabilities, zeroDataRetention: true }),
+    intercept: (page) => answerRetention(page, () => known.promise),
+  })
+  await openPane(page)
+  const box = page.getByRole("textbox", { name: "Message Vector", exact: true })
+  await box.fill("Plan it with fewer steps")
+  await box.press("Enter")
+  const waits = page.getByText("Not sent yet.", { exact: false })
+  await expect(waits).toBeVisible()
+  await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
+  expect((await only(sent)).parts[0]?.metadata?.[KEY]).toEqual({ op: "discard" })
+  await expect(waits).toHaveCount(0)
+  const answered = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/zdr"))
+  known.resolve({})
+  await answered
+  await expect(box).toHaveText("Plan it with fewer steps")
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  expect(sent).toHaveLength(1)
 })
 
 test("drafting: the pane does not open by itself on a narrow window", async ({ page }) => {

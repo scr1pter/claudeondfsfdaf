@@ -81,6 +81,8 @@ const states: BoardStates = {
     messages: { false: { scenarioOptions: { messages: false } } },
     ...agentSessionTweaks,
   },
+  // The board reads both only in the agent's own view.
+  dependent: ["picker", "failed"],
   pairs: agentSessionPairs,
 }
 

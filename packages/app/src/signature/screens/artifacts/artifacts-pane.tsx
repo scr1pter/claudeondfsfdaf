@@ -599,17 +599,6 @@ function Ask(props: {
   onDone(title?: string): void
 }) {
   const [name, setName] = createSignal(props.title)
-  // The dialog gives the focus to its first button, one turn after it opens. A new name is what this one is open for.
-  onMount(() => {
-    if (props.type !== "rename") return
-    setTimeout(() =>
-      setTimeout(() => {
-        const field = document.querySelector<HTMLInputElement>(".vxs-artifacts-dialog input")
-        field?.focus()
-        field?.select()
-      }),
-    )
-  })
   const words = () =>
     ({
       rename: {
@@ -658,6 +647,7 @@ function Ask(props: {
         <Show when={props.type === "rename"}>
           <VxsDialogBody>
             <VxsTextField
+              data-vxs-focus="select"
               aria-label={props.t("vxs.artifacts.rename.label")}
               value={name()}
               onInput={(event) => setName(event.currentTarget.value)}

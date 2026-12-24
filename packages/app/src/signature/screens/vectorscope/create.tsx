@@ -1,8 +1,8 @@
-// New pull request: the form at the top of the Overview page. What it holds and what it sends are today's model's, so
-// closing it keeps the text.
+// New pull request: the form at the top of the Overview page, and over an open pull request, where its board draws it
+// plainer. What it holds and what it sends are today's model's, so closing it keeps the text.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
-import { createEffect, createUniqueId, For, onMount, Show } from "solid-js"
+import { createEffect, createUniqueId, For, onMount, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { BranchOption } from "@/components/session/branch-picker-rows"
 import { useLanguage } from "@/context/language"
@@ -13,7 +13,38 @@ import type { VectorscopeState } from "./state"
 
 export const CREATE_FORM = "vectorscope-create-form"
 
-export function CreatePullRequest(props: { state: VectorscopeState; defaultBranch?: string }) {
+type Props = { state: VectorscopeState; defaultBranch?: string; /** Over an open pull request. */ over?: boolean }
+
+/** The form while it is open, and the pull request it made. */
+export function NewPullRequest(props: Props & { off?: boolean }) {
+  const language = useLanguage()
+  const model = () => props.state.model
+  // Over a pull request only one that was made from there: the Overview keeps the last one.
+  const before = props.over ? untrack(() => model().createdUrl()) : undefined
+  const made = () => {
+    const url = model().createdUrl()
+    return url && url !== before ? url : undefined
+  }
+  return (
+    <>
+      <Show when={model().createOpen() && !props.off}>
+        <Form state={props.state} defaultBranch={props.defaultBranch} over={props.over} />
+      </Show>
+      <Show when={!model().createOpen() && made()}>
+        {(url) => (
+          <div data-vxs-part="vs-created" role="status">
+            <span>{language.t("vxs.vectorscope.create.done")}</span>
+            <a href={url()} target="_blank" rel="noopener noreferrer">
+              {language.t("vxs.vectorscope.create.done.open")}
+            </a>
+          </div>
+        )}
+      </Show>
+    </>
+  )
+}
+
+function Form(props: Props) {
   const language = useLanguage()
   const model = () => props.state.model
   const title = createUniqueId()
@@ -27,15 +58,20 @@ export function CreatePullRequest(props: { state: VectorscopeState; defaultBranc
       id={CREATE_FORM}
       aria-label={language.t("vxs.vectorscope.create")}
       data-vxs-part="vs-create"
+      data-over={props.over ? "" : undefined}
       onSubmit={(event) => {
-        if (!ready()) return event.preventDefault()
-        void model().createPr(event)
+        if (ready()) return void model().createPr(event)
+        event.preventDefault()
+        // Its button is lit there from the start, and asks for the title.
+        if (props.over && !model().busy()) field?.focus()
       }}
     >
       <div data-vxs-part="vs-create-head">
-        <span aria-hidden="true">
-          <Pull />
-        </span>
+        <Show when={!props.over}>
+          <span aria-hidden="true">
+            <Pull />
+          </span>
+        </Show>
         <h2>{language.t("vxs.vectorscope.create")}</h2>
         <span data-vxs-part="vs-gap" />
         <button
@@ -58,14 +94,16 @@ export function CreatePullRequest(props: { state: VectorscopeState; defaultBranc
             type="text"
             autocomplete="off"
             maxlength={256}
-            placeholder={language.t("vxs.vectorscope.create.title.hint")}
+            placeholder={language.t(
+              props.over ? "vxs.vectorscope.create.title.hint.page" : "vxs.vectorscope.create.title.hint",
+            )}
             value={model().createTitle()}
             onInput={(event) => model().setCreateTitle(event.currentTarget.value)}
           />
         </div>
         <div>
           <span aria-hidden="true">{language.t("vxs.vectorscope.create.base")}</span>
-          <BaseBranch {...props} />
+          <BaseBranch state={props.state} defaultBranch={props.defaultBranch} />
         </div>
       </div>
       <label for={body}>{language.t("vxs.vectorscope.create.body")}</label>
@@ -74,7 +112,9 @@ export function CreatePullRequest(props: { state: VectorscopeState; defaultBranc
         data-vxs-part="vs-field"
         rows={3}
         maxlength={1_000_000}
-        placeholder={language.t("vxs.vectorscope.create.body.hint")}
+        placeholder={language.t(
+          props.over ? "vxs.vectorscope.create.body.hint.page" : "vxs.vectorscope.create.body.hint",
+        )}
         value={model().createBody()}
         onInput={(event) => model().setCreateBody(event.currentTarget.value)}
       />
@@ -95,7 +135,7 @@ export function CreatePullRequest(props: { state: VectorscopeState; defaultBranc
           kind="primary"
           type="submit"
           data-vxs-part="vs-submit"
-          aria-disabled={ready() ? undefined : "true"}
+          aria-disabled={ready() || (props.over && !model().busy()) ? undefined : "true"}
           title={
             model().createTitle().trim()
               ? (model().busy() ?? language.t("vxs.vectorscope.create.submit.tip"))

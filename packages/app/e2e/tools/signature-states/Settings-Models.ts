@@ -2,7 +2,7 @@
 // menu=review-model and local=true. `shell` is always `takeover`. The models are stand-ins (signature-scenarios/models.ts).
 
 import { modelsSample } from "../signature-scenarios/models"
-import { openSettings, settingsSample } from "../signature-scenarios/settings"
+import { SETTINGS_NAV_MASKS, openSettings, settingsSample } from "../signature-scenarios/settings"
 import { SIDEBAR_KEY, type BoardStates } from "./types"
 
 const open = openSettings("models")
@@ -15,12 +15,13 @@ const states: BoardStates = {
   defaults: {
     glass: "50",
     accent: "#9274EC",
-    shell: "takeover",
+    shell: "route",
     menu: "none",
     local: "false",
   },
   always: { shell: "takeover" },
   base: {
+    masks: SETTINGS_NAV_MASKS,
     ...open,
     scenario: "models",
     scenarioOptions: { ...open.scenarioOptions, ...sample.scenarioOptions, bars: true },

@@ -55,4 +55,7 @@ export const codium = {
   "vxs.codium.limit.change": "Change plan",
   "vxs.codium.limit.change.tip": "Opens Settings › Account with Monthly plans open",
   "vxs.codium.limit.choose": "Choose another model",
+  "vxs.codium.limit.others": "Models outside your plan",
+  "vxs.codium.limit.all": "All models…",
+  "vxs.codium.limit.all.tip": "Opens the model picker",
 }

@@ -36,15 +36,32 @@ async function stopped(page: Page) {
   return notice
 }
 
-for (const name of ["Dismiss", "Stop them too"]) {
-  test(`${name} on the Stop notice gives the keyboard to the message box`, async ({ page }) => {
-    const notice = await stopped(page)
-    await notice.getByRole("button", { name, exact: true }).focus()
-    await page.keyboard.press("Enter")
-    await expect(notice).toHaveCount(0)
-    await expect(composer(page)).toBeFocused()
-  })
-}
+test("Stop them too on the Stop notice gives the keyboard to the message box", async ({ page }) => {
+  const notice = await stopped(page)
+  await notice.getByRole("button", { name: "Stop them too", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect(notice).toHaveCount(0)
+  await expect(composer(page)).toBeFocused()
+})
+
+// Closing any notice gives the keyboard back to where it was, and only then to the message box.
+test("Dismiss on the Stop notice gives the keyboard back to where it was", async ({ page }) => {
+  const notice = await stopped(page)
+  await expect(submitButton(page)).toBeFocused()
+  await notice.getByRole("button", { name: "Dismiss", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect(notice).toHaveCount(0)
+  await expect(submitButton(page)).toBeFocused()
+})
+
+test("Dismiss on the Stop notice, with the keyboard nowhere, gives it to the message box", async ({ page }) => {
+  const notice = await stopped(page)
+  await submitButton(page).blur()
+  await notice.getByRole("button", { name: "Dismiss", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect(notice).toHaveCount(0)
+  await expect(composer(page)).toBeFocused()
+})
 
 for (const reducedMotion of ["no-preference", "reduce"] as const)
   test(`Show tasks on the Stop notice gives the keyboard to the Tasks pane (motion: ${reducedMotion})`, async ({
