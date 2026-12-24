@@ -2426,7 +2426,13 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     yield* bump(row.repository_id)
     const next = yield* find(place, id, true)
     return next ? { type: "merged" as const, entry: toEntry(next) } : undefined
-  }, (effect) => db.transaction(() => effect).pipe(Effect.orDie))
+  }, (effect, _place, _id, change) =>
+    db.transaction(() => effect).pipe(
+      Effect.orDie,
+      // Rejecting forgets, and the log can only be emptied outside the transaction.
+      Effect.tap(() => (change.action === "reject" ? BrainDatabase.scrub(db) : Effect.void)),
+    ),
+  )
 
   // Forgetting is a real delete: the row and its evidence go, and only a hash of the text stays so it is not learned
   // again for 180 days.
