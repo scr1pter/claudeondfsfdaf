@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
+import { ONBOARDING_KEY } from "../signature/flag"
 import { settingsAt, signature } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
@@ -157,10 +158,17 @@ export const test = base.extend<Fixtures>({
   checklist: [
     async ({ page, firstRun }, use) => {
       // A fresh browser context is a first run, so the checklist opens over Home in every test.
-      if (firstRun === "dismiss")
+      if (firstRun === "dismiss") {
         await page.addLocatorHandler(page.getByRole("heading", { name: /first steps/i }), () =>
           page.getByRole("button", { name: "Keep building" }).click(),
         )
+        // The new design's Getting started opens over Home by itself a moment later, in the middle of a test's click.
+        await page.addInitScript((key) => {
+          // A sandboxed frame has no storage.
+          if (origin === "null") return
+          localStorage.setItem(key, JSON.stringify({ tour: true, ...JSON.parse(localStorage.getItem(key) ?? "{}") }))
+        }, ONBOARDING_KEY)
+      }
       await use()
     },
     { auto: true },
