@@ -321,6 +321,16 @@ describe("Settings → Memory", () => {
     expect(row("Write plain English.")).toBeUndefined()
     expect(row("mem_1")?.querySelector("textarea")?.value).toBe("Keep answers short and")
 
+    // What the last filter listed does not stay under another one that could not be read.
+    state.answer = GONE
+    const archived = [...page.host.querySelectorAll<HTMLButtonElement>('[aria-label="Which entries"] button')]
+    archived.find((item) => item.textContent?.trim() === "Archived")!.click()
+    await until(() => page.host.textContent!.includes("Memory is not available."))
+    expect(row("mem_1")).toBeUndefined()
+    state.answer = undefined
+    await back()
+    expect(row("mem_1")).toBeDefined()
+
     // An engine that refuses, as it does a guest, takes the list off the page.
     state.answer = FORBIDDEN
     await back()

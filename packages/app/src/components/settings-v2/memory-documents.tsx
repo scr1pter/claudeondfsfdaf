@@ -1,5 +1,5 @@
-import type { MemoryDocument, VectorClient } from "@vectordevai/sdk/v2/client"
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js"
+import type { MemoryDocument, MemoryDocumentList, VectorClient } from "@vectordevai/sdk/v2/client"
+import { For, Show, createEffect, createResource, createSignal, onCleanup, type ResourceFetcherInfo } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
@@ -77,7 +77,7 @@ export function SettingsMemoryDocuments(props: {
       const client = props.client()
       return client ? { client, version: version() } : false
     },
-    (input, info) =>
+    (input, info: ResourceFetcherInfo<MemoryDocumentList | undefined>) =>
       // What stays listed while the engine is gone is a new object, so that polling goes on.
       input.client.memory.documents
         .list()
