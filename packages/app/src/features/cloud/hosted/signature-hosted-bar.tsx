@@ -16,6 +16,7 @@ import { useFrameContext } from "@/signature/frame/frame-context"
 import { useSidePanelState } from "@/signature/header/panels-button"
 import { panelCommand } from "@/signature/registry/panels"
 import { CloudGlyph } from "@/signature/screens/cloud-computer/glyph"
+import { oneClick } from "@/utils/one-press"
 import {
   DialogHostedJobs,
   hideKeptOffer,
@@ -111,7 +112,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
   const live = () => (settled(props.computer.failure()) ? [] : props.computer.live())
   // While the chat works, its own line stands here (session-composer-region.tsx).
   const working = () => {
-    const session = live().find((item) => item.id === props.computer.run())
+    const session = props.computer.running()
     if (session?.state !== "running") return undefined
     return sync().data.session_working(props.computer.sessionID() ?? "") ? undefined : session
   }
@@ -164,10 +165,10 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               aria-pressed={paned(run.session) ? shown() : undefined}
               title={tip()}
               onKeyDown={onePress}
-              onClick={() => {
+              onClick={oneClick(() => {
                 if (shown()) return layout.view().reviewPanel.close()
                 if (!beside(run.session)) void actions.watch(run.session, control() ? "control" : "view")
-              }}
+              })}
               {...waits(busy())}
             >
               {language.t(typing() ? "vxs.cloud.control" : "vxs.cloud.watch")}
@@ -178,7 +179,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               size={24}
               kind="primary"
               title={control() ? language.t("vxs.cloud.release.tip") : (held() ?? language.t("vxs.cloud.takeover.tip"))}
-              onClick={() => void (control() ? actions.release(run.session) : actions.takeover(run.session))}
+              onClick={oneClick(() => void (control() ? actions.release(run.session) : actions.takeover(run.session)))}
               onKeyDown={onePress}
               {...waits(busy())}
             >

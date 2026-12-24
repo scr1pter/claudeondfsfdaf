@@ -1,5 +1,5 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { Show } from "solid-js"
+import { Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { onePress } from "@/features/cloud/hosted/signature-hosted-bar"
 import type { UsedMonth } from "@/signature/screens/codium/codium-model"
@@ -20,7 +20,7 @@ export function TurnErrorCard(props: { text: string; label?: string }) {
  * A turn Codium did not run because this month's usage is gone (U32; Codium board, view=limit): when the plan renews or
  * ends, and the two ways on. Its look is in signature/screens/codium/codium.css.
  */
-export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => void; chooseModel: () => void }) {
+export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => void; chooseModel: JSX.Element }) {
   const language = useLanguage()
   return (
     <section aria-label={language.t("vxs.codium.limit.label")} data-vxs-codium="limit">
@@ -49,9 +49,7 @@ export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => voi
         >
           {language.t("vxs.codium.limit.change")}
         </VxsButton>
-        <VxsButton kind="secondary" aria-haspopup="menu" onKeyDown={onePress} onClick={() => props.chooseModel()}>
-          {language.t("vxs.codium.limit.choose")}
-        </VxsButton>
+        {props.chooseModel}
       </div>
     </section>
   )

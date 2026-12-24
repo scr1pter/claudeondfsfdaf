@@ -2,6 +2,14 @@
 // of Codium that is used up. Pure, so the tests read it without a page.
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { HostedJob } from "@/features/cloud/hosted/hosted-model"
+import {
+  groupOf,
+  keyedProviders,
+  pickerGroups,
+  pickerRecents,
+  type GroupID,
+} from "@/signature/composer/model-picker/sections"
+import { pickerModelKey, type PickerModel } from "@/utils/provider-brand"
 
 const DAY = 24 * 60 * 60_000
 
@@ -50,4 +58,39 @@ export function monthRefused(action: ModelPlanStatus.Action, text: string) {
   if (action !== "credits") return false
   const parts = ModelPlanStatus.failureParts(text)
   return !parts.payment && (parts.kind === undefined || parts.kind === "credits")
+}
+
+// The person's own come first, as on the board; the free ones, which have a limit of their own, last.
+const PLACE = ["local", "key", "provider", "custom", "free"]
+
+/**
+ * The two models offered while the month is used up, none of them Codium's: those used lately, then the first of each of
+ * the picker's sections. The order is the sections', so a pick does not turn the rows around.
+ */
+export function outsidePlan<T extends PickerModel>(input: {
+  models: readonly T[]
+  recent: readonly (PickerModel | undefined)[]
+  popular: readonly string[]
+  hosted: (model: PickerModel) => boolean
+  now: number
+  /** Today's free limit is used. */
+  freeUsed: boolean
+}): { model: T; group: GroupID }[] {
+  const keyed = keyedProviders(input.models)
+  const group = (model: PickerModel) => groupOf(model, { hosted: input.hosted, keyed })
+  const place = (id: GroupID) => PLACE.indexOf(id.split(":")[0]!)
+  const models = input.models.filter(
+    (model) => place(group(model)) >= 0 && !(input.freeUsed && group(model) === "free"),
+  )
+  const firsts = pickerGroups({ ...input, models, term: "" })
+    .toSorted((a, b) => place(a.id) - place(b.id))
+    .flatMap((item) => item.lead.slice(0, 1))
+  return [
+    ...new Map(
+      [...pickerRecents(models, input.recent, undefined), ...firsts].map((item) => [pickerModelKey(item), item]),
+    ).values(),
+  ]
+    .slice(0, 2)
+    .map((model) => ({ model, group: group(model) }))
+    .toSorted((a, b) => place(a.group) - place(b.group))
 }

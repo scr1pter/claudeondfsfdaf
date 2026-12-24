@@ -34,6 +34,8 @@ export type CodiumOptions = CloudOptions & {
   plan?: Partial<Plan> | null
   /** The last turn of the Warn session was refused with these words. */
   refused?: string
+  /** The models beside the plan: the board's two, `free` for one free model more, `none` for none of them. */
+  outside?: "free" | "none"
   /** The queue. Default: the board's two jobs. */
   jobs?: Job[]
   queue?: "open" | "waiting" | "paused" | "closed"
@@ -254,6 +256,51 @@ async function connectJobs(page: Page, options: CodiumOptions) {
   })
 }
 
+/** Models that do not count towards the plan: one on a server of the person's, one on their own key. */
+function outside(options: CodiumOptions, inner: Scenario): Scenario {
+  if (options.outside === "none") return inner
+  const model = (providerID: string, id: string, name: string, fields: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    providerID,
+    limit: { context: 128_000 },
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+    capabilities: { toolcall: true, output: { text: true } },
+    variants: {},
+    ...fields,
+  })
+  const provider = (source: string, item: ReturnType<typeof model>, name: string) => ({
+    id: item.providerID,
+    name,
+    source,
+    env: [],
+    options: {},
+    models: { [item.id]: item },
+  })
+  const paid = { cost: { input: 3, output: 3, cache: { read: 0, write: 0 } } }
+  const freeModel = { freeModel: { source: "shared", dataPolicy: "may-train" } }
+  const more = [
+    provider("config", model("gpu-box", "coder-medium", "coder-medium"), "GPU box"),
+    provider("api", model("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", paid), "Anthropic"),
+    ...(options.outside === "free"
+      ? [provider("custom", model("vector", "sample/north-coder:free", "North Coder", freeModel), "Vector")]
+      : []),
+  ]
+  const known = inner.mock.provider as { all: unknown[]; connected: string[]; default: Record<string, string> }
+  return {
+    ...inner,
+    mock: {
+      ...inner.mock,
+      provider: {
+        ...known,
+        all: [...known.all, ...more],
+        connected: [...known.connected, ...more.map((item) => item.id)],
+        hosted: [{ providerID: "gpu-box", modelID: "coder-medium", origin: "http://gpu-box:8000", local: false }],
+      },
+    },
+  }
+}
+
 /** Exactly as tall as what the board draws here. The heading of a table is the one part with an odd height. */
 const ANSWER = [
   "Findings now carry an evidence state: checked, missing or stale.",
@@ -328,7 +375,7 @@ function chat(options: CodiumOptions): Scenario {
 }
 
 export default function scenario(options: CodiumOptions = {}): Scenario {
-  const inner = options.chat ? chat(options) : cloudScenario(options)
+  const inner = options.chat ? outside(options, chat(options)) : cloudScenario(options)
   const plan = { id: "vector-100", name: "Max", left: 0.64, renewsAt: RENEWS, cancelAtPeriodEnd: false }
   return {
     ...inner,

@@ -420,3 +420,33 @@ html[data-shell="signature"] [data-vxs-codium="limit"] [data-slot="actions"] {
   margin-top: 12px;
   padding-left: 20px;
 }
+
+/* The menu behind "Choose another model": the check stands before the name, and the last row lines up with the names. */
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-heading"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"][role="menuitemradio"] {
+  padding: 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"] [data-part="check"] {
+  order: -1;
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"] [data-part="meta"] {
+  letter-spacing: 0;
+  font-variant-numeric: normal;
+}
+
+html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"][role="menuitem"] {
+  padding-left: 32px;
+}
+
+/* It stands at the message box's model, which it changes: that chip shows as open too. */
+html[data-shell="signature"]
+  body:has([data-vxs-codium="others"]:not([data-closed]))
+  [data-component="vxs-chip"][data-action="prompt-model"] {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}

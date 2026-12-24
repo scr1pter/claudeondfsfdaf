@@ -3,13 +3,13 @@
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { CodiumError } from "@/components/codium-error"
-import { useCommand } from "@/context/command"
 import { usePlatform } from "@/context/platform"
 import { useNow } from "@/features/cloud/hosted/signature-hosted-bar"
 import { CodiumLimitCard } from "@/pages/session/timeline/turn-error-card"
 import { openDoor } from "@/signature/frame/doors"
 import { codiumStatus, newestRead, onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
 import { monthRefused, usedMonth } from "./codium-model"
+import { OtherModel } from "./other-model"
 
 // The account's status as last read, for every card: a row that mounts again as the timeline scrolls starts with the
 // answer it had. A signal and not a resource: a pending resource would blank the session page (codium-error.tsx).
@@ -18,7 +18,6 @@ const reads = newestRead()
 
 export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.Action }) {
   const platform = usePlatform()
-  const command = useCommand()
   const refused = () => monthRefused(props.action, props.text)
   const now = useNow()
   const read = () => {
@@ -58,7 +57,7 @@ export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.A
         <CodiumLimitCard
           month={month()}
           changePlan={() => openDoor("settings", { rest: "account" })}
-          chooseModel={() => command.trigger("model.choose")}
+          chooseModel={<OtherModel />}
         />
       )}
     </Show>

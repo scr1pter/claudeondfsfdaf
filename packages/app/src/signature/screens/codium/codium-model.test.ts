@@ -1,7 +1,8 @@
 // What the Codium board's cards say (U32). Run: bun test --isolate --preload ./happydom.ts <this file>
 import { describe, expect, test } from "bun:test"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
-import { aim, moment, monthRefused, usedMonth } from "./codium-model"
+import type { PickerModel } from "@/utils/provider-brand"
+import { aim, moment, monthRefused, outsidePlan, usedMonth } from "./codium-model"
 
 // The clock is this computer's, so the times are made on it too.
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime()
@@ -68,5 +69,64 @@ describe("a month of Codium used up", () => {
     expect(monthRefused("credits", `${text} Change plan at ${ModelPlanStatus.MANAGE_URL}`)).toBe(false)
     expect(monthRefused("sign-in", text)).toBe(false)
     expect(monthRefused("unavailable", text)).toBe(false)
+  })
+})
+
+describe("the models outside the plan", () => {
+  const model = (provider: string, id: string, fields: Record<string, unknown> = {}) => {
+    const { source, ...rest } = fields
+    return {
+      id,
+      name: id,
+      provider: { id: provider, name: provider, source: source ?? "api" },
+      cost: { input: 3, output: 3, cache: { read: 0, write: 0 } },
+      limit: { context: 128_000 },
+      capabilities: { toolcall: true, output: { text: true } },
+      ...rest,
+    } as unknown as PickerModel
+  }
+  const plan = model("vector-plan", "vector/codium-auto", { source: "custom", codium: { auto: {} } })
+  const free = model("vector", "free-one", {
+    source: "custom",
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+    freeModel: { source: "shared" },
+  })
+  const box = model("gpu-box", "coder", { source: "config" })
+  const [first, second] = [model("anthropic", "own-one"), model("anthropic", "own-two")]
+  const all = [plan, free, first, second, box]
+  const offered = (input: Partial<Parameters<typeof outsidePlan>[0]> = {}) =>
+    outsidePlan({
+      models: all,
+      recent: [],
+      popular: ["anthropic"],
+      hosted: (item) => item.provider.id === "gpu-box",
+      now: NOW,
+      freeUsed: false,
+      ...input,
+    }).map((item) => [item.model.id, item.group])
+
+  test("one of each kind: the person's own server first, then their key, then a free one", () => {
+    expect(offered()).toEqual([
+      ["coder", "local"],
+      ["own-one", "key"],
+    ])
+    expect(offered({ models: [plan, free, first] })).toEqual([
+      ["own-one", "key"],
+      ["free-one", "free"],
+    ])
+  })
+
+  test("a model used lately takes a place, and a Codium one never", () => {
+    expect(offered({ recent: [plan, second, undefined, free] })).toEqual([
+      ["own-two", "key"],
+      ["free-one", "free"],
+    ])
+    // The rows keep their order whichever was used last.
+    expect(offered({ recent: [first, box] })).toEqual(offered({ recent: [box, first] }))
+  })
+
+  test("no free model once today's free limit is used, and nothing without another model", () => {
+    expect(offered({ models: [plan, free], freeUsed: true })).toEqual([])
+    expect(offered({ models: [plan] })).toEqual([])
   })
 })

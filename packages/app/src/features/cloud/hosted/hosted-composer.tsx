@@ -184,6 +184,9 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     kept,
     /** This chat's newest run started here, live or not. */
     run: () => runFor(server(), sessionID()),
+    /** That run while it is live. None while signed out or with Vector Local on: nothing is known of it then. */
+    running: () =>
+      settled(reading.failure()) ? undefined : reading.live().find((item) => item.id === runFor(server(), sessionID())),
     /** Remembers which chat started a run (the service does not know the chat). */
     link: (run: HostedSession, session: string | undefined) => {
       if (!session) return

@@ -124,7 +124,9 @@ export function HostChip(props: {
   const global = useGlobal()
   const host = createMemo(() => hostName(serverSDK().server))
   const chosen = () => props.cloud?.chosen() === true
-  const label = () => (chosen() ? language.t("vxs.composer.host.cloud") : host().label)
+  // The menu's rows stay with where a message goes; a run this conversation started shows on the chip alone.
+  const cloud = () => chosen() || props.cloud?.running() === true
+  const label = () => (cloud() ? language.t("vxs.composer.host.cloud") : host().label)
   const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
   return (
     <VxsMenu placement="top-start" modal={false}>
@@ -137,7 +139,7 @@ export function HostChip(props: {
           data-action="prompt-host"
           aria-label={label()}
         >
-          <HostGlyph cloud={chosen() || !host().local} />
+          <HostGlyph cloud={cloud() || !host().local} />
         </VxsMenuTrigger>
       </VxsTooltip>
       <VxsMenuContent data-vxs-chips="host" width={240} label={language.t("vxs.composer.host.menu")}>

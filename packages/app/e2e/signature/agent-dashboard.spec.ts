@@ -966,6 +966,22 @@ test.describe("a cloud session that needs the person", () => {
     await expect(dashboard(page)).toBeVisible()
   })
 
+  test("a double click on Take over does not give the computer back", async ({ page }) => {
+    await cloud(page, true)
+    await open(page)
+    await card(page, `cloud:${ID}`).click()
+    await page.getByRole("dialog").getByRole("button", { name: "Take over" }).click()
+    const mine = page.getByRole("dialog", { name: "You have control of Order the test phones" })
+    const back = mine.getByRole("button", { name: "Give back" })
+    await expect(back).toBeEnabled()
+    const box = (await back.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down({ clickCount: 2 })
+    await page.mouse.up({ clickCount: 2 })
+    await expect(back).toBeEnabled()
+    expect(await asked(page)).toEqual(["takeover", "control"])
+  })
+
   test("under zero data retention it is watched and not taken over", async ({ page }) => {
     await cloud(page, true)
     await open(page, {}, { retention: () => ({ enabled: true, web: false }) })

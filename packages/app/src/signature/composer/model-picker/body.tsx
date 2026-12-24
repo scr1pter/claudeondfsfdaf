@@ -31,7 +31,6 @@ import { createPointerGuard, useNotZdr, useOffInLocal } from "@/components/model
 import { createPickerCurrent } from "@/components/model-picker-state"
 import { pickerGroupLabel } from "@/components/settings-v2/zdr-model"
 import { useLanguage } from "@/context/language"
-import { useNotification } from "@/context/notification"
 import { usePlatform } from "@/context/platform"
 import { useOptionalSDK } from "@/context/sdk"
 import { useServerSync } from "@/context/server-sync"
@@ -62,7 +61,6 @@ import {
   entryNavigation,
   firstSentence,
   fixedEntries,
-  freeLimitUsed,
   groupOf,
   groupOpen,
   isLocked,
@@ -77,11 +75,11 @@ import {
   routes,
   SIGN_IN_KEY,
   toggleGroup,
-  type GroupID,
   type OffRow,
   type PickerEntry,
   type PickerGroup,
 } from "./sections"
+import { useFreeLimit, useModelSource } from "./source"
 import { dropStrayClicks } from "./stray-click"
 
 export type ModelPickerBodyProps = {
@@ -117,7 +115,6 @@ export function usePickerDirectory() {
 export function ModelPickerBody(props: ModelPickerBodyProps) {
   const language = useLanguage()
   const platform = usePlatform()
-  const notification = useNotification()
   const serverSync = useServerSync()
   const codiumPlans = useCodiumPurchase()
   const directory = () => props.directory()
@@ -155,12 +152,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     if (props.fixed) return undefined
     return hostedServer(catalog().hosted, { providerID: model.provider.id, modelID: model.id })
   }
-  const serverName = (model: PickerModel) => {
-    const found = server(model)
-    if (!found) return undefined
-    if (found.local) return language.t("vxs.models.server.here")
-    return URL.canParse(found.origin) ? new URL(found.origin).hostname : found.origin
-  }
+  const { serverName, source } = useModelSource(server)
 
   const models = createMemo(() =>
     props.model
@@ -182,14 +174,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       hosted: (model) => !!server(model),
     }),
   )
-  const limited = createMemo(() => {
-    const dir = directory()
-    if (!dir) return false
-    return freeLimitUsed(
-      notification.project.all(dir).flatMap((item) => (item.type === "error" ? [item.error] : [])),
-      now,
-    )
-  })
+  const limited = useFreeLimit(directory, now)
   // Above `entries`, which runs at once.
   const offEntries = () =>
     pickerEntries({
@@ -431,11 +416,6 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
 
   // The word after a model's name. In Current and Recently used it says where the model comes from; in a section that
   // mixes providers it names the provider, and in Vector Local the server when two of them have the same model.
-  const source = (id: GroupID, model: PickerModel) => {
-    if (id === "local") return serverName(model)
-    if (id === "codium" || id === "free" || id === "key" || id === "custom") return language.t(`vxs.models.tag.${id}`)
-    return brandProviderName(model.provider.id, model.provider.name)
-  }
   const tag = (entry: EntryOf<"model">) => {
     const model = entry.item
     const listing = codiumBadge(model)
