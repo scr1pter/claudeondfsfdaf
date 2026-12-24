@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
+import { installSseTransport } from "../utils/sse-transport"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
@@ -180,13 +181,42 @@ test("flag on: the session menu takes the keyboard and gives focus back", async 
   await expect(trigger).toBeFocused()
 })
 
+test("flag on: the branch search names the row Enter takes, and none before a key or a letter", async ({ page }) => {
+  // No agent works here, so the branches can be switched.
+  const idle = scenario()
+  await open(page, {
+    setup: {
+      ...idle,
+      setup: async (page, baseURL) => {
+        await idle.setup?.(page, baseURL)
+        await page.route(/\/session\/status(?:\?|$)/, (route) =>
+          route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } }),
+        )
+      },
+    },
+  })
+  await page.locator('[data-vxs-part="branch-chip"]').click()
+  const dialog = page.getByRole("dialog", { name: "Switch branch" })
+  const field = dialog.getByRole("combobox")
+  const marked = dialog.locator("[data-active]")
+  await expect(field).toBeFocused()
+  await expect(field).not.toHaveAttribute("aria-activedescendant")
+  await expect(marked).toHaveCount(0)
+  for (const key of ["ArrowDown", "z"]) {
+    await page.keyboard.press(key)
+    await expect(marked).toHaveCount(1)
+    await expect(field).toHaveAttribute("aria-activedescendant", (await marked.getAttribute("id")) ?? "")
+  }
+  await expect(marked).toHaveText("Create branch")
+})
+
 test("flag on: the branch chip opens Switch branch with the search field focused", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-part="branch-chip"]').click()
   const dialog = page.getByRole("dialog", { name: "Switch branch" })
   await expect(dialog).toBeVisible()
   expect((await box(page, "[data-vxs-branch-popover]")).width).toBe(300)
-  await expect(dialog.getByRole("searchbox")).toBeFocused()
+  await expect(dialog.getByRole("combobox")).toBeFocused()
   await expect(dialog.locator('[data-vxs-part="branch-row"][aria-current="true"]')).toHaveCount(1)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
@@ -281,3 +311,40 @@ test("flag off: today's session header is unchanged", async ({ page }) => {
   await expect(page.locator("[data-vector-session-header]").first()).toBeAttached()
   await expect(page.locator("[data-vector-session-tool]").first()).toBeAttached()
 })
+
+for (const on of [true, false])
+  test(`another person is ${on ? "a person" : "said as today"} with the switch ${on ? "on" : "off"}`, async ({
+    page,
+  }) => {
+    const server = "http://127.0.0.1:4096"
+    const joined = (username: string, clientID: string) => ({
+      type: "client.joined",
+      properties: { username, clientID, at: Date.now() },
+    })
+    const stream = await installSseTransport(page, { server, path: "/event", connected: true })
+    await open(page, { on })
+    const mark = (await stream.waitForConnection()).headers["x-vector-profile"]
+    await stream.send(joined("vector", "cli_1"))
+    const banner = page.locator('[data-component="presence-banner"]')
+    if (!on) {
+      await expect(banner.getByRole("status")).toHaveText("vector joined")
+      await expect(banner.getByText("You + 1 teammate", { exact: true })).toBeVisible()
+      expect(mark).toBeUndefined()
+      return
+    }
+    await expect(banner.getByRole("status")).toHaveText("Someone joined")
+    await expect(banner.getByText("You and 1 other person", { exact: true })).toBeVisible()
+    await stream.send(joined("grace", "cli_2"))
+    await expect(banner.getByRole("status")).toHaveText("grace joined")
+    await expect(banner.getByLabel("You and 2 other people: grace", { exact: true })).toBeVisible()
+    await stream.send({ type: "client.left", properties: { username: "grace", clientID: "cli_2", at: Date.now() } })
+    await expect(banner.getByRole("status")).toHaveText("grace left")
+    await expect(banner.getByText("You and 1 other person", { exact: true })).toBeVisible()
+
+    // A second window sends the same mark, so the server knows whose it is and tells neither about the other.
+    const second = await page.context().newPage()
+    const other = await installSseTransport(second, { server, path: "/event", connected: true })
+    await open(second)
+    expect(mark).toBeTruthy()
+    expect((await other.waitForConnection()).headers["x-vector-profile"]).toBe(mark)
+  })

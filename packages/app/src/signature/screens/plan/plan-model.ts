@@ -11,6 +11,22 @@ export function stepLook(view: Pick<Plan.View, "state" | "status" | "current">, 
   return status
 }
 
+/**
+ * The plan call that is being written, and the newest line the engine sent of it. It is in the agent's newest message,
+ * also when the person has sent another request since. A call that was saved or went wrong is not being written.
+ */
+export function writing(
+  messages: readonly { id: string; role: string; time: { created: number; completed?: number } }[],
+  parts: (message: string) => readonly { id: string; type: string; tool?: string; state?: { status: string } }[],
+  drafts: Record<string, string | undefined>,
+) {
+  const message = messages.findLast((item) => item.role === "assistant")
+  if (!message || message.time.completed) return undefined
+  const call = parts(message.id).findLast((part) => part.type === "tool" && part.tool === "plan_write")
+  if (!call || !["pending", "running"].includes(call.state?.status ?? "")) return undefined
+  return { id: call.id, line: drafts[call.id]?.trimEnd().split("\n").at(-1) }
+}
+
 export type SubstepLook = "pending" | "running" | "done"
 
 /** Sub-steps follow their step: struck through with it, and in a step that began, up to the one it has reached. */

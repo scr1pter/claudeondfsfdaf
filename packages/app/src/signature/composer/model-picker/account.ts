@@ -47,7 +47,8 @@ export function usePickerAccount() {
     const sample = signatureSample()
     if (sample.signedOut) return { signedOut: true, offPlan: false }
     if (sample.account?.plan === CodiumPlan.FREE) return { signedOut: false, offPlan: true }
-    if (sample.account) return { signedOut: false, offPlan: false, plan: sample.account.plan, left: sample.account.left }
+    if (sample.account)
+      return { signedOut: false, offPlan: false, plan: sample.account.plan, left: sample.account.left }
     return pickerAccount(status(), codium.status())
   })
 }

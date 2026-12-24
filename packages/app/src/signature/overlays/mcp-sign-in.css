@@ -1,0 +1,38 @@
+/*
+ * Sign-in to an MCP server on another computer (mcp-sign-in.overlay.tsx). Board Settings-More, page=env
+ * dialog=add-server: label 12/16 500 with 6 px under it, a note 12/16 with 6 px over it. The rest is the recipes'.
+ */
+html[data-shell="signature"] [data-vxs="dialog"].vxs-mcp-sign-in,
+html[data-shell="signature"] [data-vxs="dialog"].vxs-mcp-sign-in * {
+  text-rendering: auto;
+}
+
+/* A server's name can be one long word. */
+html[data-shell="signature"] .vxs-mcp-sign-in [data-part="title"] {
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] .vxs-mcp-sign-in label {
+  display: block;
+  margin: 0 0 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] .vxs-mcp-sign-in [data-part="problem"] {
+  margin: 6px 0 0;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-diff-del);
+}
+
+/* Three buttons: on a phone's width they take a second line. */
+html[data-shell="signature"] .vxs-mcp-sign-in [data-vxs="dialog-footer"] {
+  flex-wrap: wrap;
+}
+
+/* The field's border shows its focus, as in the text field recipe; index.css outlines every input with !important. */
+@layer base {
+  html[data-shell="signature"] .vxs-mcp-sign-in input:focus-visible {
+    outline: none !important;
+  }
+}

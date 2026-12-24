@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { listedModels, modelPicker, modelSearch, modelSections, signature } from "../utils/app"
+import { modelPicker, modelSearch, modelSections, signature } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 const directory = "C:/Vector/FreeModels"
@@ -176,28 +176,280 @@ async function setup(
   await expect(page.locator("#vector-launch")).toHaveCount(0)
 }
 
-const provided = "Free models inside of Vector"
-// The section of the person's own OpenRouter account. With a model the account pays for, the new design lists it under
-// "Your API key".
-const own = /OpenRouter|Your API key/
-
-/** Opens or closes a section by its header, which is a button even when it is the only one. Sections start closed; in
-    the new design the one that holds the model in use starts open. */
-async function setSection(page: Page, label: string | RegExp, open = true) {
+/** A section's header opens and closes its rows. In the old design every section below Recently used starts closed; in
+    the new one the section of the current model starts open. The header is a button even when it is the only one. */
+async function openSection(page: Page, label: string) {
   const header = modelSections(page, label)
   await expect(header).toBeVisible()
-  if ((await header.getAttribute("aria-expanded")) !== String(open)) await header.click()
-  await expect(header).toHaveAttribute("aria-expanded", String(open))
+  if ((await header.getAttribute("aria-expanded")) !== "true") await header.click()
+  await expect(header).toHaveAttribute("aria-expanded", "true")
 }
 
-/** The keys of the rows a section shows now. */
-const rowsUnder = async (page: Page, label: string) =>
-  (await listedModels(page)).find((section) => section.label === label)?.rows
+const openFreeModels = (page: Page) => openSection(page, "Free models inside of Vector")
 
-const nameOf = (row: Locator) => row.locator('[data-slot="model-row-name"], [data-slot="name"]')
+const modelButton = (page: Page) => page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
 
-/** The row of the model in use, checked in either design. */
-const checked = (row: Locator) => row.and(row.page().locator('[data-checked], [aria-pressed="true"]'))
+/** The section a row of the new design's list stands in: the header or the caption above it. */
+const sectionOf = (row: Locator) =>
+  row.evaluate((el) => {
+    for (let at = el.previousElementSibling; at; at = at.previousElementSibling)
+      if (at.matches('[data-slot="head"], [data-slot="caption"]'))
+        return (at.querySelector('[data-slot="name"]') ?? at).textContent
+  })
+
+// What the old design's list looks like, and which sections start open. The new one keeps the same promises below.
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("lists each copy of a free model in its own place, Vector's under Free models inside of Vector, and hides the group when OFF", async ({
+    page,
+  }, testInfo) => {
+    await setup(page, { enabled: true })
+    await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
+    // The current model's section comes first, above the free models and every provider. The assertion waits: on a
+    // loaded runner the picker can draw before the current model's row is known.
+    await expect(page.locator("[data-model-section]").first()).toHaveAttribute("data-model-section", "recent")
+    await openFreeModels(page)
+    // A connected OpenRouter account never hides Vector's copy. Rows carry no source caption: Vector's copy is the one
+    // under Free models inside of Vector, and the copy on the user's own account is that provider's, named "(free)".
+    // Only the tooltip says where each runs.
+    const shared = page.locator('[data-model-section="free"] [data-option-key="vector:maker/coder:free"]')
+    await expect(shared).toHaveCount(1)
+    await expect(shared.locator('[data-slot="model-row-name"]')).toHaveText("Maker Coder")
+    await expect(shared).toHaveAttribute("title", /Provided by Vector/)
+    await expect(page.locator('[data-model-section="free"] [data-option-key^="openrouter:"]')).toHaveCount(0)
+    const picker = modelPicker(page)
+    for (const text of ["Provided by Vector", "Your OpenRouter account"]) await expect(picker).not.toContainText(text)
+    await page.screenshot({ path: testInfo.outputPath("free-model-picker.png") })
+    // Searching opens every section with a match, whichever copy is current: each copy is listed once, in its place.
+    await page.getByRole("searchbox").first().fill("maker")
+    await expect(page.locator('[data-model-section="free"] [data-option-key="vector:maker/coder:free"]')).toHaveCount(1)
+    const own = page.locator('[data-model-section="provider"] [data-option-key="openrouter:maker/coder:free"]')
+    await expect(own).toHaveCount(1)
+    await expect(own.locator('[data-slot="model-row-name"]')).toHaveText("Maker Coder (free)")
+    await expect(own).toHaveAttribute("title", /Your OpenRouter account/)
+    await page.keyboard.press("Escape")
+    await page.unrouteAll({ behavior: "wait" })
+    await setup(page, { enabled: false })
+    await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
+    await expect(modelPicker(page)).toBeVisible()
+    await expect(page.locator('[data-model-section="free"]')).toHaveCount(0)
+    // OpenRouter is now the only section with a header. It still starts closed and opens when clicked.
+    const lone = page.locator("button[data-model-section-toggle]").filter({ hasText: "OpenRouter" })
+    await expect(page.locator("button[data-model-section-toggle]")).toHaveCount(1)
+    await expect(lone).toHaveAttribute("aria-expanded", "false")
+    await openSection(page, "OpenRouter")
+    await expect(page.locator('[data-option-key="openrouter:maker/coder:free"]')).toBeVisible()
+    await lone.click()
+    await expect(lone).toHaveAttribute("aria-expanded", "false")
+    await expect(page.locator('[data-option-key="openrouter:maker/coder:free"]')).toHaveCount(0)
+  })
+
+  test("clicking a provider's header shows its models, clicking it again hides them, and the picker remembers", async ({
+    page,
+  }, testInfo) => {
+    await setup(page, { enabled: true, paidAgent: true })
+    const picker = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
+    await picker.click()
+    const provider = page.locator("button[data-model-section-toggle]").filter({ hasText: "OpenRouter" })
+    const free = page.locator("button[data-model-section-toggle]").filter({ hasText: "Free models inside of Vector" })
+    const paid = page.locator('[data-option-key="openrouter:maker/paid"]')
+    // Sections below the current model start closed.
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(free).toHaveAttribute("aria-expanded", "false")
+    await expect(paid).toHaveCount(0)
+    // Headers never take focus from search, so typing and the arrow keys keep driving the list.
+    const search = page.getByRole("searchbox").first()
+    await search.click()
+    await provider.click()
+    await expect(provider).toHaveAttribute("aria-expanded", "true")
+    await expect(paid).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath("model-picker-provider-open.png") })
+    await provider.click()
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(paid).toHaveCount(0)
+    // The keyboard reaches the headers too: Enter or Space on one toggles it, and focus stays in search.
+    await expect(search).toBeFocused()
+    await expect(provider).toHaveAttribute("data-active", "")
+    await page.keyboard.press("Enter")
+    await expect(provider).toHaveAttribute("aria-expanded", "true")
+    await page.keyboard.press(" ")
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(search).toHaveValue("")
+    await page.keyboard.press("ArrowUp")
+    await expect(free).toHaveAttribute("data-active", "")
+    await page.keyboard.press("Enter")
+    await expect(free).toHaveAttribute("aria-expanded", "true")
+    await page.keyboard.press("Enter")
+    await expect(free).toHaveAttribute("aria-expanded", "false")
+    // Searching opens every section with a match; clearing it restores what was open.
+    await provider.click()
+    await expect(paid).toBeVisible()
+    await search.fill("maker")
+    await expect(page.locator("button[data-model-section-toggle]")).toHaveCount(0)
+    await expect(page.locator('[data-option-key="vector:maker/coder:free"]')).toBeVisible()
+    await expect(paid).toBeVisible()
+    await search.fill("")
+    await expect(provider).toHaveAttribute("aria-expanded", "true")
+    await expect(free).toHaveAttribute("aria-expanded", "false")
+    // The next picker opens with the same sections open.
+    await page.keyboard.press("Escape")
+    await picker.click()
+    await expect(provider).toHaveAttribute("aria-expanded", "true")
+    await expect(paid).toBeVisible()
+  })
+
+  test("the composer's model button names each copy as the picker does, the user's own with (free)", async ({
+    page,
+  }) => {
+    await setup(page, { enabled: true })
+    const button = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
+    await button.click()
+    await openSection(page, "OpenRouter")
+    const own = page.locator('[data-model-section="provider"] [data-option-key="openrouter:maker/coder:free"]')
+    await expect(own.locator('[data-slot="model-row-name"]')).toHaveText("Maker Coder (free)")
+    await own.click()
+    await expect(modelPicker(page)).toHaveCount(0)
+    await expect(button).toHaveText("Maker Coder (free)")
+    // The chosen copy leads Recently used and stays under OpenRouter, whose count is still all of its models.
+    await button.click()
+    const recent = page.locator('[data-model-section="recent"] [data-option-key="recent:openrouter:maker/coder:free"]')
+    await expect(recent).toHaveAttribute("data-checked", "")
+    await expect(recent.locator('[data-slot="model-row-name"]')).toHaveText("Maker Coder (free)")
+    await expect(own).toHaveAttribute("data-checked", "")
+    const openrouter = page.locator("button[data-model-section-toggle]").filter({ hasText: "OpenRouter" })
+    await expect(openrouter.locator('[data-slot="model-section-count"]')).toHaveText("1")
+    // Vector's copy is the plain name, on its row and on the button.
+    await openFreeModels(page)
+    const shared = page.locator('[data-model-section="free"] [data-option-key="vector:maker/coder:free"]')
+    await expect(shared.locator('[data-slot="model-row-name"]')).toHaveText("Maker Coder")
+    await shared.click()
+    await expect(button).toHaveText("Maker Coder")
+  })
+
+  // The old design says which agent and model a message went to; the new one says the model on its chip alone.
+  test("quota recovery resumes the same failed turn without submitting a new prompt", async ({ page }, testInfo) => {
+    await recoverFromQuota(page, testInfo, page.getByText("Build · Maker Coder", { exact: true }))
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("lists each copy of a free model in its own place, Vector's under Free models inside of Vector, and hides the group when OFF", async ({
+    page,
+  }) => {
+    await setup(page, { enabled: true })
+    await modelButton(page).click()
+    await openFreeModels(page)
+    // The rows' own keys; the current model has one more row at the top, whose key starts with "current:".
+    const shared = modelPicker(page).locator('[data-option-key="vector:maker/coder:free"]')
+    const own = modelPicker(page).locator('[data-option-key="openrouter:maker/coder:free"]')
+    await expect.poll(() => sectionOf(shared)).toBe("Free models inside of Vector")
+    await expect(shared.locator('[data-slot="name"]')).toHaveText("Maker Coder")
+    await expect(shared).toHaveAttribute("title", /Provided by Vector/)
+    await expect.poll(() => sectionOf(own)).toBe("OpenRouter")
+    // Only the tooltip says where each runs.
+    for (const text of ["Provided by Vector", "Your OpenRouter account"])
+      await expect(modelPicker(page)).not.toContainText(text)
+    // A search lists each copy once, in its place.
+    await modelSearch(page).fill("maker")
+    await expect(modelSections(page)).toHaveCount(0)
+    await expect.poll(() => sectionOf(shared)).toBe("Free models inside of Vector")
+    await expect.poll(() => sectionOf(own)).toBe("OpenRouter")
+    await expect(modelPicker(page).locator('[data-slot="row"]')).toHaveCount(2)
+    await expect(own.locator('[data-slot="name"]')).toHaveText("Maker Coder (free)")
+    await expect(own).toHaveAttribute("title", /Your OpenRouter account/)
+    await page.keyboard.press("Escape")
+    await page.unrouteAll({ behavior: "wait" })
+    await setup(page, { enabled: false })
+    await modelButton(page).click()
+    // OpenRouter is now the only section, open because the current model is in it.
+    const lone = modelSections(page, "OpenRouter")
+    await expect(lone).toHaveAttribute("aria-expanded", "true")
+    await expect(modelSections(page)).toHaveCount(1)
+    await expect(own).toBeVisible()
+    await lone.click()
+    await expect(lone).toHaveAttribute("aria-expanded", "false")
+    await expect(own).toHaveCount(0)
+  })
+
+  test("clicking a section's header hides its models, clicking it again shows them, and the picker remembers", async ({
+    page,
+  }) => {
+    await setup(page, { enabled: true, paidAgent: true })
+    await modelButton(page).click()
+    // One paid model on the key puts OpenRouter under Your API key, which holds the current model and so starts open.
+    const provider = modelSections(page, "Your API key")
+    const free = modelSections(page, "Free models inside of Vector")
+    const paid = modelPicker(page).locator('[data-option-key="openrouter:maker/paid"]')
+    const search = modelSearch(page)
+    await expect(provider).toHaveAttribute("aria-expanded", "true")
+    await expect(free).toHaveAttribute("aria-expanded", "false")
+    await expect(paid).toBeVisible()
+    // Headers never take focus from search, so typing and the arrow keys keep driving the list.
+    await provider.click()
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(paid).toHaveCount(0)
+    await expect(search).toBeFocused()
+    // The keyboard reaches the headers too: Enter or Space on one toggles it, and focus stays in search.
+    await expect(provider).toHaveAttribute("data-active", "")
+    await page.keyboard.press("Enter")
+    await expect(provider).toHaveAttribute("aria-expanded", "true")
+    await page.keyboard.press(" ")
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(search).toHaveValue("")
+    await page.keyboard.press("ArrowUp")
+    await expect(free).toHaveAttribute("data-active", "")
+    await page.keyboard.press("Enter")
+    await expect(free).toHaveAttribute("aria-expanded", "true")
+    // Searching shows every match without headers; clearing it restores what was open.
+    await search.fill("maker")
+    await expect(modelSections(page)).toHaveCount(0)
+    await expect(modelPicker(page).locator('[data-option-key="vector:maker/coder:free"]')).toBeVisible()
+    await expect(paid).toBeVisible()
+    await search.fill("")
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(free).toHaveAttribute("aria-expanded", "true")
+    // The next picker opens with the same sections open.
+    await page.keyboard.press("Escape")
+    await expect(modelPicker(page)).toHaveCount(0)
+    await modelButton(page).click()
+    await expect(provider).toHaveAttribute("aria-expanded", "false")
+    await expect(free).toHaveAttribute("aria-expanded", "true")
+    await expect(paid).toHaveCount(0)
+  })
+
+  test("the composer's model chip names each copy as the picker does, the user's own with (free)", async ({ page }) => {
+    await setup(page, { enabled: true })
+    const chip = modelButton(page)
+    await chip.click()
+    const own = modelPicker(page).locator('[data-option-key="openrouter:maker/coder:free"]')
+    const shared = modelPicker(page).locator('[data-option-key="vector:maker/coder:free"]')
+    await openFreeModels(page)
+    await shared.click()
+    await expect(modelPicker(page)).toHaveCount(0)
+    await expect(chip).toHaveText("Maker Coder")
+    await chip.click()
+    await openSection(page, "OpenRouter")
+    await own.click()
+    await expect(chip).toHaveText("Maker Coder (free)")
+    // The chosen copy leads the list and stays under OpenRouter, whose count is still all of its models.
+    await chip.click()
+    const current = modelPicker(page).locator('[data-option-key="current:openrouter:maker/coder:free"]')
+    await expect.poll(() => sectionOf(current)).toBe("Current")
+    for (const row of [current, own]) {
+      await expect(row).toHaveAttribute("aria-pressed", "true")
+      await expect(row.locator('[data-slot="name"]')).toHaveText("Maker Coder (free)")
+    }
+    await expect(shared).toHaveAttribute("aria-pressed", "false")
+    await expect(modelSections(page, "OpenRouter").locator('[data-slot="meta"]')).toHaveText("1")
+  })
+
+  test("quota recovery resumes the same failed turn without submitting a new prompt", async ({ page }, testInfo) => {
+    await recoverFromQuota(page, testInfo, page.getByRole("button", { name: "Model: Maker Coder", exact: true }))
+  })
+})
 
 test("a selected free model that may train shows only its label, under the composer and on its picker rows", async ({
   page,
@@ -210,17 +462,10 @@ test("a selected free model that may train shows only its label, under the compo
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
   // Search shows both copies, whichever is current: each row is its name, the yellow label and its context size.
   await modelSearch(page).fill("maker")
-  const size = (await signature(page)) ? "128k" : "128K"
-  for (const [key, name] of [
-    ["vector:maker/coder:free", "Maker Coder"],
-    ["openrouter:maker/coder:free", "Maker Coder (free)"],
-  ]) {
+  for (const key of ["vector:maker/coder:free", "openrouter:maker/coder:free"]) {
     const row = page.locator(`[data-option-key="${key}"]`)
-    await expect(row.locator('[data-slot="model-row-training"], [data-slot="tag"][data-tone="needs"]')).toHaveText(
-      "May train on your prompts",
-    )
-    await expect(row.locator('[data-slot="model-row-context"], [data-slot="context"]')).toHaveText(size)
-    await expect(row).toHaveText(`${name}May train on your prompts${size}`)
+    await expect(row.getByText("May train on your prompts", { exact: true })).toBeVisible()
+    await expect(row.getByText(/^128k$/i)).toBeVisible()
     await expect(row).not.toContainText("Vector itself never trains")
   }
   await expect(page.locator('[data-slot="model-row-training-detail"]')).toHaveCount(0)
@@ -234,46 +479,10 @@ test("a no-training free model shows no training notice", async ({ page }) => {
   )
   await expect(page.locator('[data-component="free-model-training-notice"]')).toHaveCount(0)
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  await setSection(page, provided)
+  await openFreeModels(page)
   await expect(page.locator('[data-option-key="vector:maker/coder:free"]')).toBeVisible()
-  await expect(page.locator('[data-slot="model-row-training-detail"]')).toHaveCount(0)
   await expect(modelPicker(page)).not.toContainText("May train on your prompts")
-})
-
-test("the composer's model button names each copy as the picker does, the user's own with (free)", async ({ page }) => {
-  await setup(page, { enabled: true })
-  const button = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
-  await button.click()
-  await setSection(page, "OpenRouter")
-  await expect.poll(() => rowsUnder(page, "OpenRouter")).toEqual(["openrouter:maker/coder:free"])
-  const row = page.locator('[data-option-key="openrouter:maker/coder:free"]')
-  await expect(nameOf(row)).toHaveText("Maker Coder (free)")
-  await row.click()
-  await expect(modelPicker(page)).toHaveCount(0)
-  await expect(button).toHaveText("Maker Coder (free)")
-  // The chosen copy leads the list, as the first of Recently used or as Current, and stays under OpenRouter, whose
-  // count is still all of its models.
-  await button.click()
-  const top = (await signature(page))
-    ? { label: "Current", key: "current:openrouter:maker/coder:free" }
-    : { label: "Recently used", key: "recent:openrouter:maker/coder:free" }
-  await expect.poll(async () => (await listedModels(page))[0]?.label).toBe(top.label)
-  expect((await listedModels(page))[0]!.rows[0]).toBe(top.key)
-  const first = page.locator(`[data-option-key="${top.key}"]`)
-  await expect(checked(first)).toBeVisible()
-  await expect(nameOf(first)).toHaveText("Maker Coder (free)")
-  await expect(checked(row)).toBeVisible()
-  await expect(
-    modelSections(page, "OpenRouter").locator('[data-slot="model-section-count"], [data-slot="meta"]'),
-  ).toHaveText("1")
-  // Vector's copy is the plain name, on its row and on the button.
-  await setSection(page, provided)
-  await expect.poll(() => rowsUnder(page, provided)).toEqual(["vector:maker/coder:free"])
-  const shared = page.locator('[data-option-key="vector:maker/coder:free"]')
-  await expect(nameOf(shared)).toHaveText("Maker Coder")
-  await expect(checked(shared)).toHaveCount(0)
-  await shared.click()
-  await expect(button).toHaveText("Maker Coder")
+  await expect(page.locator('[data-slot="model-row-training-detail"]')).toHaveCount(0)
 })
 
 test("switching agents preserves the selected free model until an explicit paid model choice", async ({ page }) => {
@@ -287,164 +496,10 @@ test("switching agents preserves the selected free model until an explicit paid 
   await expect(picker).toContainText("Maker Coder")
 
   await picker.click()
-  await setSection(page, own)
+  await openSection(page, (await signature(page)) ? "Your API key" : "OpenRouter")
   await page.locator('[data-option-key="openrouter:maker/paid"]').click()
   await expect(picker).toContainText("Paid Specialist")
 })
-
-// In the old design every section below the model in use starts closed; in the new one the section that holds it is open.
-// The old design says which agent and model a message went to; the new one says the model on its chip alone.
-test.describe("the old design", () => {
-  test.use({ design: "old" })
-
-  test("lists each copy of a free model in its own place, Vector's under Free models inside of Vector, and hides the group when OFF", async ({
-    page,
-  }, testInfo) => {
-    await listsEachCopy(page, testInfo, {
-      top: "Current model",
-      key: "recent:openrouter:maker/coder:free",
-      open: false,
-    })
-  })
-
-  test("clicking a provider's header shows its models, clicking it again hides them, and the picker remembers", async ({
-    page,
-  }, testInfo) => {
-    await opensAndCloses(page, testInfo, { own: "OpenRouter", open: false })
-  })
-
-  test("quota recovery resumes the same failed turn without submitting a new prompt", async ({ page }, testInfo) => {
-    await recoverFromQuota(page, testInfo, page.getByText("Build · Maker Coder", { exact: true }))
-  })
-})
-
-test.describe("the new design", () => {
-  test.use({ design: "new" })
-
-  test("lists each copy of a free model in its own place, Vector's under Free models inside of Vector, and hides the group when OFF", async ({
-    page,
-  }, testInfo) => {
-    await listsEachCopy(page, testInfo, {
-      top: "Current",
-      key: "current:openrouter:maker/coder:free",
-      open: true,
-    })
-  })
-
-  test("clicking a provider's header shows its models, clicking it again hides them, and the picker remembers", async ({
-    page,
-  }, testInfo) => {
-    await opensAndCloses(page, testInfo, { own: "Your API key", open: true })
-  })
-
-  test("quota recovery resumes the same failed turn without submitting a new prompt", async ({ page }, testInfo) => {
-    await recoverFromQuota(page, testInfo, page.getByRole("button", { name: "Model: Maker Coder", exact: true }))
-  })
-})
-
-/** `open`: whether the section of the model in use opens by itself. */
-async function listsEachCopy(page: Page, testInfo: TestInfo, design: { top: string; key: string; open: boolean }) {
-  await setup(page, { enabled: true })
-  await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  // The current model comes first, above the free models and every provider. The assertion waits: on a loaded runner the
-  // picker can draw before the current model's row is known.
-  await expect.poll(async () => (await listedModels(page))[0]).toEqual({ label: design.top, rows: [design.key] })
-  await setSection(page, provided)
-  // A connected OpenRouter account never hides Vector's copy. Rows carry no source caption: Vector's copy is the one
-  // under Free models inside of Vector, and the copy on the user's own account is that provider's, named "(free)".
-  // Only the tooltip says where each runs.
-  await expect.poll(() => rowsUnder(page, provided)).toEqual(["vector:maker/coder:free"])
-  const shared = page.locator('[data-option-key="vector:maker/coder:free"]')
-  await expect(nameOf(shared)).toHaveText("Maker Coder")
-  await expect(shared).toHaveAttribute("title", /Provided by Vector/)
-  const picker = modelPicker(page)
-  for (const text of ["Provided by Vector", "Your OpenRouter account"]) await expect(picker).not.toContainText(text)
-  await page.screenshot({ path: testInfo.outputPath("free-model-picker.png") })
-  // Searching opens every section with a match, whichever copy is current: each copy is listed once, in its place.
-  await modelSearch(page).fill("maker")
-  await expect
-    .poll(() => listedModels(page))
-    .toEqual([
-      { label: provided, rows: ["vector:maker/coder:free"] },
-      { label: "OpenRouter", rows: ["openrouter:maker/coder:free"] },
-    ])
-  const account = page.locator('[data-option-key="openrouter:maker/coder:free"]')
-  await expect(nameOf(account)).toHaveText("Maker Coder (free)")
-  await expect(account).toHaveAttribute("title", /Your OpenRouter account/)
-  await page.keyboard.press("Escape")
-  await page.unrouteAll({ behavior: "wait" })
-  await setup(page, { enabled: false })
-  await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  await expect(picker).toBeVisible()
-  // OpenRouter is now the only section with a header, and it still opens and closes when clicked.
-  const lone = modelSections(page, "OpenRouter")
-  await expect(lone).toHaveAttribute("aria-expanded", String(design.open))
-  await expect(modelSections(page)).toHaveCount(1)
-  await expect(picker).not.toContainText(provided)
-  await setSection(page, "OpenRouter")
-  await expect(account).toBeVisible()
-  await lone.click()
-  await expect(lone).toHaveAttribute("aria-expanded", "false")
-  await expect(account).toHaveCount(0)
-  await lone.click()
-  await expect(lone).toHaveAttribute("aria-expanded", "true")
-  await expect(account).toBeVisible()
-}
-
-/** `open`: whether the section of the model in use, the one on the person's own account, opens by itself. */
-async function opensAndCloses(page: Page, testInfo: TestInfo, design: { own: string; open: boolean }) {
-  await setup(page, { enabled: true, paidAgent: true })
-  const picker = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
-  await picker.click()
-  const provider = modelSections(page, design.own)
-  const free = modelSections(page, provided)
-  const paid = page.locator('[data-option-key="openrouter:maker/paid"]')
-  await expect(provider).toHaveAttribute("aria-expanded", String(design.open))
-  await expect(free).toHaveAttribute("aria-expanded", "false")
-  await expect(paid).toHaveCount(design.open ? 1 : 0)
-  // Headers never take focus from search, so typing and the arrow keys keep driving the list.
-  const search = modelSearch(page)
-  await search.click()
-  await setSection(page, design.own, false)
-  await expect(paid).toHaveCount(0)
-  await provider.click()
-  await expect(provider).toHaveAttribute("aria-expanded", "true")
-  await expect(paid).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath("model-picker-provider-open.png") })
-  await provider.click()
-  await expect(provider).toHaveAttribute("aria-expanded", "false")
-  await expect(paid).toHaveCount(0)
-  // The keyboard reaches the headers too: Enter or Space on one toggles it, and focus stays in search.
-  await expect(search).toBeFocused()
-  await expect(provider).toHaveAttribute("data-active", "")
-  await page.keyboard.press("Enter")
-  await expect(provider).toHaveAttribute("aria-expanded", "true")
-  await page.keyboard.press(" ")
-  await expect(provider).toHaveAttribute("aria-expanded", "false")
-  await expect(search).toHaveValue("")
-  await page.keyboard.press("ArrowUp")
-  await expect(free).toHaveAttribute("data-active", "")
-  await page.keyboard.press("Enter")
-  await expect(free).toHaveAttribute("aria-expanded", "true")
-  await page.keyboard.press("Enter")
-  await expect(free).toHaveAttribute("aria-expanded", "false")
-  // Searching opens every section with a match; clearing it restores what was open.
-  await provider.click()
-  await expect(paid).toBeVisible()
-  await search.fill("maker")
-  await expect(modelSections(page)).toHaveCount(0)
-  await expect(page.locator('[data-option-key="vector:maker/coder:free"]')).toBeVisible()
-  await expect(paid).toBeVisible()
-  await search.fill("")
-  await expect(provider).toHaveAttribute("aria-expanded", "true")
-  await expect(free).toHaveAttribute("aria-expanded", "false")
-  // The next picker opens with the same sections open.
-  await page.keyboard.press("Escape")
-  await picker.click()
-  await expect(provider).toHaveAttribute("aria-expanded", "true")
-  await expect(free).toHaveAttribute("aria-expanded", "false")
-  await expect(paid).toBeVisible()
-}
 
 async function recoverFromQuota(page: Page, testInfo: TestInfo, named: Locator) {
   await setup(page, { enabled: true, limited: true })

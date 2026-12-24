@@ -5601,6 +5601,16 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -8951,6 +8961,94 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.local.startup.release({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/local/requirement": {
+      "get": {
+        "tags": ["local"],
+        "operationId": "local.requirement",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["agent", "subagent", "review", "judge", "research"]
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The context the role needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRequirement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "LocalError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LocalError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "How large a model's context must be for Vector to send it a role's requests, as Check models measures it. Nothing is sent to the model's server.",
+        "summary": "Get the context a model needs",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.local.requirement({\n  ...\n})"
           }
         ]
       }
@@ -21543,6 +21641,14 @@
               "enum": ["true", "false"]
             },
             "required": false
+          },
+          {
+            "name": "untilMessageID",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -25989,6 +26095,14 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"]
+            },
+            "required": false
+          },
+          {
+            "name": "untilMessageID",
+            "in": "query",
+            "schema": {
+              "type": "string"
             },
             "required": false
           }
@@ -44260,6 +44374,31 @@
         "required": ["enabled", "result", "rows"],
         "additionalProperties": false
       },
+      "LocalRequirement": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "number"
+          },
+          "context": {
+            "type": "number"
+          },
+          "output": {
+            "type": "number"
+          },
+          "hosted": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "boolean"
+          }
+        },
+        "required": ["model", "tokens", "context", "output", "hosted", "tools"],
+        "additionalProperties": false
+      },
       "LocalSuggestion": {
         "type": "object",
         "properties": {
@@ -59525,6 +59664,10 @@
           },
           "includeScreenshots": {
             "type": "boolean"
+          },
+          "untilMessageID": {
+            "type": "string",
+            "maxLength": 512
           }
         },
         "required": ["consent", "expiresAt"],

@@ -10,7 +10,8 @@ import { createChipFit, type ChipFit, type ChipLabels } from "./chip-fit"
 import { EffortChip } from "./effort-chip"
 import { ModeChip } from "./mode-chip"
 import { ModelChip } from "./model-chip"
-import { RingChip, useRing } from "./ring-chip"
+import { useRing } from "./ring"
+import { RingChip } from "./ring-chip"
 import { SpeedChip } from "./speed-chip"
 
 type WhereLabels = { project?: string; branch?: string }
@@ -34,8 +35,9 @@ export function SignatureChipRow(props: {
     /** There is no model to choose from: the chip opens this instead of its picker. */
     onConnect?: () => void
     title: string
+    /** A second hover line: zero data retention, while it holds here. */
+    note?: string
     keys: string
-    providerID: string | undefined
     selection: ModelSelectorModelState
     /** The providers are still loading: the model and effort chips wait. */
     loading: boolean
@@ -56,7 +58,8 @@ export function SignatureChipRow(props: {
 }) {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
-  const account = useRing(() => props.model.providerID)
+  const account = useRing()
+  // Read each time: the chat card over the Browser's full view turns compact and back while the row stays.
   const ring = () => (props.compact ? undefined : account())
   const effort = () => !props.model.loading && props.effort.visible()
   const labels = createMemo<ChipLabels>(() => ({
@@ -89,19 +92,19 @@ export function SignatureChipRow(props: {
         </Show>
         <div data-part="how">
           <div data-part="how-inner">
-            <Show when={!props.model.loading}>
-              <ModelChip
-                name={props.model.name}
-                missing={props.model.missing}
-                onConnect={props.model.onConnect}
-                title={props.model.title}
-                keys={props.model.keys}
-                selection={props.model.selection}
-                truncate={fit().model}
-                glyph={fit().step >= 5}
-                onClose={props.model.onClose}
-              />
-            </Show>
+            <ModelChip
+              loading={props.model.loading}
+              name={props.model.name}
+              missing={props.model.missing}
+              onConnect={props.model.onConnect}
+              title={props.model.title}
+              note={props.model.note}
+              keys={props.model.keys}
+              selection={props.model.selection}
+              truncate={fit().model}
+              glyph={fit().step >= 5}
+              onClose={props.model.onClose}
+            />
             <ModeChip mode={props.mode} quiet={fit().step >= 3} />
             <Show when={effort()}>
               <EffortChip effort={props.effort} quiet={fit().step >= 3} />

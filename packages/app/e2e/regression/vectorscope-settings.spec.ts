@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "../utils/test"
-import { openSettings } from "../utils/app"
+import { modelPicker, modelRow, modelSections, openSettings, signature } from "../utils/app"
 import { reply } from "../utils/mock-server"
 import { port, provider, rootID, setup, type Setup } from "../utils/multiagent"
 
@@ -101,6 +101,23 @@ async function refuseOnce(page: Page) {
   )
   return () => failures
 }
+/** Picks the anthropic provider's model in the open picker. */
+async function pickMakerText(page: Page) {
+  await expect(modelPicker(page)).toBeVisible()
+  if (await signature(page)) {
+    // No model is chosen here, so the new design opens the first section, which is the one with the model.
+    await expect(modelSections(page, "Your API key")).toHaveAttribute("aria-expanded", "true")
+  } else {
+    const anthropic = modelPicker(page).getByRole("button", { name: "Anthropic, 1 model", exact: true })
+    await expect(anthropic).toHaveAttribute("aria-expanded", "false")
+    await anthropic.click()
+    await expect(anthropic).toHaveAttribute("aria-expanded", "true")
+  }
+  const chosen = modelRow(page, /^Maker Text, Anthropic,/)
+  await expect(chosen).toHaveAttribute("data-option-key", "anthropic:maker/text")
+  await expect(chosen).toContainText("Maker Text")
+  await chosen.click()
+}
 
 test.describe("the old design", () => {
   test.use({ design: "old" })
@@ -133,16 +150,7 @@ test.describe("the old design", () => {
       "Unavailable: missing/old",
     )
     await settings.getByRole("button", { name: "VectorScope model", exact: true }).click()
-    const picker = page.locator(".vector-model-popover")
-    await expect(picker).toBeVisible()
-    const anthropic = picker.getByRole("button", { name: "Anthropic, 1 model", exact: true })
-    await expect(anthropic).toHaveAttribute("aria-expanded", "false")
-    await anthropic.click()
-    await expect(anthropic).toHaveAttribute("aria-expanded", "true")
-    const chosen = picker.getByRole("menuitemradio", { name: /^Maker Text, Anthropic,/ })
-    await expect(chosen).toHaveAttribute("data-option-key", "anthropic:maker/text")
-    await expect(chosen).toContainText("Maker Text")
-    await chosen.click()
+    await pickMakerText(page)
     expect(pageErrors).toBe(0)
     await expect(settings.getByRole("button", { name: "VectorScope model", exact: true })).toContainText("Maker Text")
     await settings.locator('[data-component="select-v2"]').click()
@@ -299,17 +307,7 @@ test.describe("the new design", () => {
     // Nothing is changed yet, so there is nothing to save.
     await expect(press(settings, "Save")).toHaveCount(0)
     await model(settings).click()
-    const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
-    await expect(picker.getByRole("textbox", { name: "Search models" })).toBeFocused()
-    // The models of every provider with a key of one's own are one section here, open because it is the only one.
-    const own = picker.getByRole("button", { name: "Your API key, 1 model", exact: true })
-    await expect(own).toHaveAttribute("aria-expanded", "true")
-    const chosen = picker.getByRole("button", { name: /^Maker Text, Anthropic,/ })
-    await expect(chosen).toHaveAttribute("data-option-key", "anthropic:maker/text")
-    await expect(chosen).toHaveAttribute("aria-pressed", "false")
-    await expect(chosen).toContainText("Maker Text")
-    await chosen.click()
-    await expect(picker).toHaveCount(0)
+    await pickMakerText(page)
     expect(pageErrors).toBe(0)
     await expect(model(settings)).toHaveAccessibleName("Model, Maker Text")
     await settings.getByRole("button", { name: "Variant Default", exact: true }).click()

@@ -201,6 +201,10 @@ test("⇧⌘W in an installed agent's view opens the launcher over its task", as
 
 test("⌘O on the new-session page keeps the draft and its text", async ({ page }) => {
   await open(page)
+  // The picker lists folders as soon as it opens, and the shared fake has no answer for that.
+  await page.route(/\/find\/file(?:\?|$)/, (route) =>
+    route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } }),
+  )
   await page.goto("/")
   await expect(page).toHaveURL(/draftId=/)
   const draft = new URL(page.url()).searchParams.get("draftId")

@@ -31,6 +31,7 @@ import { decode64 } from "@/utils/base64"
 import type { OffModel } from "@/features/local/local-model"
 import { pickerGroupLabel, type PickerRow } from "@/components/settings-v2/zdr-model"
 import { useCodiumPurchase } from "@/components/codium-purchase"
+import { usePickerDirectory } from "@/signature/composer/model-picker/body"
 import { SignatureModelDialog, SignatureModelPicker } from "@/signature/composer/model-picker/picker"
 import { useSignature } from "@/signature/flag"
 import { createPointerGuard, useNotZdr, useOffInLocal } from "./model-picker-parts"
@@ -355,15 +356,24 @@ function NotZdrGroup(props: { rows: readonly PickerRow[]; onAgreement: (row: Pic
   )
 }
 
-function PickerEmpty(props: { term: string }) {
+function PickerEmpty(props: { term: string; loading?: boolean; failed?: boolean }) {
   const language = useLanguage()
   return (
     <Show
       when={props.term.trim()}
       fallback={
         <div data-slot="model-picker-empty">
-          <span>No models to show</span>
-          <span>Connect a provider below to see more.</span>
+          <Show when={!props.loading} fallback={<span>Loading this repository’s models…</span>}>
+            <Show
+              when={!props.failed}
+              fallback={
+                <span>Vector could not read this repository’s models. Close this list and open it to try again.</span>
+              }
+            >
+              <span>No models to show</span>
+              <span>Connect a provider below to see more.</span>
+            </Show>
+          </Show>
         </div>
       }
     >
@@ -410,6 +420,12 @@ export function ModelSelectorPopoverV2(props: ModelSelectorPopoverProps) {
 function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
   const model = props.model ?? useLocal().model
   const serverSync = useServerSync()
+  const directory = usePickerDirectory()
+  // A fixed list is not the project's, and a settings page has no project: neither waits for one.
+  const project = () => {
+    const dir = props.fixedCatalog ? undefined : directory()
+    return dir ? serverSync().child(dir)[0] : undefined
+  }
   const language = useLanguage()
   const dialog = useDialog()
   const codiumPlans = useCodiumPurchase()
@@ -590,7 +606,16 @@ function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
             class={props.fixedCatalog ? "max-h-[360px] min-h-0" : "h-[360px] min-h-0"}
           >
             <div data-slot="model-picker-list">
-              <Show when={sections().length > 0} fallback={<PickerEmpty term={store.search} />}>
+              <Show
+                when={sections().length > 0}
+                fallback={
+                  <PickerEmpty
+                    term={store.search}
+                    loading={project()?.provider_ready === false}
+                    failed={project()?.provider_loaded === false}
+                  />
+                }
+              >
                 <For each={picker.views()}>
                   {(view) => {
                     const section = view.section
@@ -690,6 +715,14 @@ const DialogSelectModel: Component<{ provider?: string; model?: ModelState }> = 
   const dialog = useDialog()
   const codiumPlans = useCodiumPurchase()
   const directory = () => decode64(local.slug())
+  const failedModels = () => {
+    const dir = directory()
+    return !!dir && !serverSync().child(dir)[0].provider_loaded
+  }
+  const loadingModels = () => {
+    const dir = directory()
+    return !!dir && !serverSync().child(dir)[0].provider_ready
+  }
   // Account models can arrive after the list was first read, as when vectordev.ai answers a first Codium catalog
   // read slowly; opening the picker reads the list again so they show up.
   onMount(() => void serverSync().refreshProviders())
@@ -795,7 +828,10 @@ const DialogSelectModel: Component<{ provider?: string; model?: ModelState }> = 
       <DialogBody class="flex min-h-0 flex-1 flex-col">
         <ScrollView data-slot="select-model-scroll" class="min-h-0 flex-1">
           <div ref={listRef} data-slot="model-picker-list">
-            <Show when={sections().length > 0} fallback={<PickerEmpty term={search()} />}>
+            <Show
+              when={sections().length > 0}
+              fallback={<PickerEmpty term={search()} loading={loadingModels()} failed={failedModels()} />}
+            >
               <For each={picker.views()}>
                 {(view) => {
                   const section = view.section

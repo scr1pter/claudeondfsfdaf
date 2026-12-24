@@ -15,6 +15,10 @@ const trimTrailingSlashes = (value: string) => {
 
 const isWindowsPath = (value: string) => value[1] === ":" || value.startsWith("\\\\")
 
+/** The same folder: Windows tells neither the two slashes nor upper from lower case. */
+export const sameFolder = (left: string, right: string) =>
+  isWindowsPath(left) ? pathKey(left).toLowerCase() === pathKey(right).toLowerCase() : pathKey(left) === pathKey(right)
+
 export const pathKey = (path: string) => {
   const value = isWindowsPath(path) ? path.replaceAll("\\", "/") : path
   const trimmed = trimTrailingSlashes(value)

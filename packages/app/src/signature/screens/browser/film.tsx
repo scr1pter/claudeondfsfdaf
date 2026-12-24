@@ -34,6 +34,7 @@ export function BrowserFilm(props: { browser: BrowserController }) {
             <Dialog.Content
               ref={panel}
               data-vxs-browser-film
+              aria-modal="true"
               aria-label={t("vxs.browser.film")}
               aria-labelledby=""
               style={place()}

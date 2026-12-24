@@ -1,6 +1,7 @@
-// The session "…" menu on header row 2 (BLEND 4.2 item 3): today's Share, Rename and Delete plus Pin, Copy link,
-// Open in, Transcript view and Archive, or Unarchive while it is archived, and Review & merge in an isolated agent's
-// own session. Every row calls the shared actions (components/session/session-actions.ts).
+// The session "…" menu on header row 2 (BLEND 4.2 item 3, SessionTools board): today's Share, Rename and Delete plus
+// Fork, Push to GitHub, Pin, Copy link, Open in, Transcript view and Archive, or Unarchive while it is archived, and
+// Review & merge in an isolated agent's own session. Every row calls the shared actions
+// (components/session/session-actions.ts).
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import {
   VxsMenu,
@@ -21,6 +22,7 @@ import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useFrameContext } from "../frame/frame-context"
+import { usePushCommands } from "../screens/session-dialogs/push-commands"
 
 export function SessionMenu(props: { sessionID: string; actions: ReturnType<typeof useSessionActions> }) {
   const language = useLanguage()
@@ -39,6 +41,7 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
       .parallelRecords()
       .find((record) => record.agentSessionId === props.sessionID && record.mergeState === "none")
   const view = () => props.actions.transcriptView()
+  usePushCommands(() => props.actions)
 
   return (
     <VxsMenu placement="bottom-end" gutter={4} open={open()} onOpenChange={setOpen}>
@@ -62,6 +65,10 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
         </Show>
         <VxsMenuItem onSelect={() => void props.actions.share(props.sessionID)}>
           {language.t("vxs.header.menu.share")}
+        </VxsMenuItem>
+        <VxsMenuItem onSelect={() => void props.actions.fork()}>{language.t("vxs.dialogs.fork.menu")}</VxsMenuItem>
+        <VxsMenuItem onSelect={() => void props.actions.pushToGitHub()}>
+          {language.t("vxs.dialogs.push.menu")}
         </VxsMenuItem>
         <VxsMenuItem onSelect={() => props.actions.rename(props.sessionID)}>
           {language.t("vxs.header.rename")}

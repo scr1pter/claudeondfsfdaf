@@ -7,6 +7,7 @@ import { getStore } from "./store"
 import { createStoreCache } from "./store-cache"
 import { engineFailure } from "./engine-failure"
 import { taskBoardChanged } from "./task-board-events"
+import { sameProject } from "./project-path"
 import {
   createParallelWorkspace,
   discardParallelWorkspace,
@@ -14,6 +15,7 @@ import {
   interruptEngineSession,
   mergeParallelWorkspace,
   mergeParallelWorkspaceSelection,
+  parallelWorkspaceRuns,
   refreshParallelWorkspace,
   rollBackUnfinishedMerge,
   runParallelWorkspace,
@@ -219,7 +221,7 @@ export function listSwarmRuns(scope?: { sourcePath?: string; parentSessionId?: s
   if (changed) writeRuns(recovered)
   if (!scope) return recovered
   return recovered.filter((run) => {
-    if (scope.sourcePath && run.sourcePath !== scope.sourcePath) return false
+    if (scope.sourcePath && !sameProject(run.sourcePath, scope.sourcePath)) return false
     if ("parentSessionId" in scope && run.parentSessionId !== scope.parentSessionId) return false
     return true
   })
@@ -513,10 +515,19 @@ export function stopSwarmTask(id: string, taskID: string, timeoutMs = 10_000, re
   })
 }
 
+// The review shows the run's own copy of the aggregate diff, so a newer one is shown before anything merges.
+async function requireShownAggregate(run: SwarmRunRecord, workspaceId: string) {
+  const aggregate = await refreshParallelWorkspace(workspaceId)
+  if (aggregate.mergeState !== "none" || aggregate.diff === run.diff) return
+  updateRun(run.id, (current) => ({ ...current, diff: aggregate.diff, changedFiles: aggregate.changedFiles }))
+  throw new Error("The combined work changed since you looked at it. Look at the changes again, then try again.")
+}
+
 export async function mergeSwarmRun(id: string, force = false) {
   const run = getSwarmRun(id)
   if (!run?.coordinatorWorkspaceId) throw new Error("This swarm has no aggregate workspace to merge.")
-  const merged = await mergeParallelWorkspace(run.coordinatorWorkspaceId, force)
+  await requireShownAggregate(run, run.coordinatorWorkspaceId)
+  const merged = await mergeParallelWorkspace(run.coordinatorWorkspaceId, force, undefined, { diff: run.diff })
   if (merged.status !== "merged") {
     return updateRun(id, (current) => ({
       ...current,
@@ -530,6 +541,7 @@ export async function mergeSwarmRun(id: string, force = false) {
     ...current,
     status: "merged",
     currentStep: "Swarm changes merged into main",
+    error: undefined,
     completedAt: now(),
     summary: `Merged the swarm's ${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? "" : "s"} into the repository.`,
     logs: [...current.logs, `${now()}  Aggregate diff merged into the repository.`].slice(-240),
@@ -539,19 +551,28 @@ export async function mergeSwarmRun(id: string, force = false) {
 export async function mergeSwarmRunSelection(id: string, selection: UnifiedDiffSelection, force = false) {
   const run = getSwarmRun(id)
   if (!run?.coordinatorWorkspaceId) throw new Error("This swarm has no aggregate workspace to merge.")
-  const merged = await mergeParallelWorkspaceSelection(run.coordinatorWorkspaceId, selection, force)
+  await requireShownAggregate(run, run.coordinatorWorkspaceId)
+  const merged = await mergeParallelWorkspaceSelection(run.coordinatorWorkspaceId, selection, force, {
+    diff: run.diff,
+  })
   const refreshed = merged.mergeState === "none" ? await refreshParallelWorkspace(merged.id) : merged
   return updateRun(id, (current) => ({
     ...current,
     status: refreshed.status === "merged" ? "merged" : "needs review",
-    currentStep:
-      refreshed.status === "merged" ? "All approved changes merged" : "Approved changes merged; review remains",
+    currentStep: merged.error
+      ? "Selective merge blocked"
+      : refreshed.status === "merged"
+        ? "All approved changes merged"
+        : "Approved changes merged; review remains",
     completedAt: refreshed.status === "merged" ? now() : current.completedAt,
     changedFiles: refreshed.changedFiles,
     diff: refreshed.diff,
     riskLevel: refreshed.riskLevel,
     error: refreshed.error,
-    logs: [...current.logs, `${now()}  Selective aggregate review applied.`].slice(-240),
+    logs: [
+      ...current.logs,
+      `${now()}  ${merged.error ? `Selective merge blocked: ${merged.error}` : "Selective aggregate review applied."}`,
+    ].slice(-240),
   }))
 }
 
@@ -957,7 +978,12 @@ async function waitForWorkspace(workspaceID: string, runID: string, taskID: stri
         riskLevel: workspace.riskLevel,
       }))
     }
-    if (["complete", "failed", "needs review", "stopped", "merged", "discarded"].includes(workspace.status))
+    // Its changes are merged next, which a run that is still letting go would refuse.
+    const settling = ["complete", "needs review"].includes(workspace.status) && parallelWorkspaceRuns(workspaceID)
+    if (
+      ["complete", "failed", "needs review", "stopped", "merged", "discarded"].includes(workspace.status) &&
+      !settling
+    )
       return workspace
     await sleep(700, signal)
   }

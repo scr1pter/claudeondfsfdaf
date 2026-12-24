@@ -21,6 +21,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
+import { runningToolWords } from "@/pages/session/running-tool"
 import {
   SignatureChildNotice,
   SignatureCommandDock,
@@ -74,14 +75,23 @@ export function SessionComposerRegion(props: {
   // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
   const researching = () =>
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
+  // The tool the turn runs now, in the words of its own row ("Editing ai-review.ts"). The template reads "$" in a value
+  // as a replacement pattern, so a command's own is doubled.
+  const tool = () => {
+    const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
+    const last = messages.findLast((message) => message.role === "assistant")
+    if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
+    const words = runningToolWords(sync().data.part[last.id] ?? [])
+    return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
+  }
   // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", what
-  // the plan is at, the running helper's step, or "Thinking".
-  const phrase = () =>
+  // the plan is at, the running helper's step, the running tool, or "Thinking".
+  const phrase = (running?: string) =>
     controller.phrase() ??
     (signature() && !computer()
       ? researching()
         ? language.t("vxs.research.working")
-        : (planLine() ?? step() ?? language.t("ui.sessionTurn.status.thinking"))
+        : (planLine() ?? step() ?? running ?? language.t("ui.sessionTurn.status.thinking"))
       : undefined)
   const tasks = () => (researching() ? 0 : runningTasks())
   const status = () => (
@@ -93,10 +103,11 @@ export function SessionComposerRegion(props: {
       codium={controller.codium}
       runningTasks={tasks}
       computer={computer}
-      phrase={phrase}
+      phrase={() => phrase(tool())}
     />
   )
-  // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does.
+  // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does. Not
+  // each tool: a turn runs dozens, some for less than a second.
   const spoken = createMemo(() => {
     if (!signature() || !controller.working()) return ""
     const count = tasks()

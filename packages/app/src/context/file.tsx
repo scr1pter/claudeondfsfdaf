@@ -9,7 +9,7 @@ import { useSDK } from "./sdk"
 import { useSync } from "./sync"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
-import { createPathHelpers } from "./file/path"
+import { createPathHelpers, isWindowsRoot } from "./file/path"
 import {
   approxBytes,
   evictContentLru,
@@ -85,7 +85,12 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       list: (dir) =>
         sdk()
           .client.file.list({ path: dir })
-          .then((x) => x.data ?? []),
+          .then((x) =>
+            // A Windows server names files with its own separator; Changes and Search have slashes.
+            isWindowsRoot(sdk().directory)
+              ? (x.data ?? []).map((node) => ({ ...node, path: node.path.replace(/\\/g, "/") }))
+              : (x.data ?? []),
+          ),
       onError: (message) => {
         if (isTransientFileListError(message)) return
         const key = `${scope()}\n${message}`

@@ -32,6 +32,24 @@ import {
   type TranscriptView,
 } from "./session-actions-model"
 
+/** Leads to a folder's sessions without starting the folder in the engine, as useSync does. */
+export function useSessionLink(server?: () => string | undefined) {
+  const sdk = useSDK()
+  const dialog = useDialog()
+  const { params, sessionKey } = useSessionKey()
+  const ownership = createSessionOwnership(sessionKey)
+  const serverKey = () => (server ? server() : params.serverKey)
+  return {
+    href: (id: string) =>
+      serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id),
+    async share(sessionID: string) {
+      const owner = ownership.capture()
+      const { DialogShareSession } = await import("@/components/dialog-share-session")
+      owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
+    },
+  }
+}
+
 export function useSessionActions(
   options: {
     onTitleSaved?: () => void
@@ -47,8 +65,7 @@ export function useSessionActions(
   const dialog = useDialog()
   const language = useLanguage()
   const pinned = useShellPinned()
-  const { params, sessionKey } = useSessionKey()
-  const ownership = createSessionOwnership(sessionKey)
+  const { params } = useSessionKey()
   const serverSDK = useServerSDK()
   const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
@@ -61,16 +78,12 @@ export function useSessionActions(
     return language.t("common.requestFailed")
   }
 
-  const href = (id: string) =>
-    serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id)
+  const link = useSessionLink(options.serverKey)
+  const href = link.href
   const visibleSessions = () =>
     (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
 
-  const share = async (sessionID: string) => {
-    const owner = ownership.capture()
-    const { DialogShareSession } = await import("@/components/dialog-share-session")
-    owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
-  }
+  const share = link.share
 
   const title = useMutation(() => ({
     mutationFn: (input: { id: string; title: string }) =>
@@ -110,7 +123,13 @@ export function useSessionActions(
   }
 
   // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
-  const origin = () => ({ sync: sync(), directory: sdk().directory, server: ServerConnection.key(serverSDK().server) })
+  const origin = () => ({
+    sync: sync(),
+    directory: sdk().directory,
+    server: ServerConnection.key(serverSDK().server),
+    /** The server in the address. */
+    route: params.serverKey,
+  })
 
   const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
     from.sync.set(
@@ -151,7 +170,8 @@ export function useSessionActions(
     if (result !== true) return result
 
     const removed = sessionTreeIDs(from.sync.data.session, sessionID)
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(from, removed)
     return true
   }
@@ -161,8 +181,15 @@ export function useSessionActions(
     const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
+    const at = Date.now()
+    // What the events say of the archive until the answer is here. An agent's own update can be older than it is told.
+    const told: { archived?: number; back: boolean }[] = []
+    const unlisten = serverSDK().event.listen((event) => {
+      if (event.details.type !== "session.updated" || event.details.properties.info.id !== sessionID) return
+      told.push({ archived: event.details.properties.info.time.archived, back: !!event.details.properties.unarchived })
+    })
     const done = await sdk()
-      .client.session.update({ sessionID, time: { archived: Date.now() } }, { throwOnError: false })
+      .client.session.update({ sessionID, time: { archived: at } }, { throwOnError: false })
       .then((result) => {
         if (result.error) throw result.error
         return true
@@ -171,9 +198,14 @@ export function useSessionActions(
         showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
         return false
       })
+    unlisten()
     if (!done) return false
+    // Another window has taken it out of the archive again, and the events have put it back in the list.
+    const ours = told.findIndex((item) => item.archived === at)
+    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return true
     const data = from.sync.data
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(
       from,
       archivedTreeIDs(
@@ -253,6 +285,10 @@ export function useSessionActions(
     pushToGitHub: async () => {
       const { DialogGithubPush } = await import("@/components/session-github-push")
       dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
+    },
+    pushToGitLab: async () => {
+      const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
+      dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
     },
     transcriptView: () =>
       transcriptView({

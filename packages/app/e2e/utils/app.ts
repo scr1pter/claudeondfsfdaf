@@ -49,6 +49,16 @@ export function settingsRows(settings: Locator, tab?: string) {
   return tab ? rows.filter({ has: settings.page().getByText(tab, { exact: true }) }) : rows
 }
 
+/** The word on the Hands page of Settings that says whether it is ready. */
+export function handsStatus(settings: Locator) {
+  return settings.locator('[data-computer-status] [role="status"], [data-vxs-hands] [data-vxs-settings="status"]')
+}
+
+/** A part of the Hands page of Settings: "working", "always", "company", "blocked" or "screenshots". */
+export function handsSection(settings: Locator, name: string) {
+  return settings.locator(`[data-section="${name}"], [data-section="vxs.settings.hands.${name}"]`)
+}
+
 /** The messages waiting for the running turn to end. */
 export function followups(page: Page) {
   return page.locator('[data-component="session-followup-dock"], [data-vxs-composer="queue"]')
@@ -118,6 +128,12 @@ export function listedModels(page: Page) {
         )
       }, []),
     )
+}
+
+/** A model in the open list by its accessible name, such as "Opus (latest), Claude Code". */
+export function modelRow(page: Page, name: string | RegExp) {
+  const named = { name, exact: typeof name === "string" }
+  return modelPicker(page).getByRole("menuitemradio", named).or(modelPicker(page).getByRole("button", named))
 }
 
 /** The rows of the composer's open Mode menu (Normal, Quick, Fast, Deep research). */

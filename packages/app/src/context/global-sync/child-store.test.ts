@@ -9,6 +9,7 @@ import { ServerScope } from "@/utils/server-scope"
 let createChildStoreManager: typeof import("./child-store").createChildStoreManager
 const querySingles: Array<() => { queryKey?: unknown[]; enabled?: boolean }> = []
 let providerFailed = false
+let providerStale = false
 const persist: typeof import("@/utils/persist").persisted = (_target, store) => [
   store[0],
   store[1],
@@ -61,7 +62,10 @@ beforeAll(async () => {
         },
         get isSuccess() {
           if (options().queryKey?.[1] === "path") return false
-          return !(providerFailed && options().queryKey?.[1] === "providers")
+          return !((providerFailed || providerStale) && options().queryKey?.[1] === "providers")
+        },
+        get dataUpdatedAt() {
+          return providerFailed ? 0 : 1
         },
         get data() {
           if (options().queryKey?.[1] === "path") throw new Error("pending path data read")
@@ -256,8 +260,56 @@ describe("createChildStoreManager", () => {
       expect(store.provider_ready).toBe(true)
       expect(store.provider_loaded).toBe(false)
       expect(store.provider.all.size).toBe(0)
+
+      // Read once, and then not again: the list is still there to choose from.
+      providerFailed = false
+      providerStale = true
+      expect(store.provider_loaded).toBe(true)
     } finally {
       providerFailed = false
+      providerStale = false
+      dispose()
+    }
+  })
+
+  test("loads a project's models, references and language servers only once something shows them", () => {
+    let manager: ReturnType<typeof createChildStoreManager> | undefined
+    const dispose = createOwner((owner) => {
+      manager = createChildStoreManager({
+        owner,
+        scope: ServerScope.local,
+        persist,
+        isBooting: () => false,
+        isLoadingSessions: () => false,
+        onBootstrap() {},
+        onMcp() {},
+        onDispose() {},
+        translate: (key) => key,
+        queryOptions: queryOptionsApi,
+        global: { provider },
+      })
+    })
+    try {
+      if (!manager) throw new Error("manager required")
+      const [store] = manager.child("/in-the-sidebar", { bootstrap: false })
+      const query = querySingles.findLast(
+        (item) => item().queryKey?.[0] === "/in-the-sidebar" && item().queryKey?.[1] === "providers",
+      )
+      expect(store.session).toEqual([])
+      expect(query?.().enabled).toBe(false)
+      expect(manager.providersShown("/in-the-sidebar")).toBe(false)
+
+      expect(store.provider_ready).toBe(true)
+      expect(query?.().enabled).toBe(true)
+      expect(manager.providersShown("/in-the-sidebar")).toBe(true)
+
+      const other = (name: string) =>
+        querySingles.findLast((item) => item().queryKey?.[0] === "/in-the-sidebar" && item().queryKey?.[1] === name)!()
+      expect([other("references").enabled, other("lsp").enabled]).toEqual([false, false])
+      expect([store.reference, store.lsp]).toEqual([[], []])
+      expect([other("references").enabled, other("lsp").enabled]).toEqual([true, true])
+      expect(manager.referencesShown("/in-the-sidebar")).toBe(true)
+    } finally {
       dispose()
     }
   })

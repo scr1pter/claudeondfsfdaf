@@ -65,7 +65,12 @@ const WATCHDOG_SLACK_MS = 250
 // filled the moment it appears is often missed: the status starts empty and
 // gets "Starting Vector" this long after the host starts.
 const ANNOUNCE_DELAY_MS = 100
-const FLAGS = ["data-vector-launch-glass", "data-vector-launch-motion", "data-vector-launch-tier"]
+const FLAGS = [
+  "data-vector-launch-glass",
+  "data-vector-launch-look",
+  "data-vector-launch-motion",
+  "data-vector-launch-tier",
+]
 
 export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
   const win = options.window ?? (window as LaunchWindow)
@@ -98,6 +103,9 @@ export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
   const reducedMotion =
     read(LAUNCH_STORAGE_KEYS.reduceAnimations) === "true" || media("(prefers-reduced-motion: reduce)")
 
+  // The Signature shell starts on its own launch screen, not on the glass (the end of launch-screen.css). It keeps the
+  // look it began with even if the settings turn out to say otherwise, so it never changes while it is up.
+  if (read(LAUNCH_STORAGE_KEYS.signature) === "1") html.setAttribute("data-vector-launch-look", "signature")
   if (read(LAUNCH_STORAGE_KEYS.glass) === "false" || media("(prefers-reduced-transparency: reduce)"))
     html.setAttribute("data-vector-launch-glass", "off")
   if (reducedMotion) html.setAttribute("data-vector-launch-motion", "reduced")
@@ -190,6 +198,8 @@ export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
     clear(deadline)
     clear(watchdog)
     deadline = watchdog = undefined
+    // For the Signature look, which goes on showing what it is leaving from.
+    if (phase === "failed") node()?.setAttribute("data-left", "failed")
     stamp("revealing")
     releaseApp()
     const el = node()

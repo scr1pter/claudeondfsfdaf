@@ -1,20 +1,22 @@
 // The Signature frame's own parts inside NewLayout (build plan 1.3, seam 3): the sidebar, the overlays, the
 // feeds, the toasts and the commands. NewLayout renders <SignatureFrame/> in place of WorkspaceNavigation (and of the spotlight tour) while the
 // flag is on, and keeps every controller duty itself.
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
-import { createEffect, createMemo, onCleanup } from "solid-js"
+import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { SignatureSidebar } from "../sidebar/sidebar"
+import { HiddenNavOrder } from "../sidebar/tree/nav"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
-import { keyStays, overrideKeymap, recordedKeys } from "./override-keys"
+import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
 
@@ -42,7 +44,7 @@ export function useSignatureCommands() {
   // Capture phase on window runs before CommandProvider's document listener, so a legacy command bound to the same keys
   // (⌘⇧E prompt mode, ⌘⇧L add selection, ⌘B home) does not also fire while the shell is on.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (command.suspended() || dialog.active) return
+    if (command.suspended() || dialog.active || recordsKeys(event)) return
     const target = keydownCommand(event, { palette: new Set(), keymap: overrides() })
     if (!target || target === "palette") return
     if (keyStays(event) && recordedKeys(target, settings.current.keybinds) === undefined) return
@@ -54,19 +56,66 @@ export function useSignatureCommands() {
   onCleanup(() => globalThis.removeEventListener("keydown", onKeyDown, true))
 }
 
+/** The message box, or the page of Settings, which has none. */
+const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]'
+
+/**
+ * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
+ * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
+ */
+function useDialogFocus() {
+  const dialog = useDialog()
+  const focus = {
+    last: undefined as HTMLElement | undefined,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+  }
+  makeEventListener(document, "focusin", (event) => {
+    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
+    focus.last = event.target
+  })
+  const free = () => document.activeElement === document.body
+  // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
+  const restore = (looks: number, wait: number) => {
+    focus.timer = setTimeout(() => {
+      if (free() && focus.last?.isConnected) focus.last.focus({ preventScroll: true })
+      if (free()) document.querySelector<HTMLElement>(FALLBACK)?.focus({ preventScroll: true })
+      if (looks > 1) restore(looks - 1, 50)
+    }, wait)
+  }
+  createEffect(
+    on(
+      () => !!dialog.active,
+      (open, before) => {
+        clearTimeout(focus.timer)
+        if (!open && before) restore(10, 0)
+      },
+    ),
+  )
+  onCleanup(() => clearTimeout(focus.timer))
+}
+
 export function SignatureFrame() {
   useSignatureCommands()
+  useDialogFocus()
   const sidebar = useShellSidebar()
   const language = useLanguage()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
-  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`))
+  createEffect(() =>
+    document.documentElement.style.setProperty(
+      "--vxs-toast-left",
+      `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`,
+    ),
+  )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
   return (
     <>
       <SignatureSidebar />
       {surface() ? null : <HiddenSidebarChrome />}
+      <Show when={!surface() && sidebar.mode() !== "expanded"}>
+        <HiddenNavOrder />
+      </Show>
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}

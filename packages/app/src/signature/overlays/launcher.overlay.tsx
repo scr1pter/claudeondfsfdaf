@@ -115,7 +115,7 @@ function LauncherOverlay(props: OverlayProps) {
     return !form().runtimeReady()
   }
   const launch = async () => {
-    if (blocked()) return
+    if (launching || blocked()) return
     picked()
     const empty = !form().prompt.get().trim()
     if (empty) setPage("form")

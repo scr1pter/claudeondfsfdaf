@@ -8,6 +8,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { batch, createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
+import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
@@ -862,6 +863,8 @@ type PromptSubmitInput = {
   /** Called before a sent message leaves the editor. */
   beforeClear?: () => void
   setPopover: (popover: "at" | "slash" | null) => void
+  /** The new session asks before it acts, also in a folder where new sessions do not. */
+  askInSession?: Accessor<boolean>
   newSessionWorktree?: Accessor<string | undefined>
   /** The session exists, so the choice of where it starts is used up. */
   onNewSessionWorktreeReset?: (draftID: string | undefined) => void
@@ -905,6 +908,9 @@ type PromptSubmitInput = {
   switchModel?: () => void
   /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
   zdr?: () => ZdrSend | undefined
+  /** Whether the chosen model cannot be sent to for want of a context size; it asks for one when so. */
+  /** Whether `model` has no context size, so a message to it is refused; if so, asks for one. */
+  unsized?: (model: { providerID: string; modelID: string }) => boolean
 }
 
 export function createPromptSubmit(input: PromptSubmitInput) {
@@ -942,6 +948,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
     })
   })
+  // Once this composer has left the page its message stays in the box, for the composer that opens there next.
+  const left = { gone: false }
+  onCleanup(() => (left.gone = true))
+  // The message each place has waiting for its project's models. Enter on the same words is the same send; Enter on
+  // corrected words takes the place of the first.
+  const [modelWaits, setModelWaits] = createSignal<Readonly<Record<string, Prompt>>>({})
+  const place = () => JSON.stringify([sdk().scope, sdk().directory, params.id, search.draftId])
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -1113,6 +1126,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     return head.startsWith("/") && sync().data.command.some((command) => command.name === head.slice(1))
   }
 
+  // The model a custom command names, its own or its agent's, which the engine runs it with.
+  const commandModel = (text: string) => {
+    const [head] = text.split(" ")
+    const command = head.startsWith("/") ? sync().data.command.find((item) => item.name === head.slice(1)) : undefined
+    if (!command) return undefined
+    if (!command.model) return local.agent.list().find((item) => item.name === command.agent)?.model
+    const [providerID, ...rest] = command.model.split("/")
+    return { providerID, modelID: rest.join("/") }
+  }
+
   // A draft keeps its key when it is moved to another repository or server while its message is on its way.
   const firstSendKey = () => {
     if (params.id) return undefined
@@ -1121,6 +1144,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   /** The first message of this draft is on its way: its worktree or its session is being made. */
   const sending = () => {
+    if (modelWaits()[place()] === prompt.current()) return true
+    return firstSending()
+  }
+  const firstSending = () => {
     const key = firstSendKey()
     return !!key && firstSends().has(key)
   }
@@ -1133,8 +1160,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   /** `prepared`: the Plan pane's own message, sent in place of what the editor holds. Resolves true once it is sent. */
   const send = (event: Event, options?: { alternate?: boolean; prepared?: PlanMessage }) => {
     event.preventDefault()
-    // Or it went, and this page is about to be the session's.
-    if (sending() || started.has(prompt.capture())) return Promise.resolve(undefined)
+    // The composer's own waiting message does not hold back a plan's button.
+    if (!options?.prepared && sending()) return Promise.resolve(undefined)
+    // Or the first message went, and this page is about to be the session's.
+    if (firstSending() || started.has(prompt.capture())) return Promise.resolve(undefined)
     const key = firstSendKey()
     const first = key ? firstSend(key) : undefined
     return submit(options, first).finally(() => first?.release())
@@ -1143,7 +1172,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const submit = async (
     options: { alternate?: boolean; prepared?: PlanMessage } | undefined,
     first: ReturnType<typeof firstSend> | undefined,
-  ) => {
+    waited = false,
+  ): Promise<boolean | undefined | { sending: Promise<boolean> }> => {
     // Read once, before anything is awaited: the chip can change while the message is on its way.
     const worktreeSelection = input.newSessionWorktree?.() || "main"
     const alternate = options?.alternate === true
@@ -1167,7 +1197,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const executionMode = requestedExecutionMode === "fast" ? "fast" : "normal"
 
     if (text.trim().length === 0 && images.length === 0 && input.commentCount() === 0) {
-      if (input.working()) void abort()
+      // Emptied while it waited: that asked for nothing, least of all to stop the run.
+      if (input.working() && !waited) void abort()
       return
     }
     // `/workflow` or `/workflow <name>` opens the saved-workflow form on the session page (5.I.4), unless the engine
@@ -1219,12 +1250,20 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // the send started on is the one promoted to the new session.
     const sessionID = params.id
     const draftID = search.draftId
-    // Several checks below wait, and the page can show another session by then.
-    const moved = () => sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID
     const from = {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
       directory: destination.directory,
     }
+    // A draft moved to another repository keeps its id, and this composer, built again there, cannot see it.
+    const moved = () =>
+      sdk().client !== destination.client ||
+      params.id !== sessionID ||
+      search.draftId !== draftID ||
+      (!!from.draft &&
+        !sameRepository(
+          tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID),
+          { server: from.draft.server, directory: from.directory },
+        ))
     if (marked) {
       if (gate?.prompt === currentPrompt && !gate.settled) return
       const own = { prompt: currentPrompt, settled: false }
@@ -1252,6 +1291,21 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
     if (moved()) return
+
+    // Nothing is sent with a model the project's own settings may have closed: its list comes first.
+    if (!waited && !sync().data.provider_ready) {
+      const waiting = prepared ? `plan:${place()}` : place()
+      if (modelWaits()[waiting] === currentPrompt) return
+      setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
+      await serverSync().providersSettled?.(destination.directory)
+      if (left.gone || modelWaits()[waiting] !== currentPrompt) return
+      setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
+      if (moved()) return
+      // Edited while it waited: the composer now holds a newer draft than this message.
+      if (target.current() !== currentPrompt) return
+      // The mode, the comments and the worktree may have changed meanwhile, so everything is read again.
+      return submit(options, first, true)
+    }
 
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
@@ -1383,6 +1437,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       showZdrRefusal(held, zdr, model)
       return
     }
+    // The engine refuses the model the message really goes to: a command's own, else the routed one. The quick lane
+    // answers with a hidden agent, which runs on a model of any size.
+    if (mode !== "shell" && agent !== "quick" && input.unsized?.(commandModel(text) ?? model)) return
 
     // Section 1.4: Hands never sends the screen to a model that may train on prompts, and the engine withholds its tool
     // there, so the pill would do nothing. Routing picks such a model only when it is the one selected.
@@ -1403,9 +1460,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
-    // The folder check can take a while: the message is for the page it was written on, so it stays in its box there,
-    // and the person is told, as nothing on the page they see now shows it.
+    // Slow answers and a dialog came between: what is open now may be another session, and it never gets this message.
+    // It stays in its box, and someone who went to another page, where nothing shows it, is told.
     if (moved()) {
+      if (params.id === sessionID && search.draftId === draftID) return
       showToast({
         title: language.t("prompt.toast.promptSendFailed.title"),
         description: prepared
@@ -1466,7 +1524,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
 
-    let session = input.info()
+    let session = isNewSession ? undefined : input.info()
     if (!session && isNewSession) {
       const created = await client.session
         .create({
@@ -1498,6 +1556,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         seed(sessionDirectory, created)
         session = created
         if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
+        if (input.askInSession?.()) permission.disableAutoAccept(session.id, sessionDirectory)
         local.session.promote(sessionDirectory, session.id)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })

@@ -57,6 +57,11 @@ export function ReviewClose(props: { label: string }) {
   )
 }
 
+/** A held Enter key would press again and again, through the question to the answer. */
+export const onePress = (event: KeyboardEvent) => {
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault()
+}
+
 /** Unavailable, it stays in place for the keyboard (a disabled button would drop the focus) but does nothing. */
 export function ActionButton(props: VxsButtonProps & { off?: boolean; press: () => void }) {
   const [local, rest] = splitProps(props, ["off", "press"])
@@ -64,10 +69,7 @@ export function ActionButton(props: VxsButtonProps & { off?: boolean; press: () 
     <VxsButton
       {...rest}
       aria-disabled={local.off || undefined}
-      onKeyDown={(event: KeyboardEvent) => {
-        // A held Enter key would press again and again, through the question to the answer.
-        if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault()
-      }}
+      onKeyDown={onePress}
       onClick={() => !local.off && local.press()}
     />
   )
