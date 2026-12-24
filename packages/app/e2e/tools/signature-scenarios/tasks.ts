@@ -367,9 +367,31 @@ export default function scenario(options: TasksOptions = {}): Scenario {
               truncated: false,
             }
           : { tasks: [], shells: [], truncated: false },
+      // What Details reads, in the engine's shape (Task.InspectResult).
+      taskRoute: (request) => {
+        const found = request.action === "inspect" && tasks().find((item) => item.id === request.taskID)
+        if (!found) return undefined
+        return {
+          task: found,
+          steps: [{ tool: "read", status: "completed", text: "Read packages/core/src/review.render.ts" }],
+          output: "",
+          truncated: false,
+        }
+      },
     },
     setup: async (page, baseURL) => {
       await base.setup?.(page, baseURL)
+      // The hosted jobs that report back to a conversation: a list, empty here. Morning's dialog reads it.
+      await page.route(/\/experimental\/session\/[^/]+\/hosted-jobs(?:\?|$)/, (route) =>
+        route.request().method() === "GET"
+          ? route.fulfill({
+              status: 200,
+              contentType: "application/json",
+              headers: { "access-control-allow-origin": "*" },
+              body: "[]",
+            })
+          : route.fallback(),
+      )
       const script = computerScript(hands)
       if (!script) return
       await page.addInitScript((computer) => {

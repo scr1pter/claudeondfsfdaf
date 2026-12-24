@@ -39,6 +39,7 @@ import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { ComputerCommand } from "@vectordevai/core/util/computer-command"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSession } from "@/computer/session"
+import { PlanShell } from "@/session/plan-shell"
 import { Session } from "@/session/session"
 import { UnattendedShell } from "@/session/unattended-shell"
 
@@ -1243,6 +1244,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   workspaceRoot: string,
   ctx: Tool.Context,
   offline: Sandbox.Offline | undefined,
+  shown = command,
 ) {
   // With Vector Local's Web access None the command runs in the sandbox with no network but this computer's, whatever
   // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline), so on Windows, which has no sandbox, it is
@@ -1286,7 +1288,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
         patterns: [process.platform],
         always: [process.platform],
         metadata: {
-          command,
+          command: shown,
           platform: process.platform,
           reason: wrapped.reason ?? "Vector could not apply the shell sandbox.",
         },
@@ -1974,6 +1976,8 @@ export const ShellTool = Tool.define(
         timeout: number
         workspaceRoot: string
         unattended: boolean
+        /** The command as it is started, where that has more to it than the one asked for and shown. */
+        runs?: string
       },
       ctx: Tool.Context,
       beforeSpawn: Effect.Effect<void>,
@@ -2038,12 +2042,13 @@ export const ShellTool = Tool.define(
           yield* Effect.addFinalizer(closeSink)
           const command = yield* cmd(
             input.shell,
-            input.command,
+            input.runs ?? input.command,
             input.cwd,
             input.env,
             input.workspaceRoot,
             ctx,
             offline,
+            input.command,
           )
           // Permission and environment hooks can wait while computer activity changes. Check after those waits.
           yield* beforeSpawn
@@ -2333,12 +2338,23 @@ export const ShellTool = Tool.define(
                   jobs.value,
                 )
 
+              const env = yield* shellEnv(ctx, cwd)
+              // A planning step's command runs without the programs the repository's own settings would start.
+              const guarded = ctx.extra?.[PlanShell.EXTRA]
+                ? yield* PlanShell.hardened({
+                    command: params.command,
+                    cwd,
+                    env,
+                  })
+                : { command: params.command, env }
+              if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))
               return yield* run(
                 {
                   shell,
                   command: params.command,
+                  runs: guarded.command,
+                  env: guarded.env,
                   cwd,
-                  env: yield* shellEnv(ctx, cwd),
                   timeout,
                   // The worktree, not the working directory: a command run from
                   // a subdirectory still has to be able to write anywhere in the

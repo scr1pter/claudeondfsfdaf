@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import {
+  approveTarget,
   canFix,
   checksLine,
   decodeCardAnswer,
@@ -26,6 +27,7 @@ import {
   releaseLine,
   rollbackLabel,
   sliderClip,
+  undoTarget,
   verdictLine,
 } from "./ops-model"
 
@@ -211,6 +213,20 @@ describe("incidents", () => {
   })
 })
 
+describe("what a merge names", () => {
+  test("Undo merges the revert only while the incident is open and its repository is known", () => {
+    const undo = { ...release.release.undo, headSha: "e".repeat(40) }
+    const [open] = decodeIncidents({ incidents: [{ ...release, release: { ...release.release, undo } }] })
+    expect(undoTarget(open!)).toEqual({ repository: "octo/shop", number: 7, headSha: "e".repeat(40) })
+    const [older, monitor] = decodeIncidents({ incidents: [release, incident] })
+    expect(undoTarget(older!)).toEqual({ repository: "octo/shop", number: 7 })
+    expect(undoTarget(monitor!)).toBeUndefined()
+    expect(undoTarget({ ...open!, state: "resolved" })).toBeUndefined()
+    expect(undoTarget({ ...open!, release: { ...open!.release!, repository: undefined } })).toBeUndefined()
+    expect(undoTarget({ ...open!, release: { ...open!.release!, undo: { kind: "pending" } } })).toBeUndefined()
+  })
+})
+
 describe("releases and cards", () => {
   test("releases read as one line each, with the plan's daily cap named without a number", () => {
     const releases = decodeReleases({
@@ -279,6 +295,9 @@ describe("releases and cards", () => {
     const decoded = cards[0]!
     expect(decoded.run).toBe("https://github.com/octo/shop/actions/runs/9")
     expect(decoded.approve).toEqual({ url: card.url, repository: "octo/shop", number: 12, headSha: "a".repeat(40) })
+    expect(approveTarget(decoded)).toEqual({ repository: "octo/shop", number: 12, headSha: "a".repeat(40) })
+    expect(approveTarget({ ...decoded, draft: true })).toBeUndefined()
+    expect(approveTarget({ ...decoded, state: "merged" })).toBeUndefined()
     expect(checksLine(decoded)).toBe("Checks: 1 passed, 1 failed, 1 running of 3.")
     expect(verdictLine(decoded)).toBe("The judge passed.")
     expect(verdictLine({ ...decoded, verdict: { value: "fail", final: false } })).toBe(

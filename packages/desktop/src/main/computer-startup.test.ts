@@ -83,6 +83,7 @@ function fixture(
 ) {
   const calls = { bridges: 0, spawns: 0, checks: 0, probes: 0 }
   const store = new Map<string, unknown>()
+  const consent = { gone: false }
   if (overrides.prefs) store.set("computer", overrides.prefs)
   const captured: { start?: Parameters<NonNullable<Deps["startBridge"]>>[0] } = {}
   const helper = new ComputerHelper({
@@ -119,8 +120,8 @@ function fixture(
       return { ...BRIDGE, stop: async () => {} }
     },
     helper,
-    openSettings: (policy) =>
-      createComputerSettings({
+    openSettings: async (policy) => {
+      const settings = await createComputerSettings({
         store: {
           get: (key) => store.get(key),
           set: (key, value) => void store.set(key, value),
@@ -130,7 +131,14 @@ function fixture(
         files: { read: async () => undefined, write: async () => {} },
         policy,
         platform: overrides.platform === "win32" ? "win32" : "darwin",
-      }),
+      })
+      const get = settings.get
+      settings.get = () => {
+        const now = get()
+        return consent.gone ? { ...now, prefs: { ...now.prefs, consentedAt: undefined } } : now
+      }
+      return settings
+    },
     promptStore: { get: () => undefined, set: () => {} },
     systemPreferences: { getMediaAccessStatus: () => "not-determined", isTrustedAccessibilityClient: () => false },
     openExternal: async () => {},
@@ -152,6 +160,8 @@ function fixture(
   return {
     calls,
     captured,
+    /** As when the saved consent is gone, without a task noticing. */
+    withdraw: () => void (consent.gone = true),
     async start() {
       const runtime = await startComputer(deps)
       runtimes.push(runtime)
@@ -373,6 +383,7 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     const probe: { slow: boolean; elevated: boolean | undefined } = { slow: false, elevated: false }
     const requests: { op: string; action?: string }[] = []
     const launches = { fail: 0, tried: 0 }
+    const ended: { crash: () => void } = { crash: () => {} }
     const fakes: ReturnType<typeof createFakeHelper>[] = []
     const spawn = (): HelperChannel => {
       launches.tried++
@@ -391,6 +402,9 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
         },
       )
       fakes.push(fake)
+      ended.crash = () => {
+        for (const cb of [...exits]) cb({ code: 1 })
+      }
       return {
         write(bytes) {
           requests.push(JSON.parse(Buffer.from(bytes).subarray(4).toString("utf8")))
@@ -440,6 +454,8 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       probe,
       launches,
       fakes,
+      /** The process ends by itself, as from Task Manager. */
+      crash: () => ended.crash(),
       get fake() {
         return fakes.at(-1)!
       },
@@ -626,6 +642,86 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect(f.fakes).toHaveLength(1)
     expect(await runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
     expect(f.fakes).toHaveLength(2)
+  })
+
+  test("after a crash ended the task, Check again starts a fresh helper, and nothing else does", async () => {
+    for (const way of ["recheck", "check"] as const)
+      await holding({}, async (f) => {
+        const { service } = f.runtime
+        f.crash()
+        await settled(() => !service.state().holder)
+        await service.status()
+        await service.permissions()
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(await service.status()).toMatchObject({ available: false, reason: "helper_missing" })
+        await expect(service.apps()).rejects.toThrow()
+        if (way === "recheck") await service.recheck()
+        await service.inputSetup!("start")
+        f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+        expect(await service.status()).toMatchObject({ available: true })
+        expect(service.state().holder).toBeUndefined()
+        expect(f.requests.filter((item) => item.op === "session.begin")).toHaveLength(0)
+      })
+  })
+
+  test("Check again never replaces the helper of a task", async () => {
+    await holding({}, async (f) => {
+      await f.runtime.service.command("takeover")
+      f.fake.control({ type: "broken" })
+      await settled(() => f.runtime.service.state().problem === "helper_restart")
+      const tried = f.launches.tried
+      await f.runtime.service.recheck()
+      expect(f.launches.tried).toBe(tried)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    })
+  })
+
+  test("after a crash, no way of asking starts a helper against the company's policy or without consent", async () => {
+    for (const without of ["policy", "consent"] as const) {
+      const company = { enabled: true }
+      await holding({ policy: { get: () => ({ ...defaultPolicy(), ...company }) } }, async (f) => {
+        f.crash()
+        await settled(() => !f.runtime.service.state().holder)
+        if (without === "policy") company.enabled = false
+        if (without === "consent") f.withdraw()
+        const { prefs, policy } = f.runtime.service.prefs()
+        expect([policy.enabled, !!prefs.consentedAt]).toEqual([without === "consent", without === "policy"])
+        const tried = f.launches.tried
+        await expect(f.runtime.service.inputSetup!("start")).rejects.toThrow()
+        await expect(f.runtime.service.command("resume")).rejects.toThrow("Calibrate")
+        await f.runtime.service.recheck()
+        expect(f.launches.tried).toBe(tried)
+      })
+    }
+  })
+
+  test("a late Resume after the task ended starts nothing, and a failed Check again counts once", async () => {
+    await holding({}, async (f) => {
+      f.crash()
+      await settled(() => !f.runtime.service.state().holder)
+      const tried = f.launches.tried
+      f.launches.fail = 3
+      await f.runtime.service.recheck()
+      const after = f.launches.tried
+      expect(after - tried).toBe(1)
+      f.launches.fail = 0
+      // Only the person's next answer starts it: reading the app list does not.
+      await expect(f.runtime.service.apps()).rejects.toThrow("Resume is required")
+      expect(f.launches.tried).toBe(after)
+      await expect(f.runtime.service.command("resume")).rejects.toThrow("Calibrate")
+      await expect(f.runtime.service.apps()).rejects.toThrow("Resume is required")
+    })
+  })
+
+  test("Check again stays within the helper's restarts a minute", async () => {
+    await holding({}, async (f) => {
+      f.crash()
+      await settled(() => !f.runtime.service.state().holder)
+      f.launches.fail = 100
+      const tried = f.launches.tried
+      for (let i = 0; i < 10; i++) await f.runtime.service.recheck()
+      expect(f.launches.tried - tried).toBeLessThanOrEqual(3)
+    })
   })
 
   test("a broken listener needs a fresh helper, while any other lost check needs only the check", async () => {
