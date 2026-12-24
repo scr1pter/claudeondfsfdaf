@@ -13,6 +13,8 @@ type Options = {
   globalConfig?: Record<string, unknown>
   /** Answers the mode call itself instead of the mock. */
   refuse?: () => boolean
+  /** What the mode call waits for before it is answered. */
+  hold?: () => Promise<void> | undefined
   /** What stands in the conversation; without it, an empty message box. */
   scenario?: Scenario
 }
@@ -35,10 +37,11 @@ async function open(page: Page, options: Options) {
     },
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
-  await page.route(new RegExp(`/session/${WARN_ID}/(mode|prompt_async)(?:\\?|$)`), (route) => {
+  await page.route(new RegExp(`/session/${WARN_ID}/(mode|prompt_async)(?:\\?|$)`), async (route) => {
     const body = route.request().postDataJSON()
     if (body.mode) seen.push(`mode ${body.mode}`)
     if (body.parts) seen.push(`prompt ${body.parts[0].text}`)
+    if (body.mode) await options.hold?.()
     if (!body.mode || !options.refuse?.()) return route.fallback()
     return route.fulfill({
       status: 403,
@@ -87,6 +90,44 @@ for (const on of [true, false])
       await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full", "mode full", "prompt Two"])
     })
 
+    test("tells every pick at once, and keeps the old mode with a busy mark until the engine took it", async ({
+      page,
+    }) => {
+      const engine: { answers?: Promise<void>; refuses: boolean } = { refuses: false }
+      const seen = await open(page, {
+        on,
+        capabilities: { permissionMode: true },
+        hold: () => engine.answers,
+        refuse: () => engine.refuses,
+      })
+      await expect(chip(page)).not.toHaveAttribute("aria-busy")
+      // Nobody has sent here, and the box says Manual already: the engine hears of the pick all the same.
+      await (await rows(page, on)).first().click()
+      await expect.poll(() => seen).toEqual(["mode manual"])
+
+      const first = Promise.withResolvers<void>()
+      engine.answers = first.promise
+      await (await rows(page, on)).last().click()
+      await expect(chip(page)).toHaveAttribute("aria-busy", "true")
+      await expect(chip(page)).toHaveAttribute("title", "Switching to Full access…")
+      await expect(chip(page)).toContainText("Manual")
+      first.resolve()
+      await expect(chip(page)).toContainText("Full access")
+      await expect(chip(page)).not.toHaveAttribute("aria-busy")
+
+      const second = Promise.withResolvers<void>()
+      engine.answers = second.promise
+      engine.refuses = true
+      await (await rows(page, on)).first().click()
+      await expect(chip(page)).toHaveAttribute("title", "Switching to Manual…")
+      await expect(chip(page)).toContainText("Full access")
+      second.resolve()
+      await expect(page.getByText("Vector could not change the mode")).toBeVisible()
+      await expect(chip(page)).toContainText("Full access")
+      await expect(chip(page)).not.toHaveAttribute("aria-busy")
+      expect(seen).toEqual(["mode manual", "mode full", "mode manual"])
+    })
+
     test("keeps the words when the engine does not take the mode", async ({ page }) => {
       const refuse = { mode: true }
       const seen = await open(page, { on, capabilities: { permissionMode: true }, refuse: () => refuse.mode })
@@ -108,6 +149,15 @@ for (const on of [true, false])
       await page.keyboard.press("Escape")
       await send(page, "One")
       await expect.poll(() => seen).toEqual(["prompt One"])
+    })
+
+    test("does not promise to ask before each one where the person's own settings allow some", async ({ page }) => {
+      await open(page, {
+        on,
+        capabilities: { permissionMode: true },
+        globalConfig: { permission: { bash: { "git status*": "allow" } } },
+      })
+      await expect((await rows(page, on)).first()).toContainText("Ask only where your permission settings say so")
     })
 
     test("says Full access where the person's own settings allow everything", async ({ page }) => {
