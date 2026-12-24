@@ -272,21 +272,22 @@ function RunRows(props: { part: ToolPart; group: RunGroup }) {
   const [open, setOpen] = createSignal(false)
   const listID = createUniqueId()
   const here = createMemo(() => props.group.tasks.filter((task) => task.partID === props.part.id))
+  const summed = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher" && task.covered))
+  const judge = createMemo(() => here().find((task) => task.kind === "judge"))
+  // The summary says what became of the judge. A run that Vector did alone has no summary, so the judge's row stays.
+  const alone = () => !!judge() && summed().length === 0
   // Its rows fold into the summary once a report was written after it. Work done after the report keeps its own rows.
-  const covered = () => here().every((task) => task.covered)
+  const covered = () => here().every((task) => task.covered) && !alone()
   const lanes = useLanes(
     () => props.group,
     () => !covered() || open(),
   )
   const own = createMemo(() => lanes().filter((lane) => lane.key.startsWith(`${props.part.id}:`)))
-  const summed = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher" && task.covered))
   // The answer to another question is not this run's work.
   const working = () => !!props.group.current && sync().data.session_working(props.part.sessionID)
-  const judge = createMemo(() => here().find((task) => task.kind === "judge"))
   const judging = () => judgeState(judge(), working())
-  // The judge reads the report, so it comes after it. The summary says what became of it. A run that Vector did alone has
-  // no summary, so its row stays.
-  const judgeShown = () => !!judge() && (!props.group.reported || judging() === "running" || summed().length === 0)
+  // The judge reads the report, so it comes after it.
+  const judgeShown = () => !!judge() && (!props.group.reported || judging() === "running" || alone())
   const researchers = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher"))
   const last = () => !props.group.reported && researchers().at(-1)?.partID === props.part.id
   const ending = () => (working() ? undefined : props.group.ending)

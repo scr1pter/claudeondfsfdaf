@@ -68,7 +68,10 @@ const states: BoardStates = {
         actions: [
           { do: "click", selector: '[data-action="prompt-host"]' },
           { do: "click", selector: '[data-vxs-chips="host"] [role="menuitem"]' },
-          { do: "click", selector: '[data-component="hosted-start"] [role="tab"]:nth-child(2)' },
+          {
+            do: "click",
+            selector: '[data-vxs-codium="morning"][data-mode="now"] button[aria-pressed="false"]:nth-of-type(2)',
+          },
           {
             do: "type",
             selector: '[data-vxs-codium="morning"] [data-slot="what"]',
