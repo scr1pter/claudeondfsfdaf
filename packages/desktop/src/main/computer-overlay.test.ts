@@ -835,22 +835,30 @@ test("the buttons keep their place while a question opens, grows, closes and ste
   f.overlay.step({ x: 500, y: 40 })
   expect(place().row).toBe(800 - 8 - 40)
 
-  // One that fills the screen has nowhere to go, so its buttons do not move either.
-  await f.finish(f.overlay.update(asking("\ufdfd".repeat(120))))
+  // One that fills the screen stands in one place, so its buttons keep the row they had: the last one here.
+  const full = asking("\ufdfd".repeat(120))
+  await f.finish(f.overlay.update(full))
   expect(f.banner().bounds).toMatchObject({ y: 32, height: 776 - 16 })
-  expect(place().row).toBe(32)
+  expect(place().row).toBe(800 - 8 - 40)
   f.clock.advance(5000)
-  await f.finish(f.overlay.update(asking("\ufdfd".repeat(120))))
-  expect(place().row).toBe(32)
-  // The same when it opens where the banner has stepped aside: they stay in the bottom row until the banner is back.
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(800 - 8 - 40)
   await f.finish(f.overlay.update(state()))
+  expect(place().row).toBe(32)
+
+  // And the first one where it opens at the top, though a step falls under it.
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(32)
   f.overlay.step({ x: 500, y: 40 })
-  expect(place().row).toBe(800 - 8 - 40)
-  await f.finish(f.overlay.update(asking("\ufdfd".repeat(120))))
-  expect(f.banner().bounds).toMatchObject({ y: 32, height: 776 - 16 })
-  expect(place().row).toBe(800 - 8 - 40)
-  f.clock.advance(5000)
-  expect(place().row).toBe(800 - 8 - 40)
-  await f.finish(f.overlay.update(state()))
+  await f.finish(f.overlay.update(full))
   expect(place().row).toBe(32)
+  await f.finish(f.overlay.update(state()))
+  expect(place().row).toBe(800 - 8 - 40)
+
+  // It also keeps the last row when the banner stepped aside while it was one row high.
+  f.clock.advance(5000)
+  expect(place().row).toBe(32)
+  f.overlay.step({ x: 500, y: 40 })
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(800 - 8 - 40)
 })
