@@ -94,8 +94,11 @@ export type BrowserTab = {
    * whose server the agent may have started or changed.
    */
   users?: boolean
-  /** The same of the page that loads, until it is there: a click may also start one that never comes. */
-  coming?: boolean
+  /**
+   * The same of the page that loads, until it is there, as a click may also start one that never comes: "hand" when the
+   * user started it, "page" when their page did.
+   */
+  coming?: "hand" | "page"
   /** The agent did something in this page, and the user nothing since. */
   driven?: boolean
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
@@ -757,7 +760,10 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // A frame's own redirect is not the page's navigation: a frame's first load is never checked either, and blocking
   // its redirect would fail the command that loaded the page around it.
   contents.on("will-redirect", (details) => {
-    if (details.isMainFrame) guardNavigation(details, details.url, tab.coming === true)
+    if (!details.isMainFrame) return
+    guardNavigation(details, details.url, tab.coming !== undefined)
+    // What a server on this computer makes of it is not the page's doing.
+    if (tab.coming === "page" && isLocalBrowserUrl(details.url)) tab.coming = undefined
   })
   // The page's next load is the one Vector asked for, and where its own script moves on from there still belongs to
   // it. Any later load is not, nor is anything once the agent or the user does something in the page.
@@ -767,14 +773,16 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     const again = tab.again === "soon"
     const hand = !again && byHand()
     if (hand) tab.driven = false
-    tab.coming = hand || (tab.users === true && (again || !tab.driven) && !isLocalBrowserUrl(details.url))
+    const page = tab.users && (again || !tab.driven) && !isLocalBrowserUrl(details.url)
+    tab.coming = hand ? "hand" : page ? "page" : undefined
     if (details.initiator !== undefined) return
     tab.again = tab.again === "soon" ? "now" : undefined
   })
-  contents.on("did-navigate", () => {
+  contents.on("did-navigate", (_event, url) => {
     // Its page is there now: what still loads is part of what the user sees.
     tab.vectorsLoad = false
-    tab.users = tab.coming === true && !isLocalBrowserUrl(contents.getURL())
+    // By its own address: another may already be on its way.
+    tab.users = tab.coming !== undefined && !isLocalBrowserUrl(url)
     tab.consoleLogs = []
     tab.pageErrors = []
     tab.networkErrors = []

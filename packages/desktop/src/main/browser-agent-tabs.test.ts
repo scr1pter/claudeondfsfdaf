@@ -1978,6 +1978,11 @@ describe("navigation rules", () => {
       await run({ contextId, command: "openUrl", url: app, allowExternal: true, settle: false }, event)
       later()
       expect(goes(theirs, mail, own)).toBe(true)
+      // Nor may a server on this computer lead there, where their page goes to it by itself.
+      starts("https://app.example.com/out")
+      expect(redirected(mail)).toBe(true)
+      expect(redirected("http://localhost:3000/hop")).toBe(true)
+      expect(redirected(mail)).toBe(false)
       starts("http://localhost:3000/back")
       expect(redirected(mail)).toBe(false)
       theirs.commit("http://localhost:3000/back")
