@@ -720,7 +720,8 @@ test("a desktop without the element picker offers an area, drawn with the mouse"
   await page.mouse.move(box.x + 120, box.y + 100, { steps: 4 })
   await page.mouse.up()
   await expect(chips(page)).toHaveText(/area · 1\d\d × \d\d/)
-  await expect(note(page)).toBeVisible()
+  // Escape closes the note alone once the keyboard is in it.
+  await expect(note(page).getByRole("textbox")).toBeFocused()
   // A click that draws nothing picks nothing.
   await page.keyboard.press("Escape")
   await surface.click({ position: { x: 5, y: 5 } })
@@ -750,6 +751,17 @@ test("Vector's turn on the page has no picking, and its bar takes the page over"
   await expect(button(page, "Pick an element")).toBeEnabled()
   await bar.getByRole("button", { name: "Give back" }).press("Enter")
   await expect.poll(() => prompts()).toMatchObject([[{ type: "text", text: "Continue from the page as it is now." }]])
+})
+
+test("the keyboard stays in Inspect's bar when the page is taken over and given back", async ({ page }) => {
+  const { prompts } = await open(page, { browser: "driving" })
+  const bar = browser(page).locator('[data-vxs-part="inspect-status"]')
+  await bar.getByRole("button", { name: "Take over" }).press("Enter")
+  const back = bar.getByRole("button", { name: "Give back" })
+  await expect(back).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  await expect.poll(() => bar.evaluate((el) => el.contains(document.activeElement))).toBe(true)
 })
 
 test("Inspect's bar shows Vector's tab again and stops the run", async ({ page }) => {
