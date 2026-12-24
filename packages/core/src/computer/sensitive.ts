@@ -230,6 +230,13 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     !(inspect.element && textField(inspect.element))
   )
     return ask("delete")
+  // An event, a note or a mail on a page, chosen in its list. In a table the key only empties a cell.
+  if (
+    (key?.key === "delete" || key?.key === "backspace") &&
+    inspect.element &&
+    /^(?:AX)?(?:row|list|listitem|treeitem|outline|tree)$/i.test(inspect.element.role)
+  )
+    return ask("delete")
   if (
     (key &&
       ((key.key === "q" && key.modifiers.includes("meta")) || (key.key === "f4" && key.modifiers.includes("alt")))) ||

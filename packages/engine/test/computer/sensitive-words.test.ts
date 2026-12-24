@@ -728,6 +728,24 @@ describe("what else a translated name says", () => {
     expect(why(click, target("Empty list.txt", { category: "files" }, "AXCell"))).toBeUndefined()
   })
 
+  test("Delete on what is chosen in a list asks in every app, and not in a text or a table's cell", () => {
+    for (const category of ["browser", "office", "general", "creative", "messaging"] as const) {
+      for (const role of ["AXRow", "AXOutline", "AXList", "ListItem", "TreeItem", "row", "listitem"])
+        for (const combo of ["delete", "backspace"])
+          expect([category, role, why(key(combo), target("Team lunch", { category }, role))]).toEqual([
+            category,
+            role,
+            "delete",
+          ])
+      for (const role of ["AXTextArea", "AXCell", "DataItem", "AXTable"])
+        expect([category, role, why(key("delete"), target("42", { category }, role))]).toEqual([
+          category,
+          role,
+          undefined,
+        ])
+    }
+  })
+
   test("Delete on a chosen mail asks, and in a text field it stays quiet", () => {
     expect(why(key("Delete"), target("Anna", { category: "mail" }, "AXRow"))).toBe("delete")
     expect(why(key("Backspace"), target("Anna", { category: "mail" }, "AXRow"))).toBe("delete")
