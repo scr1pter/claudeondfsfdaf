@@ -20,6 +20,7 @@ import {
   takeoverLine,
   type HostedSession,
 } from "@/features/cloud/hosted/hosted-model"
+import { openDoor } from "@/signature/frame/doors"
 import { settled } from "@/features/cloud/hosted/hosted-pane-model"
 import { onePress } from "@/features/cloud/hosted/signature-hosted-bar"
 import { signatureSample } from "@/signature/data/sample"
@@ -251,7 +252,11 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                       type="button"
                       class="vxs-tasks-computer-jobs"
                       data-component="vxs-tasks-button"
-                      onClick={() => dialog.show(() => <DialogHostedJobs computer={props.computer} />)}
+                      onClick={() =>
+                        openDoor("cloud-jobs", { computer: props.computer }, () =>
+                          dialog.show(() => <DialogHostedJobs computer={props.computer} />),
+                        )
+                      }
                     >
                       {line()}
                     </button>
