@@ -94,8 +94,8 @@ function whole(request: Pick<PermissionV1.Request, "permission" | "metadata">) {
 
 // Which patterns of one permission the folder's "always" answers allow. A search asks for thousands of files, and an
 // answer may have saved as many, so a name saved as it stands is looked up rather than compared with each. A command
-// line that gives input to one of its commands (metadata.fed, shell.ts) is answered by none: they were for the command
-// without it.
+// line that gives input to one of its commands, or that a changed shell reads (metadata.fed, shell.ts), is answered by
+// none: they were for the command without it.
 function answered(request: Pick<PermissionV1.Request, "permission" | "metadata">, approved: PermissionV1.Ruleset) {
   if (request.metadata?.fed) return () => false
   const rules = approved.filter((rule) => Wildcard.match(request.permission, rule.permission))

@@ -134,8 +134,13 @@ type Scan = {
   git: GitMutation.Result[]
   /** Files a command reads that the read tool's rules apply to, relative to the worktree. */
   reads: Set<string>
-  /** One of the commands gets input from another part of the line, so no "always" answers or is saved for the line. */
+  /**
+   * One of the commands gets input from another part of the line, or an earlier line may have changed the shell that
+   * reads this one, so no "always" answers or is saved for the line.
+   */
   fed?: boolean
+  /** The shell that read the line may not be as it was before it, for the lines typed into it next. */
+  lasting?: boolean
   /** A command that prints files may read past the folder. */
   reaches?: boolean
   /** The whole line, where "always" is saved and answered only by that (ShellPermission.ask). */
@@ -237,6 +242,7 @@ const CHANGES = new Set(
     ". source eval exec command builtin enable disable hash trap alias unalias autoload emulate zmodload",
     "export declare typeset local readonly let read mapfile readarray getopts print printf vared unset set shopt setopt",
     "unsetopt return using iex invoke-expression ipmo import-module sal set-alias nal new-alias sv set-variable sl",
+    "noglob nocorrect overlay",
     ...CWD,
   ].flatMap((words) => words.split(" ")),
 )
@@ -264,6 +270,19 @@ function plain(line: string, kind: ShellID.Kind = "bash") {
     .replace(/'[^']*'|"[^"!]*"/g, ",")
     .split(/ *(?:\|\||&&|[|;]) */)
     .every((part) => /^[\w./:+-]+(?: [\w./:=,@%+ -]*)?$/.test(part) && !CHANGES.has(part.split(" ")[0].toLowerCase()))
+}
+
+// Whether a line may leave its shell in another folder, or with other variables, names or options, for the lines typed
+// after it: by a statement that does so, one of the shell's own words, or a command whose name is not a plain word. In
+// a grammar the scan does not read (`unread`), any line of more than plain words may.
+function lasting(root: Node, line: string, kind: ShellID.Kind, unread = false) {
+  if (plain(line, kind)) return false
+  if (unread || kind !== "bash" || root.hasError) return true
+  if (root.descendantsOfType([...STATEMENTS, "for_statement"]).length > 0) return true
+  return commands(root).some((node) => {
+    const name = node.text.split(/\s/)[0]
+    return !/^[\w./:+-]+$/.test(name) || CHANGES.has(name.toLowerCase())
+  })
 }
 
 // A line without the spaces and new lines around it. trim() also takes characters that a shell keeps in a word.
@@ -1963,6 +1982,9 @@ export const ShellPermission = Effect.gen(function* () {
         // The shell may have filled the line from its history, its kill ring or a completion, so it may run any command,
         // a cloud CLI among them: it also asks under PermissionPolicy.CLOUD_UNREAD, every time.
         readonly recalled?: boolean
+        // An earlier line may have changed the shell that reads this one (Scan.lasting): every "always" was for the
+        // shell as it started.
+        readonly changed?: boolean
         // The caller's own ask, made after every refusal (the guest guards above and the ownership check) and before
         // the shell's asks, so a refused line asks nothing: the terminal's ask to run outside the shell sandbox.
         readonly first?: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">
@@ -2013,6 +2035,11 @@ export const ShellPermission = Effect.gen(function* () {
             // The mark of what the scan could not read is the scan's own, so a comment that starts with it is not saved.
             if (!scan.fed && (input.unread || !scan.exact.startsWith(UNREAD.trim()))) asWritten(scan, scan.exact)
           }
+          if (input.changed) {
+            scan.fed = true
+            scan.always.clear()
+          }
+          scan.lasting = lasting(tree.rootNode, line, kind, input.unread)
           // A guest family may not start a command in, or name, a private task folder, nor run git against a
           // repository whose history a private task shares. The outside folders the scan resolved count too: a
           // private folder reached through `~`, a wildcard or `..` appears only there, and must be refused before the

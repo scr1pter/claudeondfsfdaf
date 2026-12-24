@@ -198,7 +198,7 @@ describe("run permission shared", () => {
       "This will allow the following patterns until Vector is restarted.",
       "- ls *",
       "- npm test",
-      "Still asks if a command runs in another folder, has special characters such as $, * or >, or may read outside the repository or a .env file.",
+      "Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env file.",
     ])
     expect(permissionAlwaysLines(req({ permission: "bash", always: ["npm test"] }))).toHaveLength(2)
   })
