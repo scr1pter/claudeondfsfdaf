@@ -20859,6 +20859,7 @@ export type SessionListData = {
     path?: string
     roots?: boolean | "true" | "false"
     internal?: boolean | "true" | "false"
+    archived?: boolean | "true" | "false"
     start?: number
     search?: string
     limit?: number

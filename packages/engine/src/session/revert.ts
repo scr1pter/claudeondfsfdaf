@@ -118,24 +118,13 @@ const layer = Layer.effect(
       if (session.revert?.snapshot) yield* snap.restore(session.revert.snapshot)
       yield* snap.revert(patches)
       if (rev.snapshot) rev.diff = yield* snap.diff(rev.snapshot)
-      // What is left counts: every request before the undo, and of one that is cut in the middle, the part before it.
-      const cut = rev
-      const kept = all.flatMap((msg) => {
-        if (msg.info.id < cut.messageID) return [msg]
-        const index = msg.info.id === cut.messageID ? msg.parts.findIndex((part) => part.id === cut.partID) : -1
-        return index > 0 ? [{ ...msg, parts: msg.parts.slice(0, index) }] : []
-      })
-      const from = cut.partID ? kept.findLastIndex((msg) => msg.info.role === "user") : kept.length
-      const left = [
-        ...SessionSummary.requests(kept.slice(0, from)),
-        ...(cut.partID ? [yield* summary.computeDiff({ messages: kept.slice(from) })] : []),
-      ]
+      const diff = SessionSummary.total(yield* SessionSummary.left(snap, all, rev))
       yield* sessions.setRevert({
         sessionID: input.sessionID,
         revert: rev,
-        summary: SessionSummary.counts(SessionSummary.total(left)),
+        summary: SessionSummary.counts(diff),
       })
-      yield* SessionSummary.publish(sessions, events, { sessionID: input.sessionID, requests: left })
+      yield* SessionSummary.publish(sessions, events, { sessionID: input.sessionID, diff })
       // Files went back, so what the session read or wrote is seeded again from the messages that remain.
       FileState.forget(input.sessionID)
       yield* PlanSummary.sync(sessions, input.sessionID)
@@ -152,7 +141,9 @@ const layer = Layer.effect(
       yield* sessions.clearRevert(input.sessionID)
       yield* SessionSummary.publish(sessions, events, {
         sessionID: input.sessionID,
-        requests: SessionSummary.requests(yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)),
+        diff: SessionSummary.total(
+          SessionSummary.requests(yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)),
+        ),
       })
       FileState.forget(input.sessionID)
       yield* PlanSummary.sync(sessions, input.sessionID)

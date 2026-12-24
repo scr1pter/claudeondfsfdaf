@@ -14,6 +14,7 @@ import {
   modelLicense,
   modelOffer,
   modelPolling,
+  modelProblem,
   POLL,
   runsLabel,
   shortSha,
@@ -87,6 +88,7 @@ export function SearchModel() {
         >
           {(label) => <p data-part="fact">{typographic(label)}</p>}
         </For>
+        <Show when={modelProblem(status.value)}>{(problem) => <p role="alert">{typographic(problem())}</p>}</Show>
         <For each={status.value?.options}>
           {(option) => {
             const used = () => status.value?.model === option.id && status.value?.state !== "absent"

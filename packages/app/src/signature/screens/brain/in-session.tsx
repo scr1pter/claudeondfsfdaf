@@ -19,7 +19,7 @@ import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
 import { awaits, createLearned, outcome, type LearnedAction } from "@/features/memory/learned-chip"
-import { focusFree, SignatureAsk } from "../../composer/docks-session"
+import { giveFocus, SignatureAsk } from "../../composer/docks-session"
 import { size } from "../../composer/box-rows"
 import { useSignature } from "../../flag"
 import { openDoor } from "../../frame/doors"
@@ -317,10 +317,7 @@ export function SignaturePromptSourceAsk(props: {
 }) {
   const language = useLanguage()
   let root!: HTMLElement
-  onMount(() => {
-    const first = root.querySelector("button")
-    if (focusFree(first)) first?.focus({ preventScroll: true })
-  })
+  onMount(() => giveFocus(root.querySelector("button")))
   return (
     <SignatureAsk kind="permission">
       <section

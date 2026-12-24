@@ -391,13 +391,17 @@ for (const on of [true, false]) {
     await expect.poll(() => agreed.length).toBe(1)
   })
 
-  test(`${design}, Settings of another server's chat names that server instead of opening the wrong page`, async ({
+  test(`${design}, Settings of another server's chat never opens the page of the server in use`, async ({
     page,
   }) => {
     await open(page, { here: "off", box: "on" }, on)
     await pill(page).click()
     const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
     await settings.click()
+    if (on) {
+      await expect(page).toHaveURL(/\/place\/settings\/local/)
+      return expect(page.getByText("On build-box.test, the server of the session you came from.")).toBeVisible()
+    }
     await expect(page.getByText("This setting belongs to build-box.test")).toBeVisible()
     await expect(page.locator('[data-vxs-settings], .settings-v2-workspace, [data-component="dialog-v2"]')).toHaveCount(
       0,

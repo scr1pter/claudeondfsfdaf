@@ -952,6 +952,16 @@ test("status: a plugin that did not start says so, in a toast and in its tab", a
   await expect(popover.locator('[data-part="row"]').last()).not.toContainText("Failed")
 })
 
+test("status: a plugin that did not start in a repository not on screen says so too", async ({ page }) => {
+  const message = "Failed to load plugin vector-notify@1.2.0: no default export"
+  const live: { fail?: (directory: string, message: string) => void } = {}
+  await open(page, { live })
+  live.fail?.("/Users/you/vector-codium", message)
+  live.fail?.("/Users/you/vector-hands", message)
+  await expect(page.getByText("A plugin did not start")).toBeVisible()
+  await expect(page.getByText(message)).toBeVisible()
+})
+
 test("find: matches light up in the chat alone, step with Enter and go when it closes", async ({ page }) => {
   await open(page)
   const box = page.locator('[data-component="prompt-input"]')

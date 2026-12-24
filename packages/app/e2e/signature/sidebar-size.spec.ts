@@ -131,6 +131,79 @@ test("Esc puts the sidebar back, and rows do not stay held after a drag", async 
   await expect(page.getByRole("menu", { name: "More" })).toBeVisible()
 })
 
+test("Esc during a drag leaves the side panel open; the next Esc closes it", async ({ page }) => {
+  await open(page)
+  const panel = page.locator("#review-panel")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+  await grab(page)
+  await pull(page, 300)
+  await expectColumns(page, 300)
+  await page.keyboard.press("Escape")
+  await expectColumns(page, 383)
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+  await page.mouse.up()
+  await page.keyboard.press("Escape")
+  await expect(panel).toHaveAttribute("aria-hidden", "true")
+})
+
+test("a narrow window draws the sidebar narrower, then as the rail, and the chosen width comes back", async ({
+  page,
+}) => {
+  await open(page)
+  const wide = (width: number) => page.setViewportSize({ width, height: 860 })
+  await expectColumns(page, 383)
+  // The chat keeps 420 px for as long as the sidebar can give way.
+  for (const [width, column] of [
+    [880, 383],
+    [800, 380],
+    [700, 280],
+    [640, 228],
+    [639, 52],
+    [500, 52],
+  ] as const) {
+    await wide(width)
+    await expectColumns(page, column)
+  }
+  await expect(sidebar(page)).toHaveAttribute("data-mode", "rail")
+  expect(await stored(page)).toMatchObject({ mode: "expanded", width: 383 })
+  await wide(1360)
+  await expectColumns(page, 383)
+  expect(await stored(page)).toMatchObject({ mode: "expanded", width: 383, collapsed: "hidden" })
+})
+
+test("in a very narrow window Show sidebar opens it, and hiding it is remembered as ever", async ({ page }) => {
+  await open(page, { viewport: 600 })
+  const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+  await expectColumns(page, 52)
+  await page.locator('[data-rail="show"]').click()
+  await expectColumns(page, 228)
+  expect((await stored(page)).width ?? 383).toBe(383)
+  await page.keyboard.press(`${mod}+b`)
+  await expect(sidebar(page)).toHaveCount(0)
+  await page.getByRole("button", { name: "Show sidebar" }).first().click()
+  await expectColumns(page, 228)
+  // Wide again and narrow again: it starts from the rail, as a start in a narrow window does.
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await expectColumns(page, 383)
+  await page.setViewportSize({ width: 600, height: 860 })
+  await expectColumns(page, 52)
+})
+
+test("in a narrow window the handle's keys go on from what shows, and a step that does nothing stores nothing", async ({
+  page,
+}) => {
+  await open(page, { viewport: 800 })
+  await expectColumns(page, 380)
+  await handle(page).focus()
+  await page.keyboard.press("ArrowRight")
+  await expectColumns(page, 380)
+  expect((await stored(page)).width ?? 383).toBe(383)
+  await page.keyboard.press("ArrowLeft")
+  await expectColumns(page, 364)
+  await expect.poll(async () => (await stored(page)).width).toBe(364)
+})
+
 test("double-click goes back to 383, in the top row too", async ({ page }) => {
   await open(page)
   await grab(page)

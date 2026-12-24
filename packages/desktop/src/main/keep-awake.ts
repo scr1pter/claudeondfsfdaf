@@ -135,6 +135,7 @@ export function startKeepAwake(input: {
   // The seeded connection the drains are read for; a read that outlives it says nothing about the next one.
   let live: AbortSignal | undefined
   let polling = false
+  let doubting = false
   let again = false
   // A read put off until `pollMs` after a read that did not list a session asking again.
   let deferred: ReturnType<typeof setTimeout> | undefined
@@ -220,6 +221,36 @@ export function startKeepAwake(input: {
         again = false
         poll()
       })
+  }
+
+  // Asks the locations of the doubted sessions again, so that one that ended unheard does not count for ever. Only what
+  // is still in doubt when the answer comes is settled by it: an event since then knows better.
+  const askDoubted = () => {
+    const signal = live
+    const keys = new Set([...doubted.values()].filter((key) => key !== undefined))
+    if (!signal || doubting || keys.size === 0) return
+    doubting = true
+    const limit = () => AbortSignal.any([signal, AbortSignal.timeout(SEED_TIMEOUT_MS)])
+    void Promise.allSettled(
+      [...keys].map(async (key) => {
+        const location = locations.get(key)
+        const both = location
+          ? await Promise.all([input.source.statuses(location, limit()), input.source.requests(location, limit())])
+          : undefined
+        if (live !== signal) return
+        const settled = [...doubted].flatMap((entry) => (entry[1] === key ? [entry[0]] : []))
+        settled.forEach((sessionID) => {
+          doubted.delete(sessionID)
+          if (BUSY.has(both?.[0][sessionID]?.type ?? "")) busy.set(sessionID, key)
+        })
+        both?.[1]
+          .filter((request) => settled.includes(request.sessionID) && busy.has(request.sessionID))
+          .forEach((request) => waiting.set(request.id, request.sessionID))
+      }),
+    ).finally(() => {
+      doubting = false
+      apply()
+    })
   }
 
   const handle = (event: KeepAwakeEvent) => {
@@ -394,9 +425,10 @@ export function startKeepAwake(input: {
     Math.min(silenceMs / 4, stalledMs / 4, WATCHDOG_MAX_MS),
   )
   watchdog.unref()
-  // Only a read of the drains says one ended.
+  // Only a read says that a drain, or a session in doubt, ended.
   const poller = setInterval(() => {
     if (drains.size > 0 || [...doubted.values()].includes(undefined)) poll()
+    askDoubted()
   }, pollMs)
   poller.unref()
   void run()
