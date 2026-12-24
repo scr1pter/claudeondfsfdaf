@@ -2,7 +2,7 @@
 // keyboard does. Nothing here reaches a real service: pushes land in the fake GitHub bridge and shares, forks and
 // deletes in routed requests. Run: bunx playwright test e2e/signature/session-dialogs.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario, { KNOWN, OLD_LINKS, SHARE_URL } from "../tools/signature-scenarios/session-dialogs"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
@@ -34,6 +34,17 @@ const dialog = (page: Page, name: string) => page.locator(`[data-vxs-session-dia
 async function pick(page: Page, row: string) {
   await trigger(page).click()
   await page.getByRole("menuitem", { name: row, exact: true }).click()
+}
+
+/** Picks a row that opens a dialog and waits for the menu's last act: once it has faded out and left the page, its
+ * button gets the focus once more and hands it to the dialog in the same turn. */
+async function pickAndSettle(page: Page, row: string) {
+  await trigger(page).click()
+  const passed = trigger(page).evaluate(
+    (button) => new Promise<void>((done) => button.addEventListener("focus", () => setTimeout(done), { once: true })),
+  )
+  await page.getByRole("menuitem", { name: row, exact: true }).click()
+  await passed
 }
 
 /** What the page sends to `path` with one of `methods`, as it goes out. */
@@ -401,9 +412,7 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
   page,
 }) => {
   await open(page)
-  await pick(page, "Rename")
-  // Until its menu has faded out, the focus passes through the button once more.
-  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
+  await pickAndSettle(page, "Rename")
   await trigger(page).evaluate((button) =>
     button.addEventListener("focus", () => {
       const again = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
@@ -415,17 +424,15 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
   await page.keyboard.press("Enter")
   await expect(trigger(page)).toHaveAttribute("data-second", "dropped")
   await expect(page.getByRole("menu")).toHaveCount(0)
-  // Later the key works as always.
-  await page.waitForTimeout(600)
+  // Later the key works as always. By the page's clock: a slow page ends its own wait later than the test would.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 600)))
   await page.keyboard.press("Enter")
   await expect(page.getByRole("menu")).toBeVisible()
 })
 
 test("an Enter works at once after a dialog that Escape closed, also when Enter was used in it", async ({ page }) => {
   await open(page)
-  await pick(page, "Share publicly…")
-  // Until its menu has faded out, the focus passes through the button once more.
-  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
+  await pickAndSettle(page, "Share publicly…")
   // What takes the focus gets an Enter in the same moment.
   await trigger(page).evaluate((button) => {
     button.setAttribute("data-next", "dropped")
@@ -554,6 +561,27 @@ test("/fork opens the same dialog", async ({ page }) => {
   await expect(dialog(page, "fork")).toBeVisible()
 })
 
+test("share: the expiry menu has its check before the label, and every label in one line", async ({ page }) => {
+  await open(page)
+  await pick(page, "Share publicly…")
+  await dialog(page, "share").getByRole("button", { name: /^Public copy expiry/ }).click()
+  const rows = page.getByRole("menu", { name: "Public copy expiry" }).getByRole("menuitemradio")
+  await expect(rows).toHaveText(["1 day", "7 days", "30 days"])
+  const places = await rows.evaluateAll((all) =>
+    all.map((row) => {
+      const left = (part: string) =>
+        Math.round(row.querySelector(`[data-part="${part}"]`)!.getBoundingClientRect().left - row.getBoundingClientRect().left)
+      return [left("check"), left("label")]
+    }),
+  )
+  expect(places).toEqual([
+    [10, 32],
+    [10, 32],
+    [10, 32],
+  ])
+  await expect(rows.locator('[data-part="check"] svg')).toHaveCount(1)
+})
+
 test("push: a message that repeats what Vector knows waits for the person's word", async ({ page }) => {
   await open(page, { github: { state: "repos" }, repeats: [KNOWN] })
   await pick(page, "Push to GitHub…")
@@ -567,6 +595,11 @@ test("push: a message that repeats what Vector knows waits for the person's word
   const message = push.getByRole("textbox", { name: "Commit message" })
   await message.fill(`Warn on stale review evidence\n\n${KNOWN}`)
   await go.click()
+  await expect(push.getByRole("alert")).toContainText(KNOWN)
+  // As on the board the button stays on. The same press again sends nothing: it leads to the open question's answer.
+  await expect(go).toBeEnabled()
+  await go.click()
+  await expect(push.getByRole("button", { name: "Commit as is" })).toBeFocused()
   await expect(push.getByRole("alert")).toContainText(KNOWN)
   expect((await seen(page)).pushed).toEqual([])
   await push.getByRole("button", { name: "Commit as is" }).click()
@@ -650,7 +683,7 @@ test("a dialog whose content changes under the keyboard keeps it", async ({ page
   await page.keyboard.press("Escape")
   await expect(dialog(page, "share")).toHaveCount(0)
 
-  // Commit & push is off while the check runs and while its warning waits.
+  // Commit & push is off while the check runs.
   await pick(page, "Push to GitHub…")
   const push = dialog(page, "push")
   await push.getByRole("radio").first().click()
@@ -725,6 +758,28 @@ test("push: the chosen repository stays on show, above the others, while a searc
     await expect(names).toHaveText(["you/vector-hands"])
     await search.fill("")
     await expect(names).toHaveText(["you/vector", "you/vectordev.ai", "you/vector-hands"])
+    await page.keyboard.press("Escape")
+    await expect(push).toHaveCount(0)
+  }
+})
+
+test("push: the arrow keys stay on the repositories that a search found", async ({ page }) => {
+  await open(page, { github: { state: "repos" }, gitlab: true })
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  for (const host of ["GitHub", "GitLab"]) {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await palette.getByRole("combobox").fill(`Push to ${host}…`)
+    await palette.getByRole("option", { name: `Push to ${host}…` }).click()
+    const push = dialog(page, "push")
+    const row = (name: string) => push.getByRole("radio", { name })
+    await push.getByRole("searchbox").fill("vector")
+    await row("you/vector").first().click()
+    for (const name of ["you/vectordev.ai", "you/vector-hands"]) {
+      await page.keyboard.press("ArrowDown")
+      await expect(row(name)).toBeChecked()
+      await expect(row(name)).toBeFocused()
+    }
     await page.keyboard.press("Escape")
     await expect(push).toHaveCount(0)
   }
@@ -816,10 +871,54 @@ test("rename: the name is selected, and only a new one is sent", async ({ page }
   await page.keyboard.press("Enter")
   await expect(rename).toHaveCount(0)
   expect(requests).toEqual([])
+  // The dialog gives the focus back a moment after it is gone; a menu opened before that closes again.
+  await expect(trigger(page)).toBeFocused()
   await pick(page, "Rename")
+  await expect(rename.getByRole("textbox")).toBeFocused()
   await page.keyboard.type("Stale evidence")
   await page.keyboard.press("Enter")
   await expect.poll(() => requests.map((request) => request.body)).toEqual([{ title: "Stale evidence" }])
+})
+
+// Both presses start before the first is answered: no letter waits for the menu to be gone. With less motion the menu
+// is gone at once.
+for (const [how, motion] of [
+  ["Enter", "no-preference"],
+  ["a click", "no-preference"],
+  ["Enter", "reduce"],
+  ["a click", "reduce"],
+] as const)
+  test(`rename: letters typed right behind ${how} on the row are all in the new name, motion: ${motion}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion })
+    await open(page)
+    const requests = sent(page, ["PATCH", "POST"], /\/session\/ses_warn(\/|$)/)
+    await trigger(page).click()
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).hover()
+    const pick = how === "Enter" ? page.keyboard.press("Enter") : page.mouse.down().then(() => page.mouse.up())
+    if (how === "a click") await pick
+    // "P", "D" and the space are rows of the menu and a pick, to a menu that still listens.
+    await Promise.all([pick, page.keyboard.type("Pin Down it")])
+    await expect(dialog(page, "rename").getByRole("textbox")).toHaveValue("Pin Down it")
+    await expect(page.getByRole("dialog")).toHaveCount(1)
+    await page.keyboard.press("Enter")
+    await expect(dialog(page, "rename")).toHaveCount(0)
+    await expect(trigger(page)).toBeFocused()
+    expect(requests.map((request) => request.body)).toEqual([{ title: "Pin Down it" }])
+    await expect(page.locator('[data-component="prompt-input"]').first()).toHaveText("")
+  })
+
+test("a row acts once, and a menu on its way out opens no other row", async ({ page }) => {
+  await open(page)
+  await trigger(page).click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).hover()
+  await Promise.all([page.keyboard.press("Enter"), page.keyboard.press("d"), page.keyboard.press("Enter")])
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await trigger(page).click()
+  await expect(page.getByRole("menuitem", { name: "Unpin", exact: true })).toBeVisible()
 })
 
 test("watch: the run's steps, its picture over the window, and the controls", async ({ page }) => {
@@ -854,6 +953,74 @@ test("watch: the run's steps, its picture over the window, and the controls", as
         .__vectorE2E.computerControl.calls,
   )
   expect(calls.flatMap((call) => (call.method === "command" ? [call.command] : []))).toEqual(["takeover", "stop"])
+})
+
+test("watch: Take over and Stop end the steps, and a stopped run stays readable", async ({ page }) => {
+  await page.clock.setFixedTime(NOW)
+  await open(page, { hands: "working" })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await page.getByRole("button", { name: "Watch" }).last().click()
+  const watch = dialog(page, "watch")
+  // What the desktop says after each press: the fake only records it. A run that ended has no holder any more.
+  const says = (patch: Record<string, unknown>) =>
+    page.evaluate(async (next) => {
+      const control = (
+        window as unknown as {
+          __vectorE2E: { computerControl: { state(): Promise<object>; emit(state: object): void } }
+        }
+      ).__vectorE2E.computerControl
+      control.emit({ ...(await control.state()), ...next })
+    }, patch)
+
+  await watch.getByRole("button", { name: "Take over" }).click()
+  await says({ phase: "paused", pause: "button", step: undefined })
+  const last = watch.getByRole("listitem").last()
+  await expect(last).toContainText("Paused while you have control")
+  await expect(last).toContainText("No screenshots while you use the computer")
+  await expect(last).toContainText("1:48")
+  await expect(watch.getByRole("listitem")).toHaveCount(5)
+
+  await says({ phase: "working", pause: undefined, step: "Pressing Tab" })
+  await expect(last).toContainText("now")
+
+  await watch.getByRole("button", { name: "Stop", exact: true }).click()
+  await says({ phase: "stopped", holder: undefined, pause: undefined, step: undefined })
+  await expect(watch.getByRole("article", { name: "Vector Hands, Stopped" })).toContainText(
+    "Stopped by you · 1m 48s · 9 actions",
+  )
+  await expect(watch.getByText("From Recheck keyboard focus across menu reads")).toBeVisible()
+  await expect(watch.getByRole("button", { name: "Open that task" })).toBeVisible()
+  await expect(last).toContainText("Stopped by you")
+  await expect(last).toContainText("Your computer is yours again")
+  await expect(watch.getByRole("listitem")).toHaveCount(5)
+  await expect(watch.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0)
+})
+
+test("watch: a run that nobody stopped here is not said to be stopped by you", async ({ page }) => {
+  await page.clock.setFixedTime(NOW)
+  await open(page, { hands: "working" })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await page.getByRole("button", { name: "Watch" }).last().click()
+  const watch = dialog(page, "watch")
+  await expect(watch.getByRole("listitem")).toHaveCount(5)
+  await page.evaluate(async () => {
+    const control = (
+      window as unknown as { __vectorE2E: { computerControl: { state(): Promise<object>; emit(state: object): void } } }
+    ).__vectorE2E.computerControl
+    control.emit({ ...(await control.state()), phase: "stopped", holder: undefined, step: undefined })
+  })
+  await expect(watch.getByRole("article", { name: "Vector Hands, Stopped" })).toContainText(
+    "Stopped · 1m 48s · 9 actions",
+  )
+  await expect(watch.getByText("Stopped by you")).toHaveCount(0)
+})
+
+test("Copy link says that the link was copied", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await open(page)
+  await pick(page, "Copy link")
+  await expect(page.getByText("Link copied", { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/session\/ses_/)
 })
 
 test("watch: after the computer was locked the mouse and keyboard check stands in for Resume", async ({ page }) => {
@@ -954,6 +1121,7 @@ for (const issue of [
 test("status: a plugin that did not start says so, in a toast and in its tab", async ({ page }) => {
   const message = "Failed to load plugin vector-notify@1.2.0: no default export"
   await open(page, { plugins: ["vector-notify@1.2.0", "vector-format"], pluginError: message })
+  await expect(page.locator('[data-vxs-part="header-status"]')).toBeVisible()
   // Said once, by the app's notifications.
   await expect(page.getByText(message)).toHaveCount(1)
   await expect(page.getByText(message)).toBeVisible()
@@ -968,6 +1136,7 @@ test("status: a plugin that did not start in a repository not on screen says so 
   const message = "Failed to load plugin vector-notify@1.2.0: no default export"
   const live: { fail?: (directory: string, message: string) => void } = {}
   await open(page, { live })
+  await expect(page.locator('[data-vxs-part="header-status"]')).toBeVisible()
   live.fail?.("/Users/you/vector-codium", message)
   live.fail?.("/Users/you/vector-hands", message)
   await expect(page.getByText("A plugin did not start")).toBeVisible()

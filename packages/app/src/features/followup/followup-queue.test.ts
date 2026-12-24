@@ -4,8 +4,9 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { FollowupDraft } from "@/components/prompt-input/submit"
 import { createFakeComputer } from "@/features/computer/fake-platform"
 import { ComputerSendGate } from "@/features/computer/send-gate"
+import { ServerScope } from "@/utils/server-scope"
 import { isLocalSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
-import { enqueue, resume, type FollowupItem, type PauseReason } from "./followup-model"
+import { enqueue, pause, resume, type FollowupItem, type PauseReason } from "./followup-model"
 import type { DrainEnv, FollowupDrain } from "./followup-queue"
 import { createFollowupStore, KEEP, memoryBackend, type FollowupLocks, type FollowupStore } from "./followup-store"
 
@@ -78,6 +79,8 @@ function fakeEnv(overrides: Partial<DrainEnv> = {}): DrainEnv {
     ready: () => true,
     sync: async () => {},
     gate: () => ({ busy: false, blocked: false, child: false, lastRun: { ended: "ok" } }),
+    known: () => true,
+    check: async () => true,
     send: async () => true,
     delivered: async () => false,
     notFound: (error, sessionID) => isLocalSessionNotFoundError(error, sessionID),
@@ -117,7 +120,7 @@ function engine(
     capabilities?: () => unknown
   } = {},
 ) {
-  const prompts: { messageID?: string; parts: { text?: string; synthetic?: boolean }[] }[] = []
+  const prompts: { messageID?: string; parts: { text?: string; filename?: string; synthetic?: boolean }[] }[] = []
   const commands: { command: string; arguments: string; messageID?: string }[] = []
   const shells: { command: string; messageID?: string }[] = []
   const received = new Set<string>()
@@ -172,6 +175,7 @@ function engine(
   const send = (entry: FollowupDraft, messageID?: string) =>
     sendFollowupDraft({
       client: client as unknown as SendInput["client"],
+      scope: ServerScope.local,
       computer: options.computer,
       sync: sync as unknown as SendInput["sync"],
       serverSync: serverSync as unknown as SendInput["serverSync"],
@@ -180,9 +184,10 @@ function engine(
       optimisticBusy: true,
     })
   // What the app's drainer sends with: `sendQueued`, which reads the session's status itself.
-  const sendQueued = (item: FollowupItem, messageID: string) =>
+  const sendQueued = (item: FollowupItem, messageID: string, scope = ServerScope.local) =>
     queue.sendQueued({
       client: client as unknown as SendInput["client"],
+      scope,
       computer: options.computer,
       sync: sync as unknown as SendInput["sync"],
       serverSync: serverSync as unknown as SendInput["serverSync"],
@@ -334,6 +339,30 @@ describe("follow-up drainer", () => {
     drain.dispose()
   })
 
+  test("a queued file goes to this computer's engine with its path, and to another server by its name", async () => {
+    const fake = engine()
+    const sourcePath = "/Users/ana/Clients/Secret/offer.pdf"
+    const item = queue.queuedItem(
+      draft(WORK, {
+        prompt: [
+          { type: "text", content: WORK, start: 0, end: WORK.length },
+          {
+            type: "image",
+            id: "img_1",
+            filename: "offer.pdf",
+            sourcePath,
+            mime: "application/pdf",
+            dataUrl: "data:application/pdf;base64,AAA",
+          },
+        ],
+      }),
+    )
+    await fake.sendQueued(item, "msg_here", ServerScope.local)
+    await fake.sendQueued(item, "msg_away", "https://build-box.test" as ServerScope)
+    const names = fake.prompts.map((prompt) => prompt.parts.flatMap((part) => part.filename ?? []))
+    expect(names).toEqual([[sourcePath], ["offer.pdf"]])
+  })
+
   test("a replied item goes out without prepareAgentTask's file map", async () => {
     const prepared: string[] = []
     Object.assign(window, {
@@ -361,6 +390,64 @@ describe("follow-up drainer", () => {
     // The same draft sent outside the queue, with no reply loaded, would get the file map.
     await fake.send(draft(WORK))
     expect(prepared).toEqual([WORK])
+  })
+
+  test("a queue saved from earlier waits until the engine has said what zero data retention allows", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    let known = false
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({ known: () => known, send: (entry, id) => fake.send(entry, id) }),
+    })
+    await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+
+    expect(await drain.attempt(SESSION)).toBe("waiting")
+    expect(fake.prompts).toEqual([])
+    // Nothing of it was claimed or paused meanwhile.
+    expect(await store.read(SERVER, SESSION)).toEqual({ items: [expect.objectContaining({ id: "item_1" })] })
+    expect((await store.read(SERVER, SESSION))?.items[0]?.claim).toBeUndefined()
+
+    known = true
+    expect(await drain.attempt(SESSION)).toBe("sent")
+    expect(fake.prompts).toHaveLength(1)
+  })
+
+  test("Send now and Retry wait for it too, and leave the queue as it was when the engine could not say it", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    let answer = Promise.withResolvers<boolean>()
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({ known: () => false, check: () => answer.promise, send: (entry, id) => fake.send(entry, id) }),
+    })
+    await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+    await store.update(SERVER, SESSION, (current) => pause(current, "aborted", 1) ?? KEEP)
+
+    const unsaid = drain.send(SESSION, "item_1")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(fake.prompts).toEqual([])
+    answer.resolve(false)
+    expect(await unsaid).toBe(false)
+    expect(fake.prompts).toEqual([])
+    expect((await store.read(SERVER, SESSION))?.paused).toEqual({ reason: "aborted", at: 1 })
+
+    // Stop pressed while Send now waits takes it back.
+    answer = Promise.withResolvers<boolean>()
+    const stopped = drain.send(SESSION, "item_1")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await store.update(SERVER, SESSION, (current) => pause(current, "aborted", 2) ?? KEEP)
+    answer.resolve(true)
+    expect(await stopped).toBe(false)
+    expect(fake.prompts).toEqual([])
+
+    answer = Promise.withResolvers<boolean>()
+    const said = drain.send(SESSION, "item_1")
+    answer.resolve(true)
+    expect(await said).toBe(true)
+    expect(fake.prompts).toHaveLength(1)
   })
 
   test("a queued /review waits for the commands to load and is sent as a command", async () => {

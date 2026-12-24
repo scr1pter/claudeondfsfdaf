@@ -10,7 +10,7 @@ import type { HolderCard, QueuedCard } from "@/features/background-tasks/compute
 import { createAppAsk, createHolder } from "@/features/background-tasks/computer-holder"
 import { showToast } from "@/utils/toast"
 import { AppGlyph, StatusGlyph } from "./glyphs"
-import { duration, type handsCard } from "./model"
+import { duration, type HandsPress, type handsCard } from "./model"
 
 type Holder = { sessionID: string; directory: string }
 type Translate = (
@@ -25,6 +25,8 @@ export type HandsCardProps = {
   onWatch: () => void
   onOpen: (holder: Holder) => void
   onReview: (holder: Holder) => void
+  /** Stop, or Deny, was pressed here; nothing when that press no longer says how the run ends. */
+  onPress: (press: HandsPress | undefined) => void
 }
 
 /**
@@ -44,6 +46,44 @@ export function HandsCard(props: HandsCardProps) {
   )
 }
 
+/** What stays of the card once the person's Stop, or Deny, has ended the run. */
+export function HandsStopped(props: { press: HandsPress; onOpen: (holder: Holder) => void }) {
+  const language = useLanguage()
+  const t: Translate = (key, params) => language.t(key, { name: Hands.NAME, ...params })
+  const line = () => {
+    const card = props.press.card
+    if (props.press.app !== undefined) return t("vxs.tasks.hands.denied", { app: props.press.app })
+    return [
+      t("vxs.tasks.hands.stopped"),
+      duration(props.press.at - card.startedAt),
+      t(card.actions === 1 ? "computer.tasks.action" : "computer.tasks.actions", { count: card.actions }),
+    ].join(" · ")
+  }
+  return (
+    <article
+      class="vxs-tasks-computer"
+      data-computer-card="stopped"
+      data-tone="stopped"
+      aria-label={`${t("computer.tasks.title")}, ${t("computer.status.stopped")}`}
+    >
+      <div class="vxs-tasks-computer-head">
+        <VxsIcon name="hands" size={14} />
+        <h3>{t("computer.tasks.title")}</h3>
+        <span class="vxs-tasks-computer-status" role="status">
+          <StatusGlyph status="stopped" />
+          {t("computer.status.stopped")}
+        </span>
+      </div>
+      <Show when={props.press.from}>
+        {(title) => <From title={title()} onOpen={() => props.onOpen(props.press.card.holder)} />}
+      </Show>
+      <p class="vxs-tasks-computer-line" data-quiet="">
+        {line()}
+      </p>
+    </article>
+  )
+}
+
 /** The card's look follows what the run is doing: working, needing the person, paused, or ended. */
 function tone(card: HolderCard) {
   if (card.status === "computer.status.needsYou") return "waiting" as const
@@ -53,7 +93,15 @@ function tone(card: HolderCard) {
 }
 
 function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) {
-  const holder = createHolder(mergeProps(props, { anyFolder: true }))
+  const run = createHolder(mergeProps(props, { anyFolder: true }))
+  const press = (app?: string) => props.onPress({ card: props.card, from: props.view.from, at: Date.now(), app })
+  const holder = {
+    ...run,
+    stop: () => {
+      press()
+      run.stop()
+    },
+  }
   // The desktop keeps the app it is using now last in `apps`.
   const app = () => props.card.apps.at(-1)
   const apps = () => (
@@ -142,6 +190,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
                 requestID={id}
                 directory={props.card.ask!.directory}
                 stop={holder.stop}
+                deny={press}
               />
             )}
           </Show>
@@ -275,6 +324,7 @@ function AppAsk(
     requestID: string
     directory: string
     stop: () => void
+    deny: (app: string) => void
   },
 ) {
   const { model, state, decide } = createAppAsk(props)
@@ -317,7 +367,10 @@ function AppAsk(
           kind="ghost"
           size={24}
           disabled={state.decided}
-          onClick={(event: MouseEvent) => decide("reject", event)}
+          onClick={(event: MouseEvent) => {
+            if (target()) props.deny(target())
+            decide("reject", event)
+          }}
         >
           {props.t("computer.action.deny")}
         </VxsButton>
@@ -328,7 +381,11 @@ function AppAsk(
             data-arm=""
             data-computer-arming={!state.armed ? "true" : undefined}
             disabled={state.decided || !state.armed}
-            onClick={(event: MouseEvent) => decide("once", event)}
+            onClick={(event: MouseEvent) => {
+              // An answer that did not get through can be given again, the other way.
+              props.onPress(undefined)
+              decide("once", event)
+            }}
           >
             {props.t("computer.action.allowOnce")}
           </VxsButton>

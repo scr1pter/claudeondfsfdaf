@@ -42,9 +42,13 @@ export function SignatureComposerBox(props: {
   input: JSX.Element
   attach: { label: string; keys?: string; onPick: () => void }
   /** Dictation can start: the mic shows. */
-  mic?: { onStart: () => void }
-  /** Dictation is on: the pill takes the mic's place. */
-  dictation?: { onStop: () => void }
+  mic?: {
+    onStart: () => void
+    /** Why it would refuse now. It can still be pressed: that asks the engine again. */
+    off?: string
+  }
+  /** Dictation is on: the pill takes the mic's place, until what was said stands in the box. */
+  dictation?: { transcribing: boolean; onStop: () => void }
   /** The turn is running with helpers live: the menu that chooses what Stop stops. */
   stop?: { helpers: number; onStop: (scope: StopScope) => void }
   /** `tip` replaces the hover line while the message still needs something: "Choose a repository to send". */
@@ -90,7 +94,7 @@ export function SignatureComposerBox(props: {
         </Show>
         <Show when={props.mic}>
           {(mic) => (
-            <VxsTooltip label={language.t("vxs.composer.dictation.start")} placement="top">
+            <VxsTooltip label={mic().off ?? language.t("vxs.composer.dictation.start")} placement="top">
               <VxsIconButton
                 data-action="prompt-mic"
                 label={language.t("vxs.composer.dictation.start")}
@@ -101,7 +105,9 @@ export function SignatureComposerBox(props: {
             </VxsTooltip>
           )}
         </Show>
-        <Show when={props.dictation}>{(dictation) => <Dictation onStop={dictation().onStop} />}</Show>
+        <Show when={props.dictation}>
+          {(dictation) => <Dictation transcribing={dictation().transcribing} onStop={dictation().onStop} />}
+        </Show>
         <Show when={props.stop}>
           {(stop) => <StopMenu helpers={stop().helpers} onStop={(scope) => stop().onStop(scope)} />}
         </Show>
@@ -178,15 +184,27 @@ function StopMenu(props: { helpers: number; onStop: (scope: StopScope) => void }
   )
 }
 
-/** The pill that takes the mic's place while dictation is on: the record mark, the wave, the time and Stop. */
-function Dictation(props: { onStop: () => void }) {
+/**
+ * The pill that takes the mic's place while dictation is on: the record mark, the wave, the time and Stop. After Stop
+ * it stands still and says that the words are being made.
+ */
+function Dictation(props: { transcribing: boolean; onStop: () => void }) {
   const language = useLanguage()
   const [seconds, setSeconds] = createSignal(0)
   const timer = setInterval(() => setSeconds((value) => value + 1), 1000)
   onCleanup(() => clearInterval(timer))
   const time = () => `${Math.floor(seconds() / 60)}:${String(seconds() % 60).padStart(2, "0")}`
   return (
-    <div data-slot="dictation" role="group" aria-label={language.t("vxs.composer.dictation.aria", { time: time() })}>
+    <div
+      data-slot="dictation"
+      data-transcribing={props.transcribing ? "" : undefined}
+      role="group"
+      aria-label={
+        props.transcribing
+          ? language.t("vxs.composer.dictation.transcribing")
+          : language.t("vxs.composer.dictation.aria", { time: time() })
+      }
+    >
       <span data-slot="record" aria-hidden="true">
         <svg
           width="12"
@@ -208,12 +226,19 @@ function Dictation(props: { onStop: () => void }) {
           )}
         </For>
       </span>
-      <span data-slot="time">{time()}</span>
+      <Show when={!props.transcribing}>
+        <span data-slot="time">{time()}</span>
+      </Show>
+      {/* Here from the start, so that a screen reader says the word when it comes. */}
+      <span data-slot="status" role="status">
+        {props.transcribing ? language.t("vxs.composer.dictation.transcribing") : ""}
+      </span>
       <button
         type="button"
         data-slot="stop"
         aria-label={language.t("vxs.composer.dictation.stop")}
         title={language.t("vxs.composer.dictation.stop")}
+        disabled={props.transcribing}
         onClick={props.onStop}
       >
         <span aria-hidden="true" />

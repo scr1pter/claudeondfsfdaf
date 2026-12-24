@@ -410,6 +410,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     modelID: ModelV2.ID.make(input.model.api.id),
     providerID: input.model.providerID,
     agent: input.agent,
+    sessionID: input.session.id,
     ...(restricted ? { review: true } : {}),
     ...(input.plan ? { plan: input.plan } : {}),
   })) {
@@ -461,13 +462,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                   args,
                   sessions,
                   instance,
-                  shell: Shell.acceptable((yield* config.get()).shell),
+                  shell: PlanShell.own(yield* config.getGlobal()),
                 })
               : undefined
             if (refused) throw new Error(refused)
             if (ToolRegistry.isPluginToolDef(item)) {
-              acting.add(item.id)
-              if (yield* manual()) yield* ctx.ask({ permission: item.id, metadata: {}, patterns: ["*"], always: ["*"] })
+              // One that takes the name edits or commands are asked under does not share their answers.
+              const permission = Manual.ACTS.includes(item.id) ? `custom:${item.id}` : item.id
+              acting.add(permission)
+              if (yield* manual()) yield* ctx.ask({ permission, metadata: {}, patterns: ["*"], always: ["*"] })
             }
             const result = yield* item.execute(args, ctx).pipe(
               // The owner approved these changes, so they are not held at the next start.

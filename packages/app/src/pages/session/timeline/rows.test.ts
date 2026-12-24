@@ -48,6 +48,7 @@ const review = (runID: string, startedAt: number): SessionReview => ({
   startedAt,
   state: "done",
   findings: 1,
+  issues: [],
   agents: 0,
   working: 0,
   recheck: false,
@@ -119,6 +120,34 @@ describe("the Signature conversation", () => {
     expect(rows([running], { busy: true })).not.toContain("Thinking")
     expect(rows([text("t1", 1)], { busy: true })).toContain("Thinking")
     expect(rows([running], { busy: true, signature: false })).toContain("Thinking")
+  })
+})
+
+describe("a compaction", () => {
+  const compaction = { id: "c1", sessionID: "ses", messageID: "u1", type: "compaction", auto: false } as Part
+  const dividers = (error?: AssistantMessage["error"]) =>
+    [false, true].map((signature) =>
+      Timeline.constructMessageRows(
+        { id: "u1", role: "user", time: { created: 0 } } as unknown as UserMessage,
+        (id) => (id === "u1" ? [compaction] : []),
+        [
+          { id: "a1", role: "assistant", parentID: "u1", summary: true, time: { created: 1 }, error },
+        ] as unknown as AssistantMessage[],
+        0,
+        false,
+        "idle",
+        false,
+        signature ? { reviews: [], path } : undefined,
+      ).flatMap((row) => (row._tag === "TurnDivider" ? [row.label] : [])),
+    )
+
+  test("is called done only when it replaced the conversation", () => {
+    expect(dividers()).toEqual([["compaction"], ["compaction"]])
+    expect(dividers({ name: "UnknownError", data: { message: "The model refused" } })).toEqual([[], []])
+    expect(dividers({ name: "MessageAbortedError", data: { message: "Aborted" } })).toEqual([
+      ["interrupted"],
+      ["interrupted"],
+    ])
   })
 })
 

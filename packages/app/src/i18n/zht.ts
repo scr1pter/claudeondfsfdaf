@@ -286,6 +286,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "此處僅能附加圖片、PDF 或文字檔案。",
   "prompt.toast.modelAgentRequired.title": "請選擇代理程式和模型",
   "prompt.toast.modelAgentRequired.description": "傳送提示前請先選擇代理程式和模型。",
+  "prompt.zdr.waiting":
+    "尚未傳送。Vector 正在檢查零資料保留允許哪些內容，確認後會傳送你的訊息。如果你在此之前修改了訊息，請重新傳送。",
+  "prompt.zdr.unknown.title": "你的訊息未傳送",
+  "prompt.zdr.unknown.description": "Vector 無法確定零資料保留是否已開啟，因此你的訊息留在這裡。再次傳送即可重新檢查。",
+  "prompt.zdr.dropped.description": "Vector 當時仍在進行傳送前檢查。它還在你撰寫時所在的訊息框裡，你可以再次傳送。",
   "prompt.toast.worktreeCreateFailed.title": "建立工作樹失敗",
   "prompt.toast.sessionCreateFailed.title": "建立工作階段失敗",
   "prompt.toast.shellSendFailed.title": "傳送 shell 命令失敗",
@@ -848,6 +853,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "在 shell 沙箱之外執行 shell 指令。「永遠允許」會讓之後每條無法放入沙箱的指令都不經詢問在沙箱之外執行",
   "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外開啟終端機。每次都會詢問",
+  "session.permission.read.link": "{{name}} 是指向 {{target}} 的連結",
   "session.permission.unsandboxed.command": "指令",
 
   "session.delete.failed.title": "刪除工作階段失敗",

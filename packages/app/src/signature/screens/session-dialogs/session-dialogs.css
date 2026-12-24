@@ -31,9 +31,17 @@ html[data-shell="signature"] [data-dialog-layer]:has(> [data-vxs-session-dialog]
 /* The dialog stack is at z 300; a menu opened inside a dialog has to clear it. */
 html[data-shell="signature"] [data-vxs-dialog-menu] {
   z-index: 410;
-  max-width: calc(100vw - 32px);
-  max-height: min(320px, 60vh);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
+  max-height: min(320px, calc(60vh / var(--vxs-zoom, 1)));
   overflow-y: auto;
+}
+/* The board's select menus have the check before the label. An attribute more than the recipe's rule, wherever the
+ * packer puts this file. */
+html[data-shell="signature"] [data-vxs-dialog-menu][data-vxs="menu"] [data-vxs="menu-item"] {
+  padding-right: 10px;
+}
+html[data-shell="signature"] [data-vxs-dialog-menu] [data-vxs="menu-item"] [data-part="check"] {
+  order: -1;
 }
 
 /* Bodies: a column with the board's gaps. */
@@ -48,6 +56,7 @@ html[data-shell="signature"] [data-vxs-session-dialog="push"] [data-vxs="dialog-
 html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-vxs="dialog-body"] {
   gap: 12px;
 }
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-vxs="dialog-body"],
 html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-vxs="dialog-body"] {
   padding-top: 16px;
 }
@@ -256,9 +265,8 @@ html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] > s
 html[data-shell="signature"] [data-component="vxs-dialog-select"] svg {
   color: var(--vxs-text-3);
 }
-html[data-shell="signature"] [data-component="vxs-dialog-select"]:hover,
-html[data-shell="signature"] [data-component="vxs-dialog-select"][aria-expanded="true"] {
-  background: var(--vxs-row-selected);
+html[data-shell="signature"] [data-component="vxs-dialog-select"]:active {
+  background: var(--vxs-row-pressed);
 }
 html[data-shell="signature"] [data-component="vxs-dialog-select"]:focus-visible,
 html[data-shell="signature"] [data-component="vxs-dialog-row"]:focus-visible,
@@ -303,6 +311,10 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check"] {
   gap: 8px;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+/* A path has few places to break. */
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-part="check"] {
+  overflow-wrap: anywhere;
 }
 html[data-shell="signature"] [data-vxs-session-dialog] [data-part="check"][data-disabled] {
   color: var(--vxs-text-disabled);
@@ -624,7 +636,7 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="commit-check"
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid rgba(226, 171, 87, 0.35);
+  border: 1px solid rgba(226, 171, 87, 0.55);
   border-radius: 10px;
 }
 html[data-shell="signature"] [data-part="commit-check"] > svg {
@@ -721,6 +733,7 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-log"] {
 }
 
 /* Delete. */
+html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-part="title"],
 html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-part="title"] {
   margin: 0;
   font: 600 15px/20px var(--vxs-font-ui);
@@ -985,7 +998,7 @@ html[data-shell="signature"] [data-part="step"][data-state="running"] > svg {
 html[data-shell="signature"] [data-part="step"][data-state="failed"] > svg {
   color: var(--vxs-failed);
 }
-html[data-shell="signature"] [data-part="step"][data-state="stopped"] > svg {
+html[data-shell="signature"] [data-part="step"]:is([data-state="paused"], [data-state="stopped"]) > svg {
   color: var(--vxs-text-2);
 }
 html[data-shell="signature"] [data-part="step-shot"] {
@@ -1072,7 +1085,7 @@ html[data-shell="signature"] button[data-vxs-part="header-status"][aria-expanded
 }
 html[data-shell="signature"] [data-vxs-status-popover] {
   box-sizing: border-box;
-  max-width: calc(100vw - 16px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
   padding: 8px;
 }
 html[data-shell="signature"] [data-vxs-status-popover] [data-part="tabs"] {
@@ -1104,7 +1117,7 @@ html[data-shell="signature"] [data-component="vxs-dialog-tab"][aria-selected="tr
 html[data-shell="signature"] [data-vxs-status-popover] [data-part="panel"] {
   display: flex;
   flex-direction: column;
-  max-height: min(420px, 60vh);
+  max-height: min(420px, calc(60vh / var(--vxs-zoom, 1)));
   margin-top: 6px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -1201,7 +1214,7 @@ html[data-shell="signature"] [data-vxs-find] {
   align-items: center;
   gap: 2px;
   width: 300px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
   height: 36px;
   padding: 0 4px;
   border: 1px solid var(--vxs-raised-border);

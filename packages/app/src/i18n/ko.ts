@@ -272,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "이미지, PDF 또는 텍스트 파일만 첨부할 수 있습니다.",
   "prompt.toast.modelAgentRequired.title": "에이전트 및 모델 선택",
   "prompt.toast.modelAgentRequired.description": "프롬프트를 보내기 전에 에이전트와 모델을 선택하세요.",
+  "prompt.zdr.waiting":
+    "아직 전송되지 않았습니다. Vector가 데이터 무보존 설정에서 무엇이 허용되는지 확인하고 있으며, 확인되면 메시지를 보냅니다. 그 전에 메시지를 변경하면 다시 보내세요.",
+  "prompt.zdr.unknown.title": "메시지가 전송되지 않았습니다",
+  "prompt.zdr.unknown.description":
+    "데이터 무보존이 켜져 있는지 Vector가 확인할 수 없어 메시지가 여기에 남아 있습니다. 다시 보내면 다시 확인합니다.",
+  "prompt.zdr.dropped.description":
+    "보내기 전 확인이 아직 끝나지 않았습니다. 메시지는 작성한 입력란에 남아 있으므로 다시 보낼 수 있습니다.",
   "prompt.toast.worktreeCreateFailed.title": "작업 트리 생성 실패",
   "prompt.toast.sessionCreateFailed.title": "세션 생성 실패",
   "prompt.toast.shellSendFailed.title": "셸 명령 전송 실패",
@@ -792,6 +799,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "셸 샌드박스 밖에서 셸 명령 실행. 항상 허용을 선택하면 샌드박스에 넣을 수 없는 이후의 모든 명령이 묻지 않고 샌드박스 밖에서 실행됩니다",
   "settings.permissions.tool.unsandboxed_terminal.description": "셸 샌드박스 밖에서 터미널 열기. 매번 확인합니다",
+  "session.permission.read.link": "{{name}}은(는) {{target}}에 대한 링크입니다",
   "session.permission.unsandboxed.command": "명령",
   "session.delete.failed.title": "세션 삭제 실패",
   "session.delete.title": "세션 삭제",

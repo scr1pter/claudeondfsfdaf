@@ -7,7 +7,7 @@ import scenario, { installScenario, WARN_ID } from "../tools/signature-scenarios
 import { seedSignature } from "./flag"
 
 type Item = { info: Record<string, unknown> & { id: string }; parts: Record<string, unknown>[] }
-type Step = [tool: string, input: Record<string, unknown>, error?: string]
+type Step = [tool: string, input: Record<string, unknown>, error?: string, metadata?: Record<string, unknown>]
 
 const denied = new PermissionV1.RejectedError().message
 const read = { filePath: "packages/app/main.py" }
@@ -33,7 +33,7 @@ async function open(
     info: input.error
       ? { ...assistant.info, error: { name: "UnknownError", data: { message: input.error } } }
       : assistant.info,
-    parts: steps.map(([tool, state, error], index) => ({
+    parts: steps.map(([tool, state, error, metadata], index) => ({
       id: `prt_b_${index}`,
       sessionID: WARN_ID,
       messageID: assistant.info.id,
@@ -42,7 +42,7 @@ async function open(
       tool,
       state: error
         ? { status: "error", input: state, error, time }
-        : { status: "completed", input: state, output: "x", title: "", metadata: {}, time },
+        : { status: "completed", input: state, output: "x", title: "", metadata: metadata ?? {}, time },
     })),
   }
   const reply = {
@@ -78,6 +78,35 @@ test("a denied read says so, is not counted, and the turn says that it stopped t
   await expect(app.failed).toContainText("main.py")
   await expect(app.group).toHaveCount(0)
   await expect(app.ending).toHaveText("You denied a step · Vector stopped this turn")
+})
+
+const asked = { questions: [{ question: "Which branch?", header: "Branch", options: [] }] }
+const answers = { answers: [["scope-evidence"]] }
+
+test("answered questions are one line, with the answers behind it", async ({ page }) => {
+  await open(page, [["question", asked, undefined, answers]])
+  const row = page.getByRole("button", { name: /Questions.*1 answered/ })
+  await expect(row).toHaveAttribute("aria-expanded", "false")
+  await expect(row.locator('[data-slot="vxs-answered"]')).toBeVisible()
+  await expect(page.locator('[data-slot="answer-text"]')).toHaveCount(0)
+  await row.press("Enter")
+  await expect(page.locator('[data-slot="answer-text"]')).toHaveText("scope-evidence")
+})
+
+test("with the switch off answered questions stand open, as before", async ({ page }) => {
+  await open(page, [["question", asked, undefined, answers]], { on: false })
+  await expect(page.locator('[data-slot="answer-text"]')).toHaveText("scope-evidence")
+  await expect(page.locator('[data-slot="vxs-answered"]')).toHaveCount(0)
+})
+
+test("dismissed questions say so", async ({ page }) => {
+  await open(page, [["question", asked, "Error: The user dismissed this question"]])
+  await expect(page.locator('[data-slot="questions-dismissed"]')).toHaveText("Questions dismissed")
+})
+
+test("a denied read of the root folder names it", async ({ page }) => {
+  const app = await open(page, [["read", { filePath: "/" }, denied]])
+  await expect(app.failed).toContainText(/you denied it\s*\/$/)
 })
 
 test("beside steps that went through, only those are counted and the denied one is named", async ({ page }) => {
@@ -130,7 +159,7 @@ test("a turn that went on after the denial, or still works, does not say that it
 
 test("a denial that also filled the context is followed by a compaction, and Vector goes on", async ({ page }) => {
   const app = await open(page, [["bash", { command: "pnpm install" }, denied]], { compacted: true })
-  await expect(page.getByText("Session compacted")).toBeVisible()
+  await expect(page.getByText("Conversation compacted")).toBeVisible()
   await expect(app.failed).toContainText("Not run: you denied it")
   await expect(app.ending).toHaveCount(0)
 })

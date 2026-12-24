@@ -248,7 +248,9 @@ describe("scope", () => {
     expect(promptsDigest()).toMatch(/^[0-9a-f]{16}$/)
     expect(promptsDigest()).toBe(promptsDigest())
     // Printed at 6e2f1d04, before VS-25b: a section a key enables enters the digest only under that key (contract §0.3).
-    expect(promptsDigest()).toBe("5d59e9ee06077c23")
+    // It moved from 5d59e9ee06077c23, and every other prompt digest here with it, when the owner's notes got a block of
+    // their own.
+    expect(promptsDigest()).toBe("1fbcb581f14f9d43")
     expect(evidenceScope({ adapter: "desktop", config: DEFAULT_REVIEW_CONFIG, triage: "acme/cheap" })).toMatchObject({
       adapter: "desktop",
       triage: "acme/cheap",
@@ -280,6 +282,7 @@ describe("scope", () => {
       "<untrusted_linked_requirements>",
       "<history>",
       "<untrusted_comments>",
+      "<owner_notes>",
       "<team_dismissed>",
       "the repository root",
       "<repository_instructions",
@@ -338,8 +341,8 @@ describe("scope", () => {
       "untrusted_enclosing_scope",
     )
     // The default digest holds; the graph digest moved from fd944d83f8d705ad when VS-37a's prompts joined it.
-    expect(promptsDigest()).toBe("5d59e9ee06077c23")
-    expect(promptsDigest({ impact: "graph" })).toBe("74a2111826c226b1")
+    expect(promptsDigest()).toBe("1fbcb581f14f9d43")
+    expect(promptsDigest({ impact: "graph" })).toBe("93288e1fdfc994bd")
   })
 
   // Strict task text and the strict schemas enter the engine evidence digest together under the guardrail.
@@ -353,13 +356,13 @@ describe("scope", () => {
     expect(both).toBe(promptsDigest({ guardrail: "strict", impact: "graph" }))
     expect(new Set([promptsDigest(), promptsDigest({ impact: "graph" }), strict, both]).size).toBe(4)
     // The default and graph digests are unchanged by VS-27a.
-    expect(promptsDigest()).toBe("5d59e9ee06077c23")
-    expect(promptsDigest({ impact: "graph" })).toBe("74a2111826c226b1")
+    expect(promptsDigest()).toBe("1fbcb581f14f9d43")
+    expect(promptsDigest({ impact: "graph" })).toBe("93288e1fdfc994bd")
     // The default is stable. The strict task text changes only the strict evidence digests.
     expect(canonicalPrompts({ guardrail: "strict" }).join("\n")).toContain("five failure classes")
     expect(canonicalPrompts().join("\n")).not.toContain("five failure classes")
-    expect(strict).toBe("3d07943f9c1aeb14")
-    expect(both).toBe("c0fc3483470e13a6")
+    expect(strict).toBe("60bdd97e3c1278cc")
+    expect(both).toBe("07380f0a64a1b9aa")
   })
 
   // VS-42a: `scopeGate: "introduced"` adds the result schema's pre-existing drop, so it moves the digest only under
@@ -384,10 +387,10 @@ describe("scope", () => {
     expect(new Set([promptsDigest(), promptsDigest({ impact: "graph" }), strict, both, gated, gatedGraph]).size).toBe(6)
     // VS-42a held every earlier digest, and printed these (built at d268025c). VS-42 wiring moves them on purpose when
     // the report schema's `scope` field and the prompt clause join under the key.
-    expect(strict).toBe("3d07943f9c1aeb14")
-    expect(both).toBe("c0fc3483470e13a6")
-    expect(gated).toBe("7f163aa259a0af52")
-    expect(gatedGraph).toBe("0ded12711f48abb0")
+    expect(strict).toBe("60bdd97e3c1278cc")
+    expect(both).toBe("07380f0a64a1b9aa")
+    expect(gated).toBe("567ca6a4742822ca")
+    expect(gatedGraph).toBe("9f0d0c9cebf635ac")
   })
 
   // VS-44a: `verifyEvidence: "certificate"` adds the certificate verify schema (verifyCertJsonSchema) after the strict
@@ -416,14 +419,14 @@ describe("scope", () => {
     ).toBe(8)
     // VS-44a held every earlier digest, and printed these (built at cd0903b5). VS-44 wiring moves them on purpose when
     // the blind candidate and the certificate prompt join, and the result schema gains VS-44's drops, under the key.
-    expect(promptsDigest()).toBe("5d59e9ee06077c23")
-    expect(promptsDigest({ impact: "graph" })).toBe("74a2111826c226b1")
-    expect(strict).toBe("3d07943f9c1aeb14")
-    expect(both).toBe("c0fc3483470e13a6")
-    expect(gated).toBe("7f163aa259a0af52")
-    expect(cert).toBe("162314cd774bdba0")
-    expect(certGraph).toBe("9c058cf4aa603afa")
-    expect(certGated).toBe("9a1d91fa6585f7c4")
+    expect(promptsDigest()).toBe("1fbcb581f14f9d43")
+    expect(promptsDigest({ impact: "graph" })).toBe("93288e1fdfc994bd")
+    expect(strict).toBe("60bdd97e3c1278cc")
+    expect(both).toBe("07380f0a64a1b9aa")
+    expect(gated).toBe("567ca6a4742822ca")
+    expect(cert).toBe("ee57bc400cd858f0")
+    expect(certGraph).toBe("f08def0fbf975aee")
+    expect(certGated).toBe("66e77f5a318d1314")
   })
 
   // VS-28c: the four lens prompts render only under `depth: "auto"` with `lenses: "high"`, so they move the digest only
@@ -495,14 +498,14 @@ describe("scope", () => {
     ).toBe(6)
     // VS-28c held every earlier digest, and printed these (built at 0e4c5d1d). VS-28 wiring moves them on purpose when
     // the lens agent prompt joins under the pair.
-    expect(promptsDigest()).toBe("5d59e9ee06077c23")
-    expect(promptsDigest({ impact: "graph" })).toBe("74a2111826c226b1")
-    expect(promptsDigest({ guardrail: "strict" })).toBe("3d07943f9c1aeb14")
-    expect(promptsDigest({ guardrail: "strict", scopeGate: "introduced" })).toBe("7f163aa259a0af52")
-    expect(promptsDigest({ guardrail: "strict", verifyEvidence: "certificate" })).toBe("162314cd774bdba0")
-    expect(lenses).toBe("dd09332295a99649")
-    expect(lensesGraph).toBe("31c1a0612c0f9541")
-    expect(lensesStrict).toBe("d59056aebc5ae9b6")
+    expect(promptsDigest()).toBe("1fbcb581f14f9d43")
+    expect(promptsDigest({ impact: "graph" })).toBe("93288e1fdfc994bd")
+    expect(promptsDigest({ guardrail: "strict" })).toBe("60bdd97e3c1278cc")
+    expect(promptsDigest({ guardrail: "strict", scopeGate: "introduced" })).toBe("567ca6a4742822ca")
+    expect(promptsDigest({ guardrail: "strict", verifyEvidence: "certificate" })).toBe("ee57bc400cd858f0")
+    expect(lenses).toBe("c45e265264bf4461")
+    expect(lensesGraph).toBe("b631cbcf4fd23a65")
+    expect(lensesStrict).toBe("225d49b36885db46")
   })
 
   // VS-30c: the runtime instruction and its <untrusted_runtime_evidence> block render only under `runtime: "ask"`,
@@ -561,26 +564,26 @@ describe("scope", () => {
     // VS-30c held every earlier digest, and printed these (built at 213aabe9, with its coverage-run kind and the
     // instruction's coverage sentence). The VS-30 executor moves them on purpose when its repro or verify prompt joins
     // under the key.
-    expect(promptsDigest()).toBe("5d59e9ee06077c23")
-    expect(promptsDigest({ impact: "graph" })).toBe("74a2111826c226b1")
-    expect(promptsDigest({ guardrail: "strict" })).toBe("3d07943f9c1aeb14")
-    expect(promptsDigest({ impact: "graph", guardrail: "strict" })).toBe("c0fc3483470e13a6")
-    expect(promptsDigest({ guardrail: "strict", scopeGate: "introduced" })).toBe("7f163aa259a0af52")
-    expect(promptsDigest({ impact: "graph", guardrail: "strict", scopeGate: "introduced" })).toBe("0ded12711f48abb0")
-    expect(promptsDigest({ guardrail: "strict", verifyEvidence: "certificate" })).toBe("162314cd774bdba0")
+    expect(promptsDigest()).toBe("1fbcb581f14f9d43")
+    expect(promptsDigest({ impact: "graph" })).toBe("93288e1fdfc994bd")
+    expect(promptsDigest({ guardrail: "strict" })).toBe("60bdd97e3c1278cc")
+    expect(promptsDigest({ impact: "graph", guardrail: "strict" })).toBe("07380f0a64a1b9aa")
+    expect(promptsDigest({ guardrail: "strict", scopeGate: "introduced" })).toBe("567ca6a4742822ca")
+    expect(promptsDigest({ impact: "graph", guardrail: "strict", scopeGate: "introduced" })).toBe("9f0d0c9cebf635ac")
+    expect(promptsDigest({ guardrail: "strict", verifyEvidence: "certificate" })).toBe("ee57bc400cd858f0")
     expect(promptsDigest({ impact: "graph", guardrail: "strict", verifyEvidence: "certificate" })).toBe(
-      "9c058cf4aa603afa",
+      "f08def0fbf975aee",
     )
     expect(promptsDigest({ guardrail: "strict", scopeGate: "introduced", verifyEvidence: "certificate" })).toBe(
-      "9a1d91fa6585f7c4",
+      "66e77f5a318d1314",
     )
-    expect(promptsDigest({ depth: "auto", lenses: "high" })).toBe("dd09332295a99649")
-    expect(promptsDigest({ impact: "graph", depth: "auto", lenses: "high" })).toBe("31c1a0612c0f9541")
-    expect(promptsDigest({ guardrail: "strict", depth: "auto", lenses: "high" })).toBe("d59056aebc5ae9b6")
-    expect(runtime).toBe("7d9147298f5cdbaf")
-    expect(runtimeGraph).toBe("3bf0c1afc17e08d9")
-    expect(runtimeStrict).toBe("25d3e23719ca7204")
-    expect(runtimeLenses).toBe("bcb1c5c5258319f1")
+    expect(promptsDigest({ depth: "auto", lenses: "high" })).toBe("c45e265264bf4461")
+    expect(promptsDigest({ impact: "graph", depth: "auto", lenses: "high" })).toBe("b631cbcf4fd23a65")
+    expect(promptsDigest({ guardrail: "strict", depth: "auto", lenses: "high" })).toBe("225d49b36885db46")
+    expect(runtime).toBe("ba59fe8d98d94ccf")
+    expect(runtimeGraph).toBe("98433ac42e15012d")
+    expect(runtimeStrict).toBe("6845fc69a082353c")
+    expect(runtimeLenses).toBe("1ad7d0caac8119c9")
   })
 
   // The runners and the core code they share have no digest a review can compute, so this pins one: a change to any of
@@ -681,7 +684,7 @@ describe("scope", () => {
     const scope = (adapter: "engine" | "desktop", overrides: Partial<ReviewConfig>) =>
       evidenceScope({ adapter, config: { ...DEFAULT_REVIEW_CONFIG, ...overrides } })
     expect(canonicalPrompts({ cards: "off" })).toEqual(canonicalPrompts())
-    expect(promptsDigest({ cards: "off" })).toBe("5d59e9ee06077c23")
+    expect(promptsDigest({ cards: "off" })).toBe("1fbcb581f14f9d43")
     expect(scope("engine", { cards: "off" })).toEqual(SCOPE)
     expect(scope("desktop", cards)).toEqual(scope("desktop", {}))
     for (const extra of [{}, graph, depth, held, strict, { ...graph, ...depth, ...held, ...strict }]) {
@@ -707,9 +710,9 @@ describe("scope", () => {
         ),
       ).toBe(true)
     }
-    expect(promptsDigest(cards)).toBe("33640ce9df53572f")
-    expect(promptsDigest({ ...cards, ...depth })).toBe("5afccaf054dc13d1")
-    expect(promptsDigest({ ...cards, ...graph, ...depth, ...held, ...strict })).toBe("d3b656ce92a51856")
+    expect(promptsDigest(cards)).toBe("8c0acce66cd6145b")
+    expect(promptsDigest({ ...cards, ...depth })).toBe("fdef35f31f0e248d")
+    expect(promptsDigest({ ...cards, ...graph, ...depth, ...held, ...strict })).toBe("07648dd0ae976d70")
   })
 
   test("size-skip keeps the default scope and batch coverage changes only the engine policy", () => {
@@ -916,7 +919,7 @@ describe("scope", () => {
       prompts: promptsDigest({ holdback: "secrets" }),
       policy: policyDigest(held),
     })
-    expect(scope.prompts).not.toBe("5d59e9ee06077c23")
+    expect(scope.prompts).not.toBe("1fbcb581f14f9d43")
     expect(scope.pipeline).toBe(SCOPE.pipeline)
     // Beside the route setting and VS-30's runtime, which the scope does not read from the config: only holdback moves.
     const beside: ReviewConfig = { ...held, privacy: "zdr", runtime: "ask" }
@@ -967,10 +970,10 @@ describe("scope", () => {
       ]).size,
     ).toBe(8)
     // Every earlier digest holds.
-    expect(promptsDigest()).toBe("5d59e9ee06077c23")
-    expect(promptsDigest({ impact: "graph" })).toBe("74a2111826c226b1")
-    expect(promptsDigest({ guardrail: "strict" })).toBe("3d07943f9c1aeb14")
-    expect(promptsDigest({ runtime: "ask" })).toBe("7d9147298f5cdbaf")
+    expect(promptsDigest()).toBe("1fbcb581f14f9d43")
+    expect(promptsDigest({ impact: "graph" })).toBe("93288e1fdfc994bd")
+    expect(promptsDigest({ guardrail: "strict" })).toBe("60bdd97e3c1278cc")
+    expect(promptsDigest({ runtime: "ask" })).toBe("ba59fe8d98d94ccf")
   })
 
   // VS-34's tool half (SF-14): under "secrets" the prompts digest also counts what the reviewer's tools may read and
@@ -979,13 +982,13 @@ describe("scope", () => {
   // marker (the denies, the held paths' word, the tools that redact) moves it here and not only in the pipeline pin.
   test("the prompts digest counts VS-34's tool half under holdback: secrets, and nothing else moves", () => {
     const secrets = promptsDigest({ holdback: "secrets" })
-    expect(secrets).toBe("7f25a74fe7a28f91")
+    expect(secrets).toBe("8d91bd136c41d273")
     expect(secrets).not.toBe("2ea4244cd6d01e0b")
-    expect(promptsDigest({ holdback: "off" })).toBe("5d59e9ee06077c23")
+    expect(promptsDigest({ holdback: "off" })).toBe("1fbcb581f14f9d43")
     expect(canonicalPrompts({ holdback: "secrets" }).slice(0, -4)).toEqual(canonicalPrompts())
     expect(policyDigest(DEFAULT_REVIEW_CONFIG)).toBe("70512122f41ec160")
     expect(policyDigest({ ...DEFAULT_REVIEW_CONFIG, holdback: "secrets" })).toBe("fc36732a7163e50b")
-    expect(REVIEW_PIPELINE_REVISION).toBe(6)
+    expect(REVIEW_PIPELINE_REVISION).toBe(7)
     expect(
       evidenceScope({ adapter: "engine", config: { ...DEFAULT_REVIEW_CONFIG, holdback: "secrets" } }).prompts,
     ).toBe(secrets)

@@ -93,6 +93,9 @@ class FakeContents extends Emitter {
   getZoomFactor() {
     return this.zoom
   }
+  setZoomFactor(zoom: number) {
+    this.zoom = zoom
+  }
   async capturePage(rect: { x: number; y: number; width: number; height: number }) {
     this.shots.push(rect)
     const image = {
@@ -138,6 +141,7 @@ class FakeView {
   getBounds() {
     return this.bounds
   }
+  setBorderRadius() {}
   setVisible(visible: boolean) {
     this.visible = visible
   }
@@ -215,9 +219,9 @@ const PICKER: Answers = {
 }
 
 // A Preview in a window of its own that shows a page, as the panel opens one.
-async function preview() {
+async function preview(scale = 1) {
   const contextId = `ses_inspect${++contexts.next}`
-  const sender = { getZoomFactor: () => 1 }
+  const sender = { getZoomFactor: () => scale }
   const window = new FakeWindow()
   senders.set(sender, window)
   const event = { sender } as unknown as Sender
@@ -383,6 +387,50 @@ describe("picking an element in Preview", () => {
     expect(names.indexOf("coverFields")).toBeLessThan(names.indexOf("uncoverFields"))
   })
 
+  test.each([0.9, 1, 1.25])(
+    "with the window scaled to %d, a device keeps its width and picks land right",
+    async (scale) => {
+      const view = await preview(scale)
+      const sent: { method: string; params?: object }[] = []
+      view.contents.debugger.sendCommand = async (...[method, params]: unknown[]) => {
+        sent.push({ method: String(method), params: params as object })
+        return {}
+      }
+      const device = { width: 768, height: 1024, zoom: 0.5, radius: 12 }
+      await view.run({ command: "setBounds", bounds: { x: 0, y: 0, width: 384, height: 512 }, device })
+      // The view has the frame's size in the window's points, and the page is drawn to that size and laid out at its own.
+      expect(sent.at(-1)?.params).toMatchObject({ width: 768, height: 1024, scale: 0.5 * scale })
+      expect(views.at(-1)!.bounds).toMatchObject({ width: Math.round(384 * scale), height: Math.round(512 * scale) })
+      await view.inspect({ command: "pick" })
+      view.mouse("mouseMove", 200 * 0.5 * scale, 120 * 0.5 * scale)
+      await settle()
+      const at = view.contents.asked
+        .findLast((item) => item.name === "pointAt")
+        ?.args.split(", ")
+        .map(Number)
+      expect(at?.map(Math.round)).toEqual([200, 120])
+      view.click(200 * 0.5 * scale, 120 * 0.5 * scale)
+      await settle()
+      const shot = view.contents.shots[0]!
+      expect(shot.x).toBe(Math.floor(2 * 0.5 * scale))
+      expect(shot.width).toBe(Math.ceil(136 * 0.5 * scale))
+    },
+  )
+
+  test("on a page drawn as a device, the pointer and the picture are where the page is drawn", async () => {
+    const view = await preview()
+    view.contents.zoom = 1.25
+    const device = { width: 768, height: 1024, zoom: 0.5, radius: 12 }
+    await view.run({ command: "setBounds", bounds: { x: 0, y: 0, width: 384, height: 512 }, device })
+    await view.inspect({ command: "pick" })
+    view.mouse("mouseMove", 100, 60)
+    await settle()
+    expect(view.contents.asked.findLast((item) => item.name === "pointAt")?.args).toBe("200, 120")
+    view.click(100, 60)
+    await settle()
+    expect(view.contents.shots).toEqual([{ x: 1, y: 6, width: 68, height: 28 }])
+  })
+
   test("arrow keys move, Enter picks, Shift keeps picking and Escape stops; the page keeps its scroll keys", async () => {
     const view = await preview()
     await view.inspect({ command: "pick" })
@@ -438,6 +486,57 @@ describe("picking an element in Preview", () => {
     await settle()
     expect(view.of("picked")).toHaveLength(1)
     expect(view.of("picked")[0]!.picked.text).not.toContain("ghp_")
+  })
+
+  test("masks what was picked by the rules of the page's logs", async () => {
+    const view = await preview()
+    view.contents.answers.readPicked = {
+      ...READ,
+      title: "DB_PWD=leaked1",
+      text: "postgres://u:leaked2@h/db PASS=leaked3",
+      attributes: [{ name: "data-token", value: "leaked4 two" }],
+      html: `<b data-token="leaked5">${"a ".repeat(2_500)}ghp_${"leaked".repeat(8)}</b>`,
+    }
+    await view.inspect({ command: "pick" })
+    view.press("Enter")
+    await settle()
+    const { text } = view.of("picked")[0]!.picked
+    expect(text).toContain("postgres://h/db PASS=[REDACTED]")
+    expect(text).not.toContain("leaked")
+    expect(text).not.toContain("ghp_")
+  })
+
+  test("a long address that is cut short does not bring up half a secret from behind it", async () => {
+    const view = await preview()
+    view.contents.answers.readPicked = {
+      ...READ,
+      title: `https://a.test/?${"q".repeat(7_970)} glpat-half0secret0that0is0cut0here0and0goes0on0for0long`,
+    }
+    await view.inspect({ command: "pick" })
+    view.press("Enter")
+    await settle()
+    expect(view.of("picked")[0]!.picked.text).not.toContain("glpat-")
+  })
+
+  test("an address in what the page wrote goes without its sign-in, query and fragment", async () => {
+    const view = await preview()
+    const link = "https://ada:pw-private@files.test/a?sid=private&amp;X-Amz-Signature=private#private"
+    view.contents.answers.readPicked = {
+      ...READ,
+      title: `Open ${link}`,
+      attributes: [{ name: "aria-label", value: `Copy ${link} now` }],
+      text: `See ${link}, or wss://live.test/feed?key=private`,
+      styles: [{ name: "background-image", value: `image-set(url("${link}") 1x)` }],
+      html: `<p>${link}</p>`,
+    }
+    await view.inspect({ command: "pick" })
+    view.press("Enter")
+    await settle()
+    const text = view.of("picked")[0]!.picked.text
+    expect(text).not.toContain("private")
+    expect(text).toContain("Copy https://files.test/a now")
+    expect(text).toContain('image-set(url("https://files.test/a") 1x)')
+    expect(text).toContain("<p>https://files.test/a</p>")
   })
 
   test("a password or card field is refused, and nothing of it is read", async () => {
@@ -666,6 +765,20 @@ describe("the page's errors in Preview", () => {
     const one = await view.inspect({ command: "report", ids: [issues(view)[1]!.id] })
     expect(one.ok && PreviewReport.parse(one.text!)!.fields.map((item) => item.name)).toEqual(["Page", "Console error"])
     expect(await view.inspect({ command: "report", ids: ["issue_none"] })).toMatchObject({ ok: false })
+  })
+
+  test("name the addresses in an error without their query, and keep the place in the code", async () => {
+    const view = await preview()
+    logged(
+      view.contents,
+      "Blocked 'https://ada:pw-private@api.test/feed?session=private#private'\n    at load (http://localhost:3000/src/cart.js?t=private:10:5)",
+    )
+    await settle(300)
+    const all = await view.inspect({ command: "report", ids: issues(view).map((issue) => issue.id) })
+    if (!all.ok) throw new Error("no report")
+    expect(all.text).not.toContain("private")
+    expect(all.text).toContain("Blocked 'https://api.test/feed'")
+    expect(all.text).toContain("at load (http://localhost:3000/src/cart.js:10:5)")
   })
 
   test("clear by hand and when the page loads again, but keep the new page's own failed load", async () => {

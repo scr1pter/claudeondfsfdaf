@@ -41,9 +41,8 @@ export function createCloudAgentsReadiness(
         pong === "PONG" &&
         CodiumPlan.PLANS.every((plan) =>
           models.some((model) => {
-            if (model.manualOnly) return false
             const view = planView(model, plan.id, input.catalog?.qualify ?? verifiedGatewayModel, at)
-            return view.access && view.served
+            return view.access && view.served && !view.manualOnly
           }),
         )
       )

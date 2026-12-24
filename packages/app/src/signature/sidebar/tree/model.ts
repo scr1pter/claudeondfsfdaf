@@ -32,6 +32,8 @@ export type TreeSession = {
   /** Waits for its turn or its scheduled time. */
   queued?: boolean
   unread?: boolean
+  /** Marked as unread by the person, who can do that on the open session too. */
+  marked?: boolean
   /** Meta text that is not an age (a scheduled time, "6:00"). */
   time?: string
   href?: string
@@ -143,7 +145,8 @@ export function secondLine(session: TreeSession, state = rowState(session)) {
 
 export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state = rowState(session)): TreeRow {
   const selected = session.id === input.selected
-  const unread = !session.archived && !selected && session.unread === true
+  // What ends in the open session is read there. A mark of the person's own shows at once.
+  const unread = !session.archived && (session.marked === true || (!selected && session.unread === true))
   const changed = (session.additions ?? 0) + (session.deletions ?? 0) > 0
   const says = secondLine(session, state)
   const two = state !== "archived" && (input.view.line === "all" || (input.second?.has(session.id) ?? !!says))
@@ -291,19 +294,19 @@ export function hostCounts(sessions: readonly TreeSession[]) {
 }
 
 /**
- * The sessions pinned on one server, in pin order, each once. A pin is kept under the name its route gave the server
+ * The sessions pinned on these servers, in pin order, each once. A pin is kept under the name its route gave the server
  * (components/session/session-actions.ts): the route's own segment on a server route, "local" on a folder route. So
  * one server answers to several names, and a session pinned under two of them is still one row.
  */
-export function pinnedSessions(keys: readonly string[], servers: readonly string[]) {
-  return [
-    ...new Set(
-      keys.flatMap((key) => {
-        const pin = parsePinKey(key)
-        return pin && servers.includes(pin.server) ? [pin.session] : []
-      }),
-    ),
-  ]
+export function pinnedSessions<T extends { names: readonly string[] }>(keys: readonly string[], servers: readonly T[]) {
+  const pins = keys.flatMap((key) => {
+    const pin = parsePinKey(key)
+    const server = pin && servers.find((item) => item.names.includes(pin.server))
+    return server ? [{ server, session: pin.session }] : []
+  })
+  return pins.filter(
+    (pin, index) => pins.findIndex((item) => item.server === pin.server && item.session === pin.session) === index,
+  )
 }
 
 /** "Sort projects": the order the user gave them, or the one with the latest activity first. */

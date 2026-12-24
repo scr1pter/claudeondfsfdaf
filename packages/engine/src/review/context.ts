@@ -19,6 +19,7 @@ import { Token } from "@vectordevai/core/util/token"
 import type { DiffFile } from "@vectordevai/core/review/diff"
 import type { HistoryEntry, HumanComment, RelatedCode } from "@vectordevai/core/review/prompt"
 import { changedSymbols } from "@vectordevai/core/review/symbols"
+import { reviewUnreadable } from "@vectordevai/core/review/permission"
 import { Wildcard } from "@/util/wildcard"
 
 const MAX_SYMBOLS = 10
@@ -78,8 +79,9 @@ export const dismissals = Effect.fn("ReviewContext.dismissals")(function* (input
 
 // Approved review memory (VS-11) for the changed files, read through the review's own source binding, so only a local
 // run that the owner's memory setting admitted gets any. The store returns at most 10 approved repository entries in
-// 400 tokens; private, proposed, unrelated and credential-shaped entries never come back. The store refuses a whole
-// request that names a file outside its plain relative path rule, so such a file is left out here instead.
+// 400 tokens; private, proposed, unrelated and credential-shaped entries never come back. `leftOut` counts the approved
+// entries for these files that name something specific, which the store keeps back. The store refuses a whole request
+// that names a file outside its plain relative path rule, so such a file is left out here instead.
 export const memory = Effect.fn("ReviewContext.memory")(function* (input: {
   place: ReviewMemory.Place
   source: ReviewMemory.Source
@@ -93,27 +95,31 @@ export const memory = Effect.fn("ReviewContext.memory")(function* (input: {
         file.split("/").every((part) => !!part && part !== "." && part !== ".." && part.toLowerCase() !== ".git"),
     )
     .slice(0, MAX_REQUIREMENT_FILES)
-  if (!files.length || input.place.held) return [] as HumanComment[]
+  const none = { notes: [] as HumanComment[], leftOut: 0 }
+  if (!files.length || input.place.held) return none
   const { ReviewMemory } = yield* Effect.promise(() => import("@vectordevai/core/brain/review-memory"))
   const memory = yield* ReviewMemory.Service
   const result = yield* memory.context(input.place, { source: input.source, files })
-  if (!result.ok) return [] as HumanComment[]
-  return result.value.entries.map(
-    (entry): HumanComment => ({
-      author: "Repository owner",
-      association: "OWNER",
-      body: [
-        `Approved review memory (${entry.kind}), to assess against the current code rather than treat as a rule: ${entry.text}`,
-        `Reason: ${entry.reason}`,
-        ...entry.citations.map((cite) => `${cite.path}:${cite.line}: ${cite.quote}`),
-      ].join("\n"),
-    }),
-  )
+  if (!result.ok) return none
+  return {
+    notes: result.value.entries.map(
+      (entry): HumanComment => ({
+        author: "Repository owner",
+        association: "OWNER",
+        body: [
+          `Approved review memory (${entry.kind}), to assess against the current code rather than treat as a rule: ${entry.text}`,
+          `Reason: ${entry.reason}`,
+          ...entry.citations.map((cite) => `${cite.path}:${cite.line}: ${cite.quote}`),
+        ].join("\n"),
+      }),
+    ),
+    leftOut: result.value.screened,
+  }
 })
 
 // Call sites of up to 10 symbols declared in added lines, 15 hits each, from `git grep` at the head. Ignored paths
 // are excluded twice: as pathspecs, which keeps the output small, and by `ignored`, which matches the review's own
-// classification exactly.
+// classification exactly. A file the reviewer may not read is left out too.
 export const relatedCode = Effect.fn("ReviewContext.relatedCode")(function* (input: {
   directory: string
   head: string
@@ -153,7 +159,7 @@ export const relatedCode = Effect.fn("ReviewContext.relatedCode")(function* (inp
         .split("\n")
         .flatMap((line) => {
           const hit = parseGrepLine(line, input.head)
-          if (!hit || input.ignored?.(hit.path)) return []
+          if (!hit || input.ignored?.(hit.path) || reviewUnreadable(hit.path)) return []
           if (hit.path === symbol.path && hit.line === symbol.line) return []
           return [hit]
         })

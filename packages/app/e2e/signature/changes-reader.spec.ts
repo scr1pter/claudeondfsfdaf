@@ -206,7 +206,11 @@ test("flag on: no change is marked as commented by the buttons of today's reader
   await open(page, true)
   // Undo and Redo of one change have no place on the board yet, and their rows would carry the comment's violet mark.
   await expect(page.locator('[data-component="review-block-actions"]')).toHaveCount(0)
-  await expect(page.locator(".vector-review-diff [data-gutter-buffer='annotation']")).toHaveCount(0)
+  // The one comment that is there, the board's on line 145, has the only mark.
+  await expect(page.locator(".vector-review-diff [data-gutter-buffer='annotation']")).toHaveCount(1)
+  await expect(
+    page.locator(".vector-review-diff [data-gutter-buffer='annotation']").locator("xpath=preceding-sibling::*[1]"),
+  ).toHaveAttribute("data-column-number", "145")
 })
 
 test("flag on: the mode control has the board's tooltip and menu width", async ({ page }) => {
@@ -313,7 +317,10 @@ test("flag on: folds stay open while the agent makes many edits of its own", asy
   // The chat's edits are parsed into the same small store, which drops the open file's diff.
   const kept = await page.evaluate(
     async ({ module, file }) => {
-      const store = (await import(module)) as typeof import("@vectordevai/session-ui/session-diff")
+      // The test build hands it out (e2e/vite.config.ts).
+      const built = (globalThis as unknown as { __sessionDiff?: typeof import("@vectordevai/session-ui/session-diff") })
+        .__sessionDiff
+      const store = built ?? ((await import(module)) as typeof import("@vectordevai/session-ui/session-diff"))
       const parse = (name: string) =>
         store.resolveFileDiff({ file: name, patch: `--- a/${name}\n+++ b/${name}\n@@ -0,0 +1 @@\n+Note\n` })
       const first = parse(file)

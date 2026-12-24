@@ -1,18 +1,21 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { useParams, useSearchParams } from "@solidjs/router"
-import { createMemo, createRoot, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
-import { createStore, type SetStoreFunction } from "solid-js/store"
+import { batch, createMemo, createRoot, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
+import { createStore, type SetStoreFunction, type StoreSetter } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
 import { Persist, persisted } from "@/utils/persist"
 import { useServerSDK } from "./server-sdk"
 import type { ServerScope } from "@/utils/server-scope"
 import { useSDK } from "./sdk"
-import { useTabs, type DraftTab, type Tab } from "./tabs"
+import { useTabs, type Tab } from "./tabs"
 import { ServerConnection } from "./server"
 import { requireServerKey } from "@/utils/session-route"
 import { useSettings } from "./settings"
+import { isPromptEqual } from "./prompt-equal"
 import type { FilePartSource } from "@vectordevai/sdk/v2/client"
+
+export { isPromptEqual }
 
 interface PartBase {
   content: string
@@ -86,48 +89,6 @@ export type FileContextItem = {
 export type ContextItem = FileContextItem
 
 export const DEFAULT_PROMPT: Prompt = [{ type: "text", content: "", start: 0, end: 0 }]
-
-function isSelectionEqual(a?: FileSelection, b?: FileSelection) {
-  if (!a && !b) return true
-  if (!a || !b) return false
-  return (
-    a.startLine === b.startLine && a.startChar === b.startChar && a.endLine === b.endLine && a.endChar === b.endChar
-  )
-}
-
-function isPartEqual(partA: ContentPart, partB: ContentPart) {
-  switch (partA.type) {
-    case "text":
-      return partB.type === "text" && partA.content === partB.content
-    case "file":
-      return (
-        partB.type === "file" &&
-        partA.path === partB.path &&
-        partA.mime === partB.mime &&
-        partA.filename === partB.filename &&
-        isSelectionEqual(partA.selection, partB.selection)
-      )
-    case "agent":
-      return partB.type === "agent" && partA.name === partB.name
-    case "computer":
-      return (
-        partB.type === "computer" &&
-        partA.content === partB.content &&
-        partA.app?.key === partB.app?.key &&
-        partA.app?.name === partB.app?.name
-      )
-    case "image":
-      return partB.type === "image" && partA.id === partB.id
-  }
-}
-
-export function isPromptEqual(promptA: Prompt, promptB: Prompt): boolean {
-  if (promptA.length !== promptB.length) return false
-  for (let i = 0; i < promptA.length; i++) {
-    if (!isPartEqual(promptA[i], promptB[i])) return false
-  }
-  return true
-}
 
 function cloneSelection(selection?: FileSelection) {
   if (!selection) return undefined
@@ -224,10 +185,18 @@ function promptTarget(serverScope: ServerScope, scope: Scope) {
 }
 
 export function createPromptSession(serverScope: ServerScope, scope: Scope) {
-  const [store, setStore, _, ready] = persisted(
-    promptTarget(serverScope, scope),
-    createStore<PromptStore>(promptStore()),
-  )
+  const [saved, setSaved] = createStore<PromptStore>(promptStore())
+  // What another copy of the app wrote comes as one function, which changes the parts in place. The editor is drawn
+  // when the prompt is a new one, and a message on its way keeps the one it was sent with: so it goes into a new one.
+  const write = (...args: [StoreSetter<PromptStore>]) =>
+    batch(() => {
+      if (typeof args[0] === "function") setSaved("prompt", clonePrompt)
+      setSaved(...args)
+    })
+  const [store, setStore, _, ready] = persisted(promptTarget(serverScope, scope), [
+    saved,
+    write as SetStoreFunction<PromptStore>,
+  ])
 
   return { ready, ...createPromptStateValue(store, setStore) }
 }
@@ -316,27 +285,6 @@ export const createTabPromptState = (
   tab: Tab,
   ...args: Parameters<typeof createPromptSession>
 ) => tabs.state(tab, "prompt", () => createPromptSession(...args))
-
-/**
- * A draft becomes a session without being sent: what its box holds goes into the session's box. Before the draft is
- * promoted, which deletes its copy.
- */
-export async function carryPrompt(
-  tabs: ReturnType<typeof useTabs>,
-  draft: DraftTab,
-  session: { id: string; directory: string },
-  scope: ServerScope,
-) {
-  const from = createTabPromptState(tabs, draft, scope, { draftID: draft.draftID })
-  const to = createTabPromptState(tabs, { type: "session", server: draft.server, sessionId: session.id }, scope, {
-    dir: base64Encode(session.directory),
-    id: session.id,
-  })
-  await Promise.all([from.ready.promise, to.ready.promise])
-  from.context.items().forEach(to.context.add)
-  to.set(from.current(), from.cursor())
-  return { from: from.capture(), to: to.capture() }
-}
 
 export const { use: usePrompt, provider: PromptProvider } = createSimpleContext({
   name: "Prompt",

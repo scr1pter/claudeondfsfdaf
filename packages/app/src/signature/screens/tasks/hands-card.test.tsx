@@ -74,7 +74,7 @@ beforeAll(async () => {
   Bun.plugin({
     name: "hands card Solid DOM fixture",
     setup(build) {
-      build.onLoad({ filter: /packages\/(app|ui)\/src\/.*\.tsx$/ }, async (args) => ({
+      build.onLoad({ filter: /packages[\\/](app|ui)[\\/]src[\\/].*\.tsx$/ }, async (args) => ({
         contents:
           babel.transformSync(await Bun.file(args.path).text(), {
             filename: args.path,
@@ -143,6 +143,7 @@ function mount(shown: Computer.ComputerState) {
             onWatch: () => undefined,
             onOpen: () => undefined,
             onReview: () => undefined,
+            onPress: () => undefined,
           })
         },
       })
@@ -177,7 +178,7 @@ test("Allow waits 700 ms from the frame that shows the ask, and answers it once"
   click(view.button("Allow once"))
   click(view.button("Deny"))
   await flush()
-  expect(said.replies).toEqual([{ requestID: "per_a", reply: "once" }])
+  expect(said.replies).toEqual([{ requestID: "per_a", reply: "once", directory: "/elsewhere" }])
 })
 
 test("Stop reaches a holder in another folder when the desktop cannot stop it", async () => {

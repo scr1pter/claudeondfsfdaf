@@ -1,6 +1,6 @@
 // Settings-General board states. U17 checks the frame and the navigation: page=general, branches=true and false.
 // U37A adds page=providers and gates page=general whole, U37B appearance and browser, U42A usage and agents.
-// `shell` is always `route`: the board's full-window `takeover` is a comparison view and is not built.
+// `shell` is always `takeover`: Settings takes the whole window. `route` is the board's older proposal.
 
 import { openSettings, settingsPage, settingsSample } from "../signature-scenarios/settings"
 import { SIDEBAR_KEY, type BoardStates } from "./types"
@@ -38,9 +38,10 @@ const states: BoardStates = {
     glass: "50",
     accent: "#9274EC",
     page: "general",
-    shell: "route",
+    shell: "takeover",
     branches: "false",
   },
+  always: { shell: "takeover" },
   base: {
     ...open,
     scenario: "settings-general",

@@ -36,6 +36,16 @@ export type PhoneAlertsPlatform = {
   send(alert: { event: PhoneAlertEvent; title: string; route?: "sessions" | "approvals" }): Promise<{ sent: boolean }>
 }
 
+/**
+ * Which of Codium's 80% usage alerts this computer has sent, kept by the desktop's main process for every window and
+ * across restarts. `claim` is true for the one window that may send the alert `key` names; `release` gives back one that
+ * did not go.
+ */
+export type UsageAlertsPlatform = {
+  claim(key: string): Promise<boolean>
+  release(key: string): Promise<void>
+}
+
 /** Vector Remote on this computer, as the desktop's main process reports it (WP A41; Settings → Remote is A42). */
 export type RemoteStatus = {
   enabled: boolean
@@ -330,6 +340,9 @@ type PlatformBase = {
    */
   phoneAlerts?: PhoneAlertsPlatform
 
+  /** The memory of the 80% usage alerts sent (desktop only, like the plan read behind them). */
+  usageAlerts?: UsageAlertsPlatform
+
   /** Vector Remote on this computer (desktop only; WP A41): pairing, the paired phones and "Disconnect all phones". */
   remote?: RemotePlatform
   everywherePreferences?: EverywherePreferencesPlatform
@@ -370,6 +383,9 @@ type PlatformBase = {
 
   /** Webview zoom level (desktop only) */
   webviewZoom?: Accessor<number>
+
+  /** Makes the window's zoom the new design's UI scaling; undefined gives today's zoom back, at 100 % (desktop only) */
+  setWebviewZoom?(scale: number | undefined): void
 
   /** Get whether native pinch/Ctrl-scroll zoom gestures are enabled (desktop only) */
   getPinchZoomEnabled?(): Promise<boolean> | boolean

@@ -78,8 +78,9 @@ export default function ServersPage() {
   const [inUse, setInUse] = createSignal(false)
   const look = () =>
     setInUse(!!rows && (rows.contains(document.activeElement) || !!rows.querySelector('[aria-expanded="true"]')))
-  // A menu that closes hands the focus back a moment later.
-  const use = (open: boolean) => (open ? setInUse(true) : setTimeout(look, MENU_CLOSE_MS))
+  // A menu that closes lets go of the focus at once and hands it back a moment later.
+  const lookLater = () => setTimeout(look, MENU_CLOSE_MS)
+  const use = (open: boolean) => (open ? setInUse(true) : lookLater())
   const keys = createMemo<string[]>((shown) => {
     const next = list.filtered().map((item) => ServerConnection.key(item))
     return inUse() ? keepPlaces(shown, next) : next
@@ -191,7 +192,7 @@ export default function ServersPage() {
             </p>
           }
         >
-          <div ref={rows} onFocusIn={look} onFocusOut={() => setTimeout(look)}>
+          <div ref={rows} onFocusIn={look} onFocusOut={lookLater}>
             <SettingsCard label={language.t("vxs.settings.servers.title")}>
               <Show when={wsl.api}>
                 {(api) => (
@@ -453,9 +454,6 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
     closed = true
     controller.resetForm()
   })
-  // The dialog focuses its close button a tick after it opens, so the address takes the focus the tick after.
-  onMount(() => setTimeout(() => setTimeout(() => address?.focus())))
-
   const unread = () => {
     const saved = auth() === "password" && controller.formSavedPassword()
     return saved === "reading" || saved === "failed" ? saved : undefined
@@ -524,6 +522,7 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
             <label for={`${id}-address`}>{language.t("vxs.settings.servers.address")}</label>
             <input
               ref={address}
+              data-vxs-focus
               id={`${id}-address`}
               data-mono=""
               type="text"

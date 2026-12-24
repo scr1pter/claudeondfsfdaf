@@ -11,6 +11,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
 import docks, { QUESTION_ID, questions, TRIED } from "../tools/signature-scenarios/session-docks"
+import { installDoorFixtures } from "./doors-fixture"
 import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
@@ -278,6 +279,23 @@ test("a question minimizes to its text, and Escape dismisses it", async ({ page 
   await expect(app.editor).toBeFocused()
 })
 
+test("Dismiss by keyboard leaves the message box the focus, and a second Enter sends nothing", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  await app.editor.click()
+  await page.keyboard.type("not yet")
+  await armed(page, "1 of 2")
+  await dock.getByRole("button", { name: "Dismiss", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(app.answers).toEqual([{ path: `/question/${QUESTION_ID}/reject`, body: null }])
+  app.replied(QUESTION_ID)
+  await expect(app.editor).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(dock).toHaveCount(0)
+  await expect(app.editor).toHaveText("not yet")
+  expect(app.answers()).toHaveLength(1)
+})
+
 test("the shortcut goes on to the next question and then sends", async ({ page }) => {
   const app = await open(page, { ...busy, question: true })
   const dock = page.getByRole("region", { name: "Question from Vector" })
@@ -422,9 +440,58 @@ test("under a question, a model that zero data retention refuses gets no message
   await expect
     .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
     .toBeLessThan(dock.y)
+  // So does "Workflow started", the wide one.
+  await notice.evaluate((el) =>
+    el.closest('[data-vxs="toast"]')!.firstElementChild!.setAttribute("data-vxs-workflow-started", ""),
+  )
+  await expect
+    .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThan(dock.y)
   await expect(app.editor).toHaveText("Then update the changelog")
   await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
   expect(app.posts).toEqual([])
+})
+
+test("while an ask waits, a notice keeps clear of it, and of a dialog at the top of the window", async ({ page }) => {
+  await installDoorFixtures(page, { toast: true })
+  await open(page, { ...busy, question: true })
+  const question = page.getByRole("region", { name: "Question from Vector" })
+  await expect(question).toBeVisible()
+  await page.evaluate(() => {
+    ;(globalThis as unknown as { showVxsToast(options: Record<string, unknown>): void }).showVxsToast({
+      title: "Update failed",
+      persistent: true,
+    })
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    dialog.style.cssText = "position:fixed;left:400px;right:20px;top:20px;height:240px;z-index:300"
+    document.body.append(dialog)
+  })
+  const box = () => page.locator('[data-vxs="toast"]').evaluate((el) => el.getBoundingClientRect().toJSON())
+  await expect.poll(async () => (await box()).top).toBeGreaterThanOrEqual(260)
+  expect((await box()).bottom).toBeLessThanOrEqual((await question.boundingBox())!.y)
+})
+
+test("a command after computer use is shown once, with the reason it asks", async ({ page }) => {
+  const reason = "This conversation used your computer. Check this command before it runs; text on screen can"
+  const app = await open(page, {
+    ...busy,
+    ask: {
+      permission: "bash",
+      patterns: ["git push", "#after-screen git push"],
+      always: [],
+      metadata: { command: "cd ../site && git push", reason: `${reason} influence the agent.` },
+    },
+  })
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock.locator('[data-slot="command"]')).toHaveText(["cd ../site && git push"])
+  await expect(dock).toContainText(reason)
+  await expect(dock.getByRole("button")).toHaveText(["Deny", "Allow once"])
+  // A screen reader hears the whole command and the reason, and neither says the engine's marker.
+  const said = page.getByRole("alert").filter({ hasText: "cd ../site && git push" })
+  await expect(said).toContainText(reason)
+  await expect(page.getByText("#after-screen")).toHaveCount(0)
+  expect(app.answers()).toEqual([])
 })
 
 for (const item of [
@@ -959,6 +1026,100 @@ test("an ask nobody can see, as with the editor's agent column closed, leaves th
   expect(app.answers()).toEqual([])
 })
 
+/** The Help drawer, which lies over the right of the chat and is no dialog, so Tab goes on to what is under it. */
+async function openHelp(page: Page) {
+  await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Docs", exact: true }).click()
+  const help = page.getByRole("complementary", { name: "Help", exact: true })
+  await expect(help.getByRole("textbox", { name: "Ask about Vector" })).toBeFocused()
+  return help
+}
+
+for (const [name, key, ask, width] of [
+  ["a command", "Enter", commandAsk, 1520],
+  ["a command", "Space", commandAsk, 1520],
+  ["a tool", "Enter", fetchAsk, 1520],
+  ["a tool", "Space", fetchAsk, 1520],
+  // Here Help covers the end of the button and not its middle.
+  ["a command half", "Enter", commandAsk, 1600],
+] as const)
+  test(`${key} on an answer to ${name} that Help covers shows the button and answers nothing`, async ({ page }) => {
+    const app = await open(page, { ...busy, ask }, { width })
+    await armed(page, ask.patterns[0]!)
+    const help = await openHelp(page)
+    const allow = page.getByRole("button", { name: "Allow always" })
+    await page.getByRole("button", { name: "Deny" }).focus()
+    await page.keyboard.press("Tab")
+    await expect(allow).toBeFocused()
+    await page.keyboard.press(key)
+    await expect(help).toHaveCount(0)
+    await expect(allow).toBeFocused()
+    // A second press right after it was for the same thing.
+    await page.keyboard.press(key)
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    await armed(page, ask.patterns[0]!)
+    await page.keyboard.press(key)
+    await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "always" }])
+  })
+
+test("Space held on an answer that Help covers answers nothing when it is let go", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: commandAsk })
+  await armed(page, commandAsk.patterns[0]!)
+  const help = await openHelp(page)
+  await page.getByRole("button", { name: "Allow always" }).focus()
+  await page.keyboard.down("Space")
+  await expect(help).toHaveCount(0)
+  await armed(page, commandAsk.patterns[0]!)
+  await page.keyboard.up("Space")
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
+test("what stays over the edge of an answer takes no press from it", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: commandAsk })
+  await armed(page, commandAsk.patterns[0]!)
+  const once = page.getByRole("button", { name: "Allow once" })
+  // Nothing of the app does this at these sizes. Whatever may one day, Enter must not be lost over and over.
+  await once.evaluate((button) => {
+    const rect = button.getBoundingClientRect()
+    const over = document.createElement("div")
+    over.style.cssText = `position:fixed;z-index:2147483647;left:${rect.x - 20}px;top:${rect.y - 5}px;width:35px;height:${rect.height + 10}px;background:#000`
+    document.body.append(over)
+  })
+  await once.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "once" }])
+})
+
+test("the shortcut on a Submit that Help covers sends no answer", async ({ page }) => {
+  const app = await open(page, busy, {
+    questions: [{ header: "Order", question: "Which first?", options: [{ label: "One", description: "" }] }],
+  })
+  await armed(page, "Which first?")
+  const help = await openHelp(page)
+  await page.getByRole("button", { name: "Submit" }).focus()
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(help).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
+test("Deny on an ask to use the computer that Help covers is shown first too", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: handsAsk }, { width: 1013, height: 600 })
+  await armed(page, "Notes")
+  const help = await openHelp(page)
+  const deny = page.locator("[data-vxs-ask]").getByRole("button", { name: "Deny" })
+  await deny.focus()
+  await page.keyboard.press("Enter")
+  await expect(help).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+  await armed(page, "Notes")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ reply: "reject" }])
+})
+
 for (const off of [
   { name: "mouse button let go beside it", type: "pointerup" },
   { name: "finger that slid away", type: "pointercancel" },
@@ -1188,7 +1349,7 @@ test("an ask to use the computer: Enter does what the focused button says", asyn
     ask: handsAsk,
   })
   const dock = page.getByRole("region", { name: "Permission required" })
-  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Notes?` })).toBeVisible()
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Notes”?` })).toBeVisible()
   // It may come up while Vector is typing into another app, so it never takes the focus itself.
   const deny = dock.getByRole("button", { name: "Deny", exact: true })
   await expect(deny).not.toBeFocused()
@@ -1247,6 +1408,81 @@ test("the rolled back messages come back one at a time", async ({ page }) => {
   await expect(dock.getByRole("button", { name: "1 rolled back message" })).toBeVisible()
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: words that were not sent stay in the box when a message is restored or taken back`, async ({
+    page,
+  }) => {
+    await open(page, { header: true, revert: true }, { on })
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    const dock = page.locator('[data-component="session-revert-dock"]')
+    const restore = async (count: string) => {
+      // Flag off, the list closes whenever it changes.
+      if (!on) await dock.getByText(count).click()
+      await dock
+        .getByRole("button", { name: /^Restore message/ })
+        .first()
+        .click()
+    }
+    await box.click()
+    await page.keyboard.type("And the docs.")
+    await restore("2 rolled back messages")
+    await expect(box).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+    await restore("1 rolled back message")
+    await expect(dock).toHaveCount(0)
+    await expect(box).toHaveText("And the docs.")
+    await page.getByRole("button", { name: "Revert message", exact: true }).last().press("Enter")
+    await expect(box).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+  })
+
+test("Rewind and Move rewind forward keep words that were not sent", async ({ page }) => {
+  const app = await open(page, { header: true, revert: true })
+  const run = async (name: string) => {
+    await page.keyboard.press("Meta+k")
+    await expect(page.getByRole("dialog", { name: "Search" }).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type(name)
+    await page.getByRole("option", { name }).first().click()
+  }
+  await app.editor.click()
+  await page.keyboard.type("And the docs.")
+  await run("Rewind code + chat")
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/revert")).length).toBe(1)
+  await expect(app.editor).toHaveText(/\S\s*And the docs\.$/)
+  await page
+    .getByRole("button", { name: /^Restore message/ })
+    .first()
+    .click()
+  await expect(app.editor).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+  await run("Move rewind forward")
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/unrevert")).length).toBe(1)
+  await expect(app.editor).toHaveText("And the docs.")
+})
+
+test("words written while a message is restored stay when that fails", async ({ page }) => {
+  const app = await open(page, { header: true, revert: true })
+  const answer = Promise.withResolvers<void>()
+  await page.route(/\/session\/[^/]+\/revert(?:\?|$)/, async (route) => {
+    await answer.promise
+    return route.fulfill({
+      status: 500,
+      headers: { "access-control-allow-origin": "*" },
+      json: { name: "UnknownError", data: { message: "No room" } },
+    })
+  })
+  await page
+    .getByRole("button", { name: /^Restore message/ })
+    .first()
+    .click()
+  await expect(app.editor).toHaveText("Then update the tests to match.")
+  await app.editor.click()
+  await page.keyboard.press("Control+End")
+  await page.keyboard.type(" And the docs.")
+  answer.resolve()
+  await expect(page.getByText("No room").first()).toBeVisible()
+  await expect(app.editor).toHaveText("Then update the tests to match. And the docs.")
+  // Both are still rolled back.
+  await expect(page.getByRole("button", { name: "2 rolled back messages" })).toBeVisible()
+})
+
 for (const fails of [true, false])
   test(`a terminal command in the box ${fails ? "is still one after a message could not be restored" : "gives way to a restored message, which is no command"}`, async ({
     page,
@@ -1280,6 +1516,129 @@ for (const fails of [true, false])
     await expect.poll(() => ran).toEqual([fails ? "shell" : "prompt_async"])
   })
 
+/** What the engine says changed since the undo; answers the messages it was asked about. */
+async function changedFiles(page: Page) {
+  const asked: (string | null)[] = []
+  await page.route(/\/session\/[^/]+\/revert\/changed(?:\?|$)/, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get("messageID"))
+    return route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: {
+        files: [
+          { file: "notes/release plan.md", removed: true },
+          { file: "packages/app/src/features/review/evidence-state.ts", removed: false },
+        ],
+        uncovered: true,
+      },
+    })
+  })
+  return asked
+}
+
+for (const on of [true, false]) {
+  const design = on ? "Signature" : "the older design"
+  const dialogOf = (page: Page) => page.getByRole(on ? "alertdialog" : "dialog", { name: "Some files changed since" })
+
+  test(`${design}: a restore asks about files changed since the undo, and Cancel changes nothing`, async ({ page }) => {
+    const app = await open(page, { header: true, revert: true }, { on })
+    const asked = await changedFiles(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("!npm publish")
+    const dock = page.locator('[data-component="session-revert-dock"]')
+    const rows = dock.getByRole("button", { name: /^Restore message/ })
+    if (!(await rows.count())) await dock.getByRole("button").first().click()
+    await expect(rows).toHaveCount(2)
+
+    await rows.first().press("Enter")
+    const dialog = dialogOf(page)
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText(
+      "Each of these files stays as it is, unless you tick “Use the old version” for it.",
+    )
+    await expect(dialog).toContainText("are not covered: they stay as they are now.")
+    const plan = dialog.getByRole("checkbox", { name: "notes/release plan.md" })
+    const code = dialog.getByRole("checkbox", { name: "packages/app/src/features/review/evidence-state.ts" })
+    await expect(plan).toBeFocused()
+    await expect(plan).not.toBeChecked()
+    await expect(code).not.toBeChecked()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(rows.first()).toBeFocused()
+    await expect(rows).toHaveCount(2)
+    await expect(box).toHaveText("npm publish")
+    expect(app.posts).toEqual([])
+
+    await rows.first().press("Enter")
+    await plan.press("Space")
+    await expect(plan).toBeChecked()
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click()
+    await expect
+      .poll(() => app.posts)
+      .toEqual([
+        {
+          path: `/session/${WARN_ID}/revert`,
+          body: { messageID: "msg_1021_user", overwrite: ["notes/release plan.md"] },
+        },
+      ])
+    await expect(dialog).toHaveCount(0)
+    await expect(box).toHaveText("Then update the tests to match.")
+    expect(asked).toEqual(["msg_1021_user", "msg_1021_user"])
+  })
+
+  test(`${design}: a second Enter on Undo does not send the message it brought back`, async ({ page }) => {
+    const app = await open(page, { header: true, revert: true }, { on })
+    await changedFiles(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("/undo")
+    await expect(page.locator('[data-slash-id="session.undo"]')).toBeVisible()
+    await page.keyboard.press("Enter")
+    await dialogOf(page).getByRole("button", { name: "Undo", exact: true }).press("Enter")
+    await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await expect(box).not.toHaveText("")
+    expect(app.posts.map((item) => item.path)).toEqual([`/session/${WARN_ID}/revert`])
+  })
+
+  test(`${design}: an undo further up and /redo ask too, and send no list when nothing is ticked`, async ({ page }) => {
+    const app = await open(page, { header: true, revert: true }, { on })
+    const asked = await changedFiles(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    const dialog = dialogOf(page)
+    const run = async (name: string) => {
+      await box.click()
+      await page.keyboard.type(`/${name}`)
+      await expect(page.locator(`[data-slash-id="session.${name}"]`)).toBeVisible()
+      await page.keyboard.press("Enter")
+    }
+
+    await run("undo")
+    await dialog.getByRole("button", { name: "Cancel" }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(box).toBeFocused()
+    await run("redo")
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click()
+    await expect
+      .poll(() => app.posts)
+      .toEqual([{ path: `/session/${WARN_ID}/revert`, body: { messageID: "msg_1021_user" } }])
+
+    const revert = page.getByRole("button", { name: "Revert message", exact: true }).first()
+    await revert.press("Enter")
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(revert).toBeFocused()
+    expect(app.posts).toHaveLength(1)
+    await revert.press("Enter")
+    await dialog.getByRole("button", { name: "Undo", exact: true }).click()
+    await expect.poll(() => app.posts.length).toBe(2)
+    expect(app.posts[1].body).toEqual({ messageID: asked[2] })
+    if (on) await expect(box).toBeFocused()
+  })
+}
+
 test("the stopped subagents: resume them all, or put the notice away", async ({ page }) => {
   const app = await open(page, { header: true, interrupted: true })
   const dock = page.getByRole("region", { name: "Stopped subagents" })
@@ -1288,6 +1647,78 @@ test("the stopped subagents: resume them all, or put the notice away", async ({ 
   await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/resume")).length).toBe(1)
   await dock.getByRole("button", { name: "Dismiss" }).click()
   await expect(dock).toHaveCount(0)
+})
+
+for (const item of [
+  { button: "Resume all", options: { header: true, interrupted: true } },
+  { button: "Dismiss", options: { header: true, interrupted: true } },
+  { button: /^Restore message: Rename/, options: { header: true, revert: true } },
+  { button: /^Restore message: Then/, options: { header: true, revert: true } },
+  { button: "Steer", options: { ...busy, queue: "waiting" as const } },
+  { button: "Remove from queue", options: { ...busy, queue: "waiting" as const } },
+  { button: "Resume", options: { header: true, queue: "paused" as const } },
+  { button: "Not now", options: { header: true }, words: SPLIT },
+  { button: "Not now", options: { header: true, tried: true }, words: "Fix the crash on start" },
+  { button: "Use", options: { header: true, tried: true }, words: "Fix the crash on start" },
+])
+  test(`${item.button} pressed ${item.words ? `over "${item.words}" ` : ""}with a key leaves the keyboard in the message box`, async ({
+    page,
+  }) => {
+    const app = await open(page, item.options)
+    if (item.words) {
+      await app.editor.click()
+      await page.keyboard.type(item.words)
+    }
+    const button = page
+      .locator('[data-component="session-composer-region"]')
+      .getByRole("button", { name: item.button, exact: true })
+      .first()
+    await button.focus()
+    await expect(button).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(app.editor).toBeFocused()
+  })
+
+for (const item of [
+  { button: "Not now", options: { header: true, tried: true }, words: "Fix the crash on start" },
+  { button: "Remove from queue", options: { ...busy, queue: "waiting" as const }, words: "Half a sentence" },
+  { button: "Allow once", options: { ...busy, ask: commandAsk }, words: "Half a sentence" },
+  { button: /^Restore message: Rename/, options: { header: true, revert: true } },
+])
+  test(`a second Enter right after ${item.button} sends nothing, and one after another key does`, async ({ page }) => {
+    const app = await open(page, item.options)
+    const sent = () => app.posts.filter((post) => post.path.endsWith("/prompt_async"))
+    if (item.words) {
+      await app.editor.click()
+      await page.keyboard.type(item.words)
+    }
+    if ("ask" in item.options) await armed(page, commandAsk.patterns[0]!)
+    await page
+      .locator('[data-component="session-composer-region"]')
+      .getByRole("button", { name: item.button })
+      .first()
+      .focus()
+    await page.keyboard.press("Enter")
+    if ("ask" in item.options) app.answered("per_tool")
+    await expect(app.editor).toBeFocused()
+    await expect(app.editor).toHaveText(/\S/)
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(sent()).toEqual([])
+    if (item.words) await expect(app.editor).toHaveText(item.words)
+    await page.keyboard.type("!")
+    await page.keyboard.press("Enter")
+    await expect(app.editor).toHaveText("")
+  })
+
+test("a click on a dock's button leaves the message box alone, so a phone's keyboard stays away", async ({ page }) => {
+  const app = await open(page, { header: true, interrupted: true })
+  const dock = page.getByRole("region", { name: "Stopped subagents" })
+  await dock.getByRole("button", { name: "Dismiss" }).click()
+  await expect(dock).toHaveCount(0)
+  await page.waitForTimeout(200)
+  await expect(app.editor).not.toBeFocused()
 })
 
 test("the suggestion to delegate hands over the tasks, and Not now puts it away until the text changes", async ({
@@ -1320,6 +1751,31 @@ test("the suggestion to delegate hands over the tasks, and Not now puts it away 
   expect(app.posts).toEqual([])
 })
 
+test("Delegate adds the tasks after what is already written for an agent, each once", async ({ page }) => {
+  const app = await open(page, { header: true })
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  const words = launcher.getByRole("textbox", { name: "Agent instructions" })
+  const delegate = page.locator('[data-vxs-composer="suggestion"]').getByRole("button", { name: "Delegate" })
+  const add = async (text: string) => {
+    await app.editor.click()
+    await page.keyboard.press("End")
+    await page.keyboard.type(text)
+    await delegate.click()
+  }
+  const tasks = ["Run typecheck in parallel", "run the app tests", "run the packaging dry-run"]
+  await add(SPLIT)
+  await expect(words).toHaveValue(tasks.join("\n---\n"))
+  await words.fill("Fix the footer links")
+  await page.keyboard.press("Escape")
+  await expect(launcher).toHaveCount(0)
+  await add("; check the docs")
+  await expect(words).toHaveValue(["Fix the footer links", ...tasks, "check the docs"].join("\n---\n"))
+  await page.keyboard.press("Escape")
+  await expect(launcher).toHaveCount(0)
+  await add("; read the log")
+  await expect(words).toHaveValue(["Fix the footer links", ...tasks, "check the docs", "read the log"].join("\n---\n"))
+})
+
 test("the suggested model is taken with Use, and says what it rests on", async ({ page }) => {
   const app = await open(page, { header: true, tried: true })
   await app.editor.click()
@@ -1334,6 +1790,18 @@ test("the suggested model is taken with Use, and says what it rests on", async (
   await expect(page.locator('[data-component="vxs-chip-row"]')).toContainText(TRIED.name)
 })
 
+for (const on of [true, false]) {
+  test(`flag ${on ? "on" : "off"}: a suggested free model that may train on prompts says so before Use`, async ({
+    page,
+  }) => {
+    const app = await open(page, { header: true, tried: "may-train" }, { on })
+    await app.editor.click()
+    await page.keyboard.type("Fix the crash on start")
+    const use = page.getByRole("button", { name: "Use", exact: true })
+    await expect(use.locator("..")).toContainText("May train on your prompts")
+  })
+}
+
 test("the run that stopped at its step limit goes on with a new one", async ({ page }) => {
   const app = await open(page, { header: true, budget: true })
   const card = page.locator("[data-budget-stop]")
@@ -1342,6 +1810,24 @@ test("the run that stopped at its step limit goes on with a new one", async ({ p
   await card.getByRole("button", { name: "Continue with a new step limit" }).click()
   await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/prompt_async")).length).toBe(1)
 })
+
+for (const on of [true, false])
+  test(`a stop the conversation went on from offers no Continue when it is opened again, ${on ? "in the new design" : "with the switch off"}`, async ({
+    page,
+  }) => {
+    const options: Options = { header: true, budget: true }
+    await open(page, options, { on })
+    const card = page.locator("[data-budget-stop]")
+    const go = card.getByRole("button", { name: "Continue with a new step limit" })
+    await go.click()
+    await expect(go).toHaveCount(0)
+    options.budget = "continued"
+    await page.reload()
+    await expect(page.getByText("Continue from where you stopped.").first()).toBeVisible()
+    await expect(card).toContainText("Step limit reached: 60 of 60 steps used for this run.")
+    await expect(go).toHaveCount(0)
+    await expect(card).not.toContainText("Continuing starts a new run")
+  })
 
 for (const size of [
   { width: 1520, sidebar: 228 },

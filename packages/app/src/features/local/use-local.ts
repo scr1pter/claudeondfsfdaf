@@ -87,6 +87,12 @@ export function useLocalStatus(options: { retry?: boolean; sdk?: Accessor<Server
     set: (status: LocalStatus) => mutate({ data: status, status: 200, error: undefined }),
     client: (): VectorClient | undefined => sdk()?.client,
     events: () => sdk()?.event,
+    /** A repository opened on this server: the last one used, or the first in the list. */
+    repository: () => {
+      const conn = sdk()?.server
+      const projects = conn && server.projects.forServer(ServerConnection.key(conn))
+      return projects?.last() ?? projects?.list()[0]?.worktree
+    },
     /** The name of the computer the engine runs on, when it is not this one: "Local on build-box". */
     remote: () => {
       const conn = sdk()?.server

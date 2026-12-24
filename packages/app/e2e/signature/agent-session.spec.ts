@@ -332,6 +332,33 @@ test("opens Changes from the card at a file and finishes the work with two click
   await expect(page).not.toHaveURL(/view=changes/)
 })
 
+test("a second press on other changes than the first one asked about does nothing and says so", async ({ page }) => {
+  await open(page)
+  await page.getByRole("button", { name: "Open diff for installer-copy.test.ts" }).click()
+  let line = 0
+  for (const [name, confirm, call] of [
+    ["Merge all", "Confirm merge", "merge"],
+    ["Discard", "Confirm discard", "discard"],
+    ["Open PR", "Confirm GitHub PR", "pullRequest"],
+  ] as const) {
+    const before = (await asked(page, call)).length
+    await pane(page).getByRole("button", { name, exact: true }).click()
+    await expect(pane(page).getByRole("button", { name: confirm })).toBeVisible()
+    const added = `line${++line}()`
+    await page.evaluate((text) => {
+      const record = (window as unknown as { agentSession: { record: Record<string, unknown> } }).agentSession.record
+      const diff = `diff --git a/extra.ts b/extra.ts\nnew file mode 100644\n--- /dev/null\n+++ b/extra.ts\n@@ -0,0 +1 @@\n+${text}\n`
+      Object.assign(record, { diff, changedFiles: ["extra.ts"], revision: Number(record.revision) + 1 })
+    }, added)
+    await expect(pane(page)).toContainText(added, { timeout: 3000 })
+    await page.waitForTimeout(300)
+    await pane(page).getByRole("button", { name: confirm }).click()
+    await expect(page.getByRole("alert")).toContainText("work changed after you pressed, so nothing was done")
+    await expect(pane(page).getByRole("button", { name, exact: true })).toBeVisible()
+    expect(await asked(page, call)).toHaveLength(before)
+  }
+})
+
 test("the header opens every pane, by button, menu and key", async ({ page }) => {
   await open(page)
   await tool(page, "changes").click()
@@ -426,6 +453,11 @@ test("Add files says why it can't in a window without file paths", async ({ page
   await open(page)
   await page.getByRole("button", { name: "Add files" }).click()
   await expect(page.getByText("Files can be added in the desktop app")).toBeVisible()
+  // The notice stands over the message box, not on it.
+  const top = (await page.locator('[data-vxs-agent="composer"]').boundingBox())!.y
+  await expect
+    .poll(() => page.locator('[data-vxs="toast"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThanOrEqual(top)
 })
 
 test("Add files names only what the agent's own copy holds with the same content", async ({ page }) => {
@@ -1187,6 +1219,53 @@ test.describe("the main working tree in Changes", () => {
     await expect(pane(page).getByText("Vector could not read the main working tree.")).toBeVisible()
     await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
   })
+
+  // In today's design, whose review of a Vector agent has this view: its record stays at rest while its own chat works.
+  test("git is asked again after a turn that was sent in a Vector agent's own chat", async ({ page }) => {
+    const chat = "ses_packaging"
+    const events: unknown[] = []
+    const turn = (type: "busy" | "idle") =>
+      events.push({
+        directory: boardRecord.sourcePath,
+        payload: { type: "session.status", properties: { sessionID: chat, status: { type } } },
+      })
+    await open(
+      page,
+      { record: { name: "Packaging limit", runtime: "vector", agentSessionId: chat }, events: () => events.splice(0) },
+      { on: false, path: `/${base64Encode(boardRecord.sourcePath)}/session/${PARENT_ID}` },
+    )
+    await page.evaluate(() => {
+      const view = window as unknown as { tree: string; api: { parallelWorkspaces: Record<string, unknown> } }
+      view.tree = ""
+      view.api.parallelWorkspaces.mainDiff = async () => view.tree
+    })
+    const agent = page.locator("[data-vector-workspace-row]").filter({ hasText: "Packaging limit" })
+    await expect(agent).toHaveAttribute("data-status", "needs review")
+    await agent.hover()
+    await agent.getByRole("button", { name: "Review changes from Packaging limit" }).click()
+    const review = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Review Packaging limit" }) })
+      .last()
+    await review.getByRole("button", { name: "Main", exact: true }).click()
+    const clean = review.getByText("Main working tree is clean.")
+    await expect(clean).toBeVisible()
+
+    turn("busy")
+    await expect(agent).toHaveAttribute("data-status", "running")
+    await page.evaluate(() => {
+      const diff = ["--- a/limit.ts", "+++ b/limit.ts", "@@ -1 +1 @@", "-const limit = 1", "+const limit = 2"]
+      Object.assign(window, { tree: ["diff --git a/limit.ts b/limit.ts", ...diff].join("\n") })
+    })
+    // What the turn writes is not there until git is asked again, and nothing in the record says that it ended.
+    await expect(clean).toBeVisible()
+    turn("idle")
+    await expect(review.getByText("const limit = 2")).toBeVisible()
+    await expect(agent).toHaveAttribute("data-status", "needs review")
+    expect(await page.evaluate(() => (window as unknown as { agentSession: Fake }).agentSession.record.status)).toBe(
+      "needs review",
+    )
+  })
 })
 
 type Desktop = "lacks the calls" | "never answers" | "fails" | "counts no revisions"
@@ -1263,6 +1342,6 @@ test("the page's own commands are marked as the shell's, so today's Shortcuts le
       const saved = Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "{}"
       return (JSON.parse(saved) as Record<string, { shell?: boolean }>)[id]
     }, id)
-  for (const id of ["agentSession.browser", "panels.toggle"])
+  for (const id of ["panels.open.preview", "panels.toggle"])
     await expect.poll(() => kept(id)).toMatchObject({ shell: true })
 })

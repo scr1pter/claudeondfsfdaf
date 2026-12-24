@@ -7,6 +7,8 @@ import { VaultError } from "@vectordevai/core/vault/error"
 import { VaultGitHub } from "@vectordevai/core/vault/github"
 import type { VaultStore } from "@vectordevai/core/vault/store"
 import { Vault } from "@vectordevai/schema/vault"
+import { gitCommand } from "./git"
+import { policyNow } from "./local-policy"
 
 // Brain Vault's free backend in the desktop app (WP A45): a private GitHub repository the person owns, written over
 // their own git and git credentials, so nothing goes to Vector. The store itself is core's (vault/github.ts, A43):
@@ -21,6 +23,7 @@ export const GITHUB_API = "https://api.github.com"
 export const SIZE_WARNING_BYTES = 1_000_000_000
 
 const GIT_TIMEOUT_MS = 10 * 60_000
+const MISSING = "Git isn't installed on this computer. Install Git, then try again."
 // The subcommands the store runs that reach the remote; everything else reads and writes the local copy.
 const CONNECTS = new Set(["ls-remote", "fetch", "push"])
 
@@ -47,6 +50,7 @@ export function subcommand(args: readonly string[]) {
  * only logged, while zero data retention is on.
  */
 export function remoteRefusal(remote: string) {
+  policyNow()
   if (!Egress.recording()) return undefined
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(remote) || !URL.canParse(remote)) return undefined
   const url = new URL(remote)
@@ -64,7 +68,7 @@ export function desktopGit(options: {
   readonly remote: string
   readonly cwd: string
   readonly timeoutMs?: number
-  /** The git program; tests only. The app always runs `git` from PATH. */
+  /** The git program; tests only. The app always runs the `git` on PATH, never one from a project. */
   readonly command?: string
 }): VaultGitHub.Git {
   return async (args, more) => {
@@ -81,6 +85,10 @@ export function desktopGit(options: {
       ...(policy.enabled && policy.web === "none" ? { GIT_ALLOW_PROTOCOL: "file" } : {}),
       ...more?.env,
     }
+    const command = gitCommand(args, options.cwd, env, options.command)
+    if (command.refused !== undefined) return { exitCode: 128, stdout: Buffer.alloc(0), stderr: command.refused }
+    if (!command.file) return { exitCode: 127, stdout: Buffer.alloc(0), stderr: MISSING }
+    const file = command.file
     return new Promise<{ exitCode: number; stdout: Buffer; stderr: string }>((resolve) => {
       const stdout: Buffer[] = []
       const stderr: Buffer[] = []
@@ -91,9 +99,9 @@ export function desktopGit(options: {
         clearTimeout(timer)
         resolve(result)
       }
-      const child = spawn(options.command ?? "git", [...args], {
+      const child = spawn(file, command.args, {
         cwd: options.cwd,
-        env,
+        env: command.env,
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
       })
@@ -110,7 +118,7 @@ export function desktopGit(options: {
           stderr:
             // Node's text (an errno and the spawn call) is not copy for the person, and the store shows and keeps stderr.
             error.code === "ENOENT"
-              ? "Git isn't installed on this computer. Install Git, then try again."
+              ? MISSING
               : "Git could not start on this computer. Check that Git works in a terminal, then try again.",
         }),
       )

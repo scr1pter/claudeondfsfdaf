@@ -17,6 +17,7 @@ import {
   type ComponentProps,
   type JSX,
 } from "solid-js"
+import { useParams } from "@solidjs/router"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -27,12 +28,16 @@ import { SessionPermissionDock } from "@/pages/session/composer/session-permissi
 import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/composer/session-question-dock"
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { createTodoSummary, type SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
+import { closeSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
+import { askedSite } from "./asked-site"
+import { giveToBox, keepKeyboard, WAIT_MS } from "./keep-keyboard"
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
-
-/** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
-const WAIT_MS = 700
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
+import { sessionHref } from "@/utils/session-route"
+import { openChat, provideAsk } from "./ask-on-screen"
 
 /** Two presses this close, in pixels, are on one spot. A finger's two taps are further apart than a mouse's clicks. */
 const SPOT = { mouse: 8, finger: 40 }
@@ -55,6 +60,8 @@ const ANSWERS = {
  */
 export function SignatureAsk(props: {
   kind: keyof typeof ANSWERS
+  /** Brings it back when it is folded, and puts the focus where its answer starts. Without it the ask finds the place. */
+  onShow?: () => void
   /** The page of a question: the next one's button stands where this one's was. */
   page?: number
   children: JSX.Element
@@ -75,7 +82,12 @@ export function SignatureAsk(props: {
   // The last press on something else: a menu over the ask that closes with it leaves an answer on that spot.
   let other: { x: number; y: number; time: number } | undefined
 
+  // Review brought the person here, and its press may have been a double one: until the wait is over nothing in the ask
+  // takes a key, and no button answers, "Deny" of an ask to use the computer included.
+  let called = false
+
   const wait = () => {
+    if (armed()) called = false
     setArmed(false)
     clearTimeout(timer)
     timer = setTimeout(() => setArmed(true), WAIT_MS)
@@ -95,7 +107,13 @@ export function SignatureAsk(props: {
     root
       .closest('[data-component="session-composer-region"]')
       ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
-  const answers = (event: Event) => event.target instanceof Element && !!event.target.closest(ANSWERS[props.kind])
+  const answers = (event: Event) =>
+    event.target instanceof Element &&
+    !!event.target.closest(called && props.kind === "computer" ? ANSWERS.permission : ANSWERS[props.kind])
+  // The button that Enter or Space on `target` presses. An ask to use the computer takes Enter on its text as "allow".
+  const pressedBy = (target: Element) =>
+    target.closest(props.kind === "question" ? ANSWERS.question : ANSWERS.permission) ??
+    (props.kind === "computer" ? root.querySelector('[data-slot="permission-footer-actions"] button:last-child') : null)
   const stop = (event: Event) => {
     event.preventDefault()
     event.stopPropagation()
@@ -103,12 +121,30 @@ export function SignatureAsk(props: {
 
   const onKey = (event: KeyboardEvent) => {
     const mod = event.ctrlKey || event.metaKey
+    // Any other key is meant: what follows it is too.
+    if (event.key !== "Enter" && event.key !== " ") called = false
+    if (called && !armed()) {
+      // Not every browser takes a stopped Space for no click.
+      early = event.key === " " && answers(event)
+      return stop(event)
+    }
     // Escape dismisses a question and the shortcut sends it, wherever the focus is in the dock.
     if (!keys() && (event.key === "Escape" || (mod && event.key === "Enter"))) return stop(event)
     if (mod && event.key === "Enter" && event.target instanceof HTMLElement) answer = event.target
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
+    // The Help drawer lies over the right of the chat and leaves it in use, so Tab reaches a button under it. The first
+    // press brings the button into sight, and the wait keeps a second one from following it unread.
+    const pressed = press && event.target instanceof Element ? pressedBy(event.target) : undefined
+    if (pressed && !seen(pressed)) {
+      // Not every browser takes a stopped Space for no click.
+      early = event.key === " "
+      closeSignatureOverlay("help-drawer")
+      pressed.scrollIntoView({ block: "nearest" })
+      wait()
+      return stop(event)
+    }
     // Space turns the page for someone who reads. On a button that got the focus by itself it was meant for that.
     if (press && answers(event)) early = !keys() || (event.key === " " && event.target === given)
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
@@ -139,6 +175,28 @@ export function SignatureAsk(props: {
     early = false
     stop(event)
   }
+
+  const params = useParams()
+  const serverSDK = useServerSDK()
+  // A research plan is read from its question on. In the others the first button is the one that allows nothing.
+  const start = () =>
+    props.kind === "question"
+      ? root.querySelector<HTMLElement>("textarea")
+      : [...root.querySelectorAll<HTMLElement>(ANSWERS.permission)].find((button) => button.matches(":enabled"))
+  provideAsk((href) => {
+    if (!params.id) return false
+    if (href && href !== sessionHref(ServerConnection.key(serverSDK().server), params.id)) return false
+    openChat()
+    // The ask has no box of its own (docks-session.css), what is in it has.
+    if (!root.firstElementChild?.checkVisibility({ visibilityProperty: true })) return false
+    wait()
+    called = true
+    // The person has gone to the ask, so after the wait a Space there is an answer.
+    given = undefined
+    const show = props.onShow ?? (() => start()?.focus({ preventScroll: true }))
+    show()
+    return true
+  })
 
   wait()
   createEffect(on(() => props.page, wait, { defer: true }))
@@ -197,8 +255,7 @@ export function SignatureAsk(props: {
   onCleanup(() => {
     clearTimeout(timer)
     const active = document.activeElement
-    if (root.contains(active) || (held && (!active || active === document.body)))
-      editor()?.focus({ preventScroll: true })
+    if (root.contains(active) || (held && (!active || active === document.body))) giveToBox(editor())
   })
 
   return (
@@ -209,6 +266,26 @@ export function SignatureAsk(props: {
 }
 
 /**
+ * Whether a button is in sight: its middle, and beside Help, which a press puts away, all of it. Whatever else lies over
+ * an edge stays there, so asking for all of it would lose every press. While the app starts, its splash screen lies over
+ * everything.
+ */
+function seen(button: Element) {
+  const rect = button.getBoundingClientRect()
+  const corners = [
+    [0.1, 0.2],
+    [0.9, 0.2],
+    [0.1, 0.8],
+    [0.9, 0.8],
+  ]
+  const help = openSignatureOverlays().some((item) => item.id === "help-drawer")
+  return [[0.5, 0.5], ...(help ? corners : [])].every(([across, down]) => {
+    const top = document.elementFromPoint(rect.x + rect.width * across!, rect.y + rect.height * down!)
+    return button.contains(top) || !!top?.closest("#vector-launch")
+  })
+}
+
+/**
  * Whether an ask that comes up may take the focus to `button`, its first one. Never from anything in use: a control,
  * code, the terminal, a page. And not while that button is out of sight, as it is with the editor's agent column
  * closed: there an Enter would answer what nobody sees. A permission ask takes it only from nobody, not from the
@@ -216,11 +293,7 @@ export function SignatureAsk(props: {
  * the transcript and from an empty message box. The region around the docks says every ask to a screen reader.
  */
 export function focusFree(button: Element | null | undefined) {
-  const rect = button?.getBoundingClientRect()
-  if (!button || !rect) return false
-  const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-  // While the app starts, its splash screen lies over everything.
-  if (!button.contains(top) && !top?.closest("#vector-launch")) return false
+  if (!button || !seen(button)) return false
   const active = document.activeElement
   if (!active || active === document.body) return true
   if (button.matches(ANSWERS.permission)) return false
@@ -306,7 +379,7 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
   let root: HTMLElement | undefined
   let field: HTMLTextAreaElement | undefined
   return (
-    <SignatureAsk kind="question" page={store.tab}>
+    <SignatureAsk kind="question" page={store.tab} onShow={dock.restore}>
       <section
         ref={(el) => {
           root = el
@@ -475,6 +548,8 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
 export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionDock>) {
   const language = useLanguage()
   const computer = PermissionPolicy.handsAsk(props.request.permission)
+  const site = () => askedSite(props.request)
+  const open = () => language.t("vxs.browser.ask.site", { site: "\u0001" }).split("\u0001")
   let root!: HTMLElement
   // An ask to use the computer never takes the focus: it may come up while Vector is typing into another app.
   onMount(() => {
@@ -488,7 +563,23 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
         data-vxs-dock=""
         aria-label={language.t("notification.permission.title")}
       >
-        <SessionPermissionDock request={props.request} responding={props.responding} onDecide={props.onDecide} />
+        <SessionPermissionDock
+          request={props.request}
+          responding={props.responding}
+          onDecide={props.onDecide}
+          words={
+            site() && (
+              <>
+                <div data-slot="permission-open">
+                  {open()[0]}
+                  <strong>{site()}</strong>
+                  {open()[1]}
+                </div>
+                <div data-slot="permission-hint">{language.t("vxs.browser.ask.site.hint")}</div>
+              </>
+            )
+          }
+        />
       </section>
     </SignatureAsk>
   )
@@ -574,6 +665,7 @@ export function SignatureRevertDock(props: ComponentProps<typeof SessionRevertDo
   const tip = () => language.t(open() ? "session.revertDock.collapse" : "session.revertDock.expand")
   return (
     <section
+      ref={keepKeyboard}
       data-component="session-revert-dock"
       data-vxs-composer="revert"
       data-vxs-dock=""
@@ -627,6 +719,7 @@ export function SignatureInterruptedDock(props: ComponentProps<typeof SessionInt
   const language = useLanguage()
   return (
     <section
+      ref={keepKeyboard}
       data-component="session-interrupted-dock"
       data-vxs-composer="interrupted"
       data-vxs-dock=""

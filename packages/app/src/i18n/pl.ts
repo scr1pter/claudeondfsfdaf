@@ -273,6 +273,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Można tutaj załączać tylko obrazy, pliki PDF lub pliki tekstowe.",
   "prompt.toast.modelAgentRequired.title": "Wybierz agenta i model",
   "prompt.toast.modelAgentRequired.description": "Wybierz agenta i model przed wysłaniem zapytania.",
+  "prompt.zdr.waiting":
+    "Jeszcze nie wysłano. Vector sprawdza, na co pozwala zerowe przechowywanie danych, i wyśle wiadomość, gdy to ustali. Jeśli wcześniej zmienisz wiadomość, wyślij ją ponownie.",
+  "prompt.zdr.unknown.title": "Wiadomość nie została wysłana",
+  "prompt.zdr.unknown.description":
+    "Vector nie może ustalić, czy zerowe przechowywanie danych jest włączone, więc wiadomość pozostaje tutaj. Wyślij ją ponownie, aby sprawdzić jeszcze raz.",
+  "prompt.zdr.dropped.description":
+    "Vector wciąż sprawdzał ją przed wysłaniem. Nadal jest w polu wiadomości, w którym ją napisano, więc można ją wysłać ponownie.",
   "prompt.toast.worktreeCreateFailed.title": "Nie udało się utworzyć drzewa roboczego",
   "prompt.toast.sessionCreateFailed.title": "Nie udało się utworzyć sesji",
   "prompt.toast.shellSendFailed.title": "Nie udało się wysłać polecenia powłoki",
@@ -802,6 +809,7 @@ export const dict = {
     "Uruchom polecenie powłoki poza piaskownicą powłoki. Zezwalaj zawsze pozwala każdemu kolejnemu poleceniu, którego nie da się uruchomić w piaskownicy, działać poza nią bez pytania",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otwórz terminal poza piaskownicą powłoki. Pyta za każdym razem",
+  "session.permission.read.link": "{{name}} to link do {{target}}",
   "session.permission.unsandboxed.command": "Polecenie",
   "session.delete.failed.title": "Nie udało się usunąć sesji",
   "session.delete.title": "Usuń sesję",

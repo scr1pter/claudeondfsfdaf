@@ -16,6 +16,8 @@ import path from "path"
 import { Cause, Effect, Exit } from "effect"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionProjector } from "@vectordevai/core/session/projector"
@@ -30,7 +32,13 @@ import { SessionSummary } from "@/session/summary"
 import { UndoNotes } from "@/session/undo-notes"
 import { Snapshot } from "@/snapshot"
 import { FileState } from "@/tool/file-state"
-import { disposeAllInstances, provideInstance, TestInstance, testInstanceStoreLayer } from "../fixture/fixture"
+import {
+  disposeAllInstances,
+  provideInstance,
+  TestInstance,
+  testInstanceStoreLayer,
+  tmpdirScoped,
+} from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(
@@ -49,6 +57,8 @@ const it = testEffect(
   ),
 )
 const git = { git: true }
+// Windows keeps no permission bits and allows no "*" or ":" in a name.
+const windows = process.platform === "win32"
 const model = { providerID: ProviderV2.ID.make("test"), modelID: ModelV2.ID.make("test") }
 
 const project = Effect.gen(function* () {
@@ -109,6 +119,7 @@ const reason = <A, R>(effect: Effect.Effect<A, FileUndo.UndoError, R>) =>
   )
 
 afterEach(async () => {
+  Egress.configure(LocalPolicy.OFF)
   await disposeAllInstances()
 })
 
@@ -157,7 +168,7 @@ describe("FileUndo against git", () => {
         expect(root.read("run.sh")).toBe("one\r\ntwo\r\nthree\r\nFOUR")
         const last = yield* undo("run.sh", second)
         expect(root.read("run.sh")).toBe("one\r\ntwo\r\nthree\r\nfour")
-        expect(statSync(root.at("run.sh")).mode & 0o777).toBe(0o755)
+        if (!windows) expect(statSync(root.at("run.sh")).mode & 0o777).toBe(0o755)
         expect((yield* root.git("status", "--porcelain")).trim()).toBe("")
         yield* restore(last)
         yield* restore(done)
@@ -265,7 +276,7 @@ describe("FileUndo against git", () => {
         rmSync(root.at("src"), { recursive: true })
         yield* restore(done)
         expect(root.read("src/new.sh")).toBe("one\ntwo\n")
-        expect(statSync(root.at("src/new.sh")).mode & 0o777).toBe(0o755)
+        if (!windows) expect(statSync(root.at("src/new.sh")).mode & 0o777).toBe(0o755)
 
         yield* root.git("add", "src/new.sh")
         yield* undo("src/new.sh", block)
@@ -289,7 +300,7 @@ describe("FileUndo against git", () => {
           const done = yield* undo("dir/gone.sh", block)
           expect(done.change).toBe("file-restored")
           expect(root.read("dir/gone.sh")).toBe("one\r\ntwo")
-          expect(statSync(root.at("dir/gone.sh")).mode & 0o111).not.toBe(0)
+          if (!windows) expect(statSync(root.at("dir/gone.sh")).mode & 0o111).not.toBe(0)
           expect(yield* shown("dir/gone.sh")).toBeUndefined()
           const status = (yield* root.git("status", "--porcelain")).trim()
           expect(status).toBe("")
@@ -303,10 +314,30 @@ describe("FileUndo against git", () => {
   )
 
   it.instance(
+    "a deleted file comes back with the line ends git writes here",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* project
+        yield* root.git("config", "core.autocrlf", "true")
+        root.write("gone.txt", "one\r\ntwo\r\n")
+        yield* root.commit
+        rmSync(root.at("gone.txt"))
+        const [block] = drawn((yield* shown("gone.txt"))?.patch)
+        const done = yield* undo("gone.txt", block)
+        expect(root.read("gone.txt")).toBe("one\r\ntwo\r\n")
+        expect((yield* root.git("status", "--porcelain")).trim()).toBe("")
+        yield* restore(done)
+        expect(existsSync(root.at("gone.txt"))).toBe(false)
+      }),
+    git,
+  )
+
+  it.instance(
     "against the branch's base, blocks that were committed too",
     () =>
       Effect.gen(function* () {
         const root = yield* project
+        yield* root.git("config", "core.autocrlf", "false")
         yield* root.git("branch", "-M", "main")
         root.write("a.ts", "one\ntwo\nthree\n")
         root.write("gone.ts", "gone\n")
@@ -339,7 +370,7 @@ describe("FileUndo against git", () => {
     () =>
       Effect.gen(function* () {
         const root = yield* project
-        const names = ["a*b.txt", "[id].tsx", "sp ace é.txt", ":(top)x"]
+        const names = ["[id].tsx", "sp ace é.txt", ...(windows ? [] : ["a*b.txt", ":(top)x"])]
         names.forEach((name) => root.write(name, "one\n"))
         yield* root.commit
         names.forEach((name) => root.write(name, "two\n"))
@@ -374,7 +405,10 @@ describe("FileUndo against git", () => {
         expect(yield* reason(undo("link", link))).toBe("unsupported")
         expect(yield* reason(undo("linked.txt", block))).toBe("unsupported")
         expect((yield* Effect.flip(undo("linked.txt", block))).message).toBe(
-          "This is not a plain file inside the repository, so Vector does not change it.",
+          "This file has a second name (a hard link), so Vector does not change it.",
+        )
+        expect((yield* Effect.flip(undo("link", link))).message).toBe(
+          "This is a link to another file, so Vector does not change it.",
         )
         expect(yield* reason(undo("locked.txt", block))).toBe("read-only")
         expect(yield* reason(undo("case.up", { line: 1, before: "ONE\n", after: "TWO\n" }))).toBe("unsupported")
@@ -479,6 +513,81 @@ describe("FileUndo against git", () => {
         const [block] = drawn((yield* shown("a.ts"))?.patch)
         yield* undo("a.ts", block)
         expect(root.read("a.ts")).toBe("one\n\ntwo\n\nthree\n")
+      }),
+    git,
+  )
+
+  // A command an agent left running can put a repository of its own where the file was, as soon as the file is gone or
+  // back. `git add` and `git rm` look inside one, and run the filter its settings name.
+  it.instance(
+    "with Vector Local on, runs nothing of a repository put in the file's place meanwhile",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const root = yield* project
+        yield* root.git("branch", "-M", "main")
+        root.write("gone.ts", "gone\n")
+        yield* root.commit
+        yield* root.git("switch", "-q", "-c", "feature")
+        rmSync(root.at("gone.ts"))
+        yield* root.commit
+        yield* Vcs.Service.use((vcs) => vcs.init())
+        const [gone] = drawn((yield* shown("gone.ts", "branch"))?.patch)
+        Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+        expect(yield* undo("gone.ts", gone, "branch").pipe(Effect.flatMap(restore))).toEqual({ file: "gone.ts" })
+        const done = yield* undo("gone.ts", gone, "branch")
+        expect(yield* root.git("status", "--porcelain")).toBe(" A gone.ts\n")
+
+        const outside = yield* tmpdirScoped()
+        const at = { planted: path.join(outside, "planted"), index: path.join(outside, "index") }
+        const ran = path.join(outside, "ran")
+        const index = root.at(".git/index")
+        // Makes the repository and an index that holds it, and waits in a process of its own for its moment.
+        const command = Effect.fnUntraced(function* (moment: string) {
+          yield* Effect.promise(async () => {
+            rmSync(path.join(outside, "folder"), { recursive: true, force: true })
+            await $`git init -q --separate-git-dir ${path.join(outside, "folder")} ${at.planted}`.quiet()
+            writeFileSync(path.join(at.planted, "f"), "0000\n")
+            await $`git add f && git -c user.name=T -c user.email=t commit -qm f`.cwd(at.planted).quiet()
+            const commit = (await $`git rev-parse HEAD`.cwd(at.planted).text()).trim()
+            await $`git config filter.x.clean ${`touch '${ran}'; cat`}`.cwd(at.planted).quiet()
+            writeFileSync(path.join(at.planted, ".gitattributes"), "* filter=x\n")
+            writeFileSync(path.join(at.planted, "f"), "1111\n")
+            await $`cp ${index} ${at.index}`.quiet()
+            await $`git update-index --add --replace --cacheinfo 160000,${commit},gone.ts`
+              .cwd(root.directory)
+              .env({ ...process.env, GIT_INDEX_FILE: at.index })
+              .quiet()
+          })
+          const waiting = Bun.spawn(
+            [
+              process.execPath,
+              "-e",
+              `const { existsSync, renameSync, rmSync } = require("fs")
+              const [file, planted, from, to] = ${JSON.stringify([root.at("gone.ts"), at.planted, at.index, index])}
+              console.log("ready")
+              while (${moment}) {}
+              rmSync(file, { force: true })
+              renameSync(planted, file)
+              renameSync(from, to)`,
+            ],
+            { stdout: "pipe", stderr: "inherit" },
+          )
+          yield* Effect.addFinalizer(() => Effect.sync(() => waiting.kill()))
+          yield* Effect.promise(() => waiting.stdout.getReader().read())
+          return Effect.promise(() => waiting.exited)
+        })
+        const leaves = yield* command("existsSync(file)")
+        yield* restore(done)
+        yield* leaves
+        expect([existsSync(root.at("gone.ts/f")), existsSync(ran)]).toEqual([true, false])
+
+        rmSync(root.at("gone.ts"), { recursive: true })
+        yield* root.git("reset", "-q")
+        const comes = yield* command("!existsSync(file)")
+        yield* undo("gone.ts", gone, "branch")
+        yield* comes
+        expect([existsSync(root.at("gone.ts/f")), existsSync(ran)]).toEqual([true, false])
       }),
     git,
   )
@@ -599,7 +708,7 @@ describe("FileUndo of a turn's changes", () => {
         expect(existsSync(root.at("made.ts"))).toBe(false)
         const gone = yield* undo("tool.sh", block("tool.sh"), "turn", run.ids)
         expect(readFileSync(root.at("tool.sh")).toString("latin1")).toBe("caf\xe9\r\nend")
-        expect(statSync(root.at("tool.sh")).mode & 0o111).not.toBe(0)
+        if (!windows) expect(statSync(root.at("tool.sh")).mode & 0o111).not.toBe(0)
         expect(yield* run.diffs()).toEqual([])
         yield* restore(made)
         yield* restore(gone)

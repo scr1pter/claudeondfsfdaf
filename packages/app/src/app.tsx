@@ -85,6 +85,7 @@ import { SignatureStores } from "@/signature/frame/stores"
 import { SignatureWindowMaterial } from "@/signature/frame/window-material"
 import { SignatureHome } from "@/signature/session/home"
 import { PlaceOutlet } from "@/signature/places/outlet"
+import { SignatureScale } from "@/signature/ui-scale"
 import { StartupLaunch } from "@/signature/screens/startup/launch"
 import { StartupUnreachable } from "@/signature/screens/startup/unreachable"
 import { safely, startupSignature } from "@/signature/screens/startup/startup-model"
@@ -211,12 +212,23 @@ function DraftPage() {
 
 function ResolvedDraftRoute(props: { draft: DraftTab }) {
   const global = useGlobal()
+  const language = useLanguage()
   const conn = createMemo(() => global.servers.list().find((item) => ServerConnection.key(item) === props.draft.server))
+  // A server under WSL that is starting is not in the list. Without this the page would take the server in use for it.
+  const listed = createMemo(() => !!conn())
   const directory = () => props.draft.directory
   const serverKey = () => props.draft.server
 
   return (
-    <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
+    <Show
+      when={listed() && `${props.draft.server}\0${props.draft.directory}`}
+      keyed
+      fallback={
+        <div class="flex h-full items-center justify-center p-6 text-center text-14-regular text-text-weak">
+          {language.t("vxs.frame.draft.serverAway")}
+        </div>
+      }
+    >
       <RouteStage>
         <ServerSDKProvider server={conn}>
           <ServerSyncProvider server={conn}>
@@ -653,7 +665,7 @@ function ComputerMotionMirror() {
 // It stands with the layout: a dialog lives under whoever opens it, and the pages of Settings need the router, the
 // commands and the server's contexts.
 // Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
-const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
+const setupNotice: { shortcut: boolean; running?: boolean; open?: () => void } = { shortcut: false }
 function ComputerSetupRequests() {
   const computer = setupListener(usePlatform())
   if (!computer) return null
@@ -673,6 +685,12 @@ function ComputerSetupRequests() {
             description: language.t("computer.stopShortcut.taken"),
             persistent: true,
             actions: [{ label: language.t("computer.action.changeShortcut"), onClick: () => setupNotice.open?.() }],
+          }),
+        turnRunning: () =>
+          showToast({
+            title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
+            description: language.t("computer.turnRunning"),
+            persistent: true,
           }),
       },
       setupNotice,
@@ -929,6 +947,7 @@ export function AppInterface(props: {
         <SettingsProvider>
           <VectorThemeSync />
           <SignatureRootAttribute />
+          <SignatureScale />
           <SignatureStores />
           <SignatureWindowMaterial />
           <LaunchSettingsMirror />

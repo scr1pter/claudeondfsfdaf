@@ -185,6 +185,7 @@ test.describe("Environment & servers", () => {
     await reopen(page)
     await expect(root(page).getByText("Default", { exact: true })).toHaveCount(0)
     await pick(page, "This Mac", "Set as default")
+    await expect(row(page, "This Mac")).toContainText("Default")
     await reopen(page)
     await expect(row(page, "This Mac")).toContainText("Default")
     expect(await defaultServer(page)).toBe(THIS_COMPUTER)
@@ -195,7 +196,7 @@ test.describe("Environment & servers", () => {
     await button(page, "Options for build-box").press("Enter")
     await page.getByRole("menuitem", { name: "Delete", exact: true }).press("Enter")
     await expect(row(page, "build-box")).toHaveCount(0)
-    expect((await stored(page)).map((item) => item.http.url)).toEqual([THIS_COMPUTER])
+    await expect.poll(async () => (await stored(page)).map((item) => item.http.url)).toEqual([THIS_COMPUTER])
     await expect.poll(() => root(page).evaluate((node) => node.contains(document.activeElement))).toBe(true)
     await reopen(page)
     await expect(row(page, "This Mac")).toBeVisible()
@@ -238,6 +239,27 @@ test.describe("Environment & servers", () => {
     expect(await stored(page)).toHaveLength(2)
     expect((await server(page, BUILD_BOX))?.displayName).toBe("build-box")
   })
+
+  // Both presses start before the first is answered: no letter waits for the menu to be gone.
+  for (const how of ["Enter", "a click"] as const)
+    test(`letters typed right behind ${how} on Edit are all in the address`, async ({ page }) => {
+      await open(page)
+      const address = (await server(page, BUILD_BOX))!.http.url
+      await button(page, "Options for build-box").click()
+      await page.getByRole("menuitem", { name: "Edit", exact: true }).hover()
+      const pick = how === "Enter" ? page.keyboard.press("Enter") : page.mouse.down().then(() => page.mouse.up())
+      if (how === "a click") await pick
+      // "D" and "R" are rows of the menu too. A space presses the button that has the focus.
+      await Promise.all([pick, page.keyboard.type("Do Remote")])
+      const typed = field(page, "Server address")
+      await expect(typed).toBeFocused()
+      expect((await typed.inputValue()).replace("Do Remote", "")).toBe(address)
+      expect(await typed.inputValue()).toContain("Do Remote")
+      await page.keyboard.press("Escape")
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      await expect(button(page, "Options for build-box")).toBeFocused()
+      expect(await stored(page)).toHaveLength(2)
+    })
 
   test("WSL servers keep their rows and their actions", async ({ page }) => {
     await open(page, { wsl: true })
@@ -898,7 +920,7 @@ test.describe("what the review found", () => {
     await page.keyboard.press("F9")
     await pick(page, "build-box", "Delete")
     await expect(row(page, "build-box")).toHaveCount(0)
-    await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Close Settings" }).click()
+    await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Back to Vector" }).click()
     await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
     await expect.poll(() => new URL(page.url()).pathname).not.toMatch(/^\/server\//)
     await expect(page.getByText(/not in your server list/)).toHaveCount(0)

@@ -1,5 +1,6 @@
 import { createContext, useContext, type Accessor, type ParentProps } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
+import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
@@ -12,6 +13,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { desktopOwns } from "@/pages/layout-computer-notify"
 import { useLanguage } from "@/context/language"
 import { ServerConnection } from "@/context/server"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { createBackgroundTasks, type BackgroundTasks } from "./background-tasks"
 import { appendTaskQuestion } from "./task-board-model"
@@ -31,6 +33,7 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
   const prompt = usePrompt()
   const language = useLanguage()
   const platform = usePlatform()
+  const permission = usePermission()
   const serverSDK = useServerSDK()
   const open = (sessionID: string) =>
     navigate(
@@ -47,12 +50,14 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
       next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
     )
     if (props.sessionID() !== rootID) open(rootID)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
+    // A second Enter was meant for the button: here it would send the message.
+    requestAnimationFrame(() => giveToBox(document.querySelector<HTMLElement>('[data-component="prompt-input"]')))
   }
   const value = createBackgroundTasks({
     sessionID: props.sessionID,
     sync: useSync(),
     client: () => sdk().client,
+    settle: (sessionID) => permission.settle(sessionID, sdk().directory),
     reconnects: () => serverSync().reconnects(),
     pin: (sessionID) => serverSync().session.pin(sessionID),
     unpin: (sessionID) => serverSync().session.unpin(sessionID),

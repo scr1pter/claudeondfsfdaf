@@ -3,11 +3,14 @@
 // adds its version, platform and account and keeps the report's number, a web build sends the text alone.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
-import { createSignal, Show } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 import { submitReport } from "@/components/dialog-report-bug"
+import { useEngines } from "@/features/zdr/on-screen"
+import { holdAll } from "@/features/zdr/zdr-hold"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog, BoardDialogFooter } from "../screens/dialogs/board-dialog"
+import { drawnOverlays } from "../screens/dialogs/borrow"
 
 const LIMIT = 8_000
 // A report half written is still there the next time: one Escape or a click beside the dialog closes it.
@@ -15,12 +18,18 @@ const [message, setMessage] = createSignal("")
 
 function Feedback(props: OverlayProps) {
   const ctx = useFrameContext()
+  const engines = useEngines()
   const desktop = Boolean(window.api && "reportBug" in window.api)
   const [sending, setSending] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [sent, setSent] = createSignal<{ tracked: boolean }>()
   let field: HTMLTextAreaElement | undefined
   let done: HTMLButtonElement | undefined
+
+  // Sent while a sign-in lay over it, the answer has the focus once that is closed.
+  createEffect(() => {
+    if (sent() && drawnOverlays().at(-1)?.id === "feedback") setTimeout(() => done?.focus())
+  })
 
   const ready = () => Boolean(message().trim()) && message().length <= LIMIT && !sending()
   const send = async () => {
@@ -29,7 +38,7 @@ function Feedback(props: OverlayProps) {
     field?.focus()
     setSending(true)
     setError(undefined)
-    const result = await submitReport({ message: message().trim() })
+    const result = await submitReport({ message: message().trim() }, () => holdAll(engines))
     setSending(false)
     if (!result.delivered) {
       setError(result.error ?? ctx.t("vxs.feedback.failed"))

@@ -3,8 +3,9 @@
 // Run: bunx playwright test e2e/regression/manual-mode.spec.ts
 import { expect, test, type Page } from "@playwright/test"
 import { seedSignature } from "../signature/flag"
-import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
+import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
 import composer from "../tools/signature-scenarios/composer"
+import docks from "../tools/signature-scenarios/session-docks"
 
 type Options = {
   on: boolean
@@ -12,11 +13,13 @@ type Options = {
   globalConfig?: Record<string, unknown>
   /** Answers the mode call itself instead of the mock. */
   refuse?: () => boolean
+  /** What stands in the conversation; without it, an empty message box. */
+  scenario?: Scenario
 }
 
-/** What reached the engine, in order: `mode manual`, `prompt Hello`. */
+/** What reached the engine, in order: `mode manual`, `prompt Hello`, `resume ses_stopped`. */
 async function open(page: Page, options: Options) {
-  const setup = composer({})
+  const setup = options.scenario ?? composer({})
   const seen: string[] = []
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
@@ -32,10 +35,11 @@ async function open(page: Page, options: Options) {
     },
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
-  await page.route(new RegExp(`/session/${WARN_ID}/(mode|prompt_async)(?:\\?|$)`), (route) => {
+  await page.route(new RegExp(`/session/${WARN_ID}/(mode|prompt_async|tasks/resume)(?:\\?|$)`), (route) => {
     const body = route.request().postDataJSON()
     if (body.mode) seen.push(`mode ${body.mode}`)
-    if (!body.mode) seen.push(`prompt ${body.parts[0].text}`)
+    if (body.parts) seen.push(`prompt ${body.parts[0].text}`)
+    if (body.taskIDs) seen.push(`resume ${body.taskIDs.join()}`)
     if (!body.mode || !options.refuse?.()) return route.fallback()
     return route.fulfill({
       status: 403,
@@ -64,7 +68,7 @@ async function rows(page: Page, on: boolean) {
   await chip(page).click()
   return on
     ? page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio")
-    : page.getByRole("group", { name: "Mode" }).getByRole("button")
+    : page.getByRole("group", { name: "Mode", exact: true }).getByRole("button")
 }
 
 for (const on of [true, false])
@@ -80,7 +84,8 @@ for (const on of [true, false])
       await expect(chip(page)).toContainText("Full access")
       await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full"])
       await send(page, "Two")
-      await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full", "prompt Two"])
+      // Told again with every message: another window may have changed it while this one heard nothing.
+      await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full", "mode full", "prompt Two"])
     })
 
     test("keeps the words when the engine does not take the mode", async ({ page }) => {
@@ -121,3 +126,47 @@ for (const on of [true, false])
       await expect.poll(() => seen).toEqual(["prompt One"])
     })
   })
+
+// Nobody has sent from the message box in these conversations yet: they are from before the engine knew modes, or an
+// automation's. What goes on in them runs in the mode the box shows, as a message from it would.
+const goesOn = [
+  {
+    name: "a run that stopped at its limit",
+    scenario: { budget: true },
+    press: (page: Page) => page.getByRole("button", { name: "Continue with a new step limit" }),
+    starts: "prompt Continue from where you stopped.",
+  },
+  {
+    name: "subagents a restart stopped",
+    scenario: { interrupted: true },
+    press: (page: Page) => page.getByRole("button", { name: /^Resume/ }),
+    starts: "resume ses_stopped",
+  },
+  {
+    name: "a queue that was paused",
+    scenario: { queue: "paused" as const },
+    press: (page: Page) => page.getByRole("button", { name: /^Resume/ }),
+    starts: "prompt Also check the Settings search box",
+  },
+]
+for (const on of [true, false])
+  for (const item of goesOn)
+    test(`${item.name} goes on in the mode the box shows, ${on ? "in the new design" : "with the switch off"}`, async ({
+      page,
+    }) => {
+      const refuse = { mode: true }
+      const scenario = docks(item.scenario)
+      const seen = await open(page, {
+        on,
+        scenario,
+        capabilities: { ...scenario.mock.capabilities, permissionMode: true },
+        refuse: () => refuse.mode,
+      })
+      await expect(chip(page)).toContainText("Manual")
+      await item.press(page).click()
+      await expect(page.getByText("Vector could not change the mode")).toBeVisible()
+      expect(seen).toEqual(["mode manual"])
+      refuse.mode = false
+      await item.press(page).click()
+      await expect.poll(() => seen).toEqual(["mode manual", "mode manual", item.starts])
+    })

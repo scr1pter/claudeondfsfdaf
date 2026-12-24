@@ -24,8 +24,9 @@ import {
 } from "solid-js"
 import { createDelegatedSpend } from "@/components/session-delegated-spend"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
-import { getSessionContext } from "@/components/session/session-context-metrics"
+import { contextReading, contextWhole } from "@/components/session/session-context-model"
 import { rankModelsForCategory } from "@/components/session/session-model-economics"
+import { useSessionContext } from "@/components/session/use-session-context"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
@@ -38,7 +39,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { same } from "@/utils/same"
 import { formatSessionCost, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { getRelativeTime } from "@/utils/time"
-import { compactsAt, contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
+import { compactsAt, contextFill, isSummary, measuredFill, sentMessages, wholePercents } from "./context.model"
 
 const none: Message[] = []
 // The length of the ring's circle (radius 27).
@@ -60,12 +61,32 @@ function createReading() {
 
   const info = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
   const messages = createMemo(() => (params.id && sync().data.message[params.id]) || none, none, { equals: same })
-  // A compaction's reply carries the size of the request that wrote it: neither the old context nor the new one.
+  // The message an undo goes back to and what follows are still loaded, but no longer part of the conversation.
+  const current = createMemo(
+    () => {
+      const undone = info()?.revert?.messageID
+      return undone ? messages().filter((message) => message.id < undone) : messages()
+    },
+    none,
+    { equals: same },
+  )
+  // The engine's own measurement, which the ring and its pop-up show too.
+  const session = useSessionContext()
+  const measured = createMemo(() => {
+    const known = session.info()
+    return known?.last && known.state !== "empty" ? known : undefined
+  })
+  // Without one the messages say it. A compaction's reply carries the size of the request that wrote it: neither the
+  // old context nor the new one.
   const context = createMemo(() =>
-    getSessionContext(
-      messages().filter((message) => message.role !== "assistant" || !message.summary),
-      [...providers.all().values()],
-    ),
+    measured()
+      ? session.reading()
+      : contextReading({
+          info: undefined,
+          messages: current().filter((message) => message.role !== "assistant" || !message.summary),
+          undone: undefined,
+          providers: [...providers.all().values()],
+        }),
   )
   const delegated = createDelegatedSpend(info, undefined, messages)
   const children = () => [
@@ -89,7 +110,14 @@ function createReading() {
   return {
     info,
     messages,
+    current,
+    measured,
     context,
+    /** The model that answered last, when the app knows it. */
+    model: () => {
+      const last = measured()?.last ?? context()?.message
+      return last && providers.all().get(last.providerID)?.models[last.modelID]
+    },
     delegated,
     codium: () => spend().codiumSteps,
     tokens,
@@ -101,7 +129,7 @@ function createReading() {
     older: () => (params.id ? sync().session.history.more(params.id) : false),
     working: () => (params.id ? sync().data.session_working(params.id) : false),
     /** Replies came, and none says how large its request was. */
-    unsized: () => !context() && messages().some((message) => message.role === "assistant" && answered(message)),
+    unsized: () => !context() && current().some((message) => message.role === "assistant" && answered(message)),
   }
 }
 
@@ -130,58 +158,77 @@ export function ContextPane() {
   const rows = createMemo(() => {
     const last = context()
     if (!last) return []
+    const known = reading.measured()
     const sent = sentMessages({
-      messages: reading.messages(),
+      messages: reading.current(),
       parts: sync().data.part,
-      last: last.message.id,
+      last: last.message?.id ?? "",
       older: reading.older(),
     })
-    const fill = contextFill({ messages: sent.messages, parts: sync().data.part, total: last.tokens })
+    const guess = contextFill({ messages: sent.messages, parts: sync().data.part, total: last.tokens })
+    const size = (key: string) => guess.find((part) => part.key === key)?.tokens ?? 0
+    // Only the messages tell files read from other tool output: all that were sent, and as they were sent. After a
+    // compaction the engine's parts are of a conversation that no request was made of yet. Right after an undo the
+    // measured reply is one that no longer counts.
+    const told = sent.messages.length > 0 && sent.whole && known?.state !== "estimated"
+    const fill = known
+      ? measuredFill(known, told ? size("files") / (size("files") + size("output") || 1) : undefined)
+      : guess
     const percents = wholePercents(
       fill.map((part) => part.tokens),
       // A model that lists no size has none or 0.
-      last.usage === null ? last.tokens : (last.limit ?? 0),
-      last.usage ?? 100,
+      known ? contextWhole(known) : last.usage === null ? last.tokens : (last.limit ?? 0),
+      // The engine's whole is never less than what is in use, also when that is more than the window.
+      known ? Math.min(100, last.usage ?? 100) : (last.usage ?? 100),
     )
+    const left = Math.max(0, 100 - (last.usage ?? 100))
+    // The room auto-compact keeps for itself is not free: the pop-up lists the two apart as well.
+    const kept = known?.compact.reserved ?? 0
+    const spare = kept + (known?.free ?? 0)
+    const [reserved = 0, free = left] = kept > 0 ? wholePercents([kept, spare - kept], (spare * 100) / left, left) : []
     return [
       ...fill
         .map((part, index) => ({ ...part, percent: percents[index] ?? 0 }))
         // What the system prompt holds of memory cannot be told apart here, so memory is only listed when a message
-        // carried some, and the system only when the messages leave room for it: "0%" would not be true.
-        .filter((part) => (part.key !== "memory" && part.key !== "system") || part.tokens > 0)
+        // carried some, and the system only when the messages leave room for it: "0%" would not be true. The pop-up
+        // lists no part that holds nothing either.
+        .filter(
+          (part) => part.tokens > 0 || part.key === "conversation" || part.key === "files" || part.key === "output",
+        )
         .map((part) => ({
           key: part.key,
           label: language.t(
-            part.key === "system" && !sent.whole ? "vxs.context.fill.systemOlder" : `vxs.context.fill.${part.key}`,
+            part.key === "attached"
+              ? "context.parts.files"
+              : part.key === "results"
+                ? "context.parts.results"
+                : part.key === "system" && !known && !sent.whole
+                  ? "vxs.context.fill.systemOlder"
+                  : `vxs.context.fill.${part.key}`,
           ),
           width: part.percent,
           // A small part does not read as nothing.
           text: part.tokens > 0 && part.percent === 0 ? `<${percent(1)}` : percent(part.percent),
         })),
+      ...(last.usage === null || reserved === 0
+        ? []
+        : [{ key: "reserved", label: language.t("context.parts.reserved"), width: 0, text: percent(reserved) }]),
       ...(last.usage === null
         ? []
-        : [
-            {
-              key: "free",
-              label: language.t("vxs.context.fill.free"),
-              width: 0,
-              text: percent(Math.max(0, 100 - last.usage)),
-            },
-          ]),
+        : [{ key: "free", label: language.t("vxs.context.fill.free"), width: 0, text: percent(free) }]),
     ]
   })
 
   // The last compaction, as long as no reply was measured after it: until then every size here is the old one.
   const compacted = createMemo(() => {
-    const summary = reading.messages().findLast(isSummary)
-    const measured = context()?.message.id
+    const summary = reading.current().findLast(isSummary)
+    const measured = reading.measured()?.last?.messageID ?? context()?.message?.id
     return summary && (!measured || summary.id > measured) ? summary : undefined
   })
 
   const title = () => {
     if (!context()) return language.t(compacted() ? "vxs.context.compactedEmpty" : "vxs.context.empty")
-    if (!context()?.model) return language.t("vxs.context.unknownLimit")
-    if (usage() === null) return language.t("vxs.context.noLimit")
+    if (usage() === null) return language.t(reading.model() ? "vxs.context.noLimit" : "vxs.context.unknownLimit")
     return language.t("vxs.context.used", { percent: percent(usage()) })
   }
   const subtitle = () => {
@@ -193,37 +240,53 @@ export function ContextPane() {
         now() - at < 60_000
           ? language.t("vxs.context.compactedNow")
           : language.t("vxs.context.compactedAgo", { ago: getRelativeTime(new Date(at).toISOString(), language.t) }),
-        language.t(unsized ? "vxs.context.compactedUnsized" : "vxs.context.compactedNext"),
+        language.t(
+          reading.measured()?.state === "estimated"
+            ? "vxs.context.compactedEstimate"
+            : unsized
+              ? "vxs.context.compactedUnsized"
+              : "vxs.context.compactedNext",
+        ),
       ].join(" ")
     }
     if (!context()) return language.t(reading.unsized() ? "vxs.context.unsizedNote" : "vxs.context.emptyNote")
-    if (usage() === null) return language.t("vxs.context.noLimitNote")
-    if (sync().data.config.compaction?.auto === false) return language.t("vxs.context.autoOff")
-    return language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto")
+    return [
+      language.t(
+        usage() === null
+          ? "vxs.context.noLimitNote"
+          : (reading.measured()?.compact ?? sync().data.config.compaction)?.auto === false
+            ? "vxs.context.autoOff"
+            : early()
+              ? "vxs.context.autoEarly"
+              : "vxs.context.auto",
+      ),
+      ...(reading.measured()?.state === "estimated" ? [language.t("vxs.context.compactedEstimate")] : []),
+    ].join(" ")
   }
   // Many models are compacted long before the ring is full, so "nears the limit" is only said when that is so.
   const early = () => {
-    const reply = context()?.message
-    const model = reply && reading.providers().get(reply.providerID)?.models[reply.modelID]
-    return !!model && compactsAt(model, sync().data.config.compaction) < model.limit.context * 0.8
+    const known = reading.measured()
+    const model = reading.model()
+    const at = known ? known.compact.at : model && compactsAt(model, sync().data.config.compaction)
+    return at !== undefined && at < (context()?.limit ?? 0) * 0.8
   }
 
   const ask = () => asked()[reading.info()?.id ?? ""]
   const replies = (after: string) =>
     reading
-      .messages()
+      .current()
       .filter((message): message is AssistantMessage => message.role === "assistant" && message.id > after)
   const compacting = createMemo(() => {
     const open = ask()
     // Once its summary began the session itself says how it goes: the request ends only with the whole run.
     if (open && !open.failed && !replies(open.after).some((message) => message.summary)) return true
-    const last = reading.messages().findLast((message) => message.role === "assistant")
+    const last = reading.current().findLast((message) => message.role === "assistant")
     return reading.working() && last?.summary === true && last.time.completed === undefined
   })
   // Today's command: the ⌘K row and /compact run the same one.
   const compact = () => command.options.find((option) => option.id === "session.compact")
   const blocked = () =>
-    !compact() || compact()?.disabled || reading.working() || compacting() || isSummary(reading.messages().at(-1))
+    !compact() || compact()?.disabled || reading.working() || compacting() || isSummary(reading.current().at(-1))
   // A reply since then, a summary too, means that the engine did start. Why it failed is the engine's own notice.
   const failed = () => {
     const open = ask()
@@ -232,7 +295,7 @@ export function ContextPane() {
   const start = () => {
     const id = reading.info()?.id
     if (!id || blocked()) return
-    const after = reading.messages().at(-1)?.id ?? ""
+    const after = reading.current().at(-1)?.id ?? ""
     setAsked({ ...asked(), [id]: { after, failed: false } })
     // Run here and not through command.trigger, which drops the answer: a request that failed has to be said.
     void Promise.resolve(compact()?.onSelect?.()).then(
@@ -372,13 +435,15 @@ export function ContextPane() {
               {language.t(
                 reading.working() && !compacting()
                   ? "vxs.context.compactBusy"
-                  : reading.messages().length === 0
-                    ? "vxs.context.compactEmpty"
-                    : failed()
-                      ? "vxs.context.compactFailed"
-                      : isSummary(reading.messages().at(-1))
-                        ? "vxs.context.compactDone"
-                        : "vxs.context.compactNote",
+                  : reading.info()?.revert
+                    ? "vxs.context.compactUndone"
+                    : reading.current().length === 0
+                      ? "vxs.context.compactEmpty"
+                      : failed()
+                        ? "vxs.context.compactFailed"
+                        : isSummary(reading.current().at(-1))
+                          ? "vxs.context.compactDone"
+                          : "vxs.context.compactNote",
               )}
             </span>
           </div>
@@ -533,7 +598,7 @@ function Details(props: { reading: Reading }) {
 
   // The numbers of a Codium turn stay in here: only their shares are shown.
   const mix = createMemo(() => {
-    const used = recorded() ?? reading.context()?.message.tokens
+    const used = recorded() ?? reading.context()?.message?.tokens
     const parts = [
       { key: "input" as const, tokens: used?.input ?? 0 },
       { key: "output" as const, tokens: used?.output ?? 0 },
@@ -612,7 +677,7 @@ function Details(props: { reading: Reading }) {
       </p>
       <Facts rows={rows()} />
 
-      <Show when={recorded() || reading.context()}>
+      <Show when={recorded() || reading.context()?.message}>
         <h3 data-slot="heading">{language.t("context.scope.breakdownTitle")}</h3>
         <p data-slot="text">{language.t(recorded() ? "context.scope.breakdownNote" : "vxs.context.mix.latest")}</p>
         <div data-slot="mix" aria-hidden="true">

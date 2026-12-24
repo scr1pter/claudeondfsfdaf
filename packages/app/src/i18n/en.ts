@@ -336,6 +336,8 @@ export const dict = {
   "prompt.toast.helpersLeft.title.other": "Main turn stopped. {{count}} helpers are still working.",
   "prompt.toast.helpersLeft.stopAll": "Stop them too",
   "prompt.toast.helpersLeft.showTasks": "Show tasks",
+  "prompt.toast.stopFailed.title": "The conversation could not be stopped",
+  "prompt.toast.stopFailed.description": "It may still be running. Press Stop in the conversation again.",
   "prompt.toast.stopHelpersFailed.title": "Could not stop every helper",
   "prompt.toast.stopHelpersFailed.description": "Partial work has been kept. Stop the rest from Background tasks.",
   "prompt.toast.steerWaits.title": "Vector reads your message after the running subagents finish this step",
@@ -349,6 +351,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Only images, PDFs, or text files can be attached here.",
   "prompt.toast.modelAgentRequired.title": "Select an agent and model",
   "prompt.toast.modelAgentRequired.description": "Choose an agent and model before sending a prompt.",
+  "prompt.zdr.waiting":
+    "Not sent yet. Vector is checking what zero data retention allows, and sends your message when it knows. If you change the message first, send it again.",
+  "prompt.zdr.unknown.title": "Your message was not sent",
+  "prompt.zdr.unknown.description":
+    "Vector can't tell whether zero data retention is on, so your message stays here. Send it again to check again.",
+  "prompt.zdr.dropped.description":
+    "Vector was still checking it before sending. It is in the message box where you wrote it, so you can send it again.",
   "prompt.toast.providerRequired.title": "Connect a model to send this prompt",
   "prompt.toast.providerRequired.description":
     "Your prompt is kept. Sign in to Vector to use free models, or use an API key you already have.",
@@ -652,6 +661,7 @@ export const dict = {
   "context.parts.compacting": "Compacting",
   "context.parts.compactNote": "Replaces the conversation so far with a summary.",
   "context.parts.compactBusy": "Available when the run is done.",
+  "context.parts.compactUndone": "Available when no messages are rolled back.",
   "context.parts.compactedAgo": "Compacted {{ago}}.",
   "context.parts.compactedNow": "Compacted just now.",
   "context.parts.measured": "Part sizes are estimates.",
@@ -779,6 +789,7 @@ export const dict = {
   "notification.action.goToSession": "Go to session",
 
   "notification.session.responseReady.title": "Response ready",
+  "notification.session.stopped.title": "Stopped",
   "notification.session.error.title": "Session error",
   "notification.session.error.fallbackDescription": "An error occurred",
 
@@ -879,6 +890,7 @@ export const dict = {
   "session.interruptedDock.dismiss": "Dismiss",
   "followup.paused.budget": "the last run hit its spend limit",
   "followup.paused.aborted": "the last run was stopped",
+  "followup.paused.plan": "a plan waits for you, and this was queued before it",
   "followup.paused.error": "the last run ended with an error",
   "followup.toast.paused.title": "Queue paused: {{reason}}",
   "followup.toast.resume": "Resume",
@@ -1015,6 +1027,14 @@ export const dict = {
   "session.revertDock.collapse": "Collapse rolled back messages",
   "session.revertDock.expand": "Expand rolled back messages",
   "session.revertDock.restore": "Restore message",
+  "session.undoFiles.title": "Some files changed since the undo",
+  "session.undoFiles.description": "Each of these files stays as it is, unless you tick “Use the old version” for it.",
+  "session.undoFiles.use": "Use the old version",
+  "session.undoFiles.useNone": "Use the old version: the file did not exist then, so it is deleted",
+  "session.undoFiles.uncovered":
+    "Files that the repository ignores, or that are larger than 2 MB, are not covered: they stay as they are now.",
+  "session.undoFiles.restore": "Restore",
+  "session.undoFiles.undo": "Undo",
 
   "session.new.title": "What should we work on?",
   "session.new.project.new": "Choose a repository",
@@ -1557,6 +1577,7 @@ export const dict = {
     "Run a shell command outside the shell sandbox. Allow always lets every later command that cannot be sandboxed run outside it without asking",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Open a terminal outside the shell sandbox. It asks every time",
+  "session.permission.read.link": "{{name}} is a link to {{target}}",
   "session.permission.unsandboxed.command": "Command",
   "settings.permissions.tool.research_keep.description":
     "Keep this research in the repository's brain, so later requests can recall its report. It was written from web pages, so keep only research you trust",
@@ -1947,6 +1968,7 @@ export const dict = {
   "computer.action.changeShortcut": "Change shortcut",
   "computer.stopShortcut.taken": "Another app may be using the Stop shortcut. Choose another.",
   "computer.stopShortcut.stopped": "{{name}} stopped",
+  "computer.turnRunning": "The conversation may still be running. Press Stop there again.",
   "computer.inputCheck.needed": "{{name}} needs to check your mouse and keyboard again.",
   "computer.inputCheck.instruction": "Move your mouse, then tap Shift.",
   "computer.inputCheck.mouse": "Mouse",

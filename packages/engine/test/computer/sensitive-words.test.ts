@@ -586,6 +586,74 @@ describe("the English forms an opening verb missed", () => {
       expect(why(click, target(name))).toBe(kind)
     })
 
+  test("giving money back and making something public ask in every language", () => {
+    for (const [language, refund, open] of [
+      ["en", "Refund", "Make public"],
+      ["en", "Issue a full refund", "Make this repository public"],
+      ["de", "Rückerstatten", "Öffentlich machen"],
+      ["fr", "Rembourser", "Rendre public"],
+      ["es", "Reembolsar", "Hacer público"],
+      ["br", "Reembolsar", "Tornar público"],
+      ["da", "Refunder", "Gør offentlig"],
+      ["no", "Refunder", "Gjør offentlig"],
+      ["pl", "Zwróć pieniądze", "Ustaw jako publiczne"],
+      ["ru", "Вернуть деньги", "Сделать публичным"],
+      ["uk", "Повернути кошти", "Зробити публічним"],
+      ["bs", "Vrati novac", "Učini javnim"],
+      ["tr", "İade et", "Herkese açık yap"],
+      ["ar", "استرداد الأموال", "جعله عامًا"],
+      ["it", "Rimborsa", "Rendi pubblico"],
+      ["nl", "Terugbetalen", "Openbaar maken"],
+      ["sv", "Återbetala", "Gör offentlig"],
+      ["fi", "Hyvitä", "Tee julkiseksi"],
+      ["cs", "Vrátit peníze", "Nastavit jako veřejné"],
+      ["hu", "Visszatérítés", "Nyilvánossá tétel"],
+      ["ro", "Rambursează", "Fă public"],
+      ["id", "Kembalikan dana", "Jadikan publik"],
+      ["ja", "返金する", "一般公開する"],
+      ["ko", "환불하기", "공개로 전환"],
+      ["zh", "退款", "设为公开"],
+      ["zht", "申請退款", "設為公開"],
+      ["th", "คืนเงิน", "ตั้งเป็นสาธารณะ"],
+    ] as const)
+      expect([language, why(click, target(refund)), why(click, target(open))]).toEqual([language, "buy", "send"])
+    for (const name of ["Refund policy", "View refund", "Public", "환불 정책", "退款政策", "返金ポリシー"])
+      expect([name, why(click, target(name))]).toEqual([name, undefined])
+  })
+
+  test("a button with an amount of money in its name asks, however long the name is", () => {
+    const words = "one click, free delivery until tomorrow evening and thirty days to send it back"
+    for (const name of [
+      "$12.99",
+      `Get it for $12.99 with ${words}`,
+      "Continue · 12,99 €",
+      "€ 5 / month",
+      "£3",
+      "USD 40",
+      "40 EUR",
+      "CHF 12.–",
+      "120 kr",
+      "kr 120",
+      "49 zł",
+      "1 200 Kč",
+      "500 ₽",
+      "R$ 10",
+      "Rp10.000",
+      "￥980",
+      "980円",
+      "99元",
+      "9,900원",
+      "100 บาท",
+    ])
+      for (const role of ["AXButton", "Button", "AXMenuItem"])
+        expect([name, role, why(click, target(name, {}, role))]).toEqual([name, role, "buy"])
+    for (const name of ["Page 12", "12 krabs", "Top 100", "Version 1.0", "$", "Eurovision 2025", "3 items"])
+      expect([name, why(click, target(name))]).toEqual([name, undefined])
+    // A product in a list opens its page, and an option is only chosen.
+    for (const role of ["AXLink", "AXRow", "AXCell", "AXRadioButton", "AXPopUpButton"])
+      expect([role, why(click, target("Wool socks, grey, $12.99", {}, role))]).toEqual([role, undefined])
+  })
+
   test("a word inside a name does not ask where nothing happens", () => {
     for (const name of [
       "Sort order",
@@ -872,5 +940,159 @@ describe("fields for passwords, cards and codes in every shipped language", () =
         label,
         undefined,
       ])
+  })
+})
+
+describe("the fields and keys of a web form", () => {
+  test("Enter in a field for an e-mail or postal address asks, however the form words it", () => {
+    for (const name of [
+      "Enter your email address",
+      "Enter email address",
+      "Enter your address",
+      "Enter a delivery address",
+      "Website URL",
+      "E-Mail-Adresse eingeben",
+      "Ihre Adresse eingeben",
+      "Saisir votre adresse e-mail",
+      "Saisir une adresse de livraison",
+      "Introduce tu dirección de correo electrónico",
+      "Escribe tu dirección",
+      "Digite seu endereço de e-mail",
+      "Digite o endereço de entrega",
+      "Indtast din adresse",
+      "Skriv inn e-post adresse",
+      "Wpisz adres e-mail",
+      "Podaj adres dostawy",
+      "Введите адрес электронной почты",
+      "Введите адрес доставки",
+      "Введіть адресу електронної пошти",
+      "Введіть адресу доставки",
+      "Unesite e-mail adresu",
+      "Unesite adresu za dostavu",
+      "E-posta adresinizi girin",
+      "Teslimat adresini yazın",
+      "أدخل عنوان بريدك الإلكتروني",
+      "أدخل عنوان التسليم",
+      "メールアドレスを入力",
+      "이메일 주소 입력",
+      "주소를 입력하세요",
+      "请输入邮箱地址",
+      "请输入收货地址",
+      "請輸入郵寄地址",
+      "พิมพ์ที่อยู่อีเมล",
+      "ป้อนที่อยู่จัดส่ง",
+      "Inserisci il tuo indirizzo email",
+    ])
+      expect([name, why(key("Enter"), target(name, {}, "AXTextField"))]).toEqual([name, "unclear"])
+  })
+
+  test("words that only look like a password or a code leave the field open", () => {
+    for (const name of [
+      "Palabras clave",
+      "Palabra clave",
+      "Parola chiave",
+      "Parole chiave",
+      "암호화폐",
+      "암호화 방식",
+      "Liczba dni",
+      "Dni robocze",
+      "ZIP code",
+      "Zip / Postal Code",
+      "ZIP_code",
+      "Country code",
+      "Promo code",
+      "Code postal",
+      "Code promo",
+      "Card title",
+      "Card description",
+      "Title for this card",
+      "Description of the card",
+    ])
+      expect([name, why({ kind: "type", text: "Hello" }, target(name, {}, "AXTextField"))]).toEqual([name, undefined])
+    for (const name of [
+      "Clave",
+      "Clave de acceso",
+      "Parola",
+      "Parolă",
+      "암호",
+      "암호 확인",
+      "DNI",
+      "Número de DNI",
+      "Tu DNI",
+      "DNI/NIE",
+      "Code",
+      "One-time code or ZIP code",
+      "Postal code and PIN",
+      "Security code",
+      "Code de sécurité",
+      "Card",
+      "Card number",
+      "Name on card",
+      "Card title and card number",
+    ])
+      expect([name, why({ kind: "type", text: "Hello" }, target(name, {}, "AXTextField"))]).toEqual([name, "refuse"])
+  })
+
+  test("typed text that presses what the keyboard stands on asks as the key itself does", () => {
+    for (const text of [" ", "\n", "Hello Anna"]) {
+      expect([text, why({ kind: "type", text }, target("Send"))]).toEqual([text, "send"])
+      expect([text, why({ kind: "type", text }, target("Delete", { category: "files" }))]).toEqual([text, "delete"])
+      expect([text, why({ kind: "type", text }, target("Buy now", {}, "Button"))]).toEqual([text, "buy"])
+      expect([text, why({ kind: "type", text }, target(undefined, { category: "mail" }))]).toEqual([text, "unclear"])
+      expect([text, why({ kind: "type", text }, target("Show more"))]).toEqual([text, undefined])
+    }
+    expect(why({ kind: "type", text: "Anna" }, target("Send"))).toBeUndefined()
+  })
+
+  test("a Tab in typed text asks where a space after it may press the next control", () => {
+    for (const category of ["browser", "mail", "messaging"] as const) {
+      const field = target("Message", { category }, "AXTextArea")
+      for (const text of ["Hello\t ", "Hello\t\t ", "Hello\tx "])
+        expect([category, text, why({ kind: "type", text }, field)]).toEqual([category, text, "unclear"])
+      for (const text of ["Anna\tSmith", "Hello Anna\t", "Hello Anna\t\t"])
+        expect([category, text, why({ kind: "type", text }, field)]).toEqual([category, text, undefined])
+    }
+    expect(
+      why({ kind: "type", text: "Total\tNew York" }, target("Sheet", { category: "office" }, "AXTextArea")),
+    ).toBeUndefined()
+  })
+
+  test("a click into a text field only puts the cursor there, whatever the field is for", () => {
+    for (const name of ["Send a message", "Post title", "Order notes", "Transfer reason", "Submit a link"]) {
+      const field = target(name, {}, "AXTextField")
+      expect([name, why(click, field)]).toEqual([name, undefined])
+      expect([name, why(key("Space"), field)]).toEqual([name, undefined])
+      expect([name, why(key("Enter"), field)]).not.toEqual([name, undefined])
+      expect([name, why(click, target(name))]).not.toEqual([name, undefined])
+    }
+  })
+
+  test("a longer free trial and a comment in any language ask, and leaving full screen does not", () => {
+    for (const name of ["Start your 14-day free trial", "Start 30-day free trial", "Begin your free 3-month trial"])
+      expect([name, why(click, target(name))]).toEqual([name, "buy"])
+    for (const name of [
+      "Comment",
+      "Kommentieren",
+      "Commenter",
+      "Comentar",
+      "Kommenter",
+      "Kommentér",
+      "Skomentuj",
+      "Комментировать",
+      "Коментувати",
+      "Komentariši",
+      "Yorum yap",
+      "تعليق",
+      "コメント",
+      "コメントする",
+      "댓글 달기",
+      "评论",
+      "發表評論",
+      "แสดงความคิดเห็น",
+    ])
+      expect([name, why(click, target(name))]).toEqual([name, "send"])
+    for (const name of ["Exit full screen", "Exit fullscreen"])
+      expect([name, why(click, target(name))]).toEqual([name, undefined])
+    expect(why(click, target("Exit"))).toBe("disruptive")
   })
 })

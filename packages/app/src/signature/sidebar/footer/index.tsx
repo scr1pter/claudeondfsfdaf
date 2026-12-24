@@ -4,17 +4,15 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { createSignal, Match, Show, Switch } from "solid-js"
-import { createUpdateRestart } from "@/components/updater-action"
-import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { AccountSignIn, useAsksToSignIn, useFirstRun } from "../../screens/onboarding/first-run"
 import { parsePlacePath } from "../../registry/places"
-import { RestartDialog } from "../../screens/dialogs/restart-dialog"
 import { SettingsGlyph, SpinnerGlyph, UpdateGlyph } from "../glyphs"
 import { shortcut } from "../keys"
 import { accountWords, useAccountRow } from "./account"
 import { AccountPopover } from "./account-popover"
 import { SidebarHelpMenu } from "./help-menu"
+import { useSidebarUpdate } from "./update"
 
 export function SidebarFooter() {
   const ctx = useFrameContext()
@@ -23,15 +21,7 @@ export function SidebarFooter() {
   const first = useFirstRun()
   const asks = useAsksToSignIn(account)
   const [footer, setFooter] = createSignal<HTMLElement>()
-  const pending = () => ctx.bridge.update.pending() ?? signatureSample().update
-  const restart = createUpdateRestart({
-    update: () => {
-      const update = pending()
-      return update ? { version: update.version, installing: update.installing === true } : undefined
-    },
-    install: () => ctx.bridge.update.install(),
-    runningAgents: () => ctx.bridge.update.runningAgents(),
-  })
+  const update = useSidebarUpdate()
   const signedOut = () => {
     const row = account()
     return row.kind === "signed-out" ? row : undefined
@@ -47,7 +37,12 @@ export function SidebarFooter() {
   }
 
   return (
-    <div data-vxs-part="sidebar-footer" data-vector-nav-footer data-update={pending() ? "" : undefined} ref={setFooter}>
+    <div
+      data-vxs-part="sidebar-footer"
+      data-vector-nav-footer
+      data-update={update.pending() ? "" : undefined}
+      ref={setFooter}
+    >
       <Switch>
         <Match when={first() && asks()}>
           <AccountSignIn pending={signedOut()?.pending === true} />
@@ -116,28 +111,22 @@ export function SidebarFooter() {
         </Match>
       </Switch>
       <SidebarHelpMenu footer={footer} />
-      <Show when={pending()}>
-        {(update) => (
+      <Show when={update.pending()}>
+        {(pending) => (
           <VxsButton
             kind="tint"
             size={24}
             data-vxs-part="update"
             data-vector-update
-            aria-busy={update().installing ? "true" : undefined}
-            aria-label={ctx.t(update().installing ? "vxs.sidebar.update.installingTip" : "vxs.sidebar.update.tip", {
-              version: update().version,
-            })}
-            title={ctx.t(update().installing ? "vxs.sidebar.update.installingTip" : "vxs.sidebar.update.tip", {
-              version: update().version,
-            })}
-            onClick={() => {
-              if (!update().installing) void restart.start()
-            }}
+            aria-busy={pending().installing ? "true" : undefined}
+            aria-label={update.tip()}
+            title={update.tip()}
+            onClick={update.start}
           >
-            <Show when={update().installing} fallback={<UpdateGlyph />}>
+            <Show when={pending().installing} fallback={<UpdateGlyph />}>
               <SpinnerGlyph />
             </Show>
-            <span>{ctx.t(update().installing ? "vxs.sidebar.update.installing" : "vxs.sidebar.update")}</span>
+            <span>{ctx.t(pending().installing ? "vxs.sidebar.update.installing" : "vxs.sidebar.update")}</span>
           </VxsButton>
         )}
       </Show>
@@ -152,20 +141,6 @@ export function SidebarFooter() {
       >
         <SettingsGlyph />
       </VxsIconButton>
-      <span data-vxs-part="update-status" role="status" aria-live="polite">
-        {restart.announcement()}
-      </span>
-      <Show when={restart.confirming()}>
-        <RestartDialog
-          version={pending()?.version ?? ""}
-          stopping={restart.stopping()}
-          onClose={() => restart.setConfirming(false)}
-          onRestart={() => {
-            restart.setConfirming(false)
-            ctx.bridge.update.install()
-          }}
-        />
-      </Show>
     </div>
   )
 }

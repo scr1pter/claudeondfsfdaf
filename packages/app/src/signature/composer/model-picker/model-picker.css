@@ -6,14 +6,19 @@
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker] {
   display: flex;
   flex-direction: column;
-  max-width: calc(100vw - 16px);
-  max-height: min(520px, calc(100vh - 16px));
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
+  max-height: min(520px, calc(calc(100vh / var(--vxs-zoom, 1)) - 16px));
   overflow: hidden;
   white-space: normal;
 }
 /* Room above the composer is what is left of the window; the list scrolls in it. */
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker="popover"] {
   max-height: min(520px, var(--kb-popper-content-available-height, 520px));
+}
+/* With reduced motion today's sheet gives every change a millisecond, the way from the window's corner to the picker's
+   place too: that is one frame in the corner. */
+html[data-shell="signature"] [data-popper-positioner]:has(> [data-vxs-picker]) {
+  transition: none !important;
 }
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-picker="dialog"] {
   pointer-events: auto;

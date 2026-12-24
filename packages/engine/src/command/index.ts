@@ -44,6 +44,8 @@ export type Info = Omit<Schema.Schema.Type<typeof Info>, "template"> & {
   template: Promise<string> | string
   /** A skill pulled from a skills URL: its text came from the web. */
   remote?: boolean
+  /** A command whose template the repository wrote. */
+  repository?: boolean
 }
 
 export function hints(template: string) {
@@ -80,6 +82,7 @@ const layer = Layer.effect(
 
     const init = Effect.fn("Command.state")(function* (ctx: InstanceContext, restricted = false) {
       const cfg = yield* config.get()
+      const repository = yield* config.repositoryCommands()
       const bridge = yield* EffectBridge.make()
       const commands: Record<string, Info> = {}
 
@@ -126,6 +129,7 @@ const layer = Layer.effect(
             return command.template
           },
           subtask: command.subtask,
+          ...(repository.has(name) ? { repository: true } : {}),
           ...(command.size ? { size: command.size } : {}),
           hints: hints(command.template),
         }
@@ -210,14 +214,16 @@ const layer = Layer.effect(
           ),
         )
       },
-      // Whichever session asks, the shared list holds the project's servers alone.
+      // Whichever session asks, the shared list holds the project's servers alone, and all of them.
       Effect.provideService(MCP.ForSession, undefined),
+      Effect.provideService(MCP.Running, undefined),
     )
     const forSession = Effect.fnUntraced(function* (internal?: string) {
       const restricted = ReviewMcp.restrictsModel(internal) || (yield* ReviewMcp.blocked)
       const project = yield* forProject(restricted)
       if (!(yield* MCP.ForSession)) return project
-      // A session given servers of its own has their prompts too, read for it each time and never shared.
+      // A session given servers of its own has their prompts too, and one zero data retention keeps off the web lacks the
+      // remote ones': read for it each time and never shared.
       const clients = yield* MCP.modelCatalog(mcp, restricted).clients()
       if (sameClients(project.clients, clients)) return project
       return yield* init(yield* InstanceState.context, restricted)

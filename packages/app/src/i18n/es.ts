@@ -289,6 +289,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Solo se pueden adjuntar imágenes, PDFs o archivos de texto aquí.",
   "prompt.toast.modelAgentRequired.title": "Selecciona un agente y modelo",
   "prompt.toast.modelAgentRequired.description": "Elige un agente y modelo antes de enviar un prompt.",
+  "prompt.zdr.waiting":
+    "Aún no se ha enviado. Vector está comprobando qué permite la retención cero de datos y enviará tu mensaje cuando lo sepa. Si cambias el mensaje antes, envíalo de nuevo.",
+  "prompt.zdr.unknown.title": "Tu mensaje no se ha enviado",
+  "prompt.zdr.unknown.description":
+    "Vector no puede saber si la retención cero de datos está activada, así que tu mensaje se queda aquí. Envíalo de nuevo para volver a comprobarlo.",
+  "prompt.zdr.dropped.description":
+    "Vector todavía lo estaba comprobando antes de enviarlo. Sigue en el cuadro de mensaje donde lo escribiste, así que puedes enviarlo de nuevo.",
   "prompt.toast.worktreeCreateFailed.title": "Fallo al crear el árbol de trabajo",
   "prompt.toast.sessionCreateFailed.title": "Fallo al crear la sesión",
   "prompt.toast.shellSendFailed.title": "Fallo al enviar comando de shell",
@@ -879,6 +886,7 @@ export const dict = {
     "Ejecutar un comando de shell fuera del sandbox del shell. Permitir siempre deja que cada comando posterior que no pueda ir en el sandbox se ejecute fuera de él sin preguntar",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Abrir un terminal fuera del sandbox del shell. Pregunta cada vez",
+  "session.permission.read.link": "{{name}} es un enlace a {{target}}",
   "session.permission.unsandboxed.command": "Comando",
 
   "session.delete.failed.title": "Fallo al eliminar sesión",

@@ -8,8 +8,8 @@ import { bestOwnFreeModel } from "@vectordevai/core/free-model-choice"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { useParams, useSearchParams } from "@solidjs/router"
-import { batch, createEffect, createMemo, onCleanup, startTransition } from "solid-js"
+import { useParams } from "@solidjs/router"
+import { batch, createEffect, createMemo, startTransition } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useModels } from "@/context/models"
 import { useProviders } from "@/hooks/use-providers"
@@ -21,7 +21,6 @@ import {
   cycleModelVariant,
   getConfiguredAgentVariant,
   modelSelectionState,
-  normalizeModelVariant,
   resolveModelVariant,
   visibleModelVariants,
 } from "./model-variant"
@@ -70,10 +69,6 @@ const clone = (value: State | undefined) => {
     model: value.model ? { ...value.model } : undefined,
   } satisfies State
 }
-
-/** The new session on screen, by its draft: its agent, model and effort are only in its page until it is a session. */
-const shown = new Map<string, (dir: string, session: string) => void>()
-export const promoteDraftChoice = (draftID: string, dir: string, session: string) => shown.get(draftID)?.(dir, session)
 
 export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
@@ -136,8 +131,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
     // A free model, or one zero data retention keeps off the engine's list, stays the choice when the list can't resolve
     // it: the transport refuses the free model it no longer offers, and the composer holds Send and says why zero data
-    // retention keeps the other off, instead of moving the conversation to another model.
-    const keptSelection = (model: ModelKey) => isFreeModelRef(model) || withheld(zdr.status(), model)
+    // retention keeps the other off, instead of moving the conversation to another model. Until GET /zdr has answered any
+    // choice the list can't resolve may be such a model, so it stays and no other model stands in for it.
+    const keptSelection = (model: ModelKey) => isFreeModelRef(model) || !zdr.settled() || withheld(zdr.status(), model)
 
     // Saved choices follow a provider rename, so they keep working with their carried-over credential.
     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
@@ -441,16 +437,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         configured,
         selected,
         current() {
-          const resolved = resolveModelVariant({
+          const model = current()
+          return resolveModelVariant({
             variants: this.list(),
             selected: this.selected(),
             configured: this.configured(),
+            saved: model && models.variant.get({ providerID: model.provider.id, modelID: model.id }),
           })
-          if (resolved) return resolved
-          const model = current()
-          if (!model) return
-          const saved = models.variant.get({ providerID: model.provider.id, modelID: model.id })
-          return normalizeModelVariant(saved, this.list())
         },
         list() {
           const item = current()
@@ -492,9 +485,17 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       slug: createMemo(() => base64Encode(sdk().directory)),
       model,
       agent,
+      /** Whether the engine has said what zero data retention allows: anything that asks a model waits for it (ask.ts). */
+      zdr: { answer: zdr.answer, confirm: zdr.confirm },
       session: {
         reset() {
           setStore({ draft: undefined, promoting: undefined })
+        },
+        /** The draft's choices as they are now, for a session that is made after its page was left. */
+        keep() {
+          const next = clone(snapshot())
+          const scope = serverSDK().scope
+          return (dir: string, session: string) => void (next && handoff.set(handoffKey(scope, dir, session), next))
         },
         /** Carries the draft's choices into its new session; `model` is the one its first prompt was routed to. */
         promote(dir: string, session: string, model?: ModelKey) {
@@ -527,20 +528,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           setSaved("session", session, {
             agent: msg.agent,
             model,
-            variant: model?.variant ?? null,
+            // A message sent on Codium Auto does not say which effort was chosen; any other one without had Default.
+            variant: model?.variant ?? (msg.selected ? undefined : null),
           })
         },
       },
     }
-
-    const [search] = useSearchParams<{ draftId?: string }>()
-    createEffect(() => {
-      const draftID = search.draftId
-      const promote = result.session.promote
-      if (!draftID || id()) return
-      shown.set(draftID, promote)
-      onCleanup(() => shown.get(draftID) === promote && shown.delete(draftID))
-    })
     return result
   },
 })

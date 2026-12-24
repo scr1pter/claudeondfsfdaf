@@ -287,6 +287,14 @@ export const ForSession = Context.Reference<string | undefined>("@vector/MCPForS
   defaultValue: () => undefined,
 })
 
+/**
+ * The session the running work belongs to itself, the root or one of its subagents. While zero data retention keeps the
+ * web from it (ZdrState.webOff), the remote servers it would otherwise reach are not there for it.
+ */
+export const Running = Context.Reference<string | undefined>("@vector/MCPRunning", {
+  defaultValue: () => undefined,
+})
+
 export interface ServerInstructions {
   name: string
   instructions: string
@@ -449,7 +457,7 @@ const layer = Layer.effect(
       }
       // Vector Local decides a remote MCP server by its host before connecting: one on this computer or on the list,
       // or a source the user allowed. Its requests, sign-in included, then go through the labelled fetch below.
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow")
         return {
           client: undefined as MCPClient | undefined,
@@ -624,10 +632,10 @@ const layer = Layer.effect(
 
       const connectTimeout = mcp.timeout ?? DEFAULT_TIMEOUT
       return yield* connectTransport(transport, connectTimeout).pipe(
-        Effect.map((client): { client: MCPClient | undefined; status: Status } => ({
-          client,
-          status: { status: "connected" },
-        })),
+        Effect.map((client): { client: MCPClient | undefined; status: Status } => {
+          local.add(client)
+          return { client, status: { status: "connected" } }
+        }),
         Effect.catch((error): Effect.Effect<{ client: MCPClient | undefined; status: Status }> => {
           const msg = error instanceof Error ? error.message : String(error)
           return Effect.succeed({ client: undefined, status: { status: "failed", error: msg } })
@@ -881,12 +889,19 @@ const layer = Layer.effect(
       }),
     )
 
+    // The clients of servers that run on this computer. Any other is remote, so one made another way is held too.
+    const local = new WeakSet<MCPClient>()
+
     // Each connected client the running work may use, with the set it belongs to: the project's servers and those of
-    // the work's own session (ForSession).
+    // the work's own session (ForSession), without the remote ones where zero data retention keeps the web off.
     const reachable = Effect.fnUntraced(function* () {
       const s = yield* InstanceState.get(state)
       const own = s.sessions.get((yield* ForSession) ?? "")
-      const connected = (set: Servers) => Object.entries(set.clients).map(([name, client]) => ({ name, client, set }))
+      const webOff = ZdrState.webOff(yield* Running)
+      const connected = (set: Servers) =>
+        Object.entries(set.clients).flatMap(([name, client]) =>
+          webOff && !local.has(client) ? [] : [{ name, client, set }],
+        )
       if (!own) return connected(s)
       return [...connected(s).filter((entry) => !Object.hasOwn(own.config, entry.name)), ...connected(own)]
     })
@@ -1230,6 +1245,7 @@ const layer = Layer.effect(
       const config = cfg.mcp ?? {}
       const defaultTimeout = cfg.experimental?.mcp_timeout
       const bridge = yield* EffectBridge.make()
+      const running = yield* Running
 
       for (const { name: clientName, client, set: s } of yield* reachable()) {
         if (s.status[clientName]?.status !== "connected") continue
@@ -1244,6 +1260,13 @@ const layer = Layer.effect(
           const key = McpCatalog.toolName(clientName, mcpTool.name)
           result[key] = McpCatalog.fromServer(
             McpCatalog.convertTool(mcpTool, client, timeout, {
+              // The step may have been given its tools before the owner turned the web off.
+              refusal: () => {
+                if (!ZdrState.webOff(running) || local.has(client)) return undefined
+                const server = s.config[clientName]
+                if (server?.type === "remote") ZdrLog.refusedMcp(server.url)
+                return ZdrCopy.remoteMcp(clientName, ZdrState.current().enabled ? "on" : "started")
+              },
               onSettled: (error, signal) => bridge.promise(settle(s, clientName, client, error, signal)),
             }),
             clientName,
@@ -1280,9 +1303,9 @@ const layer = Layer.effect(
             reads: set === s && s.mine.has(name) && item.annotations?.readOnlyHint === true,
           })),
         )
-      // Tools of two servers can come to one key. tools() offers the last of them, so only that one counts here.
-      const offered = new Map(listed.map((item) => [item.key, item.reads]))
-      return new Set(listed.flatMap((item) => (offered.get(item.key) ? [item.key] : [])))
+      // Two servers' tools can share a name (`my` + `db_read`, `my_db` + `read`), and the call reaches only one of them.
+      const others = new Set(listed.flatMap((item) => (item.reads ? [] : [item.key])))
+      return new Set(listed.flatMap((item) => (others.has(item.key) ? [] : [item.key])))
     })
 
     function collectFromConnected<T extends { name: string }>(
@@ -1416,7 +1439,7 @@ const layer = Layer.effect(
         ZdrLog.refusedMcp(url)
         throw new Error(ZdrCopy.remoteMcp(mcpName))
       }
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow") throw new Error(`MCP server ${mcpName}: off in Vector Local. ${decided.reason}`)
 
       // OAuth config is optional - if not provided, we'll use auto-discovery

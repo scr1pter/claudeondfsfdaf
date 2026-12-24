@@ -1,3 +1,4 @@
+import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Config } from "@/config/config"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Flag } from "@vectordevai/core/flag/flag"
@@ -14,6 +15,7 @@ import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { ServerAuth } from "@/server/auth"
 import { BrowserSites } from "@/server/browser-sites"
 import { GlobalLifecycle } from "@/server/global-lifecycle"
+import { ZdrState } from "@/zdr/state"
 import { InstanceHttpApi } from "../api"
 import { ConfigLockedError, PromptTrustApproval } from "../groups/config"
 import { markInstanceForDisposal } from "../lifecycle"
@@ -29,6 +31,21 @@ export function configLocked(keys: readonly string[]) {
   })
 }
 
+/**
+ * What an invited guest reads of the owner's config. Vector everywhere's block holds the owner's project folders and
+ * limits, and the zero data retention agreements name their cloud accounts, as every /zdr route, which is the owner's,
+ * would. The sites the owner decided on in Vector's browser stay out too. A guest still learns whether zero data
+ * retention is on, so its app can tell what may leave this conversation.
+ */
+export function guestConfig<T extends ConfigV1.Info>(config: T) {
+  const zdr = ZdrState.current()
+  return {
+    ...BrowserSites.hideFromGuest(omit(config, ["everywhere"])),
+    ...(config.review ? { review: omit(config.review, ["zdrAttested"]) } : {}),
+    zdr: { enabled: zdr.enabled, web: zdr.web },
+  }
+}
+
 export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (handlers) =>
   Effect.gen(function* () {
     const providerSvc = yield* Provider.Service
@@ -39,8 +56,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     // treats a MARKER sent back as "unchanged".
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
       const config = { ...Redaction.redactConfig(yield* configSvc.get()), locked: Config.lockedKeys() }
-      // Vector everywhere's block holds the owner's project folders and limits, as on GET /global/config.
-      if (!(yield* RequestOwner.owner)) return BrowserSites.hideFromGuest(omit(config, ["everywhere"]))
+      if (!(yield* RequestOwner.owner)) return guestConfig(config)
       return config
     })
 
@@ -69,6 +85,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         ignored: status.ignored,
         settings: status.settings,
         revoked: status.revoked,
+        changed: status.changed,
         // The same rules that refuse an approval below: a guest's, and anyone's in a Vector everywhere job's checkout
         // (Config.approve), so they cannot drift apart.
         approvable:
@@ -82,7 +99,10 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     // says it will.
     const trustStatus = Effect.fn("ConfigHttpApi.trustStatus")(function* () {
       const status = yield* trust()
-      if (status.revoked) yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
+      if (status.revoked) {
+        yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
+        yield* GlobalLifecycle.reloadRevokedLocations()
+      }
       return status
     })
 
@@ -132,7 +152,8 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     // Withdraws the approval, with the copies its isolated task checkouts made of it, then reloads every loaded folder
     // that runs settings it loaded trusted and no longer has an approval for, once no work runs there, as an approval
-    // reloads them. Until a folder reloads, the work running in it keeps those settings and its status says revoked.
+    // reloads them, and so does every folder the V2 runner has open. Until a folder reloads, the work running in it keeps
+    // those settings and its status says revoked.
     const revokeTrust = Effect.fn("ConfigHttpApi.revokeTrust")(function* () {
       yield* owner()
       yield* configSvc.revoke()
@@ -151,6 +172,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
+      yield* GlobalLifecycle.reloadRevokedLocations()
       return status
     })
 

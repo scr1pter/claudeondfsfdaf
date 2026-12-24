@@ -288,6 +288,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Kun billeder, PDF'er eller tekstfiler kan vedhæftes her.",
   "prompt.toast.modelAgentRequired.title": "Vælg en agent og model",
   "prompt.toast.modelAgentRequired.description": "Vælg en agent og model før du sender en forespørgsel.",
+  "prompt.zdr.waiting":
+    "Ikke sendt endnu. Vector undersøger, hvad nul dataopbevaring tillader, og sender din besked, når det er afklaret. Hvis du ændrer beskeden inden da, skal du sende den igen.",
+  "prompt.zdr.unknown.title": "Din besked blev ikke sendt",
+  "prompt.zdr.unknown.description":
+    "Vector kan ikke se, om nul dataopbevaring er slået til, så din besked bliver her. Send den igen for at prøve på ny.",
+  "prompt.zdr.dropped.description":
+    "Vector var stadig ved at kontrollere den før afsendelse. Den ligger i beskedfeltet, hvor du skrev den, så du kan sende den igen.",
   "prompt.toast.worktreeCreateFailed.title": "Kunne ikke oprette worktree",
   "prompt.toast.sessionCreateFailed.title": "Kunne ikke oprette session",
   "prompt.toast.shellSendFailed.title": "Kunne ikke sende shell-kommando",
@@ -865,6 +872,7 @@ export const dict = {
     "Kør en shell-kommando uden for shell-sandkassen. Tillad altid lader hver senere kommando, der ikke kan køre i sandkassen, køre uden for den uden at spørge",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Åbn en terminal uden for shell-sandkassen. Der spørges hver gang",
+  "session.permission.read.link": "{{name}} er et link til {{target}}",
   "session.permission.unsandboxed.command": "Kommando",
 
   "session.delete.failed.title": "Kunne ikke slette session",

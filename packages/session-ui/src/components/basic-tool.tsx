@@ -6,7 +6,7 @@ import { Collapsible } from "@vectordevai/ui/collapsible"
 import type { IconProps } from "@vectordevai/ui/icon"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
-import { Orbit, StoppedGlyph, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
+import { AnsweredGlyph, Orbit, StoppedGlyph, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
 
 export type TriggerTitle = {
   title: string
@@ -45,8 +45,14 @@ export interface BasicToolProps {
   clickable?: boolean
   /** Signature only: the right-aligned result, such as "passed · 41s". */
   result?: string
+  /** Signature only: there is nothing to open yet, so the row is no button. It becomes one when there is. */
+  still?: boolean
+  /** Signature only: the row opens while the call still runs. */
+  live?: boolean
   /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
   stopped?: boolean
+  /** Signature only: the questions were answered, so the green check takes the glyph's place. */
+  answered?: boolean
 }
 
 const SPRING = { type: "spring" as const, visualDuration: 0.35, bounce: 0 }
@@ -97,6 +103,8 @@ export function BasicTool(props: BasicToolProps) {
   const open = () => props.open ?? state.open
   const ready = () => state.ready
   const pending = () => props.status === "pending" || props.status === "running"
+  // A running call has nothing to open yet, but for one that shows what it wrote so far.
+  const closed = () => pending() && !(vxs() && props.live)
   const hasChildren = () => (props.defer ? "children" in props : props.children)
   const dynamicTrigger = typeof props.trigger === "function" ? props.trigger(open) : undefined
 
@@ -183,7 +191,7 @@ export function BasicTool(props: BasicToolProps) {
   })
 
   const handleOpenChange = (value: boolean) => {
-    if (pending()) return
+    if (closed()) return
     if (props.locked && !value) return
     setOpen(value)
   }
@@ -205,6 +213,9 @@ export function BasicTool(props: BasicToolProps) {
               </Match>
               <Match when={props.stopped}>
                 <StoppedGlyph />
+              </Match>
+              <Match when={props.answered}>
+                <AnsweredGlyph />
               </Match>
             </Switch>
           </span>
@@ -272,7 +283,7 @@ export function BasicTool(props: BasicToolProps) {
       <Show when={vxs() && props.result}>
         <span data-slot="vxs-tool-result">{props.result}</span>
       </Show>
-      <Show when={hasChildren() && !props.hideDetails && !props.locked && !pending()}>
+      <Show when={hasChildren() && !props.hideDetails && !props.locked && !closed() && !(vxs() && props.still)}>
         <Collapsible.Arrow />
       </Show>
     </div>
@@ -283,12 +294,21 @@ export function BasicTool(props: BasicToolProps) {
       <Show
         when={props.triggerAsLink || props.triggerHref}
         fallback={
-          <Collapsible.Trigger
-            data-hide-details={props.hideDetails ? "true" : undefined}
-            onClick={props.onTriggerClick}
+          <Show
+            when={vxs() && props.still}
+            fallback={
+              <Collapsible.Trigger
+                data-hide-details={props.hideDetails ? "true" : undefined}
+                onClick={props.onTriggerClick}
+              >
+                {trigger()}
+              </Collapsible.Trigger>
+            }
           >
-            {trigger()}
-          </Collapsible.Trigger>
+            <div data-slot="collapsible-trigger" data-vxs-still>
+              {trigger()}
+            </div>
+          </Show>
         }
       >
         <Collapsible.Trigger

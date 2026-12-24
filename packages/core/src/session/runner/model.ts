@@ -47,7 +47,7 @@ export class ModelNotSelectedError extends Schema.TaggedErrorClass<ModelNotSelec
   },
 ) {
   override get message() {
-    return `No model is available for session ${this.sessionID}`
+    return "No model is available. Connect a provider or choose a model, then send the prompt again."
   }
 }
 

@@ -1,12 +1,24 @@
 // Pinned sessions (the sidebar's Pinned group). Persist.global("shell.pinned"), keyed by server and session id so a
 // pin survives across servers. Created once by <SignatureStores/>; pure helpers exported for tests.
 
+import { base64Encode } from "@vectordevai/core/util/encode"
+
 export type PinnedState = { keys: string[] }
 
 export const PINNED_KEY = "shell.pinned"
 export const PINNED_STORAGE_KEY = `vector.global.dat:${PINNED_KEY}`
 
 export const pinKey = (server: string, session: string) => `${server}::${session}`
+
+/**
+ * The names a server's pins are kept under: its key, the segment a server route carries for it and, for the server of
+ * the folder routes, "local". Each route pins under its own, so what is pinned is asked under all of them.
+ */
+export const pinNames = (server: string, folderRoutes: boolean) => [
+  server,
+  base64Encode(server),
+  ...(folderRoutes ? ["local"] : []),
+]
 
 export function parsePinKey(key: string): { server: string; session: string } | undefined {
   const at = key.lastIndexOf("::")

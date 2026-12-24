@@ -9,12 +9,12 @@ import states from "../tools/signature-states/Settings-More"
 import { stateFor } from "../tools/signature-states/types"
 import { seedSignature, SETTINGS_KEY } from "./flag"
 
-async function open(page: Page, tweaks: Record<string, string>, width = 383) {
+async function open(page: Page, tweaks: Record<string, string>) {
   const state = stateFor(states, tweaks)
   const setup = state.scenario === "settings-u41" ? u41(state.scenarioOptions) : plain(state.scenarioOptions)
   await page.setViewportSize(state.viewport)
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  const sidebar = JSON.stringify({ mode: "expanded", width })
+  const sidebar = JSON.stringify({ mode: "expanded", width: 383 })
   await seedSignature(page, {
     settings: state.settings,
     storage: { ...setup.storage, ...state.storage, "vector.global.dat:shell.sidebar": sidebar },
@@ -31,7 +31,6 @@ const key = (page: Page, id: string) => content(page).locator(`[data-keybind-id=
 const stored = (page: Page) =>
   page.evaluate((name) => JSON.parse(localStorage.getItem(name) ?? "{}") as Record<string, any>, SETTINGS_KEY)
 const toggle = (page: Page, name: string) => content(page).getByRole("switch", { name })
-const sidebarWidth = (page: Page) => page.locator("[data-vxs-sidebar]").evaluate((node) => node.clientWidth)
 
 test("a recorded shortcut runs its command, a cleared one does not, and Reset gives the old one back", async ({
   page,
@@ -96,6 +95,12 @@ test("a new shortcut for the sidebar toggle replaces the old one", async ({ page
   await key(page, "sidebar.toggle").click()
   await page.keyboard.press("Control+Shift+Y")
   await expect(key(page, "sidebar.toggle")).toHaveText("⌃⇧Y")
+  // Settings stands without the sidebar, and its toggle does nothing there: the sidebar comes back as it was.
+  await expect(sidebar).toBeHidden()
+  await page.keyboard.press("Control+Shift+Y")
+  await page.keyboard.press("Escape")
+  await expect(content(page)).toHaveCount(0)
+  await expect(sidebar).toBeVisible()
   await page.keyboard.press("Meta+b")
   await page.waitForTimeout(500)
   await expect(sidebar).toHaveAttribute("data-mode", "expanded")
@@ -187,12 +192,26 @@ test("notification switches and quiet hours write today's settings", async ({ pa
 test("the scaling slider and the switches change the app at once", async ({ page }) => {
   await open(page, { page: "a11y" })
   const slider = content(page).getByRole("slider", { name: "UI scaling" })
+  const row = toggle(page, "Reduced motion").locator("xpath=..")
+  // The window's own pixels, not the property the slider sets.
+  const height = async () => (await row.boundingBox())!.height
+  const before = await height()
   await slider.focus()
   await page.keyboard.press("ArrowRight")
   await expect(slider).toHaveAttribute("aria-valuetext", "105%")
-  await expect
-    .poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--vector-ui-scale")))
-    .toBe("1.05")
+  await expect.poll(height).toBeCloseTo(before * 1.05, 0)
+  // Dragged, the page keeps still under the pointer until it is let go.
+  const place = (await slider.boundingBox())!
+  await page.mouse.move(place.x + place.width * 0.4, place.y + place.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(place.x + place.width * 0.8, place.y + place.height / 2, { steps: 5 })
+  await expect(slider).toHaveAttribute("aria-valuetext", "125%")
+  expect(await height()).toBeCloseTo(before * 1.05, 0)
+  await page.mouse.up()
+  await expect.poll(height).toBeCloseTo(before * 1.25, 0)
+  await expect(slider).toHaveAttribute("aria-valuetext", "125%")
+  await slider.press("Home")
+  await expect.poll(height).toBeCloseTo(before * 0.85, 0)
   await toggle(page, "Reduced motion").press(" ")
   await expect.poll(async () => (await stored(page)).appearance?.reduceAnimations).toBe(true)
 })
@@ -242,13 +261,14 @@ test("Updates offers a restart once a version is ready, and says what Vector Loc
   await expect(content(page)).toContainText("Vector Local asks before each one.")
 })
 
-for (const width of [228, 460]) {
-  test(`the five pages fit beside a ${width} px sidebar`, async ({ page }) => {
+for (const width of [760, 420]) {
+  test(`the five pages fit in a window ${width} px wide`, async ({ page }) => {
     for (const name of ["keys", "notify", "a11y", "roadmap", "updates"]) {
       const tab = await page.context().newPage()
-      await open(tab, { page: name }, width)
+      await open(tab, { page: name })
+      await tab.setViewportSize({ width, height: 900 })
       const overflow = await content(tab).evaluate((node) => node.scrollWidth - node.clientWidth)
-      expect(overflow, `${name} at ${width}: sidebar ${await sidebarWidth(tab)}`).toBeLessThanOrEqual(0)
+      expect(overflow, `${name} at ${width}`).toBeLessThanOrEqual(0)
       await tab.screenshot({ path: test.info().outputPath(`${name}-${width}.png`) })
       await tab.close()
     }

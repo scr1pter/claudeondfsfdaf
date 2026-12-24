@@ -1,12 +1,23 @@
 import type { Computer } from "@vectordevai/schema/computer"
 import { ComputerWords } from "./sensitive-words"
 
+// A code that every form asks for and that opens nothing: "ZIP code", "Country code", the French "Code postal".
+const OPEN_CODE =
+  /\b(?:(?:zip|post|postal|country|area|dialing|dialling|promo|promotion|promotional|discount|coupon) codes?|code (?:postal|pays|promo|promotionnel))\b/gi
+
+// A card on a board or a page, not one that pays: "Card title", "Description of this card".
+const OPEN_CARD = /\bcard (?:title|description)\b|\b(?:title|description) (?:for|of) (?:the|this|your|a) card\b/gi
+
 /** The desktop and helper must inspect the actual field again immediately before input. */
 export function field(element: Computer.InspectResult["element"]) {
   if (!element) return false
   if (element.secure || /secure.?text|password/i.test(element.role)) return true
   if (!element.editable && !/text|edit|input|combo/i.test(element.role)) return false
-  const label = (element.label ?? "").normalize("NFKC").replace(/[_-]+/g, " ")
+  const label = (element.label ?? "")
+    .normalize("NFKC")
+    .replace(/[_-]+/g, " ")
+    .replace(OPEN_CODE, " ")
+    .replace(OPEN_CARD, " ")
   return (
     /\b(?:password|passphrase|passcode|otp|pin|cvv|cvc|card|code|social security|ssn|national id|id number|identification number|passport|api key|access token|secret key)\b/i.test(
       label,

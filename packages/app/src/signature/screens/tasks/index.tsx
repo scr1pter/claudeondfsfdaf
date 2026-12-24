@@ -8,6 +8,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
@@ -27,10 +28,10 @@ import { ConnectTaskRows } from "@/features/connect/task-rows-section"
 import { signatureSample } from "@/signature/data/sample"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { TaskCardView } from "./cards"
-import { CloudCards, CloudPlatform } from "./cloud-cards"
+import { CloudCards, CloudPlatform, type CloudStop } from "./cloud-cards"
 import { CloseGlyph, DockGlyph, PopOutGlyph, StopAllGlyph, TrashGlyph } from "./glyphs"
-import { HandsCard } from "./hands-card"
-import { handsCard, withSample, type Phase } from "./model"
+import { HandsCard, HandsStopped } from "./hands-card"
+import { handsCard, handsOutcome, withSample, type HandsPress, type Phase } from "./model"
 import { Commands, Interrupted, interruptedKey } from "./sections"
 
 /**
@@ -62,10 +63,14 @@ function CloudReader(props: { sessionID: () => string | undefined; onReady: (com
 const FLOAT_TOP = 8
 const FLOAT_GAP = 12
 
+/** The pane had the focus when the page went over to another session, which draws the pane anew. */
+let carried = false
+
 function Pane(props: { tasks: BackgroundTasks }) {
   const tasks = props.tasks
   const pane = backgroundTasksPane
   const sdk = useSDK()
+  const permission = usePermission()
   const sync = useSync()
   const settings = useSettings()
   const dialog = useDialog()
@@ -85,12 +90,24 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const sessionID = tasks.rootID()
     if (!sessionID || !tasks.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
+    const settle = () => permission.settle(sessionID, directory)
     void import("@/features/race/dialog").then((module) =>
-      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} />),
+      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} />),
     )
   }
 
   const hands = createMemo(() => handsCard(computer?.state(), tasks.rootID()))
+  // The person's Stop or Deny on the Hands card, until it is known how that run ended, and then for as long as no other
+  // run starts.
+  const [press, setPress] = createSignal<HandsPress>()
+  const outcome = createMemo(() => {
+    const state = computer?.state()
+    const pressed = press()
+    return state && pressed ? handsOutcome(state, pressed) : undefined
+  })
+  createEffect(() => outcome() === "none" && setPress(undefined))
+  const [cloudStops, setCloudStops] = createSignal<CloudStop[]>([])
   const holder = createMemo(() => {
     const card = hands()?.card
     return card?.kind === "holder" ? card.holder : undefined
@@ -107,9 +124,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
       },
     ),
   )
-  const run = createMemo(() => {
-    const id = holder()?.sessionID
-    if (!id) return
+  const runOf = (id: string) => {
     const data = sync().data
     return holderRun({
       messages: data.message[id] ?? [],
@@ -117,6 +132,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
       keep: (part) => renderable(part, settings.general.showReasoningSummaries()),
       working: data.session_working(id),
     })
+  }
+  const run = createMemo(() => {
+    const id = holder()?.sessionID
+    return id ? runOf(id) : undefined
   })
   const openSession = (sessionID: string, directory?: string) =>
     navigate(
@@ -137,7 +156,8 @@ function Pane(props: { tasks: BackgroundTasks }) {
     dialog.show(() => (
       <ComputerWatch
         rootID={id}
-        run={run}
+        // By the conversation, not by who holds the computer: after Stop nobody does, and the steps stay readable.
+        run={() => runOf(id)}
         busy={() => sync().data.session_working(id)}
         onOpen={(target) => {
           dialog.close()
@@ -157,7 +177,8 @@ function Pane(props: { tasks: BackgroundTasks }) {
   const total = () => tasks.live().length + finished().length
   const computers = () => {
     const computer = cloud()
-    return !!hands() || (!!computer && !settled(computer.failure()) && computer.live().length > 0)
+    if (hands() || outcome() === "over") return true
+    return !!computer && !settled(computer.failure()) && (computer.live().length > 0 || cloudStops().length > 0)
   }
   const listed = () => total() > 0 || tasks.shells().length > 0 || tasks.interrupted().length > 0
 
@@ -212,6 +233,20 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const rows = [...(aside?.querySelectorAll<HTMLElement>('[tabindex="-1"]') ?? [])]
     held = { element, around: rows.filter((row) => row !== element && row.contains(element)).toReversed() }
   }
+  // A subagent's session has no message box that could take the focus of the row that opened it, so the pane keeps it.
+  const carry = carried
+  carried = false
+  const [due, setDue] = createSignal(carry)
+  createEffect(() => {
+    if (!due() || !params.id || params.id === tasks.rootID()) return
+    setDue(false)
+    requestAnimationFrame(() => {
+      const current = document.activeElement
+      if (!current || current === document.body)
+        document.getElementById("vector-bg-tasks-title")?.focus({ preventScroll: true })
+    })
+  })
+  onCleanup(() => (carried = !!held && pane.opened()))
   // Left by the person: nothing to bring back. A control that goes away also says it lost the focus, just before it goes.
   const onFocusOut = () => {
     const left = held
@@ -434,7 +469,14 @@ function Pane(props: { tasks: BackgroundTasks }) {
           <div class="vxs-tasks-list">
             <Show when={computers()}>
               <div class="vxs-tasks-computers" role="group" aria-label={t("vxs.tasks.computers")}>
-                <Show when={hands()}>
+                <Show
+                  when={hands()}
+                  fallback={
+                    <Show when={outcome() === "over" && press()}>
+                      {(pressed) => <HandsStopped press={pressed()} onOpen={openHolder} />}
+                    </Show>
+                  }
+                >
                   {(shown) => (
                     <HandsCard
                       view={shown()}
@@ -443,10 +485,20 @@ function Pane(props: { tasks: BackgroundTasks }) {
                       onWatch={watch}
                       onOpen={openHolder}
                       onReview={reviewAsk}
+                      onPress={setPress}
                     />
                   )}
                 </Show>
-                <Show when={cloud()}>{(computer) => <CloudCards computer={computer()} onOpen={openSession} />}</Show>
+                <Show when={cloud()}>
+                  {(computer) => (
+                    <CloudCards
+                      computer={computer()}
+                      stops={cloudStops()}
+                      onStops={setCloudStops}
+                      onOpen={openSession}
+                    />
+                  )}
+                </Show>
               </div>
             </Show>
             <Show when={tasks.live().length > 0}>

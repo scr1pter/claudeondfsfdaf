@@ -63,10 +63,14 @@ const preventable = <T extends object>(details: T) => {
 const ids = { contents: 0, request: 0 }
 // While set, a new tab's debugger cannot attach, as when developer tools hold it.
 const debuggers = { refuse: false }
+const zooms = new Map<string, number>()
 
 // The debugger a tab's file chooser interception drives: it records what it was sent and can deliver an event.
 class FakeDebugger extends Emitter {
   attached = false
+  constructor(private readonly hasPage: () => boolean) {
+    super()
+  }
   readonly sent: { method: string; params?: unknown }[] = []
   attach() {
     if (debuggers.refuse) throw new Error("Another debugger is already attached")
@@ -79,6 +83,8 @@ class FakeDebugger extends Emitter {
     return this.attached
   }
   async sendCommand(method: string, params?: unknown) {
+    // As measured in Electron: asked before a tab's first page, this is never answered and does nothing.
+    if (method.startsWith("Emulation.setDevice") && !this.hasPage()) return new Promise<never>(() => undefined)
     this.sent.push({ method, ...(params === undefined ? {} : { params }) })
     return {}
   }
@@ -86,7 +92,7 @@ class FakeDebugger extends Emitter {
 
 class FakeContents extends Emitter {
   readonly id = ++ids.contents
-  readonly debugger = new FakeDebugger()
+  readonly debugger = new FakeDebugger(() => this.url !== "")
   url = ""
   title = ""
   loading = false
@@ -200,8 +206,21 @@ class FakeContents extends Emitter {
   sendInputEvent(event: { type: string; keyCode?: string; modifiers?: string[] }) {
     this.inputs.push(event)
   }
+  /** As Electron keeps it: by the page's host, for every page on it. */
+  get zoom() {
+    return zooms.get(this.host()) ?? 1
+  }
+  set zoom(zoom: number) {
+    zooms.set(this.host(), zoom)
+  }
+  host() {
+    return URL.canParse(this.url) ? new URL(this.url).hostname : ""
+  }
   getZoomFactor() {
-    return 1
+    return this.zoom
+  }
+  setZoomFactor(zoom: number) {
+    this.zoom = zoom
   }
   async capturePage() {
     return { toDataURL: () => "data:image/png;base64,iVBORw0KGgo=" }
@@ -228,6 +247,7 @@ class FakeView {
     return this.page.destroyed ? (undefined as unknown as FakeContents) : this.page
   }
   bounds?: unknown
+  radius = 0
   visible = true
   constructor(readonly options: { webPreferences: Record<string, unknown> }) {
     this.page = new FakeContents()
@@ -236,6 +256,9 @@ class FakeView {
   setBackgroundColor() {}
   setBounds(bounds: unknown) {
     this.bounds = bounds
+  }
+  setBorderRadius(radius: number) {
+    this.radius = radius
   }
   setVisible(visible: boolean) {
     this.visible = visible
@@ -255,7 +278,9 @@ class FakeWindow extends Emitter {
   readonly sent: { channel: string; payload: { contextId: string; url: string } }[] = []
   readonly webContents = {
     send: (channel: string, payload: { contextId: string; url: string }) => void this.sent.push({ channel, payload }),
+    getZoomFactor: () => this.zoom,
   }
+  zoom = 1
   destroyed = false
   constructor(readonly options?: Record<string, unknown>) {
     super()
@@ -301,8 +326,8 @@ const run = (input: BrowserAgentInput, event?: unknown) =>
   agent.runBrowserAgent(event as Parameters<typeof agent.runBrowserAgent>[0], input)
 // A Preview panel in a window of its own, at zoom 1.
 const panel = () => {
-  const sender = { getZoomFactor: () => 1 }
   const window = new FakeWindow()
+  const sender = window.webContents
   senders.set(sender, window)
   return { event: { sender }, window }
 }
@@ -379,7 +404,9 @@ describe("hosting the agent browser", () => {
     // Reading needs no picture of the page, so nothing is said to it.
     await run({ contextId: "ses_drawn", command: "wait", milliseconds: 0 })
     expect(contents.emulated()).toBe(false)
-    expect(await run({ contextId: "ses_drawn", command: "press", key: "Tab", settle: false })).toMatchObject({ ok: true })
+    expect(await run({ contextId: "ses_drawn", command: "press", key: "Tab", settle: false })).toMatchObject({
+      ok: true,
+    })
     expect(contents.emulated()).toBe(true)
     expect(contents.inputs.map((input) => input.type)).toContain("keyDown")
     expect((await run({ contextId: "ses_drawn", command: "takeScreenshot" })).screenshotDataUrl).toContain("base64,i")
@@ -1620,6 +1647,36 @@ describe("tabs", () => {
 })
 
 describe("the request log", () => {
+  test("a page cannot make its own log slow, or leave half a secret or a coloured one in it", async () => {
+    await run({ contextId: "ses_long", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const say = (message: string) =>
+      page.emit("console-message", { level: "info", message, sourceId: "", lineNumber: 1 })
+    const started = performance.now()
+    say("-eyJaaaaaaaaaaa".repeat(20_000))
+    const id = ++ids.request
+    const url = `http://localhost:3000/?a=${"-eyJaaaaaaaaaaa".repeat(20_000)}`
+    session().web.get("sendHeaders")!({ id, url, method: "GET", webContentsId: page.id, resourceType: "xhr" })
+    session().web.get("completed")!({
+      id,
+      url,
+      method: "GET",
+      webContentsId: page.id,
+      resourceType: "xhr",
+      statusCode: 200,
+    })
+    expect(performance.now() - started).toBeLessThan(1_000)
+    say(`token=${"x".repeat(3_978)} ghp_leaked${"a".repeat(40)}`)
+    say("\u001b[32mtoken\u001b[39m=\u001b[33mleaked\u001b[39m")
+    say("{ token: { value: 'leaked', type: 'x' } }")
+    const agents = await run({ contextId: "ses_long", command: "listTabs" })
+    expect(agents.console).toHaveLength(4)
+    const texts = agent.readBrowserAgentLogs("ses_long")
+    expect(JSON.stringify(texts)).not.toMatch(/leaked|ghp_|u001b/)
+    expect(texts.console[0]!.message.length).toBeLessThanOrEqual(2_000)
+    await run({ contextId: "ses_long", command: "closeBrowser" })
+  })
+
   test("the agent gets the requests of the page it is on, not of a site the tab was on before", async () => {
     const contextId = "ses_before"
     await run({ contextId, command: "openUrl", url: "https://mail.example.com/", allowExternal: true })
@@ -1725,6 +1782,120 @@ describe("the request log", () => {
     expect(logs.console).toHaveLength(40)
     expect((await run({ contextId: "ses_requests", command: "listTabs" })).console).toHaveLength(30)
     await run({ contextId: "ses_requests", command: "closeBrowser" })
+  })
+})
+
+describe("the device Inspect shows the page as", () => {
+  const device = { width: 768, height: 1024, zoom: 0.5, radius: 12 }
+  const full = { deviceScaleFactor: 0, mobile: false, dontSetVisibleSize: true }
+  const show = async (contextId: string) => {
+    const { event, window } = panel()
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    const measure = (input: Partial<BrowserAgentInput>) =>
+      run({ contextId, command: "setBounds", bounds: BOUNDS, ...input }, event)
+    return Object.assign(measure, { window })
+  }
+  /** What the debugger was asked of a page's size, in order. */
+  const asked = (contents: FakeContents) =>
+    contents.debugger.sent.flatMap((item) =>
+      item.method === "Emulation.setDeviceMetricsOverride"
+        ? [item.params]
+        : item.method === "Emulation.clearDeviceMetricsOverride"
+          ? ["off"]
+          : [],
+    )
+
+  test("the page is laid out at its size, scaled and in round corners only while it is in the frame", async () => {
+    await run({ contextId: "ses_device", command: "openUrl", url: "http://localhost:3000/" })
+    const view = latest()
+    const measure = await show("ses_device")
+    expect(asked(view.webContents)).toEqual([])
+    await measure({ device })
+    // Measured again as it was, nothing is asked twice.
+    await measure({ device })
+    const on = { ...full, width: 768, height: 1024, scale: 0.5 }
+    expect([asked(view.webContents), view.radius]).toEqual([[on], 12])
+    await run({ contextId: "ses_device", command: "openTab", url: "http://localhost:3000/two" })
+    expect([asked(view.webContents), view.radius]).toEqual([[on, "off"], 0])
+    // The new tab has it once it has a page: before that, the debugger forgets it.
+    expect([asked(latest().webContents), latest().radius]).toEqual([[on], 12])
+    await measure({})
+    expect([asked(latest().webContents), latest().radius]).toEqual([[on, "off"], 0])
+    await run({ contextId: "ses_device", command: "closeBrowser" })
+  })
+
+  test("closing the panel puts the page back", async () => {
+    await run({ contextId: "ses_undevice", command: "openUrl", url: "http://localhost:3000/" })
+    const view = latest()
+    const measure = await show("ses_undevice")
+    await measure({ device })
+    await run({ contextId: "ses_undevice", command: "detach" })
+    expect([asked(view.webContents).at(-1), view.radius]).toEqual(["off", 0])
+    await run({ contextId: "ses_undevice", command: "closeBrowser" })
+  })
+
+  test("another page of the site, and the zoom a person set for it, are never touched", async () => {
+    zooms.set("localhost", 1.25)
+    await run({ contextId: "ses_other", command: "openUrl", url: "http://localhost:4000/" })
+    const other = latest().webContents
+    await run({ contextId: "ses_framed", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const measure = await show("ses_framed")
+    await measure({ device })
+    // Their zoom is taken out, so the page still has the device's size in its own pixels.
+    expect(asked(page)).toEqual([{ ...full, width: 960, height: 1280, scale: 0.4 }])
+    expect(agent.readBrowserAgentLogs("ses_framed").zoom).toBeUndefined()
+    // A site without a zoom, and a load that fails there, whose page has none either.
+    await run({ contextId: "ses_framed", command: "openUrl", url: "http://127.0.0.1:3000/" })
+    expect(asked(page).at(-1)).toEqual({ ...full, width: 768, height: 1024, scale: 0.5 })
+    await run({ contextId: "ses_framed", command: "openUrl", url: "http://localhost:3000/" })
+    zooms.set("localhost", 1)
+    page.emit("did-fail-provisional-load", {}, -102, "ERR_CONNECTION_REFUSED", "http://localhost:3000/", true)
+    expect(asked(page).at(-1)).toEqual({ ...full, width: 768, height: 1024, scale: 0.5 })
+    zooms.set("localhost", 1.25)
+    await run({ contextId: "ses_framed", command: "closeBrowser" })
+    expect(asked(other)).toEqual([])
+    expect(Object.fromEntries(zooms)).toEqual({ localhost: 1.25 })
+    zooms.clear()
+    await run({ contextId: "ses_other", command: "closeBrowser" })
+  })
+
+  test("Vector's clicks and pointer land where the page is drawn", async () => {
+    await run({ contextId: "ses_clicks", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const measure = await show("ses_clicks")
+    await measure({ device })
+    page.executeJavaScriptInIsolatedWorld = (async () => ({ ok: true, hit: true, x: 600, y: 900 })) as never
+    await run({ contextId: "ses_clicks", command: "click", selector: "#pay" })
+    await run({ contextId: "ses_clicks", command: "hover", ref: "e1" })
+    expect(page.inputs).toMatchObject(
+      ["mouseMove", "mouseDown", "mouseUp", "mouseMove"].map((type) => ({ type, x: 300, y: 450 })),
+    )
+    await run({ contextId: "ses_clicks", command: "closeBrowser" })
+  })
+
+  test("the window's own zoom counts, and a page that cannot be scaled says so till it can", async () => {
+    await run({ contextId: "ses_small", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const measure = await show("ses_small")
+    measure.window.zoom = 0.5
+    const send = page.debugger.sendCommand.bind(page.debugger)
+    page.debugger.sendCommand = async () => {
+      throw new Error("No target available")
+    }
+    await measure({ device })
+    await Bun.sleep(0)
+    expect(agent.readBrowserAgentLogs("ses_small").zoom).toEqual({ least: 2, most: 2 })
+    page.debugger.sendCommand = send
+    await measure({ device })
+    expect(asked(page)).toEqual([{ ...full, width: 768, height: 1024, scale: 0.25 }])
+    expect(agent.readBrowserAgentLogs("ses_small").zoom).toBeUndefined()
+    // Something else took the debugger, and the page is at full size again.
+    page.debugger.emit("detach", {}, "canceled_by_user")
+    expect(agent.readBrowserAgentLogs("ses_small").zoom).toEqual({ least: 2, most: 2 })
+    await measure({ device })
+    expect(asked(page)).toHaveLength(2)
+    await run({ contextId: "ses_small", command: "closeBrowser" })
   })
 })
 
@@ -1873,6 +2044,49 @@ describe("the logs Inspect reads", () => {
     expect(agent.closeIdleContexts(idleFrom + agent.IDLE_CLOSE_MS + 1)).toContain("ses_quiet")
   })
 
+  test("the agent's own reports are what they were without Inspect, but for a text too long to read", async () => {
+    await run({ contextId: "ses_plain", command: "openUrl", url: "http://localhost:3000/?queryKey=todos&page=2" })
+    const page = latest().webContents
+    const say = (message: string, sourceId = "") =>
+      page.emit("console-message", { level: "error", message, sourceId, lineNumber: 7 })
+    const id = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+    const messages = [
+      `TypeError: x is undefined, keyCode: 13, primaryKey: id, session: started, commit of ${id}`,
+      "\u001b[31msession: started\u001b[39m\nqueryKey: todos",
+      // Longer than Inspect shows of one.
+      `keyCode: 13 ${"b ".repeat(4_900)}`,
+    ]
+    messages.forEach((message) => say(message, `http://localhost:3000/${id}/app.js?v=${id}`))
+    say("api_key=leaked1")
+    const url = `http://localhost:3000/api/${id}?queryKey=todos&keyCode=13&list=${"b,".repeat(2_000)}`
+    request(page, url, "xhr")({ statusCode: 404 })
+    const report = await run({ contextId: "ses_plain", command: "readLogs" })
+    const location = `http://localhost:3000/${id}/app.js?v=${id}:7`
+    expect(report.console).toEqual([
+      ...messages.map((message) => ({ level: "error" as const, message, location })),
+      { level: "error", message: "api_key=[REDACTED]", location: undefined },
+    ])
+    expect(report.network!.at(-1)!.url).toBe(url)
+    expect(report.networkErrors.at(-1)!.url).toBe(url)
+    expect(report.url).toBe("http://localhost:3000/?queryKey=todos&page=2")
+    // The same entries, as Inspect shows them.
+    const shown = agent.readBrowserAgentLogs("ses_plain")
+    expect(shown.console[0]!.message).toBe(
+      "TypeError: x is undefined, keyCode: [REDACTED], primaryKey: [REDACTED], session: [REDACTED], commit of [REDACTED]",
+    )
+
+    // One a page made too long is cut, with no half secret at the end, and costs no more than another.
+    const started = performance.now()
+    say("-eyJaaaaaaaaaaa".repeat(20_000))
+    say(`${"b ".repeat(4_990)}ghp_leaked${"a".repeat(40)} ${"b ".repeat(5_000)}`)
+    expect(performance.now() - started).toBeLessThan(500)
+    const long = (await run({ contextId: "ses_plain", command: "readLogs" })).console.slice(-2)
+    long.forEach((entry) => expect(entry.message.length).toBeLessThanOrEqual(10_000))
+    expect(long[1]!.message).toEndWith("b …")
+    expect(JSON.stringify(long)).not.toContain("ghp_")
+    await run({ contextId: "ses_plain", command: "closeBrowser" })
+  })
+
   test("secrets are masked and long text is cut", async () => {
     await run({ contextId: "ses_masked", command: "openUrl", url: "http://localhost:3000/?token=pagesecret" })
     const page = latest().webContents
@@ -1901,6 +2115,30 @@ describe("the logs Inspect reads", () => {
     expect(logs.requests[1]!.url).toHaveLength(2_000)
     expect(logs.requests[1]!.url.startsWith("data:image/png")).toBe(true)
     await run({ contextId: "ses_masked", command: "closeBrowser" })
+  })
+
+  test("no row carries a cookie, a credentials header or a password", async () => {
+    await run({ contextId: "ses_headers", command: "openUrl", url: "http://localhost:3000/#code=leaked0" })
+    const page = latest().webContents
+    ;[
+      "cookie: theme=dark; sid=leaked1",
+      "Authorization: token leaked2",
+      "password: my leaked3 phrase",
+      '{"set-cookie":"a=1; b=leaked4"}',
+    ].forEach((message) =>
+      page.emit("console-message", {
+        level: "info",
+        message,
+        sourceId: "http://localhost:3000/a.js?session=leaked5",
+        lineNumber: 1,
+      }),
+    )
+    request(page, "wss://me:leaked6@localhost:3000/live?jwt=leaked7", "webSocket")({ error: "password leaked8" })
+    const logs = agent.readBrowserAgentLogs("ses_headers")
+    expect(logs.console).toHaveLength(4)
+    expect(logs.requests).toHaveLength(1)
+    expect(JSON.stringify(logs)).not.toContain("leaked")
+    await run({ contextId: "ses_headers", command: "closeBrowser" })
   })
 
   test("reads the tab asked for, the active one by default, and opens no browser", async () => {
@@ -2165,6 +2403,57 @@ describe("navigation rules", () => {
     expect(report.error).toBeUndefined()
     expect(report.tabs?.map((tab) => tab.id)).toEqual(["tab_1"])
     await run({ contextId, command: "closeBrowser" })
+  })
+
+  // Electron never answers what a page was asked when that page closes first.
+  const never = () => new Promise<undefined>(() => {})
+  const closing = (view: FakeView) => {
+    Object.assign(view.page, { executeJavaScript: never, executeJavaScriptInIsolatedWorld: never })
+    setTimeout(() => view.page.close(), 50)
+  }
+
+  test("opening an address ends at once when its page closes itself, for the agent and for the user", async () => {
+    const contextId = "ses_opened_gone"
+    const { event } = panel()
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    for (const by of [undefined, event]) {
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/" }, by)
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/two" }, by)
+      closing(latest())
+      const opened = await run({ contextId, command: "openUrl", url: "http://localhost:3000/three" }, by)
+      expect(opened).toMatchObject({ ok: false, error: agent.PAGE_GONE, browserStatus: "running" })
+      expect((await run({ contextId, command: "listTabs" })).ok).toBe(true)
+    }
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a command that asks a page something ends at once when that page closes", async () => {
+    const contextId = "ses_asked_gone"
+    const asks: BrowserAgentInput[] = [
+      { command: "waitForText", text: "Done" },
+      { command: "readPage" },
+      { command: "inspectPageHtml" },
+    ]
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/" })
+    for (const ask of asks) {
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/two" })
+      closing(latest())
+      const report = await run({ contextId, ...ask })
+      expect(report).toMatchObject({ ok: false, error: agent.PAGE_GONE, url: "http://localhost:3000/" })
+    }
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a page that closes as a report asks it leaves nothing in that report", async () => {
+    const contextId = "ses_report_gone"
+    const { event, page } = await theirs(contextId)
+    page.title = "Your salary"
+    closing(latest())
+    const report = await run({ contextId, command: "readLogs" })
+    expect(report).toMatchObject({ ok: true, url: "", title: "", console: [], networkErrors: [], tabs: [] })
+    expect(report.network).toBeUndefined()
+    expect(told(report)).not.toMatch(/salary/i)
+    await run({ contextId, command: "closeBrowser" }, event)
   })
 
   test("a page that breaks off after it landed keeps what it said", async () => {

@@ -38,6 +38,8 @@ async function load(page: Page, input: Input = {}) {
 const pane = (page: Page) => page.locator("[data-vxs-context]")
 const part = (page: Page, name: string) => pane(page).getByRole("listitem", { name })
 const compact = (page: Page) => pane(page).getByRole("button", { name: /^Compact/ })
+const usage = (page: Page) => page.getByRole("button", { name: /^Session usage/ })
+const popup = (page: Page) => page.getByRole("dialog", { name: "Context" })
 const details = (page: Page) => pane(page).getByRole("button", { name: "Session details" })
 const fact = (page: Page, name: string) =>
   pane(page)
@@ -47,8 +49,23 @@ const fact = (page: Page, name: string) =>
 
 async function openPane(page: Page, input: Input = {}) {
   await load(page, input)
-  await page.getByRole("button", { name: "View context usage" }).click()
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator('[data-vxs-panels-menu] [role="menuitemradio"]', { hasText: "Context" }).click()
   await expect(pane(page)).toBeVisible()
+}
+
+/** Reading back in the chat loads the older messages. */
+async function loadAll(page: Page) {
+  await page.mouse.move(620, 450)
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.wheel(0, -400)
+        return fact(page, "Messages").textContent()
+      },
+      { intervals: [100] },
+    )
+    .toBe("14")
 }
 
 /** Counts the requests Compact now sends, and answers each: with 200, once `answer` lets it. */
@@ -80,9 +97,133 @@ test("the pane says how full the context is, what fills it and what the session 
   await expect(fact(page, "Messages")).toHaveText("14")
   await expect(fact(page, "Cost")).toHaveText("Codium")
   await expect(pane(page).getByText("Codium sessions count toward your plan, not a bill.")).toBeVisible()
-  // The ring in the session's second row reads the same number, and closes the pane it opened.
-  await page.getByRole("button", { name: "View context usage" }).click()
+  // The usage pill in the session's second row leads here too, and closes the pane when it is in front.
+  await usage(page).click()
   await expect(pane(page)).toHaveCount(0)
+})
+
+test("with an engine that measures, the ring and the pane show its numbers", async ({ page }) => {
+  await openPane(page, { options: { measured: {} } })
+  await page.getByRole("button", { name: "View context usage" }).hover()
+  await expect(page.getByRole("tooltip")).toContainText("Usage50%")
+  await expect(pane(page).getByText("50% of context used")).toBeVisible()
+  await expect(fact(page, "Usage")).toHaveText("50%")
+  // Rules, tools and MCP servers are the board's "System and tools". Of the tools' 20%, 14 of 20 parts are files read.
+  await expect(pane(page).locator('[data-slot="part"]')).toHaveText([
+    "System and tools11%",
+    "Memory3%",
+    "Conversation16%",
+    "Files read14%",
+    "Tool output6%",
+    "Kept free for auto-compact16%",
+    "Free34%",
+  ])
+  await expect(pane(page).getByText("Vector compacts on its own when the conversation nears the limit.")).toBeVisible()
+})
+
+test("the engine's word on auto-compact counts, not the app's own", async ({ page }) => {
+  await openPane(page, { options: { measured: { compact: { auto: true, at: 90_000, reserved: 0 }, free: 0 } } })
+  await expect(pane(page)).toContainText("That can be well before the model’s limit.")
+})
+
+test("Auto-compact that the engine says is off is not promised, and all that is left is free", async ({ page }) => {
+  await openPane(page, { options: { measured: { compact: { auto: false, reserved: 0 }, free: 100_000 } } })
+  await expect(pane(page)).toContainText("Auto-compact is off.")
+  await expect(pane(page)).not.toContainText("Kept free")
+  await expect(part(page, "Free")).toContainText("50%")
+})
+
+test("after a compaction the engine's estimate of the new size is shown as one", async ({ page }) => {
+  await openPane(page, {
+    options: {
+      compacted: 3,
+      measured: { state: "estimated", tokens: 20_000, free: 148_000, groups: [{ key: "summary", tokens: 20_000 }] },
+    },
+  })
+  await expect(pane(page)).toContainText("10% of context used")
+  await expect(pane(page)).toContainText(/Compacted .+ ago\./)
+  await expect(pane(page)).toContainText("This size is an estimate until the next reply.")
+  await expect(part(page, "Conversation")).toContainText("10%")
+})
+
+test("messages that were undone do not count", async ({ page }) => {
+  await openPane(page, { options: { undone: 0 } })
+  await expect(pane(page)).toContainText("Nothing measured yet")
+  await expect(pane(page)).toContainText("After the first reply, this shows what fills the context.")
+})
+
+test("a compaction that was undone is not one any more", async ({ page }) => {
+  await openPane(page, { options: { compacted: 3, undone: 14, measured: {} } })
+  await expect(pane(page).getByText("50% of context used")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Compacted")
+  // Not "Nothing new to summarise yet." either: the button waits for the rolled back messages, as it says.
+  await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(compact(page)).toHaveAccessibleDescription("Available when no messages are rolled back.")
+})
+
+test("files read are only told apart from other tool output once every message is loaded", async ({ page }) => {
+  await openPane(page, { options: { paged: true, measured: {} } })
+  await expect(part(page, "Tool calls and results, 20%")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Files read")
+  await expect(pane(page)).not.toContainText("Tool output")
+  await loadAll(page)
+  await expect(part(page, "Files read, 14%")).toBeVisible()
+  await expect(part(page, "Tool output, 6%")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Tool calls and results")
+})
+
+test("nor are they after a compaction, of which the old messages say nothing", async ({ page }) => {
+  const groups = [
+    { key: "summary" as const, tokens: 8_000 },
+    { key: "results" as const, tokens: 12_000 },
+    { key: "files" as const, tokens: 4_000 },
+  ]
+  await openPane(page, {
+    options: { compacted: 3, measured: { state: "estimated", tokens: 24_000, free: 144_000, groups } },
+  })
+  await expect(pane(page).locator('[data-slot="part"]')).toHaveText([
+    "Conversation4%",
+    "Attached files2%",
+    "Tool calls and results6%",
+    "Kept free for auto-compact16%",
+    "Free72%",
+  ])
+})
+
+test("more in use than the window: the parts are shares of what is in use, and nothing is made up", async ({
+  page,
+}) => {
+  const groups = [
+    { key: "system" as const, tokens: 20_000 },
+    { key: "prompts" as const, tokens: 200_000 },
+  ]
+  await openPane(page, {
+    options: { measured: { tokens: 220_000, free: 0, compact: { auto: false, reserved: 0 }, groups } },
+  })
+  await expect(pane(page)).toContainText("110% of context used")
+  await expect(pane(page).locator('[data-slot="part"]')).toHaveText([
+    "System and tools9%",
+    "Conversation91%",
+    "Files read0%",
+    "Tool output0%",
+    "Free0%",
+  ])
+})
+
+test("a size the engine could only estimate says so without a compaction too", async ({ page }) => {
+  await openPane(page, { options: { measured: { state: "estimated" } } })
+  await expect(pane(page)).toContainText("nears the limit. This size is an estimate until the next reply.")
+})
+
+test("and with auto-compact off", async ({ page }) => {
+  await openPane(page, { options: { measured: { state: "estimated", compact: { auto: false, reserved: 0 } } } })
+  await expect(pane(page)).toContainText("Auto-compact is off. This size is an estimate until the next reply.")
+})
+
+test("right after an undo, a measurement of a reply that is gone tells no files read", async ({ page }) => {
+  await openPane(page, { options: { undone: 12, measured: {} } })
+  await expect(part(page, "Tool calls and results, 20%")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Files read")
 })
 
 test("Compact now runs today's compact command, by mouse and from the keyboard", async ({ page }) => {
@@ -98,6 +239,8 @@ test("Compact now runs today's compact command, by mouse and from the keyboard",
   await expect(compact(page)).toBeFocused()
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.length).toBe(2)
+  // It takes the next press once the engine has answered the last one.
+  await expect(compact(page)).not.toHaveAttribute("aria-disabled", "true")
   await page.keyboard.press("Space")
   await expect.poll(() => sent.length).toBe(3)
 })
@@ -113,9 +256,9 @@ test("Compact now is sent once while the engine has not answered, and a request 
   await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
   await compact(page).click({ force: true })
   // The pane drawn anew still knows.
-  await page.getByRole("button", { name: "View context usage" }).click()
+  await usage(page).click()
   await expect(pane(page)).toHaveCount(0)
-  await page.getByRole("button", { name: "View context usage" }).click()
+  await usage(page).click()
   await expect(compact(page)).toHaveText("Compacting")
   await compact(page).click({ force: true })
   await page.waitForTimeout(500)
@@ -210,6 +353,43 @@ test("Compact now waits, says why and stays in reach of the keyboard while the a
   await page.waitForTimeout(500)
   expect(sent).toHaveLength(0)
 })
+
+test("Compact now waits and says why while messages are rolled back", async ({ page }) => {
+  await openPane(page, { options: { undone: 12 } })
+  const sent = await countSummaries(page)
+  await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(compact(page)).toHaveAccessibleDescription("Available when no messages are rolled back.")
+  await compact(page).focus()
+  await page.keyboard.press("Enter")
+  await compact(page).click({ force: true })
+  // What the presses send comes before this one.
+  await page.evaluate((path) => fetch(path, { method: "POST", body: '"last"' }), `/session/${WARN_ID}/summarize`)
+  expect(sent).toEqual(["last"])
+})
+
+for (const on of [true, false])
+  test(`/compact and its command are off while messages are rolled back, ${on ? "in the new design" : "with the switch off"}`, async ({
+    page,
+  }) => {
+    await load(page, { on, options: { undone: 12 } })
+    const sent = await countSummaries(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("/")
+    // Redo is there only while something is rolled back.
+    await expect(page.locator('[data-slash-id="session.redo"]')).toBeVisible()
+    await expect(page.locator('[data-slash-id="session.compact"]')).toHaveCount(0)
+    await page.keyboard.type("compact")
+    await expect(box).toHaveText("/compact")
+    await expect(page.locator('[data-slash-id="session.compact"]')).toHaveCount(0)
+    if (!on) return
+    // Sent without the list, the new design says that it is not there and keeps the words.
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("/compact isn’t available here.")).toBeVisible()
+    await expect(box).toHaveText("/compact")
+    expect(sent).toHaveLength(0)
+  })
 
 test("a session that was just compacted says so, keeps the last measured size and does not offer it again", async ({
   page,
@@ -435,17 +615,7 @@ test("a long session names the messages that are not loaded, and settles once th
   await expect(fact(page, "User messages")).toHaveText("1+")
   await expect(fact(page, "Assistant messages")).toHaveText("1+")
   await details(page).click()
-  // Reading back in the chat loads them.
-  await page.mouse.move(620, 450)
-  await expect
-    .poll(
-      async () => {
-        await page.mouse.wheel(0, -400)
-        return fact(page, "Messages").textContent()
-      },
-      { intervals: [100] },
-    )
-    .toBe("14")
+  await loadAll(page)
   await expect(part(page, "Memory, 4%")).toBeVisible()
   await expect(part(page, "System and tools, 9%")).toBeVisible()
 })
@@ -540,9 +710,18 @@ test("the note in a subagent's session opens Background tasks and goes back to t
   await expect.poll(() => page.url()).toContain("ses_recheck")
 })
 
+test("back in the main session with a key, its message box has the keyboard", async ({ page }) => {
+  await load(page, { route: CHILD_ROUTE })
+  await page.getByRole("button", { name: "Back to main session" }).focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => page.url()).toContain("ses_recheck")
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+})
+
 test("flag off: today's Context tab and today's not-found block", async ({ page }) => {
   await load(page, { on: false })
   await page.getByRole("button", { name: "View context usage" }).click()
+  await popup(page).getByRole("button", { name: "Session details" }).click()
   await expect(page.getByText("Live task ledger")).toBeVisible()
   await expect(pane(page)).toHaveCount(0)
   await page.goto(goneRoute())

@@ -318,6 +318,103 @@ test("a take over that comes back after Stop opens no window", async ({ page }) 
   expect(await calls(page, "window")).toEqual([])
 })
 
+test("a control window whose link comes after Stop is closed at once", async ({ page }) => {
+  await open(page, { pane: false })
+  await cloud(page, (cloud) => void (cloud.waits = ["window"]), undefined)
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "window")).toHaveLength(1)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  expect(await cloud(page, (cloud) => cloud.driving, undefined)).toEqual([])
+})
+
+test("a control window is closed too when its chat was left before Stop was pressed in Tasks", async ({ page }) => {
+  await open(page, { pane: false }, { storage: TASKS })
+  await cloud(page, (cloud) => void (cloud.waits = ["window"]), undefined)
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "window")).toHaveLength(1)
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Shorten Windows installer progress/ })
+    .click()
+  await expect(page.getByText("Reproduce the Windows packaging limit on a clean machine")).toHaveCount(0)
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  await card.getByRole("button", { name: "Stop", exact: true }).click()
+  await card.getByRole("button", { name: "Stop now" }).click()
+  await expect(card).toHaveCount(0)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+})
+
+test("Stop pressed while zero data retention is still being read keeps the take over from being sent", async ({
+  page,
+}) => {
+  const held = Promise.withResolvers<void>()
+  const retention = () => held.promise.then(() => ({ enabled: false, web: false }))
+  await open(page, { pane: false }, { retention })
+  await button(page, "Take over").click()
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  held.resolve()
+  await page.waitForTimeout(500)
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("a computer that runs on after its Stop was taken can still be taken over", async ({ page }) => {
+  await open(page)
+  await cloud(page, (cloud) => void (cloud.deaf = true), undefined)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  // It still uses the plan's hours, so nothing may say that it is stopping.
+  await expect(bar(page)).toContainText("Vector could not stop the cloud computer. It is still running. Try again.")
+  await expect(page.getByText("Vector is saving the computer’s disk")).toHaveCount(0)
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText("You have control of the cloud computer")
+  await cloud(page, (cloud) => void (cloud.deaf = false), undefined)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect(bar(page)).toHaveCount(0)
+})
+
+test("with the redesign off, a Stop that was taken keeps today's sentence, also when the computer runs on", async ({
+  page,
+}) => {
+  await open(page, {}, { on: false })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await cloud(page, (cloud) => void (cloud.deaf = true), undefined)
+  await today.getByRole("button", { name: "Stop", exact: true }).click()
+  await today.getByRole("button", { name: "Stop now" }).click()
+  await expect(today).toContainText("Vector is saving the computer's disk and stopping it.")
+})
+
+test("a refused Stop stays said when the files answer after it", async ({ page }) => {
+  await open(page, { refuse: { stop: { message: "The computer could not be stopped." } } })
+  await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+  await button(page, "Files").click()
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect(bar(page)).toContainText("The computer could not be stopped.")
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(button(page, "Files")).not.toHaveAttribute("aria-disabled", "true")
+  await expect(bar(page)).toContainText("The computer could not be stopped.")
+})
+
+test("what is on its way from the bar holds up the same computer's card in Tasks", async ({ page }) => {
+  await open(page, {}, { storage: TASKS })
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+  await button(page, "Files").click()
+  await expect(card.getByRole("button", { name: "Take over" })).toBeDisabled()
+  await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeEnabled()
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(card.getByRole("button", { name: "Take over" })).toBeEnabled()
+})
+
 test("Stop on a card in the Tasks pane takes two presses, and a held key is one", async ({ page }) => {
   await open(page, {}, { storage: TASKS })
   const card = page.locator('[data-component="vxs-tasks-cloud"]')
@@ -349,16 +446,19 @@ for (const code of ["LOCAL_OFF", "SIGN_IN"]) {
   })
 }
 
-test("with the redesign off, one computer's action does not hold up another one's Stop", async ({ page }) => {
+test("with the redesign off, one computer's action holds up neither another one nor Stop", async ({ page }) => {
   await open(page, { runs: TWO_RUNS, linked: [RUN] }, { on: false })
   const of = (title: string) => page.locator('[data-component="hosted-bar"]').filter({ hasText: title })
   await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
   await of(CLOUD_TITLE).getByRole("button", { name: "Files" }).click()
-  await expect(of(CLOUD_TITLE).getByRole("button", { name: "Stop" })).toBeDisabled()
+  await expect(of(CLOUD_TITLE).getByRole("button", { name: "Take over" })).toBeDisabled()
   await of("Nightly import").getByRole("button", { name: "Stop", exact: true }).click()
   await of("Nightly import").getByRole("button", { name: "Stop now" }).click()
   await expect(of("Nightly import")).toHaveCount(0)
-  expect(await calls(page, "stop")).toEqual([{ kind: "stop", id: OTHER_RUN }])
+  await of(CLOUD_TITLE).getByRole("button", { name: "Stop", exact: true }).click()
+  await of(CLOUD_TITLE).getByRole("button", { name: "Stop now" }).click()
+  await expect(of(CLOUD_TITLE)).toHaveCount(0)
+  expect((await calls(page, "stop")).map((call) => call.id)).toEqual([OTHER_RUN, RUN])
 })
 
 test("a lost view is tried three more times, then the person decides", async ({ page }) => {
@@ -459,9 +559,6 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
   await installDoorFixtures(page, { overlays: ["walkthrough"], places: ["vectorscope"], toast: true })
   await open(page)
   await watch(page)
-  // A toast stands at the bottom of the window: only a tall one in a low window reaches the screen.
-  await page.setViewportSize({ width: 1520, height: 560 })
-  await expect(view(page)).toHaveCount(1)
   await page.evaluate(() =>
     (window as unknown as { showVxsToast(input: Record<string, unknown>): void }).showVxsToast({
       title: "Saved",
@@ -471,11 +568,21 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
     }),
   )
   const shown = toast(page).locator('[data-vxs="toast"]')
-  await expect(shown).toBeVisible()
-  const box = (await shown.boundingBox())!
   const frame = (await pane(page).locator('[data-slot="screen"]').boundingBox())!
-  const over = box.y < frame.y + frame.height && box.x < frame.x + frame.width && box.x + box.width > frame.x
-  expect(over).toBe(true)
+  const over = async () => {
+    const box = (await shown.boundingBox())!
+    return box.y < frame.y + frame.height && box.x < frame.x + frame.width && box.x + box.width > frame.x
+  }
+  // A toast stands over the message box, so it leaves the screen beside it alone.
+  await expect.poll(over).toBe(false)
+  await expect(view(page)).toHaveCount(1)
+  // Wherever else one may ever stand, the screen makes way for it.
+  const region = page.locator('[data-vxs="toast-region"]')
+  await region.evaluate((element) => {
+    element.style.setProperty("left", "auto", "important")
+    element.style.setProperty("right", "0px", "important")
+  })
+  await expect.poll(over).toBe(true)
   await expect(view(page)).toHaveCount(0)
   await toast(page).getByRole("button", { name: "Close" }).click()
   await expect(view(page)).toHaveCount(1)
@@ -613,6 +720,21 @@ test("a message for the cloud computer waits until the plan is read, and never r
   await release()
   await expect(page).toHaveURL(/\/session\/ses_new$/)
   await expect(form.getByRole("textbox").first()).toHaveValue("Run the packaging dry run")
+  expect(sent).toEqual([])
+})
+
+test("the Editor says that a draft for the cloud computer became a session here, and keeps its words", async ({
+  page,
+}) => {
+  const { sent, host } = await draft(page)
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging dry run")
+  await page.locator('[data-vxs-part="mode-switch"]').getByRole("button", { name: "Editor" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_new/)
+  await expect(toast(page)).toContainText("This session is not on the cloud computer")
+  await expect(messageBox(page).first()).toHaveText("Run the packaging dry run")
   expect(sent).toEqual([])
 })
 
@@ -859,6 +981,32 @@ for (const now of ["on", "unread"] as const)
     expect(sent).toEqual([])
   })
 
+test("a start that answers late leaves the box opened since, and its words", async ({ page }) => {
+  await open(page, { runs: [] })
+  const dialog = page.getByRole("dialog")
+  const job = async (words: string) => {
+    await page.locator('[data-chip="host"]').click()
+    await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+    await dialog.getByRole("textbox").first().fill(words)
+  }
+  await job("Run the packaging dry run")
+  await cloud(page, (cloud) => void (cloud.waits = ["start"]), undefined)
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect.poll(() => calls(page, "start")).toHaveLength(1)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await job("Write the docs")
+  const reads = (await calls(page, "status")).length
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(bar(page)).toContainText("Run the packaging dry run · Working")
+  // The status is read again last of all, right before the box goes.
+  await expect.poll(async () => (await calls(page, "status")).length).toBeGreaterThan(reads)
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect
+    .poll(async () => (await calls(page, "start")).map((call) => call.prompt))
+    .toEqual(["Run the packaging dry run", "Write the docs"])
+})
+
 test("a second window on the chat comes up with the pane, and hiding it there leaves the first alone", async ({
   page,
   context,
@@ -1054,10 +1202,13 @@ test("under zero data retention the computer can be watched, stopped and emptied
   await expect.poll(() => calls(page, "stop")).toHaveLength(1)
 })
 
-test("with the web allowed under zero data retention, control works", async ({ page }) => {
+test("with the web let in under zero data retention, the computer can only be watched too", async ({ page }) => {
   await open(page, {}, { retention: () => ({ enabled: true, web: true }) })
   await button(page, "Take over").click()
-  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+  await watch(page)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
 })
 
 test("zero data retention switched on in control leaves the screen to watch, and Give back", async ({ page }) => {

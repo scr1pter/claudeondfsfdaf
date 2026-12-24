@@ -6,6 +6,7 @@ import { Effect, Fiber } from "effect"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, resetPromptTrust, tmpdir, trustWorkspace } from "../fixture/fixture"
 import { it, pollWithTimeout } from "../lib/effect"
+import { testProviderConfig } from "../lib/test-provider"
 import { Global } from "@vectordevai/core/global"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
@@ -109,7 +110,8 @@ const openFolders = Effect.fnUntraced(function* () {
   )
   resetPromptTrust()
   const slow = yield* tmpdirEffect({ config: { formatter: false } })
-  const tmp = yield* tmpdirEffect({ config: { formatter: false } })
+  // A prompt needs a model, and a machine without a provider of its own has none. The prompts here ask for no answer.
+  const tmp = yield* tmpdirEffect({ trusted: true, config: testProviderConfig("http://127.0.0.1:9/v1") })
   const request = requestIn(tmp.path)
   const save = (username: string) =>
     request("/global/config", { method: "PATCH", body: JSON.stringify({ username }) }).pipe(
@@ -397,6 +399,61 @@ describe("config HttpApi", () => {
     }),
   )
 
+  // An older Vector stored a task checkout's copied approval without the repository it came from, so revoking that
+  // repository left the checkout trusted. Its own record says where it came from.
+  it.live(
+    "revoking trust withdraws the approval an older Vector copied to a task checkout, and no other repository's",
+    Effect.gen(function* () {
+      const config = { model: "test/project-model", formatter: false }
+      const repository = yield* tmpdirEffect({ git: true, config, trusted: true })
+      const other = yield* tmpdirEffect({ git: true, config, trusted: true })
+      const inputs = (directory: string) =>
+        ["vector.json", "vector.jsonc", "tui.json", "tui.jsonc", ".vector"].map((file) => path.join(directory, file))
+      const project = `prj_${path.basename(repository.path)}`
+      const task = (id: string, parent: string) =>
+        Effect.acquireRelease(
+          Effect.promise(async () => {
+            const directory = path.join(Global.Path.data, "task-worktree", project, id)
+            const registry = path.join(Global.Path.data, "task-isolation", project, id)
+            await fs.cp(parent, directory, { recursive: true })
+            await fs.mkdir(registry, { recursive: true })
+            await fs.writeFile(path.join(registry, "record.json"), JSON.stringify({ parentDirectory: parent }))
+            await WorkspaceTrust.inherit(
+              Global.Path.state,
+              await WorkspaceTrust.snapshot(parent, inputs(parent)),
+              await WorkspaceTrust.snapshot(directory, inputs(directory)),
+            )
+            return directory
+          }),
+          () =>
+            Effect.promise(async () => {
+              for (const folder of ["task-worktree", "task-isolation"])
+                await fs.rm(path.join(Global.Path.data, folder, project), { recursive: true, force: true })
+            }),
+        )
+      const own = yield* task("ses_own", repository.path)
+      const nested = yield* task("ses_nested", own)
+      const theirs = yield* task("ses_theirs", other.path)
+      // As main's inherit stored them.
+      yield* Effect.promise(async () => {
+        const file = path.join(Global.Path.state, "workspace-trust.json")
+        const store = JSON.parse(await fs.readFile(file, "utf8")) as { workspaces: Record<string, { from?: string }> }
+        for (const entry of Object.values(store.workspaces)) delete entry.from
+        await fs.writeFile(file, JSON.stringify(store))
+      })
+      const trusted = (directory: string) =>
+        requestIn(directory)("/config/trust").pipe(Effect.map((response) => response.body.trusted))
+      for (const directory of [own, nested, theirs]) expect(yield* trusted(directory)).toBe(true)
+
+      expect(yield* requestIn(repository.path)("/config/trust/revoke", { method: "POST" })).toMatchObject({
+        status: 200,
+        body: { trusted: false },
+      })
+      for (const directory of [own, nested]) expect(yield* trusted(directory)).toBe(false)
+      for (const directory of [theirs, other.path]) expect(yield* trusted(directory)).toBe(true)
+    }),
+  )
+
   // `vector trust revoke` in a terminal tells no running server. A folder whose approval is gone reported revoked, and
   // Settings said it would stop using the settings once its work ended, but nothing reloaded it.
   it.live(
@@ -419,8 +476,27 @@ describe("config HttpApi", () => {
 
       expect((yield* request("/config")).body.model).not.toBe("test/project-model")
       const status = (yield* request("/config/trust")).body
-      expect(status).toMatchObject({ trusted: false, ignored: true })
+      // Nothing of the settings changed, so the app must not ask about new ones.
+      expect(status).toMatchObject({ trusted: false, ignored: true, changed: false })
       expect(status.revoked).not.toBe(true)
+    }),
+  )
+
+  it.live(
+    "settings changed after their approval are reported as changed, and never approved ones are not",
+    Effect.gen(function* () {
+      const config = { model: "test/project-model", formatter: false }
+      const tmp = yield* tmpdirEffect({ git: true, config, trusted: true })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, changed: false })
+      yield* edit(tmp.path)
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* request("/instance/dispose", { method: "POST" })
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true, changed: true })
+
+      const fresh = yield* tmpdirEffect({ git: true, config })
+      expect((yield* requestIn(fresh.path)("/config/trust")).body).toMatchObject({ trusted: false, changed: false })
     }),
   )
 

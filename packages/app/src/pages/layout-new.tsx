@@ -57,9 +57,9 @@ import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
-import { useProviders } from "@/hooks/use-providers"
+import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
-import { useModels } from "@/context/models"
+import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { DialogSelectMcp } from "@/components/dialog-select-mcp"
 import { DialogSelectPlugins } from "@/components/dialog-select-plugins"
@@ -93,7 +93,9 @@ import { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
 import { OffInZdr } from "@/features/zdr/off-in-zdr"
+import { followServer, useEngines } from "@/features/zdr/on-screen"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { holdAll } from "@/features/zdr/zdr-hold"
 import {
   externalRuntimeReady,
   EXTERNAL_RUNTIME_IDS,
@@ -123,9 +125,8 @@ import {
   serverName,
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
-import { useTabs } from "@/context/tabs"
-import { carryPrompt } from "@/context/prompt"
-import { promoteDraftChoice } from "@/context/local"
+import { useTabs, type DraftTab } from "@/context/tabs"
+import { Worktree } from "@/utils/worktree"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -156,6 +157,7 @@ import { provideInstalledAgentHost } from "@/signature/screens/agents/session/ho
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { provideShellBridge, type Expected, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
+import { leaveCover, windowCovered } from "@/signature/frame/window-cover"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
 import { parsePlacePath, placeHref } from "@/signature/registry/places"
 import { otherRunModels } from "@/signature/screens/workflows/runs/model"
@@ -179,7 +181,9 @@ import {
 import {
   editorWorkspacePreparation,
   holdLaunch,
+  mainTreeDiff,
   materializeParallelWorkspaceParent,
+  mergeCandidate,
   parallelWorkspaceComposerAvailable,
   parallelWorkspaceIDFromPath,
   parallelWorkspaceNavigation,
@@ -719,6 +723,9 @@ export default function NewLayout(props: ParentProps) {
   const global = useGlobal()
   const navigate = useNavigate()
   const location = useLocation()
+  // The servers a help question or a bug report may be about, in today's design and the new one.
+  followServer()
+  const engines = useEngines()
   const [toolsOpen, setToolsOpen] = createSignal(false)
   const [engineeringRefreshBusy, setEngineeringRefreshBusy] = createSignal(false)
   const [sidePanelOpen, setSidePanelOpen] = createSignal(false)
@@ -773,13 +780,22 @@ export default function NewLayout(props: ParentProps) {
   const [parallelCompareRuntimes, setParallelCompareRuntimes] = createSignal(false)
   const [externalAgentStatuses, setExternalAgentStatuses] = createSignal<ExternalAgent.Detection[]>([])
   const [externalAgentsChecking, setExternalAgentsChecking] = createSignal(false)
+  // An agent's copy and its session are on this computer, whichever server is open.
+  const agentEngine = createMemo(() => {
+    const local =
+      server.list.find(ServerConnection.builtin) ??
+      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
+    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
+    const context = global.ensureServerCtx(local)
+    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
+  })
   // Claude Code, Codex and Cursor make their own connections, which Vector Local does not see, so they do not start
   // while it is on (desktop main refuses them too). Their tiles stay, labelled Off in Vector Local.
-  const localReader = useLocalStatus()
+  const localReader = useLocalStatus({ sdk: () => agentEngine().sdk })
   const externalOffInLocal = () => localReader.status()?.policy.enabled === true
   // They also send the prompt and files to providers Vector has no agreement for, so they do not start while zero data
   // retention is on or cannot be read (desktop main asks the engine again before every start).
-  const zdrReader = useZdrStatus()
+  const zdrReader = useZdrStatus({ server: () => agentEngine().connection })
   const externalOffInZdr = () =>
     hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
   const [parallelFilter, setParallelFilter] = createSignal("")
@@ -835,11 +851,19 @@ export default function NewLayout(props: ParentProps) {
         }),
     ]
   }
+  // What the launcher starts works on this computer, so it takes the models connected there, whichever server is
+  // open. Today's app takes the open server's.
+  const launchProviders = createMemo(() =>
+    signature() && agentEngine().key !== server.key
+      ? connectedProviders(agentEngine().sync.data.provider)
+      : byokProviders.connected(),
+  )
+  const launchModels = createMemo(() => listedModels(launchProviders()))
   const parallelModelState: ModelSelectorModelState = {
-    list: byokModels.list,
+    list: launchModels,
     visible: byokModels.visible,
     current: () =>
-      byokModels.list().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
+      launchModels().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
     set: (key) => {
       if (!key) return
       setParallelProvider(key.providerID)
@@ -895,8 +919,8 @@ export default function NewLayout(props: ParentProps) {
     },
     live: () => launchLiveModels(),
   })
-  const parallelModelOptions = createMemo(() =>
-    byokProviders.connected().flatMap((provider) =>
+  const modelOptions = (providers: ReturnType<typeof connectedProviders>) =>
+    providers.flatMap((provider) =>
       Object.values(provider.models).map((model) => ({
         providerID: provider.id,
         providerName: provider.name || provider.id,
@@ -909,8 +933,8 @@ export default function NewLayout(props: ParentProps) {
           auto: ModelPlanStatus.isAuto(model),
         },
       })),
-    ),
-  )
+    )
+  const parallelModelOptions = createMemo(() => modelOptions(launchProviders()))
   createEffect(() => {
     const options = parallelModelOptions()
     if (options.length === 0) return
@@ -1056,7 +1080,11 @@ export default function NewLayout(props: ParentProps) {
       title: language.t("command.settings.open"),
       category: language.t("command.category.settings"),
       keybind: "mod+comma",
-      onSelect: () => openSettings(),
+      // Pressed again, the shortcut goes back from Settings.
+      onSelect: (source) => {
+        if (source === "keybind" && leaveCover()) return
+        openSettings()
+      },
     },
     {
       id: "vector.navigation.toggle",
@@ -1066,7 +1094,10 @@ export default function NewLayout(props: ParentProps) {
           ? "Hide Vector sidebar"
           : "Show Vector sidebar",
       category: "Vector",
-      onSelect: () => (signature() ? shellSidebar.toggle() : setNavigationVisible((visible) => !visible)),
+      disabled: signature() && windowCovered(),
+      // The app menu asks here even while it is disabled.
+      onSelect: () =>
+        signature() ? !windowCovered() && shellSidebar.toggle() : setNavigationVisible((visible) => !visible),
     },
     // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).
     ...(!signature() && import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
@@ -1120,16 +1151,6 @@ export default function NewLayout(props: ParentProps) {
     parallelLauncherWasOpen = open
   })
 
-  // An agent's copy and its session are on this computer, whichever server is open.
-  const agentEngine = createMemo(() => {
-    const local = signature()
-      ? (server.list.find(ServerConnection.builtin) ??
-        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
-      : undefined
-    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
-    const context = global.ensureServerCtx(local)
-    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
-  })
   const routeProjectPath = () => projectPathFromWorkspaceRoute(location.pathname)
   const routeSessionDirectory = () => {
     const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
@@ -1430,35 +1451,66 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
+  // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
+  const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
     const target = taskServer()
-    const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
-    return materializeParallelWorkspaceParent({
+    const draftID = activeDraftID()
+    const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+    const under = draft && materializing.get(draft.draftID)
+    if (under) return under
+    const made = materializeParallelWorkspaceParent({
       scope,
-      draftID: activeDraftID(),
+      draftID: draft?.draftID,
       createSession: async (sourcePath) => {
-        const session = await target?.sdk
-          .createClient({ directory: sourcePath, throwOnError: true })
-          .session.create()
-          .then((result) => result.data ?? undefined)
-        if (!target || !session) throw new Error("Vector could not create the parent task for this agent workspace.")
-        // The draft was not sent. Its copy is deleted once it is this session.
-        if (draft?.type === "draft") {
-          const { movePastes } = await import("@/components/prompt-input/submit")
-          const carried = await carryPrompt(tabs, draft, session, target.sdk.scope)
-          movePastes(carried.from, carried.to)
-          promoteDraftChoice(draft.draftID, session.directory, session.id)
-        }
+        const { draftSession } = await import("@/components/prompt-input/carry-draft")
+        const session =
+          target &&
+          draft &&
+          (await draftSession({
+            tabs,
+            draft,
+            scope: target.sdk.scope,
+            create: async () => {
+              // The tab's own fields change when the draft is moved or its chip is used while this is under way.
+              const place = { server: draft.server, directory: draft.directory }
+              const client = target.sdk.createClient({ directory: sourcePath, throwOnError: true })
+              // "New worktree", as the first message would start it (prompt-input/submit.ts). Only git has worktrees.
+              const project =
+                draft.worktree === "create" ? await client.project.current().then((result) => result.data) : undefined
+              const folder =
+                project?.vcs === "git" && project.id !== "global"
+                  ? await client.worktree.create({ directory: sourcePath }).then((result) => result.data?.directory)
+                  : sourcePath
+              if (!folder) throw new Error(language.t("common.requestFailed"))
+              if (folder !== sourcePath) {
+                Worktree.pending(target.sdk.scope, folder)
+                // Should the session not be made, the draft starts in this one the next time.
+                if (draft.worktree === "create") tabs.updateDraft(draft.draftID, { worktree: folder }, place)
+              }
+              return target.sdk
+                .createClient({ directory: folder, throwOnError: true })
+                .session.create()
+                .then((result) => result.data ?? undefined)
+            },
+          }))
+        if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
       },
       rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
-        const draft = tabs.draft(draftID)
+        if (!draft) return
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
         else launchedDraft = signature()
       },
+    })
+    if (!draft) return made
+    materializing.set(draft.draftID, made)
+    return made.catch((error: unknown) => {
+      materializing.delete(draft.draftID)
+      throw error
     })
   }
 
@@ -1479,7 +1531,8 @@ export default function NewLayout(props: ParentProps) {
   const heldFilesPlace = createMemo(
     () => {
       const agent = parallelWorkspaceIDFromRoute() ?? coveredWorkspace()?.id
-      const target = agent ? agentEngine() : taskServer()
+      const selected = { sdk: serverSDK(), sync: serverSync() }
+      const target = agent ? agentEngine() : taskOpen() ? taskServer() : selected
       if (!target) return
       const folder = () => {
         if (target.sdk === serverSDK()) return activeProjectPath()
@@ -1527,7 +1580,8 @@ export default function NewLayout(props: ParentProps) {
   // Only for what belongs to the agents: the rest of the window asks its own server about its own repositories.
   const localTask = () => {
     const engine = agentEngine()
-    if (engine.key === server.key) return undefined
+    // Over an agent's page the way back names the session from before it, not its task.
+    if (engine.key === server.key || coveredWorkspace()) return undefined
     const path = onPlace() ? fullscreenReturnPath() : location.pathname
     const routed = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1])
     if (routed && routed !== engine.key) return undefined
@@ -1542,15 +1596,22 @@ export default function NewLayout(props: ParentProps) {
     }
     const taskId = sessionIDFromRouteValue(contextSearch().get("parentSession") ?? of("parentSessionId")) || session?.id
     if (!taskId) return undefined
-    return { taskId, projectPath: contextSearch().get("project") ?? of("sourcePath") ?? session?.directory ?? "" }
+    // The address can be old, or made up: its repository counts only when that computer has it for this task.
+    const asked = validatedRouteProjectPath(
+      contextSearch().get("project") ?? "",
+      true,
+      engine.sync.session.get(taskId)?.directory,
+      [],
+    )
+    const folder = session && !isInternalProjectPath(session.directory) ? session.directory : ""
+    return { taskId, projectPath: asked || of("sourcePath") || folder }
   }
-  const activeTaskScope = (): TaskScope => {
+  // The task and repository as the window's own server knows them.
+  const windowScope = (): TaskScope => {
     const routedWorkspace = routedWorkspaceScope()
     // The page of one agent is about that agent's task, also when Back leads to it from another task.
     if (agentPlaceID() && routedWorkspace)
       return { projectPath: routedWorkspace.sourcePath, taskId: routedWorkspace.parentSessionId }
-    const local = localTask()
-    if (local?.projectPath) return local
     return {
       projectPath:
         routeContextProjectPath() ||
@@ -1562,9 +1623,19 @@ export default function NewLayout(props: ParentProps) {
         routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
+  const activeTaskScope = (): TaskScope => {
+    if (agentPlaceID() && routedWorkspaceScope()) return windowScope()
+    const local = localTask()
+    return local?.projectPath ? local : windowScope()
+  }
   const activeWorkspaceScope = () => ({
     sourcePath: activeTaskScope().projectPath,
     parentSessionId: activeTaskScope().taskId,
+  })
+  // For what runs on the window's own server: that one is never given a folder or a session of this computer's task.
+  const windowTask = () => ({
+    sourcePath: windowScope().projectPath,
+    parentSessionId: localTask() ? undefined : windowScope().taskId,
   })
   // The open project's .vector/review.json when it opts into model evidence ("modelEvidence": "warn", VS-07): the
   // automatic-review set-up then warns about its model under these settings. Read only once the set-up card asks for
@@ -1575,7 +1646,7 @@ export default function NewLayout(props: ParentProps) {
     if (!surfaces.vectorscope.open()) setReviewEvidenceAsked(false)
   })
   const [reviewModelEvidence] = createResource(
-    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? reviewFolder() : undefined),
+    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? reviewFolder() || undefined : undefined),
     async (directory) => {
       const file = await Promise.resolve()
         .then(() =>
@@ -1609,14 +1680,24 @@ export default function NewLayout(props: ParentProps) {
   }
   /**
    * The folder Vectorscope shows, reviews and writes its fixes to: the task's own, which for one in a worktree is not
-   * the repository. None over a task of another server, whose folder the server in use does not have.
+   * the repository. None over a task of another server, whose folder the server in use does not have, and never the
+   * folder of an agent or a task of this computer while another server is in use.
    */
   const reviewFolder = () => {
-    if (!signature()) return activeWorkspaceScope().sourcePath
+    if (!signature()) return windowTask().sourcePath
     if (otherServer()) return ""
-    const directory = taskDirectory()
+    // With nothing open: the newest repository of the server in use. The one the window itself remembers can be another
+    // server's.
+    if (!taskOpen())
+      return (
+        [recentProjectPath(), presentLastRepository()].find(
+          (path): path is string => isUsableProjectPath(path) && !isInternalProjectPath(path),
+        ) ?? ""
+      )
+    const away = !!localTask() || (!!coveredWorkspace() && agentEngine().key !== server.key)
+    const directory = away ? undefined : taskDirectory()
     if (isUsableProjectPath(directory) && !isInternalProjectPath(directory)) return directory
-    return activeWorkspaceScope().sourcePath
+    return windowTask().sourcePath
   }
   const taskDirectoryState = () => {
     const covered = coveredWorkspace()
@@ -1709,7 +1790,10 @@ export default function NewLayout(props: ParentProps) {
     const handleDelegateParallel = (event: Event) => {
       const missions = (event as CustomEvent<{ missions?: string[] }>).detail?.missions
       if (!missions?.length) return
-      setParallelPrompt(missions.join("\n---\n"))
+      // After what is written there already, and a task that is there is not added again.
+      const written = parallelPrompt().trim()
+      const tasks = written.split("\n---\n")
+      setParallelPrompt([written, ...missions.filter((task) => !tasks.includes(task))].filter(Boolean).join("\n---\n"))
       openParallelWorkspaces()
       surfaces.launcher.show()
     }
@@ -1894,13 +1978,13 @@ export default function NewLayout(props: ParentProps) {
   const mainAgentLabel = () => {
     const id = mainTaskSessionID()
     if (!id) return "Main agent"
-    const title = serverSync().session.get(id)?.title?.trim()
+    const title = (localTask() ? agentEngine().sync : serverSync()).session.get(id)?.title?.trim()
     return title && title !== "New session" ? title : "Main agent"
   }
   const mainBranch = () => {
     const path = activeTaskScope().projectPath
     if (!path) return undefined
-    return serverSync().child(path, { bootstrap: false })[0].vcs?.branch
+    return (localTask() ? agentEngine().sync : serverSync()).child(path, { bootstrap: false })[0].vcs?.branch
   }
   const scopeForParallelRecord = (record: ParallelWorkspaceRecord) => {
     const run = record.swarmRunId ? swarmRuns().find((item) => item.id === record.swarmRunId) : undefined
@@ -2310,18 +2394,17 @@ export default function NewLayout(props: ParentProps) {
     },
   )
   const [mainWorkingTreeDiffResource] = createResource(mainDiffQuestion, async (key) => {
-    // No diff says that nobody could look, which is not the same as a clean tree.
-    const diff = await parallelApi()
-      ?.mainDiff?.(key.sourcePath)
-      .catch(() => undefined)
-    return { sourcePath: key.sourcePath, diff }
+    const api = parallelApi()
+    // Only an answer without an error is a clean tree: nobody could look otherwise.
+    const answer = api?.mainDiff ? await mainTreeDiff(() => api.mainDiff(key.sourcePath)) : undefined
+    return { sourcePath: key.sourcePath, answer }
   })
 
   // Held: a read of the resource itself takes the whole page away until git has answered. What it holds can be the
   // answer about the repository that was looked at before.
-  const mainDiff = () => {
-    const answer = held(mainWorkingTreeDiffResource)
-    return answer?.sourcePath === selectedParallelWorkspace()?.sourcePath ? answer?.diff : undefined
+  const mainTree = () => {
+    const read = held(mainWorkingTreeDiffResource)
+    return read?.sourcePath === selectedParallelWorkspace()?.sourcePath ? read?.answer : undefined
   }
 
   const defaultCommitMessage = createMemo(() => {
@@ -2356,10 +2439,10 @@ export default function NewLayout(props: ParentProps) {
     const mainEmptyFallback = (
       <div class="rounded-2xl border border-[color:var(--vx-line)] bg-[#1d1d1f] px-5 py-8 text-center text-sm text-white/45">
         <Show
-          when={mainWorkingTreeDiffResource.loading || mainDiff() !== undefined}
+          when={mainWorkingTreeDiffResource.loading || mainTree()?.error === ""}
           fallback={
             <div role="status">
-              Vector could not read the main working tree.{" "}
+              {mainTree()?.error || "Vector could not read the main working tree."}{" "}
               <button
                 type="button"
                 class="font-medium text-white/80 underline underline-offset-2 hover:text-white"
@@ -2404,9 +2487,9 @@ export default function NewLayout(props: ParentProps) {
           />
         </Show>
         <Show when={diffViewMode() === "main"}>
-          <Show when={(mainDiff() ?? "").trim()} fallback={mainEmptyFallback}>
+          <Show when={mainTree()?.diff.trim()} fallback={mainEmptyFallback}>
             <ParallelDiffReview
-              diff={mainDiff() ?? ""}
+              diff={mainTree()?.diff ?? ""}
               readOnly
               label="Main working tree"
               onMergeSelection={() => {}}
@@ -2421,9 +2504,9 @@ export default function NewLayout(props: ParentProps) {
               label="Agent worktree"
               onMergeSelection={() => {}}
             />
-            <Show when={(mainDiff() ?? "").trim()} fallback={mainEmptyFallback}>
+            <Show when={mainTree()?.diff.trim()} fallback={mainEmptyFallback}>
               <ParallelDiffReview
-                diff={mainDiff() ?? ""}
+                diff={mainTree()?.diff ?? ""}
                 readOnly
                 label="Main working tree"
                 onMergeSelection={() => {}}
@@ -3098,9 +3181,9 @@ export default function NewLayout(props: ParentProps) {
     showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
     setParallelError("")
   }
-  /** Never for another server's session. */
+  /** Never for another server's session. Without the desktop app the launch itself says that it needs one. */
   const submitParallelLaunch = async () => {
-    const elsewhere = launchElsewhere()
+    const elsewhere = (parallelApi() ?? swarmApi()) && launchElsewhere()
     if (elsewhere) {
       setParallelError(elsewhere)
       return
@@ -3282,7 +3365,11 @@ export default function NewLayout(props: ParentProps) {
     const resolved = (parent ? await find(engine) : undefined) ?? (await find(own))
     const home = resolved?.from ?? (parent ? engine : own)
     const projects = home.key === own.key ? server.projects : server.projects.forServer(home.key)
-    const projectPath = resolved?.root.directory || routeContextProjectPath() || (await resolveActiveProjectPath())
+    const projectPath =
+      resolved?.root.directory ||
+      localTask()?.projectPath ||
+      routeContextProjectPath() ||
+      (await resolveActiveProjectPath())
     if (projectPath) {
       projects.open(projectPath)
       projects.touch(projectPath)
@@ -3452,16 +3539,32 @@ export default function NewLayout(props: ParentProps) {
       for (const type of types) window.removeEventListener(type, hear, true)
     })
   })
-  const confirmTwice = (key: string, action: () => void) => {
+  let armedOn: string | undefined
+  /** What a press on this agent's work is about. One that still works changes it all the time, and is only stopped. */
+  const workShown = (record: ParallelWorkspaceRecord) =>
+    `${record.id}\n${isParallelWorkspaceRunning(record) ? "" : (record.diff ?? "")}`
+  // Today's page has no line that keeps such a sentence: its next reload empties the one it has.
+  const newChanges = (text: string) => void showToast({ title: "These changes are new", description: text })
+  const confirmTwice = (
+    key: string,
+    action: () => void,
+    shown?: string,
+    refuse: (text: string) => void = newChanges,
+  ) => {
     if (keyHeld) return
     if (armedAction() === key) {
       if (!armedActionReady) return
       if (armedActionTimer) clearTimeout(armedActionTimer)
       setArmedAction("")
+      if (armedOn !== shown)
+        return refuse(
+          "This agent's work changed after you pressed, so nothing was done. Look at it again, then confirm.",
+        )
       action()
       return
     }
     setArmedAction(key)
+    armedOn = shown
     armedActionReady = false
     clearTimeout(armedActionWait)
     armedActionWait = setTimeout(() => (armedActionReady = true), 400)
@@ -3586,13 +3689,10 @@ export default function NewLayout(props: ParentProps) {
       description: "Vector is validating the isolated changes before updating main.",
     })
     const merged = await agentStep(record.id, "merge", async () => {
-      const current = await Promise.resolve()
-        .then(() => api.refresh(record.id))
-        .catch(() => record)
-      if (current.changedFilesCount) return api.merge(current.id, force, commit, { diff: record.diff, ...expected })
-      const message = "There are no isolated changes to merge."
-      fail(message)
-      showToast({ title: "Nothing to merge", description: message })
+      const candidate = await mergeCandidate(async () => api.refresh(record.id))
+      if (candidate.record) return api.merge(candidate.record.id, force, commit, { diff: record.diff, ...expected })
+      fail(candidate.blocked.description)
+      showToast(candidate.blocked)
       return undefined
     }).catch((error: unknown) => {
       const message = desktopWords(error)
@@ -3663,10 +3763,12 @@ export default function NewLayout(props: ParentProps) {
       showToast({ variant: "error", title: "Selective merge blocked", description: merged.error })
       return
     }
-    showToast({
-      title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
-      description: merged.finalSummary || merged.lastAction,
-    })
+    // The new design's review sheet says it itself, in the place this notice would cover.
+    if (!signature() || !surfaces.review.open() || parallelSelectedID() !== record.id)
+      showToast({
+        title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
+        description: merged.finalSummary || merged.lastAction,
+      })
     logParallelTimeline(
       "Selective review merged",
       "success",
@@ -4067,7 +4169,8 @@ export default function NewLayout(props: ParentProps) {
     )
   })
   const observeCodium = observeCodiumTurns(codiumTurnEnded)
-  // The 80% usage alert runs here, once for the app, so it does not wait for Settings → Usage to be open.
+  // The 80% usage alert runs here, so it does not wait for Settings → Usage to be open. Every window checks; the
+  // desktop's main process lets one of them send it (platform.usageAlerts).
   onCleanup(
     watchUsageAlerts({
       platform,
@@ -4171,13 +4274,12 @@ export default function NewLayout(props: ParentProps) {
       const model = byokProviders.connected().find((item) => item.id === key.providerID)?.models[key.modelID]
       return !!model && !!hostedServer(byokProviders.hosted(), key) && lacksSize(model)
     }
+    const options = modelOptions(byokProviders.connected())
     // The model a new session takes: the last one used that is still connected.
     const recent = byokModels.recent
       .list()
-      .find((item) =>
-        parallelModelOptions().some((o) => o.providerID === item.providerID && o.modelID === item.modelID),
-      )
-    return modelReady(recent, parallelModelOptions(), unsized)
+      .find((item) => options.some((o) => o.providerID === item.providerID && o.modelID === item.modelID))
+    return modelReady(recent, options, unsized)
   }
   const onboardingProviderVerified = () => Boolean(onboardingFlags().providerVerified)
   const onboardingProviderDone = () => onboardingProviderVerified() || onboardingProviderConnected()
@@ -4349,6 +4451,8 @@ export default function NewLayout(props: ParentProps) {
 
   const replayTour = () => {
     surfaces.gettingStarted.hide()
+    // The tour shows the sidebar, the header and the message box, which Settings has off the screen.
+    leaveCover()
     openDoor("walkthrough", { source: "replay" }, () => {
       setTourStep(0)
       navigate("/")
@@ -4910,7 +5014,13 @@ export default function NewLayout(props: ParentProps) {
                   type="button"
                   class="h-9 rounded-[9px] border border-[color:var(--vx-line)] px-3 text-[11.5px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                   disabled={!record().changedFilesCount || finishBusy(record().id)}
-                  onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                  onClick={() =>
+                    confirmTwice(
+                      `pr-${record().id}`,
+                      () => void openWorkspacePullRequest(record()),
+                      workShown(record()),
+                    )
+                  }
                 >
                   {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                 </button>
@@ -4919,7 +5029,13 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] px-3 text-[11.5px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                 disabled={stepping(record().id)}
-                onClick={() => confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(
+                    `discard-${record().id}`,
+                    () => void discardParallelWorkspace(record()),
+                    workShown(record()),
+                  )
+                }
               >
                 {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
               </button>
@@ -4928,7 +5044,9 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] bg-emerald-300 px-4 text-[11.5px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                 disabled={!record().changedFilesCount || finishBusy(record().id)}
-                onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()), workShown(record()))
+                }
               >
                 {agentSteps()[record().id] === "merge"
                   ? "Merging…"
@@ -5023,7 +5141,8 @@ export default function NewLayout(props: ParentProps) {
         }),
       merging: (id) => agentSteps()[id] === "merge",
     },
-    confirm: confirmTwice,
+    confirm: (key, run, record) =>
+      record ? confirmTwice(key, run, workShown(record), agentFailed(record.id)) : confirmTwice(key, run),
     armed: (key) => armedAction() === key,
   })
   // What the Pull Requests panel is given, and what Vectorscope reads from the bridge.
@@ -5047,7 +5166,7 @@ export default function NewLayout(props: ParentProps) {
               }
             >
               <Show when={serverSync().capabilities().vectorscopeRuns}>
-                <LocalReviewPanel parentID={activeWorkspaceScope().parentSessionId} directory={reviewFolder()} />
+                <LocalReviewPanel parentID={windowTask().parentSessionId} directory={reviewFolder()} />
               </Show>
               <Show
                 when={
@@ -5076,7 +5195,7 @@ export default function NewLayout(props: ParentProps) {
                 pr={input.pr()}
                 dismissed={input.dismissed()}
                 applied={input.applied()}
-                parentID={activeWorkspaceScope().parentSessionId}
+                parentID={windowTask().parentSessionId}
                 directory={reviewFolder()}
               />
             </Suspense>
@@ -5090,7 +5209,7 @@ export default function NewLayout(props: ParentProps) {
       if (!directory) throw new Error("Open a repository before running a review.")
       // The reviewers run as hidden helper sessions. Their spend counts towards the open task when there is one,
       // and the panel shows it live either way.
-      const parentID = activeWorkspaceScope().parentSessionId
+      const parentID = windowTask().parentSessionId
       const spend = trackReviewSpend((value) => input.onProgress?.({ type: "spend", ...value }))
       const stop = serverSDK().event.listen((event) => spend.observe(event.details))
       return runReview(
@@ -5120,8 +5239,7 @@ export default function NewLayout(props: ParentProps) {
       if (!reviewEvidenceAsked()) queueMicrotask(() => setReviewEvidenceAsked(true))
       return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
     },
-    onApplyFix: (fix) => {
-      const directory = reviewFolder()
+    onApplyFix: (fix, directory) => {
       if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
       return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
     },
@@ -5242,6 +5360,7 @@ export default function NewLayout(props: ParentProps) {
       branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
     },
     launcher: {
+      server: () => agentEngine().connection,
       mode: {
         get: parallelLaunchMode,
         set: (value) => {
@@ -5255,6 +5374,7 @@ export default function NewLayout(props: ParentProps) {
       runtimeLabel: parallelRuntimeLabel,
       runtimeReady: parallelRuntimeReady,
       hosts: hostLocallyRows,
+      hostsOff: { status: localReader.status, client: localReader.client, zdr: externalOffInZdr },
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
@@ -5317,7 +5437,7 @@ export default function NewLayout(props: ParentProps) {
         navigate("/")
       },
       newSession: (input) => {
-        const directory = activeWorkspaceScope().sourcePath
+        const directory = windowTask().sourcePath
         if (input?.worktree && directory) {
           tabs.newDraft({ server: server.key, directory, worktree: input.worktree }, "")
           return
@@ -6640,7 +6760,13 @@ export default function NewLayout(props: ParentProps) {
                         type="button"
                         class="h-9 rounded-[10px] border border-[color:var(--vx-line)] px-3 text-[12px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                         disabled={!record().changedFilesCount || finishBusy(record().id)}
-                        onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                        onClick={() =>
+                          confirmTwice(
+                            `pr-${record().id}`,
+                            () => void openWorkspacePullRequest(record()),
+                            workShown(record()),
+                          )
+                        }
                       >
                         {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                       </button>
@@ -6650,7 +6776,11 @@ export default function NewLayout(props: ParentProps) {
                       class="h-9 rounded-[10px] px-3 text-[12px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                       disabled={stepping(record().id)}
                       onClick={() =>
-                        confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))
+                        confirmTwice(
+                          `discard-${record().id}`,
+                          () => void discardParallelWorkspace(record()),
+                          workShown(record()),
+                        )
                       }
                     >
                       {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
@@ -6660,7 +6790,13 @@ export default function NewLayout(props: ParentProps) {
                       type="button"
                       class="h-9 rounded-[10px] bg-emerald-300 px-4 text-[12px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                       disabled={!record().changedFilesCount || finishBusy(record().id)}
-                      onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                      onClick={() =>
+                        confirmTwice(
+                          `merge-${record().id}`,
+                          () => void mergeParallelWorkspace(record()),
+                          workShown(record()),
+                        )
+                      }
                     >
                       {agentSteps()[record().id] === "merge"
                         ? "Merging…"
@@ -7972,6 +8108,7 @@ export default function NewLayout(props: ParentProps) {
                                         void mergeParallelWorkspace(record(), true, {
                                           message: effectiveCommitMessage().trim(),
                                         }),
+                                      workShown(record()),
                                     )
                                   }
                                 >
@@ -8173,7 +8310,13 @@ export default function NewLayout(props: ParentProps) {
                               class="rounded-[10px] border border-rose-400/30 px-4 py-2 text-sm text-rose-200/85 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-rose-400/[0.1] disabled:opacity-40"
                               classList={{ "bg-rose-400/[0.14]": armedAction() === "discard" }}
                               disabled={stepping(record().id)}
-                              onClick={() => confirmTwice("discard", () => void discardParallelWorkspace(record()))}
+                              onClick={() =>
+                                confirmTwice(
+                                  "discard",
+                                  () => void discardParallelWorkspace(record()),
+                                  workShown(record()),
+                                )
+                              }
                             >
                               {armedAction() === "discard" ? "Discard — sure?" : "Discard"}
                             </button>
@@ -8184,7 +8327,13 @@ export default function NewLayout(props: ParentProps) {
                                 class="vx-pill bg-[color:var(--vx-purple)] px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:brightness-110 active:scale-[0.985]"
                                 classList={{ "!bg-[color:var(--vx-purple-bright)]": armedAction() === "merge" }}
                                 disabled={finishBusy(record().id)}
-                                onClick={() => confirmTwice("merge", () => void mergeParallelWorkspace(record()))}
+                                onClick={() =>
+                                  confirmTwice(
+                                    "merge",
+                                    () => void mergeParallelWorkspace(record()),
+                                    workShown(record()),
+                                  )
+                                }
                               >
                                 {agentSteps()[record().id] === "merge"
                                   ? "Merging…"
@@ -8283,7 +8432,11 @@ export default function NewLayout(props: ParentProps) {
         />
       </Show>
 
-      <DialogReportBug open={surfaces.feedback.today()} onClose={() => surfaces.feedback.hide()} />
+      <DialogReportBug
+        open={surfaces.feedback.today()}
+        onClose={() => surfaces.feedback.hide()}
+        hold={() => holdAll(engines)}
+      />
 
       <HelpPanel open={surfaces.help.today()} onClose={() => surfaces.help.hide()} />
 

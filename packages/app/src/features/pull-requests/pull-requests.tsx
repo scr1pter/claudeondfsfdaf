@@ -19,13 +19,10 @@ import { LocalFixSlot, type LocalFixRender } from "@/features/vectorscope/local-
 import { agentsApi } from "@/features/github-agents/agents-model"
 import { GithubAgentsSetup } from "@/features/github-agents/setup-card"
 import {
-  afterFixes,
   askAgentPrompt,
   buildDesktopReview,
   checksForReview,
-  dismissalRule,
   REMEMBER_COPY,
-  fixMission,
   withoutDismissed,
   countBySeverity,
   estimateText,
@@ -34,7 +31,6 @@ import {
   keptDismissals,
   passLines,
   REBUILT_HINT,
-  rememberedRules,
   repoOf,
   reviewEvents,
   reviewFooter,
@@ -53,7 +49,6 @@ import {
   type ReviewOutcomeLite,
   type ReviewRequest,
   type ReviewTarget,
-  type RepoRulesApi,
   type WorkingTreeChanges,
   type WorkflowModel,
 } from "./ai-review"
@@ -65,6 +60,15 @@ import {
   pullRequestMergeAction,
   pullRequestProjectIsCurrent,
 } from "./pull-request-actions"
+import {
+  canFixInWorkspace,
+  createFindingActions,
+  DISMISS_REASONS,
+  fixInWorkspace,
+  REMEMBER,
+  REMEMBERED,
+  rulesApi,
+} from "./finding-actions"
 
 // Whether Vector can act on GitHub: the user's GitHub sign-in in Vector, or an existing GitHub CLI login.
 export type AccessStatus = {
@@ -139,14 +143,6 @@ type PullRequestsApi = {
 function api(): PullRequestsApi | undefined {
   return (globalThis.window as unknown as { api?: { pullRequests?: PullRequestsApi } } | undefined)?.api?.pullRequests
 }
-
-export function rulesApi(): RepoRulesApi | undefined {
-  return (globalThis.window as unknown as { api?: { repoRules?: RepoRulesApi } } | undefined)?.api?.repoRules
-}
-
-export const DISMISS_REASONS = ["Not a bug", "Intended behaviour", "Fixed elsewhere"]
-export const REMEMBER = REMEMBER_COPY.action
-export const REMEMBERED = REMEMBER_COPY.saved
 
 export type CiRun = {
   id: number
@@ -677,7 +673,8 @@ export type PullRequestsProps = {
   // evidence warnings when the open project opted into them ("modelEvidence": "warn", VS-07).
   automaticReviewModel?: () => WorkflowModel | undefined
   // Applies a finding's fix to the open project's files (see applyReviewFix).
-  onApplyFix?: (fix: ReviewFix) => Promise<"applied" | "changed">
+  /** `directory`: the checkout that was on screen when the fix was pressed. It can wait for others to be written. */
+  onApplyFix?: (fix: ReviewFix, directory: string | undefined) => Promise<"applied" | "changed">
   // Hands a prompt to the agent in the task on screen, or starts one with it.
   onAskAgent?: (text: string) => void
 }
@@ -706,13 +703,19 @@ export function createPullRequests(props: PullRequestsProps) {
   const [error, setError] = createSignal<string>()
   const [posted, setPosted] = createSignal(false)
   const [postedNote, setPostedNote] = createSignal<string>()
-  // Finding id → why it was dismissed. Dismissed findings stay visible, struck through, and are never posted.
-  const [dismissed, setDismissed] = createSignal<Record<string, string>>({})
-  // The repository rules "Don't flag this again" saved, so Undo can delete them.
-  const remembered = rememberedRules()
+  const actions = createFindingActions({
+    directory: () => props.projectPath,
+    findings: () => groups().flatMap((group) => group.findings),
+    applyFix: () => props.onApplyFix,
+    fail: setError,
+  })
+  const dismissed = actions.dismissed
+  const setDismissed = actions.setDismissed
+  const applied = actions.applied
+  const setApplied = actions.setApplied
+  const applyFix = actions.applyFix
+  const restore = actions.restore
   const [menuFor, setMenuFor] = createSignal<string>()
-  // Finding id → where applying its fix stands.
-  const [applied, setApplied] = createSignal<Record<string, "applying" | "applied" | "changed" | "failed">>({})
   const [query, setQuery] = createSignal("")
   const [severityFilter, setSeverityFilter] = createSignal<"all" | ReviewFindingView["severity"]>("all")
   const [ciRuns, setCiRuns] = createSignal<CiRun[]>([])
@@ -766,10 +769,7 @@ export function createPullRequests(props: PullRequestsProps) {
       : "Approve is off while a blocking finding stands."
   // One section per severity; dismissed findings sink to the bottom of theirs.
   const sections = () => findingSections(groups(), { filter: severityFilter(), dismissed: dismissed() })
-  const canFix = () =>
-    Boolean(
-      (globalThis.window as unknown as { api?: { parallelWorkspaces?: unknown } } | undefined)?.api?.parallelWorkspaces,
-    )
+  const canFix = canFixInWorkspace
   const shown = () => {
     const words = query().trim().toLowerCase()
     if (!words) return list()
@@ -1246,45 +1246,9 @@ export function createPullRequests(props: PullRequestsProps) {
     return done
   }
 
-  /** Returns the reason it ends with: a rule that could not be saved leaves the finding dismissed. */
-  const dismiss = async (finding: ReviewFindingView, reason: string) => {
-    const projectPath = props.projectPath
+  const dismiss = (finding: ReviewFindingView, reason: string) => {
     setMenuFor(undefined)
-    setDismissed((current) => ({ ...current, [finding.id]: reason }))
-    if (reason !== REMEMBER) return reason
-    const rules = rulesApi()
-    if (!rules || !projectPath) return reason
-    // The rule lands in .vector/RULES.md, which every later review reads as the repository's instructions.
-    return remembered
-      .save(finding.id, rules, {
-        description: dismissalRule(finding),
-        repositoryPath: projectPath,
-        filePatterns: [finding.path],
-      })
-      .then(
-        () => {
-          setDismissed((current) =>
-            current[finding.id] === REMEMBER ? { ...current, [finding.id]: REMEMBERED } : current,
-          )
-          return REMEMBERED
-        },
-        (cause: unknown) => {
-          setDismissed((current) =>
-            current[finding.id] === REMEMBER ? { ...current, [finding.id]: "Dismissed" } : current,
-          )
-          setError(`${REMEMBER_COPY.failed}: ${pullRequestErrorMessage(cause)}`)
-          return "Dismissed"
-        },
-      )
-  }
-
-  const restore = (finding: ReviewFindingView) => {
-    const reason = dismissed()[finding.id]
-    setDismissed((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== finding.id)))
-    if (reason !== REMEMBER && reason !== REMEMBERED) return
-    void remembered
-      .undo(finding.id)
-      .catch((cause: unknown) => setError(`${REMEMBER_COPY.undoFailed}: ${pullRequestErrorMessage(cause)}`))
+    return actions.dismiss(finding, reason)
   }
 
   // Hands the finding to an isolated agent workspace. The launcher opens with the task filled in; nothing runs until
@@ -1292,38 +1256,8 @@ export function createPullRequests(props: PullRequestsProps) {
   const fixWithAgent = (finding: ReviewFindingView) => {
     const pr = selected()
     if (!pr && panel.view !== "changes") return
-    globalThis.window?.dispatchEvent(
-      new CustomEvent("vector:delegate-parallel", { detail: { missions: [fixMission(pr, finding)] } }),
-    )
+    fixInWorkspace(pr, finding)
     props.onClose()
-  }
-
-  // Writes the finding's suggested change into the user's checkout, once the lines still read as they were reviewed.
-  // Fixes apply one at a time, so each reads the file the one before it wrote, and each allows for the lines the
-  // review's earlier fixes moved or rewrote next to it.
-  let applying: Promise<unknown> = Promise.resolve()
-  const applyFix = async (finding: ReviewFindingView) => {
-    const fix = finding.apply
-    const apply = props.onApplyFix
-    const state = applied()[finding.id]
-    if (!fix || !apply || state === "applying" || state === "applied") return
-    setApplied((current) => ({ ...current, [finding.id]: "applying" }))
-    const turn = applying.then(async () => {
-      const earlier = groups()
-        .flatMap((group) => group.findings)
-        .flatMap((other) => (other.apply && applied()[other.id] === "applied" ? [other.apply] : []))
-      const edit = afterFixes(fix, earlier)
-      const result = edit
-        ? await apply(edit).catch((cause: unknown) => {
-            setError(`Vector could not apply the fix: ${pullRequestErrorMessage(cause)}`)
-            return "failed" as const
-          })
-        : ("changed" as const)
-      setApplied((current) => ({ ...current, [finding.id]: result }))
-      return result
-    })
-    applying = turn
-    return turn
   }
 
   // Hands the finding to the agent in the task on screen, which works in the checkout that was reviewed.

@@ -2,7 +2,7 @@
 // and the input check.
 // Today's card (computer-card.tsx), the Signature one (signature/screens/tasks/hands-card.tsx) and its watch window
 // (signature/screens/session-dialogs/watch.tsx) use it.
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
@@ -76,6 +76,22 @@ export function createHolder(props: {
     )
   }
 
+  // Resume stands where Take over stood, and a hand on its way there has already paused the run by moving.
+  const [settled, setSettled] = createSignal(props.card.resume)
+  createEffect(
+    on(
+      // A memo, for the card is a new object with each state the desktop publishes.
+      createMemo(() => props.card.resume),
+      (resume) => {
+        setSettled(false)
+        if (!resume) return
+        const timer = setTimeout(() => setSettled(true), Computer.LIMITS.resumeArmMs)
+        onCleanup(() => clearTimeout(timer))
+      },
+      { defer: true },
+    ),
+  )
+
   return {
     t,
     now,
@@ -88,8 +104,9 @@ export function createHolder(props: {
     resume: () => run(() => desktop!.command("resume")),
     /** Opens the mouse and keyboard check the card asks for in place of Resume. */
     checkInput: () => (props.card.checkInput ? computerState?.checkInput : undefined),
-    /** Windows Resume waits until its input setup is verified. */
-    resumeReady: () => computerState?.state()?.backend !== "local-windows" || !!computerState?.resumeReady?.(),
+    /** Inert at first, so a click meant for Take over never resumes; on Windows also until the input check has passed. */
+    resumeReady: () =>
+      settled() && (computerState?.state()?.backend !== "local-windows" || !!computerState?.resumeReady?.()),
   }
 }
 

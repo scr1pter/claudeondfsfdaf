@@ -269,6 +269,9 @@ export type Session = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -2825,6 +2828,10 @@ export type ConfigLocked = {
   }
 }
 
+export type GlobalZdr = {
+  enabled: boolean
+}
+
 export type ConsoleState = {
   consoleManagedProviders: Array<string>
   activeOrgName?: string
@@ -2908,6 +2915,7 @@ export type ProjectTrustStatus = {
   settings: boolean
   approvable: boolean
   revoked?: boolean
+  changed?: boolean
 }
 
 export type EffectHttpApiErrorForbidden = {
@@ -3187,6 +3195,9 @@ export type GlobalSession = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
   project: ProjectSummary | null
@@ -3384,6 +3395,13 @@ export type VcsFileStatus = {
   status: "added" | "deleted" | "modified"
 }
 
+export type VcsReadError = {
+  name: "VcsReadError"
+  data: {
+    message: string
+  }
+}
+
 export type VcsFileDiff = {
   file: string
   patch?: string
@@ -3396,13 +3414,14 @@ export type VcsApplyError = {
   name: "VcsApplyError"
   data: {
     message: string
-    reason: "non-git" | "not-clean"
+    reason: "non-git" | "not-clean" | "refused"
   }
 }
 
 export type VcsCommitResult = {
   committed: boolean
   sha?: string
+  leftOut?: Array<string>
 }
 
 export type VcsCommitError = {
@@ -4915,6 +4934,13 @@ export type Project = {
   sandboxes: Array<string>
 }
 
+export type ProjectGitInitError = {
+  name: "ProjectGitInitError"
+  data: {
+    message: string
+  }
+}
+
 export type ProjectNotFoundError = {
   _tag: "ProjectNotFoundError"
   projectID: string
@@ -5139,6 +5165,9 @@ export type Session1 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5209,6 +5238,9 @@ export type Session2 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5354,6 +5386,9 @@ export type Session3 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5436,6 +5471,9 @@ export type Session4 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5506,6 +5544,9 @@ export type Session5 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5576,6 +5617,9 @@ export type Session6 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5650,6 +5694,9 @@ export type Session7 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5768,8 +5815,22 @@ export type Session8 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
+}
+
+export type SessionRevertChanged = {
+  files: Array<{
+    file: string
+    removed: boolean
+  }>
+  /**
+   * The undo changed files Vector keeps no copy of: ones the repository ignores, or ones too large for a snapshot
+   */
+  uncovered: boolean
 }
 
 export type Session9 = {
@@ -5838,6 +5899,9 @@ export type Session9 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -6733,6 +6797,9 @@ export type RevertState = {
   messageID: string
   partID?: string
   snapshot?: string
+  after?: string
+  kept?: Array<string>
+  uncovered?: boolean
   diff?: string
   files?: Array<FileDiff>
 }
@@ -6885,7 +6952,7 @@ export type ComputerState2 = {
   step?: string
   pause?: ComputerPauseReason
   secureInputHolder?: string
-  problem?: "helper_restart" | "input_check" | "stop_shortcut"
+  problem?: "helper_restart" | "input_check" | "stop_shortcut" | "turn_running"
   ask?: {
     requestID: string
     directory: string
@@ -13004,6 +13071,35 @@ export type GlobalConfigForgetResponses = {
 
 export type GlobalConfigForgetResponse = GlobalConfigForgetResponses[keyof GlobalConfigForgetResponses]
 
+export type GlobalZdrData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/zdr"
+}
+
+export type GlobalZdrErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type GlobalZdrError = GlobalZdrErrors[keyof GlobalZdrErrors]
+
+export type GlobalZdrResponses = {
+  /**
+   * Whether zero data retention is on for this computer
+   */
+  200: GlobalZdr
+}
+
+export type GlobalZdrResponse = GlobalZdrResponses[keyof GlobalZdrResponses]
+
 export type GlobalDisposeData = {
   body?: never
   path?: never
@@ -15469,9 +15565,9 @@ export type VcsStatusData = {
 
 export type VcsStatusErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -15503,9 +15599,9 @@ export type VcsDiffData = {
 
 export type VcsDiffErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -15535,9 +15631,9 @@ export type VcsDiffRawData = {
 
 export type VcsDiffRawErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -19440,9 +19536,9 @@ export type ProjectInitGitData = {
 
 export type ProjectInitGitErrors = {
   /**
-   * Bad request
+   * ProjectGitInitError | InvalidRequestError
    */
-  400: BadRequestError
+  400: ProjectGitInitError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -22033,6 +22129,7 @@ export type SessionRevertData = {
   body?: {
     messageID: string
     partID?: string
+    overwrite?: Array<string>
   }
   path: {
     sessionID: string
@@ -22074,8 +22171,53 @@ export type SessionRevertResponses = {
 
 export type SessionRevertResponse = SessionRevertResponses[keyof SessionRevertResponses]
 
-export type SessionUnrevertData = {
+export type SessionRevertChangedData = {
   body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+    messageID?: string
+  }
+  url: "/session/{sessionID}/revert/changed"
+}
+
+export type SessionRevertChangedErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * SessionBusyError | ConflictError
+   */
+  409: SessionBusyError | ConflictError
+}
+
+export type SessionRevertChangedError = SessionRevertChangedErrors[keyof SessionRevertChangedErrors]
+
+export type SessionRevertChangedResponses = {
+  /**
+   * Files that changed since the pending undo
+   */
+  200: SessionRevertChanged
+}
+
+export type SessionRevertChangedResponse = SessionRevertChangedResponses[keyof SessionRevertChangedResponses]
+
+export type SessionUnrevertData = {
+  body?: {
+    overwrite?: Array<string>
+  }
   path: {
     sessionID: string
   }

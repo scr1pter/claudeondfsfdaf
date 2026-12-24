@@ -70,7 +70,7 @@ async function open(page: Page, input: Input = {}) {
         ...setup.mock,
         ...(input.agents === 0 ? { sessionStatus: {} } : {}),
         // An engine that says nothing of its flags holds every question for the help assistant.
-        capabilities: { zeroDataRetention: Boolean(input.zdr) },
+        capabilities: { backgroundSubagents: false, zeroDataRetention: Boolean(input.zdr) },
         ...(input.events ? { events: () => input.events!.splice(0), eventRetry: 100, permissions: [] } : {}),
       },
     },
@@ -386,7 +386,9 @@ test.describe("Getting started", () => {
     await openStarting(page)
     await starting(page).getByRole("button", { name: "Hide Getting started" }).click()
     await expect(starting(page)).toHaveCount(0)
-    await expect(page.getByText("Getting started is hidden. Help › Take the tour still works.")).toBeVisible()
+    await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText(
+      "Getting started is hidden. Help › Take the tour still works.",
+    )
     expect(await flags(page)).toMatchObject({ dismissed: true })
     await reload(page)
     await moreButton(page).click()
@@ -580,6 +582,8 @@ test.describe("a question that comes by itself", () => {
   test("waits until the bug report is closed, whose text goes on and stays", async ({ page }) => {
     const answer = await late(page)
     await fromHelp(page, "Send feedback")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await expect(feedback(page).getByRole("textbox")).toBeFocused()
     await page.keyboard.type("The panel ")
     await answer()
     await alone(page, feedback(page))
@@ -785,6 +789,38 @@ test.describe("the Help drawer", () => {
     expect(asked).toHaveLength(1)
   })
 
+  test("today's panel holds a question too while zero data retention is on or not known", async ({ page }) => {
+    const engine = { says: "nothing" as "nothing" | "on" | "off" }
+    const asked = await noteQuestions(page)
+    await open(page, {
+      on: false,
+      zdr: (route) =>
+        engine.says === "nothing"
+          ? route.fulfill({ status: 500, json: { name: "UnknownError", data: {} }, headers: CORS })
+          : route.fulfill({ json: status(engine.says === "on"), headers: CORS }),
+    })
+    await page.getByRole("button", { name: "Help", exact: true }).click()
+    await page.getByRole("dialog", { name: "Vector help" }).getByRole("button", { name: "Diagnostics" }).click()
+    const panel = page.getByRole("complementary", { name: "Vector Help AI Assistant" })
+    const box = panel.getByRole("textbox")
+    await box.fill("Where is Settings?")
+    await box.press("Enter")
+    await expect(panel).toContainText(
+      "Your question was not sent. Vector could not check whether zero data retention is on",
+    )
+    await expect(box).toHaveValue("Where is Settings?")
+    engine.says = "on"
+    await box.press("Enter")
+    await expect(panel).toContainText("off while zero data retention is on, because")
+    expect(asked).toHaveLength(0)
+    // The one that is sent takes along none that was held.
+    engine.says = "off"
+    await box.fill("And the terminal?")
+    await box.press("Enter")
+    await expect(panel).toContainText("Answer 1")
+    expect(asked.map((item) => item.messages.map((message) => message.content))).toEqual([["And the terminal?"]])
+  })
+
   // The flags say whether the engine has zero data retention at all; the app reads them for itself as it starts, so they
   // change here once it runs.
   const FLAGS_URL = /\/experimental\/capabilities(?:\?|$)/
@@ -824,8 +860,8 @@ test.describe("the Help drawer", () => {
       await expect(field(page)).toHaveValue("Where is Settings?")
       expect(asked, JSON.stringify(answer)).toHaveLength(0)
     }
-    // Other flags without it: an engine from before zero data retention.
-    await flagsAnswer(page, { json: { workflows: true } })
+    // Its flags without it: an engine from before zero data retention.
+    await flagsAnswer(page, { json: { backgroundSubagents: false, workflows: true } })
     await enter(page)
     await expect(help(page).getByRole("log")).toContainText("Answer 1")
     expect(asked).toHaveLength(1)
@@ -909,15 +945,16 @@ test.describe("the Help drawer", () => {
       await send("Where is Settings?")
       await held(page)
       await page.keyboard.press("Escape")
-      // The message above gives a reason to go to Settings.
-      await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Settings", exact: true }).click()
-      await expect(page).toHaveURL(/\/place\/settings/)
+      await verbs(page)
+        .getByRole("button", { name: /^Artifacts/ })
+        .click()
+      await expect(page).toHaveURL(/\/place\/artifacts/)
       await openHelp(page)
       await expect(field(page)).toHaveValue("Where is Settings?")
       await field(page).press("Enter")
       await held(page)
       await field(page).fill("")
-      await send("A new question over Settings")
+      await send("A new question over Artifacts")
       await held(page)
       expect(asked).toHaveLength(0)
     })
@@ -976,8 +1013,11 @@ test.describe("the Help drawer", () => {
       const { asked, engine, go, send } = await start(page, remote)
       engine.on = false
       await go()
-      await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Settings", exact: true }).click()
-      await expect(page).toHaveURL(/\/place\/settings/)
+      // A place with the sidebar beside it, which holds the server's own menu.
+      await verbs(page)
+        .getByRole("button", { name: /^Artifacts/ })
+        .click()
+      await expect(page).toHaveURL(/\/place\/artifacts/)
       const host = page.locator('[data-vxs-part="tree-host"]').filter({ hasText: remote.name })
       await host.locator('[data-vxs-part="tree-host-head"]').hover()
       await host.locator('[data-component="vxs-tree-view"]').click()
@@ -990,7 +1030,7 @@ test.describe("the Help drawer", () => {
       await expect(host).toHaveCount(0)
       await page.keyboard.press("Escape")
       await expect(servers).toHaveCount(0)
-      await expect(page).toHaveURL(/\/place\/settings/)
+      await expect(page).toHaveURL(/\/place\/artifacts/)
       await openHelp(page)
       await send("Where is Settings?")
       await expect(help(page).getByRole("log")).toContainText("Answer 1")
@@ -1090,7 +1130,7 @@ test.describe("the Help drawer", () => {
     await expect(field(page)).toBeFocused()
   })
 
-  test("Escape still works beside it: in the Changes panel and in Settings", async ({ page }) => {
+  test("Escape still works beside it: in the Changes panel and in a full view", async ({ page }) => {
     await open(page)
     const changes = page.locator('[data-vxs-tool="changes"]')
     await changes.click()
@@ -1106,16 +1146,19 @@ test.describe("the Help drawer", () => {
     await expect(changes).toHaveAttribute("aria-pressed", "false")
     await expect(help(page)).toBeVisible()
 
-    await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Settings" }).click()
-    await expect(page).toHaveURL(/\/place\/settings/)
+    // Settings has the whole window, without the sidebar and its Help: any other full view has both.
+    await verbs(page)
+      .getByRole("button", { name: /^Artifacts/ })
+      .click()
+    await expect(page).toHaveURL(/\/place\/artifacts/)
     await openHelp(page)
     await page.keyboard.press("Escape")
     await expect(help(page)).toHaveCount(0)
-    await expect(page).toHaveURL(/\/place\/settings/)
+    await expect(page).toHaveURL(/\/place\/artifacts/)
     await openHelp(page)
-    await page.locator('[data-vxs="route-header"]').click({ position: { x: 300, y: 10 } })
+    await page.locator('[data-vxs-place="artifacts"]').click({ position: { x: 40, y: 20 } })
     await page.keyboard.press("Escape")
-    await expect(page).not.toHaveURL(/\/place\/settings/)
+    await expect(page).not.toHaveURL(/\/place\/artifacts/)
   })
 
   test("the conversation stays where it was while the documentation shows", async ({ page }) => {
@@ -1240,6 +1283,20 @@ test.describe("Send feedback", () => {
     await expect(feedback(page)).toHaveCount(0)
     await expect(helpButton(page)).toBeFocused()
     expect(reports).toHaveLength(1)
+  })
+
+  test("Cancel and Close give the focus back to Help, by mouse and by keyboard", async ({ page }) => {
+    await open(page)
+    for (const name of ["Cancel", "Close Report a bug"]) {
+      await fromHelp(page, "Send feedback")
+      await feedback(page).getByRole("button", { name, exact: true }).click()
+      await expect(feedback(page)).toHaveCount(0)
+      await expect(helpButton(page)).toBeFocused()
+      await fromHelp(page, "Send feedback")
+      await feedback(page).getByRole("button", { name, exact: true }).press("Enter")
+      await expect(feedback(page)).toHaveCount(0)
+      await expect(helpButton(page)).toBeFocused()
+    }
   })
 
   test("keeps the text when the report could not go, and waits for the answer", async ({ page }) => {
@@ -1394,10 +1451,27 @@ test.describe("release notes", () => {
     // Not shown yet, so not read: a window closed now has them again the next time.
     expect(await seenVersion(page)).toBe("0.0.1")
     await expect(feedback(page).getByRole("textbox", { name: "Bug report" })).toHaveValue("Half a report")
+    // Nothing is drawn over the report, so it stays on its own layer.
+    await expect(page.locator('[data-vxs="dialog-frame"]')).toHaveCSS("z-index", "200")
     await feedback(page).getByRole("button", { name: "Cancel" }).click()
     await expect(notes(page)).toBeVisible()
     await expect(notes(page).getByRole("button", { name: "Next" })).toBeFocused()
     await expect.poll(() => seenVersion(page)).not.toBe("0.0.1")
+  })
+
+  test("wait for the tour, which goes on", async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    await open(page, { notes: NOTES, answer: gate.promise })
+    await fromHelp(page, "Take the tour")
+    await expect(tour(page)).toBeVisible()
+    const answered = page.waitForResponse("https://vectordev.ai/changelog.json")
+    gate.resolve()
+    await answered
+    await wait(page)
+    await expect(tour(page)).toBeVisible()
+    await expect(notes(page)).toHaveCount(0)
+    await tour(page).getByRole("button", { name: "Skip" }).click()
+    await expect(notes(page)).toBeVisible()
   })
 
   test("a long word stays inside", async ({ page }) => {

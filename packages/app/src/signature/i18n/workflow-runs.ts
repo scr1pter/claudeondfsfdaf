@@ -29,6 +29,7 @@ export const workflowRuns = {
   "vxs.runs.tasks.started": "{{done}} of {{total}} tasks",
   "vxs.runs.tasks.done": "{{done}} of {{total}} tasks done",
   "vxs.runs.when.started": "started {{ago}}",
+  "vxs.runs.when.resumed": "resumed {{ago}}",
   "vxs.runs.when.finished": "finished {{ago}}",
   "vxs.runs.when.stopped": "stopped {{ago}}",
   "vxs.runs.when.merged": "merged {{ago}}",

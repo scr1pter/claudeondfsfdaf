@@ -3,7 +3,7 @@
 // something is dragged over the box. The state stays in components/prompt-input.tsx; these only draw. Their look is in
 // docks.css.
 
-import { type ComponentProps, createMemo, For, Show } from "solid-js"
+import { type ComponentProps, createMemo, For, Match, Show, Switch } from "solid-js"
 import { getFilename, getFilenameTruncated } from "@vectordevai/core/util/path"
 import type { Research } from "@vectordevai/schema/research"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -22,6 +22,9 @@ import { isPreviewAttachment } from "@/features/preview-inspect/preview-inspect-
 import { DEPTHS, SCOPES, scopeLabel, type Depth } from "@/features/research/research-model"
 import { TerminalFailureChips } from "@/features/terminal-failure/terminal-failure-chips"
 import { isFailureAttachment } from "@/features/terminal-failure/terminal-failure-model"
+import { ErrorGlyph, LogGlyph, TargetGlyph } from "../screens/browser/inspect/glyphs"
+import { readReport, splitAttachments, type Chip } from "../screens/browser/inspect/report"
+import { chipRemoved } from "../screens/browser/inspect/store"
 import { PlanChip } from "../screens/plan/plan-chip"
 import { ChipMenuRadioItem } from "./chip-menu"
 
@@ -35,23 +38,29 @@ export const size = (bytes: number) => {
 }
 
 /**
- * What is attached to the message: a failed terminal command, a picked element or page errors as the chip that opens
- * what will be sent (today's own), and every other file as a tile.
+ * What is attached to the message: a failed terminal command or page errors as the chip that opens what will be sent
+ * (today's own), what Inspect picked or read as its own chip, and every other file as a tile.
  */
 export function SignatureAttachments(props: ComponentProps<typeof FileTiles>) {
+  const errors = createMemo(() =>
+    props.attachments.filter((attachment) => isPreviewAttachment(attachment) && !readReport(attachment)),
+  )
   const files = createMemo(() =>
-    props.attachments.filter((attachment) => !isFailureAttachment(attachment) && !isPreviewAttachment(attachment)),
+    props.attachments.filter((attachment) => !isFailureAttachment(attachment) && !errors().includes(attachment)),
   )
   return (
     <>
       <TerminalFailureChips attachments={props.attachments} onRemove={props.onRemove} />
-      <PreviewChips attachments={props.attachments} onRemove={props.onRemove} />
+      <PreviewChips attachments={errors()} onRemove={props.onRemove} />
       <FileTiles attachments={files()} onOpen={props.onOpen} onRemove={props.onRemove} />
     </>
   )
 }
 
-/** The attached files, one 48 px tile each: the picture (or a file mark), its name along the bottom, and Remove. */
+/**
+ * What Inspect attached, a chip each, and the other files, one 48 px tile each: the picture (or a file mark), its name
+ * along the bottom, and Remove.
+ */
 function FileTiles(props: {
   attachments: ImageAttachmentPart[]
   /** Open a picture at full size. */
@@ -59,69 +68,157 @@ function FileTiles(props: {
   onRemove: (id: string) => void
 }) {
   const language = useLanguage()
+  const files = createMemo(() => splitAttachments(props.attachments))
   return (
-    <Show when={props.attachments.length > 0}>
-      <div data-slot="attachments">
-        <For each={props.attachments}>
-          {(attachment) => {
-            const picture = attachment.mime.startsWith("image/")
-            return (
-              <div
-                data-slot="tile"
-                title={
-                  attachment.bytes === undefined
-                    ? attachment.filename
-                    : language.t("vxs.composer.attachment.title", {
-                        name: attachment.filename,
-                        size: size(attachment.bytes),
-                      })
-                }
-              >
-                <Show
-                  when={picture}
-                  fallback={
-                    <div data-slot="picture" role="img" aria-label={attachment.filename}>
-                      <VxsIcon name="file" size={16} />
-                      <span data-slot="name">{attachment.filename}</span>
-                    </div>
+    <>
+      <Show when={files().chips.length > 0}>
+        <div data-slot="picks">
+          {/* By the files, which stay the same objects while the message is typed. */}
+          <For each={files().chips.map((chip) => chip.part)}>
+            {(part) => (
+              <Show when={files().chips.find((chip) => chip.part === part)}>
+                {(chip) => <PickChip chip={chip()} onOpen={props.onOpen} onRemove={props.onRemove} />}
+              </Show>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={files().others.length > 0}>
+        <div data-slot="attachments">
+          <For each={files().others}>
+            {(attachment) => {
+              const picture = attachment.mime.startsWith("image/")
+              return (
+                <div
+                  data-slot="tile"
+                  title={
+                    attachment.bytes === undefined
+                      ? attachment.filename
+                      : language.t("vxs.composer.attachment.title", {
+                          name: attachment.filename,
+                          size: size(attachment.bytes),
+                        })
                   }
                 >
+                  <Show
+                    when={picture}
+                    fallback={
+                      <div data-slot="picture" role="img" aria-label={attachment.filename}>
+                        <VxsIcon name="file" size={16} />
+                        <span data-slot="name">{attachment.filename}</span>
+                      </div>
+                    }
+                  >
+                    <button
+                      type="button"
+                      data-slot="picture"
+                      aria-label={language.t("vxs.composer.attachment.open", { name: attachment.filename })}
+                      onClick={() => props.onOpen(attachment)}
+                    >
+                      <img src={attachment.dataUrl} alt="" draggable={false} />
+                      <span data-slot="name">{attachment.filename}</span>
+                    </button>
+                  </Show>
                   <button
                     type="button"
-                    data-slot="picture"
-                    aria-label={language.t("vxs.composer.attachment.open", { name: attachment.filename })}
-                    onClick={() => props.onOpen(attachment)}
+                    data-slot="remove"
+                    aria-label={language.t("vxs.composer.attachment.remove", { name: attachment.filename })}
+                    title={language.t("vxs.composer.attachment.removeTip")}
+                    onClick={() => props.onRemove(attachment.id)}
                   >
-                    <img src={attachment.dataUrl} alt="" draggable={false} />
-                    <span data-slot="name">{attachment.filename}</span>
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.5"
+                      stroke-linecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d={CROSS} />
+                    </svg>
                   </button>
-                </Show>
-                <button
-                  type="button"
-                  data-slot="remove"
-                  aria-label={language.t("vxs.composer.attachment.remove", { name: attachment.filename })}
-                  title={language.t("vxs.composer.attachment.removeTip")}
-                  onClick={() => props.onRemove(attachment.id)}
-                >
-                  <svg
-                    width="10"
-                    height="10"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.5"
-                    stroke-linecap="round"
-                    aria-hidden="true"
-                  >
-                    <path d={CROSS} />
-                  </svg>
-                </button>
-              </div>
-            )
-          }}
-        </For>
-      </div>
-    </Show>
+                </div>
+              )
+            }}
+          </For>
+        </div>
+      </Show>
+    </>
+  )
+}
+
+/** What Inspect sent to the message: a picked element or area with its number and picture, or a row of the logs. */
+function PickChip(props: { chip: Chip; onOpen(picture: ImageAttachmentPart): void; onRemove(id: string): void }) {
+  const language = useLanguage()
+  const label = () => props.chip.report.label
+  return (
+    <span
+      data-slot="pick"
+      data-picked={props.chip.number === undefined ? undefined : ""}
+      data-bad={props.chip.report.bad ? "" : undefined}
+      title={props.chip.report.note || label()}
+    >
+      <Show when={props.chip.number}>
+        <span aria-hidden="true" data-slot="number">
+          {props.chip.number}
+        </span>
+      </Show>
+      <span data-slot="mark">
+        <Switch fallback={<LogGlyph />}>
+          <Match when={props.chip.number !== undefined}>
+            <TargetGlyph />
+          </Match>
+          <Match when={props.chip.report.bad}>
+            <ErrorGlyph />
+          </Match>
+        </Switch>
+      </span>
+      <span data-slot="label">{label()}</span>
+      <Show when={props.chip.picture}>
+        {(picture) => (
+          <button
+            type="button"
+            data-slot="thumb"
+            aria-label={language.t("vxs.inspect.chip.open", { label: label() })}
+            title={language.t("vxs.inspect.chip.openTip")}
+            onClick={() => props.onOpen(picture())}
+          >
+            <img src={picture().dataUrl} alt="" draggable={false} />
+          </button>
+        )}
+      </Show>
+      <button
+        type="button"
+        data-slot="drop-pick"
+        aria-label={
+          props.chip.number === undefined
+            ? language.t("vxs.inspect.chip.remove", { label: label() })
+            : language.t("vxs.inspect.chip.removePick", { n: props.chip.number, label: label() })
+        }
+        title={language.t("vxs.inspect.chip.removeTip")}
+        onClick={() => {
+          const picture = props.chip.picture
+          chipRemoved(props.chip.part.id)
+          props.onRemove(props.chip.part.id)
+          if (picture) props.onRemove(picture.id)
+        }}
+      >
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path d={CROSS} />
+        </svg>
+      </button>
+    </span>
   )
 }
 

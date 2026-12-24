@@ -4,7 +4,7 @@
 // Run: bunx playwright test e2e/signature/plan-edit.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import type { SessionPlan } from "@vectordevai/schema/session-plan"
-import { installScenario, projects, WARN_ID } from "../tools/signature-scenarios/base"
+import { installScenario, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
 import scenario, { PLAN, PLAN_FILE, planMessages, type PlanOptions } from "../tools/signature-scenarios/plan"
 import { seedSignature } from "./flag"
 
@@ -30,7 +30,14 @@ function posts(request: Request) {
   return new RegExp(`/session/${WARN_ID}/(prompt_async|message)$`).test(new URL(request.url()).pathname)
 }
 
-async function open(page: Page, options: PlanOptions & { older?: () => number } = {}) {
+/** The first page of the conversation's messages, and the older ones. */
+const READS = new RegExp(`/session/${WARN_ID}/message\\?`)
+
+/** With `read` the messages wait for it and the pane stays closed: nothing of the conversation shows before them. */
+async function open(
+  page: Page,
+  options: PlanOptions & { older?: () => number; read?: () => Promise<void>; first?: string } = {},
+) {
   const setup = scenario(options)
   const queue: unknown[] = []
   const first = setup.mock.events?.() ?? []
@@ -56,12 +63,19 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
         ? route.fallback()
         : route.fulfill({ status: older(), headers: { "access-control-allow-origin": "*" }, json: {} }),
     )
+  if (options.read)
+    await page.route(READS, async (route) => {
+      await options.read?.()
+      await route.fallback()
+    })
   await seedSignature(page, { storage: setup.storage })
-  await page.goto(setup.paths.session)
+  await page.goto(setup.paths.session.replace(WARN_ID, options.first ?? WARN_ID))
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await page.locator('[data-vxs-tool="panels"]').click()
-  await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
-  await expect(pane(page)).toBeVisible()
+  if (!options.read) {
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+    await expect(pane(page)).toBeVisible()
+  }
 
   const push = (type: string, properties: Record<string, unknown>) =>
     queue.push({
@@ -79,6 +93,11 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
   }
   return {
     sent,
+    /** The app has read every event so far: it asks for the next ones only after it. */
+    heard: async () => {
+      await expect.poll(() => queue.length).toBe(0)
+      await page.waitForRequest(/\/global\/event(\?|$)/)
+    },
     works: (type: "busy" | "idle") => push("session.status", { status: { type } }),
     /** A message of the person's with a plan marker, from this window or another. */
     user: (id: string, op: unknown) =>
@@ -356,11 +375,11 @@ test("Changes names the file a chip asked for only while it stays open", async (
   await open(page)
   const says = page.locator('[data-vxs-plan="changes"]')
   await pane(page).getByRole("button", { name: "pull-requests.tsx", exact: true }).click()
-  await expect(says).toHaveText("pull-requests.tsx hasn’t changed yet. Vector edits it after you approve the plan.")
+  await expect(says).toHaveText("No changes yetpull-requests.tsx hasn’t changed yet. Vector edits it after you approve the plan.")
   await stripTab(page, "Plan").click()
   await expect(pane(page)).toBeVisible()
   await stripTab(page, "Changes").click()
-  await expect(says).toHaveText("Vector edits files after you approve the plan.")
+  await expect(says).toHaveText("No changes yetVector edits files after you approve the plan.")
 })
 
 test("a file chip leaves the keyboard on the Changes tab it opens", async ({ page }) => {
@@ -496,6 +515,45 @@ test("a plan whose messages cannot be read says so, and Try again reads them", a
   await expect(pane(page).getByRole("alert")).toHaveCount(0)
   await expect.poll(() => pane(page).evaluate((root) => root.contains(document.activeElement))).toBe(true)
 })
+
+test("an edited plan is still there when the conversation is opened again, with the comment that waits", async ({
+  page,
+}) => {
+  const [first, ...rest] = PLAN.steps
+  const edited = { ...PLAN, version: "edit_1", steps: [{ ...first!, title: "Mine" }, ...rest] }
+  await open(page, { edited, older: () => 200 })
+  await expect(pane(page).getByText("Mine", { exact: true })).toBeVisible()
+  await expect(footer(page).getByRole("button", { name: "Approve and run", exact: true })).toBeVisible()
+  await expect(chips(page)).toContainText("Plan · Step 3")
+  await expect(chips(page)).toContainText(NOTE)
+})
+
+// Another window or a helper can write while the conversation's own messages are still read. The session itself is
+// always there before them: the page takes its folder from it.
+for (const first of [WARN_ID, "ses_installer"])
+  test(`a message that comes before the messages of the ${first === WARN_ID ? "open" : "next"} conversation are read takes no comment away`, async ({
+    page,
+  }) => {
+    const read = Promise.withResolvers<void>()
+    const asked = Promise.withResolvers<void>()
+    const app = await open(page, {
+      first,
+      read: () => {
+        asked.resolve()
+        return read.promise
+      },
+    })
+    if (first === WARN_ID) await asked.promise
+    app.user("msg_2000_user", undefined)
+    await app.heard()
+    if (first !== WARN_ID) await page.getByText(WARN_TITLE, { exact: true }).first().click()
+    await asked.promise
+    await app.heard()
+    read.resolve()
+    await expect(dockApprove(page)).toBeVisible()
+    await expect(chips(page)).toContainText("Plan · Step 3")
+    await expect(chips(page)).toContainText(NOTE)
+  })
 
 test("while an edit has changes the dock cannot run the version before it, with the pane closed too", async ({
   page,

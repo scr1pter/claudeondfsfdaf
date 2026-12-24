@@ -21,6 +21,8 @@ const UNANSWERED_MS = 20_000
 // years of daily occurrences fit comfortably; past that the record re-anchors
 // wherever the walk stopped rather than spinning on a pathological rule.
 const MAX_CATCH_UP_OCCURRENCES = 800
+/** Why a run did not start: the engine did not say whether zero data retention is on, which counts as on. */
+export const ZDR_UNKNOWN = "Vector can't tell whether zero data retention is on, so nothing was sent."
 
 export type ScheduledAgentStatus = "scheduled" | "running" | "completed" | "failed" | "canceled"
 
@@ -534,16 +536,18 @@ export function createScheduledAgents(
       )
     }
     // While zero data retention is on the engine refuses every prompt sent here,
-    // and a session opened for one would stay behind empty after each run. An
-    // engine that does not answer this refuses the prompt itself.
+    // and a session opened for one would stay behind empty after each run. Only
+    // its plain "off" starts one. A session that is there already is asked: the
+    // engine's own answer counts.
     if (!target.sessionId) {
-      const policy = await request<{ enabled?: unknown } | undefined>(engine, "/zdr", {
+      const policy = await request<{ enabled?: unknown } | undefined>(engine, "/global/zdr", {
         signal: AbortSignal.timeout(20_000),
       }).catch(() => undefined)
       if (policy?.enabled === true) {
         const { ReviewSessionAdmission } = await import("@vectordevai/core/review/session-admission")
         throw new Error(ReviewSessionAdmission.GLOBAL_REFUSAL)
       }
+      if (policy?.enabled !== false) throw new Error(ZDR_UNKNOWN)
     }
     const sessionId =
       target.sessionId ??

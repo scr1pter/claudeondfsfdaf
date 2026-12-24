@@ -102,7 +102,7 @@ function Production() {
   const ops = useOps()
   createEffect(() => {
     const title = ops.notice()
-    if (title) showVxsToast({ title })
+    if (title) showVxsToast({ variant: "line", title })
   })
   // Memos, so reading the plan again does not take the page back to the address's tab. The effect follows the heading
   // too: two headings can be on one tab, which the person may have left in between.

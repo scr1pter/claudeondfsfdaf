@@ -70,6 +70,9 @@ export const sessionDialogs = {
 
   "vxs.dialogs.push.menu": "Push to GitHub…",
   "vxs.dialogs.push.menuGitlab": "Push to GitLab…",
+  "vxs.dialogs.push.elsewhere": "This session runs on {{server}}",
+  "vxs.dialogs.push.elsewhere.description":
+    "Vector can push only repositories on this computer. Push from a terminal on that server.",
   "vxs.dialogs.push.menu.description": "Commit your changes and push them to a repository on your account",
   "vxs.dialogs.push.github.title": "Push to GitHub",
   "vxs.dialogs.push.gitlab.title": "Push to GitLab",
@@ -147,6 +150,10 @@ export const sessionDialogs = {
   "vxs.dialogs.watch.openTitle": "Open {{title}}",
   "vxs.dialogs.watch.steps": "Steps of this run",
   "vxs.dialogs.watch.now": "now",
+  "vxs.dialogs.watch.paused": "Paused while you have control",
+  "vxs.dialogs.watch.pausedNote": "No screenshots while you use the computer",
+  "vxs.dialogs.watch.stopped": "Stopped by you",
+  "vxs.dialogs.watch.stoppedNote": "Your computer is yours again",
   "vxs.dialogs.watch.inApp": " in {{app}}",
   "vxs.dialogs.watch.times": "{{step}} {{count}} times",
   "vxs.dialogs.watch.live": "Live",
@@ -167,6 +174,7 @@ export const sessionDialogs = {
   "vxs.dialogs.status.use": "Use {{name}}",
   "vxs.dialogs.status.ready": "Ready",
   "vxs.dialogs.status.offline": "Offline",
+  "vxs.dialogs.status.working": "Working",
   "vxs.dialogs.status.lspError": "Error",
   "vxs.dialogs.status.pluginFailed": "A plugin did not start",
 

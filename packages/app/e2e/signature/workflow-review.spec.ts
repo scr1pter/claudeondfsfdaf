@@ -481,6 +481,25 @@ test("Merge approved sends the ticked changes alone, by keyboard", async ({ page
   await expect(sheet.getByRole("button", { name: /^popover\.tsx/ })).toHaveCount(0)
 })
 
+test("what Merge approved left is said in the sheet, and in a notice only when the sheet is gone by then", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  const notice = page.locator('[data-vxs="toast"]').filter({ hasText: "Approved changes merged" })
+  await sheet.locator(".vxs-rv-approve").first().click()
+  await button(sheet, "Merge approved").click()
+  await expect(sheet.locator(".vxs-rv-summary")).toHaveText("2 changed files remain in isolated review.")
+  await expect(notice).toHaveCount(0)
+  await page.evaluate(() => void (window.reviewDesk.hold.mergeSelection = true))
+  await sheet.locator(".vxs-rv-approve").first().click()
+  await button(sheet, "Merge approved").click()
+  await expect.poll(async () => (await calls(page)).length).toBe(2)
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
+  await page.evaluate(() => window.reviewDesk.release("mergeSelection"))
+  await expect(notice).toContainText("1 changed file remains in isolated review.")
+})
+
 test("a merge that comes back blocked is a failure, as is a blocked Merge approved", async ({ page }) => {
   const sheet = await openSheet(page)
   await page.evaluate(() => {
@@ -619,6 +638,30 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
   await page.keyboard.press("ArrowRight")
   await expect(mode("Agent tree")).toBeFocused()
   await expect(button(sheet, "Merge approved")).toBeVisible()
+})
+
+test("the main tree is read again when the agent's turn ends", async ({ page }) => {
+  const sheet = await openSheet(page)
+  const become = (status: string) =>
+    page.evaluate(
+      ([id, next]) => {
+        const agent = window.reviewDesk.agents.find((item) => item.id === id)!
+        Object.assign(agent, { status: next, revision: Number(agent.revision) + 1 })
+      },
+      [SWARM_AGENT, status],
+    )
+  const reads = () => page.evaluate(() => window.reviewDesk.calls.filter((call) => call === "mainDiff").length)
+  await sheet.getByRole("radio", { name: "Main" }).click()
+  await expect(sheet.getByText("Vector sees no changes in the main working tree.")).toBeVisible()
+  const before = await reads()
+  await become("editing")
+  await expect.poll(reads).toBe(before + 1)
+  await page.evaluate(() => {
+    window.reviewDesk.main = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+mine"
+  })
+  await become("needs review")
+  await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
+  expect(await reads()).toBe(before + 2)
 })
 
 test("activity opens and closes, and Open Vector goes to the agent's session", async ({ page }) => {

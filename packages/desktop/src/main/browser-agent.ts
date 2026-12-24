@@ -48,7 +48,7 @@ import type {
   BrowserAgentTab,
   BrowserAutomationRun,
 } from "../preload/types"
-import { redactText } from "./security-redaction"
+import { redactPageLog, redactPageText, redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
 import { ResearchDomain } from "@vectordevai/core/research/domain"
@@ -123,6 +123,8 @@ export type BrowserTab = {
   drivenAt?: number
   /** Whether the page is told it is shown and focused: to have it drawn in no Preview (ensureDrawn), or for Vector's keys. */
   emulated: boolean
+  /** How the debugger lays out and draws the page while it is shown as a device (scaleTab). */
+  scaled?: { width: number; height: number; scale: number }
   /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
   issues: IssueLog
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
@@ -151,6 +153,8 @@ export type BrowserContext = {
   /** Commands on their way to this page, queued or running; a page with any is never retired to make room. */
   busy: number
   lastBounds?: BrowserAgentBounds
+  /** The device Inspect shows the page as: its size, how far it is scaled down, and how round its frame is, in window DIPs. */
+  device?: NonNullable<BrowserAgentInput["device"]>
   actionTimeline: BrowserAgentActionLog[]
   lastUsedAt: number
   /** The sites the agent was allowed to open here. */
@@ -219,16 +223,22 @@ const park: { window?: BrowserWindow } = {}
 // What only Inspect reads of a log entry, kept beside it so the agent's own reports stay as they are.
 const logIds = new WeakMap<object, string>()
 const logIdCount = { value: 0 }
+// The texts are the page's own, masked and cut by Inspect's rules before they are kept.
+const consoleTexts = new WeakMap<BrowserAgentLog, { message: string; location?: string }>()
 const requestFacts = new WeakMap<
   BrowserAgentRequest,
-  { order: number; started: number; ended: number; bytes?: number; page?: string }
+  { order: number; started: number; ended: number; bytes?: number; page?: string; url: string; error?: string }
 >()
 // When each unfinished request started, by webRequest id. A tab's own list forgets the old page's at a navigation.
 const requestStarts = new Map<number, { order: number; started: number; private?: boolean; page?: string }>()
 const requestCount = { value: 0 }
 
+const roundViews = new WeakMap<WebContentsView, number>()
+
 const PAGE_CHANGED =
   "Another page came in front while Vector was pressing keys, so it stopped. List the tabs before going on."
+export const PAGE_GONE =
+  "The page was closed, or closed itself, before this command was done. List the tabs to see what is open."
 export const KEYBOARD_BUSY =
   "The user is on a page in another task's browser, a private one or one they took over, and may be typing in it, so Vector does not take the keyboard. Go on with what needs no typing, or ask the user to give that page back, share it or close it."
 
@@ -264,14 +274,32 @@ export const MAX_TABS = 8
 const PANEL_COMMANDS = new Set(["attach", "setBounds", "detach", "setVisible", "setHeld"])
 // The Preview's own buttons, sent from the panel with an IPC event: the user's navigation and tabs never wait behind
 // the agent's command either. Close never waits, from anyone, and ends whatever the page is still running.
-const USER_COMMANDS = new Set(["openUrl", "goBack", "goForward", "reload", "openTab", "switchTab", "closeTab", "setShared"])
+const USER_COMMANDS = new Set([
+  "openUrl",
+  "goBack",
+  "goForward",
+  "reload",
+  "openTab",
+  "switchTab",
+  "closeTab",
+  "setShared",
+])
 export const TAB_TAKEN =
   "The user put another tab in front while this command ran, so Vector stopped it. List the tabs before going on."
 export const PAGE_PRIVATE =
   "The user made this page private, so Vector cannot read, capture or use it. Do not look for a way around that, and open no other tab over it: ask the user to share the page again or to put another tab in front."
 // What the agent may still do while a private page is in front: none of these reads or touches that page. While the
 // Preview shows it, not even those of COVERS_PRIVATE.
-const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", "closeBrowser", "detach", "setBounds", "setVisible"])
+const BESIDE_PRIVATE = new Set([
+  "listTabs",
+  "openTab",
+  "switchTab",
+  "closeTab",
+  "closeBrowser",
+  "detach",
+  "setBounds",
+  "setVisible",
+])
 // Commands that change what the Preview shows. The user may be typing a password into the private page there: a tab put
 // over it would take their next keys, and Vector reads that one.
 const COVERS_PRIVATE = new Set(["openTab", "switchTab", "detach", "setVisible"])
@@ -285,7 +313,15 @@ const KEY_SETTLE_MS = 100
 // How long an address the user entered waits for its page to get a place in the panel.
 const FOCUS_WAIT_MS = 1_000
 // Commands that start no browser for a context that has none.
-const PASSIVE_COMMANDS = new Set(["setShared", "setHeld", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
+const PASSIVE_COMMANDS = new Set([
+  "setShared",
+  "setHeld",
+  "detach",
+  "setBounds",
+  "closeBrowser",
+  "setVisible",
+  "listTabs",
+])
 // Commands that send the page real input, scroll it or take its picture, which work only on a page the browser draws.
 const DRAWN_COMMANDS = new Set(["click", "clickRef", "hover", "type", "typeRef", "press", "scroll", "takeScreenshot"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
@@ -319,8 +355,6 @@ const QUIET_WAIT_MS = 5_000
 const REQUESTS_KEPT = 200
 const CONSOLE_KEPT = 200
 const CONSOLE_REPORTED = 30
-// The most of one message or URL that Inspect is handed: a page can log megabytes, or request a long data: URL.
-const LOG_TEXT_MAX = 2_000
 // The wait helpers run in their own JavaScript world, which shares the page's DOM but not its globals, so a page
 // cannot stop them by replacing setTimeout, MutationObserver or Promise.
 const WAIT_WORLD = 1_291
@@ -467,7 +501,7 @@ function hardenSession(partition: Electron.Session) {
       page: requestPage(details, tab),
     })
     const entry = {
-      request: { method: details.method, url: redactText(details.url), type: details.resourceType, at: now() },
+      request: { method: details.method, url: redactPageText(details.url), type: details.resourceType, at: now() },
       started: Date.now(),
     }
     // A new page load ends what the page it leaves had on its way.
@@ -534,7 +568,7 @@ function finishRequest(
   const request: BrowserAgentRequest = {
     ...(started?.request ?? {
       method: details.method,
-      url: redactText(details.url),
+      url: redactPageText(details.url),
       type: details.resourceType,
       at: now(),
     }),
@@ -548,6 +582,8 @@ function finishRequest(
     page: known?.page ?? requestPage(details, tab),
     ended: Date.now(),
     bytes: outcome.bytes,
+    url: redactPageLog(details.url),
+    error: outcome.error === undefined ? undefined : redactPageLog(outcome.error),
   })
   tab.requests = [...tab.requests, request].slice(-REQUESTS_KEPT)
   const frame = details.resourceType === "mainFrame" || details.resourceType === "subFrame"
@@ -794,6 +830,7 @@ export async function runPreviewInspect(
   context.picking = startPicking({
     contents,
     root: input.root,
+    scale: () => drawnScale(contents),
     origin: () => {
       const shown = window.getContentBounds()
       const page = tab.view.getBounds()
@@ -838,7 +875,7 @@ function previewKey(
 // An address that gave no page, as the page that stays lists it. One the user went to themself is no part of that page:
 // where the agent was not let onto the site, only the site is listed.
 function listed(context: BrowserContext, url: string, hand: boolean) {
-  if (!hand || isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return redactText(url)
+  if (!hand || isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return redactPageText(url)
   return browserOrigin(url) ?? "an address"
 }
 
@@ -847,7 +884,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   const blockNavigation = (url: string) => {
     // What a page does by itself after Vector loaded it again is no failure of what the agent does meanwhile.
     if (tab.again === "now") return
-    const shown = redactText(url)
+    const shown = redactPageText(url)
     const site = browserOrigin(url) ?? "that address"
     const blocked = (address: string) =>
       `Browser Agent did not follow ${address}: ${site} is not approved for this task. Open it with open_url to ask the user.`
@@ -866,8 +903,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // key press goes wherever they chose, as in any browser, and approves that site the way
   // typing it into the address bar does.
   // Only of the page they did it in: what they type in one tab says nothing for another.
-  const byHand = () =>
-    isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
+  const byHand = () => isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
   // `from` is the origin of the page that starts it, where a page does: one that is open may go on to its own origin's
   // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows. `users`: whether
   // the user stands behind it, as far as that says something for a site they opened.
@@ -999,19 +1035,22 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     event.preventDefault()
     tab.dialogs = [
       ...tab.dialogs,
-      { type: "beforeunload" as const, message: "", url: redactText(contents.getURL()), at: now() },
+      { type: "beforeunload" as const, message: "", url: redactPageText(contents.getURL()), at: now() },
     ].slice(-20)
   })
   contents.on("console-message", (event) => {
     const labels: Record<string, string> = { info: "info", warning: "warn", error: "error", debug: "debug" }
-    tab.consoleLogs = [
-      ...tab.consoleLogs,
-      {
-        level: labels[event.level] ?? "log",
-        message: redactText(event.message),
-        location: event.sourceId ? redactText(`${event.sourceId}:${event.lineNumber}`) : undefined,
-      },
-    ].slice(-CONSOLE_KEPT)
+    const location = event.sourceId ? `${event.sourceId}:${event.lineNumber}` : undefined
+    const entry: BrowserAgentLog = {
+      level: labels[event.level] ?? "log",
+      message: redactPageText(event.message),
+      location: location === undefined ? undefined : redactPageText(location),
+    }
+    consoleTexts.set(entry, {
+      message: redactPageLog(event.message),
+      ...(location === undefined ? {} : { location: redactPageLog(location) }),
+    })
+    tab.consoleLogs = [...tab.consoleLogs, entry].slice(-CONSOLE_KEPT)
     if (event.level === "error")
       noteIssue(context, tab, consoleIssue({ message: event.message, source: event.sourceId, line: event.lineNumber }))
   })
@@ -1037,7 +1076,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     if (known) tellPreviewIssues(context, tab)
     tab.networkErrors = [
       ...tab.networkErrors,
-      { url: redactText(validatedURL), status: errorCode, error: redactText(errorDescription) },
+      { url: redactPageText(validatedURL), status: errorCode, error: redactText(errorDescription) },
     ].slice(-50)
   })
   // A page can close itself (window.close() on a page with no history): its tab goes, and the one before it shows.
@@ -1051,9 +1090,12 @@ async function drainInjectedIssues(tab = activeTab(currentContext())) {
   const contents = tab?.contents
   if (!tab || !contents || contents.isDestroyed()) return
   try {
-    const drained = (await contents.executeJavaScript(
-      `(() => { const issues = window.__vectorAgentIssues || []; const dialogs = window.__vectorAgentDialogs || []; window.__vectorAgentIssues = []; window.__vectorAgentDialogs = []; return { issues, dialogs }; })()`,
-      true,
+    const drained = (await answered(
+      contents,
+      contents.executeJavaScript(
+        `(() => { const issues = window.__vectorAgentIssues || []; const dialogs = window.__vectorAgentDialogs || []; window.__vectorAgentIssues = []; window.__vectorAgentDialogs = []; return { issues, dialogs }; })()`,
+        true,
+      ),
     )) as { issues?: unknown; dialogs?: unknown } | undefined
     // Nor does it count for a page that took its place meanwhile.
     if ((hidden && !tab.private) || tab.landings !== landings) return
@@ -1069,7 +1111,7 @@ async function drainInjectedIssues(tab = activeTab(currentContext())) {
               {
                 type: item.type,
                 message: redactText(String(item.message ?? "").slice(0, 500)),
-                url: redactText(String(item.url ?? "")),
+                url: redactPageText(String(item.url ?? "")),
                 at: String(item.at ?? now()).slice(0, 40),
               },
             ]
@@ -1152,6 +1194,10 @@ function place(context: BrowserContext) {
       tab.window = target
     }
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
+    const radius = shown ? (context.device?.radius ?? 0) : 0
+    if (radius !== (roundViews.get(tab.view) ?? 0)) tab.view.setBorderRadius(radius)
+    roundViews.set(tab.view, radius)
+    scaleTab(tab, shown ? context.device : undefined)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
     if (!page) setNativeView(tab.view, undefined)
     // In the Preview the page is on screen, and hears the truth about its focus again.
@@ -1161,13 +1207,56 @@ function place(context: BrowserContext) {
   releasePark()
 }
 
+/**
+ * Shows a tab as the device Inspect chose, or as it is. Its view has the frame's size, and the page is laid out at the
+ * device's and drawn smaller into it, so its media queries answer as on that device. This is the page's alone, through a
+ * reload, another site, a failed load and a crash, and nothing of it is kept on disk. The page's own zoom, which
+ * Electron keeps by host, stays as it is and is taken out of the scale.
+ */
+function scaleTab(tab: BrowserTab, device: BrowserContext["device"]) {
+  const contents = tab.contents
+  // Before its first page the debugger loses what it is asked, and takes the same request again for one it has done.
+  if (contents.isDestroyed() || contents.getURL() === "") return
+  const own = contents.getZoomFactor()
+  const next = device && {
+    width: Math.round(device.width * own),
+    height: Math.round(device.height * own),
+    scale: device.zoom / own,
+  }
+  const now = tab.scaled
+  if (now?.width === next?.width && now?.height === next?.height && now?.scale === next?.scale) return
+  tab.scaled = next
+  const asked = next
+    ? contents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+        ...next,
+        deviceScaleFactor: 0,
+        mobile: false,
+        dontSetVisibleSize: true,
+      })
+    : contents.debugger.sendCommand("Emulation.clearDeviceMetricsOverride")
+  void asked.catch(() => {
+    if (tab.scaled === next) tab.scaled = undefined
+  })
+}
+
+/** How many of its view's pixels one of a page's own takes. */
+const drawnScale = (contents: WebContents) =>
+  contents.getZoomFactor() * (tabsByContents.get(contents.id)?.tab.scaled?.scale ?? 1)
+
+/** The one size a page is shown at while it cannot be scaled, such as with developer tools on it. */
+function heldZoom(context: BrowserContext, tab: BrowserTab) {
+  const contents = tab.contents
+  if (!context.device || tab.scaled || contents.getURL() === "") return undefined
+  if (!context.hostWindow || context.hostWindow.isDestroyed()) return undefined
+  const own = contents.getZoomFactor() / context.hostWindow.webContents.getZoomFactor()
+  return { least: own, most: own }
+}
+
 // Tells a page it is shown and focused, whatever the window that holds it (DevTools focus emulation, as research
 // browsers use), which has the browser draw it.
 async function emulateShown(tab: BrowserTab, enabled: boolean) {
   tab.emulated = enabled
-  await tab.contents.debugger
-    .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
-    .catch(() => undefined)
+  await tab.contents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled }).catch(() => undefined)
 }
 
 /**
@@ -1282,6 +1371,10 @@ function createTab(context: BrowserContext) {
     contents.on("destroyed", stop)
   }
   wireTab(context, tab)
+  // A page on another host, or the one that says a load failed, comes with a zoom of its own.
+  const rescale = () => scaleTab(tab, context.hostWindow && tab.id === context.active ? context.device : undefined)
+  contents.on("did-navigate", rescale)
+  contents.on("did-fail-provisional-load", rescale)
   interceptFileChoosers(context, tab)
   place(context)
   return tab
@@ -1304,6 +1397,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
   tools.on("detach", () => {
     tab.chooser = false
     tab.emulated = false
+    tab.scaled = undefined
   })
   tools.on("message", (_event, method, params) => {
     // With the Page domain on, a dialog can wait for the debugger to answer it: answered as disableDialogs answers it
@@ -1444,6 +1538,7 @@ function letGo(context: BrowserContext) {
   context.refocus = undefined
   context.focusAt = undefined
   context.covered = false
+  context.device = undefined
   place(context)
 }
 
@@ -1635,7 +1730,16 @@ function samePage(contents: Electron.WebContents) {
 
 async function runScript<T>(script: string): Promise<T> {
   const contents = ensureView()
-  return (await contents.executeJavaScript(script, true)) as T
+  return (await answered(contents, contents.executeJavaScript(script, true))) as T
+}
+
+// What a page was asked, up to the page's end: Electron never answers for one that closed meanwhile.
+function answered<T>(contents: WebContents, answer: Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const gone = () => reject(new Error(PAGE_GONE))
+    contents.once("destroyed", gone)
+    answer.then(resolve, reject).finally(() => contents.removeListener("destroyed", gone))
+  })
 }
 
 export async function openUrl(url: string, allowExternal = false, focus = false) {
@@ -1669,7 +1773,7 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
     if (!/ERR_ABORTED/i.test(message) && !context.blockedNavigationError) {
       const friendly = `Could not open ${target}: ${message}`
       const url = listed(context, target, turn?.user === true)
-      const told = url === redactText(target) ? redactText(friendly) : `Could not open ${url}.`
+      const told = url === redactPageText(target) ? redactText(friendly) : `Could not open ${url}.`
       tab.networkErrors = [...tab.networkErrors, { url, error: told }].slice(-50)
       throw new Error(friendly, { cause: error })
     }
@@ -1681,6 +1785,7 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   if (contextStorage.getStore()?.over) throw new Error(TURN_OVER)
   tab.title = contents.getTitle()
   pushAction(`Opened ${target}`)
+  return tab
 }
 
 function refuseFullBrowser() {
@@ -1697,7 +1802,7 @@ export async function openTab(url: string, allowExternal = false, focus = false)
   refuseFullBrowser()
   if (context.tabs.length === 0) ensureBrowserView(context)
   else activate(context, createTab(context))
-  await openUrl(url, allowExternal, focus)
+  return openUrl(url, allowExternal, focus)
 }
 
 function findTab(tabId: string | undefined) {
@@ -1932,7 +2037,8 @@ export async function press(key: string) {
     // what makes Enter actually submit forms and reach framework key handlers.
     samePage(contents).sendInputEvent({ type: "keyDown", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
-    if (parsed.char) samePage(contents).sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
+    if (parsed.char)
+      samePage(contents).sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
     samePage(contents).sendInputEvent({ type: "keyUp", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     pushAction(`Pressed ${key}`)
@@ -1978,12 +2084,16 @@ export async function wait(milliseconds: number) {
 
 async function runIsolatedScript<T>(script: string): Promise<T> {
   const contents = ensureView()
-  return (await contents.executeJavaScriptInIsolatedWorld(WAIT_WORLD, [{ code: script }], true)) as T
+  return (await answered(
+    contents,
+    contents.executeJavaScriptInIsolatedWorld(WAIT_WORLD, [{ code: script }], true),
+  )) as T
 }
 
 // Runs one of browser-page.ts's functions in the page's own world for Vector, with the window and these arguments.
 function runPageScript<T>(fn: (win: Window, ...rest: never[]) => unknown, ...args: unknown[]) {
-  return runInWorld<T>(ensureView(), PAGE_WORLD, fn, ...args)
+  const contents = ensureView()
+  return answered(contents, runInWorld<T>(contents, PAGE_WORLD, fn, ...args))
 }
 
 /**
@@ -2021,9 +2131,11 @@ async function clickTarget(ref: string, label: string, kind: ClickKind = {}) {
   const plain = count === 1 && button === "left"
   // A double or a right click has no DOM stand-in that acts as the user's would, so it needs the point uncovered.
   if (!point.hit && !plain)
-    throw new Error(`Something covers ${label} where Vector would click it, so it did not ${describeClick(count, button)} it.`)
+    throw new Error(
+      `Something covers ${label} where Vector would click it, so it did not ${describeClick(count, button)} it.`,
+    )
   // The page measures in CSS pixels; input goes to the view in its own coordinates.
-  const zoom = contents.getZoomFactor()
+  const zoom = drawnScale(contents)
   const at = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
   if (point.hit) {
     if (count === 2) await runPageScript(watchPress, ref)
@@ -2062,7 +2174,7 @@ export async function hover(ref: string, label = ref) {
   const contents = ensureView()
   const point = await runPageScript<ClickPoint>(clickPoint, ref, { hover: true })
   if (!point.ok) throw new Error(point.reason)
-  const zoom = contents.getZoomFactor()
+  const zoom = drawnScale(contents)
   ensureView()
   contents.sendInputEvent({ type: "mouseMove", x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) })
   pushAction(`Hovered over ${label}`)
@@ -2273,22 +2385,24 @@ function agentRequests() {
 /**
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
- * use, so an open drawer never keeps an idle browser alive. redactText masked the entries when they were logged.
+ * use, so an open drawer never keeps an idle browser alive. The texts were masked and cut for it when they were logged,
+ * apart from the agent's own reports.
  */
 export function readBrowserAgentLogs(contextId: string, tabId?: string): BrowserAgentLogs {
   const id = contextId.trim()
   const context = contexts.get(id)
   const tab = context?.tabs.find((item) => item.id === (tabId ?? context.active))
-  if (!tab || tab.contents.isDestroyed()) return { contextId: id, url: "", console: [], requests: [] }
+  if (!context || !tab || tab.contents.isDestroyed()) return { contextId: id, url: "", console: [], requests: [] }
   return {
     contextId: id,
     tabId: tab.id,
-    url: cutLogText(redactText(tab.contents.getURL())),
+    url: redactPageLog(tab.contents.getURL()),
+    zoom: heldZoom(context, tab),
     console: tab.consoleLogs.map((entry) => ({
       id: logId(entry),
       level: entry.level,
-      message: cutLogText(entry.message),
-      ...(entry.location === undefined ? {} : { location: cutLogText(entry.location) }),
+      message: "",
+      ...consoleTexts.get(entry),
     })),
     // The log holds requests as they ended: a page's document can end after the files it loads, and the old page's
     // requests are cancelled after the new page's document started.
@@ -2301,11 +2415,11 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
       .map(({ request, facts }) => ({
         ...request,
         id: logId(request),
-        method: cutLogText(redactText(request.method)),
-        url: cutLogText(request.url),
+        method: redactPageLog(request.method),
+        url: facts.url,
         at: new Date(facts.started).toISOString(),
         durationMs: facts.ended - facts.started,
-        ...(request.error === undefined ? {} : { error: cutLogText(request.error) }),
+        ...(facts.error === undefined ? {} : { error: facts.error }),
         ...(facts.bytes === undefined ? {} : { bytes: facts.bytes }),
       })),
   }
@@ -2317,10 +2431,6 @@ function logId(entry: object) {
   const id = `log_${++logIdCount.value}`
   logIds.set(entry, id)
   return id
-}
-
-function cutLogText(text: string) {
-  return text.length > LOG_TEXT_MAX ? `${text.slice(0, LOG_TEXT_MAX - 1)}…` : text
 }
 
 /**
@@ -2359,7 +2469,9 @@ async function checkExpected(input: BrowserAgentInput) {
     // The user can look at another tab while they are asked, also one of the same site.
     const context = currentContext()
     if (context.judged && context.judged !== context.active)
-      throw new Error("Another tab is in front since Vector checked the page, so nothing was done. Check the page again.")
+      throw new Error(
+        "Another tab is in front since Vector checked the page, so nothing was done. Check the page again.",
+      )
     const url = currentUrl()
     const origin = URL.canParse(url) ? new URL(url).origin : ""
     if (origin !== input.expectOrigin)
@@ -2656,6 +2768,7 @@ async function runBrowserAgentInContext(
   let pageHtmlTotal: number | undefined
   let page: PageRead | undefined
   let observed: Observed | undefined
+  let opened: BrowserTab | undefined
   let target: BrowserAutomationRun["target"]
   let checked: Pick<BrowserAutomationRun, "forgotten" | "approved"> = {}
   let network: BrowserAgentRequest[] | undefined
@@ -2712,6 +2825,13 @@ async function runBrowserAgentInContext(
           const context = currentContext()
           if (input.bounds && context.hostWindow && !context.hostWindow.isDestroyed() && !elsewhere(context, event)) {
             context.lastBounds = scaledBounds(event.sender, input.bounds)
+            const app = event.sender.getZoomFactor()
+            context.device = input.device && {
+              width: input.device.width,
+              height: input.device.height,
+              zoom: input.device.zoom * app,
+              radius: Math.round(input.device.radius * app),
+            }
             place(context)
           }
         }
@@ -2724,11 +2844,11 @@ async function runBrowserAgentInContext(
         break
       case "openUrl":
         if (!input.url) throw new Error("The controlled browser needs a URL to open.")
-        await openUrl(input.url, input.allowExternal, input.focus)
+        opened = await openUrl(input.url, input.allowExternal, input.focus)
         break
       case "openTab":
         if (!input.url) throw new Error("The controlled browser needs a URL to open in a new tab.")
-        await openTab(input.url, input.allowExternal, input.focus)
+        opened = await openTab(input.url, input.allowExternal, input.focus)
         break
       case "listTabs":
         break
@@ -2855,22 +2975,29 @@ async function runBrowserAgentInContext(
     }
     context.blockedNavigationError = undefined
   }
-  const tab = activeTab(context)
-  const contents = tab?.contents
-  const alive = Boolean(contents && !contents.isDestroyed())
+  const front = activeTab(context)
   // A private page is not even looked at for the agent's report.
-  const sealed = tab?.private === true && contextStorage.getStore()?.agent === true
+  const sealed = front?.private === true && contextStorage.getStore()?.agent === true
   const look = async () => {
-    if (!alive || !contents!.getURL() || sealed) return undefined
-    await drainInjectedIssues(tab)
+    if (!front || front.contents.isDestroyed() || !front.contents.getURL() || sealed) return undefined
+    await drainInjectedIssues(front)
     // Only of the page the report names: another may have come in front of it, or taken its place, while it answered.
-    if (activeTab(context) !== tab) return undefined
-    const landings = tab?.landings
+    if (activeTab(context) !== front) return undefined
+    const landings = front.landings
     // Mid-navigation inspection can fail; the next command retries.
     const seen = await inspectDom().catch(() => undefined)
-    return tab?.landings === landings ? seen : undefined
+    return front.landings === landings ? seen : undefined
   }
-  const dom: BrowserAgentDom = (await look()) ?? {
+  const seen = await look()
+  // One that closed meanwhile has no address left to judge the rest by, so nothing of it is told.
+  const tab = front?.contents.isDestroyed() ? undefined : front
+  // Nor was an address opened whose page is gone again. A load the page ended as it closed has no tab to tell of.
+  const opening = command === "openUrl" || command === "openTab" ? (opened ?? front) : undefined
+  if (opening?.contents.isDestroyed()) {
+    commandOk = false
+    commandError = PAGE_GONE
+  }
+  const dom: BrowserAgentDom = (tab && seen) ?? {
     title: tab?.title ?? "",
     description: "",
     textSample: "",
@@ -2889,7 +3016,7 @@ async function runBrowserAgentInContext(
   const networkErrors = tab?.networkErrors ?? []
 
   // Of the tab the rest is about: the user can bring another in front while the page answers.
-  const url = (alive && !contents!.isDestroyed() ? contents!.getURL() : "") || input.url || ""
+  const url = tab?.contents.getURL() || input.url || ""
   return {
     url,
     finalUrl: url,
@@ -2927,12 +3054,12 @@ async function runBrowserAgentInContext(
     actions: context.actionTimeline.slice(0, 40),
     interactives: dom.interactives,
     inputs: dom.inputs,
-    browserStatus: alive ? "running" : "stopped",
+    browserStatus: activeTab(context) ? "running" : "stopped",
     currentPage: dom.title || url || "No page open",
     tabs: tabList(context),
-    ...(alive && context.active ? { activeTab: context.active } : {}),
+    ...(activeTab(context) ? { activeTab: context.active } : {}),
     ...(dialogs.length > 0 ? { dialogs } : {}),
-    ...(network ? { network } : {}),
+    ...(network && tab ? { network } : {}),
     ...(settled ? { settled } : {}),
   }
 }
@@ -2949,7 +3076,7 @@ function tabList(context: BrowserContext): BrowserAgentTab[] {
     .map((tab) => ({
       id: tab.id,
       ...by(tab.contents.getURL()),
-      url: redactText(tab.contents.getURL()),
+      url: redactPageText(tab.contents.getURL()),
       title: tab.contents.getTitle() || tab.title,
       active: tab.id === context.active,
       loading: tab.contents.isLoading(),

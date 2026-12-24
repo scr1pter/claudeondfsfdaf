@@ -21,7 +21,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody } from "@vectordevai/ui/signature/recipes/dialog"
 import { useParams } from "@solidjs/router"
-import { createMemo, For, Index, Match, mergeProps, Show, Switch } from "solid-js"
+import { createMemo, createSignal, For, Index, Match, mergeProps, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { cardModel, type HolderCard, type QueuedCard } from "@/features/background-tasks/computer-card-model"
@@ -41,30 +41,76 @@ export function WatchDialog(props: ComputerWatchProps) {
   const language = useLanguage()
   const computer = useComputerState()
   const card = createMemo(() => cardModel(computer?.state(), props.rootID))
-  const title = () => language.t("computer.tasks.title", { name: Hands.NAME })
   // The run under way. Its count and its time are the desktop's, so the heading of the steps says what the card says.
   const live = () => {
     const current = card()
     return current?.kind === "holder" && current.stop ? current : undefined
   }
+  const title = () => language.t("computer.tasks.title", { name: Hands.NAME })
+  // The desktop forgets the holder with the end of its run. This window stays open, so it keeps what it showed last.
+  const last = createMemo<{ card: HolderCard; title: string } | undefined>((before) => {
+    const current = live()
+    return current ? { card: current, title: computer?.state()?.holder?.title ?? "" } : before
+  })
+  /** The start of the run that Stop was pressed for, here. */
+  const [stopping, setStopping] = createSignal<number>()
+  const end = createMemo<RunEnd | undefined>((before) => {
+    const run = last()
+    const phase = computer?.state()?.phase
+    if (!run || card() || !phase) return
+    if (before) return before
+    const byYou = stopping() === run.card.startedAt
+    const stopped = byYou || phase === "stopped"
+    return {
+      ...run,
+      byYou,
+      at: Date.now(),
+      card: {
+        ...run.card,
+        phase: stopped ? "stopped" : "done",
+        status: stopped ? "computer.status.stopped" : "computer.status.done",
+        step: undefined,
+        pause: undefined,
+        ask: undefined,
+        dot: false,
+        stop: false,
+        takeOver: false,
+        resume: false,
+        checkInput: false,
+      },
+    }
+  })
+  // When the person took the computer. A window opened later cannot know.
+  const pausedAt = createMemo<{ paused: boolean; at?: number }>(
+    (before) => {
+      const paused = live()?.pause?.key === "computer.pause.control"
+      if (paused === before.paused) return before
+      return { paused, at: paused ? Date.now() : undefined }
+    },
+    { paused: live()?.pause?.key === "computer.pause.control" },
+  )
   return (
     <SessionDialog name="watch" width={720} maxHeight="86%" title={title()}>
       <VxsDialogBody>
         <Switch>
           <Match when={card()?.kind === "holder" && (card() as HolderCard)}>
-            {(holder) => <Holder {...props} card={holder()} />}
+            {(holder) => <Holder {...props} card={holder()} onStop={() => setStopping(holder().startedAt)} />}
           </Match>
+          <Match when={end()}>{(run) => <Holder {...props} card={run().card} end={run()} />}</Match>
           <Match when={card()?.kind === "queued" && (card() as QueuedCard)}>
             {(queued) => <Queued {...props} card={queued()} />}
           </Match>
         </Switch>
         <Show when={props.run?.()}>
-          {(parts) => <Steps parts={parts()} startedAt={computer?.state()?.holder?.startedAt} live={live()} />}
+          {(parts) => <Steps parts={parts()} live={live()} end={end()} pausedAt={pausedAt()} />}
         </Show>
       </VxsDialogBody>
     </SessionDialog>
   )
 }
+
+/** The run that ended while its window was open: its card as it was, when it ended, and whether Stop here ended it. */
+type RunEnd = { card: HolderCard; title: string; at: number; byYou: boolean }
 
 /** What the run is doing, for the card's border and the glyph beside its status. */
 function tone(card: HolderCard): RunState {
@@ -74,7 +120,7 @@ function tone(card: HolderCard): RunState {
   return card.stop ? "working" : "stopped"
 }
 
-function Holder(props: ComputerWatchProps & { card: HolderCard }) {
+function Holder(props: ComputerWatchProps & { card: HolderCard; end?: RunEnd; onStop?: () => void }) {
   const language = useLanguage()
   const sync = useSync()
   const params = useParams<{ id?: string }>()
@@ -85,7 +131,7 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
     const open = params.id && sync().session.get(params.id)
     return props.card.holder.sessionID === params.id || (open && open.parentID === props.card.holder.sessionID)
       ? undefined
-      : computer?.state()?.holder?.title
+      : (props.end?.title ?? computer?.state()?.holder?.title)
   }
   const app = () => props.card.apps.at(-1)
   const actions = () =>
@@ -93,6 +139,12 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
       count: props.card.actions,
     })
   const ended = () => {
+    if (props.end)
+      return [
+        props.end.byYou ? language.t("vxs.dialogs.watch.stopped") : holder.t(props.card.status),
+        formatDuration(props.end.at - props.card.startedAt),
+        actions(),
+      ].join(" · ")
     const run = computerRun((props.run?.() ?? []).filter((part): part is ToolPart => isComputerTool(part)))
     return [holder.t(props.card.status), ...(run.ms === undefined ? [] : [formatDuration(run.ms)]), actions()].join(
       " · ",
@@ -243,7 +295,15 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
               </VxsButton>
             )}
           </Show>
-          <VxsButton kind="accent" size={24} title={holder.t("vxs.dialogs.watch.stopTitle")} onClick={holder.stop}>
+          <VxsButton
+            kind="accent"
+            size={24}
+            title={holder.t("vxs.dialogs.watch.stopTitle")}
+            onClick={() => {
+              props.onStop?.()
+              holder.stop()
+            }}
+          >
             {holder.t("computer.action.stop")}
           </VxsButton>
         </div>
@@ -342,18 +402,19 @@ type Row = {
   first: boolean
 }
 
-function Steps(props: { parts: Part[]; startedAt?: number; live?: HolderCard }) {
+function Steps(props: { parts: Part[]; live?: HolderCard; end?: RunEnd; pausedAt: { paused: boolean; at?: number } }) {
   const language = useLanguage()
   const ui = useI18n()
   const dialog = useDialog()
   const t: Parameters<typeof computerSteps>[1] = (key, params) => ui.t(key, { name: Hands.NAME, ...params })
   const tools = createMemo(() => props.parts.filter((part): part is ToolPart => isComputerTool(part)))
+  const card = () => props.live ?? props.end?.card
   // The run's clock starts with the run, or with its first step when the desktop no longer says.
   const start = createMemo(() => {
     const first = Math.min(
       ...tools().flatMap((part) => (part.state.status === "pending" ? [] : [part.state.time.start])),
     )
-    return props.startedAt !== undefined && props.startedAt <= first ? props.startedAt : first
+    return Math.min(first, card()?.startedAt ?? first)
   })
   const time = (part: ToolPart) => {
     if (part.state.status === "pending" || part.state.status === "running") return language.t("vxs.dialogs.watch.now")
@@ -383,13 +444,14 @@ function Steps(props: { parts: Part[]; startedAt?: number; live?: HolderCard }) 
     ))
   const now = createClock(() => !!props.live)
   const heading = () => {
-    if (!props.live) return computerRunTitle(tools(), t)
-    const count = props.live.actions
+    const run = card()
+    if (!run) return computerRunTitle(tools(), t)
+    const count = run.actions
     return [
       Hands.NAME,
       computerRun(tools()).apps.join(", "),
       t(count === 1 ? "ui.tool.computer.actions.one" : "ui.tool.computer.actions.other", { count }),
-      formatDuration(now() - props.live.startedAt),
+      formatDuration((props.end?.at ?? now()) - run.startedAt),
     ]
       .filter(Boolean)
       .join(" · ")
@@ -402,6 +464,11 @@ function Steps(props: { parts: Part[]; startedAt?: number; live?: HolderCard }) 
   const short = (label: string) => {
     const end = place()
     return end && label.endsWith(end) ? label.slice(0, -end.length) : label
+  }
+  // Take over and Stop end the list with the person's own row, in the place of the step they cut short.
+  const closing = () => {
+    if (props.end?.byYou) return { state: "stopped" as const, at: props.end.at }
+    if (props.pausedAt.paused) return { state: "paused" as const, at: props.pausedAt.at }
   }
   const rows = (part: Part): Row[] => {
     if (!isComputerTool(part)) return []
@@ -416,7 +483,7 @@ function Steps(props: { parts: Part[]; startedAt?: number; live?: HolderCard }) 
       return before?.label === steps[index]!.label && before.state === steps[index]!.state
     }
     return steps.flatMap((step, index) => {
-      if (same(index)) return []
+      if (same(index) || (closing() && (step.state === "running" || step.state === "stopped"))) return []
       const next = steps.findIndex((_, at) => at > index && !same(at))
       const count = (next === -1 ? steps.length : next) - index
       const said = (label: string) =>
@@ -456,7 +523,13 @@ function Steps(props: { parts: Part[]; startedAt?: number; live?: HolderCard }) 
               <Index each={rows(part())}>
                 {(row) => (
                   <li data-part="step" data-state={row().state}>
-                    <Shot row={row()} latest={latest()} onOpen={preview} t={t} />
+                    <Shot
+                      from={row().first ? (row().state === "running" ? latest() : row().part) : undefined}
+                      marker={row().state !== "running"}
+                      label={row().label}
+                      onOpen={preview}
+                      t={t}
+                    />
                     <RunGlyph state={row().state} />
                     <div data-part="step-text">
                       <div data-part="step-label" title={row().label}>
@@ -485,6 +558,27 @@ function Steps(props: { parts: Part[]; startedAt?: number; live?: HolderCard }) 
             </Show>
           )}
         </Index>
+        <Show when={closing()}>
+          {(row) => {
+            const label = () =>
+              language.t(row().state === "paused" ? "vxs.dialogs.watch.paused" : "vxs.dialogs.watch.stopped")
+            return (
+              <li data-part="step" data-state={row().state}>
+                <Shot from={latest()} label={label()} onOpen={preview} t={t} />
+                <RunGlyph state={row().state} />
+                <div data-part="step-text">
+                  <div data-part="step-label">{label()}</div>
+                  <div data-part="step-sub">
+                    {language.t(
+                      row().state === "paused" ? "vxs.dialogs.watch.pausedNote" : "vxs.dialogs.watch.stoppedNote",
+                    )}
+                  </div>
+                </div>
+                <Show when={row().at}>{(at) => <span data-part="time">{clock(at() - start())}</span>}</Show>
+              </li>
+            )
+          }}
+        </Show>
       </ol>
     </section>
   )
@@ -495,20 +589,16 @@ const noteText = (part: Part) => (part.type === "text" || part.type === "reasoni
 const intent = (part: ToolPart) =>
   part.state.status === "completed" || part.state.status === "running" ? agentNote(part.state.metadata?.intent) : ""
 
-/** A step's screenshot with the click marker. The step under way shows the last one taken. */
+/** A step's screenshot with the click marker. The step under way shows the last one taken, without its marker. */
 function Shot(props: {
-  row: Row
-  latest: ToolPart | undefined
+  from: ToolPart | undefined
+  marker?: boolean
+  label: string
   onOpen: (part: ToolPart, image: FilePart, label: string) => void
   t: Parameters<typeof computerSteps>[1]
 }) {
-  const running = () => props.row.state === "running"
-  const part = () => (running() ? props.latest : props.row.part)
-  const shot = () => {
-    const from = props.row.first ? part() : undefined
-    return from && computerShot(from)
-  }
-  const ring = () => (running() || !part() ? undefined : computerRing(part()!))
+  const shot = () => (props.from ? computerShot(props.from) : undefined)
+  const ring = () => (props.marker && props.from ? computerRing(props.from) : undefined)
   const scale = (frame: { width: number; height: number }) =>
     Math.min(SHOT.width / frame.width, SHOT.height / frame.height)
   return (
@@ -524,8 +614,8 @@ function Shot(props: {
         <button
           type="button"
           data-part="step-shot"
-          aria-label={`${props.t("ui.tool.computer.viewScreenshot")}: ${props.row.label}`}
-          onClick={() => props.onOpen(part()!, image(), props.row.label)}
+          aria-label={`${props.t("ui.tool.computer.viewScreenshot")}: ${props.label}`}
+          onClick={() => props.onOpen(props.from!, image(), props.label)}
         >
           <img src={image().url} alt="" decoding="async" />
           <Show when={ring()}>

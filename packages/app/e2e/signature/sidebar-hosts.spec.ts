@@ -32,7 +32,8 @@ const ask = {
   id: "per_box",
   sessionID: "ses_ask",
   permission: "bash",
-  patterns: ["make sign"],
+  // The marker the engine puts before a command after computer use is not for the reader.
+  patterns: ["#after-screen make sign"],
   always: [],
   metadata: {},
 }
@@ -136,8 +137,9 @@ const test = base.extend<{ box: Fake; second: Fake }>({
   },
 })
 
-async function open(page: Page, servers: Fake[], storage: Record<string, string> = {}) {
+async function open(page: Page, servers: Fake[], storage: Record<string, string> = {}, permissions?: unknown[]) {
   const setup = scenario()
+  if (permissions) setup.mock.permissions = permissions
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   for (const server of servers) await page.route(`${server.url}/**`, (route) => route.continue())
@@ -177,7 +179,7 @@ test("a second server is a host, with what already runs and waits there", async 
   await expect(host(page, box.name).getByRole("button", { name: "packaging" })).toBeVisible()
   await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
   await expect(row(page, box.name, "Build the installer, Running")).toBeVisible()
-  await expect(row(page, box.name, /^Sign the disk image, Needs you: .*make sign/)).toBeVisible()
+  await expect(row(page, box.name, /^Sign the disk image, Needs you: Wants to run make sign/)).toBeVisible()
   // Two hosts collapse on their own; the Hosts menu starts at three.
   await expect(hostsMenu(page)).toHaveCount(0)
 })
@@ -306,6 +308,23 @@ test("a server that comes back shows what changed meanwhile", async ({ page, box
   await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
 })
 
+test("Review goes to this computer's session while another server's session of the same id is open", async ({
+  page,
+  box,
+}) => {
+  const both = { ...ask, sessionID: "ses_warn" }
+  box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
+  box.permissions = [both]
+  await open(page, [box], {}, [{ ...both, id: "per_mine", patterns: ["make here"] }])
+  const mine = page.url()
+  await row(page, box.name, /^Warn, on the box/).click()
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box.url)}/session/ses_warn$`))
+  await expect(page.locator('[data-vxs-ask="permission"]')).toContainText("make sign")
+  await page.getByRole("button", { name: "Review Warn on review model evidence" }).click()
+  await expect(page).toHaveURL(mine)
+  await expect(page.locator('[data-vxs-ask="permission"]')).toContainText("make here")
+})
+
 test("a row opens on its own server, and this computer's rows keep their marks, pins and links", async ({
   page,
   box,
@@ -342,8 +361,48 @@ test("a row opens on its own server, and this computer's rows keep their marks, 
   await choose("Copy session link")
   await expect(page.locator("body")).toHaveAttribute("data-copied", /\/session\/ses_installer$/)
   expect(await page.locator("body").getAttribute("data-copied")).not.toContain(base64Encode(box.url))
+  await expect(page.getByText("Session link copied", { exact: true })).toBeVisible()
   await choose("Pin")
   await expect(page.locator('[data-vxs-part="tree-pinned"]').getByText(/installer/)).toBeVisible()
+})
+
+test("a session of another server that is pinned stands in Pinned, says where it is and opens there", async ({
+  page,
+  box,
+}) => {
+  // The older one is in none of its server's lists; the last one is gone from that server.
+  box.sessions = [nightly(), ...old(), session("ses_far", "Far back", 300 * DAY)]
+  const pin = (server: string, id: string) => `${server}::${id}`
+  const pinned = page.locator('[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
+  const names = () => pinned.evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")))
+  await open(page, [box], {
+    "vector.global.dat:shell.pinned": JSON.stringify({
+      keys: [pin(box.url, "ses_far"), pin("local", "ses_installer"), pin(box.url, "ses_gone")],
+    }),
+  })
+  await expect.poll(names).toEqual([`Far back, Done, ${box.name}`, expect.stringMatching(/installer.*, Done/)])
+
+  await row(page, box.name, "Sign the nightly build, Done").click()
+  await expect(page).toHaveURL(/ses_box$/)
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  const own = pinned.filter({ hasText: "Sign the nightly build" })
+  await expect(own).toHaveAttribute("aria-label", `Sign the nightly build, Done, ${box.name}`)
+  await expect(own).toHaveAttribute("title", new RegExp(`^Sign the nightly build · Done · .* · ${box.name}$`))
+  await expect(own).toHaveAttribute("aria-current", "page")
+  await expect(pinned).toHaveCount(3)
+
+  // It follows its session, and opens it on its own server.
+  box.emit("session.status", { sessionID: "ses_box", status: { type: "busy" } })
+  await expect(own).toHaveAttribute("aria-label", `Sign the nightly build, Running, ${box.name}`)
+  await pinned.filter({ hasText: "Far back" }).click()
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box.url)}/session/ses_far$`))
+
+  await own.click()
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
+  await expect(own).toHaveCount(0)
+  await expect(pinned).toHaveCount(2)
 })
 
 /** The open tabs, as "server session". */
@@ -476,6 +535,9 @@ test("Add server and Pair a phone open where servers and phones are set up", asy
   await page.getByRole("menuitem", { name: "Add server" }).click()
   await expect(settings.getByRole("heading", { level: 1, name: "Servers", exact: true })).toBeVisible()
   await expect(settings.getByText(box.name).first()).toBeVisible()
+  // Settings takes the whole window.
+  await settings.getByRole("button", { name: "Back to Vector" }).click()
+  await expect(settings).toHaveCount(0)
   await hostsMenu(page).focus()
   await page.keyboard.press("Enter")
   await page.getByRole("menuitem", { name: "Pair a phone" }).focus()
@@ -514,4 +576,24 @@ test("Mark all read in a server's View menu reads that server's sessions and no 
   await expect(page.locator('[role="menu"]')).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Sign the nightly build, Done", exact: true })).toBeVisible()
   await expect(here).toHaveCount(1)
+})
+
+test("a host picked by keyboard leaves the focus on the Hosts button that is then drawn", async ({
+  page,
+  box,
+  second,
+}) => {
+  await open(page, [box, second])
+  await hostsMenu(page).press("Enter")
+  const item = page.getByRole("menuitemradio", { name: new RegExp(`^${box.name}`) })
+  await expect(item).toBeVisible()
+  await item.press("Enter")
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(hostsMenu(page)).toContainText(box.name)
+  await expect(hostsMenu(page)).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitemradio", { name: "All hosts" }).press("Enter")
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(page.locator('[data-vxs-part="tree-host"]')).toHaveCount(3)
+  await expect(page.locator('[data-component="vxs-tree-host"]:focus')).toHaveCount(1)
 })

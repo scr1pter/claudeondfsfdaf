@@ -620,6 +620,7 @@ export const SOURCES: readonly Source[] = [
       "packages/engine/src/cli/cmd/review.ts",
       "packages/desktop/src/main/github-pr.ts",
       "packages/desktop/src/main/github-api.ts",
+      "packages/core/src/git.ts",
     ],
     note: "GitHub Enterprise on your network can be listed instead",
   },

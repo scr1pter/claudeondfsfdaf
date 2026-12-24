@@ -20,6 +20,7 @@ import { showToast } from "@/utils/toast"
 import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
+import { putBack } from "@/components/prompt-input/submit"
 import { takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -32,10 +33,12 @@ import { createSessionOwnership } from "./session-ownership"
 import { undoDescriptionKey } from "./undo-scope"
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { makeEventListener } from "@solid-primitives/event-listener"
+import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection } from "@/context/server"
 import { useFollowups } from "@/features/followup/followup-queue"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { helperTargets, stopSession } from "@/features/background-tasks/stop-helpers"
 import { isLive } from "@/features/background-tasks/subagent-model"
 import {
@@ -45,6 +48,9 @@ import {
 } from "@/features/background-tasks/workflow-model"
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
 import { contextPopup } from "@/components/session/session-context-popup-state"
+import { useUndoFiles } from "@/components/session/undo-files-dialog"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
+import { ZDR_CONFIRM_MS, ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 export type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
@@ -70,6 +76,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
+  const platform = usePlatform()
   const serverSDK = useServerSDK()
   const followups = useFollowups()
   const settings = useSettings()
@@ -354,6 +361,12 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     })
   }
 
+  const askUndoFiles = useUndoFiles()
+
+  /** The messages as an undo writes them into the box: one of them can stand there. */
+  const takenBefore = (messages: UserMessage[]) =>
+    messages.map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+
   const undo = async () => {
     const sessionID = params.id
     if (!sessionID) return
@@ -366,22 +379,26 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const message = findLast(messages, (x) => !revert || x.id < revert)
     if (!message) return
     const parts = sync().data.part[message.id]
+    const held = revert ? takenBefore(messages) : []
+    const working = sync().data.session_working(sessionID)
+    const server = ServerConnection.key(serverSDK().server)
+    const files = await askUndoFiles({ client, sessionID, messageID: message.id, pending: !!revert, undo: true })
+    if (!files) return
 
-    if (sync().data.session_working(sessionID)) {
+    if (working) {
       // As Stop does: a queued message sent now would make the undo final.
-      void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
+      void followups.pause(server, sessionID, "aborted")
+      stopComputer(platform, sessionID)
       await client.session.abort({ sessionID }).catch(() => {})
     }
 
     await runCommand({
       owner,
       prompt: promptSession,
-      request: () => client.session.revert({ sessionID, messageID: message.id }),
+      request: () => client.session.revert({ sessionID, messageID: message.id, ...files }),
       updatePrompt: (promptSession) => {
         if (!parts) return
-        promptSession.set(takenBack(parts, { directory }))
-        // A message again, whatever the box held.
-        promptSession.setShell(false)
+        putBack(promptSession, takenBack(parts, { directory }), held, parts)
       },
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
     })
@@ -399,12 +416,15 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (!revertMessageID) return
 
     const next = messages.find((x) => x.id > revertMessageID)
+    const held = next ? [] : takenBefore(messages)
+    const files = await askUndoFiles({ client, sessionID, messageID: next?.id, pending: true, undo: false })
+    if (!files) return
     if (!next) {
       await runCommand({
         owner,
         prompt: promptSession,
-        request: () => client.session.unrevert({ sessionID }),
-        updatePrompt: (promptSession) => promptSession.reset(),
+        request: () => client.session.unrevert({ sessionID, ...files }),
+        updatePrompt: (promptSession) => putBack(promptSession, undefined, held),
         updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id >= revertMessageID)),
       })
       return
@@ -413,12 +433,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     await runCommand({
       owner,
       prompt: promptSession,
-      request: () => client.session.revert({ sessionID, messageID: next.id }),
+      request: () => client.session.revert({ sessionID, messageID: next.id, ...files }),
       updatePrompt: () => undefined,
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < next.id)),
     })
   }
 
+  let compactWaits = false
   const compact = async () => {
     const sessionID = params.id
     if (!sessionID) return
@@ -434,7 +455,17 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       return
     }
 
-    await sdk().client.session.summarize({
+    // The summary sends the whole conversation to the model, so it waits as a message does.
+    if (compactWaits) return
+    compactWaits = true
+    const client = sdk().client
+    const known = await local.zdr.confirm(ZDR_CONFIRM_MS)
+    compactWaits = false
+    if (!known) {
+      showToast({ title: language.t("command.session.compact"), description: ZDR_UNKNOWN, variant: "error" })
+      return
+    }
+    await client.session.summarize({
       sessionID,
       modelID: model.id,
       providerID: model.provider.id,
@@ -511,7 +542,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.compact"),
       description: language.t("command.session.compact.description"),
       slash: "compact",
-      disabled: !params.id || visibleUserMessages().length === 0,
+      // The engine deletes what is rolled back before it compacts.
+      disabled: !params.id || visibleUserMessages().length === 0 || !!info()?.revert,
       onSelect: compact,
     }),
     sessionCommand({
@@ -716,12 +748,14 @@ export const useSessionTaskCommands = () => {
   const command = useCommand()
   const dialog = useDialog()
   const language = useLanguage()
+  const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const sync = useSync()
   const followups = useFollowups()
   const tasks = useBackgroundTasks()
+  const platform = usePlatform()
   const params = useParams()
   const sessionCommand = withCategory(language.t("command.category.session"))
 
@@ -757,6 +791,7 @@ export const useSessionTaskCommands = () => {
   const stopAll = async () => {
     const sessionID = tasks?.rootID() ?? params.id
     if (!sessionID || !tasks) return
+    stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
     void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
     const result = await stopSession({
@@ -767,7 +802,7 @@ export const useSessionTaskCommands = () => {
     }).catch((error: unknown) => {
       showToast({
         variant: "error",
-        title: language.t("prompt.toast.stopHelpersFailed.title"),
+        title: language.t("prompt.toast.stopFailed.title"),
         description: error instanceof Error ? error.message : undefined,
       })
       return undefined
@@ -796,10 +831,12 @@ export const useSessionTaskCommands = () => {
     const sessionID = root()
     if (!sessionID || !tasks?.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
     const props = {
       client,
       sessionID,
       name,
+      settle: () => permission.settle(sessionID, directory),
       busy: () => sync().data.session_working(sessionID),
       compose: (text: string) => {
         const target = prompt.capture()
@@ -808,7 +845,8 @@ export const useSessionTaskCommands = () => {
           next,
           next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
         )
-        requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
+        // A second Enter was meant for the button: here it would send the message.
+        requestAnimationFrame(() => giveToBox(document.querySelector<HTMLElement>('[data-component="prompt-input"]')))
       },
     }
     openDoor("workflow", props, () => {

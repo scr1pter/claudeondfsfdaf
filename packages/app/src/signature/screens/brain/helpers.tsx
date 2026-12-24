@@ -1,5 +1,6 @@
 // Brain helpers: whether Codium may help, and the two that ask a model. Both show what a model would receive first,
 // and only the user's own button sends it. The consent's words are the app's, unchanged.
+import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import type { MemoryBootstrap, MemoryDistillEstimate, MemoryDocument, VectorClient } from "@vectordevai/sdk/v2/client"
 import { Billing } from "@vectordevai/schema/billing"
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js"
@@ -15,6 +16,7 @@ import {
   saveBrainConsent,
 } from "@/components/settings-v2/memory-brain-model"
 import { distillEstimateLabel, statusTone } from "@/components/settings-v2/memory-documents-model"
+import { askEngine } from "@/features/zdr/ask"
 import { useProviders } from "@/hooks/use-providers"
 import { onCodiumChange } from "@/vector-account"
 import { SettingsRow, SettingsSwitch } from "../../settings/parts"
@@ -96,6 +98,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
         Object.values(provider.models).map((model) => ({
           value: `${provider.id}/${model.id}`,
           label: `${model.name} · ${provider.name}`,
+          note: freeModelTrainingLabel(model),
         })),
       )
       .toSorted((left, right) => left.label.localeCompare(right.label)),
@@ -138,7 +141,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     if (saved.state !== "saved") return brain.fail(t("vxs.brain.helpers.unsaved"))
     // The engine's own answer counts at once, so nothing goes on with the choice before it.
     brain.settle(saved.settings)
-    brain.say(t("vxs.brain.helpers.saved"))
+    brain.say(t("vxs.brain.helpers.saved"), true)
     brain.refresh()
   }
 
@@ -234,7 +237,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
         if (codium(estimate) && (settings()?.codiumHelpers !== "on" || !offered() || !(await fresh()))) return false
         return current()
       },
-      send: (request) => client.memory.distill.run(request, { throwOnError: false }),
+      send: (request) => askEngine(client, () => client.memory.distill.run(request, { throwOnError: false })),
       result: (title, answer) => {
         if (!life.alive) return
         setState("results", (all) => [

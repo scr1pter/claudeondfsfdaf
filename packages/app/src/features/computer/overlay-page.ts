@@ -26,7 +26,7 @@ export type BannerButton = {
   label: string
   /** The ask this button answers. Stop never carries one. */
   requestID?: string
-  /** Inert for LIMITS.askArmMs from when the page first shows this request. */
+  /** Inert for LIMITS.askArmMs from when the page first shows this request; Resume for LIMITS.resumeArmMs. */
   arm?: boolean
   /** Ignores clicks the keyboard generates. */
   clickOnly?: boolean
@@ -294,6 +294,7 @@ const TONE = {
 const STOP: BannerButton = { action: "stop", label: labels.stop }
 
 // The banner never offers Always allow (INV-C4). Sensitive asks answer only to pointer clicks, as in the dock (D4).
+// Each button that lets Vector go on is inert at first: it can take the place of Take over under a hand on its way there.
 const ASK_BUTTONS = {
   app: (requestID) => [
     { action: "deny", label: labels.deny, requestID },
@@ -303,10 +304,10 @@ const ASK_BUTTONS = {
     { action: "deny", label: labels.deny, requestID, clickOnly: true },
     { action: "allow", label: labels.allowOnce, requestID, arm: true, clickOnly: true, primary: true },
   ],
-  handoff: (requestID) => [{ action: "continue", label: labels.continue, requestID, primary: true }],
-  check_in: (requestID) => [{ action: "keep-going", label: labels.keepGoing, requestID, primary: true }],
+  handoff: (requestID) => [{ action: "continue", label: labels.continue, requestID, arm: true, primary: true }],
+  check_in: (requestID) => [{ action: "keep-going", label: labels.keepGoing, requestID, arm: true, primary: true }],
   pointer: (requestID) => [
-    { action: "hand-over", label: labels.handOver, requestID, primary: true },
+    { action: "hand-over", label: labels.handOver, requestID, arm: true, primary: true },
     { action: "not-now", label: labels.notNow, requestID },
   ],
 } satisfies Record<Computer.AskKind, (requestID: string) => BannerButton[]>
@@ -336,7 +337,9 @@ function controls(state: Computer.ComputerState): BannerButton[] {
     if (state.pause === "pointer") return []
     // Resume comes back by itself once the check has passed; the person still presses it.
     if (state.problem === "input_check") return [{ action: "check-input", label: labels.checkInput, primary: true }]
-    return [{ action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, primary: true }]
+    return [
+      { action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, arm: true, primary: true },
+    ]
   }
   if ((state.phase === "working" || state.phase === "waiting") && state.mode === "foreground")
     return [{ action: "takeover", label: labels.takeOver }]
@@ -551,7 +554,7 @@ const SIGNATURE_HINT = `
 // cannot hide the next run's views. The script holds no comments: the pages' "no URL" check forbids `//`.
 const script = (skin?: Computer.Appearance) => `(() => {
 "use strict";
-const LIMITS = ${json({ askArmMs: Computer.LIMITS.askArmMs, overlayFadeMs: Computer.LIMITS.overlayFadeMs })};
+const LIMITS = ${json({ askArmMs: Computer.LIMITS.askArmMs, resumeArmMs: Computer.LIMITS.resumeArmMs, overlayFadeMs: Computer.LIMITS.overlayFadeMs })};
 const ACTIONS = ${json(Computer.OverlayAction.literals)};
 const STOP = ${json(labels.stop)};
 const RING_MS = 700;
@@ -636,7 +639,8 @@ const arm = () => {
   const now = performance.now();
   let next = 0;
   for (const entry of shown) {
-    const wait = entry.arm ? Math.max(0, entry.since + LIMITS.askArmMs - now) : 0;
+    const hold = entry.action === "resume" ? LIMITS.resumeArmMs : LIMITS.askArmMs;
+    const wait = entry.arm ? Math.max(0, entry.since + hold - now) : 0;
     entry.node.disabled = wait > 0 || (entry.id !== undefined && latched.has(entry.id));
     if (wait > 0 && entry.node.dataset.arming === undefined) {
       entry.node.style.setProperty("--arm", wait + "ms");

@@ -71,7 +71,7 @@ const { listBackgroundTasks } = await import("./background-tasks")
 const { listTaskWorkspaces } = await import("./agent-task-board")
 const { usePostingEngine } = await import("./posting-check")
 const { parseUnifiedDiff } = await import("./unified-diff")
-const { refreshAgentEnvironment, resolveAgentPath } = await import("./external-agents")
+const { outsideAgentPath, refreshAgentEnvironment } = await import("./external-agents")
 const { sameProject } = await import("./project-path")
 
 let sourcePath = ""
@@ -261,6 +261,10 @@ describe("the review names everything a merge brings over (188)", () => {
     await runGit(["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "first"], sourcePath)
     await runGit(["switch", "-q", "--orphan", "empty"], sourcePath)
     expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const fresh = 1")
+    // Also when the names of other branches begin with its own.
+    await mkdir(join(sourcePath, ".git", "refs", "heads", "empty"))
+    expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const fresh = 1")
+    await rm(join(sourcePath, ".git", "refs", "heads", "empty"), { recursive: true })
     await writeFile(join(sourcePath, ".git", "refs", "heads", "empty"), "broken")
     await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow()
   })
@@ -269,6 +273,12 @@ describe("the review names everything a merge brings over (188)", () => {
     await mkdir(join(sourcePath, ".git"), { recursive: true })
     await mkdir(join(sourcePath, "web"))
     expect(await mainWorkingTreeDiff(join(sourcePath, "web"))).toBe("")
+  })
+
+  test("a .git link to a folder that is away is a repository git cannot read", async () => {
+    await mkdir(sourcePath, { recursive: true })
+    await symlink(join(sourcePath, "away"), join(sourcePath, ".git"), "junction")
+    await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow("Git could not read this repository.")
   })
 
   const checked = (script: string) =>
@@ -385,6 +395,21 @@ describe("an agent that works again in its own chat (191)", () => {
     expect(getParallelWorkspace(record.id)!.mergeState).toBe("none")
   })
 
+  test("is not taken off the list, with its folder, before it has changed anything", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const created = await agent()
+    patchRecord(created.id, { status: "complete", agentSessionId: "ses_agent", runOwnerID: undefined })
+    const sessions: Record<string, string> = { ses_agent: created.isolatedPath }
+    await withEngine(sessions, async () => {
+      await expect(removeParallelWorkspaceRecord(created.id)).rejects.toThrow("still working")
+      expect(await exists(created.isolatedPath)).toBe(true)
+      delete sessions.ses_agent
+      await removeParallelWorkspaceRecord(created.id)
+    })
+    expect(getParallelWorkspace(created.id)).toBeUndefined()
+    expect(await exists(created.isolatedPath)).toBe(false)
+  })
+
   test("sent on while a selected merge copies what git ignores, it keeps its folder", async () => {
     await repository({ ".gitignore": "notes/\n", "ok.ts": "export {}\n" })
     const created = await agent()
@@ -463,6 +488,7 @@ describe("an agent that works again in its own chat (191)", () => {
 
 describe("opening a pull request (192)", () => {
   const real = { PATH: process.env.PATH, SHELL: process.env.SHELL }
+  const temp = process.env.TMPDIR
   let remote = ""
 
   beforeEach(async () => {
@@ -470,6 +496,9 @@ describe("opening a pull request (192)", () => {
     const bin = join(userDataPath, "bin")
     await mkdir(bin)
     await mkdir(remote)
+    // Vector takes no program from the temporary folder, which every command may write, so that is another one here.
+    process.env.TMPDIR = join(userDataPath, "tmp")
+    await mkdir(process.env.TMPDIR)
     await runGit(["init", "-q", "--bare", "-b", "main"], remote)
     // Stands in for the GitHub CLI: signed in, no pull request yet, and it writes down how it was called.
     await writeFile(
@@ -487,7 +516,7 @@ esac
     process.env.PATH = `${bin}${delimiter}${real.PATH}`
     // The login shell would put its own folders, and a real gh in them, first.
     process.env.SHELL = "/bin/false"
-    if ((await resolveAgentPath("gh", refreshAgentEnvironment())) !== join(bin, "gh"))
+    if ((await outsideAgentPath("gh", sourcePath, refreshAgentEnvironment())) !== join(bin, "gh"))
       throw new Error("These tests must never reach a real GitHub CLI.")
     usePostingEngine(
       () => Promise.reject(new Error("no engine")),
@@ -497,6 +526,8 @@ esac
 
   afterEach(() => {
     Object.assign(process.env, real)
+    if (temp === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = temp
     refreshAgentEnvironment()
   })
 
@@ -585,7 +616,7 @@ esac
   test("a repository that pushes somewhere else is refused", async () => {
     const record = await onFeature(true)
     const elsewhere = join(userDataPath, "elsewhere.git")
-    await runGit(["init", "-q", "--bare", elsewhere], userDataPath)
+    await runGit(["init", "-q", "--bare", elsewhere], sourcePath)
     await runGit(["remote", "set-url", "--push", "origin", elsewhere], sourcePath)
     expect(await refusal(record.id)).toContain("pushes to another address")
     expect((await runGit(["for-each-ref"], elsewhere)).stdout).toBe("")
@@ -890,7 +921,7 @@ esac
     const record = await onFeature(true)
     expect(await refusal(record.id)).toBe("opened")
     const other = join(userDataPath, "other")
-    await runGit(["clone", "-q", "-b", record.gitBranch!, remote, other], userDataPath)
+    await runGit(["clone", "-q", "-b", record.gitBranch!, remote, other], sourcePath)
     await writeFile(join(other, "review.ts"), "export const review = 1\n")
     await commit(other, "From a reviewer")
     await runGit(["push", "-q"], other)
@@ -1587,7 +1618,7 @@ describe("a merge that stops half-way", () => {
     for (const [what, path] of [
       ["a new file", "new.ts"],
       ["a new file that git ignores", "notes/late.md"],
-      ["an edit to a file already copied", "notes/0.md"],
+      ["an edit to a file already copied", undefined],
     ] as const)
       test(`${what} during the copying keeps the folder after a ${way} merge`, async () => {
         await repository({ ".gitignore": "notes/\n", "b.txt": "before\n" })
@@ -1600,19 +1631,44 @@ describe("a merge that stops half-way", () => {
           way === "whole"
             ? mergeParallelWorkspace(record.id, true)
             : mergeParallelWorkspaceSelection(record.id, { files: ["b.txt"] })
-        const copied = () => {
+        // The first copy to appear: which of the files comes first is up to the disk.
+        const copied = async () => {
           const checkpoint = getParallelWorkspace(record.id)?.mergeCheckpointPath
-          return checkpoint ? join(checkpoint, "..", "left-behind", "notes", "0.md") : undefined
+          if (!checkpoint) return undefined
+          return (await readdir(join(checkpoint, "..", "left-behind", "notes")).catch(() => []))[0]
         }
-        while (!copied() || !(await exists(copied()!))) await Bun.sleep(1)
-        await writeFile(join(folder, path), "made or edited late\n")
+        while (!(await copied())) await Bun.sleep(1)
+        const late = path ?? join("notes", (await copied())!)
+        await writeFile(join(folder, late), "made or edited late\n")
         const merged = await merging
         expect(merged.mergeState).toBe("merged")
-        expect(merged.finalSummary).toContain("made or edited in the agent's folder during the merge")
-        expect(await text(join(folder, path))).toBe("made or edited late\n")
+        expect(merged.finalSummary).toContain(
+          "Something changed during the merge, so the agent's folder was not deleted",
+        )
+        expect(await text(join(folder, late))).toBe("made or edited late\n")
         expect(await text(join(sourcePath, "b.txt"))).toBe("agent\n")
         expect(listParallelWorkspaces().find((item) => item.id === record.id)?.folderKept).toBe(true)
       })
+
+  test("a leftover that goes away during the copying keeps no folder", async () => {
+    await repository({ ".gitignore": "notes/\n", "b.txt": "before\n" })
+    const record = await agent()
+    const folder = record.isolatedPath
+    await writeFile(join(folder, "b.txt"), "agent\n")
+    await mkdir(join(folder, "notes"))
+    for (let index = 0; index < 400; index++) await writeFile(join(folder, "notes", `${index}.md`), "by hand\n")
+    const merging = mergeParallelWorkspace(record.id, true)
+    const copied = () => {
+      const checkpoint = getParallelWorkspace(record.id)?.mergeCheckpointPath
+      return checkpoint ? join(checkpoint, "..", "left-behind", "notes", "1.md") : undefined
+    }
+    while (!copied() || !(await exists(copied()!))) await Bun.sleep(1)
+    await rm(join(folder, "notes", "0.md"))
+    const merged = await merging
+    expect(merged.mergeState).toBe("merged")
+    expect(merged.finalSummary).not.toContain("Something changed")
+    expect(await exists(folder)).toBe(false)
+  })
 
   test("git that is stopped at the limit writes nothing afterwards", async () => {
     await repository({ "ok.ts": "export {}\n" })

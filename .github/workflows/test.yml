@@ -1031,29 +1031,40 @@ jobs:
       matrix:
         # One worker each. In run 51484442907 six Linux and nine Windows shards took 28 to 49 minutes, and Linux 5/6 hit
         # the 45-minute limit with tests left. All of them take about 250 and 370 minutes: 28 to 31 minutes a shard here.
+        # Sixteen Windows shards since 24 December 2026: of twelve, two with hardly a failure took 41 and 43 minutes.
+        # Fourteen Linux shards since the same day: in run 51535352986 four of nine hit the limit with 20 to 40 tests left.
         # The limit stays as it is.
         settings:
-          - { name: linux, host: ubuntu-24.04, shard: 1, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 2, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 3, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 4, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 5, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 6, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 7, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 8, of: 9 }
-          - { name: linux, host: ubuntu-24.04, shard: 9, of: 9 }
-          - { name: windows, host: windows-latest, shard: 1, of: 12 }
-          - { name: windows, host: windows-latest, shard: 2, of: 12 }
-          - { name: windows, host: windows-latest, shard: 3, of: 12 }
-          - { name: windows, host: windows-latest, shard: 4, of: 12 }
-          - { name: windows, host: windows-latest, shard: 5, of: 12 }
-          - { name: windows, host: windows-latest, shard: 6, of: 12 }
-          - { name: windows, host: windows-latest, shard: 7, of: 12 }
-          - { name: windows, host: windows-latest, shard: 8, of: 12 }
-          - { name: windows, host: windows-latest, shard: 9, of: 12 }
-          - { name: windows, host: windows-latest, shard: 10, of: 12 }
-          - { name: windows, host: windows-latest, shard: 11, of: 12 }
-          - { name: windows, host: windows-latest, shard: 12, of: 12 }
+          - { name: linux, host: ubuntu-24.04, shard: 1, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 2, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 3, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 4, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 5, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 6, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 7, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 8, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 9, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 10, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 11, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 12, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 13, of: 14 }
+          - { name: linux, host: ubuntu-24.04, shard: 14, of: 14 }
+          - { name: windows, host: windows-latest, shard: 1, of: 16 }
+          - { name: windows, host: windows-latest, shard: 2, of: 16 }
+          - { name: windows, host: windows-latest, shard: 3, of: 16 }
+          - { name: windows, host: windows-latest, shard: 4, of: 16 }
+          - { name: windows, host: windows-latest, shard: 5, of: 16 }
+          - { name: windows, host: windows-latest, shard: 6, of: 16 }
+          - { name: windows, host: windows-latest, shard: 7, of: 16 }
+          - { name: windows, host: windows-latest, shard: 8, of: 16 }
+          - { name: windows, host: windows-latest, shard: 9, of: 16 }
+          - { name: windows, host: windows-latest, shard: 10, of: 16 }
+          - { name: windows, host: windows-latest, shard: 11, of: 16 }
+          - { name: windows, host: windows-latest, shard: 12, of: 16 }
+          - { name: windows, host: windows-latest, shard: 13, of: 16 }
+          - { name: windows, host: windows-latest, shard: 14, of: 16 }
+          - { name: windows, host: windows-latest, shard: 15, of: 16 }
+          - { name: windows, host: windows-latest, shard: 16, of: 16 }
     runs-on: ${{ matrix.settings.host }}
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers

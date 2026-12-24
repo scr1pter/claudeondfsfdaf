@@ -1,10 +1,12 @@
 import { afterEach, describe, expect } from "bun:test"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Database } from "@vectordevai/core/database/database"
 import { EventV2 } from "@vectordevai/core/event"
 import { SessionEvent } from "@vectordevai/core/session/event"
 import { SessionMessage } from "@vectordevai/core/session/message"
 import { SessionProjector } from "@vectordevai/core/session/projector"
+import { sql } from "drizzle-orm"
 import { DateTime, Effect, Layer } from "effect"
 import { HttpClientResponse } from "effect/unstable/http"
 import { Session as SessionNs } from "@/session/session"
@@ -19,7 +21,7 @@ import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 
 const it = testEffect(
   Layer.mergeAll(
-    LayerNode.compile(LayerNode.group([SessionNs.node, EventV2.node, SessionProjector.node])),
+    LayerNode.compile(LayerNode.group([SessionNs.node, EventV2.node, SessionProjector.node, Database.node])),
     httpApiLayer,
   ),
 )
@@ -141,6 +143,22 @@ const work = Effect.fn("SessionMessagesTest.work")(function* (sessionID: Session
 function request(path: string) {
   return TestInstance.pipe(Effect.flatMap((test) => requestInDirectory(path, test.directory)))
 }
+
+/** The answer's status and what it says. */
+const remove = Effect.fnUntraced(function* (path: string) {
+  const response = yield* requestInDirectory(path, (yield* TestInstance).directory, { method: "DELETE" })
+  return { status: response.status, text: yield* response.text }
+})
+
+const post = Effect.fnUntraced(function* (path: string, body: unknown) {
+  const test = yield* TestInstance
+  const response = yield* requestInDirectory(path, test.directory, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  return { status: response.status, text: yield* response.text }
+})
 
 function json<T>(response: HttpClientResponse.HttpClientResponse) {
   return response.json.pipe(Effect.map((body) => body as T))
@@ -355,6 +373,117 @@ describe("session messages endpoint", () => {
             parts: [],
           },
         ])
+      }),
+    ),
+    { git: true },
+  )
+
+  // The classic engine answered a message there without the history, copied nothing and undid nothing, without a word.
+  it.instance(
+    "refuses to continue, copy or undo a session the V2 engine began, and says why",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const sessions = yield* SessionNs.Service
+        const ids = yield* work(session.id, "three", Date.now())
+        const url = `/session/${session.id}`
+        const [prompt] = yield* json<SessionV1.WithParts[]>(yield* request(`${url}/message`))
+        const said = { model, parts: [{ type: "text", text: "Go on" }] }
+
+        for (const [path, body] of [
+          ["message", said],
+          ["prompt_async", said],
+          ["command", { command: "init", arguments: "" }],
+          ["summarize", model],
+        ] as const)
+          expect(yield* post(`${url}/${path}`, body)).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("Start a new chat and say what to do next"),
+          })
+        for (const body of [{}, { messageID: ids.answer }])
+          expect(yield* post(`${url}/fork`, body)).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("cannot be copied to a new chat"),
+          })
+        for (const messageID of [prompt.info.id, ids.answer])
+          expect(yield* post(`${url}/revert`, { messageID })).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("Undo does not cover"),
+          })
+        const shown = yield* json<SessionV1.WithParts[]>(yield* request(`${url}/message`))
+        for (const path of [`message/${ids.answer}`, `message/${ids.answer}/part/${shown[1]?.parts[0]?.id}`])
+          expect(yield* remove(`${url}/${path}`)).toMatchObject({
+            status: 400,
+            text: expect.stringContaining("cannot be deleted from a chat"),
+          })
+
+        expect(yield* sessions.messages({ sessionID: session.id })).toEqual([])
+        expect((yield* sessions.get(session.id)).revert).toBeUndefined()
+        expect((yield* sessions.list({})).filter((item) => item.id !== session.id)).toEqual([])
+      }),
+    ),
+    { git: true },
+  )
+
+  it.instance(
+    "goes on with the user's own chat that an automation added to",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const [first] = yield* fill(session.id, 1)
+        yield* work(session.id, "four", Date.now() + 1)
+        const [last] = yield* fill(session.id, 1)
+        const url = `/session/${session.id}`
+
+        expect(
+          (yield* post(`${url}/message`, { model, noReply: true, parts: [{ type: "text", text: "Go on" }] })).status,
+        ).toBe(200)
+        // Only the part of the chat the classic engine holds can be copied or undone.
+        const forked = yield* post(`${url}/fork`, { messageID: first })
+        expect(forked.status).toBe(200)
+        yield* SessionNs.use.remove(JSON.parse(forked.text).id)
+        expect((yield* post(`${url}/fork`, { messageID: last })).status).toBe(400)
+        expect((yield* post(`${url}/revert`, { messageID: first })).status).toBe(400)
+        expect((yield* post(`${url}/revert`, { messageID: last })).status).toBe(200)
+        expect((yield* remove(`${url}/message/${first}`)).status).toBe(200)
+      }),
+    ),
+    { git: true },
+  )
+
+  // One such row made this route fail for the whole session.
+  it.instance(
+    "says in its place that a V2 message could not be read, and gives the rest",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const { db } = yield* Database.Service
+        const ids = yield* work(session.id, "five", Date.now())
+        const url = `/session/${session.id}/message`
+        const whole = yield* json<SessionV1.WithParts[]>(yield* request(url))
+        const damage = (id: string) =>
+          db.run(sql`UPDATE session_message SET data = '{"time":{"created":"yesterday"}}' WHERE id = ${id}`)
+        const text = "This message could not be read."
+
+        yield* damage(ids.edit)
+        const step = yield* json<SessionV1.WithParts[]>(yield* request(url))
+        expect([step[0], step[2]]).toEqual([whole[0], whole[2]])
+        expect(step[1]).toMatchObject({
+          info: {
+            id: ids.edit,
+            role: "assistant",
+            parentID: whole[0].info.id,
+            time: { created: whole[1].info.time.created },
+          },
+          parts: [{ type: "text", text }],
+        })
+        expect(yield* json(yield* request(`${url}/${ids.edit}`))).toEqual(step[1])
+
+        yield* damage("msg_vector_five")
+        const prompt = yield* json<SessionV1.WithParts[]>(yield* request(`${url}?limit=3`))
+        expect(prompt.map((message) => message.info.id)).toEqual(whole.map((message) => message.info.id))
+        expect(prompt[0]).toMatchObject({ info: { role: "user" }, parts: [{ type: "text", text }] })
+        expect(prompt[2]).toEqual(whole[2])
       }),
     ),
     { git: true },

@@ -1,3 +1,4 @@
+import fuzzysort from "fuzzysort"
 import { useFilteredList } from "@vectordevai/ui/hooks"
 import { useSpring } from "@vectordevai/ui/motion-spring"
 import {
@@ -51,6 +52,7 @@ import {
   createPill,
   createTextFragment,
   getCursorPosition,
+  getTextLength,
   isNormalizedEditor,
   leavePill,
   parsePromptFromDOM,
@@ -126,9 +128,11 @@ import {
 import { SignatureDocuments } from "@/signature/screens/brain/in-session"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
 import { same } from "@/components/prompt-input/submission-state"
+import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
   cloudDraft,
   cloudSession,
@@ -149,11 +153,11 @@ import {
   type SlashRow,
 } from "@/signature/commands/slash-model"
 import { registerComposerActions } from "@/signature/commands/composer-actions"
-import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
+import { OFF_STATE, lacksSize, modelsKeptOff, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
-import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
+import { dictationAvailable, dictationOff, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
 import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
@@ -185,6 +189,8 @@ import { useChatSettings } from "@/features/chat-settings"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import { useServerSDK } from "@/context/server-sdk"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { ZDR_CONFIRM_MS } from "@/features/zdr/ask"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
 import { ContextSizeNote, DialogContextSize } from "@/features/local/context-size"
@@ -343,6 +349,9 @@ async function settled(next: () => Promise<boolean> | undefined, running = next(
   if (!running) return true
   return (await running) ? settled(next) : false
 }
+
+/** What the "@" list matches the typed letters against. */
+const AT_KEYS = ["display", "search"]
 
 const EXAMPLES = [
   "prompt.example.1",
@@ -574,7 +583,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .current()
         .map((part) => ("content" in part ? part.content : ""))
         .join(""),
-    images: () => imageAttachments().length,
+    // A picture beside a terminal command waits for the next message.
+    images: () => (store.mode === "shell" ? 0 : imageAttachments().length),
     comments: commentCount,
     queues: (text) =>
       queues(props.shouldQueue, {
@@ -644,6 +654,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
   const micAvailable = createMemo(() => dictationAvailable())
+  const micOff = () => dictationOff(zdr.hold(zdrStarted))
+  // Turned on while the browser listens: nothing more of what is said goes to it.
+  createEffect(() => {
+    if (!micOff()) return
+    dictation?.cancel()
+    dictation = undefined
+  })
 
   // One engine per runtime, chosen by the shared dictation service: desktop
   // always records natively and transcribes on-device with Whisper (Electron's
@@ -659,6 +676,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     dictationStarting = true
     try {
       const handle = await startDictation({
+        hold: () => zdr.holdNow(zdrStarted),
         onState: (state) => {
           if (voiceDisposed) return
           setListening(state === "listening")
@@ -760,6 +778,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const modelRecommendation = createMemo(() =>
     recommendModel(economicsOutcomes() ?? [], taskCategory(), 3, recommendationModels()),
   )
+  const recommendedModel = () => {
+    const rec = modelRecommendation()
+    return props.controls.model.selection
+      .list()
+      .find((model) => model.provider.id === rec?.provider && model.id === rec?.model)
+  }
+  const recommendedTraining = () => {
+    const model = recommendedModel()
+    return model && freeModelTrainingLabel(model)
+  }
   const [recommendationDismissedFor, setRecommendationDismissedFor] = createSignal("")
   const recommendationDiffersFromCurrent = createMemo(() => {
     const rec = modelRecommendation()
@@ -806,6 +834,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // stays under it (its `vector.zdr` metadata) after it is turned off.
   const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: serverSDK })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+  // The same, for what the app itself would send out: not known until the conversation is loaded.
+  const zdrStarted = () => (props.controls.session.id && !info() ? undefined : zdrSticky())
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
   const selectedKey = () => {
@@ -822,6 +852,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!key && !sync().data.provider_loaded) return undefined
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
+  // The message whose send waits for the engine to say what zero data retention allows: the composer says so until then,
+  // unless the draft changed or became a shell command, which keeps it here, or another conversation is open.
+  const [zdrWaiting, setZdrWaiting] = createSignal<{ message: Prompt; target: ReturnType<typeof prompt.capture> }>()
+  const zdrWaits = () => {
+    if (store.mode === "shell" && !planMode.enabled()) return false
+    const waiting = zdrWaiting()
+    if (!waiting || zdr.answer() !== "reading") return false
+    return waiting.target === prompt.capture() && isPromptEqual(waiting.message, prompt.current())
+  }
   const chatSettings = useChatSettings()
   const openZdrSettings = () => chatSettings("zdr")
   const zdrChosen = { at: -Infinity }
@@ -957,10 +996,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const applyHistoryPrompt = (entry: PromptHistoryEntry, position: "start" | "end") => {
-    const p = entry.prompt
+    // A command takes the place of the words only: the pictures and the comments wait for the next message.
+    const command = store.mode === "shell"
+    const p = command ? [...entry.prompt.filter((part) => part.type !== "image"), ...imageAttachments()] : entry.prompt
     const length = position === "start" ? 0 : promptLength(p)
     setStore("applyingHistory", true)
-    applyHistoryComments(entry.comments)
+    if (!command) applyHistoryComments(entry.comments)
     prompt.set(p, length)
     requestAnimationFrame(() => {
       editorRef.focus()
@@ -1072,8 +1113,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   ])
 
   const closePopover = () => setStore("popover", null)
-  // One file search per @ query while the popover is open.
+  // One file search per @ query while the popover is open, the files last found, and the query the list is for.
   let fileSearch: { query: string; paths: Promise<string[]> } | undefined
+  const [filesFound, setFilesFound] = createSignal<{ query: string; paths: string[]; search: typeof fileSearch }>()
+  const listed = { typed: "", shown: "" }
 
   const resetHistoryNavigation = (force = false) => {
     if (!force && (store.historyIndex < 0 || store.applyingHistory)) return
@@ -1117,6 +1160,23 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
+  /**
+   * Takes a tile or a chip out of the box, with the button that was pressed: by keyboard, the words have it next. A
+   * second Enter was meant for the button, so it does not send them.
+   */
+  const removing = (run: () => void) => {
+    const keyboard = document.activeElement?.matches(":focus-visible")
+    run()
+    if (!keyboard) return
+    restoreFocus()
+    requestAnimationFrame(() => giveToBox(editorRef))
+  }
+  const removeItem = (item: ReturnType<typeof contextItems>[number]) =>
+    removing(() => {
+      if (item.commentID) comments.remove(item.path, item.commentID)
+      prompt.context.remove(item.key)
+    })
+
   const handleFocus = () => {
     if (!restoreEndOnFocus) return
     restoreEndOnFocus = false
@@ -1134,7 +1194,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const renderEditorWithCursor = (parts: Prompt) => {
     const cursor = currentCursor()
     renderEditor(parts)
-    if (cursor !== null) setCursorPosition(editorRef, cursor)
+    // Written in the other copy of the app, in front of this one: the caret is where it was left there.
+    const there = document.hasFocus() ? undefined : prompt.cursor()
+    if (cursor !== null) setCursorPosition(editorRef, there ?? cursor)
   }
 
   createEffect(() => {
@@ -1237,46 +1299,46 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     ),
   )
+  // The engine that would get the message can refuse Hands whatever this computer says (another computer's engine, for
+  // example). Asked when a list opens, as readiness is; no answer yet shows no state.
+  const [engineRefusal, setEngineRefusal] = createSignal<{ client: unknown; key?: ComputerSendGate.RefusalKey }>()
+  const readHandsRefusal = async () => {
+    if (!mentionLookup || !signature()) return
+    const client = sdk().client
+    const readiness = await mentionLookup.refresh()
+    const key = await ComputerSendGate[readiness.ready ? "engine" : "beyondSetup"](client)
+    const known = engineRefusal()
+    if (computerDisposed || (known?.client === client && known?.key === key)) return
+    setEngineRefusal({ client, key })
+  }
+  /** What stops Hands here and setup cannot fix. */
+  const handsRefusal = createMemo((): ComputerSendGate.RefusalKey | "computer.availability.guest" | undefined => {
+    if (localMode.guest()) return "computer.availability.guest"
+    const readiness = computerRows.readiness
+    if (!readiness) return undefined
+    if (readiness.blocked && !ComputerSendGate.needsSetup(readiness)) return readiness.blocked
+    const refusal = engineRefusal()
+    return refusal?.client === sdk().client ? refusal.key : undefined
+  })
+  const showHandsRefusal = (key: NonNullable<ReturnType<typeof handsRefusal>>) =>
+    showToast({ title: language.t(key, { name: Hands.NAME, mention: Hands.MENTION }), variant: "error" })
   // The row's label waits for this composer's first readiness read, so it never shows the wrong one. What setup cannot
   // fix shows its own sentence instead of "Off — set it up".
   const computerList = createMemo((): AtOption[] => {
     const readiness = computerRows.readiness
     if (!computer || !readiness) return []
-    const option = ComputerMention.featureOption({
-      ready: readiness.ready,
-      supported: true,
-      blocked: ComputerSendGate.needsSetup(readiness) ? undefined : readiness.blocked,
-    })
+    const blocked = handsRefusal()
+    const option = ComputerMention.featureOption({ ready: readiness.ready && !blocked, supported: true, blocked })
     return option ? [option] : []
   })
-  // The engine that would get the message can refuse Hands while this computer is ready (another computer's engine, for
-  // example). Asked when the "/" list opens, as readiness is; no answer yet shows no state.
-  const [engineRefusal, setEngineRefusal] = createSignal<{ client: unknown; key?: ComputerSendGate.RefusalKey }>()
-  const readSlashNotes = () => {
-    if (!mentionLookup || !signature()) return
-    const client = sdk().client
-    void mentionLookup.refresh().then(async (readiness) => {
-      if (!readiness.ready) return
-      const key = await ComputerSendGate.engine(client)
-      const known = engineRefusal()
-      if (computerDisposed || (known?.client === client && known?.key === key)) return
-      setEngineRefusal({ client, key })
-    })
-  }
   const slashNotes = createMemo((): Record<string, SlashNote | undefined> => {
     const local = localMode.status()
-    const blocked = (key: ComputerSendGate.RefusalKey | "computer.availability.guest") => ({
-      text: language.t(key, { name: Hands.NAME, mention: Hands.MENTION }),
-      blocked: true,
-    })
     const hands = () => {
-      if (localMode.guest()) return blocked("computer.availability.guest")
+      const refusal = handsRefusal()
+      if (refusal) return { text: language.t(refusal, { name: Hands.NAME, mention: Hands.MENTION }), blocked: true }
       const readiness = computerRows.readiness
-      if (!readiness) return undefined
-      if (ComputerSendGate.needsSetup(readiness)) return { text: language.t("computer.mention.off"), blocked: false }
-      if (readiness.blocked) return blocked(readiness.blocked)
-      const refusal = engineRefusal()
-      return refusal?.key && refusal.client === sdk().client ? blocked(refusal.key) : undefined
+      if (!readiness || !ComputerSendGate.needsSetup(readiness)) return undefined
+      return { text: language.t("computer.mention.off"), blocked: false }
     }
     const cloud =
       local?.policy.enabled === true
@@ -1300,22 +1362,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   let handsPicks = 0
   /**
-   * After Hands was picked in the new design: opens only what is missing, while the draft stays, or runs `send`. What
-   * setup cannot fix keeps the row's sentence, and the send gate refuses with it.
+   * After Hands was picked: opens what is missing, while the draft stays, or runs `send`. What setup cannot fix keeps
+   * the row's sentence, and the send gate refuses with it. Today's design reads no permissions and opens the whole
+   * setup, whatever is missing.
    */
-  const afterHands = (send?: () => void) => {
+  const afterHands = async (send?: () => void) => {
     const pick = ++handsPicks
     const target = prompt.capture()
     const covers = findCovers()
+    const client = sdk().client
+    const design = signature()
     // Another session may be open when the answer comes: neither setup nor the message belongs to it.
     const here = () => !computerDisposed && prompt.capture() === target
     // Only the newest pick opens setup, and never over what was opened since: it would replace a dialog and its words.
     const free = () => here() && pick === handsPicks && findCovers().every((cover) => covers.includes(cover))
-    void ComputerSendGate.readiness(computer, { permissions: "consented" }).then((readiness) => {
-      if (!here()) return
-      if (!ComputerSendGate.needsSetup(readiness)) return send?.()
-      if (free()) setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
-    })
+    const readiness = design
+      ? await ComputerSendGate.readiness(computer, { permissions: "consented" })
+      : await mentionLookup?.refresh()
+    if (!readiness || !here()) return
+    if (!ComputerSendGate.needsSetup(readiness)) return send?.()
+    // Someone would go through the setup only to be refused by this conversation's engine at the end.
+    const refusal = await ComputerSendGate.beyondSetup(client)
+    if (!free()) return
+    if (refusal) return void showHandsRefusal(refusal)
+    if (!design) return setupComputer?.()
+    setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
   }
 
   const handleAtSelect = (option: AtOption | undefined) => {
@@ -1323,6 +1394,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // Enter, Tab and a click all arrive here: a company-denied app is never inserted.
     if (option.type === "app" && option.disabled) return
     if (option.type === "computer" || option.type === "app") {
+      if (localMode.guest()) return void showHandsRefusal("computer.availability.guest")
+      // A pill is a hint, never permission.
       addPart({
         type: "computer",
         content: option.display,
@@ -1330,13 +1403,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         end: 0,
         ...(option.type === "app" ? { app: { key: option.key, name: option.name } } : {}),
       })
-      if (signature()) return afterHands()
-      // A pill is a hint, never permission. When onboarding can make Hands ready, it opens and the draft stays; what it
-      // cannot fix keeps the row's sentence, and the send gate refuses with it.
-      void mentionLookup?.refresh().then((readiness) => {
-        if (ComputerSendGate.needsSetup(readiness) && !computerDisposed) setupComputer?.()
-      })
-      return
+      return void afterHands()
     }
     if (option.type === "agent") {
       addPart({ type: "agent", name: option.name, content: "@" + option.name, start: 0, end: 0 })
@@ -1387,6 +1454,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const {
+    grouped: atGrouped,
     flat: atFlat,
     active: atActive,
     setActive: setAtActive,
@@ -1403,28 +1471,50 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const open = recent()
       const seen = new Set(open)
       const pinned: AtOption[] = open.map((path) => ({ type: "file", path, display: path, recent: true }))
-      if (!query.trim()) return [...references, ...agents, ...feature, ...apps, ...mcpResources, ...pinned]
+      const found = filesFound()
+      listed.typed = query
+      const rows = (paths: string[], earlier = false): AtOption[] => [
+        ...references,
+        ...agents,
+        ...feature,
+        // The popover shows ten rows and the Computer group ranks above files: while the query finds files, at most
+        // three apps show, so short queries that match many apps still leave the files in view.
+        ...(paths.length ? apps.slice(0, 3) : apps),
+        ...mcpResources,
+        ...pinned,
+        ...paths
+          .filter((path) => !seen.has(path))
+          .map((path): AtOption => ({ type: "file", path, display: path, ...(earlier ? { earlier } : {}) })),
+      ]
+      const show = (options: AtOption[]) => {
+        if (listed.typed === query) listed.shown = query
+        return options
+      }
+      if (!query.trim()) return show(rows([]))
       // That refresh reuses this query's file search instead of searching again.
-      if (fileSearch?.query !== query)
-        fileSearch = {
+      if (fileSearch?.query !== query) {
+        const search = {
           query,
           paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query),
         }
-      const paths = await fileSearch.paths
-      const fileOptions: AtOption[] = paths
-        .filter((path) => !seen.has(path))
-        .map((path) => ({ type: "file", path, display: path }))
-      // The popover shows ten rows and the Computer group ranks above files: while the query finds files, at most three
-      // apps show, so short queries that match many apps still leave the files in view.
-      const shown = paths.length ? apps.slice(0, 3) : apps
-      return [...references, ...agents, ...feature, ...shown, ...mcpResources, ...pinned, ...fileOptions]
+        fileSearch = search
+        void search.paths.then((paths) => {
+          if (fileSearch === search) setFilesFound({ query, paths, search })
+        })
+      }
+      if (found?.query === query && found.search === fileSearch) return show(rows(found.paths))
+      // What matches already shows at once, with the files of the letters before, so that Enter never takes a row that
+      // was not typed while the search is out.
+      const early = rows(found?.paths ?? [], true)
+      if (fuzzysort.go(query, early, { keys: AT_KEYS, limit: 1 }).length) return show(early)
+      return show(rows(await fileSearch.paths))
     },
     key: atKey,
     // App rows and readiness land after the files; they never move a row the user already arrowed or pointed to.
     keepActive: true,
     limit: AT_ROWS,
-    filterKeys: ["display", "search"],
-    skipFilter: (item) => item.type === "file" && !item.recent,
+    filterKeys: AT_KEYS,
+    skipFilter: (item) => item.type === "file" && !item.recent && !item.earlier,
     groupBy: (item) => {
       if (item.type === "reference") return "reference"
       if (item.type === "agent") return "agent"
@@ -1496,49 +1586,65 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   /**
    * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
-   * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on.
+   * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on, and
+   * letting the web in lets no words out to it.
    */
   const cloudShut = async (again: () => void, sessionID = props.controls.session.id) => {
     const checking =
-      zdr.known() === "read"
+      zdr.answer() === "known"
         ? undefined
         : showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
     await zdr.ensure(5_000)
-    if (checking !== undefined) toaster.dismiss(checking)
     // Whether this conversation began under it is not known until the conversation itself is read.
-    const session = sessionID ? sync().session.get(sessionID) : undefined
-    // Asked together with the status below, so nothing can change between the two.
-    if (zdr.known() !== "read" || (sessionID && !session)) {
+    const started = () => {
+      if (!sessionID) return false
+      const session = sync().session.get(sessionID)
+      return session && session.metadata?.[ZDR_STICKY_METADATA] !== undefined
+    }
+    // Asked of the engine itself last, which may know of a change the app has not heard of.
+    const hold =
+      zdr.hold(started) ??
+      (await Promise.race([
+        zdr.holdNow(started),
+        new Promise<"unknown">((resolve) => setTimeout(() => resolve("unknown"), 5_000)),
+      ]))
+    if (checking !== undefined) toaster.dismiss(checking)
+    if (!hold) return false
+    if (hold === "unknown")
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
         actions: [{ label: language.t("vxs.commands.cloud.again"), onClick: again }],
       })
-      return true
-    }
-    const retention = zdr.status()
-    const sticky = session?.metadata?.[ZDR_STICKY_METADATA] !== undefined
-    if (!(retention?.enabled || sticky) || retention?.web) return false
-    showToast({
-      title: language.t("vxs.commands.cloud.zdr"),
-      variant: "error",
-      actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
-    })
+    if (hold === "started") showToast({ title: language.t("vxs.commands.cloud.zdr.started"), variant: "error" })
+    if (hold === "on")
+      showToast({
+        title: language.t("vxs.commands.cloud.zdr"),
+        variant: "error",
+        actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
+      })
     return true
   }
 
-  const [cloudAsked, setCloudAsked] = createSignal(false)
+  // By draft: this box stays while the conversation changes, and one that asks holds up no other.
+  const [cloudAsked, setCloudAsked] = createSignal<readonly ReturnType<typeof prompt.capture>[]>([])
+  /** Why the button would say no, for its title: a press asks the engine again and says it. */
+  const cloudOff = () => {
+    const hold = zdr.hold(zdrStarted)
+    return hold && ZdrCopy.outside("cloud-computer", hold)
+  }
+
   /** Runs `open` once zero data retention allows the cloud computer, if this is still the conversation it was asked in. */
   const whenCloudOpen = async (open: () => void) => {
-    if (cloudAsked()) return
-    setCloudAsked(true)
     const target = prompt.capture()
+    if (cloudAsked().includes(target)) return
+    setCloudAsked((asked) => [...asked, target])
     const here = () => !computerDisposed && prompt.capture() === target
     const again = () => {
       if (here()) void whenCloudOpen(open)
     }
     const shut = (await cloudShut(again)) || (await cloudInLocal(serverSDK(), again))
-    setCloudAsked(false)
+    setCloudAsked((asked) => asked.filter((item) => item !== target))
     if (!shut && here()) open()
   }
 
@@ -1587,8 +1693,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     blocked: () => {
       const note = slashNotes().cloud
       if (note?.blocked) return note.text
-      const retention = zdr.status()
-      return (retention?.enabled || zdrSticky()) && !retention?.web ? language.t("vxs.commands.cloud.zdr") : undefined
+      // Not known yet blocks nothing here: Send asks the engine first.
+      const hold = zdr.hold(zdrStarted)
+      if (hold === "on") return language.t("vxs.commands.cloud.zdr")
+      return hold === "started" ? language.t("vxs.commands.cloud.zdr.started") : undefined
     },
     chosen: () => signature() && !props.controls.session.id && cloudDraft(search.draftId),
     choose: (cloud) => {
@@ -1640,7 +1748,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const sessionID = props.controls.session.id
     if (!sessionID || !cloudSession(sessionID) || !planRead() || !prompt.ready()) return
     // Another conversation's check, or a /cloud, is still running in this composer: this one comes after it.
-    if (cloudOpening() || cloudAsked()) return
+    if (cloudOpening() || cloudAsked().length > 0) return
     untrack(async () => {
       setCloudOpening(true)
       const target = prompt.capture()
@@ -1667,7 +1775,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     restoreFocus()
     const own = prompt.current()
     // Edited since: that is not the message that was sent.
-    afterHands(send && (() => prompt.current() === own && send()))
+    void afterHands(send && (() => prompt.current() === own && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
@@ -1754,7 +1862,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       registerComposerActions({
         insertHands: () => {
           normal()
-          insertHands(releadPrompt(prompt.current(), { lead: "hands" }))
+          restoreFocus()
+          const target = prompt.capture()
+          // ⌘K's row shows no state, so what stops Hands is asked before the pill goes in.
+          void readHandsRefusal().then(() => {
+            if (computerDisposed || prompt.capture() !== target) return
+            insertHands(releadPrompt(prompt.current(), { lead: "hands" }))
+          })
         },
         setPlan: () => {
           normal()
@@ -1802,6 +1916,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const {
+    grouped: slashGrouped,
     flat: slashFlat,
     active: slashActive,
     setActive: setSlashActive,
@@ -1829,7 +1944,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         continue
       }
       if (part.type === "file" || part.type === "agent" || part.type === "computer") {
-        editorRef.appendChild(createPill(part))
+        editorRef.appendChild(pillOf(part))
       }
     }
 
@@ -1848,10 +1963,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       element?.scrollIntoView({ block: "nearest", behavior: "smooth" })
     })
   }
+  const foundNothing = () =>
+    store.popover === "at"
+      ? atFlat().length === 0 && !atGrouped.loading
+      : slashFlat().length === 0 && !slashGrouped.loading
   const selectPopoverActive = () => {
     if (store.popover === "at") {
       const items = atFlat()
-      if (items.length === 0) return
+      if (items.length === 0 || listed.typed !== listed.shown) return
       const active = atActive()
       const item = items.find((entry) => atKey(entry) === active) ?? items[0]
       handleAtSelect(item)
@@ -1907,6 +2026,34 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     ),
   )
 
+  const pillOf = (part: Parameters<typeof createPill>[0]) =>
+    createPill(
+      part,
+      signature()
+        ? {
+            label: language.t("vxs.composer.attachment.remove", { name: part.content.replace(/^@/, "") }),
+            title: language.t("vxs.composer.attachment.removeTip"),
+          }
+        : undefined,
+    )
+
+  /** A press on a pill's × takes it out, with the space behind it; anywhere else on a pill the caret goes beside it. */
+  const pressPill = (event: MouseEvent) => {
+    const pill =
+      event.target instanceof Element && event.target.closest('[data-slot="pill-remove"]')?.closest("[data-type]")
+    if (!pill) return leavePill(editorRef)
+    const next = pill.nextSibling
+    const before = document.createRange()
+    before.selectNodeContents(editorRef)
+    before.setEndBefore(pill)
+    const position = getTextLength(before.cloneContents())
+    pill.remove()
+    if (next instanceof Text && next.data.startsWith(" ")) next.deleteData(0, 1)
+    editorRef.focus()
+    setCursorPosition(editorRef, position)
+    handleInput()
+  }
+
   const handleInput = () => {
     const rawParts = parsePromptFromDOM(editorRef)
     const images = imageAttachments()
@@ -1934,17 +2081,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const shellMode = store.mode === "shell"
 
     if (!shellMode) {
-      const atMatch = rawText.substring(0, cursorPosition).match(/@(\S*)$/)
+      const mention = typedMention(rawText.substring(0, cursorPosition))
       const slashMatch = rawText.match(/^\/(\S*)$/)
 
-      if (atMatch) {
-        if (store.popover !== "at") mentionLookup?.open()
-        mentionLookup?.query(atMatch[1])
-        atOnInput(atMatch[1])
+      if (mention) {
+        if (store.popover !== "at") {
+          mentionLookup?.open()
+          void readHandsRefusal()
+        }
+        mentionLookup?.query(mention.query)
+        atOnInput(mention.query)
         setStore("popover", "at")
       } else if (slashMatch) {
         if (signature() && store.popover !== "slash") {
-          readSlashNotes()
+          void readHandsRefusal()
           slashReset()
         }
         slashOnInput(slashMatch[1])
@@ -1986,13 +2136,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .map((p) => ("content" in p ? p.content : ""))
         .join("")
       const textBeforeCursor = rawText.substring(0, cursorPosition)
-      const atMatch = textBeforeCursor.match(/@(\S*)$/)
-      const pill = createPill(part)
+      const mention = typedMention(textBeforeCursor)
+      const pill = pillOf(part)
       const gap = document.createTextNode(" ")
 
-      if (atMatch) {
-        const start = atMatch.index ?? cursorPosition - atMatch[0].length
-        setRangeEdge(editorRef, range, "start", start)
+      if (mention) {
+        setRangeEdge(editorRef, range, "start", mention.start)
         setRangeEdge(editorRef, range, "end", cursorPosition)
       }
 
@@ -2065,7 +2214,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   // Long pasted prose the composer offers to keep as a document, until the user keeps it, dismisses it or sends.
-  const [pasted, setPasted] = createSignal<{ text: string; name: string; busy: boolean }>()
+  const [pasted, setPasted] = createSignal<{ text: string; name: string; busy: boolean; kept?: boolean }>()
   const { addAttachment, addAttachments, removeAttachment, updateAttachment, handlePaste } = createPromptAttachments({
     prompt,
     editor: () => editorRef,
@@ -2139,13 +2288,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const keepPasted = async () => {
     const current = pasted()
-    if (!current || current.busy) return
+    if (!current || current.busy || current.kept) return
     setPasted({ ...current, busy: true })
     const sessionID = props.controls.session.id
     const result = await sdk()
       .client.memory.documents.text({ name: current.name, text: current.text, ...(sessionID ? { sessionID } : {}) })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    setPasted(undefined)
+    // The new design's chip stays, with a tick. Once it was put away or sent, the notice says it instead.
+    if (signature() && result.data && pasted()?.busy) {
+      setPasted({ ...current, busy: false, kept: true })
+      return
+    }
+    // A newer paste has an offer of its own by now.
+    setPasted((now) => (now?.busy ? undefined : now))
     if (result.data) {
       showToast({ title: pasteKept(current.name) })
       return
@@ -2157,7 +2312,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     <PromptRemember
       attachments={imageAttachments()}
       onMode={(id, remember) => updateAttachment(id, { remember })}
-      onRemove={removeAttachment}
+      onRemove={(id) => removing(() => removeAttachment(id))}
       paste={pasted() ? { name: pasted()!.name, busy: pasted()!.busy } : undefined}
       onPasteKeep={() => void keepPasted()}
       onPasteDismiss={() => setPasted(undefined)}
@@ -2195,10 +2350,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     plan: planMode.enabled,
     setPlan: planMode.setEnabled,
     accepting,
-    toggleAccepting: () => {
+    wanted: () => {
       const id = props.controls.session.id
-      if (id) return void permission.toggleAutoAccept(id, sdk().directory)
-      const next = !accepting()
+      return id ? permission.wantsAutoAccept(id, sdk().directory) : accepting()
+    },
+    toggleAccepting: (next) => {
+      const id = props.controls.session.id
+      if (id) return void permission[next ? "enableAutoAccept" : "disableAutoAccept"](id, sdk().directory)
       setAcceptOnce(undefined)
       if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
         permission.toggleAutoAcceptDirectory(sdk().directory)
@@ -2279,6 +2437,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       helpers,
       foreground,
       executionMode: () => (quickHands() ? "normal" : speed.value()),
+      onBegin: speed.begin,
       researchDepth,
       researchScope,
       llmJudge: settings.general.llmJudge,
@@ -2304,6 +2463,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         if (!model) return false
         askSize(model)
         return true
+      },
+      zdrGate: {
+        open: () => zdr.answer() === "known",
+        wait: (message) => {
+          if (message) setZdrWaiting({ message, target: prompt.capture() })
+          return zdr.known()
+        },
+        done: () => setZdrWaiting(undefined),
+        now: () => zdr.confirm(ZDR_CONFIRM_MS),
       },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
@@ -2363,10 +2531,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setScope: setResearchScope,
     cloud: cloudPlace.chosen,
   }
+  // Noted while the composer stands. Read as it goes, a value that is not up to date is computed again in the middle of
+  // the page being taken down, and the whole app ends with it.
+  const left: { settings?: KeptSettings } = {}
+  createEffect(() => {
+    left.settings = props.onSettingsLeft && !props.keptSettings ? keepSettings(chips) : undefined
+  })
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
-    if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
+    if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
@@ -2403,7 +2577,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const own = waiting()
     if (!own) return
     const now = keepSettings(chips)
-    if (prompt.current() === own.words && sameChoice(own.shown, now)) {
+    // The engine's count of a PDF's pages writes the prompt again with the same words and files.
+    if (same(prompt.current(), own.words) && sameChoice(own.shown, now)) {
       // The first model shown counts when none was known at Enter.
       if (!own.shown.model && now.model) own.shown = now
       return
@@ -2494,6 +2669,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
 
     if (event.key === "Escape") {
+      // The input method takes it, to drop the word being composed.
+      if (isImeComposing(event)) return
       if (store.popover) {
         closePopover()
         event.preventDefault()
@@ -2509,7 +2686,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       }
 
       if (working()) {
-        void abort()
+        // Held down, it has closed a list or left the terminal already.
+        if (!event.repeat) void abort()
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2552,11 +2730,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         event.preventDefault()
         return
       }
+      // A list that found nothing has no row for Enter, which then sends the message.
+      if (event.key === "Enter" && foundNothing()) closePopover()
       const nav = event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Enter"
       const ctrlNav = ctrl && (event.key === "n" || event.key === "p")
-      if (nav || ctrlNav) {
+      if (store.popover && (nav || ctrlNav)) {
         if (store.popover === "at") {
-          atOnKeyDown(event)
+          // The rows of the letters before are not what was typed.
+          if (event.key !== "Enter" || listed.typed === listed.shown) atOnKeyDown(event)
           event.preventDefault()
           return
         }
@@ -2595,7 +2776,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .map((part) => ("content" in part ? part.content : ""))
         .join("")
       const direction = event.key === "ArrowUp" ? "up" : "down"
-      if (!canNavigateHistoryAtCursor(direction, textContent, cursorPosition, store.historyIndex >= 0)) return
+      // Beside a command they stay in the box, and the comments on a plan always do.
+      const beside =
+        store.mode !== "shell" &&
+        (imageAttachments().length > 0 ||
+          prompt.context.items().some((item) => !!item.comment?.trim() && item.plan === undefined))
+      if (!canNavigateHistoryAtCursor(direction, textContent, cursorPosition, store.historyIndex >= 0, beside)) return
       if (navigateHistory(direction)) {
         event.preventDefault()
       }
@@ -2606,18 +2792,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
       if (event.repeat) return
-      if (
-        working() &&
-        prompt
-          .current()
-          .map((part) => ("content" in part ? part.content : ""))
-          .join("")
-          .trim().length === 0 &&
-        imageAttachments().length === 0 &&
-        commentCount() === 0
-      ) {
-        return
-      }
+      if (send.stopping()) return
       // Alt+Enter (Option+Enter) queues a message that would steer, or steers one that would queue.
       void submitDraft(event, { alternate: event.altKey })
     }
@@ -2758,11 +2933,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         {(rec) => (
           <SignatureModelPill
             category={taskCategory()}
-            model={
-              props.controls.model.selection
-                .list()
-                .find((model) => model.provider.id === rec().provider && model.id === rec().model)?.name ?? rec().model
-            }
+            model={recommendedModel()?.name ?? rec().model}
+            training={recommendedTraining()}
             variant={rec().variant}
             evidence={`${rec().evidence[0]} · ${rec().pricedSamples}/${rec().sampleSize} priced`}
             onUse={useRecommendedModel}
@@ -2805,6 +2977,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             effort — {modelRecommendation()?.evidence[0]} · {modelRecommendation()?.pricedSamples}/
             {modelRecommendation()?.sampleSize} priced
           </span>
+          <Show when={recommendedTraining()}>
+            {(label) => <span class="shrink-0 text-[color:var(--vx-amber)]">{label()}</span>}
+          </Show>
           <button
             type="button"
             class="shrink-0 rounded-full bg-[#9374ec] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110"
@@ -2849,22 +3024,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     return !!item.commentID && item.commentID === active?.id && item.path === active?.file
                   }}
                   onOpen={openComment}
-                  onRemove={(item) => {
-                    if (item.commentID) comments.remove(item.path, item.commentID)
-                    prompt.context.remove(item.key)
-                  }}
+                  onRemove={removeItem}
                 />
                 <SignatureAttachments
                   attachments={imageAttachments().filter((item) => !documentKind(item))}
                   onOpen={(attachment) =>
                     dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                   }
-                  onRemove={removeAttachment}
+                  onRemove={(id) => removing(() => removeAttachment(id))}
                 />
                 <SignatureDocuments
                   attachments={imageAttachments()}
                   onMode={(id, remember) => updateAttachment(id, { remember })}
-                  onRemove={removeAttachment}
+                  onRemove={(id) => removing(() => removeAttachment(id))}
                   paste={pasted() ? { ...pasted()!, lines: pasted()!.text.split(/\r?\n/).length } : undefined}
                   onPasteKeep={() => void keepPasted()}
                   onPasteDismiss={() => setPasted(undefined)}
@@ -2908,7 +3080,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     autocomplete="off"
                     onInput={handleInput}
                     onPaste={paste}
-                    onClick={() => leavePill(editorRef)}
+                    onClick={pressPill}
                     onCompositionStart={handleCompositionStart}
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
@@ -2951,7 +3123,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <ComposerAgentControl state={agentControlState()} />
                 </Show>
                 {props.toolbar}
-                <Show when={store.mode !== "shell"}>
+                {/* Otherwise the place chip under the box says it. */}
+                <Show when={props.compact && store.mode !== "shell"}>
                   <LocalStatusPill
                     reader={localMode}
                     sessionID={props.controls.session.id}
@@ -2961,9 +3134,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </>
             }
             mic={
-              micAvailable() && !listening() && !transcribing() ? { onStart: () => void startVoiceInput() } : undefined
+              micAvailable() && !listening() && !transcribing()
+                ? { onStart: () => void startVoiceInput(), off: micOff() }
+                : undefined
             }
-            dictation={listening() || transcribing() ? { onStop: () => dictation?.stop() } : undefined}
+            dictation={
+              listening() || transcribing()
+                ? { transcribing: transcribing(), onStop: () => dictation?.stop() }
+                : undefined
+            }
             stop={
               send.stopping() && helpers().count > 0
                 ? { helpers: helpers().count, onStop: (scope) => void abort(scope) }
@@ -2984,7 +3163,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 ? currentModelName()
                 : language.t("vxs.composer.model.choose"),
               missing: !props.controls.model.selection.current(),
-              onConnect: needsModel() ? props.connect : undefined,
+              onConnect: needsModel() && !modelsKeptOff(sync().data.provider.unavailable) ? props.connect : undefined,
               title: modelChipTitle(),
               note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
@@ -3007,6 +3186,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
+            local={{ reader: localMode, sessionID: props.controls.session.id, sessionTitle }}
             where={
               typeof props.where === "function"
                 ? props.where(cloudPlace)
@@ -3038,10 +3218,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   return !!item.commentID && item.commentID === active?.id && item.path === active?.file
                 }}
                 openComment={openComment}
-                remove={(item) => {
-                  if (item.commentID) comments.remove(item.path, item.commentID)
-                  prompt.context.remove(item.key)
-                }}
+                remove={removeItem}
                 t={(key) => language.t(key as Parameters<typeof language.t>[0])}
               />
               <PromptImageAttachments
@@ -3049,7 +3226,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 onOpen={(attachment) =>
                   dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                 }
-                onRemove={removeAttachment}
+                onRemove={(id) => removing(() => removeAttachment(id))}
                 removeLabel={language.t("prompt.attachment.remove")}
               />
               {rememberChips()}
@@ -3359,9 +3536,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <button
                     data-action="prompt-mic"
                     type="button"
-                    class="grid size-9 shrink-0 place-items-center rounded-full text-v2-icon-icon-muted transition hover:bg-white/[0.06] hover:text-v2-text-text-base"
-                    title="Dictate prompt"
+                    class="grid size-9 shrink-0 place-items-center rounded-full text-v2-icon-icon-muted transition hover:bg-white/[0.06] hover:text-v2-text-text-base disabled:opacity-40"
+                    title={micOff() ?? "Dictate prompt"}
                     aria-label="Dictate prompt"
+                    disabled={micOff() !== undefined}
                     onClick={() => void startVoiceInput()}
                   >
                     <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
@@ -3384,6 +3562,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </Show>
                 <HostedRunButton
                   computer={cloudComputer}
+                  off={cloudOff()}
                   onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
                 />
                 <button
@@ -3464,10 +3643,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 return !!item.commentID && item.commentID === active?.id && item.path === active?.file
               }}
               openComment={openComment}
-              remove={(item) => {
-                if (item.commentID) comments.remove(item.path, item.commentID)
-                prompt.context.remove(item.key)
-              }}
+              remove={removeItem}
               t={(key) => language.t(key as Parameters<typeof language.t>[0])}
             />
             <PromptImageAttachments
@@ -3475,7 +3651,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               onOpen={(attachment) =>
                 dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
               }
-              onRemove={removeAttachment}
+              onRemove={(id) => removing(() => removeAttachment(id))}
               removeLabel={language.t("prompt.attachment.remove")}
             />
             {rememberChips()}
@@ -3577,9 +3753,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <button
                       data-action="prompt-mic"
                       type="button"
-                      class="grid size-9 shrink-0 place-items-center rounded-full text-text-muted transition hover:bg-white/[0.06] hover:text-text-strong"
-                      title="Dictate prompt"
+                      class="grid size-9 shrink-0 place-items-center rounded-full text-text-muted transition hover:bg-white/[0.06] hover:text-text-strong disabled:opacity-40"
+                      title={micOff() ?? "Dictate prompt"}
                       aria-label="Dictate prompt"
+                      disabled={micOff() !== undefined}
                       onClick={() => void startVoiceInput()}
                     >
                       <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
@@ -3602,6 +3779,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </Show>
                   <HostedRunButton
                     computer={cloudComputer}
+                    off={cloudOff()}
                     onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
                   />
                   <button
@@ -3809,6 +3987,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         </Match>
       </Switch>
+      <Show when={zdrWaits()}>
+        <div data-component="zdr-waiting" class="px-3 pt-2 text-12-regular" role="status">
+          {language.t("prompt.zdr.waiting")}
+        </div>
+      </Show>
       <Show when={zdrHeld()}>
         {(message) => (
           <Show

@@ -73,8 +73,13 @@ function lineRange(selection: FileSelection | undefined) {
   return start === end ? `line ${start}` : `lines ${start} through ${end}`
 }
 
+// The attached lines are read from today's file, so the same numbers name other lines there.
+const OLD_SIDE =
+  " as it was before the change, on the side of the diff that shows removed lines; what is attached is the file as it is now and can differ"
+
 export function formatCommentNote(input: { path: string; selection?: FileSelection; comment: string }) {
-  return `The user made the following comment regarding ${lineRange(input.selection)} of ${input.path}: ${input.comment}`
+  const old = input.selection?.side === "deletions" ? OLD_SIDE : ""
+  return `The user made the following comment regarding ${lineRange(input.selection)} of ${input.path}${old}: ${input.comment}`
 }
 
 /** The changed lines the user picked in the Changes view to have written again, for the agent only. */
@@ -102,7 +107,7 @@ export function parseCommentNote(text: string) {
   const start = match[2] ? Number(match[2]) : match[3] ? Number(match[3]) : undefined
   const end = match[2] ? Number(match[2]) : match[4] ? Number(match[4]) : undefined
   return {
-    path: match[5],
+    path: match[5].endsWith(OLD_SIDE) ? match[5].slice(0, -OLD_SIDE.length) : match[5],
     selection:
       start !== undefined && end !== undefined
         ? {

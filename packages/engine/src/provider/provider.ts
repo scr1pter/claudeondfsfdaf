@@ -99,6 +99,7 @@ import { ProviderError } from "./error"
 import { ResponseTerminal } from "./response-terminal"
 import { ResponseStall } from "./response-stall"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
+import { EgressAttribution } from "@vectordevai/core/local-mode/attribution"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
@@ -1677,8 +1678,14 @@ interface State {
   withheld: Map<string, ProviderUnavailable>
   local: LocalMode.Policy
   // Zero data retention as it was when the state was built (zdrKey), and why it keeps each model it keeps off, by
-  // "provider/model". Those are in `withheld` too, with reason "not-zdr".
-  zdr: { key: string; refusals: Map<string, RouteRefusal>; routes: readonly ZdrRoute[] }
+  // "provider/model". Those are in `withheld` too, with reason "not-zdr". `served` is every model on a server on this
+  // computer, kept off or not, with the server's origin.
+  zdr: {
+    key: string
+    refusals: Map<string, RouteRefusal>
+    routes: readonly ZdrRoute[]
+    served: readonly { readonly origin: string; readonly model: string }[]
+  }
   // What the server checks had learned about the models servers pass on (Holds.revision) when it was decided.
   revision: number
   // Every provider ID configuration or a plugin names, whether or not it loaded.
@@ -2509,6 +2516,16 @@ const layer = Layer.effect(
         const routes = zdr.enabled
           ? decideZdr({ providers, catalogIDs, getCatalog, varsLoaders }, envs, zdr.attested)
           : []
+        // The models that run on a server on this computer, for zdrRoutes to ask it about.
+        const served = zdr.enabled
+          ? Object.entries(providers).flatMap(([id, item]) =>
+              Object.values(item.models).flatMap((model) =>
+                requestOrigins(model, item.options, varsLoaders[id], envs)
+                  .filter((origin) => LocalPolicy.loopback(new URL(origin).hostname))
+                  .map((origin) => ({ origin, model: model.api.id })),
+              ),
+            )
+          : []
         for (const item of routes) {
           if (!item.refusal) continue
           const key = `${item.providerID}/${item.modelID}`
@@ -2545,7 +2562,7 @@ const layer = Layer.effect(
           unavailable,
           withheld,
           local: policy,
-          zdr: { key: zdrKey(zdr), refusals, routes },
+          zdr: { key: zdrKey(zdr), refusals, routes, served },
           revision: holds.revision(),
           declared: new Set([
             ...Object.keys(cfg.provider ?? {}),
@@ -2582,13 +2599,14 @@ const layer = Layer.effect(
     )
     // Which models Vector Local keeps off follows the policy in effect and what server checks learned about the models
     // servers pass on: state built under another policy, or before a check learned that a model is passed on, is built
-    // again on its next read. With Vector Local off before and now, nothing is compared.
-    // Which models zero data retention keeps off follows it and its agreements, so a change rebuilds the state too.
+    // again on its next read. Which models zero data retention keeps off follows it, its agreements and the same checks,
+    // so a change rebuilds the state too. With both off before and now, nothing is compared.
     const providerState = Effect.gen(function* () {
       const s = yield* InstanceState.get(state)
       const policy = Config.local()
-      const zdr = s.zdr.key === zdrKey(ZdrState.current())
-      if (zdr && !s.local.enabled && !policy.enabled) return s
+      const held = ZdrState.current()
+      const zdr = s.zdr.key === zdrKey(held)
+      if (zdr && !held.enabled && !s.local.enabled && !policy.enabled) return s
       if (zdr && JSON.stringify(policy) === JSON.stringify(s.local) && s.revision === holds.revision()) return s
       yield* InstanceState.invalidate(state)
       return yield* InstanceState.get(state)
@@ -2853,7 +2871,6 @@ const layer = Layer.effect(
         options["fetch"] = async (input: any, init?: BunFetchRequestInit) => {
           ProcessIsolation.assertExternalValueAllowed(s)
           ProcessIsolation.assertExternalValueAllowed(customFetch)
-          const fetchFn = customFetch ?? fetch
           const opts = { ...init }
           const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
           const target = input instanceof Request ? input.url : String(input)
@@ -2862,6 +2879,8 @@ const layer = Layer.effect(
             requestOrigins(model, { ...options, preconnect }, s.varsLoaders[model.providerID], envs),
           )
           if (held && "refusal" in held) throw refused(held, held.refusal, input, init?.body)
+          // The decision rests on the ordinary fetch, so a held call never opens a provider's own transport.
+          const fetchFn = (held ? ZdrOrigins.heldFetch(customFetch) : customFetch) ?? fetch
           const marker = headers.get(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           headers.delete(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           if (marker !== null) opts.headers = headers
@@ -2916,6 +2935,7 @@ const layer = Layer.effect(
               modelID: model.api.id,
               ...(held.attestations ? { attestations: held.attestations } : {}),
               ...(held.hosts ? { hosts: held.hosts } : {}),
+              ...(held.unpinned ? { unpinned: true } : {}),
               ...(held.web === undefined ? {} : { web: held.web }),
             })
             if ("refusal" in checked) throw refused(held, checked.refusal, input, opts.body)
@@ -2941,13 +2961,17 @@ const layer = Layer.effect(
           // pin, and no model call goes to a server whose identity changed since it was added until the user confirms
           // the server. The read also learns which of its models the server passes on, which the decision below
           // refuses by this model's name and by the one the request sends.
+          // A call zero data retention sends to a server on this computer, on the ground that the prompt stays here, reads
+          // it the same way with Vector Local off, and is refused when the server says it passes the model on.
           const policy = Egress.policy()
-          const sent = policy.enabled && ModelSlots.server(target, policy) ? bodyModel(opts.body) : undefined
+          const stays = held?.kind === "loopback"
+          const reads = policy.enabled || stays
+          const sent = reads && ModelSlots.server(target, policy) ? bodyModel(opts.body) : undefined
           const names = sent === undefined || sent === model.api.id ? [model.api.id] : [model.api.id, sent]
-          if (policy.enabled) {
-            await holds.check(target, policy, names)
-            holds.gate(target)
-          }
+          if (reads) await holds.check(target, policy, names, stays)
+          if (policy.enabled) holds.gate(target)
+          if (stays && (holds.passesOn(target, names, policy) || names.some((name) => holds.forwards(target, name))))
+            throw refused(held, "unknown-destination", input, opts.body)
           const chunkAbortCtl = typeof chunkTimeout === "number" && chunkTimeout > 0 ? new AbortController() : undefined
           const headerTimeoutMs = headerTimeout === false ? undefined : headerTimeout
           const headerTimeoutCtl =
@@ -2987,12 +3011,12 @@ const layer = Layer.effect(
               .then(
                 (response) => {
                   // A proxy in front of the server could not reach it (Bad Gateway): it is read again, as below.
-                  if (policy.enabled && response.status === 502) holds.recheck(target)
+                  if (reads && response.status === 502) holds.recheck(target)
                   return response
                 },
                 (error: unknown) => {
                   // Nothing answered, so another server may take the port: it is read again before the next call.
-                  if (policy.enabled && !combined?.aborted && !(error instanceof EgressGuard.EgressBlocked))
+                  if (reads && !combined?.aborted && !(error instanceof EgressGuard.EgressBlocked))
                     holds.recheck(target)
                   throw error
                 },
@@ -3057,12 +3081,13 @@ const layer = Layer.effect(
       const s = Option.getOrUndefined(yield* InstanceState.getSuccess(state))
       if (!s) return
       const policy = Config.local()
+      const zdr = ZdrState.current()
       if (
-        (s.local.enabled || policy.enabled) &&
+        (s.local.enabled || policy.enabled || zdr.enabled) &&
         (JSON.stringify(policy) !== JSON.stringify(s.local) || s.revision !== holds.revision())
       )
         return
-      if (s.zdr.key !== zdrKey(ZdrState.current())) return
+      if (s.zdr.key !== zdrKey(zdr)) return
       ProcessIsolation.assertExternalValueAllowed(s)
       return s.providers[id]
     })
@@ -3255,7 +3280,8 @@ const layer = Layer.effect(
         origin: hosted ?? origin,
         hosted: hosted !== undefined,
         permits,
-        // A model the server said it passes on (an Ollama cloud model, whatever its name) is never a free local one.
+        // A model the server said it passes on (an Ollama cloud model, whatever its name, or any model of a proxy) is
+        // never a free local one.
         local: origins.every((item) =>
           ModelSlots.local(item, {
             policy,
@@ -3300,12 +3326,28 @@ const layer = Layer.effect(
 
     // The state is built under the policy in effect (providerState), so while zero data retention is on it already
     // holds every model's answer; while it is off, each model listed is decided now, as it would be under the
-    // agreements.
+    // agreements. While it is on, the servers on this computer are asked first which models they pass on, as before a
+    // call, so such a model does not read as Ready until its first one. A server that said so is asked again each time:
+    // its models are off the list, so no call would.
     const zdrRoutes = Effect.fn("Provider.zdrRoutes")(function* () {
       const s = yield* providerState
       const policy = ZdrState.current()
-      if (policy.enabled) return s.zdr.routes
-      return decideZdr(s, yield* env.all(), policy.attested)
+      if (!policy.enabled) return decideZdr(s, yield* env.all(), policy.attested)
+      const local = Egress.policy()
+      yield* Effect.promise(() =>
+        Promise.all(
+          [...Map.groupBy(s.zdr.served, (item) => item.origin)].map(([origin, items]) => {
+            if (items.some((item) => holds.forwards(origin, item.model))) holds.recheck(origin)
+            return holds.check(
+              origin,
+              local,
+              items.map((item) => item.model),
+              true,
+            )
+          }),
+        ),
+      )
+      return (yield* providerState).zdr.routes
     })
 
     // Zero data retention's answer for every model in `seen.providers` under `attested`, as admission decides a route
@@ -3355,8 +3397,18 @@ const layer = Layer.effect(
       if (!provider || model.providerID === "vector" || model.freeModel) return
       const envs = yield* env.all()
       const origin = requestOrigins(model, provider.options, s.varsLoaders[model.providerID], envs)[0]
+      if (!origin || s.zdr.refusals.has(`${model.providerID}/${model.id}`)) return
+      const policy = Egress.policy()
+      const url = new URL(origin)
+      const source = inferenceSource([model.api.id], origin, policy, holds)
+      if (LocalPolicy.decide(policy, { purpose: "inference", url, source }).decision !== "allow") return
+      // Nothing is sent, so it runs as part of the model call that follows: the network log lists that one, and a line
+      // of its own would count a request nobody made.
+      const grants = EgressGuard.destinations(url, { exempt: LocalPolicy.exempt(policy, url) })
       // A speculative connection must never prevent the SDK from making its actual request.
-      if (origin) yield* Effect.sync(() => preconnectOrigin(origin, envs)).pipe(Effect.catchDefect(() => Effect.void))
+      yield* Effect.sync(() =>
+        EgressAttribution.granted({ source, purpose: "inference", grants }, () => preconnectOrigin(origin, envs)),
+      ).pipe(Effect.catchDefect(() => Effect.void))
     })
 
     const closest = Effect.fn("Provider.closest")(function* (providerID: ProviderV2.ID, query: string[]) {

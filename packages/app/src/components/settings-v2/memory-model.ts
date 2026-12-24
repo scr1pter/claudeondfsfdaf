@@ -204,6 +204,8 @@ export const RECENT = 8
 
 /** What the page says once the user undoes something Vector learned. */
 export const UNDONE = "Undone. Vector will not learn it again; restore it from Archived to bring it back."
+/** The same for a learned skill: undoing a new version brings back the one it replaced, which Vector may learn from. */
+export const SKILL_UNDONE = "Undone. The version it replaced is back, or Vector will not draft it."
 
 export function summary(stats: { active: number; review: number; archived: number; digestTokens: number }) {
   return [
@@ -342,6 +344,17 @@ function simplified(text: string) {
 /** Imported entries "Approve all" puts in use: only those waiting for nothing but approval, never one held. */
 export function approvableImports(entries: readonly Pick<MemoryEntryView, "id" | "status" | "origin" | "hold">[]) {
   return entries.filter((entry) => entry.origin === "import" && entry.status === "proposed" && !entry.hold)
+}
+
+export const NOT_UTF8 = "This file is not UTF-8 text. Save it as UTF-8, then import it."
+
+/** An import's text, or undefined when it is in another encoding: read loosely, it would come in with letters missing. */
+export function importText(bytes: BufferSource) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
 }
 
 /** What the page says after an import. */

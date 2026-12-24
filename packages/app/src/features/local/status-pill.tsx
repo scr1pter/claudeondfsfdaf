@@ -5,7 +5,7 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { DialogEgressLog } from "./egress-log"
 import { DialogLocalCovers, EgressPopover } from "./egress-popover"
 import { blockedNotice, pillText, pillTitle } from "./local-model"
-import { SignatureSent } from "@/signature/composer/model-picker/sent"
+import { SignatureSent, type SentPlace } from "@/signature/composer/model-picker/sent"
 import { useSignature } from "@/signature/flag"
 import { useChatSettings } from "@/features/chat-settings"
 import { showToast } from "@/utils/toast"
@@ -25,6 +25,8 @@ export function LocalStatusPill(props: {
   sessionID?: string
   /** The title of a session the network log names, when the app knows it. */
   sessionTitle?: (id: string) => string | undefined
+  /** The new design's place button, which opens the popover in the pill's stead. */
+  place?: SentPlace
 }) {
   // Dialogs open from here, not from the popover, whose content is gone once it closes.
   const dialog = useDialog()
@@ -48,12 +50,15 @@ export function LocalStatusPill(props: {
   })
   const signature = useSignature()
   const [open, setOpen] = createSignal(false)
+  const [trigger, setTrigger] = createSignal<HTMLElement>()
   const show = async (view: "log" | "covers" | "settings") => {
     setOpen(false)
+    // A pushed dialog hands the focus back to what had it, and the popover's own button is gone by then.
+    trigger()?.focus()
     const status = props.reader.status()
     const client = props.reader.client()
     if (view === "log" && client)
-      return void dialog.show(() => (
+      return void dialog.push(() => (
         <DialogEgressLog
           client={client}
           sources={status?.sources}
@@ -62,7 +67,7 @@ export function LocalStatusPill(props: {
           sessionTitle={props.sessionTitle}
         />
       ))
-    if (view === "covers") return void dialog.show(() => <DialogLocalCovers reader={props.reader} />)
+    if (view === "covers") return void dialog.push(() => <DialogLocalCovers reader={props.reader} />)
     settings("local")
   }
   return (
@@ -74,6 +79,7 @@ export function LocalStatusPill(props: {
             <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
               <MenuV2.Trigger
                 as={ButtonV2}
+                ref={setTrigger}
                 data-action="prompt-local-pill"
                 data-locked={status().policy.lock ? "" : undefined}
                 variant="ghost-muted"
@@ -110,6 +116,7 @@ export function LocalStatusPill(props: {
             reader={props.reader}
             status={status()}
             sessionID={props.sessionID}
+            place={props.place}
             open={open()}
             onOpenChange={setOpen}
             onOpen={(view) => void show(view)}

@@ -19,6 +19,7 @@ import {
   taskRoutePlan,
 } from "../../src/cli/cmd/github.handler"
 import { TASK_MENTIONS, routeGithubEvent } from "../../src/cli/cmd/github.route"
+import { getAgentUserPrompt, getUserPrompt } from "../../src/cli/cmd/github.run-helpers"
 import { cliIt } from "../lib/cli-process"
 
 const HEAD = "d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3"
@@ -209,6 +210,53 @@ describe("review verbs in the task job", () => {
     // A PROMPT never turns a comment without a command into a task.
     const none = routeGithubEvent(comment("thanks!"), TASK_MENTIONS)
     expect(taskRoutePlan(none, { eventName: "issue_comment", prompt: "x" })).toMatchObject({ action: "exit" })
+  })
+})
+
+describe("a task asked for on a line of a pull request", () => {
+  const prompts = async (path: string, body: string) => {
+    const line = { path, line: 3, diff_hunk: "@@ -1 +1,3 @@\n+VALUE=in-the-hunk" }
+    const run = await getUserPrompt({
+      context: { eventName: "pull_request_review_comment" },
+      payload: { comment: { id: 2, body, ...line } } as unknown as Parameters<typeof getUserPrompt>[0]["payload"],
+      isRepoEvent: false,
+      isIssuesEvent: false,
+      isCommentEvent: true,
+      octoRest: fakeOctokit().octo,
+      owner: "acme",
+      repo: "app",
+      botLogin: "github-actions[bot]",
+      appToken: "",
+      signal: new AbortController().signal,
+      fixContext: async () => undefined,
+    })
+    const phase = await getAgentUserPrompt({
+      comment: { body, ...line },
+      review: true,
+      mentions: TASK_MENTIONS,
+      appToken: "",
+      signal: new AbortController().signal,
+      log: () => {},
+    })
+    return [run.userPrompt, phase.userPrompt]
+  }
+
+  test("the prompt holds the lines it is about", async () => {
+    for (const body of ["/vector", "/vector is this right?"])
+      for (const prompt of await prompts("src/config.ts", body)) {
+        expect(prompt).toContain("src/config.ts")
+        expect(prompt).toContain("VALUE=in-the-hunk")
+      }
+  })
+
+  test("a file that holds secrets by its name is named without its lines", async () => {
+    for (const path of [".env", "deploy/server.pem"])
+      for (const body of ["/vector", "/vector is this right?"])
+        for (const prompt of await prompts(path, body)) {
+          expect(prompt).toContain(path)
+          expect(prompt).toContain("left out")
+          expect(prompt).not.toContain("VALUE=in-the-hunk")
+        }
   })
 })
 

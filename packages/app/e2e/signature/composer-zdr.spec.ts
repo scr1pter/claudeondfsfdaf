@@ -318,6 +318,22 @@ for (const item of [
     await expect(tooltip.locator('[data-slot="zdr"]')).toHaveText(item.line ? [item.line] : [])
   })
 
+test("flag off: the network log gives the keyboard back to the badge", async ({ page }) => {
+  await open(page, { signature: false, status: held })
+  await page.route(/\/local\/egress(?:\?|$)/, (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: [] }),
+  )
+  const badge = page.locator('[data-action="prompt-zdr-chip"]')
+  await badge.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "What Vector sent" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log.getByText("Nothing yet.")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(log).toHaveCount(0)
+  await expect(badge).toBeFocused()
+})
+
 test("flag off: the old chip and refusal text stay, and nothing of the new card shows", async ({ page }) => {
   await open(page, { signature: false, status: many })
   const banner = page.locator('[data-component="zdr-banner"]')

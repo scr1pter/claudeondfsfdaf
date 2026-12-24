@@ -96,6 +96,10 @@ const api: ElectronAPI = {
   phoneAlerts: {
     send: (alert) => ipcRenderer.invoke("phone-alert-send", alert),
   },
+  usageAlerts: {
+    claim: (key) => ipcRenderer.invoke("usage-alert-claim", key),
+    release: (key) => ipcRenderer.invoke("usage-alert-release", key),
+  },
   everywherePreferences: {
     read: () => ipcRenderer.invoke("everywhere-preferences-read"),
     update: (input) => ipcRenderer.invoke("everywhere-preferences-update", input),
@@ -298,7 +302,7 @@ const api: ElectronAPI = {
   showWindow: () => ipcRenderer.invoke("show-window"),
   relaunch: () => ipcRenderer.send("relaunch"),
   getZoomFactor: () => ipcRenderer.invoke("get-zoom-factor"),
-  setZoomFactor: (factor) => ipcRenderer.invoke("set-zoom-factor", factor),
+  setZoomFactor: (factor, scale) => ipcRenderer.invoke("set-zoom-factor", factor, scale),
   getUsageSharing: () => ipcRenderer.invoke("get-usage-sharing"),
   setUsageSharing: (enabled) => ipcRenderer.invoke("set-usage-sharing", enabled),
   getBackgroundMode: () => ipcRenderer.invoke("get-background-mode"),

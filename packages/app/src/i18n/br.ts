@@ -272,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Apenas imagens, PDFs ou arquivos de texto podem ser anexados aqui.",
   "prompt.toast.modelAgentRequired.title": "Selecione um agente e modelo",
   "prompt.toast.modelAgentRequired.description": "Escolha um agente e modelo antes de enviar um prompt.",
+  "prompt.zdr.waiting":
+    "Ainda não enviada. O Vector está verificando o que a retenção zero de dados permite e envia sua mensagem quando souber. Se você alterar a mensagem antes disso, envie-a de novo.",
+  "prompt.zdr.unknown.title": "Sua mensagem não foi enviada",
+  "prompt.zdr.unknown.description":
+    "O Vector não consegue saber se a retenção zero de dados está ativada, então sua mensagem fica aqui. Envie-a de novo para verificar outra vez.",
+  "prompt.zdr.dropped.description":
+    "O Vector ainda a verificava antes do envio. Ela continua na caixa de mensagem onde você a escreveu, então pode enviá-la de novo.",
   "prompt.toast.worktreeCreateFailed.title": "Falha ao criar worktree",
   "prompt.toast.sessionCreateFailed.title": "Falha ao criar sessão",
   "prompt.toast.shellSendFailed.title": "Falha ao enviar comando shell",
@@ -804,6 +811,7 @@ export const dict = {
     "Executar um comando de shell fora do sandbox do shell. Permitir sempre deixa todo comando seguinte que não puder ir para o sandbox rodar fora dele sem perguntar",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Abrir um terminal fora do sandbox do shell. Pergunta todas as vezes",
+  "session.permission.read.link": "{{name}} é um link para {{target}}",
   "session.permission.unsandboxed.command": "Comando",
   "session.delete.failed.title": "Falha ao excluir sessão",
   "session.delete.title": "Excluir sessão",

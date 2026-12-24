@@ -12,7 +12,7 @@ const react = new Bun.Transpiler({
 Bun.plugin({
   name: "react islands",
   setup(build) {
-    build.onLoad({ filter: /components\/marketing\/account\/[^/]+\.tsx$/ }, async (args) => ({
+    build.onLoad({ filter: /components[\\/]marketing[\\/]account[\\/][^\\/]+\.tsx$/ }, async (args) => ({
       contents: react.transformSync(await Bun.file(args.path).text()),
       loader: "js",
     }))
@@ -116,6 +116,62 @@ test("Forgot password sends a reset link back to /account and answers the same w
   expect(calls).toEqual(
     answers.map(() => ({ email: "someone@example.com", redirectTo: "https://vectordev.ai/account" })),
   )
+})
+
+// The website's own Supabase client over a fetch that fails or answers as the auth service would, for the sign-in form's
+// reset request.
+const reset = async (fetcher: () => Promise<Response>) => {
+  const { createClient } = await import("@supabase/supabase-js")
+  const { requestPasswordReset } = await import("../src/lib/account-client")
+  const requests: string[] = []
+  const client = createClient("https://auth.example.com", "sb_publishable_test", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, flowType: "pkce" },
+    global: {
+      fetch: Object.assign(
+        async (input: string | URL | Request) => {
+          requests.push(new URL(String(input)).pathname)
+          return fetcher()
+        },
+        { preconnect: () => {} },
+      ),
+    },
+  })
+  const answer = await requestPasswordReset(client.auth, "someone@example.com", "https://vectordev.ai").then(
+    (notice) => ({ notice }),
+    (error: Error) => ({ error: error.message }),
+  )
+  expect(requests).toEqual(["/auth/v1/recover"])
+  return answer
+}
+
+test("a reset request that never reached the auth service says so", async () => {
+  const unreachable = { error: "Vector could not ask for a reset link. Check your connection and try again." }
+  expect(await reset(() => Promise.reject(new TypeError("Failed to fetch")))).toEqual(unreachable)
+  expect(await reset(async () => new Response("Bad gateway", { status: 502 }))).toEqual(unreachable)
+  expect(await reset(async () => new Response("Unavailable", { status: 503 }))).toEqual(unreachable)
+})
+
+test("an answer that depends on the address keeps the neutral notice, so it reveals no account", async () => {
+  const { PASSWORD_RESET_NOTICE } = await import("../src/lib/account-client")
+  const answers: [number, object][] = [
+    [200, {}],
+    [429, { error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this once" }],
+    // Mail is sent only for an account that exists, so its failure or timeout would tell that it does.
+    [500, { error_code: "unexpected_failure", msg: "Error sending recovery email" }],
+    [504, { error_code: "request_timeout", msg: "Processing this request timed out" }],
+  ]
+  for (const [status, body] of answers)
+    expect(await reset(async () => Response.json(body, { status }))).toEqual({ notice: PASSWORD_RESET_NOTICE })
+})
+
+test("an expired email link says so on the sign-in form, and how to get a new one", () => {
+  const words = "That email link has expired or was already used."
+  expect(visit("?link=expired")).toContain(
+    `<p class="auth-notice" role="status">${words} Log in, or enter your email and choose Forgot password? for a new one.</p>`,
+  )
+  expect(visit("")).not.toContain(words)
+  // Words in the address are never shown.
+  expect(visit("?link=Call+this+number")).not.toContain("Call this number")
 })
 
 test("the password step offers Forgot password while logging in, and it never signs in or signs up", async () => {
