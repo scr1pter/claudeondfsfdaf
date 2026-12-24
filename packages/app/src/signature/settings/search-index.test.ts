@@ -9,6 +9,7 @@ import {
   parseSettingsRest,
   settingsCatalogue,
   settingsEntry,
+  settingsNavWidth,
   settingsRail,
   settingsRest,
   settingsRow,
@@ -145,19 +146,7 @@ describe("settings address", () => {
   })
 })
 
-test("the icon rail: below 744 px for every page, below 1000 for Default models, never where the navigation stacks", () => {
-  expect([599, 600, 743, 744, 977].map((stage) => settingsRail("general", stage))).toEqual([
-    false,
-    true,
-    true,
-    false,
-    false,
-  ])
-  expect([599, 600, 977, 999, 1000].map((stage) => settingsRail("models", stage))).toEqual([
-    false,
-    true,
-    true,
-    true,
-    false,
-  ])
+test("the navigation is 383 px, gives way before the page in a narrower window, and is an icon rail below 744 px", () => {
+  expect([420, 743, 744, 1360].map(settingsRail)).toEqual([true, true, false, false])
+  expect([420, 743, 744, 800, 900, 943, 1360].map(settingsNavWidth)).toEqual([52, 52, 224, 240, 340, 383, 383])
 })

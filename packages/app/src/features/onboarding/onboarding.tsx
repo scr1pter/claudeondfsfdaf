@@ -91,6 +91,12 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         tip: "Ask for a working outcome and a verification step, not just generated code.",
       },
       {
+        title: "Manual, Plan and Full access",
+        where: "The mode button of the message box.",
+        body: "A new session starts in Manual: Vector asks before every edit and every command, except those your own settings already allow. In Plan it only plans and explains, and changes no files. With Full access it edits files, runs commands and uses the browser without asking. You can change the mode at any time, also while Vector works.",
+        tip: "Always allow on a question stops the same one in this repository until you quit Vector.",
+      },
+      {
         title: "Work with multiple agents",
         where: "Use New workspace under the active repository in the sidebar.",
         body: "Launch isolated agents for separate parts of the same repository. Each one receives its own worktree, conversation, files, and command history. When an agent finishes, review its diff and checks, then merge only the work you trust.",

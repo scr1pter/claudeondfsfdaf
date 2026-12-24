@@ -28,6 +28,8 @@ import type { CloudHost } from "../../data/cloud-host"
 import { projectFolders, useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
+import { pinNames } from "../../frame/pinned-store"
+import { sent } from "../../frame/sent"
 import { useShellPinned, useShellTree } from "../../frame/stores"
 import { createHold } from "./hold"
 import { onServer, useServerHosts } from "./server-hosts"
@@ -115,8 +117,10 @@ const errorMessage = (error: unknown) => {
 /**
  * `archived`: whether the caller lists rows now. While it does not (the rail), "Show archived" reads nothing for it.
  * `cloud`: the person's cloud computer, for the caller that draws the hosts.
+ * `reads`: opening a session takes its mark away. For the one caller that stays: another one starts on a session that has
+ * been open for long.
  */
-export function useTree(options: { archived?: () => boolean; cloud?: CloudHost } = {}) {
+export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; reads?: boolean } = {}) {
   const location = useLocation()
   const layout = useLayout()
   const serverSync = useServerSync()
@@ -129,7 +133,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
   const language = useLanguage()
   const pinned = useShellPinned()
   const live = useLiveItems()
-  const [state, setState] = useShellTree()
+  const [state, setState, stored] = useShellTree()
   const view = (): ViewOptions => ({ ...defaultView(), ...state.view })
   // The connection may have fallen back to the first server, when the chosen one is no longer in the list.
   const home = () => (server.current ? ServerConnection.key(server.current) : server.key)
@@ -153,11 +157,19 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     return id && other ? onServer(other, id) : id
   })
   // Opening a session reads it. Only that does: one marked as unread while it is open stays so when it is left.
-  createEffect(
-    on(selected, (id) => {
-      if (id && state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
-    }),
-  )
+  const unmark = (id: string) => {
+    if (state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
+  }
+  if (options.reads) {
+    createEffect(
+      on(
+        () => stored() && selected(),
+        (id) => id && unmark(id),
+      ),
+    )
+    // Who sends something in it has read it too.
+    createEffect(on(sent, () => unmark(selected() ?? ""), { defer: true }))
+  }
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
 
@@ -239,6 +251,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
         : undefined,
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
+      marked: state.unread.includes(session.id),
       mark: liveMark(session.id),
       href: sessionHref(home(), session.id),
       directory: session.directory,
@@ -415,7 +428,12 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     // What happened to a pinned one that is in no list.
     pinnedOlder()
       .filter((id) => serverSync().session.get(id))
-      .forEach((id) => void serverSync().session.resolve(id, { force: true }).catch(() => {}))
+      .forEach(
+        (id) =>
+          void serverSync()
+            .session.resolve(id, { force: true })
+            .catch(() => {}),
+      )
     // With the switch off catch-up.ts reads them all the same; the two share one read.
     if (showsArchived()) void readArchived(folders(), "app")
   }
@@ -661,10 +679,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     window.removeEventListener("pointerdown", move, true)
     window.removeEventListener("wheel", pointed.scroll, true)
   })
-  // The names this server's pins are kept under (model.ts, pinnedSessions): its key, the segment a server route
-  // carries for it, and "local" for a session opened by its folder's route.
-  const pinServers = () => [server.key, base64Encode(server.key), "local"]
-  const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinServers()))
+  const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinNames(server.key, true)))
   // The app holds each repository's recent sessions only; a pinned one from before that is read on its own. The
   // server's session store keeps it, so what happens to it later reaches its row; a reconnect reads it again.
   const pinnedOlder = createMemo(
@@ -812,14 +827,11 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
       const session = read[id]
       if (session && !serverSync().session.get(id)) serverSync().session.remember(copySession(unwrap(session)))
     },
-    isPinned: (id: string) => pinnedIDs().includes(id),
-    /** Takes the pin away under every name the server has, so the row leaves Pinned whichever route pinned it. */
-    unpin: (id: string) => pinServers().forEach((name) => pinned.unpin(name, id)),
     isUnread: (id: string) => marks().unseenCount(id) > 0 || state.unread.includes(id),
     markUnread: (id: string) => setState("unread", (list) => (list.includes(id) ? list : [...list, id])),
     markRead: (id: string) => {
       if (marks().unseenCount(id) > 0) marks().markViewed(id)
-      setState("unread", (list) => list.filter((item) => item !== id))
+      unmark(id)
     },
     /** The sessions of the server whose menu it was picked in. */
     markAllRead: (host: string) => {
