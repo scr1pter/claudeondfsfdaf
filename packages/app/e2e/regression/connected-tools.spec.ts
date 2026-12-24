@@ -1,4 +1,5 @@
-import { expect, test, type Route } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "../utils/test"
+import { openSettings } from "../utils/app"
 import { reviewRun } from "../../src/features/connect/test-fixture"
 import { assistantMessage, child, directory, openTasks, rootID, setup, task, userMessage } from "../utils/multiagent"
 
@@ -10,6 +11,18 @@ function reply(route: Route, body: unknown, status = 200) {
   }
   if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers })
   return route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) })
+}
+
+/** Connected tools in Settings: on the old design's Agents tab, under a row of the new design's Agents page. */
+async function connectedTools(page: Page) {
+  const settings = await openSettings(page, "Agents")
+  const tools = settings.locator('[data-component="connected-tools"]')
+  const row = settings
+    .getByRole("region", { name: "Connected tools", exact: true })
+    .getByRole("button", { name: "Open", exact: true })
+  await expect(tools.or(row)).toBeVisible()
+  if (await row.isVisible()) await row.click()
+  return tools
 }
 
 test("connected write approval shows the full patch as text before an explicit once-only decision", async ({
@@ -56,10 +69,7 @@ test("connected settings keep an unsaved draft and focus when a run refreshes", 
     return reply(route, [])
   })
   await app.open()
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  const tools = settings.locator('[data-component="connected-tools"]')
+  const tools = await connectedTools(page)
   const cap = tools.getByRole("textbox", { name: "Review cap", exact: true })
   await expect(cap).toBeVisible()
   await cap.fill("1.25")
@@ -77,10 +87,7 @@ test("Connected tools offers report mode but cannot newly select automatic repai
   const app = await setup(page, { capabilities: { connections: true }, globalConfig: {} })
   await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
   await app.open()
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  const tools = settings.locator('[data-component="connected-tools"]')
+  const tools = await connectedTools(page)
   const mode = tools.getByRole("combobox", { name: "After-run review", exact: true })
   await expect(mode).toHaveValue("off")
   // Playwright's disabled matcher follows the enclosing label to the select.
@@ -101,10 +108,7 @@ test("Connected tools retains a saved repair setting when another review setting
   })
   await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
   await app.open()
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  const tools = settings.locator('[data-component="connected-tools"]')
+  const tools = await connectedTools(page)
   const mode = tools.getByRole("combobox", { name: "After-run review", exact: true })
   await expect(mode).toHaveValue("repair")
   await expect(mode.locator('option[value="repair"]')).toHaveJSProperty("disabled", true)
@@ -132,10 +136,8 @@ test("Connected tools fixes an existing owned run through an identifier-only com
     return reply(route, pathname.endsWith("/runs/cr_fixture") ? run : pathname.endsWith("/runs") ? [run] : [])
   })
   await app.open()
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  await settings.locator('[data-component="connected-tools"]').getByRole("button", { name: "Fix", exact: true }).click()
+  const tools = await connectedTools(page)
+  await tools.getByRole("button", { name: "Fix", exact: true }).click()
   await expect
     .poll(
       () =>
@@ -197,6 +199,8 @@ test("a background findings card reloads the owner result instead of displaying 
   )
   await app.open()
   await first
+  // The plain row stands in until the owner's first answer is in; only then does the card listen for updates.
+  await expect(page.getByText("Called `connect`", { exact: true })).toHaveCount(0)
   const card = page.locator('[data-component="connect-findings-card"]')
   await expect(card).toHaveCount(0)
   current = finished
@@ -248,9 +252,11 @@ test("a refused owner result leaves the plain tool row without findings actions"
   await expect(page.getByRole("button", { name: "Fix in a worktree", exact: true })).toHaveCount(0)
 })
 
-test("root authority changes clear Connected tools and findings cards before fresh owner proof and ignore old responses", async ({
-  page,
-}) => {
+/**
+ * Takes a finished review from its owner while the places `open` returns show it: a read is held, the next one refused,
+ * the held one answered late, and then a fresh one shows the review again.
+ */
+async function changeOwner(page: Page, open: (card: Locator) => Promise<Locator[]>) {
   const fixture = reviewRun()
   const run = {
     ...fixture,
@@ -299,14 +305,11 @@ test("root authority changes clear Connected tools and findings cards before fre
   await app.open()
   const card = page.locator('[data-component="connect-findings-card"]')
   await expect(card).toContainText("Private owner review evidence")
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  const tools = settings.locator('[data-component="connected-tools"]')
-  await expect(tools).toContainText("Private owner review evidence")
+  const places = await open(card)
+  for (const place of places) await expect(place).toContainText("Private owner review evidence")
   mode = "old"
   await app.send("connect.run.updated", { sessionID: rootID, run })
-  await expect.poll(() => oldReleases.length).toBeGreaterThanOrEqual(2)
+  await expect.poll(() => oldReleases.length).toBeGreaterThanOrEqual(places.length)
   mode = "guest"
   const refused = page.waitForResponse(
     (response) => response.status() === 403 && new URL(response.url()).pathname.startsWith("/experimental/connect"),
@@ -316,15 +319,41 @@ test("root authority changes clear Connected tools and findings cards before fre
   await expect(page.getByText("Private owner review evidence", { exact: true })).toHaveCount(0)
   oldReleases.forEach((release) => release())
   await expect(card).toHaveCount(0)
-  await expect(tools.getByRole("button", { name: "Fix", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Fix", exact: true })).toHaveCount(0)
   mode = "fresh"
   await app.send("server.connected", {}, "global")
-  await expect.poll(() => freshReleases.length).toBeGreaterThanOrEqual(2)
+  await expect.poll(() => freshReleases.length).toBeGreaterThanOrEqual(places.length)
   await expect(page.getByText("Private owner review evidence", { exact: true })).toHaveCount(0)
   freshReleases.forEach((release) => release())
-  await expect(tools).toContainText("Private owner review evidence")
-  await expect(card).toContainText("Private owner review evidence")
+  for (const place of places) await expect(place).toContainText("Private owner review evidence")
   expect(posts).toEqual([])
+}
+
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("root authority changes clear Connected tools and findings cards before fresh owner proof and ignore old responses", async ({
+    page,
+  }) => {
+    await changeOwner(page, async (card) => [await connectedTools(page), card])
+  })
+})
+
+// Settings takes the conversation's place in the new design, so the two never show at once.
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("root authority changes clear Connected tools before fresh owner proof and ignore old responses", async ({
+    page,
+  }) => {
+    await changeOwner(page, async () => [await connectedTools(page)])
+  })
+
+  test("root authority changes clear findings cards before fresh owner proof and ignore old responses", async ({
+    page,
+  }) => {
+    await changeOwner(page, async (card) => [card])
+  })
 })
 
 for (const label of ["Fix", "Fix in a worktree"]) {
@@ -358,10 +387,7 @@ for (const label of ["Fix", "Fix in a worktree"]) {
       return reply(route, path.endsWith("/runs/cr_fixture") ? run : path.endsWith("/runs") ? [run] : [])
     })
     await app.open()
-    await page.getByRole("button", { name: "Settings", exact: true }).click()
-    const settings = page.locator(".settings-v2-workspace")
-    await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-    const tools = settings.locator('[data-component="connected-tools"]')
+    const tools = await connectedTools(page)
     await tools.getByRole("button", { name: label, exact: true }).click()
     await entered
     const aborted = page.waitForEvent("requestfailed", {
@@ -482,13 +508,11 @@ test("a pending connected-review save confirmation cannot apply after same-SDK a
     return reply(route, [])
   })
   await app.open()
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  const tools = settings.locator('[data-component="connected-tools"]')
+  const tools = await connectedTools(page)
   await tools.getByRole("textbox", { name: "Review cap", exact: true }).fill("1.25")
   await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
-  const confirm = page.getByRole("dialog", { name: "Save connected review settings?" })
+  const title = { name: "Save connected review settings?" }
+  const confirm = page.getByRole("dialog", title).or(page.getByRole("alertdialog", title))
   await expect(confirm).toBeVisible()
   fresh = true
   await app.send("global.disposed", {}, "global")
@@ -533,10 +557,7 @@ test("closing Connected tools during the save-confirmation owner read cannot sav
     return reply(route, { tasks: [], shells: [] })
   })
   await app.open()
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
-  const tools = settings.locator('[data-component="connected-tools"]')
+  const tools = await connectedTools(page)
   await tools.getByRole("textbox", { name: "Review cap", exact: true }).fill("1.25")
   hold = true
   await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
@@ -707,9 +728,8 @@ test("the Tasks pane lists the conversation's connected runs, cancels a running 
   expect(app.capture.config).toEqual([])
 })
 
-test("connected runs scroll in their own box below a long task list, so the last Cancel stays reachable", async ({
-  page,
-}) => {
+/** Opens the pane with 14 running tasks above 10 connected runs, more than fit, and scrolls to the last Cancel. */
+async function scrollToLastRun(page: Page) {
   const ids = Array.from({ length: 14 }, (_, index) => `ses_bulk_${index}`)
   const tasks = ids.map((id, index) => task({ id, title: `Bulk task ${index}` }))
   const app = await setup(page, {
@@ -731,19 +751,53 @@ test("connected runs scroll in their own box below a long task list, so the last
   })
   await app.open()
   const panel = await openTasks(page)
-  await expect(panel.locator("article.vector-bg-tasks-card")).not.toHaveCount(0)
+  await expect(panel.getByRole("article")).not.toHaveCount(0)
   const section = panel.locator('[data-component="connect-task-rows"]')
   await expect(section.getByRole("listitem")).toHaveCount(10)
   const last = section.getByRole("listitem").nth(9).getByRole("button", { name: "Cancel", exact: true })
   await last.scrollIntoViewIfNeeded()
   await expect(last).toBeInViewport()
-  // The section scrolled itself; the pane, its header and the task list stayed where they were.
+  // The pane and its header stayed where they were, and the task list kept its room.
   expect(await panel.evaluate((element) => element.scrollTop)).toBe(0)
-  expect(await section.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  const pane = (await panel.boundingBox())!
-  const box = (await section.boundingBox())!
-  expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height + 1)
-  expect((await panel.locator(".vector-bg-tasks-list").boundingBox())!.height).toBeGreaterThan(0)
-  await last.click()
-  await expect.poll(() => cancels).toEqual(["/experimental/connect/runs/cr_bulk_9/cancel"])
+  await expect(panel.getByRole("button", { name: "Close background tasks", exact: true })).toBeInViewport()
+  expect((await panel.getByRole("list", { name: "Running tasks", exact: true }).boundingBox())!.height).toBeGreaterThan(
+    0,
+  )
+  return { panel, section, last, cancels }
+}
+
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("connected runs scroll in their own box below a long task list, so the last Cancel stays reachable", async ({
+    page,
+  }) => {
+    const { panel, section, last, cancels } = await scrollToLastRun(page)
+    // The section scrolled itself; the task list above it stayed where it was.
+    expect(await section.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    const pane = (await panel.boundingBox())!
+    const box = (await section.boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height + 1)
+    expect((await panel.locator(".vector-bg-tasks-list").boundingBox())!.height).toBeGreaterThan(0)
+    await last.click()
+    await expect.poll(() => cancels).toEqual(["/experimental/connect/runs/cr_bulk_9/cancel"])
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("connected runs scroll with a long task list under the pane's header, so the last Cancel stays reachable", async ({
+    page,
+  }) => {
+    const { panel, section, last, cancels } = await scrollToLastRun(page)
+    // One scroller holds the cards and the runs: it moved, and the runs have none of their own inside it.
+    expect(await panel.locator(".vxs-tasks-scroll").evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    expect(await section.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0)
+    const pane = (await panel.boundingBox())!
+    const box = (await last.boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height)
+    await last.click()
+    await expect.poll(() => cancels).toEqual(["/experimental/connect/runs/cr_bulk_9/cancel"])
+  })
 })
