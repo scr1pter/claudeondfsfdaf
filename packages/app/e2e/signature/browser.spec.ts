@@ -13,6 +13,7 @@ type FakeDesktop = {
   sent: FakeCommand[]
   agent(command: FakeCommand): void
   activity(tabs: number): void
+  crash(): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
 
@@ -166,6 +167,65 @@ test("the first address stays in the panel while its site has not answered", asy
   await page.waitForTimeout(400)
   await expect(browser(page).locator('[data-slot="viewport"]')).not.toHaveAttribute("data-blank")
   await expect(browser(page).getByRole("textbox").first()).toHaveValue("http://localhost:4321/hangs")
+})
+
+test("when only a private page is left, a blank tab is in front until the user picks it", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await browser(page)
+    .getByRole("tab", { name: /Codium/ })
+    .click()
+  await browser(page).getByRole("button", { name: "Share this page with Vector" }).click()
+  await agent(page, { command: "openTab", url: "http://localhost:4321/vectors" })
+  await agent(page, { command: "closeTab", tabId: "tab_2" })
+  await agent(page, { command: "closeTab", tabId: "tab_10" })
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  // The panel opened anew says the same, and closing the blank tab shows the private page.
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(browser(page)).toHaveCount(0)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+  await browser(page).getByRole("button", { name: "Close New tab" }).click()
+  await expect.poll(async () => (await sent(page, "switchTab")).at(-1)).toMatchObject({ tabId: "tab_1" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
+})
+
+test("a page that crashed is said to have", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.crash())
+  await expect(page.getByText("This page stopped working", { exact: true })).toBeVisible()
+})
+
+test("an address keeps when Vector cannot be stopped, and the next try asks again", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  await page.route(/\/abort(\?|$)/, () => undefined)
+  const field = browser(page).getByRole("textbox").first()
+  await field.fill("http://localhost:4321/mine")
+  await field.press("Enter")
+  await expect(page.getByText("Couldn’t stop the run", { exact: true })).toBeVisible({ timeout: 8_000 })
+  await expect(field).toHaveValue("http://localhost:4321/mine")
+  await expect(browser(page)).toHaveAttribute("data-phase", "driving")
+  expect(await sent(page, "openUrl")).toEqual([])
+  await field.press("Enter")
+  await expect.poll(() => posts(/\/abort$/).length).toBe(2)
+  // The user goes on in the chat: what is kept for them goes when another page comes.
+  await page.locator('[data-component="prompt-input"]').first().click()
+  await expect(field).toHaveValue("http://localhost:4321/mine", { timeout: 8_000 })
+  await expect(field).not.toBeFocused()
+  await agent(page, { command: "openUrl", url: "http://localhost:4321/moved" })
+  await expect(field).toHaveValue("http://localhost:4321/moved")
+})
+
+test("Review in the full view gives the keyboard to the chat card", async ({ page }) => {
+  await open(page, { browser: "waiting", tabs: false, stage: true, chatCard: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect.poll(async () => (await sent(page, "card")).length).toBeGreaterThan(0)
+  expect((await sent(page, "card")).filter((item) => item.focus)).toEqual([])
+  await run(page).getByRole("button", { name: "Review" }).click()
+  await expect.poll(async () => (await sent(page, "card")).filter((item) => item.focus && item.bounds)).toHaveLength(1)
 })
 
 test("many tab changes at once ask the desktop for its list once, and once more after", async ({ page }) => {
@@ -555,6 +615,8 @@ test("the project's dev server starts from the empty page and opens once it answ
   await expect
     .poll(async () => (await sent(page, "openUrl")).map((item) => item.url?.replace(/\/$/, "")))
     .toEqual(["http://localhost:4321"])
+  // It opened by itself, so the user goes on typing wherever they were.
+  expect((await sent(page, "openUrl"))[0]!.focus).toBeFalsy()
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
@@ -1055,19 +1117,50 @@ const showToast = (page: Page) =>
     }),
   )
 
+// The page is on screen, and no toast lies under it.
+const clear = async (page: Page) => {
+  const native = await view(page)
+  const toast = await page.locator('[data-vxs="toast"]').first().boundingBox()
+  if (!toast) return false
+  const over =
+    toast.x < native.x + native.width &&
+    toast.x + toast.width > native.x &&
+    toast.y < native.y + native.height &&
+    toast.y + toast.height > native.y
+  return native.shown && !over
+}
+
+// Whether the chat card ends above the toast; undefined with a card and no toast.
+const clearCard = async (page: Page) => {
+  const card = (await sent(page, "card")).at(-1)?.bounds
+  if (!card) return false
+  const toast = await page
+    .locator('[data-vxs="toast"]')
+    .first()
+    .boundingBox({ timeout: 100 })
+    .catch(() => undefined)
+  return toast ? card.y + card.height <= toast.y : undefined
+}
+
 test("the page of the full view gives way to a toast, and Esc still stops the run under it", async ({ page }) => {
   await installDoorFixtures(page, { toast: true })
   const { posts } = await open(page, { browser: "driving" })
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   await expect.poll(async () => (await view(page)).shown).toBe(true)
+  // The Panels menu, which opened the browser, had hidden it.
+  const hidden = async () => (await sent(page, "setVisible")).filter((item) => item.visible === false).length
+  const before = await hidden()
   await showToast(page)
   const toast = page.locator('[data-vxs="toast"]')
   await expect(toast).toBeVisible()
-  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  // Shorter, and not hidden: hiding takes the keyboard from the page, and the chat card with it.
+  await expect.poll(() => clear(page)).toBe(true)
+  expect(await hidden()).toBe(before)
+  const short = (await view(page)).height
   await toast.getByRole("button", { name: "Close" }).click()
-  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await expect.poll(async () => (await view(page)).height).toBeGreaterThan(short)
   await showToast(page)
-  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await expect.poll(() => clear(page)).toBe(true)
   await browser(page).getByRole("tab").first().focus()
   await page.keyboard.press("Escape")
   await expect.poll(() => posts(/\/abort$/).length).toBe(1)
@@ -1085,10 +1178,22 @@ test("the page gives way to a toast that was there before the page moved under i
   await expect(page.locator('[data-vxs="toast"]')).toBeVisible()
   await page.waitForTimeout(400)
   expect((await view(page)).shown).toBe(true)
+  const whole = (await view(page)).height
   await page.setViewportSize({ width: 1100, height: 900 })
-  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await expect.poll(async () => (await view(page)).height).toBeLessThan(whole)
+  await expect.poll(() => clear(page)).toBe(true)
   await page.setViewportSize({ width: 1520, height: 900 })
-  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await expect.poll(async () => (await view(page)).height).toBe(whole)
+})
+
+test("the chat card stands above a toast, as the page ends above it", async ({ page }) => {
+  await installDoorFixtures(page, { toast: true })
+  await open(page, { browser: "driving", chatCard: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect.poll(() => clearCard(page)).toBe(undefined)
+  await showToast(page)
+  await expect.poll(() => clearCard(page)).toBe(true)
+  await page.locator('[data-vxs="toast"]').getByRole("button", { name: "Close" }).click()
 })
 
 test("a step is not read out; who has the page is", async ({ page }) => {

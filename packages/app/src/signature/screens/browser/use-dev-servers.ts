@@ -19,7 +19,8 @@ export function createDevServers(input: {
   ctx: PanelContext
   /** The rows are on screen, so their dots must be right. */
   watch(): boolean
-  open(url: string): void
+  /** `keys`: the user asked for it just now, so the page may have the keyboard. */
+  open(url: string, keys: boolean): void
   /** The page may open here by itself once its server answers. */
   ready(): boolean
 }) {
@@ -62,7 +63,7 @@ export function createDevServers(input: {
         if (!begun) return
         if (up) {
           setBeginningServer(id, undefined)
-          if (begun.open && input.ready()) input.open(`http://${address(server)}`)
+          if (begun.open && input.ready()) input.open(`http://${address(server)}`, false)
           return
         }
         if (Date.now() - begun.at < SLOW_MS) return
@@ -144,7 +145,7 @@ export function createDevServers(input: {
               })
               .catch(() => failed())
           },
-          open: () => input.open(`http://${address(server)}`),
+          open: () => input.open(`http://${address(server)}`, true),
         }
       }),
     ),
