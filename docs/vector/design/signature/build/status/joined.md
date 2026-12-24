@@ -155,3 +155,7 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - fix(app): a message that waits for a picture says why it stayed, and Stop works meanwhile
 - fix(app): an undo or a restore leaves a terminal command in its box
 - test(session-ui): the highlighter's colours are compared without its time limit
+- merge: U44 a comment on a plan is not lost when a message comes while the conversation opens
+- merge: U33 an ask does not take the keyboard from a button that its own press turned off
+- docs: three more lines for the release notes
+- fix(app): the message that waits for its files has a place for why one did not come
