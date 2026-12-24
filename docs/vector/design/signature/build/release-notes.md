@@ -19,6 +19,9 @@ A working list, kept by the lead while units are joined. The wording is the owne
 
 ## Works differently
 
+- Undo, and Restore after it, no longer overwrite a file that changed since: such files are listed, stay as they are, and each one has "Use the old version". Vector says so when an undo touched files it keeps no copy of (ignored or very large ones). (both)
+- Every list that offers a model which may train on your prompts says so beside it. (both)
+- A push from Vector goes only to the repository and branch its dialog names. (both)
 - With zero data retention on, or while its state cannot be read, a cloud computer can be watched, not driven, and nothing is sent to help, automations or a new cloud job without that being known first. (both)
 - A cloud job is refused while the chat's engine has Vector Local on or cannot be read. (both)
 - A message goes to the server and session it was written for, once. One that could not be sent comes back into its message box. (both)
