@@ -2,10 +2,12 @@
 // the message box; after a notice, to where it was), never to nothing. The docks' own buttons: session-docks.spec.ts.
 // Run: bunx playwright test e2e/signature/focus-after.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import codium, { USED_UP } from "../tools/signature-scenarios/codium"
 import composer from "../tools/signature-scenarios/composer"
 import conversation from "../tools/signature-scenarios/conversation"
 import header from "../tools/signature-scenarios/header"
-import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import onboarding from "../tools/signature-scenarios/onboarding"
+import { installScenario, projects, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
@@ -215,3 +217,41 @@ test("the review's row in a chat gives the keyboard to the Vectorscope page it o
   await expect(page).toHaveURL(/\/place\/vectorscope/)
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-vectorscope]"))).toBe(true)
 })
+
+test("the plans that a notice's Change plan opened give the keyboard to the message box when they close", async ({
+  page,
+}) => {
+  const inner = codium({ chat: true, plan: { left: 1 }, refused: USED_UP })
+  const metadata = { codium: "credits", code: "MODEL_PLAN_EXHAUSTED" }
+  const refused = { name: "APIError", data: { message: USED_UP, isRetryable: false, metadata } }
+  const events = [
+    {
+      directory: projects[0]!.directory,
+      payload: { type: "session.error", properties: { sessionID: "ses_warn", error: refused } },
+    },
+  ]
+  await open(page, { ...inner, mock: { ...inner.mock, events: () => events.splice(0), eventRetry: 200 } })
+  await page.evaluate(() => {
+    // A desktop build bills in Vector; without it the button opens the website.
+    const fake = window as unknown as { __hostedPlatform: { vectorAccount: Record<string, unknown> } }
+    fake.__hostedPlatform.vectorAccount.billing = async () => ({ status: "closed" })
+  })
+  const change = page.locator('[data-vxs="toast"]').getByRole("button", { name: "Change plan" })
+  await change.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(change).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(box(page)).toBeFocused()
+})
+
+for (const name of ["Trust this repository", "Not now"])
+  test(`${name}, answered by keyboard, gives the keyboard to the message box`, async ({ page }) => {
+    await open(page, onboarding({ codium: true, repository: "ask" }))
+    const question = page.getByRole("dialog", { name: "Trust this repository?" }).or(page.getByRole("alertdialog"))
+    await question.getByRole("button", { name }).focus()
+    await page.keyboard.press("Enter")
+    await expect(question).toHaveCount(0)
+    await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+  })

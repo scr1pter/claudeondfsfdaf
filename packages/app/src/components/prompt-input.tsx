@@ -3017,7 +3017,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <ComposerAgentControl state={agentControlState()} />
                 </Show>
                 {props.toolbar}
-                <Show when={store.mode !== "shell"}>
+                {/* Otherwise the place chip under the box says it. */}
+                <Show when={props.compact && store.mode !== "shell"}>
                   <LocalStatusPill
                     reader={localMode}
                     sessionID={props.controls.session.id}
@@ -3077,6 +3078,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
+            local={{ reader: localMode, sessionID: props.controls.session.id, sessionTitle }}
             where={
               typeof props.where === "function"
                 ? props.where(cloudPlace)
