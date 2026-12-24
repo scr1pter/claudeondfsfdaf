@@ -30,6 +30,8 @@ type Seed = {
   settings?: Record<string, unknown>
   turns?: ReturnType<typeof codiumTurns>
   retention?: Retention
+  /** The open chat began under zero data retention. */
+  started?: boolean
 }
 
 /** Codium turns in another chat, which the page hears of on its connection to the server as each one ends. */
@@ -79,6 +81,11 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
   const live = seed.turns ? { events, eventRetry: 200, questions: () => seed.turns?.questions ?? [] } : {}
   const retention = seed.retention
   const capabilities = retention ? { capabilities: { zeroDataRetention: true } } : {}
+  // The scenario's routes serve these same rows, so the mark goes on the row itself.
+  if (seed.started)
+    Object.assign(inner.mock.sessions.find((row) => row.id === inner.sessionID)!, {
+      metadata: { "vector.zdr": { since: 1 } },
+    })
   const setup = { ...inner, mock: { ...inner.mock, ...live, ...capabilities } }
   await page.setViewportSize({ width: seed.width ?? 1520, height: seed.height ?? 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
@@ -958,6 +965,42 @@ test("Choose another model offers two models outside the plan, over the message 
   await expect(picker(page)).toHaveCount(0)
   await choose.click()
   await expect(others(page).getByRole("menuitemradio", { checked: true })).toHaveText("Claude Sonnet 5.5Your API key")
+})
+
+test("Choose another model offers a chat that began under zero data retention only what it may use, once that is off", async ({
+  page,
+}) => {
+  await open(
+    page,
+    {
+      chat: true,
+      plan: { left: 0 },
+      refused: USED_UP,
+    },
+    {
+      started: true,
+      retention: () => ({
+        enabled: false,
+        models: [
+          {
+            providerID: "anthropic",
+            modelID: "claude-sonnet-5-5",
+            name: "Claude Sonnet 5.5",
+            status: "needs-agreement",
+            refusal: "unattested-provider",
+          },
+        ],
+      }),
+    },
+  )
+  await limit(page).getByRole("button", { name: "Choose another model" }).click()
+  const offered = others(page).getByRole("menuitemradio")
+  await expect(offered.filter({ hasText: "coder-medium" })).toHaveCount(1)
+  await expect(offered.filter({ hasText: "Claude Sonnet 5.5" })).toHaveCount(0)
+  // Why it is not there stands in the full list.
+  await others(page).getByRole("menuitem", { name: "All models…" }).click()
+  await picker(page).getByRole("button", { name: "Not zero data retention (1)" }).click()
+  await expect(picker(page).locator('[data-slot="row"][data-off]')).toContainText("Needs your agreement")
 })
 
 test("All models… opens the full model picker", async ({ page }) => {

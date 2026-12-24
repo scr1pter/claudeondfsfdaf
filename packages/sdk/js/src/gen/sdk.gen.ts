@@ -735,6 +735,12 @@ import type {
   SessionRevertData,
   SessionRevertErrors,
   SessionRevertResponses,
+  SessionShareAutomaticData,
+  SessionShareAutomaticErrors,
+  SessionShareAutomaticResponses,
+  SessionShareAutomaticStopData,
+  SessionShareAutomaticStopErrors,
+  SessionShareAutomaticStopResponses,
   SessionShareData,
   SessionShareErrors,
   SessionShareFlushData,
@@ -5125,6 +5131,34 @@ export class Session2 extends HeyApiClient {
       url: "/session/{id}/share/flush",
       ...options,
     })
+  }
+
+  /**
+   * Take back the consent to share future sessions automatically
+   *
+   * Copies that are public already stay until they are removed.
+   */
+  public shareAutomaticStop<ThrowOnError extends boolean = false>(
+    options: Options<SessionShareAutomaticStopData, ThrowOnError>,
+  ) {
+    return (options.client ?? this.client).delete<
+      SessionShareAutomaticStopResponses,
+      SessionShareAutomaticStopErrors,
+      ThrowOnError
+    >({ url: "/session/{id}/share/automatic", ...options })
+  }
+
+  /**
+   * Whether this account agreed to share future sessions automatically
+   */
+  public shareAutomatic<ThrowOnError extends boolean = false>(
+    options: Options<SessionShareAutomaticData, ThrowOnError>,
+  ) {
+    return (options.client ?? this.client).get<
+      SessionShareAutomaticResponses,
+      SessionShareAutomaticErrors,
+      ThrowOnError
+    >({ url: "/session/{id}/share/automatic", ...options })
   }
 
   /**

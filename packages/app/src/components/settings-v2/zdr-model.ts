@@ -222,9 +222,12 @@ export type PickerRow = {
   host?: string
 }
 
-/** The picker's collapsed "Not zero data retention (n)" group while zero data retention is on: every model not Ready. */
-export function pickerRows(status: Pick<ZdrStatus, "enabled" | "models"> | undefined): PickerRow[] {
-  if (!status?.enabled) return []
+/**
+ * The picker's collapsed "Not zero data retention (n)" group while zero data retention is on, or for a conversation that
+ * started under it (`sticky`): every model not Ready.
+ */
+export function pickerRows(status: Pick<ZdrStatus, "enabled" | "models"> | undefined, sticky = false): PickerRow[] {
+  if (!status || !active(status, sticky)) return []
   return status.models.flatMap((model) =>
     model.status === "ready"
       ? []

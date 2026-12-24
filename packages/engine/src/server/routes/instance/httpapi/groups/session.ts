@@ -398,6 +398,29 @@ export const SessionApi = HttpApi.make("session")
             summary: "Flush updates to an already consented public session",
           }),
         ),
+        HttpApiEndpoint.get("shareAutomatic", `${SessionPaths.share}/automatic`, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: PublicSession.Automatic,
+          error: [ApiNotFoundError, PublicSession.Error],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.shareAutomatic",
+            summary: "Whether this account agreed to share future sessions automatically",
+          }),
+        ),
+        HttpApiEndpoint.delete("shareAutomaticStop", `${SessionPaths.share}/automatic`, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: PublicSession.Automatic,
+          error: [ApiNotFoundError, PublicSession.Error],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.shareAutomaticStop",
+            summary: "Take back the consent to share future sessions automatically",
+            description: "Copies that are public already stay until they are removed.",
+          }),
+        ),
         HttpApiEndpoint.delete("unshare", SessionPaths.share, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,

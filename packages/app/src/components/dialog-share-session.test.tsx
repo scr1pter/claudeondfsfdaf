@@ -133,6 +133,7 @@ const refuse = (refusal: Refusal) =>
 function fakeClient(
   answer: (includeScreenshots: boolean) => PublicSession.Archive | Promise<PublicSession.Archive>,
   unpublished?: Refusal,
+  consent = { agreed: false },
 ) {
   const previews: { input: { sessionID: string; includeScreenshots?: string }; release: () => void }[] = []
   const shares: { sessionID: string; publicSessionPublish: Record<string, unknown> }[] = []
@@ -155,6 +156,11 @@ function fakeClient(
         shares.push(input)
         return unpublished ? refuse(unpublished) : { data: info }
       },
+      shareAutomatic: async () => ({ data: { ...consent } }),
+      async shareAutomaticStop() {
+        consent.agreed = false
+        return { data: { ...consent } }
+      },
       unshare: async () => {
         client.unshares++
         return { data: true }
@@ -167,8 +173,9 @@ function mount(
   answer = (includeScreenshots: boolean): PublicSession.Archive | Promise<PublicSession.Archive> =>
     archive(includeScreenshots ? png : undefined),
   unpublished?: Refusal,
+  consent?: { agreed: boolean },
 ) {
-  client = fakeClient(answer, unpublished)
+  client = fakeClient(answer, unpublished, consent)
   const host = document.createElement("div")
   document.body.append(host)
   cleanups.push(web.render(() => solid.createComponent(Share, { sessionID: "session" }), host))
@@ -204,6 +211,40 @@ async function publish(view: ReturnType<typeof mount>) {
   await until(() => client.shares.length > 0 && !!view.host.querySelector("[data-public-share-url]"))
   return client.shares.at(-1)!.publicSessionPublish
 }
+
+describe("the consent to share future sessions automatically", () => {
+  const REMEMBER = "Also allow automatic public sharing of future sessions on this Vector account"
+
+  test("is taken back where it is given, and can then be given again", async () => {
+    const consent = { agreed: true }
+    const view = mount(undefined, undefined, consent)
+    await answer(view)
+    await until(() => !!view.button("Stop automatic sharing"))
+    expect(view.checkbox(REMEMBER)).toBeUndefined()
+    view.button("Stop automatic sharing").click()
+    await until(() => !!view.checkbox(REMEMBER))
+    expect(consent.agreed).toBe(false)
+    expect(view.checkbox(REMEMBER)?.checked).toBe(false)
+    expect(view.button("Stop automatic sharing")).toBeUndefined()
+    expect(view.host.querySelector('[role="status"]')?.textContent).toContain(
+      "Automatic sharing of future sessions is off.",
+    )
+  })
+
+  test("is taken back beside a public link too, which stays", async () => {
+    const consent = { agreed: false }
+    const view = mount(undefined, undefined, consent)
+    await answer(view)
+    expect(view.button("Stop automatic sharing")).toBeUndefined()
+    consent.agreed = true
+    await publish(view)
+    await until(() => !!view.button("Stop automatic sharing"))
+    view.button("Stop automatic sharing").click()
+    await until(() => !consent.agreed && !view.button("Stop automatic sharing"))
+    expect(view.host.querySelector("[data-public-share-url]")?.textContent).toBe(info.url)
+    expect(client.unshares).toBe(0)
+  })
+})
 
 describe("share dialog screenshot opt-in", () => {
   test("is off by default with the Hands help text, and an untouched publication sends no screenshots", async () => {
