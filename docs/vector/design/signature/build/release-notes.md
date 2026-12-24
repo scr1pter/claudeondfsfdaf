@@ -7,7 +7,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page.
 - Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
 - "Allow always" saves exactly what the question shows, except for a short list of commands that only read or print. A command from that list asks again as soon as it leads outside the folder or to a file with secrets. (both)
-- In Manual every write to a terminal asks; "Always allow" there holds for that one terminal until it closes or Vector quits. (both)
+- In Manual every write to a terminal asks; "Always allow" there covers only what the question shows, until Vector quits. (both)
 - Conversations started from your phone ask before edits and commands too, until you choose otherwise on this computer. (both)
 - Vector Hands: `/hands` lets Vector use this computer, after you agree once and with a question for each app. Typing `/computer` still works.
 - Plan is a document you can edit, comment on and approve; words without an agent are about the plan until it is approved or discarded. Approving runs it on your own agent. A message from a phone never starts a plan.
