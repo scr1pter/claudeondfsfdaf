@@ -147,20 +147,6 @@ async function reload(page: Page) {
   await expect(page.locator('[data-vxs-part="sidebar-footer"]')).toBeVisible()
 }
 
-/** Holds the first start's 600 ms until `release`, however fast this machine is. */
-const holdTimers = (page: Page) =>
-  page.addInitScript(() => {
-    const real = window.setTimeout.bind(window)
-    const held: (() => void)[] = []
-    const hold = (run: TimerHandler, delay?: number, ...rest: unknown[]) => {
-      if (delay !== 600 || typeof run !== "function") return real(run, delay, ...rest)
-      held.push(() => run(...rest))
-      return 0
-    }
-    Object.assign(window, { setTimeout: hold, dueNow: () => held.splice(0).forEach((run) => run()) })
-  })
-const release = (page: Page) => page.evaluate(() => (window as unknown as { dueNow(): void }).dueNow())
-
 /** Long enough for something that should not come: a first start waits 600 ms, the notes 500. */
 const wait = (page: Page) => page.waitForTimeout(1_500)
 
@@ -452,20 +438,15 @@ test.describe("Getting started", () => {
 })
 
 test.describe("a first start", () => {
-  test("opens Getting started over the new session once, and it stays in More", async ({ page }) => {
+  test("shows the new session's own card with nothing over it; Getting started is in More", async ({ page }) => {
     await open(page, { route: "home", first: true, flags: {} })
-    // Home has gone on to a new session by now, with the "Get set up" card and the message box.
     await expect(page).toHaveURL(/\/new-session\?draftId=/)
-    await expect(starting(page)).toBeFocused()
-    await expect(starting(page)).toContainText("0 of 3 first steps")
-    await expect(page.locator('[data-vxs-part="setup"]')).toContainText("0 of 3")
-    await page.keyboard.press("Escape")
-    await expect(starting(page)).toHaveCount(0)
-    await expect(prompt(page)).toBeFocused()
-    await reload(page)
+    await expect(page.getByRole("region", { name: "Get set up" })).toContainText("0 of 3")
     await wait(page)
     await expect(starting(page)).toHaveCount(0)
+    await expect(prompt(page)).toBeFocused()
     await openStarting(page)
+    await expect(starting(page)).toContainText("0 of 3 first steps")
   })
 
   for (const flag of ["tour", "dismissed", "taskCompleted"])
@@ -478,19 +459,18 @@ test.describe("a first start", () => {
   test("closed in one window, it closes in the other", async ({ page }) => {
     const other = await page.context().newPage()
     await open(page, { route: "home", flags: {} })
-    await expect(starting(page)).toBeVisible()
+    await openStarting(page)
     await open(other, { route: "home", flags: {} })
-    await expect(starting(other)).toBeVisible()
+    await openStarting(other)
     await starting(other).getByRole("button", { name: "Close Getting started" }).click()
     await expect(starting(other)).toHaveCount(0)
     await expect(starting(page)).toHaveCount(0)
   })
 
-  test("leaves someone who is writing alone until the next start", async ({ page }) => {
-    await open(page, { route: "home", flags: {}, before: holdTimers })
+  test("leaves someone who is writing alone", async ({ page }) => {
+    await open(page, { route: "home", flags: {} })
     await prompt(page).click()
     await page.keyboard.type("Fix the login test")
-    await release(page)
     await wait(page)
     await expect(starting(page)).toHaveCount(0)
     await expect(prompt(page)).toHaveText("Fix the login test")
@@ -503,17 +483,17 @@ test.describe("a first start", () => {
     await expect(starting(page)).toHaveCount(0)
   })
 
-  test("waits for the tour, and comes when that is over", async ({ page }) => {
-    await open(page, { route: "home", flags: { providerVerified: true }, before: holdTimers })
+  test("does not come after the tour either", async ({ page }) => {
+    await open(page, { route: "home", flags: { providerVerified: true } })
     await fromHelp(page, "Take the tour")
     await expect(tour(page)).toBeVisible()
-    await release(page)
     await wait(page)
     await expect(tour(page)).toBeVisible()
     await expect(starting(page)).toHaveCount(0)
     await tour(page).getByRole("button", { name: "Skip" }).click()
     await expect(tour(page)).toHaveCount(0)
-    await expect(starting(page)).toBeVisible()
+    await wait(page)
+    await expect(starting(page)).toHaveCount(0)
   })
 })
 

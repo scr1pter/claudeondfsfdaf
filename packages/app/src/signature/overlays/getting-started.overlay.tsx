@@ -90,7 +90,7 @@ function GettingStarted(props: OverlayProps) {
     ),
   )
 
-  // A first start opens it in every window; closed in one, it has been seen in all.
+  // Closed in one window during the first run, it has been seen in all.
   const first = isFirstStart(readOnboardingFlags())
   makeEventListener(window, "storage", () => {
     if (first && !isFirstStart(readOnboardingFlags())) props.close()
