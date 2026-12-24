@@ -66,6 +66,9 @@ const BOARD = [
 // Not in this release: never listed, whatever registers it.
 const LEFT_OUT = "panels.open.simulator"
 
+// Commands of today's Home and old layout: the saved list keeps them, and nothing registers them in this shell.
+const gone = (id: string) => id === "home.sessions.search.focus" || /^project\.\d+$/.test(id)
+
 const NAMES = new Map<string, VxsKey>(BOARD.flatMap((group) => group.rows.map((row) => [row[0], name(row[1])])))
 
 function ShortcutsPage() {
@@ -153,7 +156,7 @@ function ShortcutsPage() {
     const map = usedFor(
       command,
       settings,
-      [...ids].filter((id) => !id.startsWith("suggested.") && !frame.has(id)),
+      [...ids].filter((id) => !id.startsWith("suggested.") && !frame.has(id) && !gone(id)),
       title,
     )
     for (const [combo, id] of claimed()) {
@@ -191,6 +194,9 @@ function ShortcutsPage() {
       [...found].filter(
         ([id]) =>
           id !== LEFT_OUT &&
+          !gone(id) &&
+          // Back and Forward have one row each: that of the command of today they stand in for.
+          !found.has(commands.get(id)?.replaces ?? "") &&
           (NAMES.has(id) || !known.get(id) || !!keybindOf(id) || settings.keybinds.get(id) !== undefined),
       ),
     )

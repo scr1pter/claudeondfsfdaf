@@ -5,6 +5,8 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
+import { nothingRunning } from "@/components/settings-v2/subagent-switches"
+import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
@@ -39,6 +41,7 @@ import {
   type SiteAccess,
 } from "./browser-model"
 import { LocalServers } from "./browser-servers"
+import { useStopWorkQuestion } from "./stop-work"
 
 function BrowserPage() {
   const ctx = useFrameContext()
@@ -54,6 +57,22 @@ function BrowserPage() {
       </Suspense>
     </SettingsPage>
   )
+}
+
+/** Saving reloads the engine, which stops what is running, so ask first as the Agents and Playbooks pages do. */
+function useAskedSave() {
+  const language = useLanguage()
+  const work = useRunningWork()
+  const question = useStopWorkQuestion()
+  return {
+    confirm: (title: string, apply: () => void) => {
+      void work.currentWork().then((current) => {
+        if (nothingRunning(current)) return apply()
+        question.ask({ title, work: current, confirm: language.t("vxs.settings.playbooks.confirm"), onConfirm: apply })
+      })
+    },
+    dialog: question.dialog,
+  }
 }
 
 function Access() {
@@ -72,19 +91,24 @@ function Access() {
   const on = () => browserOn(rules())
   const list = () => sites(rules())
 
+  const asked = useAskedSave()
   const save = (permission: Record<string, unknown>, done: string) =>
-    void serverSync()
-      .updateConfig({
-        permission: permission as NonNullable<ReturnType<typeof serverSync>["data"]["config"]["permission"]>,
-      })
-      .then(() => showVxsToast({ title: done, variant: "pill", duration: 2400 }))
-      .catch((error: unknown) =>
-        showVxsToast({
-          title: ctx.t("vxs.settings.browser.failed"),
-          description: formatServerError(error, language.t),
-          dismissLabel: language.t("common.dismiss"),
-        }),
-      )
+    asked.confirm(
+      ctx.t("vxs.settings.browser.access"),
+      () =>
+        void serverSync()
+          .updateConfig({
+            permission: permission as NonNullable<ReturnType<typeof serverSync>["data"]["config"]["permission"]>,
+          })
+          .then(() => showVxsToast({ title: done, variant: "pill", duration: 2400 }))
+          .catch((error: unknown) =>
+            showVxsToast({
+              title: ctx.t("vxs.settings.browser.failed"),
+              description: formatServerError(error, language.t),
+              dismissLabel: language.t("common.dismiss"),
+            }),
+          ),
+    )
 
   const access = (site: Site, value: SiteAccess) =>
     save(sitePatch(rules(), site.key, value), ctx.t("vxs.settings.browser.saved"))
@@ -208,6 +232,7 @@ function Access() {
           </Show>
         </SettingsCard>
       </div>
+      {asked.dialog()}
     </SettingsSection>
   )
 }
@@ -334,6 +359,7 @@ function Checks() {
   const platform = usePlatform()
   const language = useLanguage()
   const serverSync = useServerSync()
+  const asked = useAskedSave()
   const config = () => serverSync().globalConfig()
   const on = () => !!config()?.experimental?.browser_check
   const usable = () => {
@@ -354,20 +380,25 @@ function Checks() {
               checked={on()}
               disabled={!usable()}
               onChange={(value) =>
-                void serverSync()
-                  .updateConfig({ experimental: { browser_check: value } })
-                  .then(() => announce(ctx.t("vxs.settings.browser.saved")))
-                  .catch((error: unknown) =>
-                    showVxsToast({
-                      title: ctx.t("vxs.settings.browser.failed"),
-                      description: formatServerError(error, language.t),
-                      dismissLabel: language.t("common.dismiss"),
-                    }),
-                  )
+                asked.confirm(
+                  ctx.t("vxs.settings.browser.checks"),
+                  () =>
+                    void serverSync()
+                      .updateConfig({ experimental: { browser_check: value } })
+                      .then(() => announce(ctx.t("vxs.settings.browser.saved")))
+                      .catch((error: unknown) =>
+                        showVxsToast({
+                          title: ctx.t("vxs.settings.browser.failed"),
+                          description: formatServerError(error, language.t),
+                          dismissLabel: language.t("common.dismiss"),
+                        }),
+                      ),
+                )
               }
             />
           )}
         </SettingsRow>
+        {asked.dialog()}
       </SettingsSection>
     </Show>
   )

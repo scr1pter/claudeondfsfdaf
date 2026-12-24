@@ -59,6 +59,8 @@ test("the new shell saves Home with no default key, so a freed Cmd+B cannot turn
 test("Back shows its key, and after a new one the old key is free", async ({ page }) => {
   await open(page)
   await expect(key(page, "common.goBack")).toHaveText("⌘[")
+  await expect(key(page, "vxs.history.back")).toHaveCount(0)
+  await expect(key(page, "vxs.history.forward")).toHaveCount(0)
   await record(page, "common.goBack", "Meta+Shift+U")
   await record(page, "settings.open", "Meta+[")
   await expect(key(page, "settings.open")).toHaveText("⌘[")
