@@ -17,6 +17,7 @@ import { useFrameContext } from "../frame/frame-context"
 import { AFTER_CLOSE, handFocus } from "../frame/hand-focus"
 import { PaneBadge, PaneGlyph, PanelsMenuContent, usePanelsMenu, useSidePanelState } from "../header/panels-button"
 import { changesReader } from "../panels/changes-reader"
+import { PartBoundary } from "../places/part-boundary"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import { LEGACY_PANEL_IDS, panelCommand, panelKeyCommand, type PanelDefinition } from "../registry/panels"
@@ -384,7 +385,9 @@ export function SignaturePanelBody(props: { active: string; session: () => Sessi
     <Show when={panels.forTab(props.active)} keyed>
       {(panel) => (
         <div role="tabpanel" aria-label={ctx.t(panel.label)} data-vxs-part="panel-body" data-pane={panel.id}>
-          {panel.render(ctx)}
+          <PartBoundary kind="pane" name={props.session()?.id}>
+            {panel.render(ctx)}
+          </PartBoundary>
         </div>
       )}
     </Show>

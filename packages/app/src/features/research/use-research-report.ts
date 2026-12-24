@@ -41,23 +41,23 @@ export function useResearchReport(props: ToolProps) {
   )
   const data = () => detail.latest?.data
   const guest = () => ownerOnly(detail.latest?.response?.status)
-  const act = async (run: () => Promise<unknown>, done: string) => {
+  const act = async <T>(run: () => Promise<T>, done: string | ((result: T) => string)) => {
     if (busy()) return
     setBusy(true)
     const ok = await run().then(
-      () => true,
+      (result) => ({ title: typeof done === "string" ? done : done(result) }),
       (error: unknown) => {
         showToast({
           title: "That did not work",
           description: error instanceof Error ? error.message : String(error),
           variant: "error",
         })
-        return false
+        return undefined
       },
     )
     setBusy(false)
     if (!ok) return
-    showToast({ title: done })
+    showToast(ok)
     setVersion((value) => value + 1)
   }
 
@@ -83,15 +83,29 @@ export function useResearchReport(props: ToolProps) {
   const save = () => {
     const run = data()?.run
     if (!run) return
-    const path = reportPath(run.question, run.created_at)
     // Another repository can be opened before the export answers.
     const from = sdk()
-    void act(async () => {
-      const result = await from.client.memory.research.export({ runID: run.id, format: "markdown" })
-      const body: unknown = result.data
-      const content = typeof body === "string" ? body : JSON.stringify(body, null, 2)
-      await from.client.file.write({ directory: from.directory, path, content })
-    }, `Saved to ${path}`)
+    const wanted = reportPath(run.question, run.created_at)
+    // The same question on the same day has the same name, and the person can have edited what was saved: a file that
+    // holds something else is left alone. One that is not there reads as empty.
+    const free = async (content: string, turn = 1): Promise<string> => {
+      const path = turn === 1 ? wanted : wanted.replace(/\.md$/, `-${turn}.md`)
+      const there = (await from.client.file.read({ directory: from.directory, path })).data
+      if (there?.type === "text" && (!there.content || there.content === content)) return path
+      if (turn === 50) throw new Error("There are too many reports with this name in .vector/research.")
+      return free(content, turn + 1)
+    }
+    void act(
+      async () => {
+        const result = await from.client.memory.research.export({ runID: run.id, format: "markdown" })
+        const body: unknown = result.data
+        const content = typeof body === "string" ? body : JSON.stringify(body, null, 2)
+        const path = await free(content)
+        await from.client.file.write({ directory: from.directory, path, content })
+        return `Saved to ${path}`
+      },
+      (path) => path,
+    )
   }
 
   const keepFormat = () =>

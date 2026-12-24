@@ -317,7 +317,10 @@ test("flag on: folds stay open while the agent makes many edits of its own", asy
   // The chat's edits are parsed into the same small store, which drops the open file's diff.
   const kept = await page.evaluate(
     async ({ module, file }) => {
-      const store = (await import(module)) as typeof import("@vectordevai/session-ui/session-diff")
+      // The test build hands it out (e2e/vite.config.ts).
+      const built = (globalThis as unknown as { __sessionDiff?: typeof import("@vectordevai/session-ui/session-diff") })
+        .__sessionDiff
+      const store = built ?? ((await import(module)) as typeof import("@vectordevai/session-ui/session-diff"))
       const parse = (name: string) =>
         store.resolveFileDiff({ file: name, patch: `--- a/${name}\n+++ b/${name}\n@@ -0,0 +1 @@\n+Note\n` })
       const first = parse(file)

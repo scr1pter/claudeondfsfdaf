@@ -522,7 +522,7 @@ for (const engine of ELSEWHERE)
       await type(page, way.text)
       if (way.row) await expect(page.locator(way.row)).toContainText(engine.sentence)
       await page.keyboard.press("Enter")
-      await expect(page.locator('[data-component="toast-v2"]')).toContainText(engine.sentence)
+      await expect(page.locator('[data-vxs="toast"]')).toContainText(engine.sentence)
       await page.waitForTimeout(500)
       await expect(page.getByRole("dialog")).toHaveCount(0)
       await expect(editor(page)).toContainText(way.words.trim())
@@ -566,7 +566,7 @@ test("⌘K says what stops Hands, and adds no pill", async ({ page }) => {
       "Let Vector use your computer",
     )
     await page.keyboard.press("Enter")
-    await expect(page.locator('[data-component="toast-v2"]')).toContainText(sentence)
+    await expect(page.locator('[data-vxs="toast"]')).toContainText(sentence)
     await expect(pill(page)).toHaveCount(0)
     await expect(page.getByRole("dialog")).toHaveCount(0)
   }
@@ -584,7 +584,7 @@ test("a guest is told at @Hands too that only the owner can let Vector use the c
   const sentence = "Only the owner of this computer can let Vector use it."
   await expect(page.locator('[data-computer-row="feature"]')).toContainText(sentence)
   await page.keyboard.press("Enter")
-  await expect(page.locator('[data-component="toast-v2"]')).toContainText(sentence)
+  await expect(page.locator('[data-vxs="toast"]')).toContainText(sentence)
   await expect(pill(page)).toHaveCount(0)
 })
 
@@ -1110,7 +1110,7 @@ test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a fre
   await expect(terminal).toHaveText(before)
   expect(await saved("terminal.toggle")).toBeUndefined()
 
-  await settings.getByRole("button", { name: "Close settings", exact: true }).click()
+  await settings.getByRole("button", { name: "Back to Vector", exact: true }).click()
   await expect(settings).toHaveCount(0)
   await expect(page).toHaveURL(session)
   await expect(sidebar).toBeVisible()
