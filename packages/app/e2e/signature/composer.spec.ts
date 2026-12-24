@@ -789,6 +789,34 @@ test("flag on: a click on a file in the text puts the letters typed next beside 
   await expect(chip).toHaveText(file)
 })
 
+test("flag on: a text pasted while the last one is being remembered keeps its own offer", async ({ page }) => {
+  await open(page)
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/memory\/documents\/text/, async (route) => {
+    await gate.promise
+    return route.fulfill({ json: { id: "doc_1" }, headers: { "access-control-allow-origin": "*" } })
+  })
+  const editor = page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')
+  const paste = (name: string) =>
+    editor.evaluate((element, name) => {
+      const data = new DataTransfer()
+      const line = "Every release is checked by two people before it goes out to the customers."
+      data.setData("text/plain", [`# ${name}`, ...Array.from({ length: 60 }, () => line)].join("\n"))
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+    }, name)
+  await editor.click()
+  await paste("Release checklist")
+  const offer = page.locator('[data-vxs-composer="box"] [data-slot="document"]')
+  await expect(offer).toContainText("Release checklist")
+  await offer.locator('[data-action="prompt-remember-paste"]').click()
+  await expect(offer.locator('[data-action="prompt-remember-paste"]')).toBeDisabled()
+  await paste("Support rota")
+  await expect(offer).toContainText("Support rota")
+  gate.resolve()
+  await expect(page.getByText('Vector is reading "Release checklist" as a private document.')).toBeVisible()
+  await expect(offer).toContainText("Support rota")
+})
+
 test("flag on: after Stop the dictation pill says that it is transcribing, and stands still", async ({ page }) => {
   await open(page)
   // The desktop's own recorder with a silent microphone. Its question about the speech model is never answered.

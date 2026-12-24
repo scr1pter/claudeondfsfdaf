@@ -2165,7 +2165,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const result = await sdk()
       .client.memory.documents.text({ name: current.name, text: current.text, ...(sessionID ? { sessionID } : {}) })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    setPasted(undefined)
+    // A newer paste has an offer of its own by now.
+    setPasted((now) => (now?.busy ? undefined : now))
     if (result.data) {
       showToast({ title: pasteKept(current.name) })
       return
