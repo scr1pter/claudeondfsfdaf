@@ -63,6 +63,9 @@ beforeAll(async () => {
       return frame
     },
   }))
+  // Today's dialog: the Signature shell has its own, with its own tests.
+  const flag = await import("@/signature/flag")
+  mock.module("@/signature/flag", () => ({ ...flag, useSignature: () => () => false }))
   mock.module("@/features/local/off-in-local", () => ({ OffInLocal: () => null }))
   Share = (await import("./dialog-share-session")).DialogShareSession
 })

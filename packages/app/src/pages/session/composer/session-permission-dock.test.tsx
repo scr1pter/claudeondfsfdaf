@@ -55,10 +55,15 @@ beforeAll(async () => {
       build.onLoad({ filter: /session-permission-dock\.css$/ }, () => ({ contents: "", loader: "js" }))
     },
   })
-  mock.module("@solidjs/router", () => ({ useParams: () => ({ id: "session" }) }))
+  const router = await import("@solidjs/router")
+  mock.module("@solidjs/router", () => ({ ...router, useParams: () => ({ id: "session" }) }))
   mock.module("@/context/sdk", () => ({ useSDK: () => () => contexts.sdk }))
   mock.module("@/context/sync", () => ({ useSync: () => () => contexts.sync }))
-  mock.module("@/context/server-sync", () => ({ useServerSync: () => () => contexts.server }))
+  mock.module("@/context/server-sync", () => ({
+    useServerSync: () => () => contexts.server,
+    // Named by a module the dock brings in; nothing here calls it.
+    createServerSyncContext: () => contexts.server,
+  }))
   mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
   mock.module("@/utils/toast", () => ({ showToast: () => undefined }))
   Dock = (await import("./session-permission-dock")).SessionPermissionDock
