@@ -288,6 +288,7 @@ function reload(input: {
   store: ReturnType<typeof directoryState>
   queryClient: QueryClient
   providers?: () => boolean
+  session?: ReturnType<typeof createServerSession>
 }) {
   const translated: string[] = []
   void bootstrapDirectory({
@@ -312,6 +313,7 @@ function reload(input: {
     },
     queryClient: input.queryClient,
     providers: input.providers,
+    session: input.session,
   })
   return translated
 }
@@ -451,6 +453,74 @@ describe("bootstrapDirectory reloads", () => {
     expect(queryClient.getQueryData(options.queryKey)?.map((agent) => agent.name)).toEqual(["build"])
     expect(translated).not.toContain("toast.project.reloadFailed.title")
     unsubscribe()
+  })
+})
+
+describe.each(["permission", "question"] as const)("the open %s requests of a directory", (kind) => {
+  const info = (id: string) =>
+    ({
+      id,
+      slug: id,
+      projectID: "project",
+      directory: "/project",
+      title: id,
+      version: "1",
+      time: { created: 1, updated: 1 },
+    }) as Session
+  const request = (id: string, sessionID: string) => ({
+    id,
+    sessionID,
+    questions: [],
+    permission: "bash",
+    patterns: [],
+  })
+  const load = (get: () => Promise<unknown>) => {
+    const listed = Promise.withResolvers<{ data: ReturnType<typeof request>[] }>()
+    const asked = Promise.withResolvers<void>()
+    const sdk = {
+      ...heldClient().sdk,
+      session: { status: async () => ({ data: {} }), get },
+      [kind]: {
+        list: () => {
+          asked.resolve()
+          return listed.promise
+        },
+      },
+    } as unknown as VectorClient
+    const session = createServerSession(sdk)
+    const start = () => {
+      reload({ sdk, store: directoryState(), queryClient: new QueryClient(), session })
+      return asked.promise
+    }
+    const open = (id: string) => session.data[kind][id]?.map((item) => item.id)
+    return { session, listed, start, open }
+  }
+
+  test("keep what an event said while the list was on its way", async () => {
+    const { session, listed, start, open } = load(() => Promise.reject(new Error("not asked for")))
+    ;["ses_open", "ses_other", "ses_gap"].forEach((id) => session.remember(info(id)))
+    const event = (name: string, properties: object) => session.apply({ type: `${kind}.${name}`, properties })
+    event("asked", request("req_2", "ses_other"))
+    event("asked", request("req_3", "ses_gap"))
+    await start()
+    event("asked", request("req_4", "ses_open"))
+    event("replied", { sessionID: "ses_other", requestID: "req_2" })
+    listed.resolve({ data: [request("req_1", "ses_open"), request("req_2", "ses_other")] })
+    await until(() => open("ses_open")?.includes("req_1") === true)
+    expect(open("ses_open")).toEqual(["req_1", "req_4"])
+    expect(open("ses_other")).toEqual([])
+    // Answered while the stream was down: no event says so, only the list.
+    expect(open("ses_gap")).toEqual([])
+  })
+
+  test("show before the conversations they belong to are read", async () => {
+    const { session, listed, start, open } = load(() => new Promise(() => {}))
+    session.remember(info("ses_open"))
+    await start()
+    listed.resolve({ data: [request("req_1", "ses_unread"), request("req_2", "ses_open")] })
+    await until(() => !!open("ses_open"))
+    expect(open("ses_open")).toEqual(["req_2"])
+    expect(open("ses_unread")).toEqual(["req_1"])
   })
 })
 

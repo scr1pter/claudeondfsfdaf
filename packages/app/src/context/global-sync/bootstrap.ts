@@ -175,6 +175,16 @@ function groupBySession<T extends { id: string; sessionID: string }>(input: T[])
   }, {})
 }
 
+/** The open requests of a conversation as listed, but as they are now where an event `heard` meanwhile spoke of one. */
+function openRequests<T extends { id: string }>(listed: T[], current: T[] = [], heard?: ReadonlySet<string>) {
+  return reconcile(
+    [...listed.filter((item) => !heard?.has(item.id)), ...current.filter((item) => heard?.has(item.id))].sort((a, b) =>
+      cmp(a.id, b.id),
+    ),
+    { key: "id" },
+  )
+}
+
 function projectID(directory: string, projects: Project[]) {
   return projects.find((project) => project.worktree === directory || project.sandboxes?.includes(directory))?.id
 }
@@ -303,6 +313,7 @@ export async function bootstrapDirectory(input: {
   const rev = (providerRev.get(revKey) ?? 0) + 1
   providerRev.set(revKey, rev)
   ;(async () => {
+    const heard = input.session?.hear()
     const slow = [
       () => Promise.resolve(input.loadSessions(input.directory)),
       // A fetch, not ensureQueryData: a re-bootstrap follows an engine
@@ -379,25 +390,23 @@ export async function bootstrapDirectory(input: {
             const warm = input.session
               ? Promise.all(ids.map((sessionID) => input.session!.resolve(sessionID))).then(() => undefined)
               : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
-            return warm.then(() =>
-              batch(() => {
-                const current = input.session?.data.permission ?? input.store.permission
-                for (const sessionID of Object.keys(current)) {
-                  if (grouped[sessionID]) continue
-                  if (input.session?.get(sessionID)?.directory !== input.directory) continue
-                  if (input.session) input.session.set("permission", sessionID, [])
-                  if (!input.session) input.setStore("permission", sessionID, [])
-                }
-                for (const [sessionID, permissions] of Object.entries(grouped)) {
-                  const value = reconcile(
-                    permissions.filter((p) => !!p?.id).sort((a, b) => cmp(a.id, b.id)),
-                    { key: "id" },
-                  )
-                  if (input.session) input.session.set("permission", sessionID, value)
-                  if (!input.session) input.setStore("permission", sessionID, value)
-                }
-              }),
-            )
+            // Before the sessions are read: a stalled read must not hide what waits for an answer.
+            batch(() => {
+              const current = input.session?.data.permission ?? input.store.permission
+              for (const sessionID of Object.keys(current)) {
+                if (grouped[sessionID]) continue
+                if (input.session?.get(sessionID)?.directory !== input.directory) continue
+                const value = openRequests([], current[sessionID], heard?.ids)
+                if (input.session) input.session.set("permission", sessionID, value)
+                if (!input.session) input.setStore("permission", sessionID, value)
+              }
+              for (const [sessionID, permissions] of Object.entries(grouped)) {
+                const value = openRequests(permissions, current[sessionID], heard?.ids)
+                if (input.session) input.session.set("permission", sessionID, value)
+                if (!input.session) input.setStore("permission", sessionID, value)
+              }
+            })
+            return warm
           }),
         ),
       () =>
@@ -408,25 +417,23 @@ export async function bootstrapDirectory(input: {
             const warm = input.session
               ? Promise.all(ids.map((sessionID) => input.session!.resolve(sessionID))).then(() => undefined)
               : warmSessions({ ids, store: input.store, setStore: input.setStore, sdk: input.sdk })
-            return warm.then(() =>
-              batch(() => {
-                const current = input.session?.data.question ?? input.store.question
-                for (const sessionID of Object.keys(current)) {
-                  if (grouped[sessionID]) continue
-                  if (input.session?.get(sessionID)?.directory !== input.directory) continue
-                  if (input.session) input.session.set("question", sessionID, [])
-                  if (!input.session) input.setStore("question", sessionID, [])
-                }
-                for (const [sessionID, questions] of Object.entries(grouped)) {
-                  const value = reconcile(
-                    questions.filter((q) => !!q?.id).sort((a, b) => cmp(a.id, b.id)),
-                    { key: "id" },
-                  )
-                  if (input.session) input.session.set("question", sessionID, value)
-                  if (!input.session) input.setStore("question", sessionID, value)
-                }
-              }),
-            )
+            // Before the sessions are read: a stalled read must not hide what waits for an answer.
+            batch(() => {
+              const current = input.session?.data.question ?? input.store.question
+              for (const sessionID of Object.keys(current)) {
+                if (grouped[sessionID]) continue
+                if (input.session?.get(sessionID)?.directory !== input.directory) continue
+                const value = openRequests([], current[sessionID], heard?.ids)
+                if (input.session) input.session.set("question", sessionID, value)
+                if (!input.session) input.setStore("question", sessionID, value)
+              }
+              for (const [sessionID, questions] of Object.entries(grouped)) {
+                const value = openRequests(questions, current[sessionID], heard?.ids)
+                if (input.session) input.session.set("question", sessionID, value)
+                if (!input.session) input.setStore("question", sessionID, value)
+              }
+            })
+            return warm
           }),
         ),
       () => Promise.resolve(input.loadSessions(input.directory)),
@@ -448,6 +455,7 @@ export async function bootstrapDirectory(input: {
 
     await waitForPaint()
     const rejected = errors(await runAll(slow))
+    heard?.stop()
     // fetchLatest follows a fetch a newer one superseded, so a cancellation that still arrives here came from something
     // that cancelled the query on purpose. That is no failure to show, but what it cancelled never loaded, so the
     // directory stays partial (below) and its next reload loads it again.
