@@ -1861,3 +1861,73 @@ test("the row says that Vector works, waits or stands still", async ({ page }) =
   await expect(last).toContainText("Paused · you have control")
   await expect(rows(page).first()).toContainText("5 steps")
 })
+
+test("a picture of an older turn opens its call in the chat", async ({ page }) => {
+  const setup = scenario({ browser: "idle" })
+  const list = setup.mock.pageMessages
+  const later = {
+    info: {
+      id: "msg_4000_user",
+      sessionID: setup.sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: "build",
+      model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    },
+    parts: [
+      {
+        id: "prt_z",
+        sessionID: setup.sessionID,
+        messageID: "msg_4000_user",
+        type: "text",
+        text: "Thanks, that is all.",
+      },
+    ],
+  }
+  await installScenario(
+    page,
+    {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        pageMessages: (id, limit, before) => {
+          const found = list(id, limit, before)
+          return id === setup.sessionID ? { ...found, items: [...found.items, later] } : found
+        },
+      },
+    },
+    test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+  )
+  await seedSignature(page, { on: true, storage: { ...setup.storage } })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await rows(page)
+    .first()
+    .getByRole("button", { name: /^Step 2: / })
+    .click()
+  await expect(page.getByAltText("The page after this step")).toHaveCount(1)
+  await expect(page.getByRole("dialog", { name: "Screenshots" })).toHaveCount(0)
+})
+
+test("a picture in the chat card opens in the window the card floats in", async ({ page, context }) => {
+  await open(page, { browser: "idle", chatCard: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  const card = await context.newPage()
+  await card.addInitScript(() => {
+    Object.assign(window, { __vectorE2E: { computer: {}, surface: "chat" } })
+    new MutationObserver(() => {
+      if (document.documentElement) document.documentElement.dataset.vxsSurface = "chat"
+    }).observe(document, { childList: true })
+  })
+  const setup = scenario({ browser: "idle", chatCard: true })
+  await card.setViewportSize({ width: 380, height: 540 })
+  await installScenario(card, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(card, { on: true, storage: { ...setup.storage } })
+  await card.goto(setup.paths.session)
+  await card.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await rows(card)
+    .last()
+    .getByRole("button", { name: /^Step 2: / })
+    .click()
+  await expect(page.getByRole("dialog", { name: "Screenshots" })).toContainText("Step 7 of 7")
+})
