@@ -35,7 +35,7 @@ import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/sessio
 import { Identifier } from "@/utils/id"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
-import { stopSignal } from "@/utils/stop-signal"
+import { onStop, stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import {
   adopt,
@@ -152,6 +152,13 @@ export function createFollowupDrain(input: {
   let releaseDrain: (() => void) | undefined
 
   const update = store.update.bind(store, server)
+
+  // Stop, an undo and a Discard hold the queue until the person resumes it, wherever they are pressed: what waited in it
+  // is given up, and must not go by itself a moment later.
+  const unlisten = onStop(
+    (session) =>
+      void update(session, (current) => pause(current, "aborted", env.now()) ?? KEEP).catch(() => undefined),
+  )
 
   const exclusive = async <T,>(session: string, run: () => Promise<T>): Promise<T | undefined> => {
     if (!input.locks) return run()
@@ -282,6 +289,7 @@ export function createFollowupDrain(input: {
     },
     dispose() {
       disposed = true
+      unlisten()
       releaseDrain?.()
       releaseDrain = undefined
       if (holding) {

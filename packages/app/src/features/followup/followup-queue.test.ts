@@ -554,6 +554,46 @@ describe("follow-up drainer", () => {
       expect(fake.prompts).toHaveLength(1)
     })
 
+  test("a stop pressed outside the message box holds the queue, and nothing of it goes by itself after", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const mode = Promise.withResolvers<void>()
+    const reached = Promise.withResolvers<void>()
+    const run = { working: true }
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({
+        // The run in progress is the one the stop ends.
+        gate: () => ({
+          busy: run.working,
+          blocked: false,
+          child: false,
+          lastRun: { id: "msg_run", ended: run.working ? "ok" : "aborted" },
+        }),
+        send: async (entry, id, stop) => {
+          reached.resolve()
+          await mode.promise
+          return fake.sendQueued(entry, id, ServerScope.local, stop)
+        },
+      }),
+    })
+    await add(store, queue.queuedItem(draft("first"), "item_1"))
+    await add(store, queue.queuedItem(draft("second"), "item_2"))
+    const sending = drain.send(SESSION, "item_1")
+    await reached.promise
+    stopWaits(SESSION)
+    run.working = false
+    mode.resolve()
+    expect(await sending).toBe(false)
+    expect(await drain.attempt(SESSION)).toBe("held")
+    expect(fake.prompts).toEqual([])
+    const left = await store.read(SERVER, SESSION)
+    expect(left?.paused?.reason).toBe("aborted")
+    expect(left?.items.map((item) => item.id)).toEqual(["item_1", "item_2"])
+    drain.dispose()
+  })
+
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })
     const fake = engine()
