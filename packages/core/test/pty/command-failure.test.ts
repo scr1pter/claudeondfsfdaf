@@ -443,6 +443,39 @@ describe("the output of a failed command", () => {
     )
   })
 
+  test("keeps a checksum with its kind, an id in a path and code that asks for a secret, and masks a secret beside them", () => {
+    const hex = "0123456789abcdef".repeat(4)
+    const integrity = "sha512-6dyWvY2v7v4KqgWvWc1w1ZpYkY9m2w5w8q3fJ0GqCw0q3m1Z5b2o8uV2lT8c4p7o9sX1nRkqPzQeYtJhGfDsAA=="
+    const id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+    const kept = [
+      `manifest for app@sha256:${hex} not found`,
+      `npm error integrity ${integrity}`,
+      `GET /api/users/${id} 500 in 12ms`,
+      "const password = await prompt('Password')",
+      "const token = getToken()",
+    ]
+    expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+    expect(command("TOKEN=$(cat token) deploy", "", true)).toBe("TOKEN=$(cat token) deploy")
+    expect(output(`app@sha256:${hex} TOKEN=Zq81Hunter9`).output).toBe(`app@sha256:${hex} TOKEN=[redacted]`)
+    expect(output(`GET /api/users/${id}?token=Zq81Hunter9`).output).toBe(`GET /api/users/${id}?token=[redacted]`)
+    const given = [
+      `the value ${hex}`,
+      `API_KEY=sha256:${hex}`,
+      `API_KEY=${id}`,
+      `Authorization: Bearer ${id}`,
+      `the id ${id}`,
+      `POST https://example.com/webhooks/${id}`,
+      `sha512-${integrity.slice(20, 60)}`,
+      "const password = await prompt('Password', 'swordfish')",
+      "const token = getToken('swordfish')",
+      "TOKEN=$(echo swordfish) deploy",
+      "password: swordfish(a)",
+    ]
+    const shown = [hex, id, integrity.slice(20, 60), "swordfish"]
+    expect(given.filter((text) => shown.some((value) => output(text).output.includes(value)))).toEqual([])
+    expect(output(`GET /hooks/${id} 500`, { HOOK_SECRET: id }).output).toBe("GET /hooks/[redacted] 500")
+  })
+
   test("masks the headers curl -v prints", () => {
     const printed = output(
       [

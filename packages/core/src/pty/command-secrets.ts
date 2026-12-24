@@ -12,30 +12,67 @@ export type Env = Record<string, string | undefined>
 
 /** `typed` marks a command as a person wrote it: a shell's quotes hold over lines, and programs get secrets by place. */
 export function mask(text: string, env: Env, typed = false) {
-  const lines = keys(text.replace(SHAPES, REDACTED)).replace(typed ? TYPED_LINES : PRINTED_LINES, (line) =>
-    named(placed(line, typed)),
+  const aside = asideOf(env)
+  const lines = keys(text.replace(PRIVATE_USE, "").replace(SHAPES, REDACTED)).replace(
+    typed ? TYPED_LINES : PRINTED_LINES,
+    (line) => named(placed(line, typed), aside.put),
   )
+  const read = blocks(lines).replace(HARMLESS, aside.put)
   const mixed = short(env)
-    .reduce(
-      (out, value) => out.replaceAll(value, REDACTED),
-      BrainScan.named(blocks(lines), known(env), { code: true }).text,
-    )
+    .reduce((out, value) => out.replaceAll(value, REDACTED), BrainScan.named(read, known(env), { code: true }).text)
     .replace(RANDOM, (run) => (random(run) ? REDACTED : run))
     .replace(ALONE, (line, run: string) => (mixes(run) && random(run) ? line.replace(run, REDACTED) : line))
     .replace(CARD, (run) => (card(run) ? REDACTED : run))
-  return (
+  return aside.back(
     BrainScan.secrets(mixed, {}, { code: true })
       // Of a path, only the parts that are as long: the rest is where to look.
       .flatMap((item) => item.value.split("/"))
       .filter((value) => value.length >= 32)
       .toSorted((a, b) => b.length - a.length)
-      .reduce((out, value) => out.replaceAll(value, REDACTED), mixed)
+      .reduce((out, value) => out.replaceAll(value, REDACTED), mixed),
   )
 }
 
-// A call, whose arguments may be the secret.
+/** A folder's path, which has long names of its own: only what its name or a token's shape gives away is hidden. */
+export function folder(path: string, env: Env) {
+  return BrainScan.named(named(path), known(env), { code: true }).text
+}
+
+// ---- What is no secret by its form
+
+// A checksum with its kind before it and as long as its kind is, and an id in a path. They are looked at after the names
+// ("API_KEY=<id>"), and only what is no secret of the environment is left.
+const HARMLESS =
+  /\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])/gi
+
+// Characters no text means anything by, which stand for what is put aside while the rest is read.
+const PRIVATE_USE = /[\ue000-\uf8ff]/g
+function asideOf(env: Env) {
+  const kept: string[] = []
+  const secrets = Object.entries(env).flatMap(([name, value]) => (value && smells(name) ? [value] : []))
+  return {
+    put: (text: string) =>
+      kept.length < 6_000 && !secrets.some((value) => text.includes(value) || value.includes(text))
+        ? String.fromCharCode(0xe000 + kept.push(text) - 1)
+        : text,
+    back: (text: string) => text.replace(PRIVATE_USE, (char) => kept[char.charCodeAt(0) - 0xe000]),
+  }
+}
+
+// Code that asks for a secret: a constant or a variable that is given a call with no number in it and no text but the
+// word a person is asked with. The same for a shell's `$(…)`, unless it prints what it is given.
 const CALL = /(?:(?:await|new)[ \t]+)?[A-Za-z_$]+(?:\??\.[A-Za-z_$]+)*(?=\()/y
+const DECLARED = /\b(?:const|let|var)[ \t]+$/
 const SUBSTITUTION = /\$(?=\()/y
+const asks = (call: string) =>
+  !/\d|\b(?:echo|printf)\b|<<</.test(call) &&
+  Array.from(call.matchAll(/(["'`])(.*?)\1/g)).every((item) =>
+    /^(?:(?:enter|the|your|new|old|current|repeat)\s+)*(?:pass(?:word|phrase|code)|token|secret|(?:api|access)[ _-]?key)\W*$/i.test(
+      item[2],
+    ),
+  ) &&
+  (call.match(/["'`]/g)?.length ?? 0) % 2 === 0
+
 // The lines of a command go on inside a quote, those of an output after a backslash alone.
 const TYPED_LINES = /(?:[^\n"'\\]+|\\[\s\S]|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^']*'|["'\\])+/g
 const PRINTED_LINES = /(?:[^\n\\]+|\\\n|\\)+/g
@@ -122,7 +159,7 @@ const TO_QUOTE = /[^"'\n]+/y
 const PHRASE = /[^\n,;}"']+/y
 const TO_END = /\S[^\n]*/y
 
-function named(line: string) {
+function named(line: string, aside = (text: string) => text) {
   const out: string[] = []
   const at = { copied: 0 }
   NAMED.lastIndex = 0
@@ -160,7 +197,13 @@ function named(line: string) {
     const callee = read(CALL) ?? read(SUBSTITUTION)
     if (callee) {
       const call = callee + line.slice(from + callee.length, from + callee.length + nesting(line, from + callee.length))
-      hide(from, call.length)
+      const code = callee === "$" || DECLARED.test(line.slice(Math.max(0, match.index - 8), match.index))
+      if (!code || !asks(call)) {
+        hide(from, call.length)
+        continue
+      }
+      out.push(line.slice(at.copied, match.index), aside(match[0] + call))
+      at.copied = NAMED.lastIndex = from + call.length
       continue
     }
     // A list or an object under such a name is hidden whole.
