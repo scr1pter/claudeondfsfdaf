@@ -15,8 +15,10 @@ export function shareEnds(input: {
   /** What a message that holds only files is called. */
   attachment: string
 }) {
+  // An answer goes with the message it answers, also in an old session where its id is out of order.
   const kept = (input.data.message[input.sessionID] ?? []).filter(
-    (message) => !input.undone || message.id < input.undone,
+    (message) =>
+      !input.undone || (message.id < input.undone && (message.role === "user" || message.parentID < input.undone)),
   )
   const parts = (id: string) => input.data.part[id] ?? []
   const line = (text: string) => text.replace(/\n/g, " ").slice(0, 200)

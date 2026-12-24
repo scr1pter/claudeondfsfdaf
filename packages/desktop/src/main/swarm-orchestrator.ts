@@ -17,9 +17,11 @@ import {
   mergeParallelWorkspaceSelection,
   parallelWorkspaceRuns,
   refreshParallelWorkspace,
+  requireUnsettled,
   rollBackUnfinishedMerge,
   runParallelWorkspace,
   stopParallelWorkspace,
+  type ExpectedMerge,
   type ParallelWorkspaceEngine,
   type ParallelWorkspaceRecord,
 } from "./parallel-workspaces"
@@ -523,11 +525,15 @@ async function requireShownAggregate(run: SwarmRunRecord, workspaceId: string) {
   throw new Error("The combined work changed since you looked at it. Look at the changes again, then try again.")
 }
 
-export async function mergeSwarmRun(id: string, force = false) {
+// `expected.branch` is the branch the review named before the person agreed.
+export async function mergeSwarmRun(id: string, force = false, expected?: Pick<ExpectedMerge, "branch">) {
   const run = getSwarmRun(id)
   if (!run?.coordinatorWorkspaceId) throw new Error("This swarm has no aggregate workspace to merge.")
   await requireShownAggregate(run, run.coordinatorWorkspaceId)
-  const merged = await mergeParallelWorkspace(run.coordinatorWorkspaceId, force, undefined, { diff: run.diff })
+  const merged = await mergeParallelWorkspace(run.coordinatorWorkspaceId, force, undefined, {
+    branch: expected?.branch,
+    diff: run.diff,
+  })
   if (merged.status !== "merged") {
     return updateRun(id, (current) => ({
       ...current,
@@ -543,16 +549,23 @@ export async function mergeSwarmRun(id: string, force = false) {
     currentStep: "Swarm changes merged into main",
     error: undefined,
     completedAt: now(),
-    summary: `Merged the swarm's ${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? "" : "s"} into the repository.`,
+    // Names what was left behind too: nothing else shows this workspace.
+    summary: merged.finalSummary,
     logs: [...current.logs, `${now()}  Aggregate diff merged into the repository.`].slice(-240),
   }))
 }
 
-export async function mergeSwarmRunSelection(id: string, selection: UnifiedDiffSelection, force = false) {
+export async function mergeSwarmRunSelection(
+  id: string,
+  selection: UnifiedDiffSelection,
+  force = false,
+  expected?: Pick<ExpectedMerge, "branch">,
+) {
   const run = getSwarmRun(id)
   if (!run?.coordinatorWorkspaceId) throw new Error("This swarm has no aggregate workspace to merge.")
   await requireShownAggregate(run, run.coordinatorWorkspaceId)
   const merged = await mergeParallelWorkspaceSelection(run.coordinatorWorkspaceId, selection, force, {
+    branch: expected?.branch,
     diff: run.diff,
   })
   const refreshed = merged.mergeState === "none" ? await refreshParallelWorkspace(merged.id) : merged
@@ -565,6 +578,7 @@ export async function mergeSwarmRunSelection(id: string, selection: UnifiedDiffS
         ? "All approved changes merged"
         : "Approved changes merged; review remains",
     completedAt: refreshed.status === "merged" ? now() : current.completedAt,
+    summary: refreshed.status === "merged" ? refreshed.finalSummary : current.summary,
     changedFiles: refreshed.changedFiles,
     diff: refreshed.diff,
     riskLevel: refreshed.riskLevel,
@@ -578,7 +592,9 @@ export async function mergeSwarmRunSelection(id: string, selection: UnifiedDiffS
 
 export function discardSwarmRun(id: string) {
   return inTurn(id, async () => {
-    if (!getSwarmRun(id)) throw new Error("Swarm run was not found.")
+    const found = getSwarmRun(id)
+    if (!found) throw new Error("Swarm run was not found.")
+    if (found.coordinatorWorkspaceId) requireUnsettled(found.coordinatorWorkspaceId)
     const stopping = stoppingRuns.get(id)
     if (stopping && !(await waitForCleanup(stopping)))
       throw new Error("The stopped swarm is still cleaning up. Wait for its workspaces to settle before discarding.")

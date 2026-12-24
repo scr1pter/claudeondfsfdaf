@@ -1,4 +1,5 @@
 import type { Config, PermissionActionConfig } from "@vectordevai/sdk/v2/client"
+import { STRAY_COMMA, strayComma } from "./spend-limits-model"
 
 /*
  * Settings → Agents → Workflows (5.I.4, G.9): whether the agent may run declarative workflows, whether a plan within
@@ -135,6 +136,7 @@ export function parseCeiling(
   input: string,
 ): { ok: true; value: number | undefined } | { ok: false; message: string } {
   const field = CEILING_FIELDS.find((item) => item.key === key)!
+  if (strayComma(input)) return { ok: false, message: `${field.label}: ${STRAY_COMMA}` }
   const trimmed = key === "usd" ? input.replace(/[$,\s]/g, "") : input.replace(/[,\s]/g, "")
   if (!trimmed) return { ok: true, value: undefined }
   const value = Number(trimmed)
@@ -184,7 +186,8 @@ export function workflowCeilingsPatch(
       continue
     }
     if (saved[field.key] === undefined) continue
-    const fallback = ceilingDefault(field.key, { ...saved, ...typed })
+    // Only what is typed: a blank number of agents goes back to its default in this same save.
+    const fallback = ceilingDefault(field.key, typed)
     if (fallback === undefined)
       return {
         ok: false,

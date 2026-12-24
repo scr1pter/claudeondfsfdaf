@@ -6,7 +6,16 @@ import {
   type SpendLimitsApi,
   type SpendPolicy,
 } from "@/features/economics/spend-limits-api"
-import { columnWarnAt, parseUsd, parseWarnAt, withLimit, withWarnAt, type LimitKey } from "./spend-limits-model"
+import {
+  STRAY_COMMA,
+  strayComma,
+  columnWarnAt,
+  parseUsd,
+  parseWarnAt,
+  withLimit,
+  withWarnAt,
+  type LimitKey,
+} from "./spend-limits-model"
 
 export const SPEND_COLUMNS: readonly { key: keyof SpendPolicy; title: string }[] = [
   { key: "interactive", title: "While you watch" },
@@ -37,10 +46,14 @@ export function useSpendLimits(
     change: (set: SpendLimitSet) => SpendLimitSet | undefined,
   ) => {
     setProblem(undefined)
+    // From what the ledger holds now, not what this window read: another window may have saved in between.
+    const write = async () => {
+      const now = await api.limits()
+      const next = change(now[column] ?? {})
+      return next ? api.setLimits({ [column]: next }) : now
+    }
     const run = async () => {
-      const next = change(policy()?.[column] ?? {})
-      if (!next) return true
-      const saved = await api.setLimits({ [column]: next }).catch((cause: unknown) => {
+      const saved = await write().catch((cause: unknown) => {
         setProblem({
           column,
           field,
@@ -50,6 +63,8 @@ export function useSpendLimits(
       })
       if (!saved) return false
       mutate(saved)
+      // Stored on the caps now, where another window may change it.
+      if (Object.keys(saved[column]).length > 0) setPending((current) => ({ ...current, [column]: undefined }))
       clearSpendPolicyCache()
       void refetchSummary()
       return true
@@ -58,7 +73,7 @@ export function useSpendLimits(
     return queue.last
   }
   const refused = (column: keyof SpendPolicy, field: SpendField, text: string) => {
-    const reason = options.refuse?.(field, text)
+    const reason = options.refuse?.(field, text) ?? (field !== "warnAt" && strayComma(text) ? STRAY_COMMA : undefined)
     if (reason) setProblem({ column, field, text: reason })
     return !!reason
   }

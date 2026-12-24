@@ -353,6 +353,47 @@ describe("forked sessions", () => {
       yield* session.remove(info.id)
     }),
   )
+
+  it.instance("a question the engine asked again names the copy of the one it repeats", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const info = yield* session.create({ title: "fork replay" })
+      const ask = Effect.fnUntraced(function* (metadata?: Record<string, unknown>) {
+        const message = yield* session.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          sessionID: info.id,
+          agent: "build",
+          model: { providerID: ProviderV2.ID.make("lmstudio"), modelID: ModelV2.ID.make("test") },
+          time: { created: Date.now() },
+        })
+        yield* session.updatePart({
+          id: PartID.ascending(),
+          messageID: message.id,
+          sessionID: info.id,
+          type: "text",
+          text: "Long question",
+          metadata,
+        })
+        return message.id
+      })
+      const first = yield* ask()
+      yield* ask({ kept: true, [MessageV2.REPLAY]: first })
+      yield* ask({ [MessageV2.REPLAY]: "msg_gone" })
+
+      const fork = yield* session.fork({ sessionID: info.id })
+
+      const copy = yield* session.messages({ sessionID: fork.id })
+      expect(copy[0]!.info.id).not.toBe(first)
+      expect(copy.map((message) => message.parts.map((part) => part.type === "text" && part.metadata))).toEqual([
+        [undefined],
+        [{ kept: true, [MessageV2.REPLAY]: copy[0]!.info.id }],
+        [{ [MessageV2.REPLAY]: "msg_gone" }],
+      ])
+      yield* session.remove(fork.id)
+      yield* session.remove(info.id)
+    }),
+  )
 })
 
 describe("forked Codium sessions", () => {

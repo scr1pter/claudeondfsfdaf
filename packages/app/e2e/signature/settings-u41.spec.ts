@@ -153,6 +153,20 @@ test("notification switches and quiet hours write today's settings", async ({ pa
   await open(page, { page: "notify" })
   await toggle(page, "Sound effects").press(" ")
   await expect.poll(async () => (await stored(page)).notifications?.soundEffects).toBe(false)
+  // Neither end offers the other's time, which would be no range and turned quiet hours off.
+  const times = page.getByRole("menuitemradio")
+  await content(page).getByRole("button", { name: /^From/ }).click()
+  await expect(times).toHaveCount(47)
+  await expect(times.filter({ hasText: /^7:00\sAM$/ })).toHaveCount(0)
+  await times.filter({ hasText: /^11:00\sPM$/ }).click()
+  await content(page)
+    .getByRole("button", { name: /^Until/ })
+    .click()
+  await expect(times.filter({ hasText: /^11:00\sPM$/ })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect
+    .poll(async () => (await stored(page)).notifications?.quietHours)
+    .toEqual({ start: "23:00", end: "07:00" })
   await toggle(page, "Quiet hours").press(" ")
   await expect.poll(async () => (await stored(page)).notifications?.quietHours).toBeNull()
   await expect(content(page).getByRole("button", { name: /From/ })).toHaveCount(0)
@@ -265,12 +279,12 @@ test("flag off: today's Shortcuts page still records, refuses keys in use, and a
   await expect.poll(async () => (await stored(page)).keybinds?.["settings.open"]).toBe("ctrl+shift+y")
 
   // The same key for another command is a clash with the one just saved.
-  await row("sidebar.toggle").click()
+  await row("terminal.toggle").click()
   await page.keyboard.press("Control+Shift+Y")
   await expect(page.getByText("⌃⇧Y is already assigned to Open settings.")).toBeVisible()
-  await expect(row("sidebar.toggle")).toHaveText("Press keys")
-  await row("sidebar.toggle").click()
-  expect((await stored(page)).keybinds?.["sidebar.toggle"]).toBeUndefined()
+  await expect(row("terminal.toggle")).toHaveText("Press keys")
+  await row("terminal.toggle").click()
+  expect((await stored(page)).keybinds?.["terminal.toggle"]).toBeUndefined()
 
   await dialog.getByRole("button", { name: "Back", exact: true }).click()
   await expect(dialog).toHaveCount(0)

@@ -3,6 +3,7 @@
 // the panel sends, when it hides the view, and what it shows. No real site is opened.
 // Run: bunx playwright test e2e/signature/browser.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
   REDIRECTS,
@@ -1471,3 +1472,134 @@ for (const kind of ["chat", "browser", undefined] as const)
     await expect(page.locator('[data-vxs-part="hidden-chrome"]')).toHaveCount(kind ? 0 : 1)
     await expect(page.locator("[data-vxs-session-tabs]")).toHaveCount(kind ? 0 : 1)
   })
+
+// ---- Audit 8: pages other panes ask for, and what is not this computer's (239 to 242) ----
+
+/** Open on an artifact, "Open in browser" on a source, and Show: another pane asks for a page of this session. */
+const askPage = (page: Page, url: string) =>
+  page.evaluate((url) => window.dispatchEvent(new CustomEvent("vector:open-browser-preview", { detail: { url } })), url)
+
+test("a page another pane asks for does not replace the one Vector is working on", async ({ page }) => {
+  const { posts } = await withLink(page, { browser: "driving" })
+  await askPage(page, LINK)
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: LINK, allowExternal: true }])
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  expect(posts(/\/abort$/)).toHaveLength(1)
+  expect(await sent(page, "openUrl")).toEqual([])
+})
+
+test("a page another pane asks for opens from that pane, beside the pages that were open", async ({ page }) => {
+  await withLink(page, { browser: "idle", pane: "Context" })
+  await askPage(page, LINK)
+  await expect(browser(page).getByRole("tab", { name: /docs.example.test/ })).toHaveAttribute("aria-selected", "true")
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toBeVisible()
+  expect(await sent(page, "openUrl")).toEqual([])
+})
+
+for (const answers of [true, false])
+  test(`a page another pane asks for ${answers ? "goes to the browser's own window" : "opens in the default browser when that window does not take it"}`, async ({
+    page,
+  }) => {
+    await withLink(page, { browser: "idle" })
+    const asked = await toOwnWindow(page, answers)
+    await askPage(page, LINK)
+    await expect.poll(async () => (await asked()).length, { timeout: 3_000 }).toBeGreaterThan(0)
+    await page.waitForTimeout(4_500)
+    expect(await elsewhere(page)).toEqual(answers ? [] : [LINK])
+    expect(await sent(page, "openTab")).toEqual([])
+  })
+
+test("a screenshot goes to the session it was taken in, also when another is open by then", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: { command: string }): Promise<object> } }).api
+    const run = api.runBrowserAgent
+    api.runBrowserAgent = async (input) => {
+      if (input.command !== "takeScreenshot") return run(input)
+      const report = run(input)
+      await new Promise<void>((resolve) => Object.assign(window, { __shoot: resolve }))
+      return report
+    }
+  })
+  const shot = page.getByRole("button", { name: /vector-browser\.png/ })
+  await browser(page).getByRole("button", { name: "More", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Add a screenshot to the chat" }).click()
+  await page.waitForFunction(() => "__shoot" in window)
+  const from = page.url()
+  // Another session of the same repository, so the page stays and only the session in it changes.
+  await page.evaluate(
+    (href) => {
+      const link = document.createElement("a")
+      link.href = href
+      document.body.append(link)
+      link.click()
+      link.remove()
+    },
+    new URL(from).pathname.replace(/[^/]+$/, "ses_site_0"),
+  )
+  await expect.poll(() => page.url()).not.toBe(from)
+  await expect(page.locator('[data-component="prompt-input"]').first()).toBeVisible()
+  await page.evaluate(() => (window as unknown as { __shoot(): void }).__shoot())
+  await page.waitForTimeout(500)
+  await expect(shot).toHaveCount(0)
+  await page.goBack()
+  await expect(shot.first()).toBeVisible()
+})
+
+/** The session on a computer that is not this one; `probes` are the pages of this one that were tried. */
+async function onStudio(page: Page) {
+  const setup = scenario({ browser: "empty" })
+  const studio = "https://studio.test:4096"
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"] ?? "{}") as object
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: true,
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:server": JSON.stringify({ ...saved, list: [studio] }),
+      // Settings are those of the selected server.
+      "vector.settings.dat:defaultServerUrl": studio,
+    },
+  })
+  const probes: string[] = []
+  page.on("request", (request) => {
+    if (/^http:\/\/localhost:(?!3220|4096)/.test(request.url())) probes.push(request.url())
+  })
+  await page.goto(`/server/${base64Encode(studio)}/session/${setup.sessionID}`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  return probes
+}
+
+test("a session on another computer starts its dev server there, and offers no page of this one", async ({ page }) => {
+  const probes = await onStudio(page)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  const card = browser(page).locator('[data-slot="card"]')
+  await expect(card).toContainText("vector-web")
+  await expect(browser(page)).toContainText("on studio.test")
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(card.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  await page.waitForTimeout(3_000)
+  await expect(page.getByRole("button", { name: /^Open vector-web/ })).toHaveCount(0)
+  expect(await sent(page, "openUrl")).toEqual([])
+  expect(probes).toEqual([])
+  // It runs until its terminal is gone there, which nothing here is told of.
+  await expect(card.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  await page.route(/\/pty\/pty_site(?:\?|$)/, (route) =>
+    route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" }),
+  )
+  await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+})
+
+test("Settings says where a dev server on another computer is, not that it runs here", async ({ page }) => {
+  const probes = await onStudio(page)
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Browser", { exact: true }).click({ timeout: 8_000 })
+  const servers = settings.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("vector-web")
+  await expect(servers).toContainText("On studio.test:4096")
+  await page.waitForTimeout(2_500)
+  expect(probes).toEqual([])
+})

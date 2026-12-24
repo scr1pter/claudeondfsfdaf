@@ -69,7 +69,7 @@ import { LaunchYield, yieldLaunchScreen } from "@/features/launch/launch-yield"
 import { EngineStoppedGate } from "@/components/engine-stopped"
 import { createComputerMotionMirror } from "@/features/computer/motion-mirror"
 import { openComputerInputCheck, openComputerShortcut } from "@/features/computer/open-setup"
-import { listenForSetup } from "@/features/computer/setup-requests"
+import { listenForSetup, setupListener } from "@/features/computer/setup-requests"
 import { useCheckServerHealth } from "./utils/server-health"
 import { afterFirstRun } from "./utils/desktop-local"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
@@ -660,8 +660,8 @@ function ComputerMotionMirror() {
 // Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
 const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
 function ComputerSetupRequests() {
-  const computer = usePlatform().computer
-  if (!computer?.supported) return null
+  const computer = setupListener(usePlatform())
+  if (!computer) return null
   const dialog = useDialog()
   const language = useLanguage()
   const openShortcut = () => openComputerShortcut(dialog)

@@ -860,7 +860,8 @@ test("status: the tabs take the arrow keys, and the switches do what they say", 
   await popover.getByRole("tab", { name: "Servers" }).click()
   await popover.getByRole("button", { name: "Manage servers" }).click()
   await expect(popover).toHaveCount(0)
-  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/settings\/servers$/)
+  await expect(page.getByRole("heading", { level: 1, name: "Servers", exact: true })).toBeVisible()
 })
 
 test("status: the chip says when the server does not answer, and when it does again", async ({ page }) => {
