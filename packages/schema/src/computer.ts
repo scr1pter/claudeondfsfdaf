@@ -109,7 +109,8 @@ const QUOTES = /[“”„‟ʺ˝ˮ˶״″‶❝❞〃〝〞〟＂]|[‘’‛ʹ
 
 /**
  * A label or a name that another program chose, as it stands in one of Vector's own sentences: in quotes it cannot
- * close, and cut to `LIMITS.labelChars`, so it never reads as Vector's words. Undefined when nothing of it can be seen.
+ * close, and cut to `LIMITS.labelChars` with "…" at the end, so it never reads as Vector's words. Undefined when
+ * nothing of it can be seen.
  */
 export function quoted(text: string | undefined) {
   const label = text
@@ -119,11 +120,15 @@ export function quoted(text: string | undefined) {
     .replace(/\s+/g, " ")
     // A mark with no letter before it would be drawn over Vector's own quotation mark.
     .replace(/^[ \p{M}]+/u, "")
-    // Cut by UTF-16 units, as the schema bounds labels, without leaving half of a surrogate pair.
-    .slice(0, LIMITS.labelChars)
+    .trimEnd()
+  if (!label) return
+  if (label.length <= LIMITS.labelChars) return `“${label}”`
+  // Cut by UTF-16 units, as the schema bounds labels, without leaving half of a surrogate pair.
+  const start = label
+    .slice(0, LIMITS.labelChars - 1)
     .replace(/[\ud800-\udbff]$/, "")
     .trimEnd()
-  return label ? `“${label}”` : undefined
+  return `“${start}…”`
 }
 
 /** Bounded text with no control or bidi characters; what a person reads. */

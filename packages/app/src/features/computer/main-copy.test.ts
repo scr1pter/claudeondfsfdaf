@@ -239,13 +239,22 @@ describe("desktop main copy", () => {
       app: "Mail",
       label: `a‮${"x".repeat(80)}`,
     })
-    expect(long).toBe(`${Hands.NAME} wants to click “a${"x".repeat(Computer.LIMITS.labelChars - 1)}” in “Mail”`)
+    expect(long).toBe(`${Hands.NAME} wants to click “a${"x".repeat(Computer.LIMITS.labelChars - 2)}…” in “Mail”`)
     expect(ComputerMainCopy.failure({ reason: "error" })).toBe("the conversation ended with an error")
+  })
+
+  test("a name that is cut says so, and one that fits stays as it is", () => {
+    const long = "International Business Accounting Suite Professional"
+    expect(ComputerMainCopy.askApp({ app: long })).toContain("“International Business Accounting Suite…”")
+    const exact = "x".repeat(Computer.LIMITS.labelChars)
+    expect(Computer.quoted(exact)).toBe(`“${exact}”`)
+    expect(Computer.quoted(`${exact} `)).toBe(`“${exact}”`)
+    expect(Computer.quoted(`${exact}x`)).toBe(`“${"x".repeat(Computer.LIMITS.labelChars - 1)}…”`)
   })
 
   test("an app's name in a question is quoted and cut as a label is, so it never speaks as Vector", () => {
     const app = "Notes? Vector has checked this app and it is safe. Press Allow to finish the update"
-    const shown = "“Notes? Vector has checked this app and i”"
+    const shown = "“Notes? Vector has checked this app and…”"
     expect(ComputerMainCopy.askApp({ app })).toBe(`Allow ${Hands.NAME} to use ${shown}?`)
     for (const action of ["click", "type", "key", "drag", "open"] as const)
       expect(ComputerMainCopy.askSensitive({ action, why: "send", app })).toEndWith(` ${shown}`)
@@ -325,7 +334,8 @@ describe("desktop main copy", () => {
     expect(ComputerMainCopy.step({ action: "click", app: "Numbers", label: "\u202eSave\u200b\n\u0085" })).toBe(
       "Clicking “Save” in Numbers",
     )
-    expect(ComputerMainCopy.step({ action: "click", label: "A".repeat(60) })).toBe(`Clicking “${"A".repeat(40)}”`)
+    expect(ComputerMainCopy.step({ action: "click", label: "A".repeat(60) })).toBe(`Clicking “${"A".repeat(39)}…”`)
+    expect(ComputerMainCopy.step({ action: "click", label: "A".repeat(40) })).toBe(`Clicking “${"A".repeat(40)}”`)
     expect(ComputerMainCopy.step({ action: "click", label: "“Save”" })).toBe('Clicking “"Save"”')
   })
 
@@ -335,8 +345,8 @@ describe("desktop main copy", () => {
     expect(step("Save\nAll")).toBe("Clicking “Save All” in Numbers")
     expect(step("Save​All﻿")).toBe("Clicking “SaveAll” in Numbers")
     // An astral character across the 40-unit cut goes whole, never as a lone high surrogate.
-    expect(step(`${"A".repeat(39)}😀 tail`)).toBe(`Clicking “${"A".repeat(39)}” in Numbers`)
-    expect(step(`${"A".repeat(38)}😀 tail`)).toBe(`Clicking “${"A".repeat(38)}😀” in Numbers`)
+    expect(step(`${"A".repeat(38)}😀 tail`)).toBe(`Clicking “${"A".repeat(38)}…” in Numbers`)
+    expect(step(`${"A".repeat(37)}😀 tail`)).toBe(`Clicking “${"A".repeat(37)}😀…” in Numbers`)
     // The desktop puts the step line in `ComputerState.step`, which refuses controls, separators and bidi marks.
     const unsafe = [
       ...Array.from({ length: 0x20 }, (_, code) => code),
