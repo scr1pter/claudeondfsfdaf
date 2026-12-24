@@ -57,9 +57,9 @@ import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
-import { useProviders } from "@/hooks/use-providers"
+import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
-import { useModels } from "@/context/models"
+import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { DialogSelectMcp } from "@/components/dialog-select-mcp"
 import { DialogSelectPlugins } from "@/components/dialog-select-plugins"
@@ -842,11 +842,19 @@ export default function NewLayout(props: ParentProps) {
         }),
     ]
   }
+  // What the launcher starts works on this computer, so it takes the models connected there, whichever server is
+  // open. Today's app takes the open server's.
+  const launchProviders = createMemo(() =>
+    signature() && agentEngine().key !== server.key
+      ? connectedProviders(agentEngine().sync.data.provider)
+      : byokProviders.connected(),
+  )
+  const launchModels = createMemo(() => listedModels(launchProviders()))
   const parallelModelState: ModelSelectorModelState = {
-    list: byokModels.list,
+    list: launchModels,
     visible: byokModels.visible,
     current: () =>
-      byokModels.list().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
+      launchModels().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
     set: (key) => {
       if (!key) return
       setParallelProvider(key.providerID)
@@ -902,8 +910,8 @@ export default function NewLayout(props: ParentProps) {
     },
     live: () => launchLiveModels(),
   })
-  const parallelModelOptions = createMemo(() =>
-    byokProviders.connected().flatMap((provider) =>
+  const modelOptions = (providers: ReturnType<typeof connectedProviders>) =>
+    providers.flatMap((provider) =>
       Object.values(provider.models).map((model) => ({
         providerID: provider.id,
         providerName: provider.name || provider.id,
@@ -916,8 +924,8 @@ export default function NewLayout(props: ParentProps) {
           auto: ModelPlanStatus.isAuto(model),
         },
       })),
-    ),
-  )
+    )
+  const parallelModelOptions = createMemo(() => modelOptions(launchProviders()))
   createEffect(() => {
     const options = parallelModelOptions()
     if (options.length === 0) return
@@ -4209,13 +4217,12 @@ export default function NewLayout(props: ParentProps) {
       const model = byokProviders.connected().find((item) => item.id === key.providerID)?.models[key.modelID]
       return !!model && !!hostedServer(byokProviders.hosted(), key) && lacksSize(model)
     }
+    const options = modelOptions(byokProviders.connected())
     // The model a new session takes: the last one used that is still connected.
     const recent = byokModels.recent
       .list()
-      .find((item) =>
-        parallelModelOptions().some((o) => o.providerID === item.providerID && o.modelID === item.modelID),
-      )
-    return modelReady(recent, parallelModelOptions(), unsized)
+      .find((item) => options.some((o) => o.providerID === item.providerID && o.modelID === item.modelID))
+    return modelReady(recent, options, unsized)
   }
   const onboardingProviderVerified = () => Boolean(onboardingFlags().providerVerified)
   const onboardingProviderDone = () => onboardingProviderVerified() || onboardingProviderConnected()
@@ -5279,6 +5286,7 @@ export default function NewLayout(props: ParentProps) {
       branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
     },
     launcher: {
+      server: () => agentEngine().connection,
       mode: {
         get: parallelLaunchMode,
         set: (value) => {

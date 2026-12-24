@@ -90,6 +90,8 @@ export type RunActions = {
 
 /** The agent launcher's form. `error` and `busy` are the workspaces' own. */
 export type LauncherForm = {
+  /** Where its agents and runs work, and whose models they take: this computer, whichever server is open. */
+  server: Accessor<ServerConnection.Any | undefined>
   /** One agent, or a coordinated run. */
   mode: Field<"agent" | "swarm">
   name: Field<string>
@@ -278,6 +280,7 @@ const empty: ShellBridge = {
     discard: idle,
   },
   launcher: {
+    server: () => undefined,
     mode: field<"agent" | "swarm">("agent"),
     name: field(""),
     prompt: field(""),
