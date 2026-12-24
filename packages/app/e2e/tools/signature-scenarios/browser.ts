@@ -404,6 +404,7 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
     if (!now.attached || !tab) return
     const event = {
       contextId: seed.context,
+      tabId: tab.id,
       url: tab.url,
       title: tab.title,
       canGoBack: seed.back,
@@ -450,11 +451,13 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
       now.active = `tab_${now.next++}`
       now.tabs = [{ id: now.active, url: "", title: "" }]
     }
-    if (input.command === "openUrl" && input.url && !refused)
+    if (input.command === "openUrl" && input.url && !refused && !input.url.endsWith("/hangs"))
       now.tabs = now.tabs.map((tab) => (tab.id === now.active ? { ...tab, url: input.url!, title: "" } : tab))
     if (input.command === "openTab" && input.url && !refused) {
       now.active = `tab_${now.next++}`
-      now.tabs = [...now.tabs, { id: now.active, url: redirects ? seed.landed : input.url, title: "" }]
+      // A site that does not answer yet: its tab is in front, with no address.
+      const url = input.url.endsWith("/hangs") ? "" : redirects ? seed.landed : input.url
+      now.tabs = [...now.tabs, { id: now.active, url, title: "" }]
     }
     if (input.command === "switchTab" && input.tabId) now.active = input.tabId
     if (input.command === "setShared")
@@ -582,6 +585,11 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
       logs: seed.logs,
       /** Vector's own command: it reaches the desktop without going through the panel. */
       agent: act,
+      /** What the desktop says of the browser, with a tab count of the test's own. */
+      activity: (tabs: number) =>
+        activityListeners.forEach((listener) =>
+          listener({ contextId: seed.context, url: front()?.url ?? "", title: "", tabs, busy: true, shown: true, closed: false }),
+        ),
       view: () => {
         const rect = view().getBoundingClientRect()
         return { shown: view().style.display !== "none", x: rect.x, y: rect.y, width: rect.width, height: rect.height }
@@ -595,6 +603,7 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
         sent.push(input)
         const ok = act(input)
         const tab = front()
+        if (input.url?.endsWith("/hangs")) return new Promise(() => {})
         return {
           ok,
           finalUrl: tab?.url ?? "",
