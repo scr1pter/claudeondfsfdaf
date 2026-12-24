@@ -180,7 +180,7 @@ html[data-shell="signature"] .vxs-server-dialog :is(input, [data-component="vxs-
   opacity: 0.5;
 }
 
-html[data-shell="signature"] .vxs-server-dialog input:focus {
+html[data-shell="signature"] .vxs-server-dialog input:focus:not([aria-invalid="true"]) {
   border-color: rgba(182, 159, 247, 0.45);
 }
 

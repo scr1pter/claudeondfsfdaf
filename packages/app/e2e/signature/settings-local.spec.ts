@@ -130,12 +130,12 @@ test("what is wrong with a server is text on the page: listed, found and in the 
 
 test("no server is asked while Vector Local is off, until its button is pressed", async ({ page }) => {
   const asked = await open(page, { off: true })
-  await expect(root(page).getByText("Not asked yet")).toHaveCount(2)
+  await expect(root(page).getByText("Not checked yet")).toHaveCount(2)
   await expect(root(page).getByText("Reachable")).toHaveCount(0)
   expect(asked("probe")).toEqual([])
   await button(page, "Check gpu-box").click()
   await expect(row(page, GPU)).toContainText("3 models · Reachable")
-  await expect(row(page, MAC)).toContainText("Not asked yet")
+  await expect(row(page, MAC)).toContainText("Not checked yet")
   expect(asked("probe")).toEqual([{ url: GPU }])
 })
 
@@ -378,7 +378,9 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   await expect(setup.getByRole("cell", { name: "coder-large" })).toBeVisible()
   expect(asked("servers").map((body) => body.url)).toEqual(["http://gpu-box:8000/v1", "http://localhost:8080/v1"])
   await next.click()
-  await expect(setup.getByRole("button", { name: /^Main agent coder-large/ })).toBeVisible()
+  // The roles that are set already stay chosen, not the largest model the setup picks the first time.
+  await expect(setup.getByRole("button", { name: /^Main agent coder-medium/ })).toBeVisible()
+  await expect(setup.getByRole("button", { name: /^Vectorscope Same as/ })).toBeVisible()
   await next.click()
   expect(asked("check")).toHaveLength(0)
   await setup.getByRole("button", { name: "Check models" }).click()
@@ -386,7 +388,7 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   await next.click()
   await setup.getByRole("radio", { name: /^None/ }).check({ force: true })
   await next.click()
-  await expect(setup.getByText("coder-large on gpu-box")).toBeVisible()
+  await expect(setup.getByText("coder-medium on gpu-box")).toBeVisible()
   await expect(setup.getByText("gpu-box, This computer")).toBeVisible()
   expect(asked("local")).toHaveLength(0)
   expect(asked("config")).toHaveLength(0)
@@ -394,7 +396,7 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   await expect(setup).toHaveCount(0)
   await expect(root(page).getByRole("switch", { name: "Vector Local" })).toBeChecked()
   expect(asked("local")).toEqual([{ enabled: true, web: "none", by: "app" }])
-  expect(asked("config")[0]).toMatchObject({ model: "gpu-box/coder-large" })
+  expect(asked("config")[0]).toMatchObject({ model: "gpu-box/coder-medium" })
 })
 
 test("the setup finished without turning it on saves the roles alone", async ({ page }) => {

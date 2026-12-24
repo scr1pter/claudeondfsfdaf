@@ -166,10 +166,10 @@ test.describe("Environment & servers", () => {
     await expect(root(page).getByText("No results found")).toBeVisible()
   })
 
-  test("one server needs no search", async ({ page }) => {
+  test("one server keeps the search, as on the board", async ({ page }) => {
     await open(page, { servers: "single" })
     await expect(root(page).getByRole("listitem")).toHaveCount(1)
-    await expect(root(page).getByLabel("Search servers")).toHaveCount(0)
+    await expect(root(page).getByLabel("Search servers")).toBeVisible()
   })
 
   test("the default server is set, taken away and kept", async ({ page }) => {

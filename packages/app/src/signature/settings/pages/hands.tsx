@@ -523,7 +523,10 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                               kind="secondary"
                               size={24}
                               disabled={page.busy() || page.locked("blocked") || !lists().search}
-                              onClick={() => page.setStore("blocking", true)}
+                              onClick={() => {
+                                page.setStore("blocking", true)
+                                page.search("", true)
+                              }}
                             >
                               {t("computer.action.blockApp")}
                             </VxsButton>
@@ -543,7 +546,7 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                           spellcheck={false}
                           value={store.query}
                           ref={(element: HTMLInputElement) => queueMicrotask(() => element.focus())}
-                          onInput={(event) => page.search(event.currentTarget.value)}
+                          onInput={(event) => page.search(event.currentTarget.value, true)}
                         />
                         <VxsButton kind="ghost" onClick={page.closeSearch}>
                           {t("computer.action.cancel")}

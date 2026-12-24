@@ -150,7 +150,12 @@ test("built-in blocks are fixed, defaults can be allowed, and an app is blocked 
   await button(page, "Block an app…").click()
   const search = root(page).getByRole("searchbox", { name: "Search apps" })
   await expect(search).toBeFocused()
+  // Apps are listed before anything is typed; the ones that are blocked already are not.
+  await expect(button(page, "Block Music")).toBeVisible()
+  await expect(button(page, "Block Mail")).toBeVisible()
+  await expect(button(page, "Block Messages")).toHaveCount(0)
   await search.fill("mu")
+  await expect(button(page, "Block Mail")).toHaveCount(0)
   await button(page, "Block Music").click()
   await expect(search).toHaveCount(0)
   await expect

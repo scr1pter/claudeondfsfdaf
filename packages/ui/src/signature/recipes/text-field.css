@@ -49,6 +49,11 @@ html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="input
   opacity: 1;
 }
 
+/* The boards draw no cross of the browser's own in a search field. */
+html[data-shell="signature"] [data-component="vxs-text-field"] input::-webkit-search-cancel-button {
+  display: none;
+}
+
 html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="leading"] {
   display: grid;
   place-items: center;

@@ -156,19 +156,17 @@ export default function ServersPage() {
     >
       <div data-vxs-servers="" ref={root}>
         <div data-part="toolbar">
-          <Show when={list.showSearch()}>
-            <VxsTextField
-              type="search"
-              icon="search"
-              class="vxs-servers-search"
-              autocomplete="off"
-              spellcheck={false}
-              aria-label={language.t("vxs.settings.servers.search")}
-              placeholder={language.t("vxs.settings.servers.search")}
-              value={list.store.filter}
-              onInput={(event) => list.setStore("filter", event.currentTarget.value)}
-            />
-          </Show>
+          <VxsTextField
+            type="search"
+            icon="search"
+            class="vxs-servers-search"
+            autocomplete="off"
+            spellcheck={false}
+            aria-label={language.t("vxs.settings.servers.search")}
+            placeholder={language.t("vxs.settings.servers.search")}
+            value={list.store.filter}
+            onInput={(event) => list.setStore("filter", event.currentTarget.value)}
+          />
           <span data-part="space" />
           <Show when={platform.wslServers} fallback={<AddButton />}>
             <VxsMenu placement="bottom-end">
@@ -598,10 +596,11 @@ function ServerDialog(props: { server?: ServerConnection.Http; onClose: (saved?:
                     type="password"
                     autocomplete="new-password"
                     placeholder={
-                      controller.formSavedPassword() &&
-                      language.t(
-                        withheld() ? "vxs.settings.servers.password.again" : "vxs.settings.servers.password.saved",
-                      )
+                      controller.formSavedPassword()
+                        ? language.t(
+                            withheld() ? "vxs.settings.servers.password.again" : "vxs.settings.servers.password.saved",
+                          )
+                        : undefined
                     }
                     aria-describedby={withheld() ? `${id}-moved` : unread() ? `${id}-unread` : undefined}
                     aria-invalid={withheld() ? true : undefined}
