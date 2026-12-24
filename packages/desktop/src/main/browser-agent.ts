@@ -6,6 +6,7 @@ import {
   chooseOptions,
   clickElement,
   clickPoint,
+  drawn,
   fieldValue,
   focusField,
   focusedCredential,
@@ -50,6 +51,20 @@ import type {
 import { redactPageLog, redactPageText, redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
+import { ResearchDomain } from "@vectordevai/core/research/domain"
+import { setNativeView } from "./native-views"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
+import {
+  addIssue,
+  consoleIssue,
+  errorReport,
+  issueLog,
+  newDocument,
+  requestIssue,
+  tellIssues,
+  type IssueLog,
+} from "./preview-issues"
+import { startPicking, type Key, type PickSession } from "./preview-picker"
 
 type BrowserAgentLog = { level: string; message: string; location?: string }
 type BrowserAgentActionLog = { label: string; ok: boolean; error?: string; result?: unknown; at: string }
@@ -84,6 +99,26 @@ export type BrowserTab = {
   chooser: boolean
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
   private?: boolean
+  /** Vector itself loads the page again: it is about to, or it is loading. */
+  again?: "soon" | "now"
+  /** The origin of a page that is loaded again, by Vector or an agent allowed to, while it loads: it may stay there. */
+  own?: string
+  /**
+   * The user opened this page: the agent did not, nor did a page the agent opened. Never one of this computer's own,
+   * whose server the agent may have started or changed.
+   */
+  users?: boolean
+  /**
+   * The same of the page that loads, until it is there, as a click may also start one that never comes: "hand" when the
+   * user started it, "page" when their page did.
+   */
+  coming?: "hand" | "page"
+  /** The agent did something in this page, and the user nothing since. */
+  driven?: boolean
+  /** Whether the page is told it is shown and focused while no Preview shows it (ensureDrawn). */
+  emulated: boolean
+  /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
+  issues: IssueLog
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
   gestureAt?: number
   /** A command of Vector's asked for the page that is on its way here, and not there yet. */
@@ -114,7 +149,10 @@ export type BrowserContext = {
   device?: { zoom: number; radius: number }
   actionTimeline: BrowserAgentActionLog[]
   lastUsedAt: number
+  /** The sites the agent was allowed to open here. */
   allowedExternalOrigins: Set<string>
+  /** The sites the user opened here. Their own pages may go on to these; that says nothing for the agent. */
+  userOrigins: Set<string>
   blockedNavigationError?: string
   intent: NavigationIntent
   /** Ends the agent's command that runs here: it stops at its next step, and the user's own clicks count again. */
@@ -129,12 +167,20 @@ export type BrowserContext = {
   userTabs: number
   /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
   judged?: string
+  /** Each time approvals were taken back here, such as for sites whose sign-ins were imported: for which hosts. */
+  forgotten: ((host: string) => boolean)[]
+  /** The user is picking an element in the Preview (preview-picker.ts). */
+  picking?: PickSession
+  /** The keys that start picking, watched for while the page has the keyboard. */
+  pickKeys?: readonly PreviewReport.Keys[]
 }
 
 /** Whose command runs in a context, and the user's tab changes it has seen. */
 type Turn = {
   context: BrowserContext
   user: boolean
+  /** The panel does it by itself, so it is no click or key press of the user's. */
+  auto: boolean
   agent: boolean
   userTabs: number
   tab?: BrowserTab
@@ -149,7 +195,8 @@ type Turn = {
 // the user always watches the same live page the agent is acting on and can
 // take over with normal mouse/keyboard input at any time. A page no Preview
 // shows (Preview closed, or another of a context's tabs) waits in one hidden
-// park window at a real size, so it lays out, paints and can be captured.
+// park window at a real size, so it lays out as it would on screen; a command
+// that needs it drawn has the browser draw it there (ensureDrawn).
 let attaching: Promise<void> | undefined
 const contexts = new Map<string, BrowserContext>()
 const contextStorage = new AsyncLocalStorage<Turn>()
@@ -170,10 +217,10 @@ const logIdCount = { value: 0 }
 const consoleTexts = new WeakMap<BrowserAgentLog, { message: string; location?: string }>()
 const requestFacts = new WeakMap<
   BrowserAgentRequest,
-  { order: number; started: number; ended: number; bytes?: number; url: string; error?: string }
+  { order: number; started: number; ended: number; bytes?: number; page?: string; url: string; error?: string }
 >()
 // When each unfinished request started, by webRequest id. A tab's own list forgets the old page's at a navigation.
-const requestStarts = new Map<number, { order: number; started: number; private?: boolean }>()
+const requestStarts = new Map<number, { order: number; started: number; private?: boolean; page?: string }>()
 const requestCount = { value: 0 }
 
 const roundViews = new WeakMap<WebContentsView, number>()
@@ -231,6 +278,8 @@ const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", 
 const COVERS_PRIVATE = new Set(["openTab", "switchTab", "detach", "setVisible"])
 // The commands that press keys, for which the page takes the keyboard.
 const KEY_COMMANDS = new Set(["type", "typeRef", "press"])
+const HISTORY_REFUSED =
+  "That page is on a site that is not approved for this task. Open the address you need with open_url to ask the user."
 const TURN_OVER = "This command was ended before it was done, so Vector stopped where it was."
 // How long the last key or click of an ended command may take to reach the page, where it would pass for the user's.
 const KEY_SETTLE_MS = 100
@@ -238,6 +287,8 @@ const KEY_SETTLE_MS = 100
 const FOCUS_WAIT_MS = 1_000
 // Commands that start no browser for a context that has none.
 const PASSIVE_COMMANDS = new Set(["setShared", "setHeld", "detach", "setBounds", "closeBrowser", "setVisible", "listTabs"])
+// Commands that send the page real input, scroll it or take its picture, which work only on a page the browser draws.
+const DRAWN_COMMANDS = new Set(["click", "clickRef", "hover", "type", "typeRef", "press", "scroll", "takeScreenshot"])
 // Commands that open no page in a context with no tab: they find the tab they need, or open it themselves.
 const NO_PAGE_COMMANDS = new Set([...PASSIVE_COMMANDS, "openTab", "switchTab", "closeTab", "readLogs"])
 // Commands after which Vector waits for the page to settle (settled in the report), unless the caller says not to.
@@ -298,11 +349,13 @@ function getContext(id: string, create = true) {
     actionTimeline: [],
     lastUsedAt: Date.now(),
     allowedExternalOrigins: new Set(),
+    userOrigins: new Set(),
     intent: navigationIntent(),
     userTabs: 0,
     queue: Promise.resolve(),
     closing: new AbortController(),
     busy: 0,
+    forgotten: [],
   }
   contexts.set(id, context)
   watchIdle()
@@ -368,6 +421,7 @@ export function setWindowVisible(
     const tab = activeTab(context)
     if (context.hostWindow !== window || !tab || tab.window !== window || tab.view.webContents.isDestroyed()) continue
     if (!visible && tab.view.getVisible()) {
+      context.picking?.stop("user")
       context.refocus = tab.view.webContents.isFocused() ? tab.id : undefined
       tab.view.setVisible(false)
       context.covered = true
@@ -405,14 +459,21 @@ function hardenSession(partition: Electron.Session) {
   partition.webRequest.onSendHeaders((details) => {
     const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
     if (!tab) return
-    requestStarts.set(details.id, { order: ++requestCount.value, started: Date.now(), private: tab.private })
+    requestStarts.set(details.id, {
+      order: ++requestCount.value,
+      started: Date.now(),
+      private: tab.private,
+      page: requestPage(details, tab),
+    })
     const entry = {
       request: { method: details.method, url: redactPageText(details.url), type: details.resourceType, at: now() },
       started: Date.now(),
     }
     // A new page load ends what the page it leaves had on its way.
-    if (details.resourceType === "mainFrame") tab.inflight = new Map([[details.id, entry]])
-    else tab.inflight.set(details.id, entry)
+    if (details.resourceType === "mainFrame") {
+      tab.inflight = new Map([[details.id, entry]])
+      tab.issues.request = details.id
+    } else tab.inflight.set(details.id, entry)
   })
   partition.webRequest.onCompleted((details) =>
     finishRequest(details, { status: details.statusCode, bytes: declaredBytes(details.responseHeaders) }),
@@ -420,21 +481,55 @@ function hardenSession(partition: Electron.Session) {
   partition.webRequest.onErrorOccurred((details) => finishRequest(details, { error: details.error }))
 }
 
+// The origin of the page that asks: what a page sends as it closes can come after the next one is shown.
+function requestPage(
+  details: {
+    url: string
+    resourceType: string
+    referrer?: string
+    frame?: { isDestroyed(): boolean; top: { url: string } | null } | null
+  },
+  tab: BrowserTab,
+) {
+  if (details.resourceType === "mainFrame") return browserOrigin(details.url)
+  const page = details.frame && !details.frame.isDestroyed() ? details.frame.top?.url : undefined
+  return browserOrigin(page || details.referrer || tab.view.webContents.getURL())
+}
+
 // A request's end, in its tab's log. A failed answer is also a network error of the page, a script's fetch or XHR as
 // much as a document's; a frame's own failed load is did-fail-load's, and an aborted request is no failure.
 function finishRequest(
-  details: { id: number; url: string; method: string; webContentsId?: number; resourceType: string },
+  details: Parameters<typeof requestPage>[0] & {
+    id: number
+    url: string
+    method: string
+    webContentsId?: number
+    resourceType: string
+  },
   outcome: { status?: number; error?: string; bytes?: number },
 ) {
   const known = requestStarts.get(details.id)
   const start = known ?? { order: ++requestCount.value, started: Date.now() }
   requestStarts.delete(details.id)
-  const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
-  if (!tab) return
+  const found = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)
+  if (!found) return
+  const tab = found.tab
   const started = tab.inflight.get(details.id)
   tab.inflight.delete(details.id)
   // Sent while the page was private and answered after the user shared it again: still not for the agent.
   if (known?.private && !tab.private) return
+  const issue = noteIssue(
+    found.context,
+    tab,
+    // How it ended is in the outcome alone: Electron's details of an answered request have an error too, "net::OK".
+    requestIssue({
+      method: details.method,
+      url: details.url,
+      ...outcome,
+      ...(started ? { durationMs: Date.now() - started.started } : {}),
+    }),
+  )
+  if (issue && details.resourceType === "mainFrame") tab.issues.document = { request: details.id, issue }
   const request: BrowserAgentRequest = {
     ...(started?.request ?? {
       method: details.method,
@@ -446,8 +541,10 @@ function finishRequest(
     ...(outcome.error === undefined ? {} : { error: redactText(outcome.error) }),
     ...(started ? { durationMs: Date.now() - started.started } : {}),
   }
+  // One stopped before it was sent, such as by Vector Local, is known only here.
   requestFacts.set(request, {
     ...start,
+    page: known?.page ?? requestPage(details, tab),
     ended: Date.now(),
     bytes: outcome.bytes,
     url: redactPageLog(details.url),
@@ -629,9 +726,110 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context), crashe
   context.hostWindow.webContents.send("browser-agent-page-event", payload)
 }
 
+// Preview's own events (preview-report.ts), sent only to the window whose Preview shows this browser.
+function tellPreview(context: BrowserContext, event: Parameters<Parameters<typeof startPicking>[0]["tell"]>[0]) {
+  const window = context.hostWindow
+  if (!window || window.isDestroyed()) return
+  window.webContents.send("preview-inspect-event", { contextId: context.id, ...event })
+}
+
+function tellPreviewIssues(context: BrowserContext, tab = activeTab(context)) {
+  if (tab?.id === context.active) tellPreview(context, { type: "issues", issues: tab?.issues.issues ?? [] })
+}
+
+// A page the user keeps private lists none: a listed error can go into a message.
+function noteIssue(context: BrowserContext, tab: BrowserTab, issue: Parameters<typeof addIssue>[1] | undefined) {
+  if (!issue || tab.private) return undefined
+  tellIssues(tab.issues, () => tellPreviewIssues(context, tab))
+  return addIssue(tab.issues, issue)
+}
+
+/**
+ * What Preview's panel asks of the page it shows: picking an element, and the page's errors. The user's own, from the
+ * panel's IPC alone: the engine's bridge cannot reach it, and a window gets only the page its own Preview shows.
+ */
+export async function runPreviewInspect(
+  event: IpcMainInvokeEvent,
+  input: PreviewReport.Input,
+): Promise<PreviewReport.Result> {
+  const context = contexts.get(input.contextId)
+  const window = BrowserWindow.fromWebContents(event.sender)
+  const tab = context && activeTab(context)
+  if (!context || !window || context.hostWindow !== window) return { ok: false, reason: "closed" }
+  if (input.command === "stopPick") {
+    context.picking?.stop("user")
+    return { ok: true }
+  }
+  if (input.command === "shortcut") {
+    context.pickKeys = input.keys
+    return { ok: true }
+  }
+  if (!tab || tab.view.webContents.isDestroyed()) return { ok: false, reason: "closed" }
+  if (input.command === "issues" || input.command === "clearIssues") {
+    if (input.command === "clearIssues") tab.issues.issues = []
+    tellPreviewIssues(context)
+    return { ok: true }
+  }
+  // Whatever the panel shows by now: nothing of a private page goes into a message, which the agent reads.
+  if (tab.private) return { ok: false, reason: "private" }
+  if (input.command === "report") {
+    const issues = tab.issues.issues.filter((issue) => input.ids.includes(issue.id))
+    if (issues.length === 0) return { ok: false, reason: "failed" }
+    return { ok: true, text: errorReport(tab.view.webContents.getURL(), issues) }
+  }
+  if (context.picking) return { ok: await context.picking.ready, reason: "failed" }
+  if (context.intent.driving > 0) return { ok: false, reason: "agent" }
+  const contents = tab.view.webContents
+  const inPage = contents.isFocused()
+  context.picking = startPicking({
+    contents,
+    root: input.root,
+    origin: () => {
+      const shown = window.getContentBounds()
+      const page = tab.view.getBounds()
+      return { x: shown.x + page.x, y: shown.y + page.y }
+    },
+    tell: (told) => tellPreview(context, told),
+    ended: (reason) => {
+      context.picking = undefined
+      tellPreview(context, { type: "stopped", reason })
+      // Not out of another task's page that the user has: what they type there would go into the message box.
+      if (Array.from(contexts.values()).some((other) => other !== context && theirs(other) && focused(other))) return
+      // The keyboard goes back to where it was; a picked element is in the message, so there it goes to the app.
+      if (!window.isDestroyed() && (reason === "picked" || !inPage)) window.webContents.focus()
+    },
+  })
+  const ready = context.picking.ready
+  contents.focus()
+  return (await ready) ? { ok: true } : { ok: false, reason: "failed" }
+}
+
+// A key pressed on the page in Preview: the one that starts picking, or one that picking uses.
+function previewKey(
+  context: BrowserContext,
+  event: { preventDefault(): void },
+  input: Key & { isAutoRepeat: boolean },
+) {
+  // The agent's own key presses come this way too, and are never the user's.
+  const agent = context.intent.driving > 0 || Date.now() < context.intent.drivenUntil
+  const starts = context.pickKeys?.some(
+    (keys) =>
+      keys.key.toLowerCase() === input.key.toLowerCase() &&
+      keys.ctrl === input.control &&
+      keys.meta === input.meta &&
+      keys.shift === input.shift &&
+      keys.alt === input.alt,
+  )
+  if (agent || !starts || !context.hostWindow) return context.picking?.key(event, input)
+  event.preventDefault()
+  if (input.type === "keyDown" && !input.isAutoRepeat) tellPreview(context, { type: "shortcut" })
+}
+
 function wireTab(context: BrowserContext, tab: BrowserTab) {
   const contents = tab.view.webContents
   const blockNavigation = (url: string) => {
+    // What a page does by itself after Vector loaded it again is no failure of what the agent does meanwhile.
+    if (tab.again === "now") return
     const shown = redactPageText(url)
     const message = `Browser Agent did not follow ${shown}: ${browserOrigin(url) ?? "that address"} is not approved for this task. Open it with open_url to ask the user.`
     if (!tab.private) context.blockedNavigationError = message
@@ -645,18 +843,29 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // Only of the page they did it in: what they type in one tab says nothing for another.
   const byHand = () =>
     isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
-  const allowNavigation = (url: string) => {
+  // `from` is the origin of the page that starts it, where a page does: one that is open may go on to its own origin's
+  // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows. `users`: whether
+  // the user stands behind it, as far as that says something for a site they opened.
+  const allowNavigation = (url: string, from: string | undefined, users = tab.users) => {
     if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return true
     const origin = browserOrigin(url)
-    if (!origin || !byHand()) return false
-    context.allowedExternalOrigins.add(origin)
+    if (!origin) return false
+    if (origin === from || origin === tab.own) return true
+    if (users && !tab.driven && context.userOrigins.has(origin)) return true
+    if (!byHand()) return false
+    context.userOrigins.add(origin)
     return true
   }
   contents.on("input-event", (_event, input) => {
+    // What the user presses to pick an element never reaches the page, so it is no gesture on it either.
+    if (context.picking) return
     const before = context.intent.userInputAt
     recordPageInput(context.intent, input.type, Date.now())
-    if (context.intent.userInputAt !== before) tab.gestureAt = context.intent.userInputAt
+    if (context.intent.userInputAt === before) return
+    Object.assign(tab, { gestureAt: context.intent.userInputAt, again: undefined, driven: false })
   })
+  contents.on("before-mouse-event", (event, input) => context.picking?.mouse(event, input))
+  contents.on("before-input-event", (event, input) => previewKey(context, event, input))
   contents.on("did-start-navigation", (details) => {
     if (details?.isSameDocument || details?.isMainFrame === false) return
     const vectors = context.intent.driving > 0 || Date.now() < context.intent.drivenUntil
@@ -668,7 +877,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.setWindowOpenHandler(({ url }) => {
     // Read before allowNavigation, which takes the user's gesture as their approval of the site.
     const byUser = context.intent.driving === 0 && byHand()
-    if (!allowNavigation(url)) {
+    if (!allowNavigation(url, browserOrigin(contents.getURL()))) {
       blockNavigation(url)
       return { action: "deny" }
     }
@@ -680,29 +889,61 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     }
     const opened = createTab(context)
     opened.private = tab.private
+    opened.users = tab.users && !tab.driven
     activate(context, opened)
     void opened.view.webContents.loadURL(url).catch(() => undefined)
     return { action: "deny" }
   })
-  const guardNavigation = (event: Electron.Event, url: string) => {
-    if (allowNavigation(url)) return
+  const guardNavigation = (
+    event: Electron.Event<{ initiator?: Electron.WebFrameMain | null }>,
+    url: string,
+    users?: boolean,
+  ) => {
+    // What a script or a click in the page starts names its frame. A frame inside the page speaks for itself, not for
+    // the page.
+    const frame = event.initiator
+    if (allowNavigation(url, frame && !frame.isDestroyed() && !frame.parent ? frame.origin : undefined, users)) return
+    // After an import or a clear a site may move on to another of its own addresses, such as accounts.example.com to
+    // my.example.com. The agent still has to ask before it uses that page. Any other address waits for the user.
+    if (tab.again === "now" && sameSite(contents.getURL(), url)) return
     event.preventDefault()
     blockNavigation(url)
   }
-  contents.on("will-navigate", guardNavigation)
+  contents.on("will-navigate", (event, url) => guardNavigation(event, url))
   // A frame's own redirect is not the page's navigation: a frame's first load is never checked either, and blocking
   // its redirect would fail the command that loaded the page around it.
   contents.on("will-redirect", (details) => {
-    if (details.isMainFrame) guardNavigation(details, details.url)
+    if (!details.isMainFrame) return
+    guardNavigation(details, details.url, tab.coming !== undefined)
+    // What a server on this computer makes of it is not the page's doing.
+    if (tab.coming === "page" && isLocalBrowserUrl(details.url)) tab.coming = undefined
   })
-  contents.on("did-navigate", () => {
+  // The page's next load is the one Vector asked for, and where its own script moves on from there still belongs to
+  // it. Any later load is not, nor is anything once the agent or the user does something in the page.
+  contents.on("did-start-navigation", (details) => {
+    if (!details.isMainFrame || details.isSameDocument) return
+    // Whose page comes next. One Vector loads again stays whose it was.
+    const again = tab.again === "soon"
+    const hand = !again && byHand()
+    if (hand) tab.driven = false
+    const page = tab.users && (again || !tab.driven) && !isLocalBrowserUrl(details.url)
+    tab.coming = hand ? "hand" : page ? "page" : undefined
+    if (details.initiator !== undefined) return
+    tab.again = tab.again === "soon" ? "now" : undefined
+  })
+  contents.on("did-navigate", (_event, url) => {
     // Its page is there now: what still loads is part of what the user sees.
     tab.vectorsLoad = false
+    // By its own address: another may already be on its way.
+    tab.users = tab.coming !== undefined && !isLocalBrowserUrl(url)
     tab.consoleLogs = []
     tab.pageErrors = []
     tab.networkErrors = []
+    tab.own = undefined
     tab.navigations += 1
     tab.title = contents.getTitle()
+    newDocument(tab.issues, contents.getURL())
+    tellPreviewIssues(context, tab)
     emitPageEvent(context, tab)
   })
   contents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
@@ -717,6 +958,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   })
   contents.on("dom-ready", () => {
     void contents.executeJavaScript(PAGE_ISSUE_HOOK, true).catch(() => undefined)
+    context.picking?.loaded()
   })
   // A page that asks before it is left is left: nobody is there to answer, and the command leaving it would wait.
   contents.on("will-prevent-unload", (event) => {
@@ -739,13 +981,24 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
       ...(location === undefined ? {} : { location: redactPageLog(location) }),
     })
     tab.consoleLogs = [...tab.consoleLogs, entry].slice(-CONSOLE_KEPT)
+    if (event.level === "error")
+      noteIssue(context, tab, consoleIssue({ message: event.message, source: event.sourceId, line: event.lineNumber }))
   })
   contents.on("render-process-gone", (_event, details) => {
     tab.pageErrors = [...tab.pageErrors, `Renderer stopped: ${details.reason}`].slice(-40)
+    if (details.reason !== "clean-exit") noteIssue(context, tab, consoleIssue({ message: "The page crashed" }))
     if (details.reason !== "clean-exit") emitPageEvent(context, tab, true)
   })
-  contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
+  contents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (errorCode === -3) return
+    // A page that did not load took the place of the one before it, with that one's errors.
+    if (isMainFrame) newDocument(tab.issues, validatedURL)
+    const failure = requestIssue({ method: "GET", url: validatedURL, error: errorDescription || `error ${errorCode}` })
+    const known = tab.issues.issues.some(
+      (issue) => issue.kind === "request" && failure?.kind === "request" && issue.url === failure.url,
+    )
+    noteIssue(context, tab, known ? undefined : failure)
+    if (known) tellPreviewIssues(context, tab)
     tab.networkErrors = [
       ...tab.networkErrors,
       { url: redactPageText(validatedURL), status: errorCode, error: redactText(errorDescription) },
@@ -848,6 +1101,9 @@ function place(context: BrowserContext) {
     if (tab.view.webContents.isDestroyed()) return
     const shown = preview && tab.id === context.active ? preview : undefined
     const target = shown?.window ?? parkWindow()
+    // A page a dialog or a menu covers still counts: the sidebar would otherwise change with every menu.
+    const page = shown && context.shown ? shown.window : undefined
+    if (page) setNativeView(tab.view, page)
     if (tab.window !== target) {
       if (tab.window && !tab.window.isDestroyed()) tab.window.contentView.removeChildView(tab.view)
       // Under whatever else the window holds, such as the chat card of the full view (chat-card.ts).
@@ -859,6 +1115,9 @@ function place(context: BrowserContext) {
     if (radius !== (roundViews.get(tab.view) ?? 0)) tab.view.setBorderRadius(radius)
     roundViews.set(tab.view, radius)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
+    if (!page) setNativeView(tab.view, undefined)
+    // In the Preview the page is on screen, and hears the truth about its focus again.
+    if (shown && tab.emulated) void emulateShown(tab, false)
   })
   zoomPages()
   focusPlaced(context)
@@ -920,6 +1179,29 @@ function deviceZoom(context: BrowserContext) {
   return { least: LEAST_ZOOM / app, most: MOST_ZOOM / app }
 }
 
+// Tells a page it is shown and focused, whatever the window that holds it (DevTools focus emulation, as research
+// browsers use), which has the browser draw it.
+async function emulateShown(tab: BrowserTab, enabled: boolean) {
+  tab.emulated = enabled
+  await tab.view.webContents.debugger
+    .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
+    .catch(() => undefined)
+}
+
+/**
+ * Has the browser draw the active page before a command that needs it drawn. A window that never showed, as the park
+ * window, need not be drawn (on Linux it is not), nor are the pages in it, so a page there is told it is shown. Input or
+ * a capture that would still not reach the page is refused, so no command reports what did not happen.
+ */
+async function ensureDrawn() {
+  const tab = activeTab(currentContext())
+  if (!tab || !tab.view.webContents.getURL()) return
+  if ((await runPageScript<boolean>(drawn, DRAWN_WAIT_MS)) !== false) return
+  if (tab.chooser) await emulateShown(tab, true)
+  if (tab.chooser && (await runPageScript<boolean>(drawn, DRAWN_WAIT_MS)) !== false) return
+  throw new Error(UNDRAWN)
+}
+
 // Gives the page of an address the user entered the keyboard, once: only in the panel, where they see their keys land.
 function focusPlaced(context: BrowserContext) {
   if (context.focusAt === undefined) return
@@ -972,6 +1254,7 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
     context.covered = coveredWindows.has(win)
     place(context)
     // The Preview learns the page it now shows, which may have opened while no Preview was there.
+    tellPreviewIssues(context)
     emitPageEvent(context)
   })()
   try {
@@ -1001,6 +1284,8 @@ function createTab(context: BrowserContext) {
     dialogs: [],
     navigations: 0,
     chooser: false,
+    emulated: false,
+    issues: issueLog(),
   }
   context.nextTab += 1
   context.tabs = [...context.tabs, tab]
@@ -1034,6 +1319,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
   contents.once("destroyed", () => void release())
   tools.on("detach", () => {
     tab.chooser = false
+    tab.emulated = false
   })
   tools.on("message", (_event, method, params) => {
     // With the Page domain on, a dialog can wait for the debugger to answer it: answered as disableDialogs answers it
@@ -1068,9 +1354,13 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
 
 // Makes a tab the one commands act on and the Preview shows, and tells the Preview.
 function activate(context: BrowserContext, tab: BrowserTab) {
-  if (context.active !== tab.id) countUserTab(context)
+  if (context.active !== tab.id) {
+    countUserTab(context)
+    context.picking?.stop("closed")
+  }
   context.active = tab.id
   place(context)
+  tellPreviewIssues(context)
   emitPageEvent(context)
 }
 
@@ -1078,6 +1368,7 @@ function activate(context: BrowserContext, tab: BrowserTab) {
 function removeTab(context: BrowserContext, tab: BrowserTab) {
   const index = context.tabs.indexOf(tab)
   if (index === -1) return
+  if (context.active === tab.id) context.picking?.stop("closed")
   context.tabs = context.tabs.filter((item) => item !== tab)
   dropTab(tab)
   if (context.active === tab.id) {
@@ -1085,6 +1376,7 @@ function removeTab(context: BrowserContext, tab: BrowserTab) {
     context.active = nextTab(context, tab, index)?.id
   }
   place(context)
+  tellPreviewIssues(context)
   emitPageEvent(context)
   // With no page in front there is none to tell of, but the panel still has to hear that this one went.
   if (!activeTab(context) && context.tabs.length > 0) emitActivity(context)
@@ -1126,6 +1418,7 @@ function dropTab(tab: BrowserTab) {
   tabsByContents.delete(tab.contentsId)
   if (tab.window && !tab.window.isDestroyed()) tab.window.contentView.removeChildView(tab.view)
   tab.window = undefined
+  setNativeView(tab.view, undefined)
   if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
 }
 
@@ -1161,6 +1454,7 @@ function detachView(event: IpcMainInvokeEvent | undefined) {
 }
 
 function letGo(context: BrowserContext) {
+  context.picking?.stop("closed")
   context.hostWindow = undefined
   context.held = false
   context.refocus = undefined
@@ -1192,7 +1486,31 @@ async function closeBrowser() {
   destroyContext(context)
 }
 
+/**
+ * Takes back what was approved for some hosts in every open browser, so reaching one from another site asks again. A
+ * command that is running or waits meanwhile reports nothing of them.
+ */
+export function forgetApprovals(matches: (host: string) => boolean) {
+  contexts.forEach((context) => {
+    context.forgotten.push(matches)
+    for (const origins of [context.allowedExternalOrigins, context.userOrigins])
+      for (const origin of origins) if (matches(new URL(origin).hostname)) origins.delete(origin)
+  })
+}
+
+/** Vector is about to load this page again itself, after an import or a clear. */
+export function loadsAgain(contents: { id: number }) {
+  const tab = tabsByContents.get(contents.id)?.tab
+  if (tab) Object.assign(tab, { again: "soon", own: browserOrigin(tab.view.webContents.getURL()) })
+}
+
+const sameSite = (from: string, to: string) => {
+  const [own, next] = [from, to].map((url) => (browserOrigin(url) ? new URL(url).hostname : undefined))
+  return own !== undefined && next !== undefined && ResearchDomain.site(own) === ResearchDomain.site(next)
+}
+
 function destroyContext(context: BrowserContext) {
+  context.picking?.stop("closed")
   const tabs = context.tabs
   context.tabs = []
   context.active = undefined
@@ -1201,6 +1519,7 @@ function destroyContext(context: BrowserContext) {
   context.hostWindow = undefined
   context.lastBounds = undefined
   context.allowedExternalOrigins.clear()
+  context.userOrigins.clear()
   context.blockedNavigationError = undefined
   context.actionTimeline = [
     {
@@ -1219,6 +1538,17 @@ function destroyContext(context: BrowserContext) {
 /** The Preview shows a page the user keeps private: only the user may change which tab is in front. */
 function privateShown(context: BrowserContext) {
   return !!context.hostWindow && !context.hostWindow.isDestroyed() && activeTab(context)?.private === true
+}
+
+/** The page the Preview shows is the user's: a private one, or one they took over. */
+function theirs(context: BrowserContext) {
+  return privateShown(context) || (!!context.held && !!context.hostWindow)
+}
+
+/** The page the Preview shows has the keyboard. */
+function focused(context: BrowserContext) {
+  const tab = activeTab(context)
+  return !!tab && !tab.view.webContents.isDestroyed() && tab.view.webContents.isFocused()
 }
 
 function refuseOverPrivate(context: BrowserContext) {
@@ -1247,6 +1577,7 @@ function setShared(tabId: string | undefined, shared: boolean) {
   if (!tab) return
   // The list of what was done names the page, and the agent may not have read it yet.
   if (!shared) context.actionTimeline = []
+  if (!shared && tab.id === context.active) context.picking?.stop("private")
   if (tab.private && shared) {
     tab.consoleLogs = []
     tab.pageErrors = []
@@ -1257,7 +1588,13 @@ function setShared(tabId: string | undefined, shared: boolean) {
     void drainInjectedIssues(tab)
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.navigationHistory.clear()
   }
+  // Preview's own errors go either way: what is listed can be sent.
+  if (!!tab.private === shared) {
+    tab.issues.issues = []
+    tab.issues.document = undefined
+  }
   tab.private = !shared
+  tellPreviewIssues(context, tab)
   if (!shared) stopVectorsLoad(tab)
   if (!shared && tab.id === context.active) context.endTurn?.()
   emitPageEvent(context)
@@ -1297,10 +1634,10 @@ function refuseKeyboard() {
   const turn = contextStorage.getStore()
   if (!turn?.agent) return
   // A page of its own that the user had is Vector's again the moment its command comes: they gave it back.
-  const theirs = Array.from(contexts.values()).some(
-    (context) => inUse(context) && (privateShown(context) || (context !== turn.context && !!context.held)),
+  const busy = Array.from(contexts.values()).some(
+    (context) => inUse(context) && (context === turn.context ? privateShown(context) : theirs(context)),
   )
-  if (theirs) throw new Error(KEYBOARD_BUSY)
+  if (busy) throw new Error(KEYBOARD_BUSY)
 }
 
 /**
@@ -1322,10 +1659,15 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   const context = currentContext()
   const target = safeUrl(url, allowExternal)
   const origin = browserOrigin(target)
-  if (origin && !isLocalBrowserUrl(target) && allowExternal) context.allowedExternalOrigins.add(origin)
+  const turn = contextStorage.getStore()
+  const user = turn?.user && !turn.auto
+  if (origin && !isLocalBrowserUrl(target) && allowExternal)
+    (turn?.user ? context.userOrigins : context.allowedExternalOrigins).add(origin)
   const tab = ensureTab()
   const contents = tab.view.webContents
-  if (contextStorage.getStore()?.user) {
+  tab.own = undefined
+  if (turn?.auto) tab.gestureAt = undefined
+  if (user) {
     tab.gestureAt = Date.now()
     // Pages take no focus by loading (focusOnNavigation), so the one whose address the user entered is given it.
     if (focus && context.hostWindow) {
@@ -1339,7 +1681,8 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
     const message = error instanceof Error ? error.message : String(error)
     // ERR_ABORTED means a superseding navigation interrupted this one (e.g. a
     // redirect committed first) — the page is fine, so it is not a failure.
-    if (!/ERR_ABORTED/i.test(message)) {
+    // One Vector stopped is told as that, with what to do about it.
+    if (!/ERR_ABORTED/i.test(message) && !context.blockedNavigationError) {
       const friendly = `Could not open ${target}: ${message}`
       tab.networkErrors = [...tab.networkErrors, { url: redactText(target), error: redactText(friendly) }].slice(-50)
       throw new Error(friendly, { cause: error })
@@ -1399,6 +1742,9 @@ export async function closeTab(tabId: string | undefined) {
 const CHOOSER_COMMANDS = new Set(["click", "clickRef", "type", "typeRef", "press", "selectOption"])
 const CHOOSER_UNHELD =
   "Vector did not act on this page: it cannot keep the page from opening a file picker here, because the browser's debugger did not attach. Close any developer tools open on it, or open the page again."
+const DRAWN_WAIT_MS = 1_000
+export const UNDRAWN =
+  "Vector did not act on this page: the browser is not drawing it, so a click, a key, a scroll or a screenshot would not reach it. Open the page again, or use handoff so the user can open it in Preview."
 const CHOOSER_DROPPED =
   "The page tried to open a file picker. Vector never opens one in a page; hand that step to the user."
 
@@ -1820,30 +2166,51 @@ function loadEnd(contents: WebContents, ms: number, inPage = false) {
 }
 
 // Starts a reload or a history step and waits for the navigation it starts, as openUrl waits for its load.
-async function travel(contents: WebContents, start: () => void) {
+async function travel(contents: WebContents, allowed: boolean, start: () => void) {
+  // The agent was allowed to act on this page's origin, so the page may come back at another address there.
+  const tab = tabsByContents.get(contents.id)?.tab
+  if (tab) tab.own = allowed ? browserOrigin(contents.getURL()) : undefined
   const ended = loadEnd(contents, LOAD_WAIT_MS, true)
   start()
   await ended
 }
 
-export async function reload() {
+export async function reload(allowExternal = false) {
   const contents = ensureView()
-  await travel(contents, () => contents.reload())
+  await travel(contents, allowExternal, () => contents.reload())
   pushAction("Reloaded page")
 }
 
-export async function goBack() {
+export async function goBack(allowExternal = false) {
   const contents = ensureView()
   if (!contents.navigationHistory.canGoBack()) throw new Error("There is no earlier page in this tab.")
-  await travel(contents, () => contents.navigationHistory.goBack())
+  await step(contents, -1, allowExternal)
   pushAction("Went back")
 }
 
-export async function goForward() {
+export async function goForward(allowExternal = false) {
   const contents = ensureView()
   if (!contents.navigationHistory.canGoForward()) throw new Error("There is no later page in this tab.")
-  await travel(contents, () => contents.navigationHistory.goForward())
+  await step(contents, 1, allowExternal)
   pushAction("Went forward")
+}
+
+// A tab also remembers pages the user opened there, and those of a site whose sign-in was imported since. Without this,
+// the agent would get such a page from one of this computer's own, where nothing is asked.
+async function step(contents: WebContents, by: 1 | -1, allowed: boolean) {
+  const history = contents.navigationHistory
+  const turn = contextStorage.getStore()
+  if (!turn?.agent) return travel(contents, allowed, () => (by < 0 ? history.goBack() : history.goForward()))
+  const index = history.getActiveIndex() + by
+  const url = history.getEntryAtIndex(index).url
+  const origin = browserOrigin(url)
+  if (
+    !isAllowedBrowserNavigation(url, turn.context.allowedExternalOrigins) &&
+    !(allowed && origin && origin === browserOrigin(contents.getURL()))
+  )
+    throw new Error(HISTORY_REFUSED)
+  // To the page looked at: goBack passes over the ones a page added by itself.
+  await travel(contents, allowed, () => history.goToIndex(index))
 }
 
 /**
@@ -1894,6 +2261,23 @@ export function clearLogs() {
   }
   context.actionTimeline = []
   pushAction("Logs cleared")
+}
+
+// The page's own requests since it opened, and local pages' ones. The tab may have been on another site before, or on
+// another page of this one, which the agent was allowed to see at another time or not at all.
+function agentRequests() {
+  const tab = activeTab(currentContext())
+  if (!tab) return []
+  const page = browserOrigin(tab.view.webContents.getURL())
+  const opened = tab.requests.findLast((request) => request.type === "mainFrame" && !request.error)
+  const since = (opened && requestFacts.get(opened)?.order) ?? 0
+  return tab.requests
+    .filter((request) => {
+      const facts = requestFacts.get(request)
+      if (!facts?.page) return false
+      return isLocalBrowserUrl(facts.page) || (facts.page === page && facts.order >= since)
+    })
+    .slice(-REQUESTS_KEPT)
 }
 
 /**
@@ -2134,19 +2518,30 @@ export async function runBrowserAgent(
   const automation = automationTurn(context.intent)
   const immediate = PANEL_COMMANDS.has(command) || command === "closeBrowser" || user
   const agent = event === undefined
+  // What was allowed before a sign-in was imported does not count for the signed-in page. The engine asks after it
+  // checked the page, sometimes twice, so that counts from the check this command was asked about.
+  const allowedAt = input.expectForgotten ?? context.forgotten.length
+  const stale = () => {
+    if (!agent || context.forgotten.length === allowedAt) return false
+    const urls = context.tabs.map((tab) => (tab.view.webContents.isDestroyed() ? "" : tab.view.webContents.getURL()))
+    const hosts = [input.url ?? "", ...urls].filter((url) => browserOrigin(url)).map((url) => new URL(url).hostname)
+    return context.forgotten.slice(allowedAt).some((matches) => hosts.some(matches))
+  }
   // The page the command started on. The user can make it private, or put a private one in front, at any moment.
   const started: { tab?: BrowserTab } = {}
   const ended: { end?: () => void } = {}
   const run = async () => {
     started.tab = activeTab(context)
-    if (user && DRIVING_COMMANDS.has(command)) {
+    // A page that is opened gets its own once its tab is there (openUrl), and leaves the one in front as it is.
+    const front = command === "openTab" ? undefined : started.tab
+    if (user && !input.auto && DRIVING_COMMANDS.has(command)) {
       context.intent.userInputAt = Date.now()
-      // A page that is opened gets its own once its tab is there (openUrl).
-      if (started.tab && command !== "openTab") started.tab.gestureAt = context.intent.userInputAt
+      if (front) Object.assign(front, { gestureAt: context.intent.userInputAt, again: undefined })
     }
     const turn: Turn = {
       context,
       user,
+      auto: input.auto === true,
       agent,
       userTabs: context.userTabs,
       tab: started.tab,
@@ -2157,6 +2552,8 @@ export async function runBrowserAgent(
         automation.begin()
         // Vector does nothing on a private page, so what the user did there stays theirs.
         context.tabs.filter((tab) => !tab.private).forEach((tab) => (tab.gestureAt = undefined))
+        if (front && !front.private) Object.assign(front, { again: undefined, driven: agent || front.driven })
+        context.picking?.stop("agent")
       },
     }
     const end = (settle?: number) => {
@@ -2181,6 +2578,11 @@ export async function runBrowserAgent(
       if (context.endTurn === taken) context.endTurn = undefined
     }
   }
+  // Why a command does not run when its turn comes.
+  const refused = () => {
+    if (gone?.aborted) return Promise.resolve(abandonedReport(command))
+    if (stale()) return Promise.resolve(staleReport())
+  }
   // The app's indicator shows a command running on the agent's browser; the Preview's own resizing says nothing.
   const announced = !PANEL_COMMANDS.has(command) && command !== "closeBrowser"
   context.busy++
@@ -2189,13 +2591,19 @@ export async function runBrowserAgent(
   // not run when its turn comes: what was asked for it was asked for a turn the user has since stopped.
   const report = immediate
     ? run()
-    : queueTurn(context, () => (gone?.aborted ? Promise.resolve(abandonedReport(command)) : run()), (reason) => {
-        // The command given up stops at its next step, and its hold on the browser ends with its turn, so the user's own
-        // clicks count again.
-        ended.end?.()
-        return reason === "closed" ? closedReport(command) : timedOutReport(context, command)
-      })
-  const told = agent ? report.then((result) => withoutPrivate(context, command, started.tab, result)) : report
+    : queueTurn(
+        context,
+        () => refused() ?? run(),
+        (reason) => {
+          // The command given up stops at its next step, and its hold on the browser ends with its turn, so the user's
+          // own clicks count again.
+          ended.end?.()
+          return reason === "closed" ? closedReport(command) : timedOutReport(context, command)
+        },
+      )
+  const told = agent
+    ? report.then((result) => (stale() ? staleReport() : withoutPrivate(context, command, started.tab, result)))
+    : report
   return told.finally(() => {
     context.busy--
     if (announced && contexts.get(context.id) === context) emitActivity(context)
@@ -2247,6 +2655,7 @@ async function runBrowserAgentInContext(
   let page: PageRead | undefined
   let observed: Observed | undefined
   let target: BrowserAutomationRun["target"]
+  let checked: Pick<BrowserAutomationRun, "forgotten" | "approved"> = {}
   let network: BrowserAgentRequest[] | undefined
   let settled: Settled | undefined
 
@@ -2278,6 +2687,8 @@ async function runBrowserAgentInContext(
     // With only private pages left and none in front, the panel opens no page of its own: the user picks one.
     const between = !!event && currentContext().tabs.length > 0 && !activeTab(currentContext())
     if (!NO_PAGE_COMMANDS.has(command) && !between) ensureBrowserView()
+    // Before the page is held to what the asks judged, as it takes the page a few frames.
+    if (DRAWN_COMMANDS.has(command)) await ensureDrawn()
     await checkExpected(input)
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)
@@ -2396,17 +2807,17 @@ async function runBrowserAgentInContext(
         pushAction("Read page HTML", true, undefined, `${pageHtml.length} characters`)
         break
       case "readLogs":
-        network = (activeTab(currentContext())?.requests ?? []).slice(-REQUESTS_KEPT)
+        network = agentRequests()
         pushAction("Read the logs", true, undefined, `${network.length} requests`)
         break
       case "reload":
-        await reload()
+        await reload(input.allowExternal)
         break
       case "goBack":
-        await goBack()
+        await goBack(input.allowExternal)
         break
       case "goForward":
-        await goForward()
+        await goForward(input.allowExternal)
         break
       case "scroll":
         await scroll(input.deltaY)
@@ -2417,7 +2828,16 @@ async function runBrowserAgentInContext(
       case "inspectDom":
         // With a selector or a ref, the engine is about to act on it and needs the name of what it would press.
         if (input.ref || input.selector) target = await inspectTarget(input.ref, input.selector)
-        if (!event) currentContext().judged = currentContext().active
+        if (!event) {
+          const context = currentContext()
+          context.judged = context.active
+          checked = {
+            forgotten: context.forgotten.length,
+            approved: [context.allowedExternalOrigins, context.userOrigins].some((origins) =>
+              isAllowedBrowserNavigation(currentUrl(), origins),
+            ),
+          }
+        }
         break
       default:
         break
@@ -2490,6 +2910,7 @@ async function runBrowserAgentInContext(
     networkErrors: networkErrors.slice(-30),
     domSummary: dom,
     target,
+    ...checked,
     computedStyles,
     pageHtml,
     ...(pageHtmlTotal === undefined ? {} : { pageHtmlTotal }),
@@ -2547,6 +2968,16 @@ function abandonedReport(command: string): BrowserAutomationRun {
     ok: false,
     status: 409,
     error: `Vector did not run ${command || "this command"}: its call ended while it waited for the page.`,
+  }
+}
+
+function staleReport(): BrowserAutomationRun {
+  return {
+    ...stoppedReport(),
+    ok: false,
+    status: 409,
+    error:
+      "The user imported sign-ins for a site that is open here or was asked for, so what was allowed for it before does not count any more. Vector reports nothing of this command. Read the page again, which asks the user.",
   }
 }
 

@@ -29,6 +29,7 @@ import type { VxsKey } from "../../i18n"
 import { ChevronGlyph, ClearGlyph, SearchGlyph } from "./glyphs"
 import { firstOpen, manageGroups, modelSwitch, unusable, type ManageGroup, type ManagePart } from "./manage-groups"
 import { isLocked, lowerContext, routes } from "./sections"
+import { dropStrayClicks } from "./stray-click"
 
 export function SignatureManageModels() {
   const language = useLanguage()
@@ -247,6 +248,7 @@ export function SignatureManageModels() {
     <Dialog.Content
       data-vxs="dialog"
       data-vxs-models="manage"
+      ref={dropStrayClicks}
       style={{ width: "560px" }}
       onOpenAutoFocus={(event) => {
         event.preventDefault()

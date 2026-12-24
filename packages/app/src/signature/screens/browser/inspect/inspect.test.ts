@@ -394,6 +394,10 @@ describe("what goes into the message", () => {
       [2, "area · 30 × 40", true],
     ])
     expect(split.others).toEqual([other])
+    // Taken back from a sent message, the picture is in the element's own file.
+    const [element] = elementParts(PICKED)
+    const taken = splitAttachments([{ ...element!, shot }]).chips[0]!
+    expect(taken.picture).toMatchObject({ mime: shot.mime, dataUrl: shot.dataUrl })
     // Any other text file is left alone.
     expect(readReport({ mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa("Element: x")}` })).toBeUndefined()
   })

@@ -103,7 +103,12 @@ export function PlanDock(props: {
   return (
     <Switch>
       <Match when={drawn() === "ready" && !props.hidden}>
-        <section data-vxs-plan="dock" data-state="ready" aria-label={language.t("vxs.plan.dock.readyAria")}>
+        <section
+          data-vxs-plan="dock"
+          data-state="ready"
+          data-shown={panel().open && panel().active === "plan" ? "" : undefined}
+          aria-label={language.t("vxs.plan.dock.readyAria")}
+        >
           <span data-slot="glyph" aria-hidden="true">
             <VxsIcon name="checklist" size={14} />
           </span>

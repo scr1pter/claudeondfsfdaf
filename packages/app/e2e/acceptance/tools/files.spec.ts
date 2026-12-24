@@ -6,6 +6,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
@@ -32,6 +33,7 @@ test("read, edit and write change the files and show in the transcript", async (
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Update notes.txt and add docs/new.txt")
   await waitForReply(page, "Read, edited and wrote the files.")
 
@@ -81,6 +83,7 @@ test("an edit to a file the conversation never read is refused and leaves it as 
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Rename the project in README.md")
   await waitForReply(page, "The edit was refused until I read the file.")
 
@@ -155,6 +158,7 @@ test.describe("apply_patch on a GPT model", () => {
     )
     await openProject(page, project)
     await newSession(page)
+    await pickMode(page, "Full access")
     await sendPrompt(page, "Patch the project")
     await waitForReply(page, "Patched three files.")
 
@@ -221,6 +225,7 @@ test.describe("apply_patch on a GPT model", () => {
     )
     await openProject(page, project)
     await newSession(page)
+    await pickMode(page, "Full access")
     await sendPrompt(page, "Patch list.txt in several places")
     await waitForReply(page, "Every section applied.")
 

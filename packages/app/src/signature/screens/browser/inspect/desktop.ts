@@ -29,7 +29,7 @@ export function pageLogsApi() {
 
 // The picker's own contract, as the desktop declares it (core's preview-report.ts, which this branch does not have
 // yet): once it is here, these types are its `PreviewReport.Input`, `Result` and `Event`.
-export type Refusal = "closed" | "agent" | "failed"
+export type Refusal = "closed" | "agent" | "private" | "failed"
 export type Picked = { label: string; text: string; shot?: { mime: string; dataUrl: string } }
 export type PickEvent = { contextId: string } & (
   | { type: "target" | "refused" | "issues" | "shortcut" }

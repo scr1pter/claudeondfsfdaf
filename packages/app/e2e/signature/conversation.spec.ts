@@ -91,6 +91,42 @@ test("a file's name opens its change under it, by mouse and keyboard, and Open d
   await expect(page.locator("#review-panel")).toBeVisible()
 })
 
+test("Rewind stands on the card while its turn runs, and does nothing until the turn has ended", async ({ page }) => {
+  await open(page, conversation({ header: true, status: "busy" }))
+  const reverts: string[] = []
+  page.on("request", (request) => request.url().includes("/revert") && reverts.push(request.url()))
+  const rewind = card(page, "Edited 2 files").getByRole("button", { name: "Rewind" })
+  await expect(rewind).toHaveAttribute("aria-disabled", "true")
+  await rewind.click({ force: true })
+  await page.waitForTimeout(300)
+  expect(reverts).toEqual([])
+})
+
+test("copying with the mouse leaves the caret in the draft", async ({ page }) => {
+  await open(page, conversation({ header: true }))
+  const box = page.locator('[data-component="prompt-input"]')
+  await box.click()
+  await page.keyboard.type("one two")
+  for (const _ of "two") await page.keyboard.press("ArrowLeft")
+  await transcript(page).locator('[data-component="user-message"]').first().hover()
+  await transcript(page).getByRole("button", { name: "Copy message" }).first().click()
+  await page.keyboard.type("and ")
+  await expect(box).toHaveText("one and two")
+})
+
+test("a copy button keeps the keyboard focus", async ({ page }) => {
+  await open(page, conversation({ header: true }))
+  const copy = transcript(page).getByRole("button", { name: "Copy message" }).first()
+  await copy.focus()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(
+    transcript(page)
+      .getByRole("button", { name: /Copied|Copy message/ })
+      .first(),
+  ).toBeFocused()
+})
+
 test("a running edit names its file on its row and on the work line, without Thinking", async ({ page }) => {
   const setup = withParts(conversation({ header: true, status: "busy" }), (parts) =>
     parts.map((part) =>
@@ -155,6 +191,38 @@ test("a command stands on the work line as it was typed", async ({ page }) => {
   await expect(page.locator('[data-vxs-composer="work"]')).toContainText(`Running ${command}`)
 })
 
+test("a command's row says how it ended, and nothing when that is not known", async ({ page }) => {
+  const ends: [string, Record<string, unknown>, RegExp][] = [
+    ["one", { exit: 0 }, /passed · 41s$/],
+    ["two", { exit: 3 }, /failed · 41s$/],
+    ["three", { exit: null, timedOut: true }, /timed out · 41s$/],
+    ["four", { stopped: true }, /stopped · 41s$/],
+    ["five", { exit: null, background: true }, /started in background$/],
+    ["six", {}, /six\s*41s$/],
+  ]
+  await open(
+    page,
+    withParts(conversation({ header: true }), (parts) =>
+      parts.flatMap((part) =>
+        part.tool === "bash"
+          ? ends.map(([command, metadata], index) => ({
+              ...part,
+              id: `${part.id}_${index}`,
+              callID: `${part.callID}_${index}`,
+              state: { ...(part.state as object), input: { command }, metadata: { output: "x", ...metadata } },
+            }))
+          : [part],
+      ),
+    ),
+  )
+  for (const [command, , says] of ends)
+    await expect(
+      transcript(page).getByRole("button", { name: new RegExp(`Shell\\s*${command}\\b`) }),
+    ).toHaveAccessibleName(says)
+  // A failed step says so in a word, after what went wrong.
+  await expect(transcript(page).getByRole("button", { name: /File not found/ })).toHaveAccessibleName(/Failed$/)
+})
+
 test("a search that was cut short names no number", async ({ page }) => {
   await open(
     page,
@@ -187,10 +255,10 @@ test("a running review is a card with its time and agents; when it ends the row 
   await expect(transcript(page).getByRole("note")).toHaveCount(0)
 })
 
-test("a review that is only starting appears, and one whose result does not come stays until it does", async ({
+test("a review that is only starting appears, and one that ended is drawn again once its result is read", async ({
   page,
 }) => {
-  const run: SampleReview = { id: "ses_scope_run", startedAt: minutes(1), status: "unknown" }
+  const run: SampleReview = { id: "ses_scope_run", startedAt: Date.now() - 60_000, status: "unknown" }
   const state = { run, refuse: false }
   await open(page, conversation({ header: true }), true, async () => {
     await routeReviews(page, WARN_ID, () => [state.run])
@@ -204,10 +272,52 @@ test("a review that is only starting appears, and one whose result does not come
   await expect(review(page)).toContainText("Specialist · Review", { timeout: 10_000 })
   state.refuse = true
   state.run = { ...run, status: "completed", findings: ["One"] }
-  await page.waitForTimeout(5_000)
-  await expect(review(page)).toBeVisible()
+  // It runs no more, and what it found is not known: nothing true can be drawn.
+  await expect(review(page)).toHaveCount(0, { timeout: 10_000 })
   state.refuse = false
   await expect(review(page)).toHaveText(/1 finding/, { timeout: 10_000 })
+})
+
+test("a long review outlives one answer that says nothing", async ({ page }) => {
+  const run: SampleReview = { id: "ses_scope_run", startedAt: Date.now() - 60_000, status: "unknown" }
+  const state = { run }
+  await page.clock.install()
+  await open(page, conversation({ header: true }), true, () => routeReviews(page, WARN_ID, () => [state.run]))
+  await expect(card(page, "Edited 2 files")).toBeVisible()
+  state.run = { ...run, status: "running" }
+  await expect(review(page)).toContainText("Specialist · Review", { timeout: 10_000 })
+  await page.clock.fastForward(6 * 60_000)
+  await expect(review(page)).toHaveCount(1)
+  state.run = { ...run, status: "unknown" }
+  await expect(review(page)).toHaveCount(0, { timeout: 10_000 })
+  state.run = { ...run, status: "completed", findings: ["One"] }
+  await expect(review(page)).toHaveText(/1 finding/, { timeout: 10_000 })
+})
+
+test("a review is not shown running for ever when the engine stops answering", async ({ page }) => {
+  const runs: SampleReview[] = [
+    { id: "ses_scope_done", startedAt: minutes(5), status: "completed", findings: ["One"] },
+    { id: "ses_scope_run", startedAt: minutes(1), status: "running" },
+  ]
+  const state = { refuse: false }
+  await page.clock.install()
+  await open(page, conversation({ header: true }), true, async () => {
+    await routeReviews(page, WARN_ID, () => runs)
+    await page.route(/\/experimental\/session\/[^/]+\/review(?:\?|$)/, (route) => {
+      if (!state.refuse) return route.fallback()
+      return route.fulfill({ status: 500, body: "{}" })
+    })
+  })
+  await expect(review(page)).toHaveCount(2)
+  state.refuse = true
+  await page.clock.fastForward(60_000)
+  await page.waitForTimeout(500)
+  await expect(review(page)).toHaveCount(2)
+  // More than five minutes without an answer: what is finished stays, what ran is no longer said to run.
+  await expect(async () => {
+    await page.clock.fastForward(60_000)
+    await expect(review(page)).toHaveText([/1 finding/], { timeout: 500 })
+  }).toPass({ intervals: [50], timeout: 40_000 })
 })
 
 test("a review without a verified result never looks finished, and none at all draws nothing", async ({ page }) => {

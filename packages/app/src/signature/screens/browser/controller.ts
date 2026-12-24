@@ -27,9 +27,7 @@ import {
   openPanels,
   PREVIEW_PROBE_PORTS,
   PREVIEW_URL_STORAGE_PREFIX,
-  previewRequest,
   probePreviewUrl,
-  setPreviewRequest,
 } from "@/pages/session/preview-panel"
 import { resolveBrowserAddress, selectUnambiguousPreviewUrl } from "@/utils/browser-address"
 import { formatServerError } from "@/utils/server-errors"
@@ -301,9 +299,14 @@ export function createBrowserController(input: {
   /**
    * Opens an address in front: in place of the page there, or in a tab of its own (a blank tab always becomes one).
    * `told`: a failure is said. `keys`: the user asked for the page just now, so it gets the keyboard, unless they have
-   * gone on typing in the app since.
+   * gone on typing in the app since. `auto`: the panel opens it by itself.
    */
-  const go = async (url: string, external: boolean, told: boolean, how: { own?: boolean; keys?: boolean } = {}) => {
+  const go = async (
+    url: string,
+    external: boolean,
+    told: boolean,
+    how: { own?: boolean; keys?: boolean; auto?: boolean } = {},
+  ) => {
     // No page can be shown here without the desktop app, so a server's row opens it where it can be seen.
     if (!api) {
       globalThis.window?.open(url, "_blank", "noopener")
@@ -324,6 +327,7 @@ export function createBrowserController(input: {
       url,
       allowExternal: external,
       focus: !!how.keys && !typingInApp(),
+      auto: how.auto,
     })
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
@@ -481,12 +485,12 @@ export function createBrowserController(input: {
   const unshared = () =>
     input.watching ? !!browserControl(input.sessionKey).held : state.tabs.some((tab) => tab.active && tab.private)
   /** The one place where something of the browser enters the message. Whether it did. */
-  const give = (_way: ToChat, parts: readonly ImageAttachmentPart[]) => {
+  const give = (_way: ToChat, parts: readonly ImageAttachmentPart[], draft = prompt.capture()) => {
     if (unshared()) return false
-    prompt.set([...prompt.current(), ...parts], prompt.cursor())
+    draft.set([...draft.current(), ...parts], draft.cursor())
     return true
   }
-  const attach = (way: ToChat, dataUrl: string, filename = "vector-browser.png") => {
+  const attach = (way: ToChat, dataUrl: string, filename = "vector-browser.png", draft = prompt.capture()) => {
     const image: ImageAttachmentPart = {
       type: "image",
       id: uuid(),
@@ -494,7 +498,7 @@ export function createBrowserController(input: {
       mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
       dataUrl,
     }
-    return give(way, [image])
+    return give(way, [image], draft)
   }
   /** A picture of the page as it is now, or undefined once the user was told why there is none. */
   const shoot = () =>
@@ -508,8 +512,10 @@ export function createBrowserController(input: {
     )
   const screenshot = async (filename?: string) => {
     if (unshared()) return
+    // The session may change while the picture is made: it belongs to the message it was asked for.
+    const draft = prompt.capture()
     const shot = await shoot()
-    if (shot) attach("screenshot", shot, filename)
+    if (shot) attach("screenshot", shot, filename, draft)
   }
 
   // ---- Life ----
@@ -532,14 +538,6 @@ export function createBrowserController(input: {
 
   createEffect(on(() => state.cut, syncBounds, { defer: true }))
 
-  // A page the Sources tab opened: the user asked for it, so it may be on any site.
-  createEffect(() => {
-    const request = previewRequest()
-    if (!request || request.contextId !== input.contextId || !state.attached) return
-    setPreviewRequest(undefined)
-    void go(request.url, true, false)
-  })
-
   // The app that is running opens on its own: the page this session showed last, then the one dev server that answers.
   // Only this computer's own pages: another site opens when the user or Vector asks for it. Each address is opened once,
   // so a page that was closed, or that the desktop refused, stays closed.
@@ -547,10 +545,11 @@ export function createBrowserController(input: {
   const openOnce = (url: string) => {
     if (open().length > 0 || disposed || opened.has(url)) return
     opened.add(url)
-    void go(url, false, false)
+    void go(url, false, false, { auto: true })
   }
   const detect = async () => {
-    if (open().length > 0 || state.closed) return
+    // A session elsewhere has its app there: what answers here is another one.
+    if (open().length > 0 || state.closed || servers.elsewhere()) return
     const saved = readSaved(storageKey)
     const own = globalThis.location
     if (

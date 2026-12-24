@@ -1,5 +1,17 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
@@ -212,6 +224,33 @@ describe("the review names everything a merge brings over (188)", () => {
     await mkdir(join(sourcePath, "web"))
     await writeFile(join(sourcePath, "web", "My server.go"), "package main\n")
     expect(await mainWorkingTreeDiff(join(sourcePath, "web"))).toContain("+package main")
+  })
+
+  test("a main working tree that git cannot read is not reported as clean", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    await writeFile(join(sourcePath, "ok.ts"), "export const a = 1\n")
+    expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const a = 1")
+    const index = await readFile(join(sourcePath, ".git", "index"))
+    await writeFile(join(sourcePath, ".git", "index"), "broken")
+    await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow()
+    await writeFile(join(sourcePath, ".git", "index"), index)
+    // Git calls this "not a git repository", and so does it a folder without one.
+    await writeFile(join(sourcePath, ".git", "HEAD"), "broken")
+    await mkdir(join(sourcePath, "web"))
+    await expect(mainWorkingTreeDiff(join(sourcePath, "web"))).rejects.toThrow("could not read")
+    await expect(mainWorkingTreeDiff(join(sourcePath, "gone"))).rejects.toThrow("could not read")
+  })
+
+  test("a folder without git has no main diff, and one before its first commit shows what is there", async () => {
+    await mkdir(sourcePath, { recursive: true })
+    await writeFile(join(sourcePath, "staged.ts"), "export const staged = 1\n")
+    await writeFile(join(sourcePath, "new.ts"), "export const fresh = 1\n")
+    expect(await mainWorkingTreeDiff(sourcePath)).toBe("")
+    await runGit(["init", "-q"], sourcePath)
+    await runGit(["add", "staged.ts"], sourcePath)
+    const diff = await mainWorkingTreeDiff(sourcePath)
+    expect(diff).toContain("+export const staged = 1")
+    expect(diff).toContain("+export const fresh = 1")
   })
 
   const checked = (script: string) =>
@@ -1556,7 +1595,13 @@ describe("work nobody has looked at yet", () => {
   })
 
   test("a build folder inside an ignored folder, and a file git is told not to look at, are named too", async () => {
-    await repository({ ".gitignore": "notes/\nbuild/\n", "a.txt": "a\n", "kept.txt": "same\n", "gone.txt": "g\n", "link.txt": "l\n" })
+    await repository({
+      ".gitignore": "notes/\nbuild/\n",
+      "a.txt": "a\n",
+      "kept.txt": "same\n",
+      "gone.txt": "g\n",
+      "link.txt": "l\n",
+    })
     const record = await agent()
     const folder = record.isolatedPath
     await mkdir(join(folder, "notes", "build"), { recursive: true })
@@ -1568,7 +1613,9 @@ describe("work nobody has looked at yet", () => {
     await rm(join(folder, "gone.txt"))
     await rm(join(folder, "link.txt"))
     await symlink("elsewhere", join(folder, "link.txt"))
-    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(/^3 files.*: (?=.*\ba\.txt)(?=.*link\.txt)(?=.*notes\/build\/plan\.md)/)
+    await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow(
+      /^3 files.*: (?=.*\ba\.txt)(?=.*link\.txt)(?=.*notes\/build\/plan\.md)/,
+    )
     expect(await text(join(folder, "a.txt"))).toBe("by hand\n")
   })
 
@@ -1710,6 +1757,37 @@ describe("a managed copy of a repository the person goes on working in", () => {
       expect(await text(join(sourcePath, "website", "docs", "in.txt"))).toBe("words\n")
     }
   })
+
+  test.skipIf(process.platform === "win32")(
+    "a part whose name git quotes is not merged through a link, and is kept in the checkpoint",
+    async () => {
+      const odd = ['q"uote.txt', "t\tab.txt", "back\\slash.txt", "bell\u0007.txt"]
+      await repository({ "a.txt": "a\n" })
+      await mkdir(join(sourcePath, "docs"))
+      for (const name of [...odd, 'o"ld.txt']) await writeFile(join(sourcePath, "docs", name), `${name}\n`)
+      await commit(sourcePath, "Docs")
+      const record = await agent()
+      for (const name of odd) await writeFile(join(record.isolatedPath, "docs", name), "after\n")
+      await runGit(["mv", 'docs/o"ld.txt', "new.txt"], record.isolatedPath)
+      const parts = parseUnifiedDiff((await refreshParallelWorkspace(record.id)).diff).map((file) => file.path)
+      expect(parts).toHaveLength(5)
+      await rename(join(sourcePath, "docs"), join(sourcePath, "moved"))
+      await symlink("moved", join(sourcePath, "docs"))
+      for (const part of parts)
+        expect((await mergeParallelWorkspaceSelection(record.id, { files: [part] }, true)).error).toContain(
+          "docs is a link to another folder now",
+        )
+      for (const name of [...odd, 'o"ld.txt'])
+        expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
+      await rm(join(sourcePath, "docs"))
+      await rename(join(sourcePath, "moved"), join(sourcePath, "docs"))
+      const quoted = parts.find((part) => part.includes("uote"))!
+      const merged = await mergeParallelWorkspaceSelection(record.id, { files: [quoted] })
+      expect(merged.error).toBeUndefined()
+      expect(await text(join(sourcePath, "docs", odd[0]!))).toBe("after\n")
+      expect(await text(join(merged.checkpointPath!, "..", "merge-files.json"))).toContain("uote.txt")
+    },
+  )
 
   test("a folder can move and leave a link, and a link can become a folder", async () => {
     await repository({ "a.c": "int a;\n" })

@@ -1,6 +1,7 @@
 // The project's own dev servers, read from package.json's scripts. Pure; the controller runs them in a terminal tab, so
 // their output stays where the user can read it.
 import { Option, Schema } from "effect"
+import { ServerConnection, serverName } from "@/context/server"
 
 export type DevServer = { name: string; script: string; port: number }
 
@@ -25,6 +26,17 @@ const FRAMEWORKS: [RegExp, number][] = [
   [/\bvite(\s+--.*)?\s*$/, 5173],
   [/\b(webpack serve|webpack-dev-server|vue-cli-service serve)\b/, 8080],
 ]
+
+/**
+ * The computer a session runs on, when it is not this one: its servers start there, and their localhost is not the one
+ * this browser opens. Windows hands on the localhost of its own Linux.
+ */
+export const elsewhereOf = (conn: ServerConnection.Any) =>
+  conn.type === "sidecar" || ServerConnection.local(conn) ? undefined : serverName(conn)
+
+/** Keeps what was started on another server apart from the same folder on this one: a Linux of Windows is another. */
+export const startedOn = (conn: ServerConnection.Any) =>
+  ServerConnection.local(conn) ? "" : `${ServerConnection.key(conn)}\n`
 
 export function portOf(command: string) {
   const flag = Number(command.match(PORT)?.[1])

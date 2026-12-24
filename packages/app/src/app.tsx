@@ -81,6 +81,7 @@ import { FollowupQueueProvider } from "@/features/followup/followup-queue"
 import { SignatureRootAttribute, useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureStores } from "@/signature/frame/stores"
+import { SignatureWindowMaterial } from "@/signature/frame/window-material"
 import { SignatureHome } from "@/signature/session/home"
 import { PlaceOutlet } from "@/signature/places/outlet"
 import { StartupLaunch } from "@/signature/screens/startup/launch"
@@ -456,6 +457,7 @@ declare global {
       vectorLocal?: {
         status: () => Promise<import("@/utils/desktop-local").DesktopLocal>
       }
+      importSignins?: import("@/features/browser-agent/import-signins").ImportSigninsAPI
       voice?: {
         speak: (text: string) => Promise<{
           status: "spoken" | "unavailable" | "stopped" | "failed"
@@ -762,6 +764,8 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean }>) {
             const res = yield* Effect.promise(() => checkServerHealth(http))
             if (res.healthy) return true
             if (checkMode() === "background" || type === "http") return false
+            // The last answer is kept for a moment and comes back at once: without a pause this would spin until then.
+            yield* Effect.sleep("250 millis")
           }
         }).pipe(
           Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
@@ -933,6 +937,7 @@ export function AppInterface(props: {
           <VectorThemeSync />
           <SignatureRootAttribute />
           <SignatureStores />
+          <SignatureWindowMaterial />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
           <ConnectionGate disableHealthCheck={props.disableHealthCheck}>

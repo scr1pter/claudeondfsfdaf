@@ -886,7 +886,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Company switch for computer use (default: true). Enabling it does not grant the user's consent."
+          "description": "Company switch for Vector Hands (default: true). Enabling it does not grant the user's consent."
         },
         "default_app_access": {
           "type": "string",

@@ -1,5 +1,5 @@
 import { Select as Kobalte } from "@kobalte/core/select"
-import { Show, createMemo, onCleanup, splitProps, type ComponentProps, type JSX } from "solid-js"
+import { Show, createMemo, onCleanup, splitProps, untrack, type ComponentProps, type JSX } from "solid-js"
 import "./select-v2.css"
 
 function groupOptions<T>(options: T[], groupBy?: (x: T) => string): { category: string; options: T[] }[] {
@@ -63,7 +63,7 @@ export type SelectV2Props<T> = Omit<
   overlayZIndex?: number
   /** Keep a dialog-hosted popup inside that dialog's focus and accessibility boundary. */
   portalMount?: HTMLElement
-  /** Where the listbox is portalled. Inside a dialog, pass its content so the list opens above the dialog's layer. */
+  /** Where the listbox is portalled: the content of the dialog that holds the select, or the body outside a dialog. */
   mount?: HTMLElement
 }
 
@@ -125,6 +125,11 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
   onCleanup(stop)
 
   const grouped = createMemo(() => groupOptions(local.options, local.groupBy))
+  // Each time the options are read again, Kobalte selects what is left of the selection once more, and a selection
+  // closes the list. That one is nobody's choice, so an open list stays open.
+  const last = { options: untrack(grouped), reread: false }
+  let trigger: HTMLDivElement | undefined
+  let listbox: HTMLUListElement | undefined
 
   return (
     <Kobalte<T, { category: string; options: T[] }>
@@ -144,6 +149,7 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
       optionTextValue={(x) => (local.label ? local.label(x) : String(x as string))}
       optionGroupChildren="options"
       placeholder={local.placeholder}
+      closeOnSelection={!last.reread}
       sectionComponent={(sectionProps) => (
         <Kobalte.Section>
           <Show when={sectionProps.section.rawValue.category}>
@@ -172,9 +178,15 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
         </Kobalte.Item>
       )}
       onChange={(next) => {
+        const reread = last.options !== grouped()
+        last.options = grouped()
+        // The option that had the focus was drawn anew. The list passes the focus on to the new one.
+        if (reread && document.activeElement === document.body) listbox?.focus({ preventScroll: true })
         const v = next == null ? null : Array.isArray(next) ? ((next[0] as T) ?? null) : (next as T)
         local.onSelect?.(v)
         stop()
+        // Last, because a choice can change the options at once, which runs this again before Kobalte closes the list.
+        last.reread = reread
       }}
       onOpenChange={(open) => {
         local.onOpenChange?.(open)
@@ -182,6 +194,7 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
       }}
     >
       <Kobalte.Trigger
+        ref={trigger}
         as="div"
         data-component="select-v2"
         data-appearance={local.appearance ?? "base"}
@@ -207,13 +220,22 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
           <ChevronDown />
         </span>
       </Kobalte.Trigger>
-      <Kobalte.Portal mount={local.portalMount ?? local.mount}>
+      {/* A modal dialog takes the focus back from a list portalled to the body, which closes it, and marks it
+          aria-hidden under its own layer, so a list opened in a dialog goes into that dialog's content. */}
+      <Kobalte.Portal
+        mount={
+          local.portalMount ??
+          local.mount ??
+          trigger?.closest<HTMLElement>('[data-slot="dialog-content"]') ??
+          undefined
+        }
+      >
         <Kobalte.Content
           data-component="menu-v2-content"
           data-slot="select-v2-content"
           style={local.overlayZIndex === undefined ? undefined : { "z-index": local.overlayZIndex }}
         >
-          <Kobalte.Listbox data-slot="select-v2-listbox" />
+          <Kobalte.Listbox ref={listbox} data-slot="select-v2-listbox" />
         </Kobalte.Content>
       </Kobalte.Portal>
     </Kobalte>

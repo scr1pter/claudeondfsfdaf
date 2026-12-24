@@ -189,6 +189,8 @@ export function isOwnerOnlyRoute(method: string, route: string) {
   // command can run its template's shell snippets, so both are as powerful as a terminal. init runs the
   // init command, which the owner's config can replace with a template of its own.
   if (/\/session\/[^/]+\/(?:shell|command|init)(?:\/|$)/.test(route)) return true
+  // Whether a conversation asks before edits and commands is the owner's choice, made at the message box.
+  if (/\/session\/[^/]+\/mode(?:\/|$)/.test(route)) return true
   // Approving a permission request is how a session crosses the workspace boundary (an outside
   // directory, a guarded file), so only the owner may answer one, even for a guest's own session.
   if (/\/permission\/[^/]+\/reply(?:\/|$)/.test(route) || /\/session\/[^/]+\/permissions\//.test(route)) return true

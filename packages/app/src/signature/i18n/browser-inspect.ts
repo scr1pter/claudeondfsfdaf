@@ -38,6 +38,7 @@ export const browserInspect = {
   "vxs.inspect.pick.failed": "Couldn’t start picking",
   "vxs.inspect.pick.failed.closed": "Open a page first.",
   "vxs.inspect.pick.failed.agent": "Vector is using the page. Take over first.",
+  "vxs.inspect.pick.failed.private": "This tab is private, so Vector does not see it. Share it first.",
   "vxs.inspect.pick.failed.failed": "The page did not answer.",
   "vxs.inspect.pick.areaTag": "area · {{width}} × {{height}}",
   "vxs.inspect.pick.tag": "{{label}} · {{width}} × {{height}}",

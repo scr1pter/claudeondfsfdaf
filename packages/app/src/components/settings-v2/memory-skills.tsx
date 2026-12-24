@@ -584,7 +584,7 @@ const reloading = new WeakSet<VectorClient>()
 
 // Reloads the directory once no session in it is at work, so the new settings ask for trust without cutting a run
 // short. It outlives the page, since the owner may close Settings while a session runs.
-async function reloadWhenIdle(client: VectorClient) {
+export async function reloadWhenIdle(client: VectorClient) {
   if (reloading.has(client)) return
   reloading.add(client)
   for (;;) {

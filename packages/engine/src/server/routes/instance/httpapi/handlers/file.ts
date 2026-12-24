@@ -17,7 +17,12 @@ import { SessionAudience } from "@vectordevai/core/session/audience"
 import { Git } from "@/git"
 import { join } from "@/util/bom"
 import { PrivateAccess } from "@/tool/private-access"
+import { FileUndo } from "@/project/file-undo"
 import { ForbiddenError } from "@vectordevai/protocol/errors"
+import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
+import { Session } from "@/session/session"
+import { ApiFileUndoError } from "../groups/file"
+import { allowsSessionID } from "./session-access"
 
 export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handlers) =>
   Effect.gen(function* () {
@@ -25,6 +30,8 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
     const locations = yield* LocationServiceMap.Service
     const git = yield* Git.Service
     const audience = yield* SessionAudience.Service
+    const fileUndo = yield* FileUndo.Service
+    const session = yield* Session.Service
     const read = Effect.fn("FileHttpApi.privateRead")(function* (file: string, ancestors = false) {
       const access = PrivateAccess.make({
         guest: !(yield* RequestOwner.owner),
@@ -162,9 +169,9 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       )
     })
 
-    const write = Effect.fn("FileHttpApi.write")(function* (ctx: { payload: { path: string; content: string } }) {
+    // What every route that changes a workspace file asks first, whoever calls it.
+    const writable = Effect.fn("FileHttpApi.writable")(function* (target: string, field: string) {
       const directory = (yield* InstanceState.context).directory
-      const target = path.resolve(directory, ctx.payload.path)
       yield* read(target)
       const owner = yield* RequestOwner.owner
       yield* SessionAudienceHttp.assertDirectory(target, owner)
@@ -174,7 +181,7 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
         !FSUtil.contains(directory, target) ||
         !FSUtil.contains(FSUtil.realpath(directory), FSUtil.realpath(target))
       ) {
-        return yield* new InvalidRequestError({ message: "Path escapes the workspace.", field: "path" })
+        return yield* new InvalidRequestError({ message: "Path escapes the workspace.", field })
       }
       // git runs the programs its own directory names (hooks, config) as the owner, so a guest writing there would be
       // running a command. Judged on both the requested and the real path, in every spelling a file system reads as .git.
@@ -186,9 +193,14 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       ) {
         return yield* new InvalidRequestError({
           message: "Only the server owner can write git's files.",
-          field: "path",
+          field,
         })
       }
+    })
+
+    const write = Effect.fn("FileHttpApi.write")(function* (ctx: { payload: { path: string; content: string } }) {
+      const target = path.resolve((yield* InstanceState.context).directory, ctx.payload.path)
+      yield* writable(target, "path")
       const fs = yield* FSUtil.Service
       // The content route reads without the byte order mark, so its reader cannot send it back; losing it changes how
       // Windows programs read the file.
@@ -205,6 +217,22 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       }
     })
 
+    const refused = (error: FileUndo.UndoError) =>
+      new ApiFileUndoError({ name: "FileUndoError", data: { message: error.message, reason: error.reason } })
+
+    const undo = Effect.fn("FileHttpApi.undo")(function* (ctx: { payload: FileUndo.Input }) {
+      // A diff names its files from the repository's root, which is above the workspace when a subfolder is open.
+      yield* writable(path.resolve((yield* InstanceState.context).worktree, ctx.payload.file), "file")
+      if (ctx.payload.sessionID && !(yield* allowsSessionID(session, yield* RequestPrincipal, ctx.payload.sessionID)))
+        return yield* new ForbiddenError({ message: "This conversation is not open to you." })
+      return yield* fileUndo.undo(ctx.payload).pipe(Effect.mapError(refused))
+    })
+
+    const undoRestore = Effect.fn("FileHttpApi.undoRestore")(function* (ctx: { payload: FileUndo.RestoreInput }) {
+      yield* writable(path.resolve((yield* InstanceState.context).worktree, ctx.payload.file), "file")
+      return yield* fileUndo.restore(ctx.payload).pipe(Effect.mapError(refused))
+    })
+
     const status = Effect.fn("FileHttpApi.status")(function* () {
       return []
     })
@@ -216,6 +244,8 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       .handle("list", list)
       .handle("content", content)
       .handle("write", write)
+      .handle("undo", undo)
+      .handle("undoRestore", undoRestore)
       .handle("status", status)
   }),
 ).pipe(Layer.provide(locationServiceMapLayer))

@@ -297,6 +297,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector hat die Anmeldeseite in Ihrem Browser geöffnet. Nach Ihrer Zustimmung wechselt der Browser zu einer Seite, die nicht lädt, weil die Engine von Vector auf einem anderen Computer läuft. Kopieren Sie die vollständige Adresse dieser Seite aus der Adressleiste und fügen Sie sie hier ein.",
   "mcp.signIn.field": "Adresse der Seite, die nicht geladen wurde",
+  "mcp.signIn.noBrowser":
+    "Vector konnte keinen Browser öffnen. Öffnen Sie diesen Link auf diesem Computer, um sich anzumelden: {{url}}",
+  "mcp.signIn.open": "Anmeldeseite öffnen",
   "mcp.signIn.openAgain": "Anmeldeseite erneut öffnen",
   "mcp.signIn.finish": "Anmeldung abschließen",
   "mcp.signIn.problem.invalid":
@@ -413,6 +416,9 @@ export const dict = {
     "Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, Computersteuerung und wiederholte Tool-Aufrufe fragen weiterhin nach.",
   "toast.permissions.autoaccept.off.title": "Automatische Akzeptanz von Berechtigungen gestoppt",
   "toast.permissions.autoaccept.off.description": "Berechtigungsanfragen erfordern eine Genehmigung",
+  "toast.permissions.mode.failed.title": "Vector konnte den Modus nicht ändern",
+  "toast.permissions.mode.refused.description":
+    "Diese Unterhaltung wurde in einem anderen Fenster oder auf einem anderen Computer auf Manual gestellt. Ändere den Modus dort oder beginne eine neue Unterhaltung.",
   "toast.model.none.title": "Kein Modell ausgewählt",
   "toast.model.none.description": "Verbinden Sie einen Anbieter, um diese Sitzung zusammenzufassen",
   "toast.file.loadFailed.title": "Datei konnte nicht geladen werden",
@@ -747,7 +753,7 @@ export const dict = {
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Berechtigungen konnten nicht aktualisiert werden",
   "settings.permissions.page.description":
-    "Die Regel jedes Werkzeugs für den Agenten {{agent}} in diesem Ordner, aus deinen Einstellungen und den Standards von Vector. Um eine Regel zu ändern, bearbeite permission in deiner Einstellungsdatei.",
+    "Die Regel jedes Werkzeugs für den Agenten {{agent}} in diesem Ordner, aus deinen Einstellungen und den Standards von Vector. Um eine Regel zu ändern, bearbeite permission in deiner Einstellungsdatei. In Manual fragt Vector außerdem vor jeder Änderung und jedem Befehl, den deine eigene Einstellungsdatei nicht erlaubt.",
   "settings.permissions.approved.title": "Immer erlaubt",
   "settings.permissions.approved.description":
     "Wofür du in diesem Ordner Immer erlauben gewählt hast. Es bleibt erlaubt, bis du Vector beendest. Entferne einen Eintrag, damit wieder gefragt wird.",

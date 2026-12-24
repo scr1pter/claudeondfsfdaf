@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, mock, test } from "bun:test"
+import { hasNativeView } from "./native-views"
 
 // The browser's own window and the chat card, against stand-ins for Electron's windows and views.
 type Listener = (...input: unknown[]) => void
@@ -200,6 +201,19 @@ test("the chat card moves, changes with its session, hides under dialogs and goe
   expect(from.window.children).toHaveLength(1)
   browser.placeChatCard(from.event, { route: ROUTE })
   expect(from.window.children).toEqual([])
+})
+
+test("the window is told of the card and the pill for as long as either is there", async () => {
+  const from = opener()
+  const told = () => hasNativeView(from.window as unknown as Parameters<typeof hasNativeView>[0])
+  const bounds = { x: 0, y: 0, width: 380, height: 540 }
+  browser.placeChatCard(from.event, { route: ROUTE, bounds })
+  expect(told()).toBe(true)
+  await browser.placeStepPill(from.event, { tone: "driving", step: "", text: "Reading", bounds })
+  browser.placeChatCard(from.event, { route: ROUTE })
+  expect(told()).toBe(true)
+  await browser.placeStepPill(from.event)
+  expect(told()).toBe(false)
 })
 
 test("Review in the browser's window brings the chat's window forward and says why", () => {

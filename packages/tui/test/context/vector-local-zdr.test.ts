@@ -16,6 +16,7 @@ const status = (patch: Partial<ZdrStatus> = {}): ZdrStatus => ({
   unreadable: [],
   legacy: [],
   review: { privacy: "zdr", attested: [] },
+  log: { directory: "/home/me/.local/share/vector/log/network", retain_days: 30 },
   models: [
     { providerID: "anthropic", modelID: "claude", name: "Claude", status: "ready" },
     {

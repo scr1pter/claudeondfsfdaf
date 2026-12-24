@@ -885,16 +885,22 @@ export const schedule = Effect.fn("WorkflowRunner.schedule")(function* (input: I
           if (nodes.size >= WorkflowMarkers.MAX_NODES)
             throw new Error("Workflow state exceeded 32,000 nodes; narrow its inputs.")
           const stored = previous.get(key)
+          // Resuming runs what a stop cut short as well as what failed, in the session each already has.
           const reused =
             stored?.final &&
             (stored.status === "completed" ||
               (stored.status === "skipped" && stored.skippedReason !== "limit") ||
-              stored.status === "cancelled" ||
-              (stored.status === "failed" && input.retryFailed === false))
+              ((stored.status === "failed" || stored.status === "cancelled") && input.retryFailed === false))
+          // Stopping the run stops its running agents after the scheduler, so a resume can find their stop still unread.
+          // Read now, it would end the resumed run at once.
+          const stopped = stored?.pendingResult?.result.status === "cancelled" && input.retryFailed !== false
           const node: Node = reused
             ? stored
             : {
                 ...stored,
+                ...(stopped ? { pendingResult: undefined } : {}),
+                // The report lists every node that has an error, and this one gets another try.
+                error: undefined,
                 key,
                 stage: stage.id,
                 phase: stage.phase,

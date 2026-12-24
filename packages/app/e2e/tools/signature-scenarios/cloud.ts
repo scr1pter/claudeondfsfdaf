@@ -47,6 +47,8 @@ export type CloudOptions = ScenarioOptions & {
   account?: "signed-out" | "ended"
   /** Kept disks of an ended plan. */
   kept?: Record<string, unknown>
+  /** What a session carries, by its id. */
+  metadata?: Record<string, Record<string, unknown>>
 }
 
 /** What a test reads and drives in the page. */
@@ -54,8 +56,12 @@ export type FakeCloud = {
   calls: HostedCall[]
   runs: FakeRun[]
   refuse: Record<string, Failure>
+  /** The kinds of request whose answer is slow: taken out again, it arrives. */
+  waits: string[]
   /** The view of a run, as the desktop has it. */
   views: Record<string, { mode: string; phase: string; visible: boolean; bounds: DOMRectReadOnly }>
+  /** The runs whose own window is open and can type. A reload of the page leaves them open. */
+  driving: string[]
   /** How the next views come up: "live", or a phase they fail with. */
   next: string
   phase(id: string, phase: string, extra?: Record<string, unknown>): void
@@ -89,7 +95,9 @@ function fakeHosted(options: Install) {
     calls: [],
     runs: options.runs,
     refuse: options.refuse,
+    waits: [],
     views: {},
+    driving: [],
     next: "live",
     phase(id, phase, extra) {
       const view = cloud.views[id]
@@ -99,6 +107,9 @@ function fakeHosted(options: Install) {
       listeners.forEach((listener) => listener({ id, mode: view.mode, phase, ...extra }))
     },
     signed: (authenticated) => accounts.forEach((listener) => listener({ authenticated })),
+  }
+  const turn = async (kind: string) => {
+    while (cloud.waits.includes(kind)) await new Promise((go) => setTimeout(go, 20))
   }
   const pictures = new Map<string, HTMLElement>()
   // The native view: over everything in the page and no part of it.
@@ -172,40 +183,53 @@ function fakeHosted(options: Install) {
     run.reason = reason
     return { ok: true, body: { session: session(run) } }
   }
+  const serve = (input: HostedCall) => {
+    const refused = answers(input.kind)
+    if (refused) return refused
+    if (input.kind === "status")
+      return {
+        ok: true,
+        body: {
+          available: true,
+          access: "start",
+          plan,
+          hours: { used: 0.03 },
+          sessions: cloud.runs.map(session),
+          ...(options.kept ? { kept: options.kept } : {}),
+        },
+      }
+    if (input.kind === "takeover") return change(input.id, "takeover")
+    if (input.kind === "release") return change(input.id, "running")
+    if (input.kind === "stop") return change(input.id, "ended", "stopped")
+    if (input.kind === "start") {
+      const run: FakeRun = { id: `hs_${"c".repeat(26)}`, state: "running", title: String(input.title ?? "Job") }
+      cloud.runs.unshift(run)
+      return { ok: true, body: { session: session(run) } }
+    }
+    if (input.kind === "estimate") return { ok: true, body: { band: "1–2%" } }
+    return { ok: true, body: { jobs: [] } }
+  }
   const hosted = {
     request: async (input: HostedCall) => {
       cloud.calls.push(input)
-      const refused = answers(input.kind)
-      if (refused) return refused
-      if (input.kind === "status")
-        return {
-          ok: true,
-          body: {
-            available: true,
-            access: "start",
-            plan,
-            hours: { used: 0.03 },
-            sessions: cloud.runs.map(session),
-            ...(options.kept ? { kept: options.kept } : {}),
-          },
-        }
-      if (input.kind === "takeover") return change(input.id, "takeover")
-      if (input.kind === "release") return change(input.id, "running")
-      if (input.kind === "stop") return change(input.id, "ended", "stopped")
-      if (input.kind === "start") {
-        const run: FakeRun = { id: `hs_${"c".repeat(26)}`, state: "running", title: String(input.title ?? "Job") }
-        cloud.runs.unshift(run)
-        return { ok: true, body: { session: session(run) } }
-      }
-      if (input.kind === "estimate") return { ok: true, body: { band: "1–2%" } }
-      return { ok: true, body: { jobs: [] } }
+      const answer = serve(input)
+      await turn(input.kind)
+      return answer
     },
     liveView: async (input: { id: string; mode: string }) => {
       cloud.calls.push({ kind: "window", ...input })
+      cloud.driving = cloud.driving.filter((run) => run !== input.id).concat(input.mode === "control" ? [input.id] : [])
       return { ok: true }
+    },
+    endControl: async (id: string) => {
+      if (!cloud.driving.includes(id)) return false
+      cloud.calls.push({ kind: "end-control", id })
+      cloud.driving = cloud.driving.filter((run) => run !== id)
+      return true
     },
     files: async (input: { id: string }) => {
       cloud.calls.push({ kind: "files", ...input })
+      await turn("files")
       return answers("files") || { ok: true, ready: true, expiresAt: Date.now() + 24 * 3_600_000 }
     },
     open: async () => ({ ok: true }),
@@ -283,13 +307,17 @@ export async function installCloud(page: Page, options: CloudOptions = {}) {
     account: options.account,
     kept: options.kept,
   } satisfies Install)
-  await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
+  await servePlatform(page)
+}
+
+/** Gives the web build's platform object what the page has in `window.__hostedPlatform`. */
+export const servePlatform = (page: Page) =>
+  page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
     const body = (await response.text()).replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
     if (!body.includes("__hostedPlatform")) throw new Error("entry.tsx no longer declares its platform object")
     return route.fulfill({ response, body })
   })
-}
 
 /** The chat's saved links, newest first. */
 export const links = (runs: string[], now: number, input: { server?: string; session?: string } = {}) =>
@@ -304,7 +332,10 @@ export const links = (runs: string[], now: number, input: { server?: string; ses
 
 export default function scenario(options: CloudOptions = {}): Scenario {
   const inner = sidebarScenario({ ...options, panels: true, open: "sim" })
-  const rename = <T extends { id: string }>(row: T) => (row.id === CLOUD_ID ? { ...row, title: CLOUD_TITLE } : row)
+  const rename = <T extends { id: string }>(row: T) => {
+    const metadata = options.metadata?.[row.id]
+    return { ...row, ...(row.id === CLOUD_ID ? { title: CLOUD_TITLE } : {}), ...(metadata ? { metadata } : {}) }
+  }
   const sessions = inner.mock.sessions.map(rename)
   const messages = inner.mock.pageMessages
   type Item = { info: { role?: string }; parts: { type: string; text?: string }[] }

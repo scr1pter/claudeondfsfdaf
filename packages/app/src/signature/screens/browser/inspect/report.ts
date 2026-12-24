@@ -100,20 +100,17 @@ export function logPart(row: LogRow, page: string) {
   )
 }
 
+type Shot = { mime: string; dataUrl: string }
+const pictureOf = (part: ImageAttachmentPart, shot: Shot): ImageAttachmentPart => ({
+  type: "image",
+  id: `${part.id}_picture`,
+  filename: `${part.filename}.png`,
+  mime: shot.mime,
+  dataUrl: shot.dataUrl,
+})
 /** The part and the picture that goes with it, which follows it and carries its name. */
-const withPicture = (part: ImageAttachmentPart, shot: { mime: string; dataUrl: string } | undefined) =>
-  shot
-    ? [
-        part,
-        {
-          type: "image" as const,
-          id: uuid(),
-          filename: `${part.filename}.png`,
-          mime: shot.mime,
-          dataUrl: shot.dataUrl,
-        },
-      ]
-    : [part]
+const withPicture = (part: ImageAttachmentPart, shot: Shot | undefined) =>
+  shot ? [part, pictureOf(part, shot)] : [part]
 
 /** An element as the desktop's picker described it. The page writes ids and classes, so none of them is in the name. */
 export const elementParts = (text: string, shot?: { mime: string; dataUrl: string }) =>
@@ -206,8 +203,9 @@ export function splitAttachments(files: readonly ImageAttachmentPart[]) {
         const next = files[index + 1]
         const pick = report.kind === "element" || report.kind === "area"
         const number = pick ? kept.chips.filter((chip) => chip.number !== undefined).length + 1 : undefined
-        const picture =
-          pick && next?.mime.startsWith("image/") && next.filename === `${part.filename}.png` ? next : undefined
+        const follows = pick && next?.mime.startsWith("image/") && next.filename === `${part.filename}.png`
+        // In a message that was taken back the picture is in the element's own file.
+        const picture = follows ? next : part.shot && pictureOf(part, part.shot)
         return { ...kept, chips: [...kept.chips, { part, report, picture, number }] }
       }
       if (kept.chips.some((chip) => chip.picture === part)) return kept

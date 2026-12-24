@@ -3,7 +3,7 @@
 // something is dragged over the box. The state stays in components/prompt-input.tsx; these only draw. Their look is in
 // docks.css.
 
-import { createMemo, For, Match, Show, Switch } from "solid-js"
+import { type ComponentProps, createMemo, For, Match, Show, Switch } from "solid-js"
 import { getFilename, getFilenameTruncated } from "@vectordevai/core/util/path"
 import type { Research } from "@vectordevai/schema/research"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -17,9 +17,13 @@ import {
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { ContextItem, ImageAttachmentPart } from "@/context/prompt"
 import { useLanguage } from "@/context/language"
+import { PreviewChips } from "@/features/preview-inspect/preview-chips"
+import { isPreviewAttachment } from "@/features/preview-inspect/preview-inspect-model"
 import { DEPTHS, SCOPES, scopeLabel, type Depth } from "@/features/research/research-model"
+import { TerminalFailureChips } from "@/features/terminal-failure/terminal-failure-chips"
+import { isFailureAttachment } from "@/features/terminal-failure/terminal-failure-model"
 import { ErrorGlyph, LogGlyph, TargetGlyph } from "../screens/browser/inspect/glyphs"
-import { splitAttachments, type Chip } from "../screens/browser/inspect/report"
+import { readReport, splitAttachments, type Chip } from "../screens/browser/inspect/report"
 import { chipRemoved } from "../screens/browser/inspect/store"
 import { PlanChip } from "../screens/plan/plan-chip"
 import { ChipMenuRadioItem } from "./chip-menu"
@@ -27,14 +31,37 @@ import { ChipMenuRadioItem } from "./chip-menu"
 // The board's small cross (the tile's and the chip's Remove).
 const CROSS = "M6.5 6.5l11 11M17.5 6.5l-11 11"
 
-const size = (bytes: number) => {
+export const size = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/** The attached files, one 48 px tile each: the picture (or a file mark), its name along the bottom, and Remove. */
-export function SignatureAttachments(props: {
+/**
+ * What is attached to the message: a failed terminal command or page errors as the chip that opens what will be sent
+ * (today's own), what Inspect picked or read as its own chip, and every other file as a tile.
+ */
+export function SignatureAttachments(props: ComponentProps<typeof FileTiles>) {
+  const errors = createMemo(() =>
+    props.attachments.filter((attachment) => isPreviewAttachment(attachment) && !readReport(attachment)),
+  )
+  const files = createMemo(() =>
+    props.attachments.filter((attachment) => !isFailureAttachment(attachment) && !errors().includes(attachment)),
+  )
+  return (
+    <>
+      <TerminalFailureChips attachments={props.attachments} onRemove={props.onRemove} />
+      <PreviewChips attachments={errors()} onRemove={props.onRemove} />
+      <FileTiles attachments={files()} onOpen={props.onOpen} onRemove={props.onRemove} />
+    </>
+  )
+}
+
+/**
+ * What Inspect attached, a chip each, and the other files, one 48 px tile each: the picture (or a file mark), its name
+ * along the bottom, and Remove.
+ */
+function FileTiles(props: {
   attachments: ImageAttachmentPart[]
   /** Open a picture at full size. */
   onOpen: (attachment: ImageAttachmentPart) => void

@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, onCleanup, Show, Suspense, type JSX } 
 import { OffInLocal } from "@/features/local/off-in-local"
 import type { McpSource, Translate } from "./connections-model"
 import { ChevronDown, Drawing } from "./glyphs"
-import { holdShortcuts, keepFocus } from "./keep-focus"
+import { keepFocus } from "./keep-focus"
 import type { RepositoryTools } from "./tool-sources"
 
 const TONE: Record<McpSource["status"], "ready" | "needs" | "failed" | "quiet"> = {
@@ -47,7 +47,6 @@ export function McpDialog(props: DialogProps) {
 }
 
 function McpBody(props: DialogProps) {
-  holdShortcuts()
   const servers = props.repository.servers
   const list = () => props.servers.filter((server) => !server.plugin)
   // Open at once when there is no server yet, so the way to add the first one is in sight, until the person chooses.
