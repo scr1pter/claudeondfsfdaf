@@ -78,13 +78,13 @@ describe("signature states", () => {
 describe("signature flag seed", () => {
   test("writes the flag into settings.v3 and the first-paint mirror", () => {
     const entries = signatureStorage()
-    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ shell: { signature: true } })
+    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ shell: { signatureChoice: true } })
     expect(entries[SIGNATURE_MIRROR_KEY]).toBe("1")
   })
 
   test("off seeds the old shell and keeps the caller's settings and entries", () => {
     const entries = signatureStorage({ on: false, settings: { general: { a: 1 }, shell: { other: 2 } }, storage: { k: "v" } })
-    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ general: { a: 1 }, shell: { other: 2, signature: false } })
+    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ general: { a: 1 }, shell: { other: 2, signatureChoice: false } })
     expect(entries[SIGNATURE_MIRROR_KEY]).toBe("0")
     expect(entries.k).toBe("v")
   })
