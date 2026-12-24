@@ -773,13 +773,23 @@ export default function NewLayout(props: ParentProps) {
   const [parallelCompareRuntimes, setParallelCompareRuntimes] = createSignal(false)
   const [externalAgentStatuses, setExternalAgentStatuses] = createSignal<ExternalAgent.Detection[]>([])
   const [externalAgentsChecking, setExternalAgentsChecking] = createSignal(false)
+  // An agent's copy and its session are on this computer, whichever server is open.
+  const agentEngine = createMemo(() => {
+    const local = signature()
+      ? (server.list.find(ServerConnection.builtin) ??
+        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
+      : undefined
+    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
+    const context = global.ensureServerCtx(local)
+    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
+  })
   // Claude Code, Codex and Cursor make their own connections, which Vector Local does not see, so they do not start
   // while it is on (desktop main refuses them too). Their tiles stay, labelled Off in Vector Local.
-  const localReader = useLocalStatus()
+  const localReader = useLocalStatus({ sdk: () => agentEngine().sdk })
   const externalOffInLocal = () => localReader.status()?.policy.enabled === true
   // They also send the prompt and files to providers Vector has no agreement for, so they do not start while zero data
   // retention is on or cannot be read (desktop main asks the engine again before every start).
-  const zdrReader = useZdrStatus()
+  const zdrReader = useZdrStatus({ server: () => agentEngine().connection })
   const externalOffInZdr = () =>
     hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
   const [parallelFilter, setParallelFilter] = createSignal("")
@@ -1120,16 +1130,6 @@ export default function NewLayout(props: ParentProps) {
     parallelLauncherWasOpen = open
   })
 
-  // An agent's copy and its session are on this computer, whichever server is open.
-  const agentEngine = createMemo(() => {
-    const local = signature()
-      ? (server.list.find(ServerConnection.builtin) ??
-        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
-      : undefined
-    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
-    const context = global.ensureServerCtx(local)
-    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
-  })
   const routeProjectPath = () => projectPathFromWorkspaceRoute(location.pathname)
   const routeSessionDirectory = () => {
     const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
@@ -5255,6 +5255,7 @@ export default function NewLayout(props: ParentProps) {
       runtimeLabel: parallelRuntimeLabel,
       runtimeReady: parallelRuntimeReady,
       hosts: hostLocallyRows,
+      hostsOff: { status: localReader.status, client: localReader.client, zdr: externalOffInZdr },
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,

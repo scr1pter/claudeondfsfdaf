@@ -2,6 +2,8 @@
 // keyboard, against a fake desktop bridge that records its calls: nothing here starts an agent, merges or pushes.
 // Run: bunx playwright test e2e/signature/workflow-runs.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, NOW, projects, WARN_ID } from "../tools/signature-scenarios/base"
 import scenario, {
@@ -12,6 +14,7 @@ import scenario, {
 } from "../tools/signature-scenarios/workflow-runs"
 import { HOST_FOOTNOTE } from "../../src/features/agents/host-locally-model"
 import { seedSignature } from "./flag"
+import { answerRetention } from "./retention"
 
 async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean } = {}) {
   const setup = scenario(options)
@@ -884,3 +887,48 @@ for (const [name, address] of [
       .toContain(`"parentSessionId":"${WARN_ID}"`)
     expect(created.filter((path) => path === "/session")).toEqual([])
   })
+
+for (const [rule, limit] of [
+  ["Vector Local", "parallel-external-off-in-local"],
+  ["zero data retention", "parallel-external-off-in-zdr"],
+] as const)
+  for (const on of ["this computer", "the selected server"] as const)
+    test(`the launcher ${on === "this computer" ? "says" : "does not say"} ${rule} is on when it is on ${on}`, async ({
+      page,
+    }) => {
+      const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+      await besideBox(page)
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+      for (const [server, enabled] of [
+        [here, on === "this computer"],
+        [box, on !== "this computer"],
+      ] as const) {
+        const local = {
+          policy: { ...LocalPolicy.OFF, enabled: enabled && rule === "Vector Local" },
+          locked: [],
+          log: { directory: "/home/you/.local/share/vector/local", retain_days: 30 },
+          agent: false,
+          sources: LocalSources.SOURCES,
+        }
+        const answers: Record<string, object> = {
+          "/local": local,
+          "/experimental/capabilities": { zeroDataRetention: true },
+        }
+        await page.route(
+          (url) => url.origin === server && url.pathname in answers,
+          (route) => route.fulfill({ json: answers[new URL(route.request().url()).pathname], headers }),
+        )
+        await answerRetention(page, () => ({ enabled: enabled && rule !== "Vector Local" }), server)
+      }
+      await page.addInitScript((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+      await page.goto(`/server/${base64Encode(here)}/session/${WARN_ID}`)
+      await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+      await page.keyboard.press("ControlOrMeta+Shift+W")
+      const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+      await expect(launcher).toBeVisible()
+      const limits = launcher.locator('[data-component^="parallel-external-off-in"]')
+      if (on === "this computer") return expect(limits).toHaveAttribute("data-component", limit)
+      // The launcher is up, so what the engines said as the page opened is in.
+      await expect(launcher.getByRole("radio", { name: /^Vector/ })).toContainText("Ready")
+      await expect(limits).toHaveCount(0)
+    })

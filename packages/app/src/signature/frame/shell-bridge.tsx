@@ -16,6 +16,7 @@ import type { AgentTeam, ParallelWorkspaceRecord, SwarmRunRecord, TeamTopology }
 import type { CollaborationShape } from "@/pages/layout-collaboration"
 import type { RunModel } from "@/signature/screens/workflows/runs/model"
 import type { WorkspaceMode } from "@/utils/workspace-mode"
+import type { LocalStatus, VectorClient } from "@vectordevai/sdk/v2/client"
 
 /** One value a screen reads and writes; NewLayout keeps it. */
 export type Field<T> = { get: Accessor<T>; set(value: T): void }
@@ -100,6 +101,12 @@ export type LauncherForm = {
   runtimeReady: Accessor<boolean>
   /** Every tool Vector can start on this computer, with its state. */
   hosts: Accessor<HostRow[]>
+  /** Why none of them starts: Vector Local or zero data retention on this computer, where they run. */
+  hostsOff: {
+    status: Accessor<LocalStatus | undefined>
+    client: Accessor<VectorClient | undefined>
+    zdr: Accessor<string | undefined>
+  }
   checkHosts(): Promise<void>
   /** Opens the dialog that chooses, installs or signs in to one of them. */
   openHosts(): Promise<void>
@@ -278,6 +285,7 @@ const empty: ShellBridge = {
     runtimeLabel: (runtime) => runtime,
     runtimeReady: () => false,
     hosts: () => [],
+    hostsOff: { status: () => undefined, client: () => undefined, zdr: () => undefined },
     checkHosts: idle,
     openHosts: idle,
     providerReady: () => false,
