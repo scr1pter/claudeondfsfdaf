@@ -212,11 +212,15 @@ class FakeContents extends Emitter {
 
 const views: FakeView[] = []
 class FakeView {
-  readonly webContents: FakeContents
+  readonly page: FakeContents
+  /** As Electron does: a view has none once its page is gone, whatever the types say. */
+  get webContents() {
+    return this.page.destroyed ? (undefined as unknown as FakeContents) : this.page
+  }
   bounds?: unknown
   visible = true
   constructor(readonly options: { webPreferences: Record<string, unknown> }) {
-    this.webContents = new FakeContents()
+    this.page = new FakeContents()
     views.push(this)
   }
   setBackgroundColor() {}
@@ -341,6 +345,21 @@ describe("hosting the agent browser", () => {
     // The park window lives only while it holds a view.
     await run({ contextId: "ses_park", command: "closeBrowser" })
     expect(host.destroyed).toBe(true)
+  })
+
+  test("the hidden window closing as Vector quits opens no other for the pages still there", async () => {
+    await run({ contextId: "ses_quit", command: "openTab", url: "http://localhost:3000/one" })
+    const [first, host] = [latest(), park()!]
+    await run({ contextId: "ses_quit", command: "openTab", url: "http://localhost:3000/two" })
+    const [second, before] = [latest(), windows.length]
+    agent.setLeaving(() => true)
+    host.destroy()
+    first.webContents.close()
+    second.webContents.close()
+    agent.setLeaving(() => false)
+    expect(windows.length).toBe(before)
+    expect((await run({ contextId: "ses_quit", command: "listTabs" })).tabs).toEqual([])
+    await run({ contextId: "ses_quit", command: "closeBrowser" })
   })
 
   test("a parked page the browser does not draw is told it is shown before input or a picture, until a Preview shows it", async () => {
@@ -1135,7 +1154,9 @@ describe("tabs", () => {
     await run({ contextId, command: "openUrl", url: "http://localhost:3000/form" })
     const form = latest().webContents
     const calls = { count: 0 }
-    form.executeJavaScriptInIsolatedWorld = (async () => {
+    form.executeJavaScriptInIsolatedWorld = (async (_world: number, scripts: { code: string }[]) => {
+      // Whether the page is drawn is asked first, and says nothing of its fields.
+      if (scripts[0]!.code.startsWith(`(${drawn.toString()})`)) return undefined
       calls.count++
       // The selector is found, its field is looked at and takes the focus, and the focus stays.
       return calls.count === 1 ? true : calls.count <= 3 ? { ok: true } : false
@@ -1354,7 +1375,7 @@ describe("tabs", () => {
     await run({ ...id, command: "attach", bounds: BOUNDS }, beside.event)
     expect(own.window.children.has(page)).toBe(true)
     own.window.emit("close")
-    expect(page.webContents.isDestroyed()).toBe(true)
+    expect(page.page.isDestroyed()).toBe(true)
     expect(await run({ ...id, command: "listTabs" })).toMatchObject({ tabs: [] })
   })
 

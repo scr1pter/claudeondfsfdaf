@@ -35593,6 +35593,19 @@
               "type": {
                 "type": "string",
                 "enum": ["busy"]
+              },
+              "waiting": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  }
+                },
+                "required": ["model"],
+                "additionalProperties": false
               }
             },
             "required": ["type"],
