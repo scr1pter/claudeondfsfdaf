@@ -1110,7 +1110,7 @@ test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a fre
   await expect(terminal).toHaveText(before)
   expect(await saved("terminal.toggle")).toBeUndefined()
 
-  await settings.getByRole("button", { name: "Close settings", exact: true }).click()
+  await settings.getByRole("button", { name: "Back to Vector", exact: true }).click()
   await expect(settings).toHaveCount(0)
   await expect(page).toHaveURL(session)
   await expect(sidebar).toBeVisible()

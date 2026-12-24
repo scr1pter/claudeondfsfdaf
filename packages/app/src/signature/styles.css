@@ -4,6 +4,7 @@
  * html[data-shell="signature"], so with the flag off nothing here matches.
  */
 @import "./frame/frame.css";
+@import "./frame/window-cover.css";
 @import "./sidebar/sidebar.css";
 @import "./sidebar/tree/tree.css";
 @import "./header/header.css";
