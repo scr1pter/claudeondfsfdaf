@@ -206,6 +206,46 @@ test("the focus goes back to a limit's menu after Save anyway, and after Cancel"
   await expect(menu).toBeFocused()
 })
 
+test("a limit's menu keeps the focus while a slow save runs, and does not open", async ({ page }) => {
+  const app = await open(page, { settings: "subagents" })
+  const answer = Promise.withResolvers<void>()
+  await page.route("**/global/config*", async (route) => {
+    if (route.request().method() === "PATCH") await answer.promise
+    await route.fallback()
+  })
+  const menu = root(page).getByRole("button", { name: /^At once / })
+  await menu.click()
+  await page.getByRole("menuitemradio", { name: /^4/ }).click()
+  await expect.poll(() => app.saves.length).toBe(1)
+  await expect(menu).toBeFocused()
+  await menu.press("Enter")
+  await expect(menu).toHaveAttribute("aria-expanded", "false")
+  answer.resolve()
+  await expect(menu).toContainText("4")
+  await expect(menu).toBeFocused()
+  await menu.press("Enter")
+  await expect(page.getByRole("menuitemradio", { name: /^4/ })).toBeFocused()
+})
+
+test("a switch whose question starts a slow save has the focus again when it is saved", async ({ page }) => {
+  await open(page, { settings: "subagents", idle: false })
+  const engine = Promise.withResolvers<void>()
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() === "PATCH") await engine.promise
+    return route.fallback()
+  })
+  const workflows = toggle(page, "Workflows")
+  await workflows.press("Space")
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save anyway" }).press("Enter")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(workflows).toBeDisabled()
+  // Longer than the frame looks for the place the keyboard goes back to.
+  await page.waitForTimeout(800)
+  engine.resolve()
+  await expect(workflows).toBeEnabled()
+  await expect(workflows).toBeFocused()
+})
+
 test("workflows and the question before a run are the same setting here and on the Playbooks page", async ({
   page,
 }) => {
@@ -264,6 +304,37 @@ test("a pick made while workflows are being turned off does not turn them on aga
   await expect(toggle(page, "Workflows")).not.toBeChecked()
   await page.waitForTimeout(500)
   expect(app.saves).toMatchObject([{ permission: { workflow: "deny" } }])
+})
+
+test("a typed workflow limit stays when Before a run changes, a decimal comma is refused, and Reset says what it keeps", async ({
+  page,
+}) => {
+  const app = await open(page, {
+    settings: "playbooks",
+    config: { ...usageConfig, budget: { workflow: { max_agents: 50, usd: 5 } } },
+  })
+  const limits = root(page).getByRole("group", { name: "Workflow limits" })
+  const spend = limits.getByRole("textbox", { name: "Spend per run (USD)" })
+  await expect(spend).toHaveValue("5")
+  await spend.fill("0,50")
+  await root(page)
+    .getByRole("button", { name: /^Before a run/ })
+    .click()
+  await page.getByRole("menuitemradio", { name: "Run within these limits without asking" }).click()
+  await expect.poll(() => app.saves).toEqual([{ permission: { workflow: "allow" } }])
+  await expect(root(page).getByRole("button", { name: /^Before a run/ })).toContainText("Run within")
+  await expect(spend).toHaveValue("0,50")
+  await button(page, "Save workflow limits").click()
+  await expect(root(page).getByRole("alert")).toHaveText(
+    "Spend per run (USD): Use a point for cents, as in 1.50, and commas only between thousands.",
+  )
+  expect(app.saves).toHaveLength(1)
+  await spend.fill("0.50")
+  await button(page, "Save workflow limits").click()
+  await expect.poll(() => app.saves[1]).toEqual({ budget: { workflow: { usd: 0.5 } } })
+  await expect(button(page, "Reset to defaults")).toHaveAccessibleDescription(
+    "Reset to defaults keeps your spend and token limits.",
+  )
 })
 
 test("workflows turned off as a tool show as off", async ({ page }) => {

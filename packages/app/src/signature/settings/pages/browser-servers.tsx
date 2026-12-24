@@ -9,7 +9,8 @@ import { probePreviewUrl } from "@/pages/session/preview-panel"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { setBeginningServer, setStartedServer, startedServer } from "../../screens/browser/control-store"
-import { devServers, packageManager, type DevServer } from "../../screens/browser/dev-servers"
+import { devServers, elsewhereOf, packageManager, startedOn, type DevServer } from "../../screens/browser/dev-servers"
+import { endedThere } from "../../screens/browser/use-dev-servers"
 import { useSettingsRepository } from "../page-data"
 import { SettingsCard, SettingsCardRow, SettingsSection } from "../parts"
 import { startedUnder } from "./browser-model"
@@ -52,8 +53,12 @@ export function LocalServers() {
   )
   const list = createMemo(() => found.latest?.servers ?? [])
   // The task's own folder first: its Browser pane started the server there.
+  const place = createMemo(() => elsewhereOf(sdk().server))
+  const remembered = (key: string) => `${startedOn(sdk().server)}${key}`
   const startedHere = (server: DevServer) =>
-    startedUnder([ctx.bridge.sessionDirectory(), found.latest?.directory], server.script, startedServer)
+    startedUnder([ctx.bridge.sessionDirectory(), found.latest?.directory], server.script, (key) =>
+      startedServer(remembered(key)),
+    )
   const key = (server: DevServer) => `${found.latest?.directory}\n${server.script}`
   // The sample draws the board's server as one Vector started, for the board comparison of the web build.
   const ours = (server: DevServer) =>
@@ -61,6 +66,16 @@ export function LocalServers() {
 
   const check = () =>
     list().forEach((server) => {
+      // What answers on this computer says nothing of a repository elsewhere: its terminal there is asked for.
+      if (place()) {
+        const started = startedHere(server)
+        if (!started) return
+        const id = remembered(started.key)
+        void endedThere(sdk().ensureDirSdkContext(started.directory).client, started.terminal).then((ended) => {
+          if (ended && startedServer(id) === started.terminal) setStartedServer(id, undefined)
+        })
+        return
+      }
       void probePreviewUrl(`http://localhost:${server.port}`).then((up) => setState("up", key(server), up))
     })
   createEffect(() => {
@@ -76,8 +91,8 @@ export function LocalServers() {
     const gone = () => {
       setState("stopped", id, true)
       if (!started) return
-      setStartedServer(started.key, undefined)
-      setBeginningServer(started.key, undefined)
+      setStartedServer(remembered(started.key), undefined)
+      setBeginningServer(remembered(started.key), undefined)
     }
     if (!started) return gone()
     const failed = () =>
@@ -125,14 +140,27 @@ export function LocalServers() {
                       </span>
                     }
                   >
-                    <span data-u37="state" data-up={state.up[key(server)] ? "" : undefined}>
-                      <span data-part="dot" aria-hidden="true" />
-                      {ctx.t(
-                        state.up[key(server)]
-                          ? "vxs.settings.browser.servers.running"
-                          : "vxs.settings.browser.servers.stopped",
-                      )}
-                    </span>
+                    <Show
+                      when={!place()}
+                      fallback={
+                        <span data-u37="state" data-up={ours(server) ? "" : undefined}>
+                          <span data-part="dot" aria-hidden="true" />
+                          {ctx.t(
+                            ours(server) ? "vxs.settings.browser.servers.startedOn" : "vxs.settings.browser.servers.on",
+                            { server: place() ?? "" },
+                          )}
+                        </span>
+                      }
+                    >
+                      <span data-u37="state" data-up={state.up[key(server)] ? "" : undefined}>
+                        <span data-part="dot" aria-hidden="true" />
+                        {ctx.t(
+                          state.up[key(server)]
+                            ? "vxs.settings.browser.servers.running"
+                            : "vxs.settings.browser.servers.stopped",
+                        )}
+                      </span>
+                    </Show>
                     <Show when={ours(server)}>
                       <VxsButton
                         kind="ghost"

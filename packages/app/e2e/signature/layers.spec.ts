@@ -18,12 +18,18 @@ async function start(page: Page, setup: Setup, input: { width?: number; storage?
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
-/** The spots of `box` (its middle and just inside its corners) where a press reaches something else, by name. */
+/**
+ * The spots of `box` (its middle and just inside its corners) where something else lies over it, by name. An open modal
+ * switches presses off for all that is outside it, wherever that lies; they are on for `box` while it is asked.
+ */
 const covered = (box: Locator) =>
-  box.evaluate((element) => {
+  box.evaluate((element: HTMLElement) => {
+    const before = element.style.getPropertyValue("pointer-events")
+    const priority = element.style.getPropertyPriority("pointer-events")
+    element.style.setProperty("pointer-events", "auto", "important")
     const { left, top, right, bottom } = element.getBoundingClientRect()
     const inside = (value: number, size: number) => Math.min(Math.max(value, 1), size - 1)
-    return [
+    const found = [
       [(left + right) / 2, (top + bottom) / 2],
       [left + 14, top + 14],
       [right - 14, top + 14],
@@ -33,6 +39,8 @@ const covered = (box: Locator) =>
       const hit = document.elementFromPoint(inside(x!, innerWidth), inside(y!, innerHeight))
       return hit && element.contains(hit) ? [] : [hit?.outerHTML.slice(0, 120) ?? "nothing"]
     })
+    element.style.setProperty("pointer-events", before, priority)
+    return found
   })
 
 const onTop = (box: Locator) => expect.poll(() => covered(box)).toEqual([])
@@ -67,6 +75,8 @@ test("the coordinated runs drawer covers the sidebar, the chat and the popped-ou
   await openRuns(page)
   await onTop(runs(page))
   await under(tasks(page))
+  await under(page.locator("[data-vxs-sidebar]"))
+  await under(page.locator("[data-vector-main-stage]"))
 })
 
 test("the agent launcher lies above the popped-out Tasks panel, and its model list above the launcher", async ({
@@ -75,6 +85,7 @@ test("the agent launcher lies above the popped-out Tasks panel, and its model li
   await start(page, runsScenario({}), { storage: poppedOut })
   const launcher = await openLauncher(page)
   await onTop(launcher)
+  await under(tasks(page))
   await launcher.getByRole("button", { name: /^Model: / }).click()
   await onTop(models(page))
 })
@@ -100,7 +111,8 @@ test("a menu left open goes away when a sheet opens by keyboard", async ({ page 
   await onTop(models(page))
   await page.keyboard.press("ControlOrMeta+Shift+w")
   await onTop(page.getByRole("dialog", { name: "New isolated agent" }))
-  await expect(models(page)).toHaveCount(0)
+  // Hidden ones count: the launcher hides everything outside it from assistive technology.
+  await expect(page.getByRole("dialog", { name: "Choose model", includeHidden: true })).toHaveCount(0)
 })
 
 test("a message stays above a sheet opened after it", async ({ page }) => {
@@ -119,11 +131,14 @@ test("a message stays above a sheet opened after it", async ({ page }) => {
   await onTop(message)
 })
 
-test("in a narrow window the Tasks pane covers the chat, and the launcher covers the pane", async ({ page }) => {
+test("in a narrow window the Tasks pane covers the chat and the open sidebar, and the launcher covers the pane", async ({
+  page,
+}) => {
   await start(page, runsScenario({}), {
     width: 760,
-    storage: { ...poppedOut, "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "hidden", width: 383 }) },
+    storage: { ...poppedOut, "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 300 }) },
   })
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
   await onTop(tasks(page))
   await page.keyboard.press("ControlOrMeta+Shift+w")
   await onTop(page.getByRole("dialog", { name: "New isolated agent" }))

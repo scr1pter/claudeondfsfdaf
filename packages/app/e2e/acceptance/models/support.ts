@@ -263,12 +263,9 @@ export async function setModelShown(page: Page, search: string, name: string, on
   await panel.getByPlaceholder("Search models").fill(search)
   const input = panel.getByRole("switch", { name, exact: true })
   await expect(input).toHaveCount(1)
-  if ((await input.isChecked()) !== on)
-    await panel
-      .locator('[data-component="switch"]')
-      .filter({ has: input })
-      .locator('[data-slot="switch-control"]')
-      .click()
+  // `has` looks inside each switch, so its locator starts from the page, not from the panel around them.
+  const row = panel.locator('[data-component="switch"]').filter({ has: page.getByRole("switch", { name, exact: true }) })
+  if ((await input.isChecked()) !== on) await row.locator('[data-slot="switch-control"]').click()
   if (on) await expect(input).toBeChecked()
   else await expect(input).not.toBeChecked()
   await page.keyboard.press("Escape")

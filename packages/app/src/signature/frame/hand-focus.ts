@@ -6,12 +6,13 @@ const ready = (el: HTMLElement) => el.isConnected && el.checkVisibility() && !el
 
 /**
  * Does `act`. If that leaves the focus on nothing, it goes to the first of `next` (selectors, best first) that can
- * take it. Someone whose focus is still somewhere keeps it.
+ * take it. Someone whose focus is still somewhere keeps it, and someone who had none gets none. `fromMenu`: a menu's row
+ * acts once its menu is gone, so nothing has the focus before `act` either.
  */
-export function handFocus(act: () => void, next: string[]) {
+export function handFocus(act: () => void, next: string[], fromMenu = false) {
   const before = document.activeElement
   act()
-  if (!before || before === document.body) return
+  if (!fromMenu && (!before || before === document.body)) return
   // Two frames: the first draws the change, and only then does the browser let go of a part that was hidden or inert.
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {

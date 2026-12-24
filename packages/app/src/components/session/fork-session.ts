@@ -7,7 +7,7 @@ import { useSDK } from "@/context/sdk"
 import { usePrompt } from "@/context/prompt"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { showToast } from "@/utils/toast"
-import { extractPromptFromParts } from "@/utils/prompt"
+import { takenBack } from "@/utils/prompt"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { useLanguage } from "@/context/language"
 import type { Message, Part, TextPart } from "@vectordevai/sdk/v2/client"
@@ -42,7 +42,7 @@ export function createForkSession() {
     if (!sessionID) return
 
     const parts = sync().data.part[item.id] ?? []
-    const restored = extractPromptFromParts(parts, {
+    const restored = takenBack(parts, {
       directory: sdk().directory,
       attachmentName: language.t("common.attachment"),
     })

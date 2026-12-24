@@ -38,11 +38,12 @@ function mapsRepository(config: string, repository: string) {
  * Whether Vector Local blocks git's request to `remote` now. git is a child process the backstop guard never sees, so
  * each fetch and push is decided as git-remote on the remote's host before git starts, and the decision is logged, as
  * the vault's git does (vault-github.ts remoteRefusal). A push is logged as POST, the request that carries its
- * commits, so the network log tells it from a fetch (GET). Nothing is decided with Vector Local off.
+ * commits, so the network log tells it from a fetch (GET). With Vector Local off nothing is blocked, and
+ * the request is only logged, while zero data retention is on.
  */
 function localBlocks(remote: string, method: "GET" | "POST") {
-  if (!Egress.policy().enabled) return false
-  if (!URL.canParse(remote)) return true
+  if (!Egress.recording()) return false
+  if (!URL.canParse(remote)) return Egress.policy().enabled
   return Egress.decide({ source: "git-remote", url: `${new URL(remote).origin}/`, method }).decision !== "allow"
 }
 

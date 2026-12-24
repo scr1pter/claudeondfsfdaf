@@ -3,6 +3,7 @@ import { Toast, showToast as showLegacyToast, type ToastOptions, type ToastVaria
 import { showVxsToast, type VxsToastOptions } from "@vectordevai/ui/signature/recipes/toast"
 import { ToastV2, showToastV2 } from "@vectordevai/ui/v2/toast-v2"
 import { readSignatureMirror } from "@/signature/flag"
+import { watchToastClose } from "@/signature/frame/toast-focus"
 
 let v2 = false
 
@@ -19,6 +20,8 @@ export function showToast(options: ToastOptions | string) {
   if (!v2) return showLegacyToast(options)
   if (readSignatureMirror()) return showVxsToast(signatureToast(options))
   if (typeof options === "string") return showToastV2(options)
+
+  if (readSignatureMirror()) watchToastClose()
 
   return showToastV2({
     ...options,

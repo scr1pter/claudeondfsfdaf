@@ -1,5 +1,7 @@
 import { PublicShareRemovalError, SessionDeleteResult } from "@vectordevai/schema/public-share"
 import { PublicSession } from "@vectordevai/schema/public-session"
+import { SessionContext } from "@vectordevai/schema/session-context"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Permission } from "@/permission"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -82,6 +84,11 @@ export const PromptPayload = Schema.Struct(Struct.omit(SessionPrompt.PromptInput
 export const CommandPayload = Schema.Struct(Struct.omit(SessionPrompt.CommandInput.fields, ["sessionID"]))
 export const ShellPayload = Schema.Struct(Struct.omit(SessionPrompt.ShellInput.fields, ["sessionID"]))
 export const RevertPayload = Schema.Struct(Struct.omit(SessionRevert.RevertInput.fields, ["sessionID"]))
+export const ModePayload = Schema.Struct({
+  mode: PermissionMode.Mode,
+  // The window's own secret. The engine keeps its hash, and lets only its holder loosen Manual again.
+  key: Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(256)),
+})
 export const PermissionResponsePayload = Schema.Struct({
   response: PermissionV1.Reply,
 })
@@ -92,6 +99,7 @@ export const SessionPaths = {
   get: `${root}/:sessionID`,
   children: `${root}/:sessionID/children`,
   todo: `${root}/:sessionID/todo`,
+  context: `${root}/:sessionID/context`,
   diff: `${root}/:sessionID/diff`,
   messages: `${root}/:sessionID/message`,
   message: `${root}/:sessionID/message/:messageID`,
@@ -100,6 +108,7 @@ export const SessionPaths = {
   update: `${root}/:sessionID`,
   fork: `${root}/:sessionID/fork`,
   abort: `${root}/:sessionID/abort`,
+  mode: `${root}/:sessionID/mode`,
   share: `${root}/:sessionID/share`,
   init: `${root}/:sessionID/init`,
   summarize: `${root}/:sessionID/summarize`,
@@ -174,6 +183,19 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.todo",
             summary: "Get session todos",
             description: "Retrieve the todo list associated with a specific session, showing tasks and action items.",
+          }),
+        ),
+        HttpApiEndpoint.get("context", SessionPaths.context, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: described(SessionContext.Info, "What the session's context is made of"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.context",
+            summary: "Get session context",
+            description:
+              "Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.",
           }),
         ),
         HttpApiEndpoint.get("diff", SessionPaths.diff, {
@@ -286,6 +308,20 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.fork",
             summary: "Fork session",
             description: "Create a new session by forking an existing session at a specific message point.",
+          }),
+        ),
+        HttpApiEndpoint.post("mode", SessionPaths.mode, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          payload: ModePayload,
+          success: described(Session.Info, "Session in its new mode"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.mode",
+            summary: "Set the mode",
+            description:
+              "Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again.",
           }),
         ),
         HttpApiEndpoint.post("abort", SessionPaths.abort, {

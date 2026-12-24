@@ -683,7 +683,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
         quietHours: createMemo(() => validQuietHours(store.notifications?.quietHours)),
         setQuietHours(value: QuietHours | null) {
-          setStore("notifications", "quietHours", value === null ? null : validQuietHours(value))
+          const hours = validQuietHours(value)
+          // Only null turns them off: a range that is not one leaves what is saved.
+          if (value !== null && !hours) return
+          setStore("notifications", "quietHours", hours)
         },
       },
       sounds: {

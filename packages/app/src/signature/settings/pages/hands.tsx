@@ -4,7 +4,7 @@ import type { Computer } from "@vectordevai/schema/computer"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createUniqueId, For, Show } from "solid-js"
+import { createUniqueId, For, onCleanup, Show } from "solid-js"
 import { ComputerSettings } from "@/components/settings-v2/computer-model"
 import { PERMISSION_STATUS, useComputerSettings } from "@/components/settings-v2/use-computer-settings"
 import { usePlatform } from "@/context/platform"
@@ -301,9 +301,9 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                         ref={(element) => {
                           // On the input itself, not Solid's delegation, so stopping the event keeps Esc from the frame.
                           element.addEventListener("keydown", page.record)
+                          closeOnLeave(element, () => page.setStore({ recording: false, chord: undefined }))
                           queueMicrotask(() => element.focus())
                         }}
-                        onBlur={() => page.setStore({ recording: false, chord: undefined })}
                       />
                       <Show when={store.chord}>
                         {(reason) => (
@@ -677,4 +677,31 @@ function Ban() {
       <path d="M6 6l12 12" stroke-linecap="round" />
     </svg>
   )
+}
+
+// Closes the recorder when it loses focus. It takes a line of its own, so a press elsewhere closes it only after the
+// release: closing at once would move the pressed button away before its click.
+function closeOnLeave(element: HTMLElement, close: () => void) {
+  const press = { down: false }
+  const down = () => (press.down = true)
+  const up = () => (press.down = false)
+  document.addEventListener("pointerdown", down, true)
+  document.addEventListener("pointerup", up, true)
+  document.addEventListener("pointercancel", up, true)
+  onCleanup(() => {
+    document.removeEventListener("pointerdown", down, true)
+    document.removeEventListener("pointerup", up, true)
+    document.removeEventListener("pointercancel", up, true)
+  })
+  element.addEventListener("blur", () => {
+    if (!press.down) return close()
+    // A touch or pen taken over by scrolling ends in pointercancel, never pointerup.
+    const done = () => {
+      document.removeEventListener("pointerup", done)
+      document.removeEventListener("pointercancel", done)
+      setTimeout(close)
+    }
+    document.addEventListener("pointerup", done)
+    document.addEventListener("pointercancel", done)
+  })
 }

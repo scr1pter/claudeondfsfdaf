@@ -2,13 +2,15 @@
 // keyboard, against a fake desktop bridge that records its calls: nothing here starts an agent, merges or pushes.
 // Run: bunx playwright test e2e/signature/workflow-runs.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario, NOW, projects } from "../tools/signature-scenarios/base"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { installScenario, NOW, projects, WARN_ID } from "../tools/signature-scenarios/base"
 import scenario, {
   READY_AGENT,
   SIGNED_OUT_AGENT,
   type FakeRuns,
   type WorkflowRunsOptions,
 } from "../tools/signature-scenarios/workflow-runs"
+import { HOST_FOOTNOTE } from "../../src/features/agents/host-locally-model"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean } = {}) {
@@ -160,6 +162,35 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
   await expect(drawer.getByRole("status")).toContainText("Merged · 4 of 4 tasks done")
   expect(await calls(page, "run.merge")).toEqual(["run_windows"])
   await expect(drawer.getByRole("button", { name: "Discard" })).toHaveCount(0)
+})
+
+test("Merge result names the branch first, and stops when another one is checked out by then", async ({ page }) => {
+  const drawer = await openRuns(page)
+  const checkout = { current: "main", branches: [] }
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: checkout, headers: { "access-control-allow-origin": "*" } }),
+  )
+  const ask = async () => {
+    await drawer.getByRole("button", { name: "Merge result" }).click()
+    await expect(
+      drawer.getByText(`Merges into ${checkout.current} of vector, the branch checked out now.`),
+    ).toBeVisible()
+    // A press sooner than 0.4 s after the branch is named does not count.
+    await page.waitForTimeout(500)
+  }
+  await run(drawer, "Windows packaging limit").click()
+  await ask()
+  checkout.current = "feature"
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect(drawer.getByRole("alert")).toContainText("Another branch is checked out now")
+  expect(await calls(page, "run.merge")).toEqual([])
+
+  await ask()
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect.poll(() => calls(page, "run.merge")).toEqual(["run_windows"])
+  expect(await calls(page, "run.merge.expected")).toEqual([{ branch: "feature" }])
+  await expect(drawer.locator('[data-part="outcome"]')).toContainText("Not merged and too large to copy: data/big.db.")
+  await expect(drawer.getByRole("alert")).toHaveCount(0)
 })
 
 test("a double click or a held Enter key only asks, for Discard and for Merge result", async ({ page }) => {
@@ -530,6 +561,52 @@ test("an agent that is made but does not start says why after the launcher close
   await expect(page.getByText("The engine is not running.").first()).toBeVisible()
 })
 
+test("over a place, a launch still starts when its new session's draft is a session by now", async ({ page }) => {
+  await open(page)
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route(/\/session(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    await held
+    return route.fulfill({
+      json: {
+        id: "ses_late",
+        slug: "ses_late",
+        projectID: "proj_vector",
+        directory: projects[0]!.directory,
+        title: "A first message",
+        version: "dev",
+        time: { created: NOW, updated: NOW },
+      },
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await page.goto("/")
+  await expect(page).toHaveURL(/draftId=/)
+  const box = page.getByRole("main").getByRole("textbox").first()
+  await box.click()
+  await page.keyboard.type("A first message")
+  const asked = page.waitForRequest((request) => request.method() === "POST" && /\/session(?:\?|$)/.test(request.url()))
+  await page.keyboard.press("Enter")
+  await asked
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings" }).click()
+  await expect(page).toHaveURL(/\/place\/settings/)
+  answer()
+  await expect
+    .poll(() => page.evaluate(() => JSON.stringify({ ...localStorage }).includes("ses_late")), { timeout: 10_000 })
+    .toBe(true)
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await launcher.getByRole("textbox").last().fill("Fix the tests")
+  await launcher.getByRole("button", { name: "Launch agent" }).click()
+  await expect
+    .poll(() => calls(page, "workspace.create"))
+    .toEqual([expect.objectContaining({ parentSessionId: "ses_late" })])
+  expect(errors).toEqual([])
+})
+
 test("a launch from a new session that fails says why, and the text is still there", async ({ page }) => {
   await open(page, { refuse: "The disk is full." })
   await page.route(/\/session(\?.*)?$/, (route) => {
@@ -592,6 +669,8 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   await expect(ready).toHaveAttribute("aria-checked", "true")
   await expect(launcher.getByRole("button", { name: `${READY_AGENT.name} model: Agent default` })).toBeVisible()
   expect(await small(launcher)).toEqual([])
+  // A legal line, word for word today's.
+  await expect(launcher.getByText(HOST_FOOTNOTE, { exact: true })).toBeVisible()
 
   await search.fill("nothing like this")
   await expect(launcher.getByText("No coding agents match")).toBeVisible()
@@ -610,6 +689,7 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   await launcher.getByRole("button", { name: "Back to the agent launcher" }).click()
   await expect(launcher.getByRole("button", { name: "Change the installed runtime" })).toBeFocused()
   await expect(launcher.getByRole("radio", { name: /^Host locally/ })).toHaveAttribute("aria-checked", "true")
+  await expect(launcher.getByText(`${READY_AGENT.name} · Model: Agent default`, { exact: true })).toBeVisible()
   await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
   await launcher.getByRole("button", { name: "Launch agent" }).click()
   await expect(launcher).toHaveCount(0)
@@ -703,6 +783,8 @@ test("an agent that cannot start opens today's setup above the launcher", async 
 test("more agents than cores is said, and not refused", async ({ page }) => {
   const launcher = await openLauncher(page, { cores: 2 })
   await expect(launcher.getByText("on a 2-core computer")).toBeVisible()
+  // Codium and installed agents do not run on the person's own keys.
+  await expect(launcher.getByText("every agent uses up the plan, key or account it runs on")).toBeVisible()
   await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
   await expect(launcher.getByRole("button", { name: "Launch agent" })).toBeEnabled()
 })
@@ -714,4 +796,84 @@ test("flag off: today's drawer and launcher show, and none of the new ones", asy
   await page.getByRole("button", { name: "New coordinated run" }).click()
   await expect(page.locator("form[data-vector-agent-launcher]")).toBeVisible()
   await expect(page.locator(".vxs-runs, .vxs-launcher")).toHaveCount(0)
+})
+
+// https: the app's security policy allows plain http to this computer only.
+const box = "https://build-box.test"
+
+/** Another server beside this computer. What is made on it is written down. */
+async function besideBox(page: Page) {
+  const session = {
+    id: "ses_box",
+    slug: "ses_box",
+    projectID: "proj_box",
+    directory: projects[0]!.directory,
+    title: "Sign the nightly build",
+    version: "dev",
+    time: { created: NOW, updated: NOW },
+  }
+  const created: string[] = []
+  const setup = scenario()
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(`${box}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+    if (route.request().method() === "POST") created.push(path)
+    if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+    const answers: Record<string, unknown> = {
+      ...Object.fromEntries(
+        ["/session/status", "/global/config", "/config", "/provider/auth", "/mcp"].map((path) => [path, {}]),
+      ),
+      "/global/health": { healthy: true, version: "2.0.0" },
+      "/session": [session],
+      "/session/ses_box": session,
+      "/provider": setup.mock.provider,
+    }
+    return route.fulfill({ json: answers[path] ?? [], headers })
+  })
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
+  await seedSignature(page, {
+    on: true,
+    storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
+  })
+  return created
+}
+
+for (const kind of ["agent", "run"] as const)
+  test(`from another server's session an isolated ${kind} is refused, and named`, async ({ page }) => {
+    const created = await besideBox(page)
+    await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+    await page.keyboard.press("ControlOrMeta+Shift+W")
+    const launcher = page.getByRole("dialog", { name: /New isolated agent|Coordinate agents/ })
+    await expect(launcher).toBeVisible()
+    if (kind === "run") await launcher.getByRole("radio", { name: "Coordinated run" }).click()
+    await launcher.getByRole("textbox").last().fill("Fix the tests")
+    await launcher.getByRole("button", { name: /^(Launch agent|Start coordinated run)$/ }).click()
+    await expect(launcher.getByRole("alert")).toContainText("this session is on build-box.test")
+    await expect(launcher.getByRole("textbox").last()).toHaveValue("Fix the tests")
+    expect([...(await calls(page, "workspace.create")), ...(await calls(page, "run.create"))]).toEqual([])
+    expect(created.filter((path) => path === "/session")).toEqual([])
+  })
+
+test("with another server open, an agent launched from this computer's session belongs to that session", async ({
+  page,
+}) => {
+  const created = await besideBox(page)
+  await page.addInitScript((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+  const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+  await page.goto(`/server/${base64Encode(here)}/session/${WARN_ID}`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page.getByRole("main").getByRole("textbox").first()).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await expect(launcher).toBeVisible()
+  await launcher.getByRole("textbox").last().fill("Fix the tests")
+  await launcher.getByRole("button", { name: "Launch agent" }).click()
+  await expect
+    .poll(async () => JSON.stringify(await calls(page, "workspace.create")))
+    .toContain(`"parentSessionId":"${WARN_ID}"`)
+  expect(created.filter((path) => path === "/session")).toEqual([])
 })

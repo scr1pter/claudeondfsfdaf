@@ -4,11 +4,13 @@ import type { ParallelWorkspaceRecord, SwarmRunRecord } from "@/pages/layout-new
 import type { MergeSelection } from "@/signature/frame/shell-bridge"
 import {
   discardAll,
+  finish,
   mergeAll,
   mergeApproved,
   mergeRunApproved,
   openPullRequest,
   pendingStep,
+  readAgain,
   reviewNote,
   reviewRecord,
   watchReview,
@@ -86,6 +88,7 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     records: [start],
     error: "",
     refreshError: "",
+    unread: false,
     branch: "main" as string | undefined,
     /** A list that fails while an action runs: its error is shared, and the records are gone until the next list. */
     pollFails: false,
@@ -114,7 +117,9 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     refresh: async () => {
       calls.push("refresh")
       if (state.refreshError) state.error = state.refreshError
-      if (!state.refreshError) update(disk)
+      if (state.refreshError || state.unread) return false
+      update(disk)
+      return true
     },
     branch: async () => state.branch,
     merge: (id: string) => act(`merge ${id}`),
@@ -408,6 +413,93 @@ describe("Merge all, Open PR and Discard", () => {
     expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "feature" })).toBe(true)
   })
 
+  test("a read that brings nothing back stops a merge and says so, until it works again", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    fake.state.unread = true
+    fake.state.answer = merged
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
+    expect(fake.calls).toEqual(["refresh"])
+    expect(reviewNote(agent.id)).toEqual({ key: "vxs.review.unread", tone: "warning", unread: true })
+    const close = watchReview(agent.id)
+    expect(reviewNote(agent.id)).toBeDefined()
+    await readAgain(fake.bridge, agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.unread")
+    fake.state.unread = false
+    await readAgain(fake.bridge, agent.id)
+    expect(reviewNote(agent.id)).toBeUndefined()
+    close()
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(true)
+  })
+
+  test("reading again keeps what an action said, and says nothing once its review is closed", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    fake.state.branch = "feature"
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "main" })).toBe(false)
+    await readAgain(fake.bridge, agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    const close = watchReview(agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    fake.state.unread = true
+    await readAgain(fake.bridge, agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    close()
+    const other = record()
+    fake.state.records = [other]
+    fake.state.unread = true
+    await readAgain(fake.bridge, other.id)
+    expect(reviewNote(other.id)).toBeUndefined()
+  })
+
+  test("removing says when the list has lost the agent, and removes nothing", async () => {
+    const agent = record({ status: "merged", mergeState: "merged" })
+    const fake = fakeBridge(agent)
+    const removed: string[] = []
+    fake.bridge.workspaces.remove = async (id) => void removed.push(id)
+    fake.state.records = []
+    expect(await finish(fake.bridge, agent.id)).toBe(false)
+    expect([keyOf(agent.id), removed]).toEqual(["vxs.review.missing", []])
+    fake.state.records = [agent]
+    expect(await finish(fake.bridge, agent.id)).toBe(true)
+    expect(removed).toEqual([agent.id])
+  })
+
+  test("an older read that fails late does not speak over a newer one", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    const close = watchReview(agent.id)
+    const answers: ((read: boolean) => void)[] = []
+    fake.bridge.workspaces.refresh = () => new Promise((resolve) => answers.push(resolve))
+    const both = [readAgain(fake.bridge, agent.id), readAgain(fake.bridge, agent.id)]
+    answers[1]!(true)
+    await both[1]
+    answers[0]!(false)
+    await both[0]
+    expect(reviewNote(agent.id)).toBeUndefined()
+    close()
+  })
+
+  test("the desktop is held to the branch that was named, and to none when none was read", async () => {
+    for (const [branch, expected] of [
+      ["main", { branch: "main" }],
+      [undefined, {}],
+    ] as const) {
+      const agent = record()
+      const fake = fakeBridge(agent)
+      fake.state.answer = merged
+      fake.state.branch = branch
+      const sent: unknown[] = []
+      const merge = fake.bridge.workspaces.merge
+      fake.bridge.workspaces.merge = (id, message, held) => {
+        sent.push(held)
+        return merge(id, message, held)
+      }
+      expect(await mergeAll(fake.bridge, agent.id, agent, { branch })).toBe(true)
+      expect(sent).toEqual([{ diff: agent.diff, ...expected }])
+    }
+  })
+
   test("without a current state nothing merges, but a broken workspace can be discarded", async () => {
     const agent = record()
     const fake = fakeBridge(agent)
@@ -478,7 +570,7 @@ describe("Merge approved", () => {
       changedFiles: ["src/a.ts", "src/new.ts"],
     } as SwarmRunRecord
     const calls: string[] = []
-    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord, error: "" }
+    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord, error: "", branch: "main" }
     const bridge = {
       swarmRuns: () => [state.run],
       runs: {
@@ -486,11 +578,17 @@ describe("Merge approved", () => {
           calls.push(id)
           state.run = state.after
         },
+        branch: async () => state.branch,
       },
       workspaces: { error: () => state.error, clearError: () => {} },
     }
     const chosen = approve(DIFF, 0)
-    const send = () => mergeRunApproved(bridge, run.id, chosen.selection, chosen.keys)
+    const send = () => mergeRunApproved(bridge, run.id, chosen.selection, chosen.keys, { branch: "main" })
+    state.branch = "feature"
+    expect(await send()).toBe(false)
+    expect(keyOf(run.id)).toBe("vxs.review.branchChanged")
+    expect(calls).toEqual([])
+    state.branch = "main"
     expect(await send()).toBe(false)
     expect(keyOf(run.id)).toBe("Blocked.")
     state.run = run

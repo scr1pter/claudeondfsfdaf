@@ -56,6 +56,7 @@ const {
   refreshParallelWorkspace,
   rollBackUnfinishedMerge,
   runGit,
+  removeParallelWorkspaceRecord,
 } = await import("./parallel-workspaces")
 
 async function commitAll(path: string) {
@@ -393,6 +394,38 @@ describe("merging a workspace Vector closed part-way through", () => {
     expect(finished.finalSummary).toContain("Merged 1 changed file into the repository.")
     expect(await stat(dirname(created.isolatedPath)).catch(() => undefined)).toBeUndefined()
     expect(await Bun.file(join(sourcePath, "a.txt")).text()).toBe("after\n")
+  })
+
+  test("a merged agent's folder that git cannot look through stays, and the record says where", async () => {
+    await writeFile(join(sourcePath, "a.txt"), "before\n")
+    await writeFile(join(sourcePath, ".gitignore"), "*.local\n")
+    await commitAll(sourcePath)
+    const created = await workspace(sourcePath)
+    await writeFile(join(created.isolatedPath, "a.txt"), "after\n")
+    // Vector closes as the merge starts removing the folder.
+    let snapshot: unknown
+    onWrite = (name, value) => {
+      const record = (value as ParallelWorkspaceRecord[]).find((item) => item.id === created.id)
+      if (!snapshot && name === "parallel-workspaces-state" && record?.cleanupPending) snapshot = structuredClone(value)
+    }
+    await mergeParallelWorkspace(created.id)
+    onWrite = () => {}
+    store.get("parallel-workspaces-state")!.set("records", snapshot)
+    await mkdir(created.isolatedPath, { recursive: true })
+    await writeFile(join(created.isolatedPath, "conf.local"), "by hand\n")
+    await writeFile(join(created.isolatedPath, ".git"), "gitdir: nowhere\n")
+
+    listParallelWorkspaces()
+    const deadline = Date.now() + 5_000
+    while (getParallelWorkspace(created.id)?.cleanupPending && Date.now() < deadline) await Bun.sleep(20)
+    const finished = getParallelWorkspace(created.id)!
+    expect(finished.mergeState).toBe("merged")
+    expect(finished.finalSummary).toContain(created.isolatedPath)
+    expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
+    // Remove cannot look through it either, so it only leaves the list.
+    await expect(removeParallelWorkspaceRecord(created.id)).rejects.toThrow("nothing was deleted")
+    await removeParallelWorkspaceRecord(created.id)
+    expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
   })
 })
 

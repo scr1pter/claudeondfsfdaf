@@ -36,7 +36,7 @@ Limits are max_agents, concurrency, usd, tokens, steps, per_agent_usd, per_agent
 
 Saved workflows are trusted JSON files in workflow/ or workflows/ under loaded configuration directories. Project files override user files of the same name; case collisions are refused. A nested stage names a saved workflow and inputs, expands its stages under the outer stage ID, and may nest only one level. Saved names use lowercase letters, digits, underscores and hyphens, start with a letter or digit, and are at most 64 characters. Every nested expansion is validated again.
 
-A run is visible in Tasks, finishes with one report and writes full results to an artifact. Stop keeps partial work. Restart never resumes automatically. Resume reuses finished nodes with the same content key, continues interrupted sessions, and may retry failures. Changing a prompt, item, settings, schema or owned paths changes its content key. Owner starts are quiet by default unless a summary is requested.
+A run is visible in Tasks, finishes with one report and writes full results to an artifact. Stop keeps partial work. Restart never resumes automatically. Resume reuses finished nodes with the same content key, continues interrupted and stopped sessions, and may retry failures. Changing a prompt, item, settings, schema or owned paths changes its content key. Owner starts are quiet by default unless a summary is requested.
 
 Examples
 

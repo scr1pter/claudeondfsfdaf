@@ -48,6 +48,7 @@ const {
   discardSwarmRun,
   getSwarmRun,
   listSwarmRuns,
+  mergeSwarmRun,
   mergeSwarmRunSelection,
   resumeSwarmRun,
   stopSwarmRun,
@@ -501,6 +502,9 @@ describe("swarm lifecycle", () => {
     return isolatedPath
   }
 
+  // The answer the engine records for a turn that ended well.
+  const answered = { type: "assistant", id: "msg_0002", finish: "stop" }
+
   // Each worker session writes `<session>.txt` into its isolated copy, reports busy once and then goes idle.
   function workers() {
     const sessions = new Map<string, { directory: string; busy: boolean }>()
@@ -520,6 +524,7 @@ describe("swarm lifecycle", () => {
         await writeFile(join(sessions.get(id)!.directory, `${id}.txt`), `${id}\n`)
         return Response.json({ data: {} })
       }
+      if (action === "message") return Response.json({ data: [answered] })
       if (action) return Response.json({ data: [] })
       return undefined
     }
@@ -705,7 +710,7 @@ describe("swarm lifecycle", () => {
   }
 
   // A real worker workspace made from staging, as the scheduler makes one.
-  function stagingWorker(task: string) {
+  function stagingWorker(task: string, swarmRole: "worker" | "coordinator" = "worker") {
     return createParallelWorkspace({
       sourcePath: join(directory, "staging", "repo"),
       parentSessionId: "swarm:swarm",
@@ -713,7 +718,7 @@ describe("swarm lifecycle", () => {
       taskPrompt: task,
       swarmRunId: "swarm",
       swarmTaskId: task,
-      swarmRole: "worker",
+      swarmRole,
     })
   }
 
@@ -875,6 +880,73 @@ describe("swarm lifecycle", () => {
     expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
   })
 
+  test("a run goes into the branch the review named at the first press, and into no other", async () => {
+    for (const merge of [
+      (id: string, branch: string) => mergeSwarmRun(id, false, { branch }),
+      (id: string, branch: string) => mergeSwarmRunSelection(id, { files: ["f.txt"] }, false, { branch }),
+    ]) {
+      const run = await seed("needs review")
+      const staging = join(directory, "staging", "repo")
+      await rm(join(staging, ".git"), { recursive: true, force: true })
+      await writeFile(join(staging, "f.txt"), "one\n")
+      await runGit(["init", "-q", "-b", "main"], staging)
+      await runGit(["add", "."], staging)
+      await runGit(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"], staging)
+      const aggregate = await stagingWorker("aggregate")
+      await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+      await runGit(["checkout", "-q", "-b", "other"], staging)
+      patchRun({ coordinatorWorkspaceId: aggregate.id, diff: (await refreshParallelWorkspace(aggregate.id)).diff })
+      await expect(merge(run.id, "main")).rejects.toThrow("other")
+      expect(await Bun.file(join(staging, "f.txt")).text()).toBe("one\n")
+      expect((await merge(run.id, "other")).status).toBe("merged")
+      expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+    }
+  })
+
+  test("a merged run names the files that were left behind, and where its folder is", async () => {
+    for (const merge of [
+      (id: string) => mergeSwarmRun(id),
+      (id: string) => mergeSwarmRunSelection(id, { files: ["f.txt"] }),
+    ]) {
+      const run = await seed("needs review")
+      const staging = join(directory, "staging", "repo")
+      await rm(join(staging, ".git"), { recursive: true, force: true })
+      await writeFile(join(staging, "f.txt"), "one\n")
+      await writeFile(join(staging, ".gitignore"), "*.local\n*.db\n")
+      await runGit(["init", "-q", "-b", "main"], staging)
+      await runGit(["add", "."], staging)
+      await runGit(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"], staging)
+      const aggregate = await stagingWorker("aggregate", "coordinator")
+      await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+      await writeFile(join(aggregate.isolatedPath, "notes.local"), "by hand\n")
+      await writeFile(join(aggregate.isolatedPath, "large.db"), Buffer.alloc(21 * 1024 * 1024, 1))
+      patchRun({ coordinatorWorkspaceId: aggregate.id, diff: (await refreshParallelWorkspace(aggregate.id)).diff })
+      const merged = await merge(run.id)
+      expect(merged.status).toBe("merged")
+      expect(merged.summary).toMatch(/^(Merged 1 changed file|All approved changes were merged) /)
+      expect(merged.summary).toContain("notes.local")
+      expect(merged.summary).toContain("large.db")
+      expect(merged.summary).toContain(aggregate.isolatedPath)
+      // No list shows a run's own folder, so there is nothing to remove it from.
+      expect(merged.summary).not.toContain("from the list")
+      expect(await Bun.file(join(aggregate.isolatedPath, "large.db")).exists()).toBe(true)
+    }
+  })
+
+  test("a run whose combined work is being merged cannot be discarded, nor told to be", async () => {
+    const run = await seed("needs review")
+    const staging = join(directory, "staging", "repo")
+    await writeFile(join(staging, "f.txt"), "one\n")
+    const aggregate = await stagingWorker("aggregate")
+    await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+    patchRun({ coordinatorWorkspaceId: aggregate.id })
+    const merging = mergeParallelWorkspace(aggregate.id)
+    await expect(discardSwarmRun(run.id)).rejects.toThrow("being merged right now")
+    expect((await merging).status).toBe("merged")
+    expect(getSwarmRun(run.id)?.status).toBe("needs review")
+    expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+  })
+
   test("Discard clicked while Resume is still checking the run leaves the run discarded", async () => {
     const run = await seed("canceled", [{ ...inspectTask, status: "canceled" }])
     workers()
@@ -1008,7 +1080,7 @@ describe("swarm lifecycle", () => {
           busy = false
           return Response.json({ data: active })
         }
-        if (url.pathname === "/api/session/worker/message") return Response.json({ data: [] })
+        if (url.pathname === "/api/session/worker/message") return Response.json({ data: [answered] })
         if (url.pathname === "/api/session/worker/context") return Response.json({ data: [] })
         return undefined
       }

@@ -10,7 +10,7 @@ import { createSortable, SortableProvider } from "@thisbeyond/solid-dnd"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsMenu, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { createMemo, For, Show, type JSX } from "solid-js"
-import { formatKeybind, useCommand } from "@/context/command"
+import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
@@ -19,7 +19,7 @@ import { PaneBadge, PaneGlyph, PanelsMenuContent, usePanelsMenu, useSidePanelSta
 import { changesReader } from "../panels/changes-reader"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
-import { LEGACY_PANEL_IDS, panelCommand, type PanelDefinition } from "../registry/panels"
+import { LEGACY_PANEL_IDS, panelCommand, panelKeyCommand, type PanelDefinition } from "../registry/panels"
 import { panelStripKind, type PanelStripKind } from "./panel-strip"
 
 type Session = PanelContext["session"]
@@ -241,6 +241,7 @@ export function SignaturePanelStrip(props: {
   onTogglePanel(): void
 }) {
   const language = useLanguage()
+  const command = useCommand()
   const ctx = usePanelContext(props.session)
   const kind = createMemo(() => panelStripKind(props.panes))
   // Chips stand in the registry's order, the order the Panels menu lists the panes in.
@@ -251,9 +252,9 @@ export function SignaturePanelStrip(props: {
       : language.t("vxs.panels.closeTab", { label: ctx.t(panel.label) })
   // The Changes board's chip names the pane alone; the Signature strip adds the pane's shortcut.
   const title = (panel: PanelDefinition) =>
-    kind() === "changes" || !panel.shortcut
+    kind() === "changes"
       ? ctx.t(panel.label)
-      : `${ctx.t(panel.label)}  ${formatKeybind(panel.shortcut, language.t)}`
+      : [ctx.t(panel.label), command.keybind(panelKeyCommand(panel.id))].filter(Boolean).join("  ")
 
   // Arrow keys walk the tabs and pick as they go, as a tab list does. Walking onto Changes is not a click on it.
   let roving = false
@@ -357,7 +358,7 @@ export function SignaturePanelStrip(props: {
             active={props.active}
             session={props.session}
             onPick={props.onPick}
-            onToggle={() => handFocus(props.onTogglePanel, AFTER_CLOSE)}
+            onToggle={() => handFocus(props.onTogglePanel, AFTER_CLOSE, true)}
           />
         </Show>
         <span data-vxs-part="panel-close">

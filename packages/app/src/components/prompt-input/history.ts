@@ -13,6 +13,8 @@ export type PromptHistoryComment = {
   time: number
   origin?: "review" | "file"
   preview?: string
+  /** Set on lines asked to be redone, which are no comment in the review. */
+  diff?: string
 }
 
 export type PromptHistoryEntry = {
@@ -106,6 +108,7 @@ function isCommentEqual(commentA: PromptHistoryComment, commentB: PromptHistoryC
     commentA.comment === commentB.comment &&
     commentA.origin === commentB.origin &&
     commentA.preview === commentB.preview &&
+    commentA.diff === commentB.diff &&
     commentA.selection.start === commentB.selection.start &&
     commentA.selection.end === commentB.selection.end &&
     commentA.selection.side === commentB.selection.side &&
@@ -113,7 +116,7 @@ function isCommentEqual(commentA: PromptHistoryComment, commentB: PromptHistoryC
   )
 }
 
-function isPromptEqual(promptA: PromptHistoryStoredEntry, promptB: PromptHistoryStoredEntry) {
+export function isPromptEqual(promptA: PromptHistoryStoredEntry, promptB: PromptHistoryStoredEntry) {
   const entryA = normalizePromptHistoryEntry(promptA)
   const entryB = normalizePromptHistoryEntry(promptB)
   if (entryA.prompt.length !== entryB.prompt.length) return false

@@ -924,6 +924,11 @@ function ReviewDetail(props: {
 const decodeObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
 type ConfigRead = { client: object; data?: Config; failed: boolean }
+/** A save the engine has not answered by then has failed, and the next one of that job may go. */
+const PATIENCE = 20_000
+/** The saves of each job for one engine go one after the other, so it ends with the model picked last. Kept here so that
+    a page opened anew waits for those of the page before. */
+const saving = new WeakMap<object, Map<Role, Promise<unknown>>>()
 type CheckState = { running?: boolean; result?: LocalModelCheck; error?: string }
 
 function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
@@ -958,16 +963,32 @@ function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
   const save = async (role: Role, model: string) => {
     setOpen(undefined)
     const client = props.reader.client()
-    if (!client || (known() && model === (roles()[role] ?? ""))) return
+    if (!client) return
+    const saves = saving.get(client) ?? new Map<Role, Promise<unknown>>()
+    saving.set(client, saves)
+    // Once something was saved here the page may lag behind the engine, so from then on every choice is sent.
+    if (!saves.has(role) && known() && model === (roles()[role] ?? "")) return
     setError("")
-    const saved = await client.global.config
-      .update({ config: rolesPatch({ [role]: model || null }) }, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    if (saved.error) return setError(ctx.t("vxs.settings.models.jobs.error", { error: message(saved.error) }))
+    const sent = Promise.resolve(saves.get(role)).then(() =>
+      client.global.config
+        .update(
+          { config: rolesPatch({ [role]: model || null }) },
+          { throwOnError: false, signal: AbortSignal.timeout(PATIENCE) },
+        )
+        .catch((cause: unknown) => ({ error: cause, data: undefined })),
+    )
+    saves.set(role, sent)
+    const saved = await sent
+    // Also after an error: a save that was given up on may still have reached the engine.
+    void refetch()
+    if (saved.error) {
+      // A newer choice is on its way, and says itself how it went.
+      if (saves.get(role) === sent) setError(ctx.t("vxs.settings.models.jobs.error", { error: message(saved.error) }))
+      return
+    }
     // What a check found was about the model before.
     begin(role)
     setChecks(role, undefined)
-    void refetch()
   }
   const check = async (role: (typeof ROLES)[number], confirmed = false) => {
     const client = props.reader.client()

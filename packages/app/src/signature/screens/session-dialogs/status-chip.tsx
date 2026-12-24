@@ -16,6 +16,7 @@ import { useNotification } from "@/context/notification"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { ServerConnection, useServer } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
@@ -34,7 +35,15 @@ export function StatusChip() {
   const state = useSessionHeaderState()
   const notification = useNotification()
   const sdk = useSDK()
+  const sync = useSync()
+  const global = useGlobal()
+  const server = useServerSDK()
   const [open, setOpen] = createSignal(false)
+  // What the session does is only known while its server answers. Today's button says so with its dot.
+  const offline = () => global.servers.health[ServerConnection.key(server().server)]?.healthy === false
+  // The board keeps the chip as it is while an MCP server waits for the person; one that failed shows, as today.
+  const failed = () => !offline() && Object.values(sync().data.mcp ?? {}).some((item) => item.status === "failed")
+  const label = () => (offline() ? language.t("vxs.dialogs.status.offline") : state.activity().label)
   const failures = createMemo(() =>
     pluginFailures(notification.session.all("global"), sdk().directory, performance.timeOrigin),
   )
@@ -51,12 +60,15 @@ export function StatusChip() {
       <VxsPopoverTrigger
         data-component="vxs-header-control"
         data-vxs-part="header-status"
-        data-status={state.activity().status}
-        aria-label={language.t("vxs.dialogs.status.chip", { status: state.activity().label })}
-        title={language.t("status.popover.ariaLabel")}
+        data-status={offline() ? "offline" : state.activity().status}
+        data-mcp={failed() ? "failed" : undefined}
+        aria-label={language.t(failed() ? "vxs.dialogs.status.chipMcp" : "vxs.dialogs.status.chip", {
+          status: label(),
+        })}
+        title={language.t(failed() ? "vxs.dialogs.status.mcpFailed" : "status.popover.ariaLabel")}
       >
         <Show
-          when={state.activity().status === "ready"}
+          when={offline() || state.activity().status === "ready"}
           fallback={
             <span data-vxs-part="header-status-orbit" aria-hidden="true">
               <LiveOrbit size={10} spin />
@@ -65,7 +77,7 @@ export function StatusChip() {
         >
           <span data-vxs-part="header-status-dot" aria-hidden="true" />
         </Show>
-        <span role="status">{state.activity().label}</span>
+        <span role="status">{label()}</span>
       </VxsPopoverTrigger>
       <VxsPopoverContent
         width={300}

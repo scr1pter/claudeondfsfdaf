@@ -16,6 +16,33 @@ export function createNotificationEventGate(limit = 500) {
   }
 }
 
+/** Admits a text once per `windowMs`: every folder's engine instance reports the same failed plugin on its own. */
+export function createRepeatGate(windowMs: number) {
+  const admitted = new Map<string, number>()
+
+  return (text: string, now = Date.now()) => {
+    for (const [key, at] of admitted) if (now - at >= windowMs) admitted.delete(key)
+    if (admitted.has(text)) return false
+
+    admitted.set(text, now)
+    return true
+  }
+}
+
+/**
+ * Whether the person is looking at what an event is about: its session or, for one of no session such as a plugin that
+ * failed to load, its project.
+ */
+export function eventInView(
+  view: { active: boolean; directory: string | undefined; session: string | undefined },
+  directory: string,
+  sessionID: string | undefined,
+) {
+  if (!view.active) return false
+  if (view.directory && directory !== view.directory) return false
+  return !sessionID || sessionID === view.session
+}
+
 export function sessionNotificationAllowed(
   sessionID: string | undefined,
   session: { internal?: string; parentID?: string; title?: string | null } | undefined,

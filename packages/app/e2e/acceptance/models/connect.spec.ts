@@ -151,6 +151,11 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
   await field("API key").fill("acme-secret-key")
   await field("Header").fill("X-Acme-Team")
   await field("Value").fill("acceptance")
+  // The agent refuses a model of unknown context on a server someone hosts, and the form says so until it is set.
+  const unknown = form.getByText("Context unknown: set it here, or Vector's agent will refuse this model")
+  await expect(unknown).toBeVisible()
+  await field("Context (tokens)").fill("32768")
+  await expect(unknown).toBeHidden()
   await submit.click()
   await expect(toast(page, "Acme Local connected")).toBeVisible()
   await expect(form).toBeHidden()
@@ -162,7 +167,7 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
     npm: "@ai-sdk/openai-compatible",
     name: "Acme Local",
     options: { baseURL: `${standIn.url}/v1`, headers: { "X-Acme-Team": "acceptance" } },
-    models: { "acme-coder": { name: "Acme Coder" } },
+    models: { "acme-coder": { name: "Acme Coder", limit: { context: 32768, output: 8192 } } },
   })
   expect((await providerList()).connected).toContain("acme-local")
   const listed = await openSettings(page, "Providers & keys")
@@ -213,7 +218,7 @@ test("OpenRouter offers its own sign-in and an API key; the key connects it and 
   // Both ways in are offered. "Connect OpenRouter" signs in at openrouter.ai in the browser, which this suite cannot
   // reach, so the spec stops at the choice and takes the key.
   await expect(dialog.getByText("Select login method for OpenRouter.")).toBeVisible()
-  await expect(dialog.getByText("Connect OpenRouter", { exact: true })).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Connect OpenRouter", exact: true })).toBeVisible()
   await dialog.getByText("API key", { exact: true }).click()
   await dialog.getByRole("textbox", { name: "OpenRouter API key" }).fill("sk-or-acceptance")
   await dialog.getByRole("button", { name: "Continue" }).click()

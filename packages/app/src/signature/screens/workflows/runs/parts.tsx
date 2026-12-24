@@ -28,11 +28,12 @@ export function useWorkspaceError(about: () => string | undefined) {
   return {
     text: () => workspaces.error() || kept()[about() ?? ""],
     clear: () => forget(about()),
-    during: async (action: () => Promise<void>) => {
+    /** The action can also answer with why it did nothing. */
+    during: async (action: () => Promise<string | void>) => {
       const id = about()
       forget(id)
-      await action()
-      const text = workspaces.error()
+      const answer = await action()
+      const text = answer || workspaces.error()
       forget(id)
       if (id && text) setKept((all) => ({ ...all, [id]: text }))
     },
@@ -48,7 +49,7 @@ export function useRunAction(id: () => string) {
   const error = useWorkspaceError(id)
   return {
     now: () => acting()[id()],
-    act: async (name: RunAction | "stop", action: (id: string) => Promise<void>) => {
+    act: async (name: RunAction | "stop", action: (id: string) => Promise<string | void>) => {
       const run = id()
       if (acting()[run]) return
       if (name === "stop") return error.during(() => action(run))
@@ -60,34 +61,17 @@ export function useRunAction(id: () => string) {
 
 /**
  * After one of these overlays closed: when nothing else took the keyboard, it goes to More, where the drawer was opened
- * from. The menu row that was pressed there is gone by now, and so is the drawer when it opened the launcher.
+ * from. The menu row that was pressed there is gone by now, and so is the drawer when it opened the launcher. A menu on
+ * its way out gives the keyboard to its own button, in a timer of its own once it is gone.
  */
 export const focusMore = () =>
   setTimeout(() => {
-    if (document.activeElement !== document.body) return
-    document.querySelector<HTMLElement>(MORE)?.focus({ preventScroll: true })
+    if (document.querySelector('[data-vxs="menu"]')) return
+    setTimeout(() => {
+      if (document.activeElement !== document.body) return
+      document.querySelector<HTMLElement>(MORE)?.focus({ preventScroll: true })
+    })
   })
-
-/**
- * The More menu gives the keyboard back to its button when its closing animation ends, which can be after the overlay
- * opened from it took the focus. The overlay's modal page would then have its focus behind it, so it is taken back.
- */
-export function useKeepFocus(panel: () => HTMLElement | undefined) {
-  let last: HTMLElement | undefined
-  const listen = (event: FocusEvent) => {
-    const target = event.target
-    if (!(target instanceof HTMLElement)) return
-    if (panel()?.contains(target)) {
-      last = target
-      return
-    }
-    if (!target.matches(MORE)) return
-    const back = last?.isConnected ? last : panel()
-    back?.focus({ preventScroll: true })
-  }
-  document.addEventListener("focusin", listen)
-  onCleanup(() => document.removeEventListener("focusin", listen))
-}
 
 const STEP: Record<string, number | undefined> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
 

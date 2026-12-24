@@ -7,13 +7,14 @@ import type { FitAddon, Ghostty, Terminal as Term } from "ghostty-web"
 import ghosttyWasmURL from "ghostty-web/ghostty-vt.wasm?url&no-inline"
 import { type ComponentProps, createEffect, createMemo, onCleanup, onMount, splitProps } from "solid-js"
 import { SerializeAddon } from "@/addons/serialize"
-import { matchKeybind, parseKeybind } from "@/context/command"
+import { matchKeybind, parseKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
 import { terminalFontFamily, useSettings } from "@/context/settings"
 import type { LocalPTY } from "@/context/terminal"
+import { SEND_FAILURE_ID } from "@/features/terminal-failure/terminal-failure-model"
 import { useSignature } from "@/signature/flag"
 import { terminalLook } from "@/signature/screens/session-tools/terminal-look"
 import { disposeIfDisposable, getHoveredLinkText, setOptionIfSupported } from "@/utils/runtime-adapters"
@@ -181,6 +182,7 @@ export const Terminal = (props: TerminalProps) => {
   const settings = useSettings()
   const theme = useTheme()
   const language = useLanguage()
+  const command = useCommand()
   // Terminal captures its connection for the PTY lifetime, so callers must key it per server/session.
   const connection = useServerSDK()().server
   const directory = sdk().directory
@@ -439,8 +441,10 @@ export const Terminal = (props: TerminalProps) => {
         // allow for toggle terminal keybinds in parent
         const config = settings.keybinds.get(TOGGLE_TERMINAL_ID) ?? DEFAULT_TOGGLE_TERMINAL_KEYBIND
         const keybinds = parseKeybind(config)
+        // and, while there is a failed command to send, for that one
+        const send = command.options.find((option) => option.id === SEND_FAILURE_ID && !option.disabled)?.keybind
 
-        return matchKeybind(keybinds, event)
+        return matchKeybind(keybinds, event) || matchKeybind(parseKeybind(send ?? "none"), event)
       })
 
       const fit = new mod.FitAddon()

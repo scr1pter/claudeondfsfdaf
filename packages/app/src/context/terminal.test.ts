@@ -161,3 +161,36 @@ describe("a new terminal", () => {
     ])
   })
 })
+
+describe("a terminal's screen, saved as the panel lets go of it", () => {
+  test("goes to the server while its tab is open, and nowhere once the tab closed", async () => {
+    const updates: unknown[] = []
+    const sdk = {
+      directory: "/repo",
+      client: {
+        pty: {
+          create: () => Promise.resolve({ data: { id: "pty_1", title: "Terminal 1" } }),
+          list: () => Promise.resolve({ data: [] }),
+          remove: () => Promise.resolve({ data: true }),
+          update: (input: unknown) => {
+            updates.push(input)
+            return Promise.resolve({ data: {} })
+          },
+        },
+      },
+      event: { on: () => () => undefined },
+    } as unknown as DirectorySDK
+    const session = solid.createRoot(() => createWorkspaceTerminalSession(sdk, "/repo-closed", ServerScope.local))
+    expect(await session.new()).toBe("pty_1")
+    const panel = session.bind()
+
+    panel.update({ id: "pty_1", buffer: "$ ls", rows: 24, cols: 80 })
+    expect(updates).toEqual([{ ptyID: "pty_1", title: undefined, size: { rows: 24, cols: 80 } }])
+    expect(session.all()[0]?.buffer).toBe("$ ls")
+
+    await session.close("pty_1")
+    panel.update({ id: "pty_1", buffer: "$ exit", rows: 24, cols: 80 })
+    expect(updates).toHaveLength(1)
+    expect(session.all()).toEqual([])
+  })
+})

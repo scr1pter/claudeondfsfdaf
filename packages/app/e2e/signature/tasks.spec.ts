@@ -5,6 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
+import cloudScenario, { type CloudWindow } from "../tools/signature-scenarios/cloud"
 import { calls } from "../utils/fake-computer"
 import { seedSignature } from "./flag"
 
@@ -147,12 +148,22 @@ const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<L
     },
   },
   {
-    from: "the message box",
-    takes: true,
+    // The box stays under the question, and so does the sentence.
+    from: "a half-written message",
+    takes: false,
     focus: async (page) => {
       const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
       await box.click()
       await page.keyboard.type("Half a sen")
+      return box
+    },
+  },
+  {
+    from: "an empty message box",
+    takes: true,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
       return box
     },
   },
@@ -181,12 +192,12 @@ for (const { from, takes, focus } of arrivals)
     if (takes) return expect(option).toBeFocused()
     if (from === "an open menu") {
       // The menu hides the page from a screen reader, so the question waits until it closes.
-      await expect(page.getByRole("status").filter({ hasText: "Should the list include" })).toHaveCount(0)
+      await expect(page.locator('[role="alert"]').filter({ hasText: "Should the list include" })).toHaveCount(0)
       await expect(place).toBeFocused()
       await page.keyboard.press("Escape")
     }
     // It is said once the card has looked at the focus, so nothing takes it later.
-    await expect(page.locator('[data-component="session-question-dock"] [role="status"].sr-only')).toContainText(
+    await expect(page.locator('[data-component="session-prompt-dock"] [role="alert"]')).toContainText(
       "Should the list include",
     )
     await expect(from === "an open menu" ? page.getByRole("button", { name: "More options" }) : place).toBeFocused()
@@ -223,6 +234,34 @@ test("flag on: Hands in another conversation is named, and its card's controls r
   ])
   await hands.getByRole("button", { name: "Open that task" }).click()
   await expect(page).toHaveURL(/ses_recheck/)
+})
+
+test("flag on: Watch shows what Hands does, and stops nothing", async ({ page }) => {
+  const pane = await open(page)
+  const hands = pane.locator('[data-computer-card="holder"]')
+  await hands.getByRole("button", { name: "Watch", exact: true }).click()
+  const watch = page.getByRole("dialog", { name: /Hands/ })
+  await expect(watch).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(watch).toHaveCount(0)
+  expect((await calls(page)).filter((call) => call.method === "command")).toEqual([])
+})
+
+test("flag on: Watch on a cloud computer opens its screen to look at, never to control", async ({ page }) => {
+  const setup = cloudScenario()
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: true, storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const pane = page.locator("#vector-bg-tasks")
+  if (!(await pane.isVisible())) await page.locator('[data-vxs-tool="tasks"]').click()
+  await pane.locator('[data-component="vxs-tasks-cloud"]').getByRole("button", { name: "Watch" }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as CloudWindow).__cloud.calls.filter((call) => call.kind === "window")),
+    )
+    .toMatchObject([{ mode: "view" }])
 })
 
 test("flag on: Allow once waits, then answers this app ask once", async ({ page }) => {

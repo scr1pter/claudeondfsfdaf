@@ -313,20 +313,46 @@ describe("computer send gate: local readiness", () => {
     expect(await check({ enabled: true })).toMatchObject({ key, kind: "setup" })
   })
 
-  test("picking Hands opens only the part to do again, and asks for permissions only from someone set up", async () => {
-    const target = async (prefs: FakeComputerScript["prefs"], permissions: Computer.PermissionsView) => {
-      const computer = platform({ prefs, status: { available: false, reason: "permissions" }, permissions }).computer!
-      let probes = 0
-      const counted = { ...computer, permissions: () => (probes++, computer.permissions()) }
-      const known = await ComputerSendGate.readiness(counted)
-      expect(known.only).toBeUndefined()
-      return [await ComputerSendGate.setupTarget(counted, known), probes]
-    }
+  test("a pick opens only the part to do again, in one read that asks for permissions only from someone set up", async () => {
     const taken: Computer.PermissionsView = { ...granted, stopShortcut: "taken" }
-    expect(await target({ enabled: true, consentedAt: 1 }, taken)).toEqual(["shortcut", 1])
-    expect(await target({ enabled: true, consentedAt: 1 }, granted)).toEqual(["setup", 1])
-    expect(await target({ enabled: false }, taken)).toEqual(["setup", 0])
-    expect(await target({ enabled: true }, taken)).toEqual(["setup", 0])
+    const pick = async (script: FakeComputerScript) => {
+      const local = platform(script)
+      const readiness = await ComputerSendGate.readiness(local.computer, { permissions: "consented" })
+      expect(local.reads).toMatchObject({ prefs: 1, status: 1, state: 1, recheck: 0 })
+      return [readiness.ready, readiness.only, ComputerSendGate.needsSetup(readiness), local.reads.permissions]
+    }
+    const set = { enabled: true, consentedAt: 1 }
+    // The desktop's status says ready while another app has the Stop shortcut: only the permission view knows.
+    expect(await pick({ prefs: set, status: { available: true }, permissions: taken })).toEqual([
+      false,
+      "shortcut",
+      true,
+      1,
+    ])
+    expect(await pick({ prefs: set, permissions: granted })).toEqual([true, undefined, false, 1])
+    const denied = { ...granted, rows: [granted.rows[0], { ...granted.rows[1], status: "denied" as const }] }
+    const missing = { available: false, reason: "permissions" as const }
+    expect(await pick({ prefs: set, status: missing, permissions: denied })).toEqual([false, undefined, true, 1])
+    for (const prefs of [{ enabled: false }, { enabled: false, consentedAt: 1 }, { enabled: true }])
+      expect(await pick({ prefs, permissions: taken })).toEqual([false, undefined, true, 0])
+  })
+
+  test("a pick stops waiting for preferences or a permission check that never answers", async () => {
+    jest.useFakeTimers()
+    try {
+      const never = () => new Promise<never>(() => {})
+      for (const part of ["prefs", "permissions"] as const) {
+        const readiness = ComputerSendGate.readiness(
+          { ...platform().computer, [part]: never },
+          { permissions: "consented" },
+        )
+        for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+        jest.advanceTimersByTime(ComputerSendGate.LIMIT)
+        expect(await readiness).toEqual({ ready: false, blocked: "computer.onboarding.checkFailed" })
+      }
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test("a helper that is missing by status alone offers setup too, where it can be tried again", async () => {

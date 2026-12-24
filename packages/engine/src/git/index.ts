@@ -15,6 +15,9 @@ const cfg = [
   "core.longpaths=true",
   "-c",
   "core.quotepath=false",
+  // What reads these patches, the app among it, tells an unchanged blank line by the space before it.
+  "-c",
+  "diff.suppressBlankEmpty=false",
 ] as const
 
 const out = (result: { text(): string }) => result.text().trim()

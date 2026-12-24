@@ -34,13 +34,14 @@ import { write } from "./logging"
 import { listReports, reportStatuses, sendBugReport } from "./bug-report"
 import { REMOTE_STARTING, refreshEverywhereJobs, remoteLink, remoteNotify } from "./remote-runtime"
 import { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import { READ_EVERYWHERE_PREFERENCES, updateEverywherePreferences } from "./everywhere-preference-control"
 import { broadcastRendererStatus } from "./renderer-status"
 import type { SidecarListener } from "./server"
 import { vaultBackup, vaultStarting } from "./vault-runtime"
 import { createDesktopOps } from "./ops"
 import { createHostedClient } from "./hosted-client"
-import { hostedPanes, openLiveViewWindow } from "./hosted-window"
+import { endLiveViewControl, hostedPanes, openLiveViewWindow } from "./hosted-window"
 import { resolveGithubAccess } from "./github-access"
 import { askHelpAssistant, type HelpInput } from "./help-assistant"
 import { clearLocalMemory, readLocalMemory, writeLocalMemory } from "./local-memory"
@@ -78,6 +79,7 @@ import {
   getWindowID,
   setPinchZoomEnabled,
   setTitlebar,
+  setWindowDesign,
   updateTitlebar,
 } from "./windows"
 import { assertTrustedRenderer } from "./ipc-security"
@@ -99,8 +101,9 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
+import { readBrowserAgentLogs, runBrowserAgent, runPreviewInspect } from "./browser-agent"
 import { browserSites, clearBrowserData, setRememberSignIns } from "./browser-data"
+import { clearWithImported, registerSigninImport } from "./cookie-import/electron"
 import {
   browserWindows,
   closeBrowserWindow,
@@ -563,6 +566,7 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("hosted-request", (_event, input: unknown) => hosted.request(input))
   handle("hosted-live-view", (_event, input: unknown) => hosted.liveView(input))
+  handle("hosted-control-end", (_event, id: unknown) => endLiveViewControl(id))
   handle("hosted-files", (_event, input: unknown) => hosted.files(input))
   handle("hosted-open", (_event, input: unknown) => hosted.open(input))
   // The same live view beside the chat (hosted-pane.ts), as `hosted-pane-changed` events to the window that asked.
@@ -659,10 +663,15 @@ export function registerIpcHandlers(deps: Deps) {
   )
   handle("browser-step-pill", (event: IpcMainInvokeEvent, pill?: BrowserStepPill) => placeStepPill(event, pill))
   handle("browser-data-sites", () => browserSites())
-  handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) => clearBrowserData(site))
+  handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) =>
+    clearWithImported(() => clearBrowserData(site), site),
+  )
   handle("browser-data-remember", (_event: IpcMainInvokeEvent, remember: boolean) => setRememberSignIns(remember))
   handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>
     readBrowserAgentLogs(contextId, tabId),
+  )
+  handle("preview-inspect-command", (event: IpcMainInvokeEvent, input: PreviewReport.Input) =>
+    runPreviewInspect(event, input),
   )
   handle("agent-task-prepare", (_event: IpcMainInvokeEvent, root: string, task: string) => prepareAgentTask(root, task))
   handle(
@@ -725,13 +734,20 @@ export function registerIpcHandlers(deps: Deps) {
     return resumeSwarmRun(id, engine)
   })
   handle("swarm-runs-stop", (_event: IpcMainInvokeEvent, id: string) => stopSwarmRun(id))
-  handle("swarm-runs-merge", (_event: IpcMainInvokeEvent, id: string, force?: boolean) =>
-    mergeSwarmRun(id, Boolean(force)),
+  handle(
+    "swarm-runs-merge",
+    (_event: IpcMainInvokeEvent, id: string, force?: boolean, expected?: { branch?: string }) =>
+      mergeSwarmRun(id, Boolean(force), expected),
   )
   handle(
     "swarm-runs-merge-selection",
-    (_event: IpcMainInvokeEvent, id: string, selection: { hunkIds?: string[]; files?: string[] }, force?: boolean) =>
-      mergeSwarmRunSelection(id, selection, Boolean(force)),
+    (
+      _event: IpcMainInvokeEvent,
+      id: string,
+      selection: { hunkIds?: string[]; files?: string[] },
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => mergeSwarmRunSelection(id, selection, Boolean(force), expected),
   )
   handle("swarm-runs-discard", (_event: IpcMainInvokeEvent, id: string) => discardSwarmRun(id))
   initScheduledAgents(() => deps.awaitInitialization())
@@ -1240,12 +1256,14 @@ export function registerIpcHandlers(deps: Deps) {
     if (!win) return
     setTitlebar(win, theme)
   })
+  handle("set-window-design", (event: IpcMainInvokeEvent, design: unknown) => setWindowDesign(event.sender, design))
   handle("run-desktop-menu-action", (event: IpcMainInvokeEvent, action: DesktopMenuAction) => {
     runDesktopMenuAction(BrowserWindow.fromWebContents(event.sender), action, {
       checkForUpdates: () => void deps.showUpdater(),
       relaunch: deps.relaunch,
     })
   })
+  registerSigninImport(handle, deps.awaitInitialization)
   // The Artifacts pane's picture of an HTML file: its text goes in, checked there, and only a PNG comes back.
   handle("artifact-capture", (_event, input: unknown) => captureArtifact(input))
 }

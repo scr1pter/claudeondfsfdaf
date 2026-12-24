@@ -332,6 +332,14 @@ html[data-shell="signature"] .vxs-runs [data-part="dot"][data-tone="running"],
 html[data-shell="signature"] .vxs-runs [data-state="running"] [data-part="dot"] {
   animation: vxs-runs-breath 1.6s ease-in-out infinite;
 }
+html[data-shell="signature"] .vxs-runs [data-part="into"] {
+  flex: none;
+  margin: 0;
+  padding: 8px 24px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
 html[data-shell="signature"] .vxs-runs [data-part="occupied"] {
   min-width: 0;
   font-size: 12px;
@@ -343,6 +351,15 @@ html[data-shell="signature"] .vxs-runs [data-part="reason"] {
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-diff-del);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] .vxs-runs [data-part="outcome"] {
+  margin: 8px 0 0;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -515,6 +532,9 @@ html[data-shell="signature"] .vxs-launcher [data-part="note"] {
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-text-3);
+}
+html[data-shell="signature"] .vxs-launcher [data-slot="host-footnote"] {
+  font-size: 11px;
 }
 html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher) :is([data-part="warning"], [data-part="error"]) {
   margin: 10px 0 0;

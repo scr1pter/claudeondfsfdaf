@@ -1084,6 +1084,10 @@ html[data-shell="signature"] [data-vxs-review] .vxs-rv-note {
   overflow-wrap: anywhere;
 }
 
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-note [data-vxs] {
+  margin-left: 8px;
+}
+
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-note[data-tone="failed"] {
   color: var(--vxs-diff-del);
 }

@@ -42,6 +42,9 @@ import { CLOUD_PANE, runAge, settled } from "./hosted-pane-model"
 /** The shared copy is typed with straight apostrophes; the boards draw curly ones. */
 export const typeset = (text: string) => text.replaceAll("'", "’")
 
+/** Pressed, a button keeps the focus while its request runs, so it is not `disabled` (that drops the focus). */
+export const waits = (busy: boolean) => (busy ? { "aria-disabled": true, "data-disabled": "" } : {})
+
 /** A key held down presses once: the button under it may already mean something else (Stop, then Stop now). */
 export const onePress = (event: KeyboardEvent) => {
   if (event.repeat) event.preventDefault()
@@ -78,7 +81,7 @@ const messageBox = () => document.querySelector<HTMLElement>('[data-component="p
  */
 export function useHostedToasts(actions: HostedActions, refusals: boolean) {
   createEffect(
-    on(actions.notice, (notice) => {
+    on(actions.news, (notice) => {
       if (!notice || (notice.error && !refusals)) return
       if (!notice.error && (notice.about === "takeover" || notice.about === "release")) return
       showVxsToast({
@@ -101,9 +104,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
   // The pane shows this chat's newest run, so only that one opens beside the chat.
   const paned = (session: HostedSession) => session.id === props.computer.run() && frame.has(panelCommand(CLOUD_PANE))
   const beside = (session: HostedSession) => paned(session) && frame.openPanel(CLOUD_PANE)
-  const actions = useHostedActions(props.computer, async (session, mode) =>
-    beside(session) ? { ok: true } : props.computer.platform.hosted!.liveView({ id: session.id, mode }),
-  )
+  const actions = useHostedActions(props.computer, beside)
   useHostedToasts(actions, false)
   const kept = () => keptOffer(props.computer)
   // Signed out, or Vector Local on: the pane says so, and nothing here could act on a run.
@@ -115,22 +116,24 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
     return sync().data.session_working(props.computer.sessionID() ?? "") ? undefined : session
   }
   const refusal = (key: string) => {
-    const notice = actions.notice()
-    return notice?.error && notice.id === key ? typeset(notice.text) : undefined
+    const notice = actions.notice(key)
+    return notice?.error ? typeset(notice.text) : undefined
   }
 
   const Run = (run: { session: HostedSession }) => {
     const can = () => sessionControls(run.session)
     const control = () => run.session.state === "takeover"
+    // Under zero data retention the screen can only be watched, whoever has the computer.
+    const held = () => actions.held(run.session.id)
+    const typing = () => control() && !held()
     const armed = () => actions.confirming() === run.session.id
     const shown = () => panel().open && panel().active === CLOUD_PANE && run.session.id === props.computer.run()
     const tip = () => {
       if (shown()) return language.t("vxs.cloud.hide.tip")
-      if (control()) return language.t(paned(run.session) ? "vxs.cloud.control.tip" : "vxs.cloud.control.window")
+      if (typing()) return language.t(paned(run.session) ? "vxs.cloud.control.tip" : "vxs.cloud.control.window")
       return language.t(paned(run.session) ? "vxs.cloud.watch.tip" : "vxs.cloud.watch.window")
     }
-    // Pressed, a button keeps the focus while its request runs, so it is not `disabled` (that drops the focus).
-    const waiting = () => (actions.busy() === run.session.id ? { "aria-disabled": true, "data-disabled": "" } : {})
+    const busy = () => actions.busy(run.session.id)
     return (
       <Bar control={control()} needs={!!run.session.handoff}>
         <span data-slot="text">
@@ -140,7 +143,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             {stateLabel(run.session)}
           </span>
           <Show when={control()}>
-            <span data-slot="line">{language.t("vxs.cloud.inControl")}</span>
+            <span data-slot="line">{held() ?? language.t("vxs.cloud.inControl")}</span>
           </Show>
           {/* Not read out: it changes every minute. */}
           <Show when={takeoverLine(run.session, now())}>
@@ -165,19 +168,19 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                 if (shown()) return layout.view().reviewPanel.close()
                 if (!beside(run.session)) void actions.watch(run.session, control() ? "control" : "view")
               }}
-              {...waiting()}
+              {...waits(busy())}
             >
-              {language.t(control() ? "vxs.cloud.control" : "vxs.cloud.watch")}
+              {language.t(typing() ? "vxs.cloud.control" : "vxs.cloud.watch")}
             </VxsButton>
           </Show>
           <Show when={can().takeover || can().release}>
             <VxsButton
               size={24}
               kind="primary"
-              title={language.t(control() ? "vxs.cloud.release.tip" : "vxs.cloud.takeover.tip")}
+              title={control() ? language.t("vxs.cloud.release.tip") : (held() ?? language.t("vxs.cloud.takeover.tip"))}
               onClick={() => void (control() ? actions.release(run.session) : actions.takeover(run.session))}
               onKeyDown={onePress}
-              {...waiting()}
+              {...waits(busy())}
             >
               {language.t(control() ? "vxs.cloud.release" : "vxs.cloud.takeover")}
             </VxsButton>
@@ -189,7 +192,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               title={language.t("vxs.cloud.files.tip")}
               onKeyDown={onePress}
               onClick={() => void actions.files(run.session.id)}
-              {...waiting()}
+              {...waits(busy())}
             >
               {language.t("vxs.cloud.files")}
             </VxsButton>
@@ -204,7 +207,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                 void actions.stop(run.session).then(() => keepKeyboard(messageBox()))
               }}
               onKeyDown={onePress}
-              {...waiting()}
+              {...waits(actions.stopping(run.session.id))}
             >
               {language.t(armed() ? "vxs.cloud.stopNow" : "vxs.cloud.stop")}
             </VxsButton>
@@ -238,7 +241,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             const many = () => view().computers.length > 1
             const offered = () => view().computers.filter((item) => !item.busy)
             const confirming = () => offered().some((item) => actions.confirming() === `start-${item.computer}`)
-            const busy = () => actions.busy() !== undefined
+            const busy = () => actions.busy("kept")
             return (
               <Bar quiet>
                 <span data-slot="text">

@@ -9,8 +9,17 @@ import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JS
 import { useLayout } from "@/context/layout"
 import { useServerSync } from "@/context/server-sync"
 import { useAllowSource, type Loosening } from "@/features/local/allow-dialog"
-import { GUEST, LOG_TITLE, LOOSENING, changesText, logDescription } from "@/features/local/local-model"
+import {
+  GUEST,
+  LOG_TITLE,
+  LOOSENING,
+  NOT_LOGGED,
+  changesText,
+  logDescription,
+  logEmpty,
+} from "@/features/local/local-model"
 import { shortID, useEgressLog } from "@/features/local/use-egress-log"
+import { held } from "@/utils/resource"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsSegmented } from "../parts"
 
@@ -177,8 +186,8 @@ export function AllowDialog(props: {
 const RESULT_TONE = { allow: "ready", block: "failed", ask: "needs" } as const
 
 /**
- * "What Vector sent": the requests, newest first. Once zero data retention keeps its requests in the same log (branch
- * feature-join), the question before Clear has to name both.
+ * "What Vector sent": the requests, newest first. Zero data retention keeps its requests in the same log, so while it
+ * holds some, the words above the rows, a row's details and the question before Clear name both.
  */
 export function NetworkLogDialog(props: {
   client: VectorClient
@@ -220,7 +229,7 @@ export function NetworkLogDialog(props: {
       >
         <VxsDialogHeader
           title={LOG_TITLE}
-          description={logDescription(props.retainDays)}
+          description={logDescription(props.retainDays, log.settings())}
           closeLabel={ctx.t("vxs.settings.local.close", { title: LOG_TITLE })}
           closeTitle={ctx.t("vxs.settings.local.close.title")}
         />
@@ -282,19 +291,20 @@ export function NetworkLogDialog(props: {
               </p>
             )}
           </Show>
+          <Show when={log.zdr()}>
+            <p data-part="notice">{curly(NOT_LOGGED)}</p>
+          </Show>
           <VxsDialogBody>
             <Show
               when={log.rows().length > 0}
               fallback={
                 <Show when={!log.failure() || log.all().length > 0}>
                   <p data-part="none" role="status">
-                    {ctx.t(
-                      log.events.loading && !log.events.latest
-                        ? "vxs.settings.local.log.loading"
-                        : log.all().length
-                          ? "vxs.settings.local.log.none"
-                          : "vxs.settings.local.log.empty",
-                    )}
+                    {log.events.loading && !held(log.events)
+                      ? ctx.t("vxs.settings.local.log.loading")
+                      : log.all().length
+                        ? ctx.t("vxs.settings.local.log.none")
+                        : logEmpty(log.settings())}
                   </p>
                 </Show>
               }
@@ -347,9 +357,12 @@ export function NetworkLogDialog(props: {
                                 ctx.t("vxs.settings.local.log.details", {
                                   sent: row().sent,
                                   received: row().received,
-                                  reason: row().reason,
+                                  reason: [row().reason, row().also].filter(Boolean).join(" · "),
                                 }),
                               )}
+                              <Show when={log.both()}>
+                                {` · ${ctx.t("vxs.settings.local.log.decided", { by: row().decidedBy })}`}
+                              </Show>
                             </span>
                           </Show>
                         </div>
@@ -366,7 +379,7 @@ export function NetworkLogDialog(props: {
         <Alert
           width={420}
           title={ctx.t("vxs.settings.local.log.erase")}
-          description={ctx.t("vxs.settings.local.log.erase.text")}
+          description={ctx.t(log.zdr() ? "vxs.settings.local.log.erase.both" : "vxs.settings.local.log.erase.text")}
           onCancel={() => setErasing(false)}
           actions={
             <VxsButton

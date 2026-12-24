@@ -91,7 +91,7 @@ test("Hands onboarding, app approval, sensitive approval and UI Stop use the rea
     await composer.press("Enter")
     const appAsk = page.locator(dock)
     await expect(
-      appAsk.getByRole("heading", { name: `Allow ${Hands.NAME} to use Northwind Bank?`, exact: true }),
+      appAsk.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Northwind Bank”?`, exact: true }),
     ).toBeVisible()
     await expect(appAsk.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
     await appAsk.getByRole("button", { name: "Allow", exact: true }).click()
@@ -161,7 +161,7 @@ test("Hands onboarding, app approval, sensitive approval and UI Stop use the rea
     await secondComposer.pressSequentially(` ${marker}: inspect the isolated virtual bank for the window-close check.`)
     await secondComposer.press("Enter")
     await expect(
-      page.locator(dock).getByRole("heading", { name: `Allow ${Hands.NAME} to use Northwind Bank?`, exact: true }),
+      page.locator(dock).getByRole("heading", { name: `Allow ${Hands.NAME} to use “Northwind Bank”?`, exact: true }),
     ).toBeVisible()
     await closeMainWithOverlays()
   })

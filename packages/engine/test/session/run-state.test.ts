@@ -141,4 +141,22 @@ describe("SessionRunState.cancel with nothing running", () => {
       yield* runState.cancel(SessionID.descending())
     }),
   )
+
+  // Clients read a session they do not know when an event names it, so announcing a deleted one costs each a 404.
+  it.instance("announces nothing for a session that was deleted", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const runState = yield* SessionRunState.Service
+      const events = yield* EventV2Bridge.Service
+      const session = yield* sessions.create({})
+      yield* sessions.remove(session.id)
+      const announced: string[] = []
+      const unsubscribe = yield* events.listen((event) => {
+        announced.push(event.type)
+        return Effect.void
+      })
+      yield* runState.cancel(session.id).pipe(Effect.ensuring(unsubscribe))
+      expect(announced).toEqual([])
+    }),
+  )
 })

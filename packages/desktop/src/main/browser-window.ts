@@ -4,6 +4,7 @@ import { BrowserWindow, WebContentsView, type IpcMainInvokeEvent, type WebConten
 import type { BrowserAgentBounds, BrowserStepPill } from "../preload/types"
 import { SURFACE_PREFERENCES, surfaceRoute } from "./app-surface"
 import { ownWindow, scaledBounds } from "./browser-agent"
+import { setNativeView } from "./native-views"
 import { createBrowserWindow, getMainWindows, isAppQuitting, loadSurface } from "./windows"
 
 const windows = new Map<string, BrowserWindow>()
@@ -143,6 +144,7 @@ function addCard(window: BrowserWindow, route: string) {
     // As when the browser's own window closes: the page stands beside the chat again, where there is one.
     window.webContents.send("browser-window", { contextId: route.split("/").at(-1), open: false })
   })
+  setNativeView(view, window)
   window.contentView.addChildView(view)
   view.setVisible(!covered.has(window))
   watch(window)
@@ -155,6 +157,7 @@ function dropCard(window: BrowserWindow) {
   if (!card) return
   cards.delete(window)
   if (!window.isDestroyed()) window.contentView.removeChildView(card.view)
+  setNativeView(card.view, undefined)
   if (!card.view.webContents.isDestroyed()) card.view.webContents.close()
 }
 
@@ -184,6 +187,7 @@ function addPill(window: BrowserWindow) {
   view.setBorderRadius(14)
   view.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   void view.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PILL)}`)
+  setNativeView(view, window)
   // Under the chat card, over the page.
   window.contentView.addChildView(view)
   const card = cards.get(window)
@@ -199,6 +203,7 @@ function dropPill(window: BrowserWindow) {
   if (!view) return
   pills.delete(window)
   if (!window.isDestroyed()) window.contentView.removeChildView(view)
+  setNativeView(view, undefined)
   if (!view.webContents.isDestroyed()) view.webContents.close()
 }
 
