@@ -2445,6 +2445,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setComposing(false)
       },
       setPopover: (popover) => setStore("popover", popover),
+      enter: (event) => handleSubmit(event),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
       onNewSessionWorktreeMade: props.onNewSessionWorktreeMade,

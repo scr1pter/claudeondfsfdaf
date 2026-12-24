@@ -5175,8 +5175,9 @@ describe("the abort scope", () => {
 describe("the plan", () => {
   const KEY = "vector.plan"
   const cleared: string[] = []
-  const composer = (input: { signature: boolean; onQueue?: (draft: unknown) => void }) =>
+  const composer = (input: { signature: boolean; onQueue?: (draft: unknown) => void; enter?: () => Promise<void> }) =>
     createPromptSubmit({
+      enter: input.enter,
       prompt,
       info: () => ({ id: "session-1" }),
       imageAttachments: () => [],
@@ -5268,6 +5269,21 @@ describe("the plan", () => {
     expect(queued).toHaveLength(1)
     expect(sentPrompts).toHaveLength(1)
     expect(first()?.metadata).toEqual({ [KEY]: op })
+  })
+
+  test("Keep planning sends what the box holds as Enter does, so it waits for its files and its chat", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    promptValue = typed("and the tests too")
+    const file = Promise.withResolvers<void>()
+    const submit = composer({ signature: true, enter: () => file.promise.then(() => submit.handleSubmit(event)) })
+    const kept = planComposer("session-1")!.submit()
+    await settle()
+    expect(sentPrompts).toEqual([])
+    file.resolve()
+    await kept
+    await settle()
+    expect(sentPrompts).toHaveLength(1)
   })
 
   test("a plan message never goes to the session opened before it is sent", async () => {

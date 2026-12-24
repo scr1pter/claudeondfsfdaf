@@ -1034,6 +1034,8 @@ type PromptSubmitInput = {
   /** The engine's capability flags, which pick how helpers are stopped; the server sync's copy by default. */
   capabilities?: Accessor<EngineCapabilities>
   onSubmit?: () => void
+  /** Enter in the message box, which waits for its files and for the chat before `handleSubmit`. */
+  enter?: (event: Event) => Promise<void> | void
   executionMode?: Accessor<"normal" | "quick" | "fast" | "research">
   /** The draft has made its session, whose page is about to open. */
   onBegin?: (sessionID: string) => void
@@ -2399,14 +2401,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     return { sending }
   }
 
-  const outcome = async (event: Event, options?: { prepared?: PlanMessage }) => {
-    const result = await send(event, options)
-    return typeof result === "object" ? result.sending : result === true
-  }
   providePlanComposer({
     sessionID: () => params.id,
-    send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
-    submit: () => outcome(new Event("submit", { cancelable: true })),
+    send: async (message) => {
+      const result = await send(new Event("submit", { cancelable: true }), { prepared: message })
+      return typeof result === "object" ? result.sending : result === true
+    },
+    submit: () => (input.enter ?? handleSubmit)(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
     stop: async () => (await abort("turn", true)) !== false,
   })

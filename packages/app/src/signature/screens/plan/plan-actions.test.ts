@@ -61,7 +61,7 @@ const buttons = () =>
     modules.send.providePlanComposer({
       sessionID: () => session.id,
       send: async (message) => sent.push(message) > 0,
-      submit: async () => true,
+      submit: () => undefined,
       focus: () => undefined,
       stop: async () => true,
     })

@@ -127,8 +127,7 @@ export function usePlanActions(plan: UsePlan) {
       once(async () => {
         planMode.setEnabled(true)
         const target = composer()
-        if (comments().length > 0) return target ? target.submit() : false
-        target?.focus()
+        await (comments().length > 0 ? target?.submit() : target?.focus())
         return true
       }),
     /** Sets the one comment a step can hold; an empty text removes it. */
