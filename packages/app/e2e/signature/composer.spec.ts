@@ -670,9 +670,7 @@ test("flag on: the repository's menu says when its folder could not be shown", a
   await open(page)
   await page.locator('[data-chip="project"]').click()
   await page.getByRole("menuitem", { name: /Finder|File Explorer|file manager/ }).click()
-  await expect(page.locator('[data-component="toast-v2"], [data-component="toast"]').first()).toContainText(
-    "The folder is gone",
-  )
+  await expect(page.locator('[data-vxs="toast"]').first()).toContainText("The folder is gone")
 })
 
 test("flag on: a repository on another computer has no row to show its folder on this one", async ({ page }) => {

@@ -349,7 +349,7 @@ test("of two picks only the newest opens anything", async ({ page }) => {
 
 test("a passed mouse and keyboard check says to send again only after a send", async ({ page }) => {
   await open(page, { hands: WINDOWS, engineHands: ENGINE_READY })
-  const done = page.locator('[data-component="toast-v2"]', { hasText: "Your mouse and keyboard work." })
+  const done = page.locator('[data-vxs="toast"]', { hasText: "Your mouse and keyboard work." })
   const pass = async () => {
     await expect(page.getByRole("dialog")).toContainText("Move your mouse, then tap Shift.")
     await pushInputSetup(page, { state: "ready", mouse: true, keyboard: true })
@@ -625,17 +625,21 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
   const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
   const answer = { web: false }
   await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) })
+  const refused = page.getByText(/so nothing goes to your cloud computer/)
+  // One notice shows at a time, so each is closed before the next press is judged.
+  const close = async () => {
+    await page.locator('[data-vxs="toast"]').getByRole("button", { name: "Dismiss" }).click()
+    await expect(refused).toHaveCount(0)
+  }
   for (const typed of ["/cloud", "/cloud run the slow tests"]) {
     await type(page, typed)
     await page.keyboard.press("Enter")
-    await expect(page.getByText(/so nothing goes to your cloud computer/).last()).toBeVisible()
+    await expect(refused).toBeVisible()
     await expect(page.getByRole("dialog")).toHaveCount(0)
+    await close()
     await editor(page).press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
   }
-  // The notices leave by themselves, so the menu's own one is looked for once the others are gone.
-  const refused = page.getByText(/so nothing goes to your cloud computer/)
-  await expect(refused).toHaveCount(0, { timeout: 15_000 })
   await page.locator('[data-action="prompt-host"]').click()
   // The menu's row says it, and so does a press on the job below it.
   await expect(refused).toHaveCount(1)
@@ -795,6 +799,9 @@ for (const enabled of [false, true])
     await start.click()
     await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
     expect(await sent()).toEqual([])
+    // One notice shows at a time: the next answer comes once this one is closed.
+    await page.locator('[data-vxs="toast"]').getByRole("button", { name: "Dismiss" }).click()
+    await expect(page.getByText(/could not read zero data retention/)).toHaveCount(0)
     engine.fails = false
     engine.enabled = enabled
     await start.click()
@@ -1019,7 +1026,9 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
     await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
     return page
       .locator("[data-keybind-id]")
-      .evaluateAll((rows) => rows.map((row) => `${row.getAttribute("data-keybind-id")}: ${row.parentElement?.textContent}`).sort())
+      .evaluateAll((rows) =>
+        rows.map((row) => `${row.getAttribute("data-keybind-id")}: ${row.parentElement?.textContent}`).sort(),
+      )
   }
   // What today's app lists where the shell was never on. One of its commands is called "Toggle sidebar" too: a session
   // link passes through the first layout, which has it.
@@ -1034,7 +1043,8 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
     page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
   await expect.poll(catalog).toContain("Agent or Editor")
   await seedSignature(page, { on: false })
-  await page.reload()
+  // By the same session link: with the shell on, the start skips the first layout and its commands.
+  await page.goto(scenario({}).paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   expect(await shortcuts(page)).toEqual(never)
   const settings = page.locator(".settings-v2-workspace")
