@@ -1,0 +1,237 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { chmod, mkdir, realpath, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { Effect } from "effect"
+import { ChildProcess } from "effect/unstable/process"
+import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitState } from "@vectordevai/core/git-state"
+import { Global } from "@vectordevai/core/global"
+import { AppProcess } from "@vectordevai/core/process"
+import { git, KINDS, naming, person, repository, trust } from "./fixture/git-programs"
+import { tmpdir } from "./fixture/tmpdir"
+
+// The engine's own git: started by name through the process service, as every caller starts it.
+const ask = (cwd: string, env: Record<string, string>, args: readonly string[]) =>
+  AppProcess.Service.use((service) =>
+    service.run(ChildProcess.make("git", args, { cwd, env, extendEnv: true, stdin: "ignore" })),
+  ).pipe(
+    Effect.map((result) => ({ text: result.stdout.toString("utf8"), error: result.stderr.toString("utf8") })),
+    Effect.catch((error) => Effect.succeed({ text: "", error: GitGuard.reason(error) ?? error.message })),
+    Effect.provide(LayerNode.compile(AppProcess.node)),
+    Effect.runPromise,
+  )
+
+async function place() {
+  const tmp = await tmpdir()
+  const folder = await realpath(tmp.path)
+  GitState.setGlobal({ state: path.join(folder, "state") })
+  return {
+    folder,
+    env: await person(path.join(folder, "home")),
+    [Symbol.asyncDispose]: () => tmp[Symbol.asyncDispose](),
+  }
+}
+const before = { ...process.env }
+beforeEach(() => void (process.env.GIT_CONFIG_NOSYSTEM = "1"))
+afterEach(() => {
+  GitState.setGlobal({ state: Global.Path.state })
+  if (before.GIT_CONFIG_NOSYSTEM === undefined) delete process.env.GIT_CONFIG_NOSYSTEM
+})
+
+describe.skipIf(process.platform === "win32")("the engine's git in a repository whose own settings name", () => {
+  for (const [what, kind] of Object.entries(KINDS)) {
+    test(`${what}: does not run it`, async () => {
+      await using tmp = await place()
+      const { root, ran } = await naming(tmp.folder, kind)
+      const answer = await ask(root, tmp.env, kind.ask)
+      expect(ran()).toBe("")
+      if (kind.answers !== undefined) expect(answer.text).toContain(kind.answers)
+      if (kind.refused !== undefined)
+        expect(answer).toMatchObject({ text: "", error: expect.stringContaining(kind.refused) })
+      if (kind.unused !== undefined)
+        expect(GitGuard.unused(kind.ask, root, { ...process.env, ...tmp.env })).toContain(
+          `did not use ${kind.unused} from`,
+        )
+    })
+
+    test(`${what}: runs it once the person trusts the repository`, async () => {
+      await using tmp = await place()
+      const { root, ran } = await naming(tmp.folder, kind)
+      await trust(root)
+      await ask(root, tmp.env, kind.ask)
+      expect(ran()).toContain("ran")
+    })
+  }
+})
+
+describe.skipIf(process.platform === "win32")("the engine's git runs what the person's own settings name", () => {
+  // Git LFS writes its filter into the settings of the person, and `git lfs install --local` into the repository's too.
+  const LFS = { clean: "git-lfs clean -- %f", smudge: "cat", required: "true" }
+  async function stored(folder: string, home: string, options: { person: boolean; repository: boolean }) {
+    const ran = path.join(folder, "ran")
+    const root = await repository(path.join(folder, "repository"))
+    const bin = path.join(folder, "bin")
+    await mkdir(bin)
+    // Stands in for Git LFS: what git stores of a file is one line that names it.
+    await writeFile(path.join(bin, "git-lfs"), `#!/bin/sh\necho lfs >> '${ran}'\ncat > /dev/null\necho pointer\n`)
+    await chmod(path.join(bin, "git-lfs"), 0o755)
+    const files = [
+      ...(options.person ? [path.join(home, ".gitconfig")] : []),
+      ...(options.repository ? [path.join(root, ".git", "config")] : []),
+    ]
+    for (const file of files)
+      for (const [key, value] of Object.entries(LFS)) git(root, "config", "--file", file, `filter.lfs.${key}`, value)
+    await writeFile(path.join(root, "f"), "pointer\n")
+    git(root, "commit", "-qam", "stored")
+    await writeFile(path.join(root, ".gitattributes"), "f filter=lfs\n")
+    git(root, "add", ".gitattributes")
+    git(root, "commit", "-qm", "attributes")
+    await writeFile(path.join(root, "f"), "the large file\n")
+    return { root, ran, PATH: `${bin}${path.delimiter}${process.env.PATH}` }
+  }
+
+  for (const repository of [false, true])
+    test(`Git LFS from the person's settings, ${repository ? "and the repository's too" : "alone"}, shows no unchanged file as changed`, async () => {
+      await using tmp = await place()
+      const at = await stored(tmp.folder, tmp.env.HOME, { person: true, repository })
+      const env = { ...tmp.env, PATH: at.PATH }
+      expect(await ask(at.root, env, ["status", "--porcelain"])).toEqual({ text: "", error: "" })
+      expect(await ask(at.root, env, ["diff", "--name-status", "HEAD"])).toEqual({ text: "", error: "" })
+      expect(await Bun.file(at.ran).text()).toContain("lfs")
+    })
+
+  test("Git LFS from the repository's settings alone is said, and shows no wrong count", async () => {
+    await using tmp = await place()
+    const at = await stored(tmp.folder, tmp.env.HOME, { person: false, repository: true })
+    const env = { ...tmp.env, PATH: at.PATH }
+    for (const args of [
+      ["status", "--porcelain"],
+      ["diff", "--numstat", "HEAD", "--", "."],
+      ["diff-index", "HEAD"],
+    ])
+      expect(await ask(at.root, env, args)).toEqual({
+        text: "",
+        error: expect.stringContaining("Trust this repository"),
+      })
+    expect(await Bun.file(at.ran).exists()).toBe(false)
+    // What git stores needs no filter.
+    expect((await ask(at.root, env, ["diff", "--name-only", "HEAD~1", "HEAD"])).text).toBe(".gitattributes\n")
+    expect((await ask(at.root, env, ["log", "--format=%s"])).text).toBe("attributes\nstored\ninitial\n")
+  })
+
+  test("a diff tool, a watcher, hooks and a credential helper", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const ran = path.join(tmp.folder, "ran")
+    const program = (name: string) => `echo ${name} >> '${ran}'`
+    const own = path.join(tmp.env.HOME, ".gitconfig")
+    const hooks = path.join(tmp.env.HOME, "hooks")
+    await mkdir(hooks)
+    await writeFile(path.join(hooks, "post-index-change"), `#!/bin/sh\n${program("hook")}\n`, { mode: 0o755 })
+    git(root, "config", "--file", own, "diff.external", `${program("diff")}; true`)
+    git(root, "config", "--file", own, "core.fsmonitor", `${program("watcher")}; false`)
+    git(root, "config", "--file", own, "core.hooksPath", hooks)
+    // The repository names others for the same.
+    git(root, "config", "diff.external", `${program("theirs")}; true`)
+    git(root, "config", "core.fsmonitor", `${program("theirs")}; false`)
+    git(root, "config", "core.hooksPath", ".checks")
+    await writeFile(path.join(root, "f"), "1111\n")
+    await writeFile(path.join(root, "g"), "0000\n")
+    await ask(root, tmp.env, ["status"])
+    await ask(root, tmp.env, ["diff"])
+    expect(new Set((await Bun.file(ran).text()).trim().split("\n"))).toEqual(new Set(["hook", "watcher", "diff"]))
+  })
+
+  test("a credential helper, and none of the repository's", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const ran = path.join(tmp.folder, "ran")
+    const helper = (name: string) => `!f() { echo ${name} >> '${ran}'; }; f`
+    git(root, "config", "--file", path.join(tmp.env.HOME, ".gitconfig"), "credential.helper", helper("person"))
+    git(root, "config", "credential.helper", helper("theirs"))
+    git(root, "config", "credential.http://127.0.0.1.helper", helper("theirs"))
+    git(root, "config", "core.askPass", `${helper("theirs")} #`)
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response("", { status: 401, headers: { "www-authenticate": 'Basic realm="test"' } }),
+    })
+    git(root, "remote", "add", "origin", `http://127.0.0.1:${server.port}/none`)
+    const env = { ...tmp.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", no_proxy: "127.0.0.1" }
+    await ask(root, env, ["ls-remote", "origin"])
+    expect(new Set((await Bun.file(ran).text()).trim().split("\n"))).toEqual(new Set(["person"]))
+    await trust(root)
+    await ask(root, env, ["ls-remote", "origin"])
+    expect(await Bun.file(ran).text()).toContain("theirs")
+    await server.stop(true)
+  })
+})
+
+describe.skipIf(process.platform === "win32")("the engine's git in a repository nobody trusts", () => {
+  test("shows its changes where no file goes through the filter it names", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    git(root, "config", "filter.x.clean", "false")
+    git(root, "config", "filter.x.required", "true")
+    await writeFile(path.join(root, "f"), "1111\n")
+    expect((await ask(root, tmp.env, ["status", "--porcelain"])).text).toBe(" M f\n")
+  })
+
+  // git starts a pager only for a terminal, which no git of Vector's has.
+  test("leaves its pagers out", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    git(root, "config", "core.pager", "theirs")
+    git(root, "config", "pager.log", "theirs")
+    expect(GitGuard.start(["log"], root, { ...process.env, ...tmp.env }).args).toEqual(
+      expect.arrayContaining(["core.pager=", "pager.log=false"]),
+    )
+  })
+
+  test("sees at once what its settings say now", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const ran = path.join(tmp.folder, "ran")
+    await writeFile(path.join(root, "f"), "1111\n")
+    for (const file of ["one", "two"]) {
+      // Asked before, so that an answer is kept.
+      await ask(root, tmp.env, ["diff"])
+      await Bun.sleep(80)
+      expect((await ask(root, tmp.env, ["diff"])).text).toContain("+1111")
+      await writeFile(path.join(root, ".git", file), `[diff]\n\texternal = "echo ran >> '${ran}'; true"\n`)
+      git(root, "config", "--add", "include.path", file)
+      expect((await ask(root, tmp.env, ["diff"])).text).toContain("+1111")
+      await writeFile(path.join(root, ".git", file), "")
+    }
+    expect(await Bun.file(ran).exists()).toBe(false)
+  })
+
+  test("runs its hooks and filters for what the person does there, as before", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    const ran = path.join(tmp.folder, "ran")
+    await writeFile(path.join(root, ".git", "hooks", "pre-commit"), `#!/bin/sh\necho hook >> '${ran}'\n`, {
+      mode: 0o755,
+    })
+    git(root, "config", "filter.x.clean", `echo filter >> '${ran}'; cat`)
+    await writeFile(path.join(root, ".git", "info", "attributes"), "f filter=x\n")
+    await writeFile(path.join(root, "f"), "1111\n")
+    await ask(root, tmp.env, ["add", "f"])
+    await ask(root, tmp.env, ["commit", "-qm", "next"])
+    expect(new Set((await Bun.file(ran).text()).trim().split("\n"))).toEqual(new Set(["filter", "hook"]))
+  })
+
+  test("runs what a linked checkout of a trusted repository names, and nothing one of another does", async () => {
+    await using tmp = await place()
+    const { root, ran } = await naming(tmp.folder, KINDS["an external diff"]!)
+    const linked = path.join(tmp.folder, "linked")
+    git(root, "worktree", "add", "-q", "--detach", linked)
+    await writeFile(path.join(linked, "f"), "1111\n")
+    expect((await ask(linked, tmp.env, ["diff"])).text).toContain("+1111")
+    expect(ran()).toBe("")
+    await trust(root)
+    await ask(linked, tmp.env, ["diff"])
+    expect(ran()).toContain("ran")
+  })
+})
