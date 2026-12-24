@@ -161,6 +161,22 @@ test("flag on: a click picks the model, closes the picker and hands the focus to
   await expect(row).toHaveAccessibleName(/current model$/)
 })
 
+test("flag on: a key pressed right after the one that opened the picker is the search's already", async ({ page }) => {
+  await open(page)
+  const picker = pickerOf(page)
+  await chipOf(page).focus()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  await expect.poll(() => active(picker)).toBe("recent:vector-plan:claude-sonnet-5-5")
+  await page.keyboard.press("Escape")
+  await expect(editorOf(page)).toBeFocused()
+
+  await chipOf(page).focus()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("g")
+  await expect(searchOf(picker)).toHaveValue("g")
+})
+
 test("flag on: the arrow keys go through sections, rows, Show more and the footer; Enter does what a click does", async ({
   page,
 }) => {
@@ -892,10 +908,14 @@ for (const { repository, speed } of [
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
   await open(page, { account: "free" })
   const row = page.locator('[data-component="vxs-chip-row"]')
+  // Deep research keeps its name at every step, or the narrowest window has room for the model's name too.
+  await page.locator('[data-action="prompt-execution-mode"]').click()
+  await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
+  await expect(page.getByRole("button", { name: "Speed: Deep research" })).toBeVisible()
   const label = chipOf(page).locator('[data-slot="label"]')
   await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
   const steps = new Set<number>()
-  for (let width = 900; width >= 760; width -= 10) {
+  for (let width = 960; width >= 760; width -= 10) {
     await page.setViewportSize({ width, height: 900 })
     // Two frames: the row's observer, then what it draws.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))

@@ -173,3 +173,20 @@ export async function instructAgent(launcher: Locator, text: string) {
   if (await back.isVisible()) await back.click()
   await launcher.getByLabel("Agent instructions").fill(text)
 }
+
+/** What has the keyboard, in words: a test that asks for it says in its failure where the focus went instead. */
+export async function keyboardAt(page: Page) {
+  return page.evaluate(() => {
+    const at = document.activeElement
+    if (!at || at === document.body) return "nothing"
+    const name = at.getAttribute("aria-label") ?? at.textContent?.trim().slice(0, 40)
+    return [
+      at.getAttribute("data-component") ?? at.getAttribute("role") ?? at.tagName.toLowerCase(),
+      at.matches(":disabled") && "off",
+      !at.checkVisibility() && "hidden",
+      name && `"${name}"`,
+    ]
+      .filter(Boolean)
+      .join(" ")
+  })
+}

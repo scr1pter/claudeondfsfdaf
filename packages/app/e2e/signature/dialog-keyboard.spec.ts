@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import runsScenario from "../tools/signature-scenarios/workflow-runs"
 import reviewScenario from "../tools/signature-scenarios/workflow-review"
+import { keyboardAt } from "../utils/app"
 import { seedSignature } from "./flag"
 
 type Setup = ReturnType<typeof runsScenario> | ReturnType<typeof reviewScenario>
@@ -187,5 +188,6 @@ test("a dialog opened after the last button used is off gives the keyboard to th
   await expect(page.getByRole("dialog")).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect.poll(() => keyboardAt(page)).toBe('prompt-input "Message Vector"')
   await expect(box).toBeFocused()
 })
