@@ -132,7 +132,7 @@ const reserve = (model: ModelPlanModel, request?: { prompt: number; output: numb
 
 /**
  * The most a provider could charge for `body`: one token for each byte of its text and of its JSON, and the reply. Tool
- * calls count as sent, or as a provider writes their arguments out again after reading them, whichever is longer.
+ * calls and tool results count as sent, or as a provider writes them out again after reading them, whichever is longer.
  */
 function worstBill(model: ModelPlanModel, body: ReturnType<typeof modelPlanRequest>) {
   const row = prices(model)
@@ -145,7 +145,12 @@ function worstBill(model: ModelPlanModel, body: ReturnType<typeof modelPlanReque
   const visible = { messages: body.messages, tools: "tools" in body ? body.tools : [] }
   walk(visible)
   const read = strings.join("")
-  const written = JSON.stringify(visible, (key, value) => (key === "arguments" ? JSON.parse(value) : value))
+  const written = JSON.stringify(visible, (key, value) => {
+    if (key === "arguments" && typeof value === "string") return JSON.parse(value)
+    if (value?.role !== "tool") return value
+    const parts: { text: string }[] = Array.isArray(value.content) ? value.content : [{ text: value.content }]
+    return { ...value, content: JSON.parse(parts.map((part) => part.text).join("")) }
+  })
   const framing = 1_000 + body.messages.length * 12
   const tokens = Math.min(
     row.contextLength,
@@ -172,6 +177,11 @@ const toolCall = (args: string) => ({
   content: null,
   tool_calls: [{ id: "call", type: "function", function: { name: "write", arguments: args } }],
 })
+const toolResult = (content: string | string[]) => ({
+  role: "tool",
+  tool_call_id: "call",
+  content: typeof content === "string" ? content : content.map((text) => ({ type: "text", text })),
+})
 const SHAPES: Record<string, (count: number) => Record<string, unknown>> = {
   "plain text": prompt("x".repeat(4_000)),
   "one-byte symbols": prompt("{}[]();:".repeat(500)),
@@ -197,6 +207,25 @@ const SHAPES: Record<string, (count: number) => Record<string, unknown>> = {
   }),
   "arguments with escaped characters": (count) => ({
     messages: [{ role: "user", content: "x" }, toolCall(`["${"\\ufdfa".repeat(count * 600)}"]`)],
+  }),
+  "tool results with short numbers": (count) => ({
+    messages: [
+      { role: "user", content: "x" },
+      toolCall("{}"),
+      toolResult(
+        `[${Array(count * 800)
+          .fill("1e20")
+          .join(",")}]`,
+      ),
+    ],
+  }),
+  "tool results with escaped characters, in parts": (count) => ({
+    messages: [
+      { role: "user", content: "x" },
+      toolCall("{}"),
+      toolResult(['["', "\\ufdfa".repeat(count * 600), '"]']),
+      { role: "user", content: "x" },
+    ],
   }),
   tools: (count) => ({
     messages: [{ role: "user", content: "x" }],
@@ -238,21 +267,26 @@ test.each(tiered().map((model) => ({ id: model.id, model })))(
     )
     for (const effective of variants.values()) {
       const largest = reserve(effective)
-      const check = (shape: string, count: number, maximum: number) => {
-        const body = modelPlanRequest({ model: model.id, ...SHAPES[shape]!(count), max_tokens: maximum }, [effective])
+      // The prompt's count as the gateway makes it, or undefined for a prompt it refuses.
+      const counted = (body: ReturnType<typeof modelPlanRequest>) => {
         try {
-          requireModelPlanContext(body, effective)
+          return requireModelPlanContext(body, effective).prompt
         } catch (error) {
           expect(error).toMatchObject({ statusCode: 400, code: "MODEL_PLAN_CONTEXT" })
-          return false
+          return undefined
         }
+      }
+      const check = (shape: string, count: number, maximum: number) => {
+        const body = modelPlanRequest({ model: model.id, ...SHAPES[shape]!(count), max_tokens: maximum }, [effective])
+        const prompt = counted(body)
+        if (prompt === undefined) return false
         const output = Number("max_tokens" in body ? body.max_tokens : body.max_completion_tokens)
-        const held = reserve(effective, { prompt: billablePrompt(body), output })
+        const held = reserve(effective, { prompt, output })
         const bill = worstBill(effective, body)
         expect({ shape, count, enough: held >= bill }).toEqual({ shape, count, enough: true })
         expect(held).toBeLessThanOrEqual(largest)
         // Never more than a step above what the request can cost.
-        expect(held).toBeLessThanOrEqual(Math.ceil(reserveExactly(effective, billablePrompt(body), output) * 1.5) + 1)
+        expect(held).toBeLessThanOrEqual(Math.ceil(reserveExactly(effective, prompt, output) * 1.5) + 1)
         return true
       }
       for (const shape of Object.keys(SHAPES)) {
@@ -285,9 +319,12 @@ function reserveExactly(model: ModelPlanModel, tokens: number, output: number) {
   )
 }
 
-test("tool-call arguments count as sent or as written out again, whichever is longer, and only JSON is read", () => {
-  const bill = (...args: string[]) => billablePrompt({ messages: args.map(toolCall) })
-  const asSent = (...args: string[]) => 2_000 + JSON.stringify({ messages: args.map(toolCall) }).length
+test.each([
+  { kind: "arguments", message: toolCall },
+  { kind: "results", message: toolResult },
+])("tool $kind count as sent or as written out again, whichever is longer, and only JSON is read", ({ message }) => {
+  const bill = (...texts: string[]) => billablePrompt({ messages: texts.map((text) => message(text)) })
+  const asSent = (...texts: string[]) => 2_000 + JSON.stringify({ messages: texts.map((text) => message(text)) }).length
   const numbers = `{"a":[${Array(20_000).fill("1e20").join(",")}]}`
   expect(bill(numbers)).toBeGreaterThanOrEqual(2_000 + JSON.stringify(JSON.parse(numbers)).length)
   const escaped = `{"a":"${"\\ufdfa".repeat(20_000)}"}`
@@ -295,20 +332,57 @@ test("tool-call arguments count as sent or as written out again, whichever is lo
     2_000 + Buffer.byteLength(JSON.stringify(JSON.parse(escaped)).normalize("NFKC")),
   )
   // Written out again these are shorter, or they are not JSON: they count as sent.
-  for (const args of ["", "{ }", '{ "a" : [ 1e0,  1e0 ] }', '{"a":"\\u0041"}', "1e20,1e20", '{"a":1e20'])
-    expect(bill(args)).toBe(asSent(args))
-  // One call's padding does not pay for what another one grows by.
+  for (const text of ["", "{ }", '{ "a" : [ 1e0,  1e0 ] }', '{"a":"\\u0041"}', "1e20,1e20", '{"a":1e20'])
+    expect(bill(text)).toBe(asSent(text))
+  // One message's padding does not pay for what another one grows by.
   const padded = " ".repeat(500_000) + "[1e0]"
   expect(bill(numbers, padded) - asSent(numbers, padded)).toBe(bill(numbers) - asSent(numbers))
-  // Too deep to be written out again, and messages that hold no such text: never an error, never less than what is sent.
+  // Too deep to be written out again: never an error, never less than what is sent.
   const deep = "[".repeat(200_000) + "1e20" + "]".repeat(200_000)
   expect(bill(deep)).toBeGreaterThanOrEqual(asSent(deep))
+})
+
+test("a tool result in parts counts as one text and as each part, and nothing else in a request is read as JSON", () => {
+  const numbers = `[${Array(20_000).fill("1e20").join(",")}]`
+  const rewritten = JSON.stringify(JSON.parse(numbers)).length
+  const bill = (content: string[]) => billablePrompt({ messages: [toolResult(content)] })
+  expect(bill([numbers.slice(0, 50_000), numbers.slice(50_000)])).toBeGreaterThanOrEqual(2_000 + rewritten)
+  expect(bill([numbers, numbers])).toBeGreaterThanOrEqual(2_000 + 2 * rewritten)
+  // What the person and the model wrote, and messages of any other form, count as sent and never fail.
   for (const body of [
     {},
     { messages: "1e20" },
     { messages: [null, { tool_calls: [null, { function: { arguments: 1 } }] }] },
+    { messages: [{ role: "tool" }, { role: "tool", content: null }, { role: "tool", content: [null, { text: 1 }] }] },
+    { messages: ["system", "user", "assistant"].map((role) => ({ role, content: numbers })) },
   ])
     expect(billablePrompt(body)).toBe(2_000 + JSON.stringify(body).length)
+})
+
+test("long runs of combining marks are counted in full and quickly, as sent and as escapes a provider would read", () => {
+  const written = (count: number) => "\u0315".repeat(count) + "\u0300".repeat(count)
+  const escaped = (count: number) => `{"a":"${"\\u0315".repeat(count)}${"\\u0300".repeat(count)}"}`
+  const bodies = (count: number) => [
+    { messages: [{ role: "user", content: `a${written(count)}` }] },
+    // Halfwidth voiced marks are letters until they are normalised.
+    { messages: [{ role: "user", content: `a${"\uff9e\u0334".repeat(count)}` }] },
+    { messages: [toolCall(escaped(count))] },
+    { messages: [toolResult(escaped(count))] },
+  ]
+  for (const body of bodies(1_000)) {
+    const read = JSON.stringify(body, (key, value) =>
+      typeof value === "string" && value.startsWith("{") ? JSON.parse(value) : value,
+    )
+    for (const text of [JSON.stringify(body), read, read.normalize("NFKC")])
+      expect(billablePrompt(body)).toBeGreaterThanOrEqual(2_000 + Buffer.byteLength(text))
+  }
+  // Normalising sorts a run of marks in quadratic time, and nothing else runs meanwhile: these took seconds each.
+  for (const body of bodies(16_000)) {
+    const started = process.cpuUsage()
+    billablePrompt(body)
+    const used = process.cpuUsage(started)
+    expect(used.user + used.system).toBeLessThan(1_000_000)
+  }
 })
 
 test("a longer reply than the limit is lowered to it, and a prompt past the limit is refused in plain words", () => {
@@ -320,7 +394,8 @@ test("a longer reply than the limit is lowered to it, and a prompt past the limi
     )
   expect(body(10)).toHaveProperty("max_tokens", 32_768)
   // 144,000 tokens of input at four bytes each, less what the rest of the JSON takes.
-  expect(() => requireModelPlanContext(body(144_000 * 4 - 1_500), opus)).not.toThrow()
+  const long = body(144_000 * 4 - 1_500)
+  expect(requireModelPlanContext(long, opus).prompt).toBe(billablePrompt(long))
   expect(() => requireModelPlanContext(body(144_000 * 4), opus)).toThrow(
     "This request may exceed the model context limit. Shorten the conversation or requested response.",
   )

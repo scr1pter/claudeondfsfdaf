@@ -97,47 +97,76 @@ const HOLD_STEP = 1.5
 export type RequestSize = { prompt: number; output: number }
 
 /**
- * The most tokens a provider can bill for the prompt of `body`, the JSON the gateway sends, without knowing its
- * tokenizer: one for each byte. A token stands for at least one byte, and what a provider builds from the messages,
- * tools and signed reasoning is no longer than their JSON. Some tokenizers first replace compatibility characters
- * (NFKC), which can make text longer, so the longer of the two forms counts. A provider can also read a tool call's
- * arguments and write them out again, so each call counts in the longer of its versions. Real text is about a quarter
- * of this.
+ * The most tokens a provider can bill for the prompt of `body`, the JSON the gateway sends, as long as the provider
+ * writes JSON compactly: one for each byte, since a token stands for at least one byte and the gateway does not know the
+ * tokenizer. Some tokenizers first replace compatibility characters (NFKC), which can make text longer, so the longer
+ * of the two forms counts. A provider can also read the JSON in a tool call's arguments or a tool's result and write it
+ * out again, so each of these counts in the longer of its versions. Real text is about a quarter of this.
+ *
+ * Compactly means as JSON.stringify writes it. A space after each comma, \u00e9 for é or Infinity for 1e999 can be
+ * longer and is not counted, so a route is accepted only once it is known how its provider writes a request's tools,
+ * arguments and results into the prompt (ROUTE_ACCEPTANCES).
  */
 export function billablePrompt(body: unknown) {
   const text = JSON.stringify(body)
-  const calls = rewrittenArguments(body)
+  const rewrites = rewrittenJson(body)
   const bytes = (form: (text: string) => string) =>
-    calls.reduce(
-      (total, call) =>
-        total + Math.max(0, Buffer.byteLength(form(call.rewritten)) - Buffer.byteLength(form(call.sent))),
+    rewrites.reduce(
+      (total, json) =>
+        total + Math.max(0, Buffer.byteLength(form(json.rewritten)) - Buffer.byteLength(form(json.sent))),
       Buffer.byteLength(form(text)),
     )
   return (
     Math.max(
       bytes((text) => text),
-      bytes((text) => text.normalize("NFKC")),
+      bytes(normalized),
     ) + FRAMING_TOKENS
   )
 }
 
 /**
+ * NFKC sorts a run of combining marks in quadratic time, and a customer can send a run as long as the request: 100 KB
+ * would stop every other request in the process for seconds. So a joiner breaks the run after every 30 marks at most, as
+ * in Unicode's stream-safe text format (UAX 15). That keeps the work in step with the length and only adds bytes. The
+ * two halfwidth voiced marks are letters that become combining marks. The pattern takes every run, short ones too,
+ * because looking only for 30 marks reads a run of 29 again from each of its marks.
+ */
+function normalized(text: string) {
+  return text
+    .replace(/[\p{M}\uff9e\uff9f]{1,30}/gu, (run) => (run.length < 30 ? run : `${run}\u034f`))
+    .normalize("NFKC")
+}
+
+/**
  * Only an exponent (1e20 is written 100000000000000000000) or an escape can be longer once JSON is written out again.
- * This runs on every request, so arguments without either are not parsed.
+ * This runs on every request, so text without either is not parsed.
  */
 const LENGTHENS = /\d[eE]|\\u/
 const rewriteJson = Option.liftThrowable((text: string) => JSON.stringify(JSON.parse(text)))
 
-/** The tool-call arguments of `body` that can grow, as sent and as written out again. Text that is not JSON stays. */
-function rewrittenArguments(body: unknown) {
-  const messages = stripeRecord(body) && Array.isArray(body.messages) ? body.messages : []
+/** The tool-call arguments and tool results of `body` that can grow, as sent and as written out again, if JSON. */
+function rewrittenJson(body: unknown) {
+  const messages = stripeRecord(body) && Array.isArray(body.messages) ? body.messages.filter(stripeRecord) : []
   return messages
-    .flatMap((message) => (stripeRecord(message) && Array.isArray(message.tool_calls) ? message.tool_calls : []))
-    .flatMap((call) => {
-      const sent = stripeRecord(call) && stripeRecord(call.function) ? call.function.arguments : undefined
+    .flatMap((message) => [
+      ...(Array.isArray(message.tool_calls)
+        ? message.tool_calls.map((call) =>
+            stripeRecord(call) && stripeRecord(call.function) ? call.function.arguments : undefined,
+          )
+        : []),
+      ...(message.role === "tool" ? resultTexts(message.content) : []),
+    ])
+    .flatMap((sent) => {
       if (typeof sent !== "string" || !LENGTHENS.test(sent)) return []
       return Option.toArray(rewriteJson(sent)).map((rewritten) => ({ sent, rewritten }))
     })
+}
+
+/** A tool result's text as a provider can read it: whole or, when it comes in parts, joined and each part by itself. */
+function resultTexts(content: unknown) {
+  if (!Array.isArray(content)) return [content]
+  const parts = content.map((part) => (stripeRecord(part) && typeof part.text === "string" ? part.text : ""))
+  return parts.length > 1 ? [parts.join(""), ...parts] : parts
 }
 
 /**
@@ -206,5 +235,6 @@ export const ROUTE_ACCEPTANCES: readonly {
   nativeWindowEnforced: true
   outputIncludesReasoning: true
   exactTagWithZdr: true
+  /** Includes how the provider writes tools, arguments and results into the prompt: see billablePrompt. */
   capturedRatesBoundCharges: true
 }[] = []

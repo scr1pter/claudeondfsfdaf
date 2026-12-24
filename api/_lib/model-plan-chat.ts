@@ -219,8 +219,8 @@ function cacheBreakpoints(messages: Record<string, unknown>[], style: ModelPlanM
 
 /**
  * Rejects a request the model's context window cannot hold, or one past the model's largest request (LARGEST_REQUESTS),
- * and returns its estimated input tokens. The credit check does not use them: it counts the most the prompt can be
- * billed (billablePrompt), and so does the second limit here. The gateway has no tokenizer, so it estimates tokens as
+ * and returns its estimated input tokens and the most its prompt may bill (billablePrompt). The amount set aside and the
+ * second limit here use the latter, which is counted once. The gateway has no tokenizer, so it estimates tokens as
  * Vector's clients do, at four bytes of content per token. A JSON escape stands for one character the model reads, so
  * only the bytes it adds are left out: one for \n, \" or \\, five for \u0001. Counting each byte as a token rejected
  * conversations at about a quarter of the window the catalog lists.
@@ -235,12 +235,12 @@ export function requireModelPlanContext<T extends { max_tokens?: number; max_com
   const inputTokens = Math.ceil((bytes - escapes) / 4)
   const output = body.max_tokens ?? body.max_completion_tokens
   const largest = largestRequest(model)
-  if (output === undefined || inputTokens + output > largest.window) throw contextError()
-  if (output > largest.output || (largest.prompt !== undefined && billablePrompt(body) > largest.prompt))
-    throw contextError()
+  if (output === undefined || inputTokens + output > largest.window || output > largest.output) throw contextError()
+  const prompt = billablePrompt(body)
+  if (largest.prompt !== undefined && prompt > largest.prompt) throw contextError()
   if (model.promptTokenLimit !== undefined && promptBound(text, bytes, escapes) >= model.promptTokenLimit)
     throw contextError()
-  return inputTokens
+  return { inputTokens, prompt }
 }
 
 /**
@@ -471,7 +471,7 @@ async function serveModelPlanChat(
     // A tier variant is its own route: it is qualified again before anything is reserved for it.
     if (!qualify(effective)) throw modelUnavailable()
     state.model = effective
-    requireModelPlanContext(body, effective)
+    const counted = requireModelPlanContext(body, effective)
     const toolNames =
       stripeRecord(raw) && Array.isArray(raw.tools)
         ? raw.tools.flatMap((tool: unknown) =>
@@ -485,7 +485,7 @@ async function serveModelPlanChat(
     await beforeAdmit(caller, { snapshot: current, model: effective, toolNames }, options)
     if (controller.signal.aborted) throw new ApiError(499, "MODEL_PLAN_CANCELLED", "The request was cancelled.")
     const reservation = (options.reservation ?? modelPlanReservation)(effective, current.plan, {
-      prompt: billablePrompt(body),
+      prompt: counted.prompt,
       output: Number("max_tokens" in body ? body.max_tokens : body.max_completion_tokens),
     })
     if (

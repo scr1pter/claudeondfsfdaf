@@ -66,13 +66,15 @@ test("the conversation that used to be refused at about 30k tokens now fits the 
   const current = turn(2)
   // Over 120 KB of request: counting bytes as tokens refused this.
   expect(Buffer.byteLength(JSON.stringify(current.body))).toBeGreaterThan(120_000)
-  expect(requireModelPlanContext(current.body, model) + model.maxOutputTokens).toBeLessThanOrEqual(model.contextLength)
+  expect(requireModelPlanContext(current.body, model).inputTokens + model.maxOutputTokens).toBeLessThanOrEqual(
+    model.contextLength,
+  )
 })
 
 test("the gateway counts about what Vector counts for the same conversation", () => {
   for (const reads of [2, 4, 8]) {
     const current = turn(reads)
-    const counted = requireModelPlanContext(current.body, model)
+    const counted = requireModelPlanContext(current.body, model).inputTokens
     expect(counted / current.estimate).toBeGreaterThan(0.9)
     expect(counted / current.estimate).toBeLessThan(1.1)
   }
@@ -131,7 +133,7 @@ test("a JSON escape counts as the one character it stands for, so backslashes ca
     requireModelPlanContext(
       modelPlanRequest({ model: model.id, messages: [{ role: "user", content }], max_tokens: 1 }, [model]),
       model,
-    )
+    ).inputTokens
   for (const text of ["\\", "\n", '"', "\u0001", "/"])
     expect(counted(text.repeat(40_000))).toBe(counted("x".repeat(40_000)))
   const haiku = CODIUM_MODELS.find((item) => item.id === "anthropic/claude-haiku-5.5")!

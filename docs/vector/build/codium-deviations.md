@@ -7506,15 +7506,20 @@ and the red-before/green-after regressions are in `v2-p0/codium-run-headroom.md`
   model has a largest request, prompt and reply (`LARGEST_REQUESTS`, `api/_lib/codium-reservations.ts`). The gateway
   refuses a longer prompt with the existing `MODEL_PLAN_CONTEXT` sentence, lowers a longer reply, and sets aside the price
   of that request, or of the real one when it is smaller, rounded up to a 1.5x step so that it shows no exact balance.
-- **Never less than the bill.** It counts one token for each byte, at the highest price the prompt's length can reach.
+- **Never less than the bill, as long as the provider writes JSON compactly.** It counts one token for each byte, at the
+  highest price the prompt's length can reach. "Compactly" means as JavaScript does. A space after every comma, `\u00e9`
+  for `é` or `Infinity` for 1e999 is not covered, so accepting a route needs evidence of how its provider writes tools,
+  arguments and tool results into the prompt (`codium-tiers-v3-changes.md` §9).
   `model-plan-reservations.test.ts` proves it per model, and `model-plans-api.test.ts` that parallel requests stay within
   the day and the month. Every model now starts on every plan that lists it (`codium-tiers-v3-changes.md` §9).
 - **Shorter windows:** Terra, Grok, Opus, Astra and Fable. **Unchanged:** pools, daily shares, prices, the public page and
   all flags. **Undo:** empty the table.
 - **After the independent review.** Gemini's input counts at 2.1875 instead of 2: OpenRouter documents its cache write as
   the prompt price plus five minutes of storage, and the other captured writes replace the prompt price. A tool call's
-  arguments count as sent or as a provider writes them out again (1e20 grows to 21 digits), whichever is longer. Gemini
-  gets one cache marker, at the end of the conversation. The gateway registers each request with Vercel's `waitUntil`, so
+  arguments and a tool's result count as sent or as a provider writes them out again (1e20 grows to 21 digits),
+  whichever is longer. The count takes time in proportion to the request's length, whatever the text, and runs once per
+  request: runs of combining marks are split after 30, as in Unicode's stream-safe format, before they are normalised.
+  Gemini gets one cache marker, at the end of the conversation. The gateway registers each request with Vercel's `waitUntil`, so
   a settlement that runs after the answer is not frozen and left at the full amount.
 - **Left as it is: escapes count.** A conversation whose JSON is more than a tenth escapes (quotes and line breaks in tool
   results) is refused, and compacted, before its window is full. Leaving escapes out would need proof that no provider
