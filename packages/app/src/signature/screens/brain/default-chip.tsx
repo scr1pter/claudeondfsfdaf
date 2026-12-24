@@ -7,7 +7,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { useLanguage } from "@/context/language"
-import { changed, chipLabel, WORKFLOW_CHIP } from "@/features/memory/workflow"
+import { chipLabel, WORKFLOW_CHIP, type Workflow } from "@/features/memory/workflow"
 import { createWorkflowActions } from "@/features/memory/workflow-chip"
 import { typographic } from "./format"
 
@@ -15,6 +15,16 @@ export function DefaultChip(props: { message: AssistantMessage }) {
   const language = useLanguage()
   const actions = createWorkflowActions(() => props.message)
   const [open, setOpen] = createSignal(false)
+  // One sentence of what it ran with, and what that took the place of.
+  const shaped = (workflow: Pick<Workflow, "effort" | "split" | "subagentModel">) => {
+    const ran = [
+      ...(workflow.effort ? [language.t("vxs.brainSession.default.effort")] : []),
+      ...(workflow.split ? [language.t("vxs.brainSession.default.solo")] : []),
+      ...(workflow.subagentModel ? [language.t("vxs.brainSession.default.small")] : []),
+      ...(workflow.effort ? [language.t("vxs.brainSession.default.instead")] : []),
+    ].join(", ")
+    return ran.charAt(0).toUpperCase() + ran.slice(1)
+  }
   let surface: HTMLElement | undefined
   createEffect(() => {
     if (actions.stopped()) surface?.focus({ preventScroll: true })
@@ -39,7 +49,7 @@ export function DefaultChip(props: { message: AssistantMessage }) {
             data-brain-session="default"
             aria-label={language.t("vxs.brainSession.default.dialog")}
           >
-            <p data-slot="text">{typographic(changed(workflow()))}</p>
+            <p data-slot="text">{shaped(workflow())}</p>
             <p>{typographic(workflow().reason)}</p>
             <p>{typographic(WORKFLOW_CHIP.own)}</p>
             <div data-slot="actions">

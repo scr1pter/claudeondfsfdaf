@@ -1,4 +1,4 @@
-import { readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { ZdrBody } from "@vectordevai/core/zdr/body"
@@ -17,6 +17,7 @@ import {
   waitForIdle,
   waitForReply,
 } from "../helpers"
+import { forgetZdr } from "./support"
 
 // Zero data retention on the real app and engine, as its owner meets it: Settings › Zero data retention with an
 // agreement, the model picker, a conversation on a model it refuses, a Ready model on this computer, sharing, and a
@@ -56,18 +57,7 @@ test.beforeAll(async () => {
   })
 })
 
-// Zero data retention keeps its confirmed state in the engine's state folder, which an engine restart keeps: without
-// removing it, every later engine of the run would start with zero data retention on.
-test.afterAll(async () => {
-  const state = path.join(harness().root, "xdg/state/vector")
-  const files = await readdir(state).catch(() => [])
-  await Promise.all(
-    files
-      .filter((file) => file.startsWith("zdr-confirmed-"))
-      .map((file) => rm(path.join(state, file), { force: true })),
-  )
-  await restartEngine()
-})
+test.afterAll(forgetZdr)
 
 test("with zero data retention off, a model that keeps data answers like any other", async ({ page, model }) => {
   await model.text("The archive holds three reports.")

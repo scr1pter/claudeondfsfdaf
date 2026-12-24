@@ -70,7 +70,7 @@ async function open(page: Page, input: Input = {}) {
         ...setup.mock,
         ...(input.agents === 0 ? { sessionStatus: {} } : {}),
         // An engine that says nothing of its flags holds every question for the help assistant.
-        capabilities: { zeroDataRetention: Boolean(input.zdr) },
+        capabilities: { backgroundSubagents: false, zeroDataRetention: Boolean(input.zdr) },
         ...(input.events ? { events: () => input.events!.splice(0), eventRetry: 100, permissions: [] } : {}),
       },
     },
@@ -860,8 +860,8 @@ test.describe("the Help drawer", () => {
       await expect(field(page)).toHaveValue("Where is Settings?")
       expect(asked, JSON.stringify(answer)).toHaveLength(0)
     }
-    // Other flags without it: an engine from before zero data retention.
-    await flagsAnswer(page, { json: { workflows: true } })
+    // Its flags without it: an engine from before zero data retention.
+    await flagsAnswer(page, { json: { backgroundSubagents: false, workflows: true } })
     await enter(page)
     await expect(help(page).getByRole("log")).toContainText("Answer 1")
     expect(asked).toHaveLength(1)

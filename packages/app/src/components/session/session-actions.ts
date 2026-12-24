@@ -313,7 +313,7 @@ export function useSessionActions(
       isPinned(sessionID)
         ? pinServers().forEach((name) => pinned.unpin(name, sessionID))
         : pinned.pin(serverKey() ?? "local", sessionID),
-    copyLink: (sessionID: string, copied = language.t("session.share.copy.copied")) =>
+    copyLink: (sessionID: string, copied: string) =>
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())
         .then(() => showToast({ variant: "success", icon: "circle-check", title: copied }))

@@ -12,7 +12,7 @@ import { holdDebugger } from "./debugger-hold"
 import { decideChromium, egressFilter, type EgressFilter, type Target } from "./egress-filter"
 import { engineEventSource } from "./keep-awake"
 import { companyAuthorities, trustCompanyCertificates, type WaitingAuthority } from "./local-certificates"
-import { desktopLocalFolders, resolveDesktopLocal } from "./local-policy"
+import { desktopLocalFolders, readBeforeWrites, resolveDesktopLocal } from "./local-policy"
 
 // Vector Local in the desktop app (plan sections 4.2, 4.3.6, 4.7 and 4.9). Desktop main resolves the policy before
 // app.whenReady from the folders its engine reads (local-policy.ts), and from then on:
@@ -439,8 +439,9 @@ const same = (left: readonly string[], right: readonly string[]) =>
  * minute, uses the stricter of the two, and tells `changed` the policy in effect each time it changes. Turning Vector
  * Local on or off in the app therefore applies here within moments. A change to the user's config that would loosen
  * Vector Local waits for the owner in the engine (`held`); this process reads the file as it is, which is no
- * disagreement: the engine's stricter policy applies until the owner lets the change apply. It also sends this
- * process's network log lines to the engine's log. Returns how to stop.
+ * disagreement: the engine's stricter policy applies until the owner lets the change apply. While the engine does not
+ * answer, and before each git that stages, commits or pushes (policyNow), what this process reads itself applies where
+ * it is stricter. It also sends this process's network log lines to the engine's log. Returns how to stop.
  */
 export function connectDesktopLocal(input: {
   readonly engine: Engine
@@ -468,10 +469,20 @@ export function connectDesktopLocal(input: {
     const next = input.zdr?.()
     if (next && JSON.stringify(next) !== JSON.stringify(Egress.zdr())) Egress.configureZdr(next)
   }
+  const apply = (next: LocalMode.Policy) => {
+    if (JSON.stringify(next) === JSON.stringify(Egress.policy())) return
+    const applied = Egress.configure(next)
+    input.changed?.(applied)
+  }
+  const tighten = () => {
+    const stricter = policyMismatch(own(), Egress.policy())?.stricter
+    if (stricter) apply(stricter)
+  }
+  const release = readBeforeWrites(tighten)
   const compare = async () => {
     readZdr()
     const engine = await readEngineStatus(input.engine, fetch)
-    if (!engine) return
+    if (!engine) return tighten()
     const mine = own()
     const mismatch = policyMismatch(mine, engine.policy)
     const waiting = mismatch && engine.held && policyMismatch(mine, engine.held.proposed) === undefined
@@ -480,10 +491,7 @@ export function connectDesktopLocal(input: {
       input.log("vector local", { mismatch: message ?? "none" })
       state.mismatch = message
     }
-    const next = mismatch?.stricter ?? mine
-    if (JSON.stringify(next) === JSON.stringify(Egress.policy())) return
-    const applied = Egress.configure(next)
-    input.changed?.(applied)
+    apply(mismatch?.stricter ?? mine)
   }
   const first = compare()
   const timer = setInterval(() => void compare(), input.interval ?? RECHECK)
@@ -522,6 +530,7 @@ export function connectDesktopLocal(input: {
     compare,
     stop() {
       clearInterval(timer)
+      release()
       stopping.abort()
       forward.stop()
     },

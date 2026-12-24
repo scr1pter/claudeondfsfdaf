@@ -50,7 +50,8 @@ import { at, createClock, refocus, SendsChip, useTargetWords, VerdictChip } from
 import { runAge, runDuration, runMoment, type VectorscopeRun } from "../runs"
 import type { VectorscopeState } from "../state"
 import { type Evidence, unfinished } from "./compare"
-import { EvidenceMark, FindingCard, FixedTag, severityKey, short, Ticked } from "./finding"
+import { EvidenceMark, FindingCard, FixedTag, severityKey, short } from "./finding"
+import { Ticked } from "./finding-parts"
 
 const SEVERITIES = ["blocking", "concern", "nit"] as const
 const EVIDENCE = ["checked", "missing", "stale"] as const

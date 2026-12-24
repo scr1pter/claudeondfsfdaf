@@ -94,6 +94,12 @@ jobs:
       - name: Install native ripgrep
         timeout-minutes: 10
         uses: ./.github/actions/install-ripgrep-windows
+      # As in test.yml: Windows PowerShell's first Add-Type in a fresh VM pays the C# compiler's cold start, and
+      # shell-windows-process.test.ts compiles two changed copies of the holder inside its 20-second fixture deadline.
+      - name: Warm Windows PowerShell's C# compiler
+        timeout-minutes: 5
+        shell: powershell
+        run: Add-Type -TypeDefinition 'public static class VectorCompilerWarmup { public static int Run() { return 0; } }' -ReferencedAssemblies System.Web.Extensions
       - name: Run real Windows process ownership and termination cases
         timeout-minutes: 10
         working-directory: packages/engine
